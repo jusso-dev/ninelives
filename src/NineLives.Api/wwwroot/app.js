@@ -5,8 +5,7 @@
   let currentPermissions = new Set();
   let cachedCases = [];
   let cachedAuditEntries = [];
-  let demoStage = 0;
-  let lastAnalysisId = null;
+  let activeTab = "investigate";
 
   const hasPerm = (permission) => currentPermissions.has(permission);
 
@@ -22,11 +21,17 @@
     else node.classList.add("hidden");
   }
 
-  function scrollToSection(sectionId) {
-    const target = el(sectionId);
-    if (!target) return;
-    setActiveNav(sectionId);
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  function switchTab(tabName) {
+    activeTab = tabName;
+    document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
+      if (btn.getAttribute("data-tab") === tabName) btn.classList.add("is-active");
+      else btn.classList.remove("is-active");
+    });
+
+    document.querySelectorAll(".tab-panel[data-panel]").forEach((panel) => {
+      if (panel.getAttribute("data-panel") === tabName) panel.classList.remove("hidden");
+      else panel.classList.add("hidden");
+    });
   }
 
   async function apiFetch(url, options = {}) {
@@ -40,6 +45,13 @@
         ...(customHeaders || {})
       }
     });
+
+    if (response.status === 401 && url !== "/api/v1/auth/status" && url !== "/api/v1/auth/dev-login") {
+      applyUnauthenticatedView(false);
+      setText("authError", "Your session expired. Sign in with SSO to continue.");
+      throw new Error("Session expired");
+    }
+
     const text = await response.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
@@ -69,7 +81,7 @@
     return span;
   }
 
-  function openLivePreview(path) {
+  function openLivePreview(path, statusNote) {
     if (!hasPerm("enrich:cyberbro")) return;
     const frame = el("cyberbroFrame");
     const empty = el("cyberbroEmptyState");
@@ -77,67 +89,198 @@
     frame.src = path;
     empty.classList.add("hidden");
     frame.classList.remove("hidden");
+    if (statusNote) setText("cyberbroStatusText", statusNote);
   }
 
-  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, extraText }) {
-    const card = el(containerId);
-    if (!card) return;
-    card.replaceChildren();
+  function extractFirstUrl(text) {
+    const match = (text || "").match(/https?:\/\/[^\s"'<>]+/i);
+    return match ? match[0] : null;
+  }
+
+  function renderCaseVerdict(result) {
+    const stage = el("triageSummaryCard");
+    if (!stage) return;
+    stage.replaceChildren();
+
+    const topRow = document.createElement("div");
+    topRow.className = "result-top-row";
 
     const meta = document.createElement("div");
     meta.className = "verdict-meta";
-    meta.appendChild(renderVerdictBadge(verdict));
+    meta.appendChild(renderVerdictBadge(result.verdict));
 
-    if (typeof riskScore === "number") {
-      const scoreBadge = document.createElement("span");
-      scoreBadge.className = "badge";
-      scoreBadge.textContent = `Risk ${riskScore}/100`;
-      meta.appendChild(scoreBadge);
-    }
+    const riskBadge = document.createElement("span");
+    riskBadge.className = "badge";
+    riskBadge.textContent = `Risk ${result.riskScore}/100`;
+    meta.appendChild(riskBadge);
 
-    if (typeof iocCount === "number") {
-      const iocBadge = document.createElement("span");
-      iocBadge.className = "badge";
-      iocBadge.textContent = `${iocCount} IoC${iocCount === 1 ? "" : "s"}`;
-      meta.appendChild(iocBadge);
-    }
+    const iocCount = (result.extractedIocs || []).length;
+    const iocBadge = document.createElement("span");
+    iocBadge.className = "badge";
+    iocBadge.textContent = `${iocCount} IoC${iocCount === 1 ? "" : "s"}`;
+    meta.appendChild(iocBadge);
 
-    if (extraText) {
-      const note = document.createElement("span");
-      note.className = "muted";
-      note.textContent = extraText;
-      meta.appendChild(note);
-    }
+    const caseLabel = document.createElement("span");
+    caseLabel.className = "mono muted";
+    caseLabel.textContent = result.caseId;
+    meta.appendChild(caseLabel);
 
-    card.appendChild(meta);
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
 
-    if (hasPerm("enrich:cyberbro")) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn btn-secondary btn-sm";
-      btn.textContent = analysisId ? "Open Report in Live Preview" : "Open Live Preview";
-      btn.addEventListener("click", () => {
-        openLivePreview(analysisId ? `/results/${encodeURIComponent(analysisId)}` : "/cyberbro");
-        scrollToSection("cyberbroCard");
+    const analysisId = result.cyberbroReport && result.cyberbroReport.analysisId
+      ? result.cyberbroReport.analysisId
+      : null;
+
+    if (analysisId && hasPerm("enrich:cyberbro")) {
+      const reportBtn = document.createElement("button");
+      reportBtn.type = "button";
+      reportBtn.className = "btn btn-secondary btn-sm";
+      reportBtn.textContent = "Reload Live Report";
+      reportBtn.addEventListener("click", () => {
+        openLivePreview(`/results/${encodeURIComponent(analysisId)}`, `Live report for ${result.caseId}`);
       });
-      card.appendChild(btn);
+      actions.appendChild(reportBtn);
     }
 
-    card.classList.remove("hidden");
+    const firstUrl = (result.extractedIocs || []).find((i) => i.type === "Url")?.value || null;
+    const existingChamber = (result.chambers || []).find((ch) => ch.status === "Running");
+
+    if (existingChamber && hasPerm("chambers:access")) {
+      const openChBtn = document.createElement("button");
+      openChBtn.type = "button";
+      openChBtn.className = "btn btn-ember btn-sm";
+      openChBtn.textContent = "Open Isolated Browser";
+      openChBtn.addEventListener("click", () => openChamberWindow(existingChamber.chamberId, openChBtn));
+      actions.appendChild(openChBtn);
+    } else if (hasPerm("chambers:launch")) {
+      const launchBtn = document.createElement("button");
+      launchBtn.type = "button";
+      launchBtn.className = "btn btn-ember btn-sm";
+      launchBtn.dataset.testid = "inline-launch-chamber-btn";
+      launchBtn.textContent = "Open Isolated Browser";
+      launchBtn.addEventListener("click", async () => {
+        launchBtn.disabled = true;
+        launchBtn.textContent = "Launching...";
+        try {
+          const chamber = await apiFetch("/api/v1/chambers/launch", {
+            method: "POST",
+            body: JSON.stringify({
+              caseId: result.caseId,
+              targetUrl: firstUrl,
+              browserProfile: el("browserProfile")?.value || "Firefox",
+              ttlMinutes: Number(el("chamberTtl")?.value) || 15
+            })
+          });
+          await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+          switchTab("chambers");
+          launchBtn.textContent = `Launched ${chamber.chamberId}`;
+        } catch (err) {
+          launchBtn.textContent = `Launch failed: ${err.message}`;
+          launchBtn.disabled = false;
+        }
+      });
+      actions.appendChild(launchBtn);
+    }
+
+    topRow.append(meta, actions);
+    stage.appendChild(topRow);
+
+    const findings = (result.phishingInspections || [])
+      .flatMap((p) => p.findings || [])
+      .filter((f) => !String(f).startsWith("SSRF Guard blocked"))
+      .slice(0, 4);
+
+    if (findings.length > 0) {
+      const findingRow = document.createElement("div");
+      findingRow.className = "ioc-chips";
+      for (const finding of findings) {
+        const chip = document.createElement("span");
+        chip.className = "badge pill-warn";
+        chip.textContent = finding;
+        findingRow.appendChild(chip);
+      }
+      stage.appendChild(findingRow);
+    }
+
+    if (iocCount > 0) {
+      const chips = document.createElement("div");
+      chips.className = "ioc-chips";
+      for (const ioc of (result.extractedIocs || []).slice(0, 8)) {
+        const chip = document.createElement("span");
+        chip.className = "perm-chip";
+        chip.textContent = `${ioc.type}: ${ioc.defangedValue}`;
+        chips.appendChild(chip);
+      }
+      stage.appendChild(chips);
+    }
+
+    stage.classList.remove("hidden");
+  }
+
+  function renderSampleVerdict(result) {
+    const stage = el("sampleSummaryCard");
+    if (!stage) return;
+    stage.replaceChildren();
+
+    const topRow = document.createElement("div");
+    topRow.className = "result-top-row";
+
+    const meta = document.createElement("div");
+    meta.className = "verdict-meta";
+    meta.appendChild(renderVerdictBadge(result.verdict));
+
+    const riskBadge = document.createElement("span");
+    riskBadge.className = "badge";
+    riskBadge.textContent = `Risk ${result.riskScore}/100`;
+    meta.appendChild(riskBadge);
+
+    const info = document.createElement("span");
+    info.className = "muted mono";
+    info.textContent = `${result.detectedFileType} · Entropy ${Number(result.shannonEntropy || 0).toFixed(2)} · SHA-256 ${String(result.sha256 || "").slice(0, 16)}...`;
+    meta.appendChild(info);
+
+    topRow.appendChild(meta);
+    stage.appendChild(topRow);
+
+    if ((result.matchedRules || []).length > 0) {
+      const chips = document.createElement("div");
+      chips.className = "ioc-chips";
+      for (const rule of result.matchedRules) {
+        const chip = document.createElement("span");
+        chip.className = "badge pill-danger";
+        chip.textContent = `${rule.ruleId}: ${rule.ruleName}`;
+        chips.appendChild(chip);
+      }
+      stage.appendChild(chips);
+    }
+
+    stage.classList.remove("hidden");
+  }
+
+  async function openChamberWindow(chamberId, buttonEl) {
+    if (buttonEl) buttonEl.disabled = true;
+    try {
+      const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(chamberId)}/token`, {
+        method: "POST"
+      });
+      window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
+      await loadAudit();
+    } finally {
+      if (buttonEl) buttonEl.disabled = false;
+    }
   }
 
   function clearWorkspaceData() {
     cachedCases = [];
     cachedAuditEntries = [];
-    demoStage = 0;
-    lastAnalysisId = null;
 
     for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody"]) {
       const tbody = el(tbodyId);
       if (tbody) tbody.replaceChildren();
     }
 
-    for (const outId of ["triageOutput", "sampleOutput", "triageSummaryCard", "sampleSummaryCard", "quickIntelSummary"]) {
+    for (const outId of ["triageOutput", "sampleOutput", "triageSummaryCard", "sampleSummaryCard"]) {
       const out = el(outId);
       if (out) {
         out.replaceChildren();
@@ -145,15 +288,18 @@
       }
     }
 
+    setVisible("triageRawDetails", false);
+    setVisible("sampleRawDetails", false);
+
     const frame = el("cyberbroFrame");
     if (frame) {
       frame.removeAttribute("src");
       frame.classList.add("hidden");
     }
     setVisible("cyberbroEmptyState", true);
-    setVisible("demoBanner", false);
+    setText("cyberbroStatusText", "Interactive multi-engine analysis preview.");
 
-    for (const inputId of ["caseFilter", "auditFilter", "quickIntelInput"]) {
+    for (const inputId of ["investigateInput", "caseTitle", "caseFilter", "auditFilter"]) {
       const input = el(inputId);
       if (input) input.value = "";
     }
@@ -166,7 +312,6 @@
     setText("chamberPill", "Active Lives: 0");
     setText("navChambersCount", "0");
     setText("navCasesCount", "0");
-    setText("navAuditCount", "0");
   }
 
   function applyUnauthenticatedView(devBootstrapEnabled) {
@@ -175,11 +320,12 @@
 
     setVisible("authGate", true);
     setVisible("socWorkspace", false);
+    setVisible("primaryTabs", false);
     setVisible("chainPill", false);
     setVisible("chamberPill", false);
     setVisible("logoutBtn", false);
     setVisible("rbacCard", false);
-    setVisible("navItemRbac", false);
+    setVisible("tabAccess", false);
     setVisible("devAuthSection", Boolean(devBootstrapEnabled));
 
     const authPill = el("authPill");
@@ -196,72 +342,28 @@
     const canAnalyzeArtifacts = hasPerm("artifacts:analyze");
     const canExportAudit = hasPerm("audit:export");
     const canReadRbac = hasPerm("admin:rbac_read");
-    const showForms = canCreateCases || canAnalyzeArtifacts;
+    const canInvestigate = canCreateCases || canEnrich;
 
-    setVisible("cyberbroCard", canEnrich);
-    setVisible("navItemCyberbro", canEnrich);
-    setVisible("quickLaunchIntelBtn", canEnrich);
-    setVisible("quickLaunchUrlBtn", canCreateCases);
-    setVisible("quickLaunchFileBtn", canAnalyzeArtifacts);
-    setVisible("startDemoBtn", canCreateCases || canEnrich);
-
+    setVisible("tabInvestigate", canInvestigate);
     setVisible("triageCard", canCreateCases);
+    setVisible("cyberbroCard", canEnrich);
     setVisible("launchNekoWrap", canLaunchChambers);
     if (!canLaunchChambers) {
       const launchNeko = el("launchNeko");
       if (launchNeko) launchNeko.checked = false;
     }
 
+    setVisible("tabScan", canAnalyzeArtifacts);
     setVisible("sampleCard", canAnalyzeArtifacts);
-    setVisible("analystFormsGrid", showForms);
-    setVisible("navItemTriage", showForms);
+    setVisible("launchQuickChamberBtn", canLaunchChambers);
     setVisible("exportCefBtn", canExportAudit);
+    setVisible("tabAccess", canReadRbac);
     setVisible("rbacCard", canReadRbac);
-    setVisible("navItemRbac", canReadRbac);
 
-    setActiveNav("quickStartHub");
-  }
-
-  function setActiveNav(targetId) {
-    const links = document.querySelectorAll(".rail-link[data-nav-target]");
-    links.forEach((link) => {
-      if (link.getAttribute("data-nav-target") === targetId) {
-        link.classList.add("is-active");
-      } else {
-        link.classList.remove("is-active");
-      }
-    });
-  }
-
-  function updateDemoUi(stage) {
-    demoStage = stage;
-    const s1 = el("demoStep1");
-    const s2 = el("demoStep2");
-    const s3 = el("demoStep3");
-    const nextBtn = el("demoNextBtn");
-
-    [s1, s2, s3].forEach((node) => {
-      if (node) node.className = "demo-step";
-    });
-
-    if (stage === 1) {
-      s1?.classList.add("is-current");
-      setText("demoStepTitle", "Step 1 of 3 — Load & triage sample threat indicators");
-      setText("demoStepDesc", "Populates a safe phishing URL, public IP, and CVE, then runs automated triage and threat intel enrichment.");
-      if (nextBtn) nextBtn.textContent = "Run Step 1: Load & Triage Sample";
-    } else if (stage === 2) {
-      s1?.classList.add("is-done");
-      s2?.classList.add("is-current");
-      setText("demoStepTitle", "Step 2 of 3 — Launch Live Threat Intel Preview");
-      setText("demoStepDesc", "Opens the live interactive analyzer directly inside NineLives so you can pivot across engines and graphs.");
-      if (nextBtn) nextBtn.textContent = "Run Step 2: Open Live Preview";
+    if (canInvestigate) {
+      switchTab("investigate");
     } else {
-      s1?.classList.add("is-done");
-      s2?.classList.add("is-done");
-      s3?.classList.add("is-current");
-      setText("demoStepTitle", "Step 3 of 3 — Demo live! Explore Cases & Audit Log");
-      setText("demoStepDesc", "Every lookup and session action is recorded in the Investigation Cases queue and hash-chained Audit Log below.");
-      if (nextBtn) nextBtn.textContent = "Jump to Audit Log";
+      switchTab("history");
     }
   }
 
@@ -290,6 +392,7 @@
 
         setVisible("authGate", false);
         setVisible("socWorkspace", true);
+        setVisible("primaryTabs", true);
         setVisible("chainPill", true);
         setVisible("chamberPill", true);
         setVisible("logoutBtn", true);
@@ -321,7 +424,7 @@
       if (!chambers.length) {
         const tr = document.createElement("tr");
         const td = document.createElement("td");
-        td.colSpan = 7;
+        td.colSpan = 6;
         td.className = "muted";
         td.textContent = "No detonation chambers provisioned yet.";
         tr.appendChild(td);
@@ -348,10 +451,6 @@
         const statusTd = document.createElement("td");
         statusTd.appendChild(renderStatusBadge(ch.status));
 
-        const udpTd = document.createElement("td");
-        udpTd.className = "mono";
-        udpTd.textContent = `${ch.allocatedUdpStart}-${ch.allocatedUdpEnd}`;
-
         const expTd = document.createElement("td");
         expTd.className = "mono";
         expTd.textContent = ch.expiresAtUtc;
@@ -368,18 +467,7 @@
               openBtn.type = "button";
               openBtn.dataset.testid = "open-chamber-btn";
               openBtn.textContent = "Open Chamber";
-              openBtn.addEventListener("click", async () => {
-                openBtn.disabled = true;
-                try {
-                  const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/token`, {
-                    method: "POST"
-                  });
-                  window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
-                  await loadAudit();
-                } finally {
-                  openBtn.disabled = false;
-                }
-              });
+              openBtn.addEventListener("click", () => openChamberWindow(ch.chamberId, openBtn));
               btnWrap.appendChild(openBtn);
             }
 
@@ -394,7 +482,7 @@
                 try {
                   await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/burn`, {
                     method: "POST",
-                    body: JSON.stringify({ reason: "Analyst burned life from SOC Console" })
+                    body: JSON.stringify({ reason: "Analyst burned life from console" })
                   });
                   await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
                 } finally {
@@ -414,7 +502,7 @@
           actionTd.textContent = ch.burnReason || "Burned";
         }
 
-        tr.append(idTd, profileTd, targetTd, statusTd, udpTd, expTd, actionTd);
+        tr.append(idTd, profileTd, targetTd, statusTd, expTd, actionTd);
         tbody.appendChild(tr);
       }
     } catch {
@@ -537,7 +625,6 @@
     try {
       const data = await apiFetch("/api/v1/audit?limit=50");
       cachedAuditEntries = data.entries || [];
-      setText("navAuditCount", String(cachedAuditEntries.length));
 
       const chainPill = el("chainPill");
       if (chainPill) {
@@ -601,117 +688,165 @@
     }
   }
 
-  // Quick-launch navigation & guided demo wiring
-  document.querySelectorAll(".rail-link[data-nav-target]").forEach((link) => {
-    link.addEventListener("click", () => {
-      const targetId = link.getAttribute("data-nav-target");
-      if (targetId) setActiveNav(targetId);
+  async function runInvestigation({ rawInput, title, runPhishingInspection, forcePhishingInspection = false }) {
+    const submitBtn = el("investigateSubmitBtn");
+    const demoBtn = el("phishingDemoBtn");
+    const out = el("triageOutput");
+    const rawDetails = el("triageRawDetails");
+
+    submitBtn.disabled = true;
+    if (demoBtn) demoBtn.disabled = true;
+    setText("cyberbroStatusText", "Analyzing indicators and loading live report...");
+
+    try {
+      const candidateUrl = runPhishingInspection ? extractFirstUrl(rawInput) : null;
+      const effectiveTitle = (title || "").trim() || `Investigation: ${rawInput.slice(0, 56)}`;
+
+      const result = await apiFetch("/api/v1/cases", {
+        method: "POST",
+        body: JSON.stringify({
+          title: effectiveTitle,
+          targetUrl: candidateUrl,
+          rawInput,
+          runPhishingInspection: Boolean(forcePhishingInspection || (runPhishingInspection && candidateUrl)),
+          runCyberbro: hasPerm("enrich:cyberbro"),
+          launchDetonationChamber: hasPerm("chambers:launch") && Boolean(el("launchNeko")?.checked),
+          browserProfile: el("browserProfile")?.value || "Firefox",
+          chamberTtlMinutes: Number(el("chamberTtl")?.value) || 15
+        })
+      });
+
+      renderCaseVerdict(result);
+      out.textContent = JSON.stringify(result, null, 2);
+      out.classList.remove("hidden");
+      rawDetails.classList.remove("hidden");
+
+      const analysisId = result.cyberbroReport && result.cyberbroReport.analysisId
+        ? result.cyberbroReport.analysisId
+        : null;
+
+      if (hasPerm("enrich:cyberbro")) {
+        openLivePreview(
+          analysisId ? `/results/${encodeURIComponent(analysisId)}` : "/cyberbro",
+          analysisId ? `Live report for ${result.caseId}` : "Live analyzer ready"
+        );
+      }
+
+      await Promise.all([loadCases(), loadChambers(), loadHealth(true), loadAudit()]);
+    } catch (err) {
+      const stage = el("triageSummaryCard");
+      stage.replaceChildren();
+      const errP = document.createElement("p");
+      errP.className = "error-text";
+      errP.textContent = `Analysis failed: ${err.message}`;
+      stage.appendChild(errP);
+      stage.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      if (demoBtn) demoBtn.disabled = false;
+    }
+  }
+
+  // Primary tab clicks
+  document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-tab");
+      if (target) switchTab(target);
     });
   });
 
-  el("quickLaunchIntelBtn")?.addEventListener("click", () => {
-    openLivePreview("/cyberbro");
-    scrollToSection("cyberbroCard");
-    el("quickIntelInput")?.focus();
+  // 1-Click Phishing Demo (Client-Ready!)
+  el("phishingDemoBtn")?.addEventListener("click", async () => {
+    const demoInput = "hxxps://login-microsoft-verify[.]xyz/oauth?session=demo 1.1.1.1 CVE-2026-1337";
+    el("investigateInput").value = demoInput;
+    el("caseTitle").value = "Demo: Suspected Credential Phishing Alert";
+    await runInvestigation({
+      rawInput: demoInput,
+      title: "Demo: Suspected Credential Phishing Alert",
+      runPhishingInspection: true,
+      forcePhishingInspection: true
+    });
   });
 
-  el("quickLaunchUrlBtn")?.addEventListener("click", () => {
-    scrollToSection("analystFormsGrid");
-    el("caseTitle")?.focus();
+  el("caseForm")?.addEventListener("submit", async (evt) => {
+    evt.preventDefault();
+    const rawInput = (el("investigateInput")?.value || "").trim();
+    if (!rawInput) return;
+    await runInvestigation({
+      rawInput,
+      title: el("caseTitle")?.value || "",
+      runPhishingInspection: true
+    });
   });
 
-  el("quickLaunchFileBtn")?.addEventListener("click", () => {
-    scrollToSection("sampleCard");
-    el("sampleFile")?.focus();
-  });
+  el("cyberbroLiveBtn")?.addEventListener("click", () => openLivePreview("/cyberbro", "Interactive analyzer"));
+  el("cyberbroEmptyLaunchBtn")?.addEventListener("click", () => openLivePreview("/cyberbro", "Interactive analyzer"));
+  el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history", "Analysis history"));
 
-  el("quickLaunchChamberBtn")?.addEventListener("click", () => {
-    scrollToSection("chambersCard");
-  });
-
-  el("cyberbroLiveBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
-  el("cyberbroEmptyLaunchBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
-  el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history"));
-
-  el("startDemoBtn")?.addEventListener("click", () => {
-    setVisible("demoBanner", true);
-    updateDemoUi(1);
-    scrollToSection("quickStartHub");
-  });
-
-  el("closeDemoBtn")?.addEventListener("click", () => {
-    setVisible("demoBanner", false);
-  });
-
-  el("demoOpenLiveBtn")?.addEventListener("click", () => {
-    openLivePreview(lastAnalysisId ? `/results/${encodeURIComponent(lastAnalysisId)}` : "/cyberbro");
-    updateDemoUi(3);
-    scrollToSection("cyberbroCard");
-  });
-
-  el("demoNextBtn")?.addEventListener("click", async () => {
-    if (demoStage === 1) {
-      if (hasPerm("cases:create")) {
-        el("caseTitle").value = "Demo: Suspected Credential Phishing Alert";
-        el("targetUrl").value = "";
-        el("rawInput").value = "Observed indicator hxxps://login-microsoft-verify[.]xyz/oauth?session=demo from 1.1.1.1 referencing CVE-2026-1337";
-        el("runPhishing").checked = false;
-        el("runCyberbro").checked = true;
-        el("launchNeko").checked = false;
-        el("caseForm").requestSubmit();
-      } else if (hasPerm("enrich:cyberbro")) {
-        el("quickIntelInput").value = "1.1.1.1";
-        el("quickIntelForm").requestSubmit();
+  el("launchQuickChamberBtn")?.addEventListener("click", async () => {
+    const btn = el("launchQuickChamberBtn");
+    btn.disabled = true;
+    try {
+      const c = await apiFetch("/api/v1/cases", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Clean Isolated Browser Session",
+          rawInput: "Manual clean-room browser detonation session",
+          runPhishingInspection: false,
+          runCyberbro: false,
+          launchDetonationChamber: true,
+          browserProfile: "Firefox",
+          chamberTtlMinutes: 15
+        })
+      });
+      await Promise.all([loadChambers(), loadCases(), loadHealth(true), loadAudit()]);
+      if (c && c.chambers && c.chambers[0]) {
+        btn.textContent = "New Isolated Browser";
       }
-      updateDemoUi(2);
-    } else if (demoStage === 2) {
-      openLivePreview(lastAnalysisId ? `/results/${encodeURIComponent(lastAnalysisId)}` : "/cyberbro");
-      updateDemoUi(3);
-      scrollToSection("cyberbroCard");
-    } else {
-      scrollToSection("auditCard");
+    } finally {
+      btn.disabled = false;
     }
   });
 
-  el("quickIntelForm")?.addEventListener("submit", async (evt) => {
+  el("sampleForm")?.addEventListener("submit", async (evt) => {
     evt.preventDefault();
-    const rawText = (el("quickIntelInput")?.value || "").trim();
-    if (!rawText) return;
+    const out = el("sampleOutput");
+    const rawDetails = el("sampleRawDetails");
+    const fileInput = el("sampleFile");
+    if (!fileInput.files || !fileInput.files[0]) return;
 
-    const btn = el("quickIntelSubmitBtn");
-    const summary = el("quickIntelSummary");
+    const btn = el("sampleSubmitBtn");
     btn.disabled = true;
-    summary.classList.remove("hidden");
-    summary.textContent = "Querying threat intelligence engines...";
-
     try {
-      const report = await apiFetch("/api/v1/enrich/cyberbro", {
+      const file = fileInput.files[0];
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      const contentBase64 = btoa(binary);
+
+      const result = await apiFetch("/api/v1/artifacts/analyze", {
         method: "POST",
-        body: JSON.stringify({ rawText })
+        body: JSON.stringify({
+          fileName: file.name,
+          contentBase64,
+          runCyberbroHashLookup: el("sampleCyberbro").checked
+        })
       });
 
-      lastAnalysisId = report.analysisId || null;
-      const verdict = report.maliciousEngineCount > 0
-        ? "Malicious"
-        : report.suspiciousEngineCount > 0
-          ? "Suspicious"
-          : report.completed
-            ? "Benign"
-            : "Unknown";
-
-      renderSummaryCard("quickIntelSummary", {
-        verdict,
-        iocCount: (report.submittedIndicators || []).length,
-        analysisId: report.analysisId || null,
-        extraText: report.completed
-          ? `${report.maliciousEngineCount} malicious · ${report.suspiciousEngineCount} suspicious`
-          : (report.errorMessage || "Live preview ready")
-      });
-
-      openLivePreview(report.analysisId ? `/results/${encodeURIComponent(report.analysisId)}` : "/cyberbro");
-      await loadAudit();
+      renderSampleVerdict(result);
+      out.textContent = JSON.stringify(result, null, 2);
+      out.classList.remove("hidden");
+      rawDetails.classList.remove("hidden");
+      await Promise.all([loadCases(), loadAudit()]);
     } catch (err) {
-      summary.textContent = `Error: ${err.message}`;
+      const stage = el("sampleSummaryCard");
+      stage.replaceChildren();
+      const errP = document.createElement("p");
+      errP.className = "error-text";
+      errP.textContent = `Scan failed: ${err.message}`;
+      stage.appendChild(errP);
+      stage.classList.remove("hidden");
     } finally {
       btn.disabled = false;
     }
@@ -747,84 +882,6 @@
     } finally {
       applyUnauthenticatedView(false);
       await loadAuthStatus();
-    }
-  });
-
-  el("caseForm").addEventListener("submit", async (evt) => {
-    evt.preventDefault();
-    const out = el("triageOutput");
-    out.classList.remove("hidden");
-    out.textContent = "Running triage...";
-    try {
-      const result = await apiFetch("/api/v1/cases", {
-        method: "POST",
-        body: JSON.stringify({
-          title: el("caseTitle").value,
-          targetUrl: el("targetUrl").value || null,
-          rawInput: el("rawInput").value || null,
-          runPhishingInspection: el("runPhishing").checked,
-          runCyberbro: el("runCyberbro").checked,
-          launchDetonationChamber: hasPerm("chambers:launch") && el("launchNeko").checked,
-          browserProfile: el("browserProfile").value,
-          chamberTtlMinutes: Number(el("chamberTtl").value) || 15
-        })
-      });
-
-      if (result.cyberbroReport && result.cyberbroReport.analysisId) {
-        lastAnalysisId = result.cyberbroReport.analysisId;
-      }
-
-      renderSummaryCard("triageSummaryCard", {
-        verdict: result.verdict,
-        riskScore: result.riskScore,
-        iocCount: (result.extractedIocs || []).length,
-        analysisId: result.cyberbroReport ? result.cyberbroReport.analysisId : null,
-        extraText: `Case ${result.caseId}`
-      });
-
-      out.textContent = JSON.stringify(result, null, 2);
-      await Promise.all([loadCases(), loadChambers(), loadHealth(true), loadAudit()]);
-    } catch (err) {
-      out.textContent = `Error: ${err.message}`;
-    }
-  });
-
-  el("sampleForm").addEventListener("submit", async (evt) => {
-    evt.preventDefault();
-    const out = el("sampleOutput");
-    const fileInput = el("sampleFile");
-    if (!fileInput.files || !fileInput.files[0]) return;
-
-    out.classList.remove("hidden");
-    out.textContent = "Hashing & analyzing artifact...";
-    try {
-      const file = fileInput.files[0];
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-      const contentBase64 = btoa(binary);
-
-      const result = await apiFetch("/api/v1/artifacts/analyze", {
-        method: "POST",
-        body: JSON.stringify({
-          fileName: file.name,
-          contentBase64,
-          runCyberbroHashLookup: el("sampleCyberbro").checked
-        })
-      });
-
-      renderSummaryCard("sampleSummaryCard", {
-        verdict: result.verdict,
-        riskScore: result.riskScore,
-        iocCount: (result.carvedIocs || []).length,
-        extraText: `${result.detectedFileType} · Entropy ${Number(result.shannonEntropy || 0).toFixed(2)} · ${(result.matchedRules || []).length} rule match(es)`
-      });
-
-      out.textContent = JSON.stringify(result, null, 2);
-      await Promise.all([loadCases(), loadAudit()]);
-    } catch (err) {
-      out.textContent = `Error: ${err.message}`;
     }
   });
 

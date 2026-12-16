@@ -1252,11 +1252,9 @@ public static class NineLivesEndpoints
 
         var secOpts = securityOptions.Value;
         var now = DateTimeOffset.UtcNow;
+        // SAML Conditions/@NotOnOrAfter governs the short assertion validation window (typically 5 min in Authentik/Entra),
+        // NOT the authenticated application session lifetime. Use configured SessionTtlMinutes (default 8 hours).
         var sessionExpiry = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
-        if (validation.NotOnOrAfterUtc.HasValue && validation.NotOnOrAfterUtc.Value < sessionExpiry)
-        {
-            sessionExpiry = validation.NotOnOrAfterUtc.Value;
-        }
 
         var principal = new AuthenticatedPrincipal(
             Subject: validation.NameId,

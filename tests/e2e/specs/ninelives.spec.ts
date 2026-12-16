@@ -77,8 +77,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     }
     expect(visibleLoadedLogos).toBeGreaterThan(0);
 
-    // Zero-leak guarantee: all SOC workspace panels & sensitive telemetry pills MUST be hidden
+    // Zero-leak guarantee: all SOC workspace panels, tabs & sensitive telemetry pills MUST be hidden
     const hiddenTestIds = [
+      'primary-tabs',
       'soc-workspace',
       'triage-card',
       'sample-card',
@@ -141,6 +142,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('auth-pill')).toContainText('viewer.entra@contoso.com');
     await expect(page.getByTestId('auth-pill')).toContainText('SocViewer');
+
+    // Verify SAML session uses configured SessionTtlMinutes (not clamped to short SAML Conditions/@NotOnOrAfter)
+    const cookies = await page.context().cookies();
+    const sessionCookie = cookies.find((c) => c.name === 'ninelives_e2e_session' || c.name.includes('session'));
+    expect(sessionCookie, 'Expected session cookie to be issued after SAML login').toBeTruthy();
+    const remainingSeconds = (sessionCookie!.expires ?? 0) - Date.now() / 1000;
+    expect(
+      remainingSeconds,
+      'SAML session cookie should reflect full SessionTtlMinutes (hours), not short assertion Conditions/@NotOnOrAfter'
+    ).toBeGreaterThan(3600);
   });
 
   test('Journey 3 — SocViewer Role Journey (Strict Read-Only)', async ({ page }) => {
@@ -151,16 +162,25 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(login.acsStatus).toBe(302);
 
-    // Read-only views are visible
+    // SocViewer lands directly on Cases & Audit (read-only); write / admin tabs are hidden
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
-    await expect(page.getByTestId('cases-card')).toBeVisible();
-    await expect(page.getByTestId('chambers-card')).toBeVisible();
-    await expect(page.getByTestId('audit-card')).toBeVisible();
+    await expect(page.getByTestId('primary-tabs')).toBeVisible();
+    await expect(page.getByTestId('tab-investigate')).not.toBeVisible();
+    await expect(page.getByTestId('tab-scan')).not.toBeVisible();
+    await expect(page.getByTestId('tab-access')).not.toBeVisible();
 
-    // Write / triage / export / admin UI surfaces MUST be hidden
+    await expect(page.getByTestId('cases-card')).toBeVisible();
+    await expect(page.getByTestId('audit-card')).toBeVisible();
+    await expect(page.getByTestId('export-cef-btn')).not.toBeVisible();
+
+    // Switch to Chambers tab: read-only view visible, launch button hidden
+    await page.getByTestId('tab-chambers').click();
+    await expect(page.getByTestId('chambers-card')).toBeVisible();
+    await expect(page.getByTestId('launch-quick-chamber-btn')).not.toBeVisible();
+
+    // Write / triage / admin UI surfaces MUST be hidden
     await expect(page.getByTestId('triage-card')).not.toBeVisible();
     await expect(page.getByTestId('sample-card')).not.toBeVisible();
-    await expect(page.getByTestId('export-cef-btn')).not.toBeVisible();
     await expect(page.getByTestId('rbac-card')).not.toBeVisible();
 
     // Server-side RBAC enforcement: privileged API calls with valid cookie + CSRF header MUST return 403
@@ -210,23 +230,29 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(login.acsStatus).toBe(302);
 
-    // SocAnalyst sees triage, static malware analysis, and CEF export, but NOT detonation launch or RBAC admin
+    // SocAnalyst lands on Investigate tab, can access Scan File & Cases & Audit (with CEF export), NOT Access or chamber launch
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
+    await expect(page.getByTestId('tab-investigate')).toBeVisible();
+    await expect(page.getByTestId('tab-scan')).toBeVisible();
+    await expect(page.getByTestId('tab-access')).not.toBeVisible();
     await expect(page.getByTestId('triage-card')).toBeVisible();
-    await expect(page.getByTestId('sample-card')).toBeVisible();
-    await expect(page.getByTestId('export-cef-btn')).toBeVisible();
-    await expect(page.getByTestId('launch-neko-wrap')).not.toBeVisible();
     await expect(page.getByTestId('rbac-card')).not.toBeVisible();
 
-    // 1. Fill & submit Phishing & IoC Triage form
+    // Open collapsed Options drawer to confirm auto-launch chamber checkbox is hidden for SocAnalyst
+    await page.locator('#advancedOptions > summary').click();
+    await expect(page.getByTestId('launch-neko-wrap')).not.toBeVisible();
+
+    // 1. Fill & submit Phishing & IoC investigation via the single command bar
     const caseTitle = 'E2E O365 Credential Phishing Triage';
     await page.fill('#caseTitle', caseTitle);
     await page.fill(
-      '#rawInput',
+      '#investigateInput',
       'Suspicious OAuth link hxxps://microsoft-login-verify[.]xyz/oauth?token=abc exploiting CVE-2026-1337'
     );
-    await page.click('#caseForm button[type="submit"]');
+    await page.getByTestId('investigate-submit-btn').click();
 
+    await expect(page.getByTestId('triage-summary-card')).toBeVisible();
+    await page.locator('#triageRawDetails > summary').click();
     const triageOutput = page.locator('#triageOutput');
     await expect(triageOutput).toBeVisible();
     await expect(triageOutput).toContainText('CVE-2026-1337');
@@ -239,10 +265,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(triageJson.caseId).toBeTruthy();
     expect(triageJson.extractedIocs?.length ?? 0).toBeGreaterThanOrEqual(2);
 
-    // Verify new case appears in Investigation Cases table
+    // Switch to Cases & Audit tab: verify new case and CEF export button
+    await page.getByTestId('tab-history').click();
     await expect(page.getByTestId('cases-body')).toContainText(caseTitle);
+    await expect(page.getByTestId('export-cef-btn')).toBeVisible();
 
-    // 2. Upload synthetic suspicious sample via #sampleFile for Static Malware Triage
+    // 2. Switch to Scan File tab and upload synthetic suspicious sample
+    await page.getByTestId('tab-scan').click();
+    await expect(page.getByTestId('sample-card')).toBeVisible();
+
     const sampleContent = Buffer.from(
       [
         'powershell -EncodedCommand SQBFAFgA',
@@ -260,6 +291,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     await page.click('#sampleForm button[type="submit"]');
 
+    await expect(page.getByTestId('sample-summary-card')).toBeVisible();
+    await expect(page.getByTestId('sample-summary-card')).toContainText('Malicious');
+    await page.locator('#sampleRawDetails > summary').click();
     const sampleOutput = page.locator('#sampleOutput');
     await expect(sampleOutput).toBeVisible();
     await expect(sampleOutput).toContainText(expectedSha256);
@@ -307,21 +341,21 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('auth-pill')).toContainText('DetonationOperator');
-    await expect(page.getByTestId('launch-neko-wrap')).toBeVisible();
-    await expect(page.getByTestId('rbac-card')).not.toBeVisible();
+    await expect(page.getByTestId('tab-access')).not.toBeVisible();
 
-    // 1. Submit triage case with Launch Neko Chamber checked (Firefox, 15m TTL)
-    // Use a public IP literal with pre-flight phishing probe unchecked so SsrfGuard validates
-    // deterministically with zero external DNS or network dependency in CI.
+    // 1. Expand Options drawer, enable auto-launch isolated browser (Firefox, 15m TTL), and submit defanged public IP URL
+    // Using defanged hxxps:// skips live outbound HTTP probing while IocExtractor refangs it for SsrfGuard & Neko launch.
+    await page.locator('#advancedOptions > summary').click();
+    await expect(page.getByTestId('launch-neko-wrap')).toBeVisible();
     await page.fill('#caseTitle', 'E2E Ephemeral Neko Detonation');
-    await page.fill('#targetUrl', 'https://93.184.216.34/verify');
-    await page.fill('#rawInput', 'Detonating credential lure at https://93.184.216.34/verify (CVE-2026-4242)');
-    await page.uncheck('#runPhishing');
+    await page.fill('#investigateInput', 'Detonating credential lure at hxxps://93.184.216.34/verify (CVE-2026-4242)');
     await page.check('#launchNeko');
     await page.selectOption('#browserProfile', 'Firefox');
     await page.fill('#chamberTtl', '15');
-    await page.click('#caseForm button[type="submit"]');
+    await page.getByTestId('investigate-submit-btn').click();
 
+    await expect(page.getByTestId('triage-summary-card')).toBeVisible();
+    await page.locator('#triageRawDetails > summary').click();
     const triageOutput = page.locator('#triageOutput');
     await expect(triageOutput).toBeVisible();
     await expect(triageOutput).toContainText('"chambers"');
@@ -332,7 +366,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const chamberId = triageJson.chambers?.[0]?.chamberId;
     expect(chamberId, 'Expected a newly provisioned chamberId in triage response').toBeTruthy();
 
-    // 2. Verify new chamber row appears in chambers-body with Running status, Open Chamber, and Burn Life buttons
+    // 2. Switch to Chambers tab and verify new chamber row with Running status, Open Chamber, and Burn Life buttons
+    await page.getByTestId('tab-chambers').click();
     const chamberRow = page.getByTestId('chambers-body').locator('tr', { hasText: chamberId! });
     await expect(chamberRow).toBeVisible();
     await expect(chamberRow).toContainText('Running');
@@ -375,6 +410,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(chamberRow).toContainText('Burned');
     await expect(chamberRow.getByTestId('burn-chamber-btn')).toHaveCount(0);
 
+    await page.getByTestId('tab-history').click();
     const auditBody = page.getByTestId('audit-body');
     await expect(auditBody).toContainText('chamber.burn');
     await expect(auditBody).toContainText(chamberId!);
@@ -396,7 +432,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('auth-pill')).toContainText('SocAnalyst');
     await expect(page.getByTestId('auth-pill')).toContainText('PlatformAdmin');
 
-    // RBAC Governance Matrix must be visible with all 5 NineLives roles, Entra App Role values & mapped groups summary
+    // Switch to Access tab: RBAC Governance Matrix must be visible with all 5 NineLives roles & Entra App Role values
+    await page.getByTestId('tab-access').click();
     await expect(page.getByTestId('rbac-card')).toBeVisible();
     const rbacMatrixBody = page.getByTestId('rbac-matrix-body');
     await expect(rbacMatrixBody).toBeVisible();
@@ -427,7 +464,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.DETONATION_OPERATOR]).toBe('DetonationOperator');
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.PLATFORM_ADMIN]).toBe('PlatformAdmin');
 
-    // Click Verify Chain and confirm chain-pill displays Verified
+    // Switch to Cases & Audit tab, click Verify Chain and confirm chain-pill displays Verified
+    await page.getByTestId('tab-history').click();
     await page.getByTestId('verify-audit-btn').click();
     await expect(page.getByTestId('chain-pill')).toBeVisible();
     await expect(page.getByTestId('chain-pill')).toContainText('Audit Chain: Verified');
@@ -509,6 +547,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(login.acsStatus).toBe(302);
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
+    await page.getByTestId('tab-history').click();
     await expect(page.getByTestId('cases-body')).toContainText(incidentTitle);
     await expect(page.getByTestId('cases-body')).toContainText('MicrosoftSentinel');
 
@@ -529,7 +568,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(csrfBody.error).toBe('CsrfValidationFailed');
   });
 
-  test('Journey 8 — Responsive Layout Integrity (320px–1280px) & Tactical Side-Rail Navigation', async ({
+  test('Journey 8 — Responsive Layout Integrity (320px–1280px) & Topbar Tab Navigation', async ({
     page
   }) => {
     const viewports = [
@@ -550,7 +589,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       expect(overflow, `Auth gate must not horizontally overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
     }
 
-    // 2. Authenticate as PlatformAdmin and verify authenticated Workbench & side-rail at every Hallmark width
+    // 2. Authenticate as PlatformAdmin and verify clean topbar tab switching & zero overflow across widths
     await page.setViewportSize({ width: 1440, height: 900 });
     const login = await loginViaSamlPost(page, E2E_BASE_URL, {
       email: 'ux.admin@contoso.com',
@@ -560,10 +599,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(login.acsStatus).toBe(302);
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
 
-    // Side-rail navigation activates target link cleanly
-    const auditNavLink = page.locator('.rail-link[data-nav-target="auditCard"]');
-    await auditNavLink.click();
-    await expect(auditNavLink).toHaveClass(/is-active/);
+    // Topbar tab navigation switches cleanly and shows one focused view at a time
+    const historyTab = page.getByTestId('tab-history');
+    await historyTab.click();
+    await expect(historyTab).toHaveClass(/is-active/);
+    await expect(page.getByTestId('cases-card')).toBeVisible();
+    await expect(page.getByTestId('triage-card')).not.toBeVisible();
+
+    const investigateTab = page.getByTestId('tab-investigate');
+    await investigateTab.click();
+    await expect(investigateTab).toHaveClass(/is-active/);
+    await expect(page.getByTestId('triage-card')).toBeVisible();
 
     for (const vp of viewports) {
       await page.setViewportSize(vp);
@@ -572,25 +618,26 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     }
   });
 
-  test('Journey 9 — Interactive Guided Demo & RBAC-Gated Live Threat Intel Preview', async ({
+  test('Journey 9 — 1-Click Phishing Demo & RBAC-Gated Live Threat Intel Preview', async ({
     page
   }) => {
     // 1. Unauthenticated /cyberbro must return 401
     const unauthCyberbro = await page.request.get('/cyberbro');
     expect(unauthCyberbro.status(), 'Unauthenticated /cyberbro must return 401').toBe(401);
 
-    // 2. SocViewer must get 403 on /cyberbro and not see the Live Intel card
+    // 2. SocViewer must get 403 on /cyberbro and not see Investigate or Live Intel card
     const viewerLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
       email: 'viewer.demo@contoso.com',
       displayName: 'Viewer Demo',
       entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]
     });
     expect(viewerLogin.acsStatus).toBe(302);
+    await expect(page.getByTestId('tab-investigate')).not.toBeVisible();
     await expect(page.getByTestId('cyberbro-card')).not.toBeVisible();
     const viewerCyberbro = await page.request.get('/cyberbro');
     expect(viewerCyberbro.status(), 'SocViewer /cyberbro must return 403').toBe(403);
 
-    // 3. Sign in as SocAnalyst and walk through the Interactive Guided Demo -> Live Preview iframe
+    // 3. Sign in as SocAnalyst and run the 1-Click Phishing Demo -> Verdict Card + Live Cyberbro Preview iframe
     await page.getByTestId('logout-btn').click();
     await expect(page.getByTestId('auth-gate')).toBeVisible();
 
@@ -600,21 +647,14 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
     });
     expect(analystLogin.acsStatus).toBe(302);
-    await expect(page.getByTestId('quickstart-hub')).toBeVisible();
+    await expect(page.getByTestId('phishing-demo-btn')).toBeVisible();
     await expect(page.getByTestId('cyberbro-card')).toBeVisible();
 
-    // Start the Guided Demo
-    await page.getByTestId('start-demo-btn').click();
-    await expect(page.getByTestId('demo-banner')).toBeVisible();
+    // Click the 1-Click Phishing Demo button
+    await page.getByTestId('phishing-demo-btn').click();
 
-    // Step 1: Load & Triage sample IoCs
-    await page.getByTestId('demo-next-btn').click();
-    await expect(page.locator('#triageOutput')).toBeVisible();
-    await expect(page.locator('#triageSummaryCard')).toBeVisible();
-    await expect(page.getByTestId('cases-body')).toContainText('Demo: Suspected Credential Phishing Alert');
-
-    // Step 2: Launch Live Threat Intel Preview inside the embedded iframe
-    await page.getByTestId('demo-next-btn').click();
+    // Verdict card + embedded Live Threat Intel iframe appear automatically
+    await expect(page.getByTestId('triage-summary-card')).toBeVisible();
     const previewFrame = page.getByTestId('cyberbro-frame');
     await expect(previewFrame).toBeVisible();
     await expect(previewFrame).toHaveAttribute('src', /\/cyberbro|\/results\//);
@@ -622,8 +662,10 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const frameHandle = page.frameLocator('[data-testid="cyberbro-frame"]');
     await expect(frameHandle.locator('body')).toContainText(/Live Threat Intel Preview|Observable Analysis/i);
 
-    // Confirm audit log captured the live preview launch
-    await page.locator('#verifyAuditBtn').click();
+    // Confirm case & live preview audit entry appear under Cases & Audit
+    await page.getByTestId('tab-history').click();
+    await expect(page.getByTestId('cases-body')).toContainText('Demo: Suspected Credential Phishing Alert');
+    await page.getByTestId('verify-audit-btn').click();
     await expect(page.getByTestId('audit-body')).toContainText('cyberbro.live_ui.open');
   });
 });
