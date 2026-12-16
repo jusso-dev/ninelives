@@ -11,20 +11,34 @@
         Referrer-Policy "no-referrer"
     }
 
+    # Redirect /chambers/<id> without trailing slash so Neko relative asset URLs resolve cleanly
+    @chamber_noslash_q {
+        path_regexp chamber_noslash_q ^/chambers/(chm-[a-z0-9]+)$
+        expression {query} != ""
+    }
+    handle @chamber_noslash_q {
+        redir /chambers/{re.chamber_noslash_q.1}/?{query} 302
+    }
+    @chamber_noslash path_regexp chamber_noslash ^/chambers/(chm-[a-z0-9]+)$
+    handle @chamber_noslash {
+        redir /chambers/{re.chamber_noslash.1}/ 302
+    }
+
     # Dynamic reverse proxy for ephemeral m1k1o/neko browser chambers on detonation_net
     # Container names follow NekoChamberOrchestrator convention: ninelives-chm-<id>
-    @chamber path_regexp chamber ^/chambers/(chm-[a-z0-9]+)(/.*)?$
+    # Neko serves natively under NEKO_SERVER_PATH_PREFIX=/chambers/<id>, so preserve the path.
+    @chamber path_regexp chamber ^/chambers/(chm-[a-z0-9]+)(/.*)$
     handle @chamber {
         forward_auth ninelives-api:8080 {
             uri /api/v1/chambers/{re.chamber.1}/authorize?{query}
             copy_headers Set-Cookie
         }
-        uri strip_prefix /chambers/{re.chamber.1}
         reverse_proxy ninelives-{re.chamber.1}:8080 {
             header_up Host {upstream_hostport}
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto https
+            flush_interval -1
         }
     }
 

@@ -3,6 +3,7 @@
 
   const el = (id) => document.getElementById(id);
   let currentPermissions = new Set();
+  let currentUserEmail = "analyst";
   let cachedCases = [];
   let cachedAuditEntries = [];
   let activeTab = "investigate";
@@ -264,7 +265,22 @@
       const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(chamberId)}/token`, {
         method: "POST"
       });
-      window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
+      if (tok && tok.roomPassword) {
+        try {
+          await fetch(`/chambers/${encodeURIComponent(chamberId)}/api/login`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: currentUserEmail || "analyst",
+              password: tok.roomPassword
+            })
+          });
+        } catch {
+          // Chamber container may still be booting; user can connect directly in the opened tab
+        }
+      }
+      window.open(tok.cleanAccessUrl || tok.accessUrl, "_blank", "noopener,noreferrer");
       await loadAudit();
     } finally {
       if (buttonEl) buttonEl.disabled = false;
@@ -382,6 +398,7 @@
       const status = await apiFetch("/api/v1/auth/status");
       if (status && status.authenticated && status.principal) {
         currentPermissions = new Set(status.permissions || []);
+        currentUserEmail = status.principal.email || "analyst";
 
         const roles = (status.principal.roles || []).join(", ");
         const authPill = el("authPill");

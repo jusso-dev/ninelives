@@ -23,6 +23,9 @@ public sealed class DockerHostConfig
     [JsonPropertyName("CapDrop")]
     public List<string> CapDrop { get; set; } = [];
 
+    [JsonPropertyName("CapAdd")]
+    public List<string>? CapAdd { get; set; }
+
     [JsonPropertyName("SecurityOpt")]
     public List<string> SecurityOpt { get; set; } = [];
 

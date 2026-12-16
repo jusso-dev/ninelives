@@ -80,13 +80,24 @@
 	# Route pattern: /chambers/<chamberId>/* -> http://ninelives-<chamberId>:8080/*
 	# Validate chamber access token via NineLives forward_auth before upgrading
 	# WebSocket/HTTP connections to the chamber container.
-	@chamber path_regexp chamber ^/chambers/(chm-[a-z0-9]+)(/.*)?$
+	@chamber_noslash_q {
+		path_regexp chamber_noslash_q ^/chambers/(chm-[a-z0-9]+)$
+		expression {query} != ""
+	}
+	handle @chamber_noslash_q {
+		redir /chambers/{re.chamber_noslash_q.1}/?{query} 302
+	}
+	@chamber_noslash path_regexp chamber_noslash ^/chambers/(chm-[a-z0-9]+)$
+	handle @chamber_noslash {
+		redir /chambers/{re.chamber_noslash.1}/ 302
+	}
+
+	@chamber path_regexp chamber ^/chambers/(chm-[a-z0-9]+)(/.*)$
 	handle @chamber {
 		forward_auth ninelives-api:8080 {
 			uri /api/v1/chambers/{re.chamber.1}/authorize?{query}
 			copy_headers Set-Cookie
 		}
-		uri strip_prefix /chambers/{re.chamber.1}
 		reverse_proxy ninelives-{re.chamber.1}:8080 {
 			header_up Host {upstream_hostport}
 			header_up X-Real-IP {remote_host}

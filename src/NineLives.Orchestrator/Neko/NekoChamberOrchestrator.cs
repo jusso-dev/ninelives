@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
@@ -23,6 +24,12 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<NekoChamberOrchestrator> _logger;
     private readonly SemaphoreSlim _allocationLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, string> _ephemeralRoomPasswords = new(StringComparer.Ordinal);
+
+    public string? TryGetEphemeralRoomPassword(string chamberId)
+    {
+        return _ephemeralRoomPasswords.TryGetValue(chamberId, out var pwd) ? pwd : null;
+    }
 
     public NekoChamberOrchestrator(
         IHttpClientFactory httpClientFactory,
@@ -144,7 +151,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             }
 
             var publicBase = _options.PublicBaseUrl.TrimEnd('/');
-            var accessUrl = $"{publicBase}/{chamberId}";
+            var accessUrl = $"{publicBase}/{chamberId}/";
+            _ephemeralRoomPasswords[chamberId] = adminPassword;
 
             chamber = new DetonationChamber(
                 ChamberId: chamberId,
@@ -227,6 +235,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         {
             await KillAndForceRemoveDockerContainerAsync(chamber.ContainerId, ct).ConfigureAwait(false);
         }
+
+        _ephemeralRoomPasswords.TryRemove(chamber.ChamberId, out _);
 
         var burnedChamber = chamber with
         {
@@ -342,6 +352,9 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             "NEKO_SERVER_BIND=0.0.0.0:8080",
             "NEKO_SERVER_PROXY=true",
             $"NEKO_SERVER_PATH_PREFIX=/chambers/{chamberId}",
+            "NEKO_SESSION_COOKIE_ENABLED=true",
+            $"NEKO_SESSION_COOKIE_PATH=/chambers/{chamberId}",
+            "NEKO_SESSION_IMPLICIT_HOSTING=true",
             "NO_PROXY=localhost,127.0.0.1",
             "no_proxy=localhost,127.0.0.1"
         };
@@ -397,6 +410,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             HostConfig = new DockerHostConfig
             {
                 CapDrop = ["ALL"],
+                CapAdd = ["SETUID", "SETGID", "CHOWN", "DAC_OVERRIDE"],
                 SecurityOpt = ["no-new-privileges:true"],
                 Memory = _options.ContainerMemoryLimitBytes,
                 MemorySwap = _options.ContainerMemoryLimitBytes, // Disables swap leakage of malware memory

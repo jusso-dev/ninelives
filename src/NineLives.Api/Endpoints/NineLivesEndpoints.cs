@@ -535,6 +535,8 @@ public static class NineLivesEndpoints
             string chamberId,
             IAuditAndCaseStore store,
             ISessionTokenService sessionService,
+            INekoChamberOrchestrator orchestrator,
+            IOptions<NineLivesSecurityOptions> securityOptions,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersAccess))
@@ -555,6 +557,7 @@ public static class NineLivesEndpoints
             }
 
             var token = sessionService.IssueChamberAccessToken(chamber.ChamberId, principal!.Email, tokenExpiry);
+            AppendChamberCookie(http, securityOptions.Value, chamber.ChamberId, token, tokenExpiry);
 
             await store.AppendAuditAsync(
                 actor: principal.Email,
@@ -568,11 +571,16 @@ public static class NineLivesEndpoints
                 detailsJson: SerializeDetails("expiresAtUtc", tokenExpiry.ToString("O")),
                 ct: ct);
 
+            var cleanAccessUrl = chamber.AccessUrl.EndsWith('/') ? chamber.AccessUrl : chamber.AccessUrl + "/";
+            var roomPassword = orchestrator.TryGetEphemeralRoomPassword(chamber.ChamberId);
+
             return Results.Ok(new ChamberAccessTokenResponse(
                 ChamberId: chamber.ChamberId,
-                AccessUrl: $"{chamber.AccessUrl}?token={Uri.EscapeDataString(token)}",
+                AccessUrl: $"{cleanAccessUrl}?token={Uri.EscapeDataString(token)}",
                 EphemeralToken: token,
-                ExpiresAtUtc: tokenExpiry));
+                ExpiresAtUtc: tokenExpiry,
+                CleanAccessUrl: cleanAccessUrl,
+                RoomPassword: roomPassword));
         });
 
         app.MapPost("/api/v1/chambers/{chamberId}/burn", async (
@@ -863,13 +871,17 @@ public static class NineLivesEndpoints
             return;
         }
 
+        var cookiePath = opts.ChamberCookieName.StartsWith("__Host-", StringComparison.Ordinal)
+            ? "/"
+            : $"/chambers/{chamberId}";
+
         http.Response.Cookies.Append(opts.ChamberCookieName, token, new CookieOptions
         {
             HttpOnly = true,
             Secure = opts.RequireHttpsCookies,
             SameSite = SameSiteMode.Lax,
             Expires = expiresAt,
-            Path = $"/chambers/{chamberId}",
+            Path = cookiePath,
             IsEssential = true
         });
     }
