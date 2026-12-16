@@ -104,6 +104,21 @@
 
         const actionTd = document.createElement("td");
         if (ch.status === "Running") {
+          const btnWrap = document.createElement("div");
+          btnWrap.className = "btn-group";
+
+          const openBtn = document.createElement("button");
+          openBtn.className = "btn btn-primary";
+          openBtn.type = "button";
+          openBtn.textContent = "Open Chamber";
+          openBtn.addEventListener("click", async () => {
+            const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/token`, {
+              method: "POST"
+            });
+            window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
+            await loadAudit();
+          });
+
           const burnBtn = document.createElement("button");
           burnBtn.className = "btn btn-danger";
           burnBtn.type = "button";
@@ -115,7 +130,8 @@
             });
             await Promise.all([loadChambers(), loadHealth(), loadAudit()]);
           });
-          actionTd.appendChild(burnBtn);
+          btnWrap.append(openBtn, burnBtn);
+          actionTd.appendChild(btnWrap);
         } else {
           actionTd.className = "muted";
           actionTd.textContent = ch.burnReason || "Burned";

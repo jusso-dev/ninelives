@@ -61,6 +61,7 @@ public sealed class Saml2Options
     [
         "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
         "http://schemas.microsoft.com/ws/2008/06/identity/claims/role",
+        "http://schemas.xmlsoap.org/claims/Group",
         "groups",
         "roles"
     ];

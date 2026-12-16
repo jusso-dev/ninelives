@@ -333,6 +333,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             $"NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD={adminPassword}",
             $"NEKO_MEMBER_MULTIUSER_USER_PASSWORD={userPassword}",
             "NEKO_SERVER_BIND=0.0.0.0:8080",
+            "NEKO_SERVER_PROXY=true",
+            $"NEKO_SERVER_PATH_PREFIX=/chambers/{chamberId}",
             "NO_PROXY=localhost,127.0.0.1",
             "no_proxy=localhost,127.0.0.1"
         };

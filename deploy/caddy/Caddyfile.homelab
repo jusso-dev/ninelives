@@ -1,0 +1,36 @@
+{
+    auto_https off
+    admin off
+}
+
+:4445 {
+    # Security headers (TLS is terminated by Tailscale Serve on :8490)
+    header {
+        -Server
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+    }
+
+    # Dynamic reverse proxy for ephemeral m1k1o/neko browser chambers on detonation_net
+    # Container names follow NekoChamberOrchestrator convention: ninelives-chm-<id>
+    @chamber path_regexp chamber ^/chambers/(chm-[a-z0-9]+)(/.*)?$
+    handle @chamber {
+        uri strip_prefix /chambers/{re.chamber.1}
+        reverse_proxy ninelives-{re.chamber.1}:8080 {
+            header_up Host {upstream_hostport}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    # Main NineLives .NET 11 Native AOT API, SAML 2.0 SP, and SOC Console
+    handle {
+        reverse_proxy ninelives-api:8080 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto https
+        }
+    }
+}

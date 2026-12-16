@@ -104,13 +104,15 @@ public static class NineLivesEndpoints
 
     private static void MapSamlAndAuth(WebApplication app)
     {
-        app.MapGet("/saml/metadata", (ISaml2ServiceProvider saml) =>
+        var metadataHandler = (ISaml2ServiceProvider saml) =>
         {
             var xml = saml.BuildServiceProviderMetadataXml();
             return Results.Text(xml, "application/samlmetadata+xml; charset=utf-8");
-        });
+        };
+        app.MapGet("/saml/metadata", metadataHandler);
+        app.MapGet("/api/auth/saml/metadata", metadataHandler);
 
-        app.MapGet("/saml/login", async (
+        var loginHandler = async (
             HttpContext http,
             ISaml2ServiceProvider saml,
             IOptions<Saml2Options> samlOptions,
@@ -144,9 +146,11 @@ public static class NineLivesEndpoints
                 ct: ct);
 
             return Results.Redirect(authnRequest.RedirectUrl, permanent: false);
-        });
+        };
+        app.MapGet("/saml/login", loginHandler);
+        app.MapGet("/api/auth/saml/login", loginHandler);
 
-        app.MapPost("/saml/acs", async (
+        var acsHandler = async (
             HttpContext http,
             ISaml2ServiceProvider saml,
             ISessionTokenService sessionService,
@@ -223,9 +227,11 @@ public static class NineLivesEndpoints
 
             var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
             return Results.Redirect(redirectTarget, permanent: false);
-        });
+        };
+        app.MapPost("/saml/acs", acsHandler);
+        app.MapPost("/api/auth/saml/acs", acsHandler);
 
-        app.MapMethods("/saml/slo", ["GET", "POST"], async (
+        var sloHandler = async (
             HttpContext http,
             IOptions<NineLivesSecurityOptions> securityOptions,
             IAuditAndCaseStore store,
@@ -247,7 +253,9 @@ public static class NineLivesEndpoints
                 ct: ct);
 
             return Results.Redirect("/", permanent: false);
-        });
+        };
+        app.MapMethods("/saml/slo", ["GET", "POST"], sloHandler);
+        app.MapMethods("/api/auth/saml/slo", ["GET", "POST"], sloHandler);
 
         app.MapGet("/api/v1/auth/status", (
             HttpContext http,
@@ -886,7 +894,7 @@ public static class NineLivesEndpoints
         {
             HttpOnly = true,
             Secure = opts.RequireHttpsCookies,
-            SameSite = SameSiteMode.Strict,
+            SameSite = SameSiteMode.Lax,
             Expires = expiresAt,
             Path = "/",
             IsEssential = true
@@ -899,7 +907,7 @@ public static class NineLivesEndpoints
         {
             HttpOnly = true,
             Secure = opts.RequireHttpsCookies,
-            SameSite = SameSiteMode.Strict,
+            SameSite = SameSiteMode.Lax,
             Path = "/"
         });
     }
