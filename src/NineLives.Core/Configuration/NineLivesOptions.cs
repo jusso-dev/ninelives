@@ -11,8 +11,11 @@ public sealed class NineLivesSecurityOptions
     public string SessionEncryptionKeyBase64 { get; set; } = string.Empty;
 
     public string SessionCookieName { get; set; } = "__Host-ninelives_session";
+    public string ChamberCookieName { get; set; } = "__Host-ninelives_chamber";
     public int SessionTtlMinutes { get; set; } = 480;
     public bool RequireHttpsCookies { get; set; } = true;
+    public bool RequireAuthForMetrics { get; set; } = false;
+    public List<string> TrustedProxyCidrs { get; set; } = ["127.0.0.1/32", "::1/128", "10.219.1.0/28"];
 
     /// <summary>
     /// Allows local developer bootstrap login (/api/v1/auth/dev-login). MUST remain false in production.

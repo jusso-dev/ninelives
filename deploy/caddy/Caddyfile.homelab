@@ -15,6 +15,10 @@
     # Container names follow NekoChamberOrchestrator convention: ninelives-chm-<id>
     @chamber path_regexp chamber ^/chambers/(chm-[a-z0-9]+)(/.*)?$
     handle @chamber {
+        forward_auth ninelives-api:8080 {
+            uri /api/v1/chambers/{re.chamber.1}/authorize?{query}
+            copy_headers Set-Cookie
+        }
         uri strip_prefix /chambers/{re.chamber.1}
         reverse_proxy ninelives-{re.chamber.1}:8080 {
             header_up Host {upstream_hostport}

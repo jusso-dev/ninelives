@@ -53,6 +53,7 @@ services:
       Security__SessionEncryptionKeyBase64: "${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:?Set 32-byte base64 key in .env}"
       Security__SessionCookieName: "__Host-ninelives_session"
       Security__RequireHttpsCookies: "true"
+      Security__RequireAuthForMetrics: "true"
       Security__EnableDevBootstrapAuth: "false"
       Security__RateLimitRequestsPerMinute: "180"
       # Enterprise SAML 2.0 SSO (BlakID / Authentik Provider #3)
@@ -107,11 +108,16 @@ services:
     restart: unless-stopped
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
     networks:
       - internal_net
-      - detonation_net
+      - cti_egress_net
 
   docker-proxy:
     image: tecnativa/docker-socket-proxy:latest
@@ -165,6 +171,7 @@ services:
       - no-new-privileges:true
     networks:
       - detonation_net
+      - cti_egress_net
 
 volumes:
   ninelives_data:
@@ -188,3 +195,9 @@ networks:
     ipam:
       config:
         - subnet: 10.219.3.0/26
+  cti_egress_net:
+    name: ninelives_cti_egress_net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.219.4.0/28

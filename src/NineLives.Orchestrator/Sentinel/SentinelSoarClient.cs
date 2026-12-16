@@ -329,7 +329,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
         sb.AppendLine();
         sb.AppendLine($"| Verdict | Risk Score | Severity | Extracted IoCs |");
         sb.AppendLine($"| :--- | :--- | :--- | :--- |");
-        sb.AppendLine($"| {verdictBadge} | **{investigationCase.RiskScore}/100** | `{investigationCase.Severity}` | {investigationCase.ExtractedIocs.Count} |");
+        sb.AppendLine($"| {verdictBadge} | **{investigationCase.RiskScore}/100** | `{SanitizeMarkdownCell(investigationCase.Severity)}` | {investigationCase.ExtractedIocs.Count} |");
         sb.AppendLine();
 
         // Defanged IoCs
@@ -355,11 +355,14 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
             sb.AppendLine("#### Phishing & URL Inspection");
             foreach (var inspection in investigationCase.PhishingInspections)
             {
-                var findingSummary = inspection.Findings.Count > 0
+                var safeOriginalUrl = SanitizeMarkdownCell(inspection.OriginalUrl);
+                var rawFindingSummary = inspection.Findings.Count > 0
                     ? string.Join("; ", inspection.Findings.Take(3))
                     : (inspection.BlockedReason ?? "No high-risk signals");
+                var findingSummary = SanitizeMarkdownCell(rawFindingSummary);
+                var urlPrefix = string.IsNullOrEmpty(safeOriginalUrl) ? string.Empty : $"`{safeOriginalUrl}` — ";
                 sb.AppendLine(
-                    $"- **{inspection.Verdict}** (Score {inspection.RiskScore}/100, HTTP {inspection.HttpStatusCode}, " +
+                    $"- {urlPrefix}**{inspection.Verdict}** (Score {inspection.RiskScore}/100, HTTP {inspection.HttpStatusCode}, " +
                     $"Redirects: {inspection.RedirectChain.Count}, Punycode: {inspection.IsPunycode}) — {findingSummary}");
             }
 
@@ -372,11 +375,13 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
             sb.AppendLine("#### Static Malware Artifact Analysis");
             foreach (var artifact in investigationCase.ArtifactAnalyses)
             {
+                var safeFileName = SanitizeMarkdownCell(artifact.FileName);
+                var safeFileType = SanitizeMarkdownCell(artifact.DetectedFileType);
                 var yaraList = artifact.MatchedRules.Count > 0
-                    ? string.Join(", ", artifact.MatchedRules.Select(r => $"`{r.RuleName}` ({r.Severity})"))
+                    ? string.Join(", ", artifact.MatchedRules.Select(r => $"`{SanitizeMarkdownCell(r.RuleName)}` ({SanitizeMarkdownCell(r.Severity)})"))
                     : "None";
                 sb.AppendLine(
-                    $"- **{artifact.FileName}** (`{artifact.DetectedFileType}`, {artifact.SizeBytes} bytes, Entropy: {artifact.ShannonEntropy:F2}) — " +
+                    $"- **{safeFileName}** (`{safeFileType}`, {artifact.SizeBytes} bytes, Entropy: {artifact.ShannonEntropy:F2}) — " +
                     $"SHA-256: `{artifact.Sha256}` | Verdict: **{artifact.Verdict}** ({artifact.RiskScore}/100) | YARA: {yaraList}");
             }
 
@@ -400,12 +405,12 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
 
                 foreach (var hit in flagged)
                 {
-                    sb.AppendLine($"  - `{hit.EngineName}` ({hit.Verdict}): {hit.Summary}");
+                    sb.AppendLine($"  - `{SanitizeMarkdownCell(hit.EngineName)}` ({hit.Verdict}): {SanitizeMarkdownCell(hit.Summary)}");
                 }
             }
             else
             {
-                sb.AppendLine($"- _Cyberbro enrichment incomplete_: {cyberbro.ErrorMessage ?? "Unavailable"}");
+                sb.AppendLine($"- _Cyberbro enrichment incomplete_: {SanitizeMarkdownCell(cyberbro.ErrorMessage ?? "Unavailable")}");
             }
 
             sb.AppendLine();
@@ -583,6 +588,36 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
         }
 
         return types;
+    }
+
+    /// <summary>
+    /// Strips Markdown control/injection characters (\r, \n, `, [, ], | and other control chars)
+    /// and bounds length before interpolating untrusted values into Sentinel Markdown comments.
+    /// </summary>
+    public static string SanitizeMarkdownCell(string? value, int maxLength = 256)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var limit = maxLength > 0 ? maxLength : 256;
+        var sb = new StringBuilder(Math.Min(value.Length, limit));
+        foreach (var ch in value)
+        {
+            if (ch is '\r' or '\n' or '`' or '[' or ']' or '|' || char.IsControl(ch))
+            {
+                continue;
+            }
+
+            sb.Append(ch);
+            if (sb.Length >= limit)
+            {
+                break;
+            }
+        }
+
+        return sb.ToString().Trim();
     }
 
     private static string EscapeStixValue(string raw) =>

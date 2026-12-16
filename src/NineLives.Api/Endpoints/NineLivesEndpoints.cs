@@ -66,8 +66,19 @@ public static class NineLivesEndpoints
             return Results.Ok(verification);
         });
 
-        app.MapGet("/metrics", async (IAuditAndCaseStore store, CancellationToken ct) =>
+        app.MapGet("/metrics", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            IOptions<NineLivesSecurityOptions> securityOptions,
+            CancellationToken ct) =>
         {
+            if (securityOptions.Value.RequireAuthForMetrics &&
+                RequireRole(http, out var _, out var errorResult,
+                    NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.SoarAutomation, NineLivesRoles.PlatformAdmin))
+            {
+                return errorResult!;
+            }
+
             var activeChambers = await store.ListChambersAsync(activeOnly: true, ct);
             var allChambers = await store.ListChambersAsync(activeOnly: false, ct);
             var cases = await store.ListCasesAsync(limit: 500, ct);
@@ -421,6 +432,8 @@ public static class NineLivesEndpoints
                 : Results.Ok(chamber);
         });
 
+        app.MapGet("/api/v1/chambers/{chamberId}/authorize", HandleChamberAuthorize);
+
         app.MapPost("/api/v1/chambers/launch", async (
             HttpContext http,
             LaunchChamberRequest request,
@@ -445,6 +458,10 @@ public static class NineLivesEndpoints
                     ct: ct);
 
                 return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
             catch (InvalidOperationException ex)
             {
@@ -769,6 +786,157 @@ public static class NineLivesEndpoints
             SameSite = SameSiteMode.Lax,
             Path = "/"
         });
+    }
+
+    private static void AppendChamberCookie(
+        HttpContext http,
+        NineLivesSecurityOptions opts,
+        string chamberId,
+        string token,
+        DateTimeOffset expiresAt)
+    {
+        if (string.IsNullOrWhiteSpace(opts.ChamberCookieName))
+        {
+            return;
+        }
+
+        http.Response.Cookies.Append(opts.ChamberCookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = opts.RequireHttpsCookies,
+            SameSite = SameSiteMode.Lax,
+            Expires = expiresAt,
+            Path = $"/chambers/{chamberId}",
+            IsEssential = true
+        });
+    }
+
+    private static async Task<IResult> HandleChamberAuthorize(
+        HttpContext http,
+        string chamberId,
+        IAuditAndCaseStore store,
+        ISessionTokenService sessionService,
+        IOptions<NineLivesSecurityOptions> securityOptions,
+        CancellationToken ct)
+    {
+        var chamber = await store.GetChamberAsync(chamberId, ct);
+        if (chamber is null)
+        {
+            return Results.Json(
+                new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status404NotFound);
+        }
+
+        if (chamber.Status != ChamberStatus.Running || chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+        {
+            return Results.Json(
+                new ErrorResponse("ChamberUnavailable", "Chamber is not running or has expired."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var secOpts = securityOptions.Value;
+
+        // (a) Short-lived AES-256-GCM chamber access token via ?token=, X-NineLives-Chamber-Token, or chamber cookie
+        var queryToken = http.Request.Query["token"].ToString();
+        var headerToken = http.Request.Headers[NineLivesAuthKeys.ChamberTokenHeaderName].ToString();
+        string? cookieToken = null;
+        if (!string.IsNullOrWhiteSpace(secOpts.ChamberCookieName))
+        {
+            http.Request.Cookies.TryGetValue(secOpts.ChamberCookieName, out cookieToken);
+        }
+
+        if (!string.IsNullOrWhiteSpace(queryToken) &&
+            sessionService.ValidateChamberAccessToken(queryToken, chamber.ChamberId, out var querySubject))
+        {
+            AppendChamberCookie(http, secOpts, chamber.ChamberId, queryToken.Trim(), chamber.ExpiresAtUtc);
+            var subject = querySubject ?? "chamber-token";
+            http.Response.Headers["X-NineLives-Subject"] = subject;
+            return Results.Ok(new Dictionary<string, string>
+            {
+                ["status"] = "authorized",
+                ["chamberId"] = chamber.ChamberId,
+                ["subject"] = subject
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(headerToken) &&
+            sessionService.ValidateChamberAccessToken(headerToken, chamber.ChamberId, out var headerSubject))
+        {
+            AppendChamberCookie(http, secOpts, chamber.ChamberId, headerToken.Trim(), chamber.ExpiresAtUtc);
+            var subject = headerSubject ?? "chamber-token";
+            http.Response.Headers["X-NineLives-Subject"] = subject;
+            return Results.Ok(new Dictionary<string, string>
+            {
+                ["status"] = "authorized",
+                ["chamberId"] = chamber.ChamberId,
+                ["subject"] = subject
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(cookieToken) &&
+            sessionService.ValidateChamberAccessToken(cookieToken, chamber.ChamberId, out var cookieSubject))
+        {
+            var subject = cookieSubject ?? "chamber-token";
+            http.Response.Headers["X-NineLives-Subject"] = subject;
+            return Results.Ok(new Dictionary<string, string>
+            {
+                ["status"] = "authorized",
+                ["chamberId"] = chamber.ChamberId,
+                ["subject"] = subject
+            });
+        }
+
+        // (b) Authenticated NineLives session principal with DetonationOperator or PlatformAdmin role
+        var principal = http.GetPrincipal();
+        if (principal is not null)
+        {
+            if (principal.HasRole(NineLivesRoles.DetonationOperator, NineLivesRoles.PlatformAdmin))
+            {
+                http.Response.Headers["X-NineLives-Subject"] = principal.Email;
+                return Results.Ok(new Dictionary<string, string>
+                {
+                    ["status"] = "authorized",
+                    ["chamberId"] = chamber.ChamberId,
+                    ["subject"] = principal.Email
+                });
+            }
+
+            await store.AppendAuditAsync(
+                actor: principal.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "chamber.authorize.denied",
+                resourceType: "DetonationChamber",
+                resourceId: chamber.ChamberId,
+                outcome: "Denied",
+                detailsJson: SerializeDetails("reason", $"Insufficient role '{principal.PrimaryRole}' for detonation chamber access."),
+                ct: ct);
+
+            return Results.Json(
+                new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. DetonationOperator or PlatformAdmin required."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        await store.AppendAuditAsync(
+            actor: "anonymous",
+            actorRole: "None",
+            authMethod: "ChamberToken",
+            sourceIp: http.GetClientIp(),
+            action: "chamber.authorize.denied",
+            resourceType: "DetonationChamber",
+            resourceId: chamber.ChamberId,
+            outcome: "Denied",
+            detailsJson: SerializeDetails("reason", "Valid chamber access token or DetonationOperator session required."),
+            ct: ct);
+
+        return Results.Json(
+            new ErrorResponse("Unauthorized", "Valid chamber access token or DetonationOperator session required."),
+            NineLivesJsonContext.Default.ErrorResponse,
+            statusCode: StatusCodes.Status401Unauthorized);
     }
 
     private static bool IsSafeRelativePath(string? path)

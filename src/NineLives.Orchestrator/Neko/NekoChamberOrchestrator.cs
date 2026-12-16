@@ -316,6 +316,13 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         string createdBy,
         DateTimeOffset expiresAtUtc)
     {
+        if (targetUrl is not null && targetUrl.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+        {
+            throw new ArgumentException(
+                "Target URL must not contain CR, LF, or NUL control characters.",
+                nameof(targetUrl));
+        }
+
         var image = profile switch
         {
             NekoBrowserProfile.Firefox => _options.FirefoxImage,
@@ -398,6 +405,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 ShmSize = _options.ShmSizeBytes,
                 AutoRemove = false, // Explicit force-remove with ?force=true&v=true on burn
                 NetworkMode = _options.NetworkName,
+                // Sinkhole container UDP/53 DNS when egress proxy is enforced so malware cannot exfiltrate via DNS tunneling
+                Dns = !string.IsNullOrWhiteSpace(_options.EgressProxyUrl) ? ["127.0.0.1"] : null,
                 PortBindings = portBindings
             }
         };

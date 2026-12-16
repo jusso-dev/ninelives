@@ -9,13 +9,15 @@
   }
 
   async function apiFetch(url, options = {}) {
+    const { headers: customHeaders, ...restOptions } = options;
     const response = await fetch(url, {
       credentials: "same-origin",
+      ...restOptions,
       headers: {
         "Content-Type": "application/json",
-        ...(options.headers || {})
-      },
-      ...options
+        "X-Requested-With": "NineLives",
+        ...(customHeaders || {})
+      }
     });
     const text = await response.text();
     let json = null;

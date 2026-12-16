@@ -8,6 +8,20 @@ NineLives is built from the ground up as a **security-first** SOC detonation and
 
 ## Security Architecture & Threat Model Mitigations
 
+> **Full STRIDE Threat Model & DFD:** See [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md) for the complete Data Flow Diagram (`TB-1`–`TB-6`, `DF-01`–`DF-12`), STRIDE Threat Matrix (`T-01`–`T-14`), Residual Risk Register, and Production Azure Hardening Checklist.
+
+### Verified Codebase Security Audit Remediations (`TM-01` – `TM-07`)
+
+| Finding | Severity | Remediation Implemented | Status |
+| :--- | :--- | :--- | :--- |
+| **TM-01** | High | Enforced mandatory Caddy `forward_auth` against `GET /api/v1/chambers/{chamberId}/authorize` with scoped chamber cookies, closing unauthenticated Neko chamber reverse-proxy bypass. | **FIXED** |
+| **TM-02** | High | Isolated unauthenticated `cyberbro` onto a dedicated `cti_egress_net` (`10.219.4.0/28`), removing it from `detonation_net` to eliminate lateral movement from compromised chambers. | **FIXED** |
+| **TM-03** | High | Hardened Neko containers with `Dns=["127.0.0.1"]` sinkhole and `targetUrl` control-character rejection; updated Squid 6 ACLs to block `10.219.0.0/16`, RFC1918, IMDS, and Tailnet; scoped Cyberbro to minimal capabilities (`SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE`). | **FIXED** |
+| **TM-04** | High | Added `CsrfOriginValidationMiddleware` validating `Origin`/`Referer` and requiring `X-Requested-With: NineLives` on cookie-authenticated state-changing APIs. | **FIXED** |
+| **TM-05** | Medium-High | Added a bounded single-use replay cache in `SentinelHmacValidator` preventing HMAC webhook replay within the ±5-minute timestamp skew window. | **FIXED** |
+| **TM-06** | Medium | Added Markdown sanitization & IOC defanging in `SentinelSoarClient` and gated `/metrics` behind authentication (`Security:RequireAuthForMetrics`, default `true`). | **FIXED** |
+| **TM-07** | Medium | Implemented `Security:TrustedProxyCidrs` CIDR-validated proxy header extraction in `GetClientIp()`, preventing spoofed `X-Forwarded-For`/`X-Real-IP` headers while preserving real client IPs behind Caddy/WAF. | **FIXED** |
+
 ### 1. SAML 2.0 Authentication & XML Hardening (XSW / XXE / Replay)
 | Threat | Mitigation in NineLives |
 | :--- | :--- |

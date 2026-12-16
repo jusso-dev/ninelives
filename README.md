@@ -16,30 +16,9 @@ Instead of analysts clicking phishing links or inspecting suspicious payloads on
 
 ## Architecture Overview
 
-```mermaid
-flowchart LR
-    Analyst["SOC Analyst (HTTPS + WebRTC)"] --> Caddy["Caddy 2 TLS Edge"]
-    Entra["Entra ID (SAML 2.0)"] <--> Analyst
-    Sentinel["Microsoft Sentinel Playbooks"] -->|"HMAC-SHA256 Webhook"| Caddy
+![NineLives Enterprise Microsoft Azure Hosting Architecture](./docs/diagrams/azure-hosting-architecture.png)
 
-    Caddy --> Api["NineLives API (.NET 11 Native AOT)"]
-
-    subgraph InternalNet["internal_net (internal: true)"]
-        Api --> Cyberbro["Cyberbro CTI"]
-        Api --> Proxy["Docker Socket Proxy (Least Privilege)"]
-        Api --> Ledger[("SQLite + SHA-256 Audit Ledger")]
-    end
-
-    subgraph DetonationNet["ninelives_detonation_net"]
-        Proxy -->|"Spawn / Burn"| Neko["Ephemeral m1k1o/neko Chambers"]
-        Neko --> Squid["Hardened Squid Egress Proxy (RFC1918 & IMDS Blocked)"]
-    end
-
-    Api -->|"Comments + STIX TI + Audit DCR"| Sentinel
-    Squid -->|"Audited Public Web"| Targets["Phishing / Malware Targets"]
-```
-
-For full network segmentation diagrams, sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
+For full **Azure Enterprise** & **Homelab Docker Compose** network segmentation, detonation sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md). For the formal **STRIDE Threat Model**, Data Flow Diagram, and verified security audit remediations (`TM-01`–`TM-07`), see [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
 
 ---
 
@@ -137,18 +116,20 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 
 ## Documentation & Guides
 
-- **System & Network Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
+- **System & Azure Hosting Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
+- **STRIDE Threat Model, DFD & Security Audit (`TM-01`–`TM-07`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)
 - **Microsoft Entra ID SAML 2.0 SSO Guide:** [`docs/SAML_ENTRA_ID.md`](./docs/SAML_ENTRA_ID.md)
 - **Microsoft Sentinel SOAR Playbooks & Audit DCR:** [`docs/SENTINEL_SOAR.md`](./docs/SENTINEL_SOAR.md)
-- **Security Policy & Threat Model:** [`SECURITY.md`](./SECURITY.md)
+- **Security Policy & Vulnerability Reporting:** [`SECURITY.md`](./SECURITY.md)
 - **Sentinel KQL Analytics & Hunting Pack:** [`deploy/sentinel/kql/ninelives-hunting.kql`](./deploy/sentinel/kql/ninelives-hunting.kql)
 
 ---
 
 ## Security Highlights
 
+- **Verified Threat-Model Hardening (`TM-01`–`TM-07`):** Mandatory Caddy `forward_auth` chamber authorization (`/api/v1/chambers/{chamberId}/authorize`), dedicated `cti_egress_net` (`10.219.4.0/28`) isolation for Cyberbro, `Dns=["127.0.0.1"]` sinkhole on Neko chambers, `CsrfOriginValidationMiddleware` (`X-Requested-With: NineLives`), single-use Sentinel HMAC replay cache, Markdown-sanitized Sentinel comments, auth-gated `/metrics`, and `TrustedProxyCidrs` real client IP extraction.
 - **No Direct Docker Socket:** `ninelives-api` talks only to `tecnativa/docker-socket-proxy` over `internal_net` with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, `BUILD=0`.
-- **Zero-Trust Egress:** All detonation chambers route through hardened Squid (`deploy/squid/squid.conf`) blocking RFC1918, loopback, IPv6 ULA, and cloud metadata (`169.254.169.254`), while streaming JSON egress logs.
+- **Zero-Trust Egress:** All detonation chambers route through hardened Squid 6 (`deploy/squid/squid.conf`) or Azure Firewall blocking RFC1918, `10.219.0.0/16`, loopback, IPv6 ULA, Tailnet, and cloud metadata (`169.254.169.254`), while streaming JSON egress logs.
 - **Chiseled Non-Root API:** No shell, no curl, no JIT, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`.
 - **Cryptographic Integrity:** SHA-256 hash-chained audit ledger mirrored to Microsoft Sentinel `NineLivesAudit_CL` with automated chain-break KQL detection.
 

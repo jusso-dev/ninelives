@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +21,7 @@ public static class NineLivesAuthKeys
     public const string Principal = "NineLives.AuthenticatedPrincipal";
     public const string ClientIp = "NineLives.ClientIp";
     public const string ApiKeyHeaderName = "X-Api-Key";
+    public const string ChamberTokenHeaderName = "X-NineLives-Chamber-Token";
     public const string SentinelSignatureHeaderName = "X-NineLives-Signature";
     public const string SentinelTimestampHeaderName = "X-NineLives-Timestamp";
 }
@@ -246,7 +248,8 @@ public sealed class NineLivesAuthMiddleware
     public Task InvokeAsync(HttpContext context)
     {
         var opts = _options.Value;
-        var clientIp = context.GetClientIp();
+        var clientIp = ResolveClientIp(context, opts.TrustedProxyCidrs);
+        context.Items[NineLivesAuthKeys.ClientIp] = clientIp;
         AuthenticatedPrincipal? principal = null;
 
         // 1. Encrypted session cookie
@@ -382,6 +385,322 @@ public sealed class NineLivesAuthMiddleware
 
         var identity = new ClaimsIdentity(claims, authenticationType: principal.AuthMethod);
         return new ClaimsPrincipal(identity);
+    }
+
+    /// <summary>
+    /// Resolves the authoritative client IP address. Forwarded headers (X-Real-IP, X-Forwarded-For)
+    /// are honored ONLY when the immediate TCP peer (RemoteIpAddress) belongs to a configured TrustedProxyCidrs range.
+    /// </summary>
+    public static string ResolveClientIp(HttpContext context, IReadOnlyList<string>? trustedProxyCidrs)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var remoteIp = context.Connection.RemoteIpAddress;
+        if (remoteIp is null)
+        {
+            return "unknown";
+        }
+
+        if (remoteIp.IsIPv4MappedToIPv6)
+        {
+            remoteIp = remoteIp.MapToIPv4();
+        }
+
+        if (IsTrustedProxy(remoteIp, trustedProxyCidrs))
+        {
+            if (context.Request.Headers.TryGetValue("X-Real-IP", out var realIpValues))
+            {
+                var candidate = realIpValues.ToString().Trim();
+                if (TryNormalizeIp(candidate, out var parsedRealIp))
+                {
+                    return parsedRealIp;
+                }
+            }
+
+            if (context.Request.Headers.TryGetValue("X-Forwarded-For", out var xffValues))
+            {
+                var rawXff = xffValues.ToString();
+                if (!string.IsNullOrWhiteSpace(rawXff))
+                {
+                    foreach (var segment in rawXff.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (TryNormalizeIp(segment, out var parsedForwardedIp))
+                        {
+                            return parsedForwardedIp;
+                        }
+                    }
+                }
+            }
+        }
+
+        return remoteIp.ToString();
+    }
+
+    public static bool IsTrustedProxy(IPAddress remoteIp, IReadOnlyList<string>? trustedProxyCidrs)
+    {
+        if (trustedProxyCidrs is null || trustedProxyCidrs.Count == 0)
+        {
+            return false;
+        }
+
+        var normalizedRemote = remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp;
+        var remoteBytes = normalizedRemote.GetAddressBytes();
+
+        foreach (var cidr in trustedProxyCidrs)
+        {
+            if (MatchesCidr(remoteBytes, cidr))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesCidr(byte[] remoteBytes, string? cidr)
+    {
+        if (string.IsNullOrWhiteSpace(cidr))
+        {
+            return false;
+        }
+
+        var trimmed = cidr.Trim();
+        var slashIdx = trimmed.IndexOf('/');
+
+        string ipPart;
+        int? explicitPrefix = null;
+        if (slashIdx >= 0)
+        {
+            ipPart = trimmed[..slashIdx];
+            if (!int.TryParse(trimmed[(slashIdx + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedPrefix))
+            {
+                return false;
+            }
+
+            explicitPrefix = parsedPrefix;
+        }
+        else
+        {
+            ipPart = trimmed;
+        }
+
+        if (!IPAddress.TryParse(ipPart, out var networkIp))
+        {
+            return false;
+        }
+
+        var prefixLength = explicitPrefix ?? (networkIp.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128);
+        if (networkIp.IsIPv4MappedToIPv6 && prefixLength >= 96)
+        {
+            networkIp = networkIp.MapToIPv4();
+            prefixLength -= 96;
+        }
+
+        var networkBytes = networkIp.GetAddressBytes();
+        if (networkBytes.Length != remoteBytes.Length)
+        {
+            return false;
+        }
+
+        var maxBits = networkBytes.Length * 8;
+        if (prefixLength < 0 || prefixLength > maxBits)
+        {
+            return false;
+        }
+
+        var fullBytes = prefixLength / 8;
+        var remainingBits = prefixLength % 8;
+
+        for (var i = 0; i < fullBytes; i++)
+        {
+            if (remoteBytes[i] != networkBytes[i])
+            {
+                return false;
+            }
+        }
+
+        if (remainingBits > 0)
+        {
+            var mask = (byte)(0xFF << (8 - remainingBits));
+            if ((remoteBytes[fullBytes] & mask) != (networkBytes[fullBytes] & mask))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryNormalizeIp(string candidate, out string normalized)
+    {
+        if (IPAddress.TryParse(candidate, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6)
+            {
+                ip = ip.MapToIPv4();
+            }
+
+            normalized = ip.ToString();
+            return true;
+        }
+
+        normalized = string.Empty;
+        return false;
+    }
+}
+
+/// <summary>
+/// Defense-in-depth CSRF protection for cookie-authenticated state-changing browser requests (SameSite=Lax hardening).
+/// Requires either X-Requested-With: NineLives, Sec-Fetch-Site: same-origin, or a matching Origin host header.
+/// </summary>
+public sealed class CsrfOriginValidationMiddleware
+{
+    private const string BearerPrefix = "Bearer ";
+    private const string ExpectedRequestedWithValue = "NineLives";
+
+    private readonly RequestDelegate _next;
+    private readonly IOptions<NineLivesSecurityOptions> _options;
+    private readonly ILogger<CsrfOriginValidationMiddleware> _logger;
+
+    public CsrfOriginValidationMiddleware(
+        RequestDelegate next,
+        IOptions<NineLivesSecurityOptions> options,
+        ILogger<CsrfOriginValidationMiddleware> logger)
+    {
+        _next = next ?? throw new ArgumentNullException(nameof(next));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        if (!IsUnsafeMethod(context.Request.Method) ||
+            IsExemptPath(context.Request.Path) ||
+            HasNonCookieApiAuthentication(context.Request))
+        {
+            await _next(context);
+            return;
+        }
+
+        var opts = _options.Value;
+        var hasSessionCookie = !string.IsNullOrWhiteSpace(opts.SessionCookieName) &&
+                               context.Request.Cookies.ContainsKey(opts.SessionCookieName);
+
+        var principal = context.GetPrincipal();
+        var isCookieBrowserPrincipal = principal is not null &&
+                                       (string.Equals(principal.AuthMethod, "SAML2", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(principal.AuthMethod, "DevBootstrap", StringComparison.OrdinalIgnoreCase));
+
+        if (!hasSessionCookie && !isCookieBrowserPrincipal)
+        {
+            await _next(context);
+            return;
+        }
+
+        if (HasValidCsrfProof(context))
+        {
+            await _next(context);
+            return;
+        }
+
+        var clientIp = context.GetClientIp();
+        SecurityLogMessages.CsrfValidationFailed(_logger, Redactor.Sanitize(context.Request.Path.Value), clientIp);
+
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        context.Response.ContentType = "application/json; charset=utf-8";
+
+        var payload = new ErrorResponse(
+            Error: "CsrfValidationFailed",
+            Message: "Cross-origin state-changing request rejected. Provide a matching Origin, Sec-Fetch-Site: same-origin, or X-Requested-With: NineLives header.",
+            CorrelationId: context.TraceIdentifier);
+
+        var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
+            payload,
+            NineLivesJsonContext.Default.ErrorResponse);
+
+        await context.Response.Body.WriteAsync(jsonBytes, context.RequestAborted);
+    }
+
+    private static bool IsUnsafeMethod(string method) =>
+        HttpMethods.IsPost(method) ||
+        HttpMethods.IsPut(method) ||
+        HttpMethods.IsPatch(method) ||
+        HttpMethods.IsDelete(method);
+
+    private static bool IsExemptPath(PathString path)
+    {
+        var value = path.Value;
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        return value.StartsWith("/saml/", StringComparison.OrdinalIgnoreCase) ||
+               value.StartsWith("/api/auth/saml/", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(value, "/api/v1/auth/dev-login", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(value, "/api/v1/sentinel/incidents/ingest", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasNonCookieApiAuthentication(HttpRequest request)
+    {
+        if (request.Headers.TryGetValue(NineLivesAuthKeys.ApiKeyHeaderName, out var apiKeyValues) &&
+            !string.IsNullOrWhiteSpace(apiKeyValues.ToString()))
+        {
+            return true;
+        }
+
+        if (request.Headers.TryGetValue("Authorization", out var authValues))
+        {
+            var authHeader = authValues.ToString().Trim();
+            if (authHeader.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
+                authHeader.Length > BearerPrefix.Length)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasValidCsrfProof(HttpContext context)
+    {
+        var headers = context.Request.Headers;
+
+        // 1. Non-simple custom header (triggers CORS preflight on cross-origin browser requests)
+        if (headers.TryGetValue("X-Requested-With", out var requestedWith) &&
+            string.Equals(requestedWith.ToString().Trim(), ExpectedRequestedWithValue, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // 2. Fetch Metadata same-origin proof
+        if (headers.TryGetValue("Sec-Fetch-Site", out var fetchSite) &&
+            string.Equals(fetchSite.ToString().Trim(), "same-origin", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // 3. Explicit Origin header host matches Request.Host (case-insensitive)
+        if (headers.TryGetValue("Origin", out var originValues))
+        {
+            var originRaw = originValues.ToString().Trim();
+            if (Uri.TryCreate(originRaw, UriKind.Absolute, out var originUri) &&
+                (string.Equals(originUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(originUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+                context.Request.Host.HasValue)
+            {
+                var requestHost = context.Request.Host;
+                if (string.Equals(originUri.Host, requestHost.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!requestHost.Port.HasValue || originUri.Port == requestHost.Port.Value)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 }
 

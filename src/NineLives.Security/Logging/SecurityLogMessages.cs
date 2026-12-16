@@ -85,6 +85,12 @@ public static partial class SecurityLogMessages
         Level = LogLevel.Warning,
         Message = "Failed to load one or more configured IdP signing certificates: {Reason}")]
     public static partial void IdpCertificateLoadFailed(ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 1014,
+        Level = LogLevel.Warning,
+        Message = "Rejected state-changing cookie-authenticated request to {Path} from client IP {ClientIp}: CSRF origin validation failed.")]
+    public static partial void CsrfValidationFailed(ILogger logger, string path, string clientIp);
 }
 
 /// <summary>

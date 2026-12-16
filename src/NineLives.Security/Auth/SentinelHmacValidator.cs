@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,10 +18,12 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
 {
     private const string SignaturePrefix = "sha256=";
     private const long MaxTimestampSkewSeconds = 300; // ±5 minutes
+    private const int MaxReplayCacheEntries = 2048;
 
     private readonly IOptions<SentinelOptions> _options;
     private readonly ILogger<SentinelHmacValidator> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _seenSignatures = new(StringComparer.Ordinal);
 
     public SentinelHmacValidator(
         IOptions<SentinelOptions> options,
@@ -116,9 +119,36 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
         if (!isValid)
         {
             SecurityLogMessages.SentinelHmacFailed(_logger, "HMAC-SHA256 digest mismatch.");
+            return false;
         }
 
-        return isValid;
+        // Single-use replay protection for timestamped webhooks within the ±5 minute skew window
+        if (!string.IsNullOrWhiteSpace(timestampHeader))
+        {
+            var now = _timeProvider.GetUtcNow();
+            if (_seenSignatures.Count > MaxReplayCacheEntries)
+            {
+                foreach (var kvp in _seenSignatures)
+                {
+                    if (kvp.Value <= now)
+                    {
+                        _seenSignatures.TryRemove(kvp.Key, out _);
+                    }
+                }
+            }
+
+            var providedMacHex = Convert.ToHexStringLower(providedMac);
+            var replayInput = Encoding.UTF8.GetBytes($"{timestampHeader.Trim()}:{providedMacHex}");
+            var replayKey = Convert.ToHexStringLower(SHA256.HashData(replayInput));
+
+            if (!_seenSignatures.TryAdd(replayKey, now.AddSeconds(MaxTimestampSkewSeconds)))
+            {
+                SecurityLogMessages.SentinelHmacFailed(_logger, "Webhook signature replay detected within skew window.");
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void ComputeMacBytes(

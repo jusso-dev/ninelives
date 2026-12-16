@@ -47,6 +47,9 @@ public sealed class DockerHostConfig
     [JsonPropertyName("NetworkMode")]
     public string NetworkMode { get; set; } = string.Empty;
 
+    [JsonPropertyName("Dns")]
+    public List<string>? Dns { get; set; }
+
     [JsonPropertyName("PortBindings")]
     public Dictionary<string, List<DockerPortBinding>> PortBindings { get; set; } = [];
 }

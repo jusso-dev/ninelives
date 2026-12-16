@@ -9,6 +9,8 @@
 #   - detonation_net: Isolated bridge (`ninelives_detonation_net`) where
 #                     ephemeral m1k1o/neko browser chambers run, routing
 #                     outbound HTTP/HTTPS through hardened Squid `egress-proxy`.
+#   - cti_egress_net: Dedicated CTI egress bridge (`ninelives_cti_egress_net`)
+#                     isolating Cyberbro outbound lookups from `detonation_net`.
 # ==============================================================================
 
 name: ninelives
@@ -81,6 +83,7 @@ services:
       Security__SessionCookieName: ${SECURITY_SESSION_COOKIE_NAME:-__Host-ninelives_session}
       Security__SessionTtlMinutes: ${SECURITY_SESSION_TTL_MINUTES:-480}
       Security__RequireHttpsCookies: ${SECURITY_REQUIRE_HTTPS_COOKIES:-true}
+      Security__RequireAuthForMetrics: "true"
       Security__EnableDevBootstrapAuth: "false"
       Security__RateLimitRequestsPerMinute: ${SECURITY_RATE_LIMIT_RPM:-120}
       Security__MaxSampleSizeBytes: ${SECURITY_MAX_SAMPLE_SIZE_BYTES:-26214400}
@@ -164,6 +167,11 @@ services:
     restart: unless-stopped
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
     tmpfs:
@@ -183,6 +191,7 @@ services:
       MDE_CLIENT_SECRET: ${CYBERBRO_MDE_CLIENT_SECRET:-}
     networks:
       - internal_net
+      - cti_egress_net
 
   # ----------------------------------------------------------------------------
   # 4. Hardened Docker Socket Proxy (Least-Privilege Container Lifecycle Only)
@@ -250,7 +259,7 @@ services:
       - squid_logs:/var/log/squid
     networks:
       - detonation_net
-      - internal_net
+      - cti_egress_net
 
 # ==============================================================================
 # Segmented Docker Networks
@@ -271,6 +280,11 @@ networks:
   # Outbound HTTP/HTTPS is routed through `egress-proxy:3128` blocking RFC1918/IMDS.
   detonation_net:
     name: ninelives_detonation_net
+    driver: bridge
+
+  # Dedicated CTI enrichment egress network (isolates Cyberbro from untrusted detonation_net)
+  cti_egress_net:
+    name: ninelives_cti_egress_net
     driver: bridge
 
 # ==============================================================================

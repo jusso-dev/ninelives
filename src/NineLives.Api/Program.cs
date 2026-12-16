@@ -127,6 +127,7 @@ await store.AppendAuditAsync(
 // Security-first middleware pipeline
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<NineLivesAuthMiddleware>();
+app.UseMiddleware<CsrfOriginValidationMiddleware>();
 app.UseMiddleware<SlidingWindowRateLimiterMiddleware>();
 
 // Serve embedded SOC Analyst Command Console static files
