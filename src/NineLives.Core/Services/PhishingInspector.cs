@@ -1,0 +1,663 @@
+using System.Collections.Frozen;
+using System.Globalization;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Services;
+
+public sealed class PhishingInspector : IPhishingInspector
+{
+    private const int MaxRedirects = 8;
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
+
+    private static readonly FrozenSet<string> SuspiciousTlds = FrozenSet.ToFrozenSet(
+    [
+        ".zip", ".mov", ".top", ".xyz", ".tk", ".ml", ".ga", ".cf",
+        ".gq", ".click", ".work", ".support", ".cam", ".loan"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string[] BrandKeywords =
+    [
+        "microsoft", "office365", "login", "okta", "entra", "paypal",
+        "docusign", "sharepoint", "onedrive", "adobe", "apple", "chase", "citrix"
+    ];
+
+    private static readonly FrozenSet<string> OfficialBrandRootDomains = FrozenSet.ToFrozenSet(
+    [
+        "microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com",
+        "sharepoint.com", "onedrive.com", "windows.net", "azure.com",
+        "okta.com", "paypal.com", "docusign.com", "docusign.net",
+        "adobe.com", "apple.com", "icloud.com", "chase.com", "citrix.com"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string[] CredentialHarvestingHints =
+    [
+        "login", "signin", "verify", "oauth", "mfa", "token", "password", "sso"
+    ];
+
+    private static readonly FrozenSet<string> MultiPartPublicSuffixes = FrozenSet.ToFrozenSet(
+    [
+        "co.uk", "org.uk", "gov.uk", "ac.uk",
+        "com.au", "net.au", "org.au", "gov.au", "edu.au",
+        "co.nz", "co.jp", "ne.jp", "or.jp",
+        "com.br", "com.mx", "com.sg", "com.hk", "co.in", "co.za"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    private readonly ISsrfGuard _ssrfGuard;
+    private readonly Func<TlsCaptureState, List<string>, HttpMessageHandler>? _customHandlerFactory;
+
+    public PhishingInspector(ISsrfGuard ssrfGuard)
+    {
+        _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
+    }
+
+    internal PhishingInspector(
+        ISsrfGuard ssrfGuard,
+        Func<TlsCaptureState, List<string>, HttpMessageHandler> customHandlerFactory)
+    {
+        _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
+        _customHandlerFactory = customHandlerFactory ?? throw new ArgumentNullException(nameof(customHandlerFactory));
+    }
+
+    public async Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default)
+    {
+        var inspectedAt = DateTimeOffset.UtcNow;
+        var redirectChain = new List<string>();
+        var resolvedIps = new List<string>();
+        var resolvedIpSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var findings = new List<string>();
+        var tlsState = new TlsCaptureState();
+
+        void RecordIps(IEnumerable<string> addresses)
+        {
+            foreach (var addr in addresses)
+            {
+                if (resolvedIpSet.Add(addr))
+                {
+                    resolvedIps.Add(addr);
+                }
+            }
+        }
+
+        var initialValidation = await _ssrfGuard.ValidateUrlAsync(url, ct).ConfigureAwait(false);
+        RecordIps(initialValidation.ResolvedAddresses);
+
+        if (!initialValidation.IsAllowed)
+        {
+            var reason = initialValidation.Reason ?? "Blocked by SSRF Guard.";
+            findings.Add($"SSRF Guard blocked target URL: {reason}");
+
+            var blockedHeuristics = EvaluateHeuristics(
+                url,
+                finalUrl: null,
+                redirectChain,
+                tlsState,
+                inspectedAt,
+                findings,
+                isBlocked: true);
+
+            return new PhishingInspectionResult(
+                OriginalUrl: url,
+                FinalUrl: null,
+                RedirectChain: redirectChain,
+                ResolvedIpAddresses: resolvedIps,
+                TlsSubject: null,
+                TlsIssuer: null,
+                TlsValidFromUtc: null,
+                TlsValidToUtc: null,
+                IsPunycode: blockedHeuristics.IsPunycode,
+                HttpStatusCode: 0,
+                Findings: findings,
+                RiskScore: blockedHeuristics.RiskScore,
+                Verdict: blockedHeuristics.Verdict,
+                InspectedAtUtc: inspectedAt,
+                BlockedReason: reason);
+        }
+
+        string? blockedReason = null;
+        string currentUrl = url.Trim();
+        string? finalUrl = currentUrl;
+        int httpStatusCode = 0;
+
+        using var handler = _customHandlerFactory is not null
+            ? _customHandlerFactory(tlsState, resolvedIps)
+            : CreateHardenedHandler(tlsState, RecordIps);
+
+        using var httpClient = new HttpClient(handler, disposeHandler: false)
+        {
+            Timeout = RequestTimeout
+        };
+        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-PhishingInspector/1.0");
+
+        var visitedUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            if (hop > 0)
+            {
+                var hopValidation = await _ssrfGuard.ValidateUrlAsync(currentUrl, ct).ConfigureAwait(false);
+                RecordIps(hopValidation.ResolvedAddresses);
+
+                if (!hopValidation.IsAllowed)
+                {
+                    blockedReason = hopValidation.Reason ?? $"Redirect hop {hop} blocked by SSRF Guard.";
+                    findings.Add($"Redirect hop {hop} blocked by SSRF Guard: {blockedReason}");
+                    break;
+                }
+            }
+
+            redirectChain.Add(currentUrl);
+            visitedUrls.Add(currentUrl);
+            finalUrl = currentUrl;
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(RequestTimeout);
+
+            HttpResponseMessage response;
+            try
+            {
+                response = await httpClient
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (SsrfBlockedException ssrfEx)
+            {
+                blockedReason = ssrfEx.Message;
+                findings.Add($"Connection-time SSRF protection blocked hop {hop}: {ssrfEx.Message}");
+                break;
+            }
+            catch (HttpRequestException ex) when (ex.InnerException is SsrfBlockedException ssrfInner)
+            {
+                blockedReason = ssrfInner.Message;
+                findings.Add($"Connection-time SSRF protection blocked hop {hop}: {ssrfInner.Message}");
+                break;
+            }
+            catch (HttpRequestException ex) when (ex.InnerException is AuthenticationException || tlsState.HasInvalidCertificate)
+            {
+                findings.Add($"TLS handshake rejected invalid certificate: {tlsState.PolicyErrors} ({ex.Message})");
+                break;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                findings.Add($"Request timed out after {RequestTimeout.TotalSeconds:0}s at hop {hop}.");
+                break;
+            }
+            catch (HttpRequestException ex)
+            {
+                findings.Add($"HTTP inspection error at hop {hop}: {ex.Message}");
+                break;
+            }
+
+            using (response)
+            {
+                httpStatusCode = (int)response.StatusCode;
+
+                if (IsRedirectStatus(response.StatusCode) && response.Headers.Location is not null)
+                {
+                    if (hop >= MaxRedirects)
+                    {
+                        findings.Add($"Redirect chain exceeded maximum allowed hops ({MaxRedirects}).");
+                        break;
+                    }
+
+                    if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var baseUri) ||
+                        !Uri.TryCreate(baseUri, response.Headers.Location, out var nextUri))
+                    {
+                        findings.Add("Malformed redirect Location header encountered.");
+                        break;
+                    }
+
+                    var nextUrl = nextUri.AbsoluteUri;
+                    if (visitedUrls.Contains(nextUrl))
+                    {
+                        findings.Add($"Redirect loop detected targeting '{nextUrl}'.");
+                        break;
+                    }
+
+                    currentUrl = nextUrl;
+                    continue;
+                }
+
+                break;
+            }
+        }
+
+        // Deduplicate any IPs added via custom handler
+        if (_customHandlerFactory is not null)
+        {
+            var deduped = new List<string>(resolvedIps.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var ip in resolvedIps)
+            {
+                if (seen.Add(ip))
+                {
+                    deduped.Add(ip);
+                }
+            }
+
+            resolvedIps = deduped;
+        }
+
+        var heuristics = EvaluateHeuristics(
+            url,
+            finalUrl,
+            redirectChain,
+            tlsState,
+            inspectedAt,
+            findings,
+            isBlocked: blockedReason is not null);
+
+        return new PhishingInspectionResult(
+            OriginalUrl: url,
+            FinalUrl: finalUrl,
+            RedirectChain: redirectChain,
+            ResolvedIpAddresses: resolvedIps,
+            TlsSubject: tlsState.Subject,
+            TlsIssuer: tlsState.Issuer,
+            TlsValidFromUtc: tlsState.ValidFromUtc,
+            TlsValidToUtc: tlsState.ValidToUtc,
+            IsPunycode: heuristics.IsPunycode,
+            HttpStatusCode: httpStatusCode,
+            Findings: findings,
+            RiskScore: heuristics.RiskScore,
+            Verdict: heuristics.Verdict,
+            InspectedAtUtc: inspectedAt,
+            BlockedReason: blockedReason);
+    }
+
+    private SocketsHttpHandler CreateHardenedHandler(
+        TlsCaptureState tlsState,
+        Action<IEnumerable<string>> recordIps)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = RequestTimeout,
+            PooledConnectionLifetime = TimeSpan.FromSeconds(30),
+            ConnectCallback = async (context, ct) =>
+            {
+                var host = context.DnsEndPoint.Host;
+                IPAddress[] addresses;
+
+                if (IPAddress.TryParse(host, out var literalIp))
+                {
+                    addresses = [literalIp];
+                }
+                else
+                {
+                    addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+                }
+
+                if (addresses.Length == 0)
+                {
+                    throw new SsrfBlockedException($"DNS re-validation returned no IP addresses for '{host}'.");
+                }
+
+                var ipStrings = new string[addresses.Length];
+                for (var i = 0; i < addresses.Length; i++)
+                {
+                    ipStrings[i] = addresses[i].ToString();
+                    if (_ssrfGuard.IsBlockedIpAddress(addresses[i]))
+                    {
+                        recordIps(ipStrings[..(i + 1)]);
+                        throw new SsrfBlockedException(
+                            $"DNS rebinding protection blocked connection to '{host}' resolving to '{addresses[i]}'.");
+                    }
+                }
+
+                recordIps(ipStrings);
+
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true
+                };
+
+                try
+                {
+                    await socket.ConnectAsync(addresses, context.DnsEndPoint.Port, ct).ConfigureAwait(false);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            }
+        };
+
+        handler.SslOptions = new SslClientAuthenticationOptions
+        {
+            RemoteCertificateValidationCallback = (_, certificate, _, sslPolicyErrors) =>
+            {
+                if (certificate is X509Certificate2 cert2)
+                {
+                    tlsState.Capture(cert2, sslPolicyErrors);
+                }
+                else if (certificate is not null)
+                {
+                    tlsState.CaptureBasic(certificate.Subject, certificate.Issuer, sslPolicyErrors);
+                }
+                else
+                {
+                    tlsState.MarkInvalid(sslPolicyErrors == SslPolicyErrors.None
+                        ? SslPolicyErrors.RemoteCertificateNotAvailable
+                        : sslPolicyErrors);
+                }
+
+                // Never blindly trust invalid certificates
+                return sslPolicyErrors == SslPolicyErrors.None;
+            }
+        };
+
+        return handler;
+    }
+
+    private static bool IsRedirectStatus(HttpStatusCode statusCode)
+    {
+        return statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+    }
+
+    private static (bool IsPunycode, int RiskScore, ThreatVerdict Verdict) EvaluateHeuristics(
+        string originalUrl,
+        string? finalUrl,
+        IReadOnlyList<string> redirectChain,
+        TlsCaptureState tlsState,
+        DateTimeOffset nowUtc,
+        List<string> findings,
+        bool isBlocked)
+    {
+        var score = 0;
+        var isPunycode = false;
+
+        var urlsToInspect = new List<Uri>();
+        if (Uri.TryCreate(originalUrl.Trim(), UriKind.Absolute, out var originalUri))
+        {
+            urlsToInspect.Add(originalUri);
+        }
+
+        if (!string.IsNullOrWhiteSpace(finalUrl) &&
+            Uri.TryCreate(finalUrl, UriKind.Absolute, out var finalUri) &&
+            !urlsToInspect.Any(u => u.AbsoluteUri.Equals(finalUri.AbsoluteUri, StringComparison.OrdinalIgnoreCase)))
+        {
+            urlsToInspect.Add(finalUri);
+        }
+
+        foreach (var hop in redirectChain)
+        {
+            if (Uri.TryCreate(hop, UriKind.Absolute, out var hopUri) &&
+                !urlsToInspect.Any(u => u.AbsoluteUri.Equals(hopUri.AbsoluteUri, StringComparison.OrdinalIgnoreCase)))
+            {
+                urlsToInspect.Add(hopUri);
+            }
+        }
+
+        var idn = new IdnMapping();
+        var flaggedPunycode = false;
+        var flaggedSuspiciousTld = false;
+        var flaggedBrandImpersonation = false;
+        var flaggedExcessiveStructure = false;
+        var flaggedIpLiteral = false;
+        var flaggedNonHttpsOrBadTls = false;
+        var flaggedCredHarvest = false;
+
+        foreach (var uri in urlsToInspect)
+        {
+            var rawHost = uri.DnsSafeHost.TrimEnd('.');
+            var asciiHost = rawHost;
+            try
+            {
+                asciiHost = idn.GetAscii(rawHost);
+            }
+            catch (ArgumentException)
+            {
+                // Keep raw host if IDN mapping fails
+            }
+
+            // 1. Punycode / IDN detection (+25)
+            if (!flaggedPunycode &&
+                (asciiHost.Contains("xn--", StringComparison.OrdinalIgnoreCase) ||
+                 rawHost.Contains("xn--", StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(rawHost, asciiHost, StringComparison.OrdinalIgnoreCase)))
+            {
+                flaggedPunycode = true;
+                isPunycode = true;
+                score += 25;
+                findings.Add($"Punycode / IDN homograph indicator detected in host '{rawHost}' ({asciiHost}).");
+            }
+
+            var isIpLiteral = uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6 ||
+                              IPAddress.TryParse(rawHost, out _);
+
+            // 2. Direct IP literal URL (+25)
+            if (!flaggedIpLiteral && isIpLiteral)
+            {
+                flaggedIpLiteral = true;
+                score += 25;
+                findings.Add($"Direct IP literal used in URL host '{rawHost}'.");
+            }
+
+            if (!isIpLiteral)
+            {
+                // 3. Suspicious TLDs (+15)
+                if (!flaggedSuspiciousTld)
+                {
+                    foreach (var tld in SuspiciousTlds)
+                    {
+                        if (asciiHost.EndsWith(tld, StringComparison.OrdinalIgnoreCase))
+                        {
+                            flaggedSuspiciousTld = true;
+                            score += 15;
+                            findings.Add($"Suspicious high-abuse TLD '{tld}' detected on host '{asciiHost}'.");
+                            break;
+                        }
+                    }
+                }
+
+                // 4. Brand impersonation in subdomain/path when not on official root domain (+20)
+                var rootDomain = GetRegistrableDomain(asciiHost);
+                var isOfficialDomain = OfficialBrandRootDomains.Contains(rootDomain);
+                if (!flaggedBrandImpersonation && !isOfficialDomain)
+                {
+                    var hostAndPath = $"{asciiHost}{uri.AbsolutePath}";
+                    var matchedBrand = BrandKeywords.FirstOrDefault(
+                        keyword => hostAndPath.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+
+                    if (matchedBrand is not null)
+                    {
+                        flaggedBrandImpersonation = true;
+                        score += 20;
+                        findings.Add($"Potential brand impersonation keyword '{matchedBrand}' found on non-official domain '{asciiHost}'.");
+                    }
+                }
+
+                // 5. Excessive subdomains (>3 dots) or excessive hyphens (>3 hyphens) (+10)
+                if (!flaggedExcessiveStructure)
+                {
+                    var dotCount = asciiHost.Count(c => c == '.');
+                    var hyphenCount = asciiHost.Count(c => c == '-');
+                    if (dotCount > 3 || hyphenCount > 3)
+                    {
+                        flaggedExcessiveStructure = true;
+                        score += 10;
+                        findings.Add($"Suspicious hostname complexity on '{asciiHost}' ({dotCount} dots, {hyphenCount} hyphens).");
+                    }
+                }
+            }
+
+            // 6. Non-HTTPS scheme (+15)
+            if (!flaggedNonHttpsOrBadTls && uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            {
+                flaggedNonHttpsOrBadTls = true;
+                score += 15;
+                findings.Add($"Unencrypted HTTP scheme used for '{uri.AbsoluteUri}'.");
+            }
+
+            // 7. Credential harvesting path/query hints (+15)
+            if (!flaggedCredHarvest)
+            {
+                var pathAndQuery = uri.PathAndQuery;
+                var matchedHint = CredentialHarvestingHints.FirstOrDefault(
+                    hint => pathAndQuery.Contains(hint, StringComparison.OrdinalIgnoreCase));
+
+                if (matchedHint is not null)
+                {
+                    flaggedCredHarvest = true;
+                    score += 15;
+                    findings.Add($"Credential harvesting keyword '{matchedHint}' found in URL path/query.");
+                }
+            }
+        }
+
+        // TLS certificate validation & recency checks (+15 if not already scored for non-HTTPS)
+        if (tlsState.HasInvalidCertificate)
+        {
+            if (!flaggedNonHttpsOrBadTls)
+            {
+                flaggedNonHttpsOrBadTls = true;
+                score += 15;
+            }
+
+            findings.Add($"Invalid or untrusted TLS certificate detected ({tlsState.PolicyErrors}).");
+        }
+        else if (tlsState.ValidFromUtc.HasValue && (nowUtc - tlsState.ValidFromUtc.Value).TotalDays < 14)
+        {
+            if (!flaggedNonHttpsOrBadTls)
+            {
+                flaggedNonHttpsOrBadTls = true;
+                score += 15;
+            }
+
+            var ageDays = Math.Max(0, (int)(nowUtc - tlsState.ValidFromUtc.Value).TotalDays);
+            findings.Add($"Newly issued TLS certificate detected (issued {ageDays} day(s) ago).");
+        }
+
+        // 8. Redirect chain >= 3 hops or cross-domain redirect (+15)
+        var redirectHops = Math.Max(0, redirectChain.Count - 1);
+        var isCrossDomainRedirect = false;
+        if (originalUri is not null &&
+            !string.IsNullOrWhiteSpace(finalUrl) &&
+            Uri.TryCreate(finalUrl, UriKind.Absolute, out var finalDestUri))
+        {
+            var originRoot = GetRegistrableDomain(originalUri.DnsSafeHost.TrimEnd('.'));
+            var finalRoot = GetRegistrableDomain(finalDestUri.DnsSafeHost.TrimEnd('.'));
+            isCrossDomainRedirect = !string.Equals(originRoot, finalRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (redirectHops >= 3 || isCrossDomainRedirect)
+        {
+            score += 15;
+            if (redirectHops >= 3)
+            {
+                findings.Add($"Excessive redirect chain detected ({redirectHops} redirect hops).");
+            }
+
+            if (isCrossDomainRedirect)
+            {
+                findings.Add("Cross-domain redirect detected between initial and final URL.");
+            }
+        }
+
+        // SSRF-blocked destinations indicate potential internal pivoting or metadata abuse
+        if (isBlocked)
+        {
+            score += 40;
+        }
+
+        score = Math.Clamp(score, 0, 100);
+        var verdict = score switch
+        {
+            >= 60 => ThreatVerdict.Malicious,
+            >= 25 => ThreatVerdict.Suspicious,
+            _ => ThreatVerdict.Benign
+        };
+
+        return (isPunycode, score, verdict);
+    }
+
+    private static string GetRegistrableDomain(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host) || IPAddress.TryParse(host, out _))
+        {
+            return host.ToLowerInvariant();
+        }
+
+        var parts = host.ToLowerInvariant().Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length <= 2)
+        {
+            return host.ToLowerInvariant();
+        }
+
+        var lastTwo = $"{parts[^2]}.{parts[^1]}";
+        if (MultiPartPublicSuffixes.Contains(lastTwo) && parts.Length >= 3)
+        {
+            return $"{parts[^3]}.{lastTwo}";
+        }
+
+        return lastTwo;
+    }
+
+    internal sealed class TlsCaptureState
+    {
+        private readonly Lock _sync = new();
+
+        public string? Subject { get; private set; }
+        public string? Issuer { get; private set; }
+        public DateTimeOffset? ValidFromUtc { get; private set; }
+        public DateTimeOffset? ValidToUtc { get; private set; }
+        public bool HasInvalidCertificate { get; private set; }
+        public SslPolicyErrors PolicyErrors { get; private set; }
+
+        public void Capture(X509Certificate2 cert, SslPolicyErrors errors)
+        {
+            lock (_sync)
+            {
+                Subject = cert.Subject;
+                Issuer = cert.Issuer;
+                ValidFromUtc = new DateTimeOffset(cert.NotBefore.ToUniversalTime(), TimeSpan.Zero);
+                ValidToUtc = new DateTimeOffset(cert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
+                if (errors != SslPolicyErrors.None)
+                {
+                    HasInvalidCertificate = true;
+                    PolicyErrors = errors;
+                }
+            }
+        }
+
+        public void CaptureBasic(string subject, string issuer, SslPolicyErrors errors)
+        {
+            lock (_sync)
+            {
+                Subject = subject;
+                Issuer = issuer;
+                if (errors != SslPolicyErrors.None)
+                {
+                    HasInvalidCertificate = true;
+                    PolicyErrors = errors;
+                }
+            }
+        }
+
+        public void MarkInvalid(SslPolicyErrors errors)
+        {
+            lock (_sync)
+            {
+                HasInvalidCertificate = true;
+                PolicyErrors = errors;
+            }
+        }
+    }
+
+    private sealed class SsrfBlockedException(string message) : Exception(message);
+}

@@ -1,0 +1,927 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Security.Logging;
+using NineLives.Security.Middleware;
+
+namespace NineLives.Api.Endpoints;
+
+public static class NineLivesEndpoints
+{
+    private static readonly DateTimeOffset StartedAtUtc = DateTimeOffset.UtcNow;
+
+    public static void MapNineLivesEndpoints(this WebApplication app)
+    {
+        MapHealthAndMetrics(app);
+        MapSamlAndAuth(app);
+        MapCasesAndAnalysis(app);
+        MapDetonationChambers(app);
+        MapSentinelSoar(app);
+        MapAuditEndpoints(app);
+    }
+
+    private static void MapHealthAndMetrics(WebApplication app)
+    {
+        app.MapGet("/healthz", async (
+            IAuditAndCaseStore store,
+            IOptions<CyberbroOptions> cyberbroOptions,
+            IOptions<Saml2Options> samlOptions,
+            IOptions<SentinelOptions> sentinelOptions,
+            CancellationToken ct) =>
+        {
+            var activeChambers = await store.ListChambersAsync(activeOnly: true, ct);
+            var response = new HealthStatusResponse(
+                Service: "NineLives Cyber SOAR",
+                Version: "1.0.0",
+                Runtime: $".NET {Environment.Version}",
+                IsNativeAot: !RuntimeFeature.IsDynamicCodeSupported,
+                Status: "Healthy",
+                ActiveChambers: activeChambers.Count,
+                CyberbroConfigured: cyberbroOptions.Value.Enabled,
+                SamlEnabled: samlOptions.Value.Enabled,
+                SentinelConfigured: sentinelOptions.Value.Enabled,
+                TimestampUtc: DateTimeOffset.UtcNow);
+
+            return Results.Ok(response);
+        });
+
+        app.MapGet("/readyz", async (IAuditAndCaseStore store, CancellationToken ct) =>
+        {
+            var verification = await store.VerifyAuditChainAsync(ct);
+            if (!verification.IsValid)
+            {
+                return Results.Json(
+                    new ErrorResponse("AuditChainCompromised", verification.FailureReason ?? "Audit ledger integrity check failed."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            return Results.Ok(verification);
+        });
+
+        app.MapGet("/metrics", async (IAuditAndCaseStore store, CancellationToken ct) =>
+        {
+            var activeChambers = await store.ListChambersAsync(activeOnly: true, ct);
+            var allChambers = await store.ListChambersAsync(activeOnly: false, ct);
+            var cases = await store.ListCasesAsync(limit: 500, ct);
+            var verification = await store.VerifyAuditChainAsync(ct);
+            var uptimeSeconds = (DateTimeOffset.UtcNow - StartedAtUtc).TotalSeconds;
+            var isAot = !RuntimeFeature.IsDynamicCodeSupported ? 1 : 0;
+
+            var sb = new StringBuilder(512);
+            sb.AppendLine("# HELP ninelives_active_chambers Current number of running ephemeral Neko detonation chambers.");
+            sb.AppendLine("# TYPE ninelives_active_chambers gauge");
+            sb.Append("ninelives_active_chambers ").AppendLine(activeChambers.Count.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("# HELP ninelives_total_chambers Total detonation chambers provisioned.");
+            sb.AppendLine("# TYPE ninelives_total_chambers counter");
+            sb.Append("ninelives_total_chambers ").AppendLine(allChambers.Count.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("# HELP ninelives_total_cases Total investigation cases stored.");
+            sb.AppendLine("# TYPE ninelives_total_cases gauge");
+            sb.Append("ninelives_total_cases ").AppendLine(cases.Count.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("# HELP ninelives_audit_entries_total Total immutable audit ledger entries.");
+            sb.AppendLine("# TYPE ninelives_audit_entries_total counter");
+            sb.Append("ninelives_audit_entries_total ").AppendLine(verification.TotalEntries.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("# HELP ninelives_audit_chain_valid 1 if the SHA-256 audit hash chain is intact, 0 if tampered.");
+            sb.AppendLine("# TYPE ninelives_audit_chain_valid gauge");
+            sb.Append("ninelives_audit_chain_valid ").AppendLine(verification.IsValid ? "1" : "0");
+            sb.AppendLine("# HELP ninelives_native_aot 1 if running as a compiled .NET Native AOT binary.");
+            sb.AppendLine("# TYPE ninelives_native_aot gauge");
+            sb.Append("ninelives_native_aot ").AppendLine(isAot.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("# HELP ninelives_uptime_seconds Process uptime in seconds.");
+            sb.AppendLine("# TYPE ninelives_uptime_seconds gauge");
+            sb.Append("ninelives_uptime_seconds ").AppendLine(uptimeSeconds.ToString("F2", CultureInfo.InvariantCulture));
+
+            return Results.Text(sb.ToString(), "text/plain; version=0.0.4; charset=utf-8");
+        });
+    }
+
+    private static void MapSamlAndAuth(WebApplication app)
+    {
+        app.MapGet("/saml/metadata", (ISaml2ServiceProvider saml) =>
+        {
+            var xml = saml.BuildServiceProviderMetadataXml();
+            return Results.Text(xml, "application/samlmetadata+xml; charset=utf-8");
+        });
+
+        app.MapGet("/saml/login", async (
+            HttpContext http,
+            ISaml2ServiceProvider saml,
+            IOptions<Saml2Options> samlOptions,
+            IAuditAndCaseStore store,
+            string? relayState,
+            CancellationToken ct) =>
+        {
+            var opts = samlOptions.Value;
+            if (!opts.Enabled || string.IsNullOrWhiteSpace(opts.IdpSsoUrl))
+            {
+                return Results.Json(
+                    new ErrorResponse("SamlNotConfigured", "SAML 2.0 SSO IdP endpoint (Saml2:IdpSsoUrl) is not configured."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            // Prevent open redirect via RelayState
+            var safeRelayState = IsSafeRelativePath(relayState) ? relayState : "/";
+            var authnRequest = saml.CreateAuthnRequest(safeRelayState);
+
+            await store.AppendAuditAsync(
+                actor: "anonymous",
+                actorRole: "None",
+                authMethod: "SAML2",
+                sourceIp: http.GetClientIp(),
+                action: "saml.authn_request.issued",
+                resourceType: "SamlAuthnRequest",
+                resourceId: authnRequest.RequestId,
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+
+            return Results.Redirect(authnRequest.RedirectUrl, permanent: false);
+        });
+
+        app.MapPost("/saml/acs", async (
+            HttpContext http,
+            ISaml2ServiceProvider saml,
+            ISessionTokenService sessionService,
+            IOptions<NineLivesSecurityOptions> securityOptions,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (!http.Request.HasFormContentType)
+            {
+                return Results.Json(
+                    new ErrorResponse("InvalidRequest", "SAML ACS requires application/x-www-form-urlencoded POST."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var form = await http.Request.ReadFormAsync(ct);
+            var samlResponse = form["SAMLResponse"].ToString();
+            var relayState = form["RelayState"].ToString();
+
+            var validation = saml.ValidateSamlResponse(samlResponse);
+            if (!validation.IsValid || string.IsNullOrWhiteSpace(validation.NameId))
+            {
+                var safeReason = Redactor.Sanitize(validation.Error ?? "SAML assertion validation failed");
+                await store.AppendAuditAsync(
+                    actor: "anonymous",
+                    actorRole: "None",
+                    authMethod: "SAML2",
+                    sourceIp: http.GetClientIp(),
+                    action: "saml.acs.rejected",
+                    resourceType: "SamlAssertion",
+                    resourceId: validation.AssertionId ?? "unknown",
+                    outcome: "Denied",
+                    detailsJson: SerializeDetails("reason", safeReason),
+                    ct: ct);
+
+                return Results.Json(
+                    new ErrorResponse("SamlValidationFailed", safeReason),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var secOpts = securityOptions.Value;
+            var now = DateTimeOffset.UtcNow;
+            var sessionExpiry = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
+            if (validation.NotOnOrAfterUtc.HasValue && validation.NotOnOrAfterUtc.Value < sessionExpiry)
+            {
+                sessionExpiry = validation.NotOnOrAfterUtc.Value;
+            }
+
+            var principal = new AuthenticatedPrincipal(
+                Subject: validation.NameId,
+                DisplayName: validation.DisplayName ?? validation.NameId,
+                Email: validation.Email ?? validation.NameId,
+                Roles: validation.MappedRoles,
+                AuthMethod: "SAML2",
+                SessionId: $"sess-{Guid.NewGuid():N}"[..20],
+                IssuedAtUtc: now,
+                ExpiresAtUtc: sessionExpiry);
+
+            var token = sessionService.IssueSessionToken(principal);
+            AppendSessionCookie(http, secOpts, token, sessionExpiry);
+
+            await store.AppendAuditAsync(
+                actor: principal.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: "SAML2",
+                sourceIp: http.GetClientIp(),
+                action: "saml.acs.authenticated",
+                resourceType: "Session",
+                resourceId: principal.SessionId,
+                outcome: "Success",
+                detailsJson: SerializeDetails("assertionId", validation.AssertionId ?? "unknown"),
+                ct: ct);
+
+            var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
+            return Results.Redirect(redirectTarget, permanent: false);
+        });
+
+        app.MapMethods("/saml/slo", ["GET", "POST"], async (
+            HttpContext http,
+            IOptions<NineLivesSecurityOptions> securityOptions,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            var principal = http.GetPrincipal();
+            ClearSessionCookie(http, securityOptions.Value);
+
+            await store.AppendAuditAsync(
+                actor: principal?.Email ?? "anonymous",
+                actorRole: principal?.PrimaryRole ?? "None",
+                authMethod: principal?.AuthMethod ?? "SAML2",
+                sourceIp: http.GetClientIp(),
+                action: "saml.slo.completed",
+                resourceType: "Session",
+                resourceId: principal?.SessionId ?? "none",
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+
+            return Results.Redirect("/", permanent: false);
+        });
+
+        app.MapGet("/api/v1/auth/status", (
+            HttpContext http,
+            IOptions<Saml2Options> samlOptions) =>
+        {
+            var opts = samlOptions.Value;
+            var principal = http.GetPrincipal();
+            var response = new SamlStatusResponse(
+                Enabled: opts.Enabled,
+                EntityId: opts.EntityId,
+                AcsUrl: opts.AssertionConsumerServiceUrl,
+                MetadataUrl: "/saml/metadata",
+                IdpEntityId: string.IsNullOrWhiteSpace(opts.IdpEntityId) ? null : opts.IdpEntityId,
+                Authenticated: principal is not null,
+                Principal: principal);
+
+            return Results.Ok(response);
+        });
+
+        app.MapPost("/api/v1/auth/dev-login", async (
+            HttpContext http,
+            DevLoginRequest request,
+            ISessionTokenService sessionService,
+            IOptions<NineLivesSecurityOptions> securityOptions,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            var secOpts = securityOptions.Value;
+            if (!secOpts.EnableDevBootstrapAuth)
+            {
+                return Results.Json(
+                    new ErrorResponse("Forbidden", "Developer bootstrap authentication is disabled in this environment."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Email))
+            {
+                return Results.Json(
+                    new ErrorResponse("ValidationError", "Email is required."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var roles = request.Roles is { Count: > 0 }
+                ? request.Roles.Where(r => NineLivesRoles.All.Contains(r, StringComparer.OrdinalIgnoreCase)).ToList()
+                : new List<string> { NineLivesRoles.PlatformAdmin };
+
+            if (roles.Count == 0)
+            {
+                roles.Add(NineLivesRoles.SocViewer);
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var expiresAt = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
+            var principal = new AuthenticatedPrincipal(
+                Subject: request.Email.Trim(),
+                DisplayName: string.IsNullOrWhiteSpace(request.DisplayName) ? request.Email.Trim() : request.DisplayName.Trim(),
+                Email: request.Email.Trim(),
+                Roles: roles,
+                AuthMethod: "DevBootstrap",
+                SessionId: $"dev-{Guid.NewGuid():N}"[..16],
+                IssuedAtUtc: now,
+                ExpiresAtUtc: expiresAt);
+
+            var token = sessionService.IssueSessionToken(principal);
+            AppendSessionCookie(http, secOpts, token, expiresAt);
+
+            await store.AppendAuditAsync(
+                actor: principal.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: "DevBootstrap",
+                sourceIp: http.GetClientIp(),
+                action: "auth.dev_login",
+                resourceType: "Session",
+                resourceId: principal.SessionId,
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+
+            return Results.Ok(new Dictionary<string, string>
+            {
+                ["token"] = token,
+                ["sessionId"] = principal.SessionId,
+                ["subject"] = principal.Subject,
+                ["role"] = principal.PrimaryRole
+            });
+        });
+
+        app.MapPost("/api/v1/auth/logout", async (
+            HttpContext http,
+            IOptions<NineLivesSecurityOptions> securityOptions,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            var principal = http.GetPrincipal();
+            ClearSessionCookie(http, securityOptions.Value);
+
+            await store.AppendAuditAsync(
+                actor: principal?.Email ?? "anonymous",
+                actorRole: principal?.PrimaryRole ?? "None",
+                authMethod: principal?.AuthMethod ?? "None",
+                sourceIp: http.GetClientIp(),
+                action: "auth.logout",
+                resourceType: "Session",
+                resourceId: principal?.SessionId ?? "none",
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+
+            return Results.Ok(new Dictionary<string, string> { ["status"] = "signed_out" });
+        });
+    }
+
+    private static void MapCasesAndAnalysis(WebApplication app)
+    {
+        app.MapGet("/api/v1/cases", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            int? limit,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var cases = await store.ListCasesAsync(Math.Clamp(limit ?? 50, 1, 200), ct);
+            return Results.Ok(cases);
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var found = await store.GetCaseAsync(caseId, ct);
+            return found is null
+                ? Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                : Results.Ok(found);
+        });
+
+        app.MapPost("/api/v1/cases", async (
+            HttpContext http,
+            CreateCaseRequest request,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            var requiredRoles = request.LaunchDetonationChamber
+                ? new[] { NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation }
+                : new[] { NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation };
+
+            if (RequireRole(http, out var principal, out var errorResult, requiredRoles))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
+                return Results.Created($"/api/v1/cases/{created.CaseId}", created);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("PolicyViolation", ex.Message),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/v1/inspect/url", async (
+            HttpContext http,
+            InspectUrlRequest request,
+            IPhishingInspector inspector,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Url))
+            {
+                return Results.Json(new ErrorResponse("ValidationError", "Url is required."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+
+            var result = await inspector.InspectAsync(request.Url, ct);
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: result.BlockedReason is not null ? "phishing.inspect.blocked_ssrf" : "phishing.inspect",
+                resourceType: "Url",
+                resourceId: request.CaseId ?? "standalone",
+                outcome: result.BlockedReason is not null ? "Denied" : "Success",
+                detailsJson: SerializeDetails("verdict", result.Verdict.ToString(), "riskScore", result.RiskScore.ToString(CultureInfo.InvariantCulture)),
+                ct: ct);
+
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/v1/enrich/cyberbro", async (
+            HttpContext http,
+            EnrichIocsRequest request,
+            ICyberbroClient cyberbro,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var report = await cyberbro.AnalyzeAsync(request.RawText, request.Engines, ct);
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "cyberbro.enrich",
+                resourceType: "ThreatIntel",
+                resourceId: string.IsNullOrWhiteSpace(report.AnalysisId) ? "none" : report.AnalysisId,
+                outcome: report.Completed ? "Success" : "Degraded",
+                detailsJson: SerializeDetails("malicious", report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture)),
+                ct: ct);
+
+            return Results.Ok(report);
+        });
+
+        app.MapPost("/api/v1/artifacts/analyze", async (
+            HttpContext http,
+            AnalyzeSampleRequest request,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var result = await workflow.AnalyzeSampleForCaseAsync(request, principal!, http.GetClientIp(), ct);
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(new ErrorResponse("PolicyViolation", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+        });
+    }
+
+    private static void MapDetonationChambers(WebApplication app)
+    {
+        app.MapGet("/api/v1/chambers", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            bool? activeOnly,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var chambers = await store.ListChambersAsync(activeOnly ?? false, ct);
+            return Results.Ok(chambers);
+        });
+
+        app.MapGet("/api/v1/chambers/{chamberId}", async (
+            HttpContext http,
+            string chamberId,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var chamber = await store.GetChamberAsync(chamberId, ct);
+            return chamber is null
+                ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                : Results.Ok(chamber);
+        });
+
+        app.MapPost("/api/v1/chambers/launch", async (
+            HttpContext http,
+            LaunchChamberRequest request,
+            INekoChamberOrchestrator orchestrator,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var chamber = await orchestrator.LaunchChamberAsync(
+                    caseId: request.CaseId,
+                    targetUrl: request.TargetUrl,
+                    sampleSha256: request.SampleSha256,
+                    profile: request.BrowserProfile,
+                    ttlMinutes: request.TtlMinutes,
+                    actor: principal!.Email,
+                    ct: ct);
+
+                return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(new ErrorResponse("ChamberLaunchRejected", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+        });
+
+        app.MapPost("/api/v1/chambers/{chamberId}/token", async (
+            HttpContext http,
+            string chamberId,
+            IAuditAndCaseStore store,
+            ISessionTokenService sessionService,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.DetonationOperator))
+            {
+                return errorResult!;
+            }
+
+            var chamber = await store.GetChamberAsync(chamberId, ct);
+            if (chamber is null || chamber.Status != ChamberStatus.Running)
+            {
+                return Results.Json(new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+            }
+
+            var tokenExpiry = DateTimeOffset.UtcNow.AddMinutes(5);
+            if (chamber.ExpiresAtUtc < tokenExpiry)
+            {
+                tokenExpiry = chamber.ExpiresAtUtc;
+            }
+
+            var token = sessionService.IssueChamberAccessToken(chamber.ChamberId, principal!.Email, tokenExpiry);
+
+            await store.AppendAuditAsync(
+                actor: principal.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "chamber.access_token.issued",
+                resourceType: "DetonationChamber",
+                resourceId: chamber.ChamberId,
+                outcome: "Success",
+                detailsJson: SerializeDetails("expiresAtUtc", tokenExpiry.ToString("O")),
+                ct: ct);
+
+            return Results.Ok(new ChamberAccessTokenResponse(
+                ChamberId: chamber.ChamberId,
+                AccessUrl: $"{chamber.AccessUrl}?token={Uri.EscapeDataString(token)}",
+                EphemeralToken: token,
+                ExpiresAtUtc: tokenExpiry));
+        });
+
+        app.MapPost("/api/v1/chambers/{chamberId}/burn", async (
+            HttpContext http,
+            string chamberId,
+            BurnChamberRequest? request,
+            INekoChamberOrchestrator orchestrator,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(request?.Reason)
+                ? "Manual analyst burn"
+                : request.Reason.Trim();
+
+            var burned = await orchestrator.BurnChamberAsync(chamberId, reason, principal!.Email, ct);
+            return burned is null
+                ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                : Results.Ok(burned);
+        });
+    }
+
+    private static void MapSentinelSoar(WebApplication app)
+    {
+        app.MapPost("/api/v1/sentinel/incidents/ingest", async (
+            HttpContext http,
+            ISentinelHmacValidator hmacValidator,
+            IDetonationWorkflowService workflow,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            using var ms = new MemoryStream();
+            await http.Request.Body.CopyToAsync(ms, ct);
+            var rawBody = ms.ToArray();
+
+            var principal = http.GetPrincipal();
+            var hasSoarRole = principal is not null && principal.HasRole(NineLivesRoles.SoarAutomation, NineLivesRoles.DetonationOperator);
+
+            var sigHeader = http.Request.Headers[NineLivesAuthKeys.SentinelSignatureHeaderName].ToString();
+            var tsHeader = http.Request.Headers[NineLivesAuthKeys.SentinelTimestampHeaderName].ToString();
+            var hmacValid = !string.IsNullOrWhiteSpace(sigHeader) &&
+                            hmacValidator.ValidateSignature(rawBody, sigHeader, string.IsNullOrWhiteSpace(tsHeader) ? null : tsHeader);
+
+            if (!hmacValid && !hasSoarRole)
+            {
+                await store.AppendAuditAsync(
+                    actor: principal?.Email ?? "unauthenticated",
+                    actorRole: principal?.PrimaryRole ?? "None",
+                    authMethod: "SentinelWebhook",
+                    sourceIp: http.GetClientIp(),
+                    action: "sentinel.ingest.rejected",
+                    resourceType: "SentinelIncident",
+                    resourceId: "unknown",
+                    outcome: "Denied",
+                    detailsJson: SerializeDetails("reason", "Invalid HMAC signature and missing SoarAutomation role"),
+                    ct: ct);
+
+                return Results.Json(
+                    new ErrorResponse("Unauthorized", "Valid Sentinel HMAC signature or SoarAutomation credential required."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            SentinelIncidentWebhookPayload? payload;
+            try
+            {
+                payload = JsonSerializer.Deserialize(rawBody, NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+            }
+            catch (JsonException)
+            {
+                return Results.Json(
+                    new ErrorResponse("InvalidPayload", "Malformed Sentinel incident webhook JSON payload."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (payload is null || string.IsNullOrWhiteSpace(payload.IncidentId) || string.IsNullOrWhiteSpace(payload.Title))
+            {
+                return Results.Json(
+                    new ErrorResponse("ValidationError", "IncidentId and Title are required."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var effectivePrincipal = principal ?? new AuthenticatedPrincipal(
+                Subject: "sentinel-playbook",
+                DisplayName: "Microsoft Sentinel Playbook",
+                Email: "sentinel-soar@azure.local",
+                Roles: [NineLivesRoles.SoarAutomation],
+                AuthMethod: "SentinelHMAC",
+                SessionId: $"hmac-{Guid.NewGuid():N}"[..16],
+                IssuedAtUtc: DateTimeOffset.UtcNow,
+                ExpiresAtUtc: DateTimeOffset.UtcNow.AddMinutes(5));
+
+            var result = await workflow.HandleSentinelIncidentAsync(payload, effectivePrincipal, http.GetClientIp(), ct);
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/v1/sentinel/cases/{caseId}/writeback", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            ISentinelSoarClient sentinelClient,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var principal, out var errorResult,
+                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var existing = await store.GetCaseAsync(caseId, ct);
+            if (existing is null)
+            {
+                return Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+            }
+
+            var writeBack = await sentinelClient.WriteCaseSummaryToSentinelAsync(existing, ct);
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "sentinel.writeback",
+                resourceType: "InvestigationCase",
+                resourceId: caseId,
+                outcome: writeBack.Succeeded ? "Success" : "Failed",
+                detailsJson: SerializeDetails("indicatorsPushed", writeBack.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture)),
+                ct: ct);
+
+            return Results.Ok(writeBack);
+        });
+    }
+
+    private static void MapAuditEndpoints(WebApplication app)
+    {
+        app.MapGet("/api/v1/audit", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            int? limit,
+            long? afterSequenceId,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 100, 1, 1000), afterSequenceId, ct);
+            var health = await store.VerifyAuditChainAsync(ct);
+            return Results.Ok(new AuditQueryResponse(entries, entries.Count, health));
+        });
+
+        app.MapGet("/api/v1/audit/verify", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            {
+                return errorResult!;
+            }
+
+            var verification = await store.VerifyAuditChainAsync(ct);
+            return Results.Ok(verification);
+        });
+
+        app.MapGet("/api/v1/audit/export/cef", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            IAuditHashChain hashChain,
+            int? limit,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult,
+                NineLivesRoles.SocAnalyst, NineLivesRoles.PlatformAdmin))
+            {
+                return errorResult!;
+            }
+
+            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 500, 1, 5000), null, ct);
+            var sb = new StringBuilder(entries.Count * 180);
+            foreach (var entry in entries)
+            {
+                sb.AppendLine(hashChain.FormatAsCef(entry));
+            }
+
+            return Results.Text(sb.ToString(), "text/plain; charset=utf-8");
+        });
+
+        app.MapPost("/api/v1/audit/ship-sentinel", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            ISentinelSoarClient sentinelClient,
+            int? limit,
+            CancellationToken ct) =>
+        {
+            if (RequireRole(http, out var _, out var errorResult, NineLivesRoles.PlatformAdmin))
+            {
+                return errorResult!;
+            }
+
+            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 200, 1, 1000), null, ct);
+            var shipped = await sentinelClient.ShipAuditEntriesToDcrAsync(entries, ct);
+            return Results.Ok(new Dictionary<string, string>
+            {
+                ["shipped"] = shipped ? "true" : "false",
+                ["entryCount"] = entries.Count.ToString(CultureInfo.InvariantCulture)
+            });
+        });
+    }
+
+    private static bool RequireRole(
+        HttpContext http,
+        out AuthenticatedPrincipal? principal,
+        out IResult? errorResult,
+        params string[] allowedRoles)
+    {
+        principal = http.GetPrincipal();
+        if (principal is null)
+        {
+            errorResult = Results.Json(
+                new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status401Unauthorized);
+            return true;
+        }
+
+        if (!principal.HasRole(allowedRoles))
+        {
+            errorResult = Results.Json(
+                new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. Required one of: {string.Join(", ", allowedRoles)}."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status403Forbidden);
+            return true;
+        }
+
+        errorResult = null;
+        return false;
+    }
+
+    private static void AppendSessionCookie(
+        HttpContext http,
+        NineLivesSecurityOptions opts,
+        string token,
+        DateTimeOffset expiresAt)
+    {
+        http.Response.Cookies.Append(opts.SessionCookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = opts.RequireHttpsCookies,
+            SameSite = SameSiteMode.Strict,
+            Expires = expiresAt,
+            Path = "/",
+            IsEssential = true
+        });
+    }
+
+    private static void ClearSessionCookie(HttpContext http, NineLivesSecurityOptions opts)
+    {
+        http.Response.Cookies.Delete(opts.SessionCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = opts.RequireHttpsCookies,
+            SameSite = SameSiteMode.Strict,
+            Path = "/"
+        });
+    }
+
+    private static bool IsSafeRelativePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        return path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && !path.Contains('\\');
+    }
+
+    private static string SerializeDetails(params string[] kvPairs)
+    {
+        var dict = new Dictionary<string, string>(kvPairs.Length / 2, StringComparer.Ordinal);
+        for (var i = 0; i + 1 < kvPairs.Length; i += 2)
+        {
+            dict[kvPairs[i]] = kvPairs[i + 1];
+        }
+
+        return JsonSerializer.Serialize(dict, NineLivesJsonContext.Default.DictionaryStringString);
+    }
+}

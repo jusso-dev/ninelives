@@ -1,0 +1,588 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "title": "NineLives Auto-Triage Phishing SOAR Playbook",
+    "description": "Triggered by a Microsoft Sentinel Incident. Extracts URL, IP, and Mail entities, signs the webhook payload with Key Vault credentials, invokes NineLives Cyberbro + Pre-flight Phishing Inspection, optionally launches an ephemeral m1k1o/neko detonation chamber, and updates the Sentinel incident with verdict, risk score, and chamber access link.",
+    "author": "Justin Middler (jusso-dev)",
+    "prerequisites": [
+      "NineLives API deployed and reachable over HTTPS",
+      "Azure Key Vault containing the NineLives webhook HMAC secret and/or SOAR API key",
+      "Grant the Playbook's System-Assigned Managed Identity 'Key Vault Secrets User' on the Key Vault and 'Microsoft Sentinel Responder' on the Sentinel workspace"
+    ],
+    "entities": [
+      "URL",
+      "IP",
+      "MailMessage"
+    ],
+    "tags": [
+      "NineLives",
+      "Phishing",
+      "SOAR",
+      "Neko",
+      "Cyberbro",
+      "Detonation"
+    ]
+  },
+  "parameters": {
+    "PlaybookName": {
+      "type": "string",
+      "defaultValue": "NineLives-AutoTriage-Phishing",
+      "metadata": {
+        "description": "Name of the Azure Logic App playbook resource."
+      }
+    },
+    "NineLivesBaseUrl": {
+      "type": "string",
+      "defaultValue": "https://soar.example.com",
+      "metadata": {
+        "description": "Base HTTPS URL of the NineLives API (without trailing slash)."
+      }
+    },
+    "KeyVaultName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Azure Key Vault storing NineLives SOAR credentials."
+      }
+    },
+    "HmacSecretName": {
+      "type": "string",
+      "defaultValue": "ninelives-sentinel-hmac-secret",
+      "metadata": {
+        "description": "Key Vault secret name containing Sentinel__WebhookHmacSecret."
+      }
+    },
+    "ApiKeySecretName": {
+      "type": "string",
+      "defaultValue": "ninelives-soar-api-key",
+      "metadata": {
+        "description": "Key Vault secret name containing the scoped SoarAutomation API key."
+      }
+    },
+    "AutoLaunchDetonation": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "When true, automatically provisions an ephemeral m1k1o/neko browser chamber for suspected phishing URLs."
+      }
+    },
+    "BrowserProfile": {
+      "type": "string",
+      "defaultValue": "Firefox",
+      "allowedValues": [
+        "Firefox",
+        "Chromium",
+        "TorBrowser"
+      ],
+      "metadata": {
+        "description": "Ephemeral Neko browser profile to launch when AutoLaunchDetonation is enabled."
+      }
+    }
+  },
+  "variables": {
+    "AzureSentinelConnectionName": "[concat('azuresentinel-', parameters('PlaybookName'))]",
+    "KeyVaultConnectionName": "[concat('keyvault-', parameters('PlaybookName'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('AzureSentinelConnectionName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "V1",
+      "properties": {
+        "displayName": "[variables('AzureSentinelConnectionName')]",
+        "parameterValueType": "Alternative",
+        "api": {
+          "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuresentinel')]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('KeyVaultConnectionName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "V1",
+      "properties": {
+        "displayName": "[variables('KeyVaultConnectionName')]",
+        "parameterValueType": "Alternative",
+        "alternativeParameterValues": {
+          "vaultName": "[parameters('KeyVaultName')]"
+        },
+        "api": {
+          "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/keyvault')]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('PlaybookName')]",
+      "location": "[resourceGroup().location]",
+      "tags": {
+        "hidden-SentinelTemplateName": "NineLives-AutoTriage-Phishing",
+        "hidden-SentinelTemplateVersion": "1.0",
+        "Platform": "NineLives"
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/connections', variables('AzureSentinelConnectionName'))]",
+        "[resourceId('Microsoft.Web/connections', variables('KeyVaultConnectionName'))]"
+      ],
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "$connections": {
+              "defaultValue": {},
+              "type": "Object"
+            },
+            "NineLivesBaseUrl": {
+              "defaultValue": "[parameters('NineLivesBaseUrl')]",
+              "type": "String"
+            },
+            "HmacSecretName": {
+              "defaultValue": "[parameters('HmacSecretName')]",
+              "type": "String"
+            },
+            "ApiKeySecretName": {
+              "defaultValue": "[parameters('ApiKeySecretName')]",
+              "type": "String"
+            },
+            "AutoLaunchDetonation": {
+              "defaultValue": "[parameters('AutoLaunchDetonation')]",
+              "type": "Bool"
+            },
+            "BrowserProfile": {
+              "defaultValue": "[parameters('BrowserProfile')]",
+              "type": "String"
+            }
+          },
+          "triggers": {
+            "Microsoft_Sentinel_incident": {
+              "type": "ApiConnectionWebhook",
+              "inputs": {
+                "body": {
+                  "callback_url": "@{listCallbackUrl()}"
+                },
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "path": "/incident-creation"
+              }
+            }
+          },
+          "actions": {
+            "Initialize_Entities_Array": {
+              "runAfter": {},
+              "type": "InitializeVariable",
+              "inputs": {
+                "variables": [
+                  {
+                    "name": "NormalizedEntities",
+                    "type": "array",
+                    "value": []
+                  }
+                ]
+              }
+            },
+            "Get_HMAC_Secret_From_KeyVault": {
+              "runAfter": {
+                "Initialize_Entities_Array": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ApiConnection",
+              "runtimeConfiguration": {
+                "secureData": {
+                  "properties": [
+                    "inputs",
+                    "outputs"
+                  ]
+                }
+              },
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['keyvault']['connectionId']"
+                  }
+                },
+                "method": "get",
+                "path": "/secrets/@{encodeURIComponent(parameters('HmacSecretName'))}/value"
+              }
+            },
+            "Get_API_Key_From_KeyVault": {
+              "runAfter": {
+                "Initialize_Entities_Array": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ApiConnection",
+              "runtimeConfiguration": {
+                "secureData": {
+                  "properties": [
+                    "inputs",
+                    "outputs"
+                  ]
+                }
+              },
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['keyvault']['connectionId']"
+                  }
+                },
+                "method": "get",
+                "path": "/secrets/@{encodeURIComponent(parameters('ApiKeySecretName'))}/value"
+              }
+            },
+            "Entities_Get_URLs": {
+              "runAfter": {
+                "Initialize_Entities_Array": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ApiConnection",
+              "inputs": {
+                "body": "@triggerBody()?['object']?['properties']?['relatedEntities']",
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "method": "post",
+                "path": "/entities/url"
+              }
+            },
+            "Entities_Get_IPs": {
+              "runAfter": {
+                "Initialize_Entities_Array": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ApiConnection",
+              "inputs": {
+                "body": "@triggerBody()?['object']?['properties']?['relatedEntities']",
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "method": "post",
+                "path": "/entities/ip"
+              }
+            },
+            "Append_URL_Entities": {
+              "foreach": "@coalesce(body('Entities_Get_URLs')?['URLs'], createArray())",
+              "actions": {
+                "Append_URL_Item": {
+                  "runAfter": {},
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "NormalizedEntities",
+                    "value": {
+                      "kind": "Url",
+                      "value": "@{items('Append_URL_Entities')?['Url']}",
+                      "additionalData": "Extracted from Microsoft Sentinel incident"
+                    }
+                  }
+                }
+              },
+              "runAfter": {
+                "Entities_Get_URLs": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach"
+            },
+            "Append_IP_Entities": {
+              "foreach": "@coalesce(body('Entities_Get_IPs')?['IPs'], createArray())",
+              "actions": {
+                "Append_IP_Item": {
+                  "runAfter": {},
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "NormalizedEntities",
+                    "value": {
+                      "kind": "Ip",
+                      "value": "@{items('Append_IP_Entities')?['Address']}",
+                      "additionalData": "Extracted from Microsoft Sentinel incident"
+                    }
+                  }
+                }
+              },
+              "runAfter": {
+                "Entities_Get_IPs": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach"
+            },
+            "Compose_Request_Timestamp": {
+              "runAfter": {
+                "Append_URL_Entities": [
+                  "Succeeded"
+                ],
+                "Append_IP_Entities": [
+                  "Succeeded"
+                ],
+                "Get_HMAC_Secret_From_KeyVault": [
+                  "Succeeded"
+                ],
+                "Get_API_Key_From_KeyVault": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@{utcNow('o')}"
+            },
+            "Compose_NineLives_Payload": {
+              "runAfter": {
+                "Compose_Request_Timestamp": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": {
+                "incidentId": "@{triggerBody()?['object']?['name']}",
+                "incidentNumber": "@triggerBody()?['object']?['properties']?['incidentNumber']",
+                "title": "@{triggerBody()?['object']?['properties']?['title']}",
+                "description": "@{coalesce(triggerBody()?['object']?['properties']?['description'], '')}",
+                "severity": "@{coalesce(triggerBody()?['object']?['properties']?['severity'], 'Medium')}",
+                "subscriptionId": "@{triggerBody()?['workspaceInfo']?['SubscriptionId']}",
+                "resourceGroupName": "@{triggerBody()?['workspaceInfo']?['ResourceGroupName']}",
+                "workspaceName": "@{triggerBody()?['workspaceInfo']?['WorkspaceName']}",
+                "entities": "@variables('NormalizedEntities')",
+                "autoLaunchDetonation": "@parameters('AutoLaunchDetonation')",
+                "browserProfile": "@parameters('BrowserProfile')",
+                "writeBackToSentinel": true
+              }
+            },
+            "Compose_Webhook_Signature": {
+              "runAfter": {
+                "Compose_NineLives_Payload": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "runtimeConfiguration": {
+                "secureData": {
+                  "properties": [
+                    "inputs",
+                    "outputs"
+                  ]
+                }
+              },
+              "inputs": "@{concat('sha256=', hmacsha256(concat(outputs('Compose_Request_Timestamp'), '.', string(outputs('Compose_NineLives_Payload'))), body('Get_HMAC_Secret_From_KeyVault')?['value']))}"
+            },
+            "Invoke_NineLives_Incident_Ingest": {
+              "runAfter": {
+                "Compose_Webhook_Signature": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Http",
+              "runtimeConfiguration": {
+                "secureData": {
+                  "properties": [
+                    "inputs"
+                  ]
+                }
+              },
+              "inputs": {
+                "method": "POST",
+                "uri": "@{parameters('NineLivesBaseUrl')}/api/v1/sentinel/incidents/ingest",
+                "headers": {
+                  "Content-Type": "application/json",
+                  "X-Api-Key": "@{body('Get_API_Key_From_KeyVault')?['value']}",
+                  "X-NineLives-Timestamp": "@{outputs('Compose_Request_Timestamp')}",
+                  "X-NineLives-Signature": "@{outputs('Compose_Webhook_Signature')}"
+                },
+                "body": "@outputs('Compose_NineLives_Payload')",
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 3,
+                  "interval": "PT10S",
+                  "maximumInterval": "PT1M"
+                }
+              }
+            },
+            "Parse_NineLives_Ingest_Response": {
+              "runAfter": {
+                "Invoke_NineLives_Incident_Ingest": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ParseJson",
+              "inputs": {
+                "content": "@body('Invoke_NineLives_Incident_Ingest')",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "case": {
+                      "type": "object",
+                      "properties": {
+                        "caseId": { "type": "string" },
+                        "verdict": { "type": "string" },
+                        "riskScore": { "type": "integer" },
+                        "chambers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "chamberId": { "type": "string" },
+                              "accessUrl": { "type": "string" },
+                              "expiresAtUtc": { "type": "string" }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sentinelWriteBack": {
+                      "type": "object",
+                      "properties": {
+                        "succeeded": { "type": "boolean" },
+                        "commentPosted": { "type": "boolean" },
+                        "threatIndicatorsPushed": { "type": "integer" }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "Condition_Escalate_Malicious_Incident": {
+              "runAfter": {
+                "Parse_NineLives_Ingest_Response": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "and": [
+                  {
+                    "equals": [
+                      "@body('Parse_NineLives_Ingest_Response')?['case']?['verdict']",
+                      "Malicious"
+                    ]
+                  }
+                ]
+              },
+              "actions": {
+                "Update_Sentinel_Incident_High_Severity": {
+                  "runAfter": {},
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "body": {
+                      "incidentArmId": "@triggerBody()?['object']?['id']",
+                      "severity": "High",
+                      "tagsToAdd": {
+                        "TagsToAdd": [
+                          {
+                            "Tag": "NineLives-Malicious"
+                          },
+                          {
+                            "Tag": "@{concat('NineLives-Case-', body('Parse_NineLives_Ingest_Response')?['case']?['caseId'])}"
+                          }
+                        ]
+                      }
+                    },
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                      }
+                    },
+                    "method": "put",
+                    "path": "/Incidents"
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "Add_Fallback_Triage_Comment_If_Needed": {
+                    "runAfter": {},
+                    "type": "If",
+                    "expression": {
+                      "and": [
+                        {
+                          "not": {
+                            "equals": [
+                              "@coalesce(body('Parse_NineLives_Ingest_Response')?['sentinelWriteBack']?['commentPosted'], false)",
+                              true
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "actions": {
+                      "Post_Sentinel_Incident_Comment": {
+                        "runAfter": {},
+                        "type": "ApiConnection",
+                        "inputs": {
+                          "body": {
+                            "incidentArmId": "@triggerBody()?['object']?['id']",
+                            "message": "<p><strong>NineLives Automated Phishing Triage Complete</strong></p><ul><li><b>Case ID:</b> @{body('Parse_NineLives_Ingest_Response')?['case']?['caseId']}</li><li><b>Verdict:</b> @{body('Parse_NineLives_Ingest_Response')?['case']?['verdict']}</li><li><b>Risk Score:</b> @{body('Parse_NineLives_Ingest_Response')?['case']?['riskScore']}/100</li><li><b>Portal:</b> @{parameters('NineLivesBaseUrl')}/cases/@{body('Parse_NineLives_Ingest_Response')?['case']?['caseId']}</li></ul>"
+                          },
+                          "host": {
+                            "connection": {
+                              "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                            }
+                          },
+                          "method": "post",
+                          "path": "/Incidents/Comment"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "outputs": {}
+        },
+        "parameters": {
+          "$connections": {
+            "value": {
+              "azuresentinel": {
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('AzureSentinelConnectionName'))]",
+                "connectionName": "[variables('AzureSentinelConnectionName')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuresentinel')]",
+                "connectionProperties": {
+                  "authentication": {
+                    "type": "ManagedServiceIdentity"
+                  }
+                }
+              },
+              "keyvault": {
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('KeyVaultConnectionName'))]",
+                "connectionName": "[variables('KeyVaultConnectionName')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/keyvault')]",
+                "connectionProperties": {
+                  "authentication": {
+                    "type": "ManagedServiceIdentity"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "playbookResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Logic/workflows', parameters('PlaybookName'))]"
+    },
+    "playbookPrincipalId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Logic/workflows', parameters('PlaybookName')), '2019-05-01', 'Full').identity.principalId]"
+    }
+  }
+}

@@ -1,0 +1,56 @@
+# ==============================================================================
+# NineLives — Local Development & SAML 2.0 Test IdP Override
+# ==============================================================================
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# Enables:
+#   - Direct localhost:8080 access to ninelives-api
+#   - Dev bootstrap auth (/api/v1/auth/dev-login) for rapid local iteration
+#   - Non-HTTPS cookies for http://localhost:8080 testing
+#   - Local SAML 2.0 Identity Provider (`kristophjunge/test-saml-idp`) on :8081
+#     Default test users:
+#       user1 / user1pass (group1 -> SocAnalyst)
+#       user2 / user2pass (group2 -> PlatformAdmin)
+# ==============================================================================
+
+services:
+  ninelives-api:
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Security__SessionEncryptionKeyBase64: ${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      Security__EnableDevBootstrapAuth: "true"
+      Security__RequireHttpsCookies: "false"
+      Security__SessionCookieName: "ninelives_dev_session"
+      Neko__DryRunMode: "false"
+      Neko__PublicBaseUrl: http://localhost:8080/chambers
+      Neko__WebRtcNat1To1: 127.0.0.1
+
+      # Pre-wired to the local test SAML 2.0 IdP container below
+      Saml2__Enabled: "true"
+      Saml2__EntityId: http://localhost:8080/saml/metadata
+      Saml2__AssertionConsumerServiceUrl: http://localhost:8080/saml/acs
+      Saml2__SingleLogoutUrl: http://localhost:8080/saml/slo
+      Saml2__IdpEntityId: http://localhost:8081/simplesaml/saml2/idp/metadata.php
+      Saml2__IdpSsoUrl: http://localhost:8081/simplesaml/saml2/idp/SSOService.php
+      Saml2__IdpSloUrl: http://localhost:8081/simplesaml/saml2/idp/SingleLogoutService.php
+      Saml2__GroupToRoleMap__group1: SocAnalyst
+      Saml2__GroupToRoleMap__group2: PlatformAdmin
+      Saml2__DefaultRole: SocAnalyst
+
+  # Local SAML 2.0 Identity Provider for zero-friction SSO testing
+  saml-idp:
+    image: kristophjunge/test-saml-idp:latest
+    container_name: ninelives-saml-idp
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+      - "8443:8443"
+    environment:
+      SIMPLESAMLPHP_SP_ENTITY_ID: http://localhost:8080/saml/metadata
+      SIMPLESAMLPHP_SP_ASSERTION_CONSUMER_SERVICE: http://localhost:8080/saml/acs
+      SIMPLESAMLPHP_SP_SINGLE_LOGOUT_SERVICE: http://localhost:8080/saml/slo
+    networks:
+      - frontend_net

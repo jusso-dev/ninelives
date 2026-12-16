@@ -1,0 +1,156 @@
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Interfaces;
+
+public interface IIocExtractor
+{
+    IReadOnlyList<ExtractedIoc> Extract(string? rawText);
+    string Defang(string indicator);
+    string Refang(string indicator);
+}
+
+public interface ISsrfGuard
+{
+    Task<SsrfValidationResult> ValidateUrlAsync(string url, CancellationToken ct = default);
+    bool IsBlockedIpAddress(System.Net.IPAddress address);
+}
+
+public interface IPhishingInspector
+{
+    Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default);
+}
+
+public interface IStaticArtifactAnalyzer
+{
+    StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content);
+}
+
+public interface IAuditHashChain
+{
+    string GenesisHash { get; }
+    string ComputeEntryHash(
+        long sequenceId,
+        string entryId,
+        DateTimeOffset timestampUtc,
+        string actor,
+        string actorRole,
+        string authMethod,
+        string sourceIp,
+        string action,
+        string resourceType,
+        string resourceId,
+        string outcome,
+        string detailsJson,
+        string previousHash);
+    AuditVerificationResult VerifyChain(IReadOnlyList<AuditEntry> orderedEntries);
+    string FormatAsCef(AuditEntry entry);
+}
+
+public interface IAuditAndCaseStore
+{
+    Task InitializeAsync(CancellationToken ct = default);
+
+    Task<AuditEntry> AppendAuditAsync(
+        string actor,
+        string actorRole,
+        string authMethod,
+        string sourceIp,
+        string action,
+        string resourceType,
+        string resourceId,
+        string outcome,
+        string detailsJson,
+        CancellationToken ct = default);
+
+    Task<IReadOnlyList<AuditEntry>> GetAuditEntriesAsync(int limit = 100, long? afterSequenceId = null, CancellationToken ct = default);
+    Task<AuditVerificationResult> VerifyAuditChainAsync(CancellationToken ct = default);
+
+    Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
+    Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
+    Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default);
+
+    Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
+    Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);
+    Task<IReadOnlyList<DetonationChamber>> ListChambersAsync(bool activeOnly = false, CancellationToken ct = default);
+}
+
+public interface INekoChamberOrchestrator
+{
+    Task<DetonationChamber> LaunchChamberAsync(
+        string caseId,
+        string? targetUrl,
+        string? sampleSha256,
+        NekoBrowserProfile profile,
+        int? ttlMinutes,
+        string actor,
+        CancellationToken ct = default);
+
+    Task<DetonationChamber?> BurnChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        CancellationToken ct = default);
+
+    Task<int> ReapExpiredChambersAsync(CancellationToken ct = default);
+}
+
+public interface ICyberbroClient
+{
+    Task<CyberbroAnalysisReport> AnalyzeAsync(
+        string rawText,
+        IReadOnlyList<string>? engines = null,
+        CancellationToken ct = default);
+}
+
+public interface ISentinelSoarClient
+{
+    Task<SentinelWriteBackResult> WriteCaseSummaryToSentinelAsync(
+        InvestigationCase investigationCase,
+        CancellationToken ct = default);
+
+    Task<bool> ShipAuditEntriesToDcrAsync(
+        IReadOnlyList<AuditEntry> entries,
+        CancellationToken ct = default);
+}
+
+public interface IDetonationWorkflowService
+{
+    Task<InvestigationCase> CreateAndTriageCaseAsync(
+        CreateCaseRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+
+    Task<SentinelIngestResponse> HandleSentinelIncidentAsync(
+        SentinelIncidentWebhookPayload payload,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+
+    Task<StaticArtifactAnalysisResult> AnalyzeSampleForCaseAsync(
+        AnalyzeSampleRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+}
+
+public interface ISaml2ServiceProvider
+{
+    string BuildServiceProviderMetadataXml();
+    SamlAuthnRequestResult CreateAuthnRequest(string? relayState = null);
+    SamlAssertionValidationResult ValidateSamlResponse(string samlResponseBase64);
+}
+
+public interface ISessionTokenService
+{
+    string IssueSessionToken(AuthenticatedPrincipal principal);
+    AuthenticatedPrincipal? ValidateSessionToken(string token);
+    string IssueChamberAccessToken(string chamberId, string subject, DateTimeOffset expiresAtUtc);
+    bool ValidateChamberAccessToken(string token, string expectedChamberId, out string? subject);
+}
+
+public interface ISentinelHmacValidator
+{
+    bool ValidateSignature(ReadOnlySpan<byte> requestBody, string? signatureHeader, string? timestampHeader = null);
+    string ComputeSignature(ReadOnlySpan<byte> requestBody, string? timestampHeader = null);
+}

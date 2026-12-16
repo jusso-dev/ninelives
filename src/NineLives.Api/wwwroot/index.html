@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NineLives — Cyber SOAR &amp; Ephemeral Detonation Console</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark" aria-hidden="true">9L</div>
+      <div>
+        <h1>NineLives <span class="badge badge-aot" id="aotBadge">.NET 11 AOT</span></h1>
+        <p class="tagline">Burn a life, not an endpoint &middot; Microsoft Sentinel SOAR &amp; Ephemeral Neko Detonation</p>
+      </div>
+    </div>
+    <div class="status-bar">
+      <span class="pill" id="chainPill">Audit Chain: Checking...</span>
+      <span class="pill" id="chamberPill">Active Lives: 0</span>
+      <span class="pill pill-auth" id="authPill">Unauthenticated</span>
+      <a class="btn btn-secondary" href="/saml/login" id="samlLoginBtn">SAML SSO Sign In</a>
+      <button class="btn btn-secondary hidden" id="logoutBtn" type="button">Sign Out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card auth-banner hidden" id="devAuthCard">
+      <div class="card-header">
+        <h2>Authentication Required</h2>
+        <a class="link" href="/saml/metadata" target="_blank" rel="noopener">View SAML 2.0 SP Metadata XML</a>
+      </div>
+      <p class="muted">
+        Authenticate via Enterprise SAML 2.0 SSO (Microsoft Entra ID / Okta) or use local development bootstrap when enabled.
+      </p>
+      <div class="inline-form">
+        <input type="email" id="devEmail" placeholder="analyst@contoso.com" value="analyst@ninelives.local">
+        <select id="devRole">
+          <option value="PlatformAdmin">PlatformAdmin</option>
+          <option value="DetonationOperator">DetonationOperator</option>
+          <option value="SocAnalyst">SocAnalyst</option>
+          <option value="SocViewer">SocViewer</option>
+        </select>
+        <button class="btn btn-primary" id="devLoginBtn" type="button">Dev Bootstrap Sign In</button>
+      </div>
+      <p class="error-text" id="authError"></p>
+    </section>
+
+    <div class="grid-two">
+      <section class="card">
+        <div class="card-header">
+          <h2>Phishing &amp; IoC Triage</h2>
+          <span class="badge">Cyberbro + SSRF-Safe Inspector</span>
+        </div>
+        <form id="caseForm" class="stack">
+          <label>
+            <span>Case Title</span>
+            <input type="text" id="caseTitle" placeholder="Suspicious O365 credential phishing link" required>
+          </label>
+          <label>
+            <span>Target URL (optional)</span>
+            <input type="url" id="targetUrl" placeholder="https://suspicious-login.example/verify">
+          </label>
+          <label>
+            <span>Raw Threat Text / Defanged IoCs / Email Headers</span>
+            <textarea id="rawInput" rows="4" placeholder="Paste messy logs, hxxps://phish[.]example/login, hashes, IPs, or CVE IDs..."></textarea>
+          </label>
+          <div class="row-controls">
+            <label class="checkbox"><input type="checkbox" id="runPhishing" checked> Pre-flight Phishing Inspector</label>
+            <label class="checkbox"><input type="checkbox" id="runCyberbro" checked> Cyberbro CTI Enrichment</label>
+            <label class="checkbox"><input type="checkbox" id="launchNeko"> Launch Neko Chamber</label>
+          </div>
+          <div class="row-controls">
+            <label>
+              <span>Browser Profile</span>
+              <select id="browserProfile">
+                <option value="Firefox">m1k1o/neko Firefox</option>
+                <option value="Chromium">m1k1o/neko Chromium</option>
+                <option value="TorBrowser">m1k1o/neko Tor Browser</option>
+              </select>
+            </label>
+            <label>
+              <span>TTL (min)</span>
+              <input type="number" id="chamberTtl" min="1" max="60" value="15">
+            </label>
+            <button class="btn btn-primary" type="submit">Run SOAR Triage</button>
+          </div>
+        </form>
+        <pre class="output hidden" id="triageOutput"></pre>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Static Malware Triage</h2>
+          <span class="badge">Entropy + YARA-Style + String Carve</span>
+        </div>
+        <form id="sampleForm" class="stack">
+          <label>
+            <span>Select Suspicious File (analyzed in-memory, never executed on host)</span>
+            <input type="file" id="sampleFile" required>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" id="sampleCyberbro" checked> Lookup SHA-256 hash in Cyberbro
+          </label>
+          <button class="btn btn-primary" type="submit">Analyze Artifact</button>
+        </form>
+        <pre class="output hidden" id="sampleOutput"></pre>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-header">
+        <h2>Ephemeral Detonation Chambers (m1k1o/neko)</h2>
+        <button class="btn btn-secondary" id="refreshChambersBtn" type="button">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Chamber ID</th>
+              <th>Profile</th>
+              <th>Target</th>
+              <th>Status</th>
+              <th>WebRTC UDP</th>
+              <th>Expires (UTC)</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="chambersBody">
+            <tr><td colspan="7" class="muted">No detonation chambers yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2>Investigation Cases</h2>
+        <button class="btn btn-secondary" id="refreshCasesBtn" type="button">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Case ID</th>
+              <th>Title</th>
+              <th>Source</th>
+              <th>Verdict</th>
+              <th>Risk</th>
+              <th>IoCs</th>
+              <th>Created (UTC)</th>
+            </tr>
+          </thead>
+          <tbody id="casesBody">
+            <tr><td colspan="7" class="muted">No cases recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2>Tamper-Evident Audit Ledger (SHA-256 Hash Chain)</h2>
+        <div class="btn-group">
+          <button class="btn btn-secondary" id="verifyAuditBtn" type="button">Verify Chain</button>
+          <a class="btn btn-secondary" href="/api/v1/audit/export/cef" target="_blank" rel="noopener">Export CEF</a>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th>Timestamp (UTC)</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>Resource</th>
+              <th>Outcome</th>
+              <th>SHA-256 Hash</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody">
+            <tr><td colspan="7" class="muted">Sign in to inspect audit entries.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

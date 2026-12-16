@@ -1,0 +1,110 @@
+# ==============================================================================
+# NineLives Reverse Proxy & TLS Termination (Caddy 2)
+# ==============================================================================
+# Replace {$NINELIVES_DOMAIN} in .env with your FQDN (e.g., soar.contoso.com).
+# For local development, set NINELIVES_DOMAIN=:443 or localhost with tls internal.
+# ==============================================================================
+
+{
+	admin off
+	email {$CADDY_ACME_EMAIL:security@example.com}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$NINELIVES_DOMAIN:localhost} {
+	# In production with a public FQDN, remove `tls internal` so Caddy provisions
+	# automatic Let's Encrypt / ZeroSSL certificates.
+	{$CADDY_TLS_DIRECTIVE:tls internal}
+
+	# Structured JSON access logs to stdout for SIEM collection
+	log {
+		output stdout
+		format json
+	}
+
+	# Enforce defense-in-depth HTTP security headers
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:;"
+		-Server
+		-X-Powered-By
+	}
+
+	# Limit request body size to match Security__MaxSampleSizeBytes (+ base64 overhead)
+	request_body {
+		max_size 36MB
+	}
+
+	# Health probe endpoint (used by external load balancers / uptime monitors since
+	# the chiseled .NET 11 Native AOT container intentionally ships without curl/wget)
+	handle /healthz {
+		reverse_proxy ninelives-api:8080
+	}
+
+	# SAML 2.0 Service Provider endpoints (Metadata, ACS, SLO, Login)
+	handle /saml/* {
+		reverse_proxy ninelives-api:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# REST API & Sentinel SOAR Webhook endpoints
+	handle /api/* {
+		reverse_proxy ninelives-api:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+			header_up X-Real-IP {remote_host}
+			health_uri /healthz
+			health_interval 15s
+			health_timeout 5s
+		}
+	}
+
+	# ==========================================================================
+	# Ephemeral Neko Detonation Chambers Reverse Proxy Routing
+	# ==========================================================================
+	# Ephemeral m1k1o/neko containers run on `ninelives_detonation_net` with DNS
+	# names `ninelives-<chamberId>` (e.g., `ninelives-chm-a1b2c3d4e5f6`)
+	# listening on HTTP/WebSocket port 8080.
+	# WebRTC media flows over the allocated UDP port range (52000-52199/udp)
+	# mapped on the Docker host (`Neko__WebRtcNat1To1`).
+	#
+	# Route pattern: /chambers/<chamberId>/* -> http://ninelives-<chamberId>:8080/*
+	# Validate chamber access token via NineLives forward_auth before upgrading
+	# WebSocket/HTTP connections to the chamber container.
+	@chamber path_regexp chamber ^/chambers/(chm-[a-zA-Z0-9_-]+)(/.*)?$
+	handle @chamber {
+		# Optional: enable forward_auth against NineLives chamber token validator
+		# forward_auth ninelives-api:8080 {
+		#     uri /api/v1/chambers/{re.chamber.1}/verify-access
+		#     copy_headers X-NineLives-Subject
+		# }
+		uri strip_prefix /chambers/{re.chamber.1}
+		reverse_proxy ninelives-{re.chamber.1}:8080 {
+			header_up Host {upstream_hostport}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Real-IP {remote_host}
+			flush_interval -1
+		}
+	}
+
+	# Default: NineLives SOC Web Console & static assets served by ninelives-api
+	handle {
+		reverse_proxy ninelives-api:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+			header_up X-Real-IP {remote_host}
+			health_uri /healthz
+			health_interval 15s
+			health_timeout 5s
+		}
+	}
+}

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NineLives.Tests</RootNamespace>
+    <AssemblyName>NineLives.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NineLives.Core\NineLives.Core.csproj" />
+    <ProjectReference Include="..\..\src\NineLives.Security\NineLives.Security.csproj" />
+    <ProjectReference Include="..\..\src\NineLives.Orchestrator\NineLives.Orchestrator.csproj" />
+    <ProjectReference Include="..\..\src\NineLives.Api\NineLives.Api.csproj" />
+  </ItemGroup>
+</Project>

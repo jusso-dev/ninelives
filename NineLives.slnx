@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NineLives.Core/NineLives.Core.csproj" />
+    <Project Path="src/NineLives.Security/NineLives.Security.csproj" />
+    <Project Path="src/NineLives.Orchestrator/NineLives.Orchestrator.csproj" />
+    <Project Path="src/NineLives.Api/NineLives.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NineLives.Tests/NineLives.Tests.csproj" />
+  </Folder>
+</Solution>

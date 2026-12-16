@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NineLives.Core</RootNamespace>
+    <AssemblyName>NineLives.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

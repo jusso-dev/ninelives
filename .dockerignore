@@ -1,0 +1,39 @@
+# Git & IDE
+.git/
+.github/
+.gitignore
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Build outputs & test artifacts
+**/bin/
+**/obj/
+out/
+publish/
+TestResults/
+coverage/
+tests/
+
+# Local secrets & runtime state
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Deployment configs & documentation (not needed in API build context)
+deploy/
+docs/
+docker-compose*.yml
+README.md
+SECURITY.md
+LICENSE

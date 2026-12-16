@@ -1,0 +1,156 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "title": "NineLives Tamper-Evident Audit Log DCR & Custom Table (NineLivesAudit_CL)",
+    "description": "Provisions an Azure Monitor Data Collection Endpoint (DCE), Log Analytics custom table NineLivesAudit_CL, and Data Collection Rule (DCR) for shipping NineLives SHA-256 hash-chained audit logs into Microsoft Sentinel.",
+    "author": "Justin Middler (jusso-dev)"
+  },
+  "parameters": {
+    "WorkspaceName": {
+      "type": "string",
+      "metadata": {
+        "description": "Existing Microsoft Sentinel Log Analytics Workspace name in the target resource group."
+      }
+    },
+    "DceName": {
+      "type": "string",
+      "defaultValue": "dce-ninelives-audit",
+      "metadata": {
+        "description": "Name of the Azure Monitor Data Collection Endpoint."
+      }
+    },
+    "DcrName": {
+      "type": "string",
+      "defaultValue": "dcr-ninelives-audit",
+      "metadata": {
+        "description": "Name of the Azure Monitor Data Collection Rule."
+      }
+    },
+    "RetentionInDays": {
+      "type": "int",
+      "defaultValue": 90,
+      "minValue": 30,
+      "maxValue": 730,
+      "metadata": {
+        "description": "Interactive retention period in days for NineLivesAudit_CL."
+      }
+    },
+    "TotalRetentionInDays": {
+      "type": "int",
+      "defaultValue": 365,
+      "minValue": 30,
+      "maxValue": 4383,
+      "metadata": {
+        "description": "Total retention (interactive + archive) in days for NineLivesAudit_CL."
+      }
+    }
+  },
+  "variables": {
+    "TableName": "NineLivesAudit_CL",
+    "StreamName": "Custom-NineLivesAudit_CL",
+    "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('WorkspaceName'))]",
+    "AuditColumns": [
+      { "name": "TimeGenerated", "type": "datetime" },
+      { "name": "SequenceId", "type": "long" },
+      { "name": "EntryId", "type": "string" },
+      { "name": "TimestampUtc", "type": "datetime" },
+      { "name": "Actor", "type": "string" },
+      { "name": "ActorRole", "type": "string" },
+      { "name": "AuthMethod", "type": "string" },
+      { "name": "SourceIp", "type": "string" },
+      { "name": "Action", "type": "string" },
+      { "name": "ResourceType", "type": "string" },
+      { "name": "ResourceId", "type": "string" },
+      { "name": "Outcome", "type": "string" },
+      { "name": "DetailsJson", "type": "string" },
+      { "name": "PreviousHash", "type": "string" },
+      { "name": "EntryHash", "type": "string" }
+    ]
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Insights/dataCollectionEndpoints",
+      "apiVersion": "2022-06-01",
+      "name": "[parameters('DceName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "Linux",
+      "properties": {
+        "networkAcls": {
+          "publicNetworkAccess": "Enabled"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "apiVersion": "2022-10-01",
+      "name": "[concat(parameters('WorkspaceName'), '/', variables('TableName'))]",
+      "properties": {
+        "retentionInDays": "[parameters('RetentionInDays')]",
+        "totalRetentionInDays": "[parameters('TotalRetentionInDays')]",
+        "plan": "Analytics",
+        "schema": {
+          "name": "[variables('TableName')]",
+          "columns": "[variables('AuditColumns')]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2022-06-01",
+      "name": "[parameters('DcrName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "Direct",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('DceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('WorkspaceName'), variables('TableName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('DceName'))]",
+        "streamDeclarations": {
+          "Custom-NineLivesAudit_CL": {
+            "columns": "[variables('AuditColumns')]"
+          }
+        },
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[variables('WorkspaceResourceId')]",
+              "name": "SentinelWorkspace"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "[variables('StreamName')]"
+            ],
+            "destinations": [
+              "SentinelWorkspace"
+            ],
+            "transformKql": "source | extend TimeGenerated = coalesce(todatetime(TimestampUtc), now())",
+            "outputStream": "[variables('StreamName')]"
+          }
+        ]
+      }
+    }
+  ],
+  "outputs": {
+    "dcrImmutableId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Insights/dataCollectionRules', parameters('DcrName')), '2022-06-01').immutableId]"
+    },
+    "dceLogsIngestionEndpoint": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('DceName')), '2022-06-01').logsIngestion.endpoint]"
+    },
+    "auditStreamName": {
+      "type": "string",
+      "value": "[variables('StreamName')]"
+    },
+    "dcrResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Insights/dataCollectionRules', parameters('DcrName'))]"
+    }
+  }
+}

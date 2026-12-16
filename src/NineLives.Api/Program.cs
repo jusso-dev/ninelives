@@ -1,0 +1,141 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+using NineLives.Api.Endpoints;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using NineLives.Orchestrator.Cyberbro;
+using NineLives.Orchestrator.Neko;
+using NineLives.Orchestrator.Persistence;
+using NineLives.Orchestrator.Sentinel;
+using NineLives.Orchestrator.Workflow;
+using NineLives.Security.Auth;
+using NineLives.Security.Middleware;
+using NineLives.Security.Saml;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+
+// Configure Kestrel security hardening
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    kestrel.AddServerHeader = false;
+    kestrel.Limits.MaxRequestBodySize = 35 * 1024 * 1024; // Accommodates 25 MiB Base64 sample payloads
+    kestrel.Limits.MaxRequestHeadersTotalSize = 32 * 1024;
+    kestrel.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
+});
+
+// Structured JSON logging (AOT-friendly)
+builder.Logging.ClearProviders();
+builder.Logging.AddJsonConsole(options =>
+{
+    options.IncludeScopes = true;
+    options.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+    options.UseUtcTimestamp = true;
+    options.JsonWriterOptions = new JsonWriterOptions { Indented = false };
+});
+
+// Source-generated JSON serialization for Minimal APIs (zero reflection)
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, NineLivesJsonContext.Default);
+});
+
+// Strongly-typed configuration options (source-generated configuration binding)
+builder.Services.Configure<NineLivesSecurityOptions>(
+    builder.Configuration.GetSection(NineLivesSecurityOptions.SectionName));
+builder.Services.Configure<Saml2Options>(
+    builder.Configuration.GetSection(Saml2Options.SectionName));
+builder.Services.Configure<NekoOptions>(
+    builder.Configuration.GetSection(NekoOptions.SectionName));
+builder.Services.Configure<CyberbroOptions>(
+    builder.Configuration.GetSection(CyberbroOptions.SectionName));
+builder.Services.Configure<SentinelOptions>(
+    builder.Configuration.GetSection(SentinelOptions.SectionName));
+builder.Services.Configure<StorageOptions>(
+    builder.Configuration.GetSection(StorageOptions.SectionName));
+
+// Named HTTP clients for external/internal integrations
+builder.Services.AddHttpClient("docker", (sp, client) =>
+{
+    var opts = sp.GetRequiredService<IOptions<NekoOptions>>().Value;
+    if (Uri.TryCreate(opts.DockerApiBaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+});
+
+builder.Services.AddHttpClient("cyberbro", (sp, client) =>
+{
+    var opts = sp.GetRequiredService<IOptions<CyberbroOptions>>().Value;
+    if (Uri.TryCreate(opts.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(opts.TimeoutSeconds + 10, 15, 180));
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+});
+
+builder.Services.AddHttpClient("sentinel", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+});
+
+// Core analysis & cryptography services
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
+builder.Services.AddSingleton<ISsrfGuard, SsrfGuard>();
+builder.Services.AddSingleton<IPhishingInspector, PhishingInspector>();
+builder.Services.AddSingleton<IStaticArtifactAnalyzer, StaticArtifactAnalyzer>();
+builder.Services.AddSingleton<IAuditHashChain, AuditHashChain>();
+
+// Enterprise security & Native AOT SAML 2.0 services
+builder.Services.AddSingleton<ISaml2ServiceProvider, Saml2ServiceProvider>();
+builder.Services.AddSingleton<ISessionTokenService, SessionTokenService>();
+builder.Services.AddSingleton<ISentinelHmacValidator, SentinelHmacValidator>();
+
+// Orchestrator, persistence & SOAR services
+builder.Services.AddSingleton<IAuditAndCaseStore, SqliteAuditAndCaseStore>();
+builder.Services.AddSingleton<INekoChamberOrchestrator, NekoChamberOrchestrator>();
+builder.Services.AddSingleton<ICyberbroClient, CyberbroClient>();
+builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
+builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowService>();
+builder.Services.AddHostedService<ChamberReaperService>();
+
+var app = builder.Build();
+
+// Initialize tamper-evident SQLite WAL store before serving requests
+var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
+await store.InitializeAsync();
+await store.AppendAuditAsync(
+    actor: "system",
+    actorRole: "PlatformAdmin",
+    authMethod: "Startup",
+    sourceIp: "127.0.0.1",
+    action: "platform.startup",
+    resourceType: "Service",
+    resourceId: "ninelives-api",
+    outcome: "Success",
+    detailsJson: $"{{\"isNativeAot\":{(!RuntimeFeature.IsDynamicCodeSupported).ToString().ToLowerInvariant()},\"runtime\":\"{Environment.Version}\"}}");
+
+// Security-first middleware pipeline
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseMiddleware<NineLivesAuthMiddleware>();
+app.UseMiddleware<SlidingWindowRateLimiterMiddleware>();
+
+// Serve embedded SOC Analyst Command Console static files
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+// Map all NineLives API, SAML 2.0, Sentinel SOAR, Detonation, and Audit endpoints
+app.MapNineLivesEndpoints();
+
+await app.RunAsync();
+
+public partial class Program;

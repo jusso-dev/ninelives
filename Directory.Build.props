@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Authors>Justin Middler (jusso-dev)</Authors>
+    <Product>NineLives Cyber SOAR</Product>
+    <Description>Burn a life, not an endpoint — Security-first .NET 11 Native AOT Cyber SOAR &amp; Ephemeral Neko Detonation Platform for Microsoft Sentinel.</Description>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

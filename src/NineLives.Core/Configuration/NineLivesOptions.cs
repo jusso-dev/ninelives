@@ -1,0 +1,154 @@
+namespace NineLives.Core.Configuration;
+
+public sealed class NineLivesSecurityOptions
+{
+    public const string SectionName = "Security";
+
+    /// <summary>
+    /// Base64-encoded 32-byte (256-bit) master key for AES-256-GCM session &amp; chamber tokens.
+    /// If empty in development, an ephemeral cryptographically random key is generated per boot.
+    /// </summary>
+    public string SessionEncryptionKeyBase64 { get; set; } = string.Empty;
+
+    public string SessionCookieName { get; set; } = "__Host-ninelives_session";
+    public int SessionTtlMinutes { get; set; } = 480;
+    public bool RequireHttpsCookies { get; set; } = true;
+
+    /// <summary>
+    /// Allows local developer bootstrap login (/api/v1/auth/dev-login). MUST remain false in production.
+    /// </summary>
+    public bool EnableDevBootstrapAuth { get; set; } = false;
+
+    /// <summary>
+    /// Scoped automation API keys (map of KeyName -> ApiKeyConfig).
+    /// </summary>
+    public List<ScopedApiKeyConfig> ApiKeys { get; set; } = [];
+
+    public int RateLimitRequestsPerMinute { get; set; } = 120;
+    public long MaxSampleSizeBytes { get; set; } = 25 * 1024 * 1024; // 25 MiB
+    public List<string> AllowedCorsOrigins { get; set; } = [];
+}
+
+public sealed class ScopedApiKeyConfig
+{
+    public string Name { get; set; } = string.Empty;
+    public string Secret { get; set; } = string.Empty;
+    public List<string> Roles { get; set; } = [];
+}
+
+public sealed class Saml2Options
+{
+    public const string SectionName = "Saml2";
+
+    public bool Enabled { get; set; } = true;
+    public string EntityId { get; set; } = "https://ninelives.local/saml/metadata";
+    public string AssertionConsumerServiceUrl { get; set; } = "https://ninelives.local/saml/acs";
+    public string SingleLogoutUrl { get; set; } = "https://ninelives.local/saml/slo";
+    public string IdpEntityId { get; set; } = string.Empty;
+    public string IdpSsoUrl { get; set; } = string.Empty;
+    public string IdpSloUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// PEM-encoded X.509 certificate(s) pinned for verifying IdP XMLDSig signatures.
+    /// </summary>
+    public List<string> IdpSigningCertificatesPem { get; set; } = [];
+
+    public int ClockSkewSeconds { get; set; } = 120;
+    public int AuthnRequestTtlMinutes { get; set; } = 10;
+    public bool AllowIdpInitiated { get; set; } = false;
+
+    public List<string> RoleAttributeNames { get; set; } =
+    [
+        "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
+        "http://schemas.microsoft.com/ws/2008/06/identity/claims/role",
+        "groups",
+        "roles"
+    ];
+
+    /// <summary>
+    /// Maps IdP group GUIDs or role names to NineLives RBAC roles.
+    /// </summary>
+    public Dictionary<string, string> GroupToRoleMap { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public string DefaultRole { get; set; } = "SocViewer";
+}
+
+public sealed class NekoOptions
+{
+    public const string SectionName = "Neko";
+
+    /// <summary>
+    /// Hardened Docker socket proxy HTTP endpoint (e.g. http://docker-proxy:2375).
+    /// Prefer socket-proxy over direct docker.sock mounts.
+    /// </summary>
+    public string DockerApiBaseUrl { get; set; } = "http://docker-proxy:2375";
+
+    public string NetworkName { get; set; } = "ninelives_detonation_net";
+    public string EgressProxyUrl { get; set; } = "http://egress-proxy:3128";
+    public string FirefoxImage { get; set; } = "ghcr.io/m1k1o/neko/firefox:latest";
+    public string ChromiumImage { get; set; } = "ghcr.io/m1k1o/neko/chromium:latest";
+    public string TorImage { get; set; } = "ghcr.io/m1k1o/neko/tor-browser:latest";
+    public string PublicBaseUrl { get; set; } = "https://ninelives.local/chambers";
+    public string WebRtcNat1To1 { get; set; } = "127.0.0.1";
+    public int UdpPortPoolStart { get; set; } = 52000;
+    public int UdpPortPoolEnd { get; set; } = 52199;
+    public int UdpPortsPerChamber { get; set; } = 10;
+    public int DefaultTtlMinutes { get; set; } = 15;
+    public int MaxTtlMinutes { get; set; } = 60;
+    public int MaxConcurrentChambers { get; set; } = 10;
+    public long ContainerMemoryLimitBytes { get; set; } = 2L * 1024 * 1024 * 1024; // 2 GiB
+    public long ContainerNanoCpus { get; set; } = 2_000_000_000; // 2 vCPU
+    public long ContainerPidsLimit { get; set; } = 512;
+    public long ShmSizeBytes { get; set; } = 2L * 1024 * 1024 * 1024; // 2 GiB
+    public bool DryRunMode { get; set; } = false;
+}
+
+public sealed class CyberbroOptions
+{
+    public const string SectionName = "Cyberbro";
+
+    public bool Enabled { get; set; } = true;
+    public string BaseUrl { get; set; } = "http://cyberbro:5000";
+    public int PollIntervalMs { get; set; } = 1000;
+    public int TimeoutSeconds { get; set; } = 45;
+    public List<string> DefaultEngines { get; set; } =
+    [
+        "reverse_dns",
+        "rdap_whois",
+        "ipquery",
+        "threatfox",
+        "urlhaus",
+        "virustotal",
+        "abuseipdb",
+        "google_safe_browsing",
+        "mde"
+    ];
+}
+
+public sealed class SentinelOptions
+{
+    public const string SectionName = "Sentinel";
+
+    public bool Enabled { get; set; } = false;
+    public string WebhookHmacSecret { get; set; } = string.Empty;
+    public string TenantId { get; set; } = string.Empty;
+    public string ClientId { get; set; } = string.Empty;
+    public string ClientSecret { get; set; } = string.Empty;
+    public bool UseManagedIdentity { get; set; } = false;
+    public string SubscriptionId { get; set; } = string.Empty;
+    public string ResourceGroupName { get; set; } = string.Empty;
+    public string WorkspaceName { get; set; } = string.Empty;
+    public string DcrImmutableId { get; set; } = string.Empty;
+    public string DceEndpoint { get; set; } = string.Empty;
+    public string AuditStreamName { get; set; } = "Custom-NineLivesAudit_CL";
+    public string PublicPortalBaseUrl { get; set; } = "https://ninelives.local";
+}
+
+public sealed class StorageOptions
+{
+    public const string SectionName = "Storage";
+
+    public string SqliteConnectionString { get; set; } = "Data Source=/data/ninelives.db;Cache=Shared";
+    public string AuditLogExportPath { get; set; } = "/data/audit.jsonl";
+    public int RetentionDays { get; set; } = 90;
+}

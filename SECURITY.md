@@ -1,0 +1,65 @@
+# Security Policy — NineLives Cyber SOAR
+
+> **"Burn a life, not an endpoint."**
+
+NineLives is built from the ground up as a **security-first** SOC detonation and SOAR platform. Because it intentionally interacts with hostile phishing infrastructure, suspicious files, and enterprise SIEM workflows, every layer assumes hostile input and enforces defense-in-depth by default.
+
+---
+
+## Security Architecture & Threat Model Mitigations
+
+### 1. SAML 2.0 Authentication & XML Hardening (XSW / XXE / Replay)
+| Threat | Mitigation in NineLives |
+| :--- | :--- |
+| **XXE & Billion Laughs DoS** | All SAML XML parsing strictly enforces `DtdProcessing.Prohibit` and `XmlResolver = null` with bounded XML reader limits. |
+| **XML Signature Wrapping (XSW 1–8)** | Custom AOT-native Exclusive XML Canonicalization (`http://www.w3.org/2001/10/xml-exc-c14n#`) and `XmlDsigVerifier` verify the exact referenced `<Assertion>` or `<Response>` element by unique `ID` attribute, reject duplicate IDs, and extract claims **only** from the cryptographically verified node. |
+| **Certificate Spoofing / Key Injection** | Embedded `<KeyInfo>` certificates in SAML assertions are never trusted blindly; signatures are verified strictly against operator-pinned X.509 certificates (`Saml2__IdpSigningCertificatesPem`). |
+| **Assertion Replay & CSRF** | Strict SP-initiated SSO (`Saml2__AllowIdpInitiated=false` by default), `InResponseTo` request ID tracking with bounded TTL, `Assertion/@ID` replay cache, and `NotBefore` / `NotOnOrAfter` clock-skew enforcement. |
+| **Session Hijacking** | Stateless/encrypted AES-256-GCM authenticated session tokens stored in `__Host-ninelives_session` cookies (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`). |
+
+### 2. SSRF & Internal Network Protection
+| Layer | Defense |
+| :--- | :--- |
+| **Application Layer (`ISsrfGuard`)** | Validates URL schemes (`http`/`https` only), resolves DNS ahead of connection, and rejects RFC1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`, `::1`), link-local & cloud IMDS (`169.254.0.0/16`, `fe80::/10`), CGNAT (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and multicast ranges. Re-validates every HTTP redirect hop to defeat DNS rebinding and open-redirect SSRF. |
+| **Network Layer (`egress-proxy`)** | Hardened Squid egress proxy (`deploy/squid/squid.conf`) independently blocks all private/loopback/IMDS/internal-DNS destinations and logs every HTTP/CONNECT request as structured JSON. |
+| **Service Mesh Layer (`internal_net`)** | `cyberbro` and `docker-proxy` live strictly on an `internal: true` Docker bridge with zero host port exposure. Cyberbro's lack of native authentication is neutralized because only `ninelives-api` (behind SAML/RBAC) can reach it. |
+
+### 3. Container Breakout & Detonation Chamber Isolation
+| Control | Implementation |
+| :--- | :--- |
+| **No Direct Docker Socket in API** | `ninelives-api` never mounts `/var/run/docker.sock`. It communicates exclusively with `tecnativa/docker-socket-proxy` over `internal_net` with `CONTAINERS=1, POST=1, NETWORKS=1, INFO=1` and explicitly `0` for `EXEC`, `IMAGES`, `SECRETS`, `SWARM`, `SYSTEM`, `VOLUMES`, `AUTH`, and `BUILD`. |
+| **Chiseled Native AOT Runtime** | `ninelives-api` compiles to a stripped `.NET 11 Native AOT` binary running on `mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled` — no shell (`/bin/sh`), no package manager, non-root `USER $APP_UID`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`. |
+| **Ephemeral Neko Chamber Hardening** | Each `m1k1o/neko` container (`ninelives-chm-*`) is launched with strict cgroup limits (2 GiB RAM, 2 vCPU, 512 PIDs), isolated on `ninelives_detonation_net`, forced through `egress-proxy`, assigned unique ephemeral passwords, and automatically killed and force-removed (`ChamberReaperService`) upon TTL expiration or manual burn. |
+
+### 4. Tamper-Evident Audit Ledger & SIEM Continuity
+- Every security-relevant action (authentication, RBAC denial, SSRF block, URL inspection, artifact analysis, Sentinel ingest, chamber launch/burn) is persisted to SQLite and exported as JSONL/CEF with a **SHA-256 hash chain** (`EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | ... | PreviousHash)`).
+- Chain integrity can be verified via the API (`GET /api/v1/audit/verify`) and continuously monitored in Microsoft Sentinel via KQL analytics over `NineLivesAudit_CL` (`deploy/sentinel/kql/ninelives-hunting.kql`).
+
+### 5. Webhook & Automation Security
+- Microsoft Sentinel Logic App playbooks authenticate with **HMAC-SHA256** request signatures (`X-NineLives-Signature` + `X-NineLives-Timestamp` replay window) and/or scoped least-privilege API keys (`SoarAutomation` role) retrieved from Azure Key Vault via Managed Identity (`secureData` enabled so secrets never appear in run history).
+- `Security__EnableDevBootstrapAuth` defaults to `false` and is explicitly forced to `"false"` in production `docker-compose.yml`.
+
+---
+
+## Supported Versions
+
+| Version | Supported |
+| :--- | :--- |
+| `main` (.NET 11 Native AOT) | Yes |
+| Older pre-release commits | No |
+
+---
+
+## Reporting a Vulnerability
+
+Please **do not** report security vulnerabilities through public GitHub issues.
+
+1. Use **GitHub Private Vulnerability Reporting** (`Security` -> `Advisories` -> `Report a vulnerability`) on `jusso-dev/ninelives`, or contact the maintainer directly.
+2. Include:
+   - Affected component (e.g., SAML verifier, SSRF guard, Neko orchestrator, Sentinel playbook, Docker stack).
+   - Minimal reproduction steps or proof-of-concept.
+   - Potential security impact and any suggested remediation.
+3. Response targets:
+   - **Acknowledgement:** within 48 hours.
+   - **Triage & severity assessment:** within 5 business days.
+   - **Fix & coordinated disclosure:** prioritized by CVSS severity, with credit given to reporters who wish to be acknowledged.

@@ -1,0 +1,141 @@
+name: NineLives CI — .NET 11 Native AOT & Security Verification
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ninelives-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-aot:
+    name: Build, Test & Native AOT Publish (.NET 11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Native AOT Linux toolchain (clang & zlib)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc clang zlib1g-dev
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Verify SDK version
+        run: dotnet --info
+
+      - name: Restore dependencies
+        run: dotnet restore NineLives.slnx
+
+      - name: Build solution (Release)
+        run: dotnet build NineLives.slnx --configuration Release --no-restore
+
+      - name: Run unit & security tests
+        run: >
+          dotnet test NineLives.slnx
+          --configuration Release
+          --no-build
+          --verbosity normal
+          --logger "trx;LogFileName=test-results.trx"
+
+      - name: Publish Linux x64 Native AOT binary
+        run: >
+          dotnet publish src/NineLives.Api/NineLives.Api.csproj
+          -c Release
+          -r linux-x64
+          -o ./artifacts/aot-linux-x64
+          /p:PublishAot=true
+          /p:InvariantGlobalization=true
+          /p:StripSymbols=true
+
+      - name: Inspect Native AOT binary footprint
+        run: |
+          ls -lh ./artifacts/aot-linux-x64/NineLives.Api
+          file ./artifacts/aot-linux-x64/NineLives.Api
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: "**/TestResults/test-results.trx"
+          if-no-files-found: ignore
+
+  static-security-and-templates:
+    name: Format, ARM Templates & Security Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Verify C# formatting (non-blocking advisory)
+        continue-on-error: true
+        run: dotnet format NineLives.slnx --verify-no-changes --severity error
+
+      - name: Validate Microsoft Sentinel ARM templates & JSON files
+        run: |
+          python3 -c "
+          import glob, json, sys
+          files = sorted(glob.glob('deploy/sentinel/*.json') + ['global.json'])
+          for path in files:
+              with open(path, 'r', encoding='utf-8') as f:
+                  json.load(f)
+              print(f'VALID JSON: {path}')
+          "
+
+      - name: Verify Docker Compose & hardening guardrails
+        env:
+          SECURITY_SESSION_ENCRYPTION_KEY_BASE64: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
+          # Enforce that docker-socket-proxy never grants EXEC or SECRETS
+          grep -q 'EXEC: "0"' docker-compose.yml
+          grep -q 'SECRETS: "0"' docker-compose.yml
+          grep -q 'EnableDevBootstrapAuth: "false"' docker-compose.yml
+          grep -q 'internal: true' docker-compose.yml
+          echo "All compose security invariants passed."
+
+  docker-build:
+    name: Build Chiseled Native AOT Container Image
+    runs-on: ubuntu-latest
+    needs: [build-test-aot, static-security-and-templates]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build NineLives container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: ninelives:ci-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify non-root chiseled image configuration
+        run: |
+          docker image inspect ninelives:ci-test --format 'User={{.Config.User}} Entrypoint={{.Config.Entrypoint}} Size={{.Size}}'
+          USER_VAL=$(docker image inspect ninelives:ci-test --format '{{.Config.User}}')
+          test -n "$USER_VAL" && test "$USER_VAL" != "0" && test "$USER_VAL" != "root"

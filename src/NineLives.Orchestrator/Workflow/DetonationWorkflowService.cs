@@ -1,0 +1,813 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Orchestrator.Serialization;
+
+namespace NineLives.Orchestrator.Workflow;
+
+public sealed class DetonationWorkflowService : IDetonationWorkflowService
+{
+    private const int MaxUrlsToInspect = 5;
+
+    private readonly IIocExtractor _iocExtractor;
+    private readonly IPhishingInspector _phishingInspector;
+    private readonly IStaticArtifactAnalyzer _staticArtifactAnalyzer;
+    private readonly ICyberbroClient _cyberbroClient;
+    private readonly INekoChamberOrchestrator _nekoOrchestrator;
+    private readonly ISentinelSoarClient _sentinelClient;
+    private readonly IAuditAndCaseStore _store;
+    private readonly NineLivesSecurityOptions _securityOptions;
+    private readonly ILogger<DetonationWorkflowService> _logger;
+
+    public DetonationWorkflowService(
+        IIocExtractor iocExtractor,
+        IPhishingInspector phishingInspector,
+        IStaticArtifactAnalyzer staticArtifactAnalyzer,
+        ICyberbroClient cyberbroClient,
+        INekoChamberOrchestrator nekoOrchestrator,
+        ISentinelSoarClient sentinelClient,
+        IAuditAndCaseStore store,
+        IOptions<NineLivesSecurityOptions> securityOptions,
+        ILogger<DetonationWorkflowService> logger)
+    {
+        _iocExtractor = iocExtractor;
+        _phishingInspector = phishingInspector;
+        _staticArtifactAnalyzer = staticArtifactAnalyzer;
+        _cyberbroClient = cyberbroClient;
+        _nekoOrchestrator = nekoOrchestrator;
+        _sentinelClient = sentinelClient;
+        _store = store;
+        _securityOptions = securityOptions.Value;
+        _logger = logger;
+    }
+
+    public async Task<InvestigationCase> CreateAndTriageCaseAsync(
+        CreateCaseRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        var combinedInput = BuildCombinedInput(request.RawInput, request.TargetUrl);
+        var extractedIocs = _iocExtractor.Extract(combinedInput);
+
+        var phishingInspections = new List<PhishingInspectionResult>();
+        if (request.RunPhishingInspection)
+        {
+            var urlsToInspect = CollectDistinctUrls(request.TargetUrl, extractedIocs, MaxUrlsToInspect);
+            foreach (var url in urlsToInspect)
+            {
+                try
+                {
+                    var result = await _phishingInspector.InspectAsync(url, ct).ConfigureAwait(false);
+                    phishingInspections.Add(result);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Phishing inspection failed for URL {Url}; continuing triage.", url);
+                }
+            }
+        }
+
+        CyberbroAnalysisReport? cyberbroReport = null;
+        if (request.RunCyberbro && !string.IsNullOrWhiteSpace(combinedInput))
+        {
+            cyberbroReport = await _cyberbroClient.AnalyzeAsync(combinedInput, null, ct).ConfigureAwait(false);
+        }
+
+        var (riskScore, verdict) = ComputeCompositeRisk(phishingInspections, cyberbroReport, []);
+
+        var now = DateTimeOffset.UtcNow;
+        var caseId = GenerateCaseId(now);
+        var actor = ResolveActor(principal);
+        var severity = NormalizeSeverity(request.Severity, verdict);
+        var title = string.IsNullOrWhiteSpace(request.Title) ? "Manual Threat Triage" : request.Title.Trim();
+
+        var investigationCase = new InvestigationCase(
+            CaseId: caseId,
+            Title: title,
+            Source: "Manual",
+            SentinelIncidentId: null,
+            SentinelIncidentNumber: null,
+            SentinelSubscriptionId: null,
+            SentinelResourceGroup: null,
+            SentinelWorkspaceName: null,
+            Severity: severity,
+            Status: "Open",
+            CreatedBy: actor,
+            CreatedAtUtc: now,
+            UpdatedAtUtc: now,
+            RiskScore: riskScore,
+            Verdict: verdict,
+            RawInput: combinedInput,
+            ExtractedIocs: extractedIocs,
+            PhishingInspections: phishingInspections,
+            ArtifactAnalyses: [],
+            CyberbroReport: cyberbroReport,
+            Chambers: []);
+
+        await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+
+        if (request.LaunchDetonationChamber)
+        {
+            var primaryUrl = ResolvePrimaryUrl(request.TargetUrl, extractedIocs);
+            var chamber = await _nekoOrchestrator.LaunchChamberAsync(
+                caseId: caseId,
+                targetUrl: primaryUrl,
+                sampleSha256: null,
+                profile: request.BrowserProfile,
+                ttlMinutes: request.ChamberTtlMinutes,
+                actor: actor,
+                ct: ct).ConfigureAwait(false);
+
+            investigationCase = investigationCase with
+            {
+                Chambers = [chamber],
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            };
+
+            await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+        }
+
+        var auditDetails = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["title"] = investigationCase.Title,
+                ["source"] = investigationCase.Source,
+                ["verdict"] = investigationCase.Verdict.ToString(),
+                ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
+                ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
+                ["phishingCount"] = investigationCase.PhishingInspections.Count.ToString(CultureInfo.InvariantCulture),
+                ["chamberCount"] = investigationCase.Chambers.Count.ToString(CultureInfo.InvariantCulture)
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: actor,
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: NormalizeSourceIp(sourceIp),
+            action: "case.create",
+            resourceType: "InvestigationCase",
+            resourceId: investigationCase.CaseId,
+            outcome: "Success",
+            detailsJson: auditDetails,
+            ct: ct).ConfigureAwait(false);
+
+        return investigationCase;
+    }
+
+    public async Task<SentinelIngestResponse> HandleSentinelIncidentAsync(
+        SentinelIncidentWebhookPayload payload,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        var (normalizedInput, primaryTargetUrl) = NormalizeSentinelIncidentInput(payload);
+        var extractedIocs = _iocExtractor.Extract(normalizedInput);
+        primaryTargetUrl ??= ResolvePrimaryUrl(null, extractedIocs);
+
+        var phishingInspections = new List<PhishingInspectionResult>();
+        var urlsToInspect = CollectDistinctUrls(primaryTargetUrl, extractedIocs, MaxUrlsToInspect);
+        foreach (var url in urlsToInspect)
+        {
+            try
+            {
+                var result = await _phishingInspector.InspectAsync(url, ct).ConfigureAwait(false);
+                phishingInspections.Add(result);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Phishing inspection failed for Sentinel incident {IncidentId} URL {Url}.",
+                    payload.IncidentId,
+                    url);
+            }
+        }
+
+        CyberbroAnalysisReport? cyberbroReport = null;
+        if (!string.IsNullOrWhiteSpace(normalizedInput))
+        {
+            cyberbroReport = await _cyberbroClient.AnalyzeAsync(normalizedInput, null, ct).ConfigureAwait(false);
+        }
+
+        var (riskScore, verdict) = ComputeCompositeRisk(phishingInspections, cyberbroReport, []);
+
+        var now = DateTimeOffset.UtcNow;
+        var caseId = GenerateCaseId(now);
+        var actor = ResolveActor(principal);
+        var severity = NormalizeSeverity(payload.Severity, verdict);
+        var title = string.IsNullOrWhiteSpace(payload.Title)
+            ? $"Sentinel Incident {payload.IncidentId}"
+            : payload.Title.Trim();
+
+        var chambers = new List<DetonationChamber>();
+
+        var investigationCase = new InvestigationCase(
+            CaseId: caseId,
+            Title: title,
+            Source: "MicrosoftSentinel",
+            SentinelIncidentId: payload.IncidentId,
+            SentinelIncidentNumber: payload.IncidentNumber,
+            SentinelSubscriptionId: payload.SubscriptionId,
+            SentinelResourceGroup: payload.ResourceGroupName,
+            SentinelWorkspaceName: payload.WorkspaceName,
+            Severity: severity,
+            Status: "Open",
+            CreatedBy: actor,
+            CreatedAtUtc: now,
+            UpdatedAtUtc: now,
+            RiskScore: riskScore,
+            Verdict: verdict,
+            RawInput: normalizedInput,
+            ExtractedIocs: extractedIocs,
+            PhishingInspections: phishingInspections,
+            ArtifactAnalyses: [],
+            CyberbroReport: cyberbroReport,
+            Chambers: chambers);
+
+        await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+
+        if (payload.AutoLaunchDetonation)
+        {
+            try
+            {
+                var chamber = await _nekoOrchestrator.LaunchChamberAsync(
+                    caseId: caseId,
+                    targetUrl: primaryTargetUrl,
+                    sampleSha256: null,
+                    profile: payload.BrowserProfile,
+                    ttlMinutes: null,
+                    actor: actor,
+                    ct: ct).ConfigureAwait(false);
+
+                chambers.Add(chamber);
+                investigationCase = investigationCase with
+                {
+                    Chambers = chambers,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
+                };
+
+                await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Auto-launch Neko detonation chamber failed for Sentinel incident {IncidentId} (case {CaseId}); continuing write-back.",
+                    payload.IncidentId,
+                    caseId);
+            }
+        }
+
+        SentinelWriteBackResult? writeBackResult = null;
+        if (payload.WriteBackToSentinel)
+        {
+            writeBackResult = await _sentinelClient.WriteCaseSummaryToSentinelAsync(investigationCase, ct)
+                .ConfigureAwait(false);
+        }
+
+        var ingestAuditDetails = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["sentinelIncidentId"] = payload.IncidentId,
+                ["sentinelIncidentNumber"] = payload.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                ["severity"] = investigationCase.Severity,
+                ["verdict"] = investigationCase.Verdict.ToString(),
+                ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
+                ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
+                ["autoDetonationLaunched"] = (chambers.Count > 0).ToString(),
+                ["writeBackRequested"] = payload.WriteBackToSentinel.ToString(),
+                ["writeBackSucceeded"] = (writeBackResult?.Succeeded ?? false).ToString(),
+                ["threatIndicatorsPushed"] = (writeBackResult?.ThreatIndicatorsPushed ?? 0).ToString(CultureInfo.InvariantCulture)
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: actor,
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: NormalizeSourceIp(sourceIp),
+            action: "sentinel.incident.ingest",
+            resourceType: "InvestigationCase",
+            resourceId: investigationCase.CaseId,
+            outcome: "Success",
+            detailsJson: ingestAuditDetails,
+            ct: ct).ConfigureAwait(false);
+
+        if (writeBackResult is not null)
+        {
+            var writeBackDetails = JsonSerializer.Serialize(
+                new Dictionary<string, string>
+                {
+                    ["sentinelIncidentId"] = payload.IncidentId,
+                    ["commentPosted"] = writeBackResult.CommentPosted.ToString(),
+                    ["threatIndicatorsPushed"] = writeBackResult.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture),
+                    ["message"] = writeBackResult.Message ?? string.Empty
+                },
+                OrchestratorJsonContext.Default.DictionaryStringString);
+
+            await _store.AppendAuditAsync(
+                actor: actor,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: NormalizeSourceIp(sourceIp),
+                action: "sentinel.incident.writeback",
+                resourceType: "SentinelIncident",
+                resourceId: payload.IncidentId,
+                outcome: writeBackResult.Succeeded ? "Success" : "Failed",
+                detailsJson: writeBackDetails,
+                ct: ct).ConfigureAwait(false);
+        }
+
+        return new SentinelIngestResponse(investigationCase, writeBackResult);
+    }
+
+    public async Task<StaticArtifactAnalysisResult> AnalyzeSampleForCaseAsync(
+        AnalyzeSampleRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (string.IsNullOrWhiteSpace(request.FileName))
+        {
+            throw new ArgumentException("FileName is required for sample analysis.", nameof(request));
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ContentBase64))
+        {
+            throw new ArgumentException("ContentBase64 is required for sample analysis.", nameof(request));
+        }
+
+        var maxBytes = _securityOptions.MaxSampleSizeBytes > 0
+            ? _securityOptions.MaxSampleSizeBytes
+            : 25L * 1024 * 1024;
+
+        // Pre-flight size check before decoding to avoid unbounded memory allocation.
+        var trimmedBase64 = request.ContentBase64.Trim();
+        var estimatedBytes = (trimmedBase64.Length * 3L) / 4L;
+        if (estimatedBytes > maxBytes + 4)
+        {
+            throw new InvalidOperationException(
+                $"Sample payload exceeds maximum allowed size of {maxBytes} bytes.");
+        }
+
+        byte[] sampleBytes;
+        try
+        {
+            sampleBytes = Convert.FromBase64String(trimmedBase64);
+        }
+        catch (FormatException ex)
+        {
+            throw new ArgumentException("ContentBase64 is not valid Base64.", nameof(request), ex);
+        }
+
+        if (sampleBytes.Length == 0)
+        {
+            throw new ArgumentException("Decoded sample content is empty.", nameof(request));
+        }
+
+        if (sampleBytes.Length > maxBytes)
+        {
+            throw new InvalidOperationException(
+                $"Sample size ({sampleBytes.Length} bytes) exceeds maximum allowed size of {maxBytes} bytes.");
+        }
+
+        var safeFileName = Path.GetFileName(request.FileName.Trim());
+        var analysisResult = _staticArtifactAnalyzer.Analyze(safeFileName, sampleBytes);
+
+        CyberbroAnalysisReport? hashCyberbroReport = null;
+        if (request.RunCyberbroHashLookup)
+        {
+            hashCyberbroReport = await _cyberbroClient.AnalyzeAsync(analysisResult.Sha256, null, ct)
+                .ConfigureAwait(false);
+        }
+
+        var sampleIocs = BuildSampleIocs(analysisResult);
+        var actor = ResolveActor(principal);
+        string targetCaseId;
+
+        if (!string.IsNullOrWhiteSpace(request.CaseId))
+        {
+            var existingCase = await _store.GetCaseAsync(request.CaseId, ct).ConfigureAwait(false)
+                ?? throw new KeyNotFoundException($"Investigation case '{request.CaseId}' was not found.");
+
+            var updatedArtifacts = new List<StaticArtifactAnalysisResult>(existingCase.ArtifactAnalyses)
+            {
+                analysisResult
+            };
+
+            var mergedIocs = MergeIocs(existingCase.ExtractedIocs, sampleIocs);
+            var mergedCyberbro = MergeCyberbroReports(existingCase.CyberbroReport, hashCyberbroReport);
+            var (riskScore, verdict) = ComputeCompositeRisk(
+                existingCase.PhishingInspections,
+                mergedCyberbro,
+                updatedArtifacts);
+
+            var updatedCase = existingCase with
+            {
+                ArtifactAnalyses = updatedArtifacts,
+                ExtractedIocs = mergedIocs,
+                CyberbroReport = mergedCyberbro,
+                RiskScore = riskScore,
+                Verdict = verdict,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            };
+
+            await _store.SaveCaseAsync(updatedCase, ct).ConfigureAwait(false);
+            targetCaseId = updatedCase.CaseId;
+        }
+        else
+        {
+            var now = DateTimeOffset.UtcNow;
+            targetCaseId = GenerateCaseId(now);
+            var (riskScore, verdict) = ComputeCompositeRisk([], hashCyberbroReport, [analysisResult]);
+
+            var malwareCase = new InvestigationCase(
+                CaseId: targetCaseId,
+                Title: $"Malware Artifact Triage: {safeFileName}",
+                Source: "SampleUpload",
+                SentinelIncidentId: null,
+                SentinelIncidentNumber: null,
+                SentinelSubscriptionId: null,
+                SentinelResourceGroup: null,
+                SentinelWorkspaceName: null,
+                Severity: NormalizeSeverity(null, verdict),
+                Status: "Open",
+                CreatedBy: actor,
+                CreatedAtUtc: now,
+                UpdatedAtUtc: now,
+                RiskScore: riskScore,
+                Verdict: verdict,
+                RawInput: $"file:{safeFileName} sha256:{analysisResult.Sha256}",
+                ExtractedIocs: sampleIocs,
+                PhishingInspections: [],
+                ArtifactAnalyses: [analysisResult],
+                CyberbroReport: hashCyberbroReport,
+                Chambers: []);
+
+            await _store.SaveCaseAsync(malwareCase, ct).ConfigureAwait(false);
+        }
+
+        var auditDetails = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["caseId"] = targetCaseId,
+                ["fileName"] = analysisResult.FileName,
+                ["sizeBytes"] = analysisResult.SizeBytes.ToString(CultureInfo.InvariantCulture),
+                ["sha256"] = analysisResult.Sha256,
+                ["detectedFileType"] = analysisResult.DetectedFileType,
+                ["verdict"] = analysisResult.Verdict.ToString(),
+                ["riskScore"] = analysisResult.RiskScore.ToString(CultureInfo.InvariantCulture),
+                ["yaraMatchCount"] = analysisResult.MatchedRules.Count.ToString(CultureInfo.InvariantCulture),
+                ["cyberbroHashLookup"] = request.RunCyberbroHashLookup.ToString()
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: actor,
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: NormalizeSourceIp(sourceIp),
+            action: "sample.analyze",
+            resourceType: "StaticArtifact",
+            resourceId: analysisResult.Sha256,
+            outcome: "Success",
+            detailsJson: auditDetails,
+            ct: ct).ConfigureAwait(false);
+
+        return analysisResult;
+    }
+
+    public static (int RiskScore, ThreatVerdict Verdict) ComputeCompositeRisk(
+        IReadOnlyList<PhishingInspectionResult> phishingInspections,
+        CyberbroAnalysisReport? cyberbroReport,
+        IReadOnlyList<StaticArtifactAnalysisResult> artifactAnalyses)
+    {
+        var score = 0;
+        var hasMalicious = false;
+        var hasSuspicious = false;
+        var hasAnySignal = false;
+
+        foreach (var phishing in phishingInspections)
+        {
+            hasAnySignal = true;
+            if (phishing.RiskScore > score)
+            {
+                score = phishing.RiskScore;
+            }
+
+            if (phishing.Verdict == ThreatVerdict.Malicious)
+            {
+                hasMalicious = true;
+            }
+            else if (phishing.Verdict == ThreatVerdict.Suspicious)
+            {
+                hasSuspicious = true;
+            }
+        }
+
+        foreach (var artifact in artifactAnalyses)
+        {
+            hasAnySignal = true;
+            if (artifact.RiskScore > score)
+            {
+                score = artifact.RiskScore;
+            }
+
+            if (artifact.Verdict == ThreatVerdict.Malicious)
+            {
+                hasMalicious = true;
+            }
+            else if (artifact.Verdict == ThreatVerdict.Suspicious)
+            {
+                hasSuspicious = true;
+            }
+        }
+
+        if (cyberbroReport is { Completed: true })
+        {
+            hasAnySignal = true;
+
+            if (cyberbroReport.MaliciousEngineCount >= 3)
+            {
+                score = Math.Max(score, 90);
+                hasMalicious = true;
+            }
+            else if (cyberbroReport.MaliciousEngineCount >= 1)
+            {
+                score = Math.Max(score + 20, 75);
+                hasMalicious = true;
+            }
+            else if (cyberbroReport.SuspiciousEngineCount >= 2)
+            {
+                score = Math.Max(score + 15, 55);
+                hasSuspicious = true;
+            }
+            else if (cyberbroReport.SuspiciousEngineCount >= 1)
+            {
+                score = Math.Max(score + 10, 40);
+                hasSuspicious = true;
+            }
+        }
+
+        score = Math.Clamp(score, 0, 100);
+
+        ThreatVerdict verdict;
+        if (hasMalicious || score >= 70)
+        {
+            verdict = ThreatVerdict.Malicious;
+        }
+        else if (hasSuspicious || score >= 35)
+        {
+            verdict = ThreatVerdict.Suspicious;
+        }
+        else if (hasAnySignal)
+        {
+            verdict = ThreatVerdict.Benign;
+        }
+        else
+        {
+            verdict = ThreatVerdict.Unknown;
+        }
+
+        return (score, verdict);
+    }
+
+    private (string NormalizedInput, string? PrimaryTargetUrl) NormalizeSentinelIncidentInput(
+        SentinelIncidentWebhookPayload payload)
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(payload.Title))
+        {
+            sb.AppendLine(payload.Title.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(payload.Description))
+        {
+            sb.AppendLine(payload.Description.Trim());
+        }
+
+        string? primaryTargetUrl = null;
+
+        if (payload.Entities is { Count: > 0 })
+        {
+            foreach (var entity in payload.Entities)
+            {
+                if (string.IsNullOrWhiteSpace(entity.Value))
+                {
+                    continue;
+                }
+
+                var kind = string.IsNullOrWhiteSpace(entity.Kind) ? "Entity" : entity.Kind.Trim();
+                var value = entity.Value.Trim();
+
+                sb.Append(kind).Append(": ").AppendLine(value);
+
+                if (!string.IsNullOrWhiteSpace(entity.AdditionalData))
+                {
+                    sb.AppendLine(entity.AdditionalData.Trim());
+                }
+
+                if (primaryTargetUrl is null &&
+                    kind.Equals("Url", StringComparison.OrdinalIgnoreCase))
+                {
+                    primaryTargetUrl = _iocExtractor.Refang(value);
+                }
+            }
+        }
+
+        return (sb.ToString().Trim(), primaryTargetUrl);
+    }
+
+    private List<ExtractedIoc> BuildSampleIocs(StaticArtifactAnalysisResult analysis)
+    {
+        var list = new List<ExtractedIoc>
+        {
+            new(IocType.Sha256, analysis.Sha256, _iocExtractor.Defang(analysis.Sha256)),
+            new(IocType.Sha1, analysis.Sha1, _iocExtractor.Defang(analysis.Sha1)),
+            new(IocType.Md5, analysis.Md5, _iocExtractor.Defang(analysis.Md5))
+        };
+
+        return MergeIocs(list, analysis.CarvedIocs);
+    }
+
+    private static List<ExtractedIoc> MergeIocs(
+        IReadOnlyList<ExtractedIoc> existing,
+        IReadOnlyList<ExtractedIoc> incoming)
+    {
+        var merged = new List<ExtractedIoc>(existing.Count + incoming.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var ioc in existing)
+        {
+            if (seen.Add($"{ioc.Type}:{ioc.Value}"))
+            {
+                merged.Add(ioc);
+            }
+        }
+
+        foreach (var ioc in incoming)
+        {
+            if (seen.Add($"{ioc.Type}:{ioc.Value}"))
+            {
+                merged.Add(ioc);
+            }
+        }
+
+        return merged;
+    }
+
+    private static CyberbroAnalysisReport? MergeCyberbroReports(
+        CyberbroAnalysisReport? existing,
+        CyberbroAnalysisReport? incoming)
+    {
+        if (existing is null)
+        {
+            return incoming;
+        }
+
+        if (incoming is null || !incoming.Completed)
+        {
+            return existing;
+        }
+
+        if (!existing.Completed)
+        {
+            return incoming;
+        }
+
+        var indicators = new List<string>(existing.SubmittedIndicators);
+        var indicatorSet = new HashSet<string>(indicators, StringComparer.OrdinalIgnoreCase);
+        foreach (var ind in incoming.SubmittedIndicators)
+        {
+            if (indicatorSet.Add(ind))
+            {
+                indicators.Add(ind);
+            }
+        }
+
+        var engineResults = new List<CyberbroEngineResult>(existing.EngineResults.Count + incoming.EngineResults.Count);
+        engineResults.AddRange(existing.EngineResults);
+        engineResults.AddRange(incoming.EngineResults);
+
+        return new CyberbroAnalysisReport(
+            AnalysisId: incoming.AnalysisId,
+            Completed: true,
+            SubmittedIndicators: indicators,
+            EngineResults: engineResults,
+            MaliciousEngineCount: existing.MaliciousEngineCount + incoming.MaliciousEngineCount,
+            SuspiciousEngineCount: existing.SuspiciousEngineCount + incoming.SuspiciousEngineCount,
+            RetrievedAtUtc: incoming.RetrievedAtUtc);
+    }
+
+    private List<string> CollectDistinctUrls(
+        string? explicitTargetUrl,
+        IReadOnlyList<ExtractedIoc> extractedIocs,
+        int maxCount)
+    {
+        var urls = new List<string>(maxCount);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(explicitTargetUrl))
+        {
+            var refanged = _iocExtractor.Refang(explicitTargetUrl.Trim());
+            if (seen.Add(refanged))
+            {
+                urls.Add(refanged);
+            }
+        }
+
+        foreach (var ioc in extractedIocs)
+        {
+            if (urls.Count >= maxCount)
+            {
+                break;
+            }
+
+            if (ioc.Type == IocType.Url && !string.IsNullOrWhiteSpace(ioc.Value) && seen.Add(ioc.Value))
+            {
+                urls.Add(ioc.Value);
+            }
+        }
+
+        return urls;
+    }
+
+    private string? ResolvePrimaryUrl(string? explicitTargetUrl, IReadOnlyList<ExtractedIoc> extractedIocs)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitTargetUrl))
+        {
+            return _iocExtractor.Refang(explicitTargetUrl.Trim());
+        }
+
+        foreach (var ioc in extractedIocs)
+        {
+            if (ioc.Type == IocType.Url && !string.IsNullOrWhiteSpace(ioc.Value))
+            {
+                return ioc.Value;
+            }
+        }
+
+        return null;
+    }
+
+    private static string BuildCombinedInput(string? rawInput, string? targetUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return targetUrl?.Trim() ?? string.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(targetUrl))
+        {
+            return rawInput.Trim();
+        }
+
+        if (rawInput.Contains(targetUrl.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return rawInput.Trim();
+        }
+
+        return $"{rawInput.Trim()}{Environment.NewLine}{targetUrl.Trim()}";
+    }
+
+    private static string GenerateCaseId(DateTimeOffset utcNow) =>
+        $"CASE-{utcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+
+    private static string ResolveActor(AuthenticatedPrincipal principal) =>
+        !string.IsNullOrWhiteSpace(principal.Email) ? principal.Email : principal.Subject;
+
+    private static string NormalizeSourceIp(string? sourceIp) =>
+        string.IsNullOrWhiteSpace(sourceIp) ? "unknown" : sourceIp.Trim();
+
+    private static string NormalizeSeverity(string? requestedSeverity, ThreatVerdict verdict)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedSeverity))
+        {
+            return requestedSeverity.Trim();
+        }
+
+        return verdict switch
+        {
+            ThreatVerdict.Malicious => "High",
+            ThreatVerdict.Suspicious => "Medium",
+            ThreatVerdict.Benign => "Informational",
+            _ => "Low"
+        };
+    }
+}

@@ -1,0 +1,125 @@
+namespace NineLives.Core.Models;
+
+public sealed record CreateCaseRequest(
+    string Title,
+    string? RawInput,
+    string? TargetUrl,
+    string? Severity,
+    bool RunCyberbro = true,
+    bool RunPhishingInspection = true,
+    bool LaunchDetonationChamber = false,
+    NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
+    int? ChamberTtlMinutes = null);
+
+public sealed record LaunchChamberRequest(
+    string CaseId,
+    string? TargetUrl,
+    string? SampleSha256,
+    NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
+    int? TtlMinutes = null);
+
+public sealed record BurnChamberRequest(
+    string? Reason);
+
+public sealed record InspectUrlRequest(
+    string Url,
+    string? CaseId = null);
+
+public sealed record EnrichIocsRequest(
+    string RawText,
+    string? CaseId = null,
+    IReadOnlyList<string>? Engines = null);
+
+public sealed record AnalyzeSampleRequest(
+    string FileName,
+    string ContentBase64,
+    string? CaseId = null,
+    bool RunCyberbroHashLookup = true);
+
+public sealed record SentinelEntityDto(
+    string Kind,
+    string Value,
+    string? AdditionalData = null);
+
+public sealed record SentinelIncidentWebhookPayload(
+    string IncidentId,
+    int? IncidentNumber,
+    string Title,
+    string? Description,
+    string Severity,
+    string? SubscriptionId,
+    string? ResourceGroupName,
+    string? WorkspaceName,
+    IReadOnlyList<SentinelEntityDto>? Entities,
+    bool AutoLaunchDetonation = false,
+    NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
+    bool WriteBackToSentinel = true);
+
+public sealed record SentinelWriteBackResult(
+    bool Succeeded,
+    bool CommentPosted,
+    int ThreatIndicatorsPushed,
+    string? Message);
+
+public sealed record SentinelIngestResponse(
+    InvestigationCase Case,
+    SentinelWriteBackResult? SentinelWriteBack);
+
+public sealed record ChamberAccessTokenResponse(
+    string ChamberId,
+    string AccessUrl,
+    string EphemeralToken,
+    DateTimeOffset ExpiresAtUtc);
+
+public sealed record AuditQueryResponse(
+    IReadOnlyList<AuditEntry> Entries,
+    int TotalReturned,
+    AuditVerificationResult ChainHealth);
+
+public sealed record HealthStatusResponse(
+    string Service,
+    string Version,
+    string Runtime,
+    bool IsNativeAot,
+    string Status,
+    int ActiveChambers,
+    bool CyberbroConfigured,
+    bool SamlEnabled,
+    bool SentinelConfigured,
+    DateTimeOffset TimestampUtc);
+
+public sealed record SamlStatusResponse(
+    bool Enabled,
+    string EntityId,
+    string AcsUrl,
+    string MetadataUrl,
+    string? IdpEntityId,
+    bool Authenticated,
+    AuthenticatedPrincipal? Principal);
+
+public sealed record DevLoginRequest(
+    string Email,
+    string? DisplayName,
+    IReadOnlyList<string>? Roles);
+
+public sealed record ErrorResponse(
+    string Error,
+    string Message,
+    string? CorrelationId = null);
+
+public sealed record SamlAssertionValidationResult(
+    bool IsValid,
+    string? Error,
+    string? AssertionId,
+    string? InResponseTo,
+    string? NameId,
+    string? DisplayName,
+    string? Email,
+    IReadOnlyList<string> RawGroups,
+    IReadOnlyList<string> MappedRoles,
+    DateTimeOffset? NotOnOrAfterUtc);
+
+public sealed record SamlAuthnRequestResult(
+    string RequestId,
+    string RedirectUrl,
+    string RawXml);

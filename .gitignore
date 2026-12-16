@@ -1,0 +1,31 @@
+# .NET build outputs
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.cache
+TestResults/
+coverage/
+
+# Local secrets & runtime state
+.env
+.env.local
+.env.*.local
+*.pfx
+*.p12
+*.key
+*.pem
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# IDE & OS
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,189 @@
+// =============================================================================
+// NineLives Cyber SOAR — Microsoft Sentinel KQL Analytics & Hunting Queries
+// =============================================================================
+// Tables: NineLivesAudit_CL (populated via NineLives-Audit-DCR.json)
+//         ThreatIntelligenceIndicator (populated via NineLives SOAR write-back)
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// 1. ANALYTICS RULE: SSRF & Blocked Internal Network Probe Attempts
+// Severity: High | MITRE ATT&CK: T1090, T1552.005 (Cloud Instance Metadata API)
+// Detects users or automated playbooks attempting to force NineLives pre-flight
+// inspection or detonation chambers to reach RFC1918, loopback, or 169.254.169.254.
+// -----------------------------------------------------------------------------
+NineLivesAudit_CL
+| where TimeGenerated > ago(24h)
+| where Outcome in~ ("Blocked", "Denied", "Rejected")
+| where Action has_any ("ssrf", "chamber.launch.blocked_ssrf", "InspectUrl", "PhishingInspect", "LaunchChamber")
+    or DetailsJson has_any ("169.254.169.254", "RFC1918", "private", "loopback", "SSRF", "blocked_dst")
+| extend Details = parse_json(DetailsJson)
+| summarize
+    AttemptCount = count(),
+    FirstSeen = min(TimeGenerated),
+    LastSeen = max(TimeGenerated),
+    TargetedUrls = make_set(coalesce(tostring(Details.targetUrl), tostring(Details.url)), 10),
+    Actions = make_set(Action, 10)
+    by Actor, ActorRole, AuthMethod, SourceIp
+| where AttemptCount >= 1
+| sort by AttemptCount desc;
+
+// -----------------------------------------------------------------------------
+// 2. ANALYTICS RULE: SAML 2.0 / XSW / Replay Authentication Anomalies
+// Severity: High | MITRE ATT&CK: T1606.002 (Forge Web Credentials: SAML Tokens)
+// Detects XML Signature Wrapping (XSW), invalid XMLDSig, replay attacks,
+// or brute-force failures against /saml/acs or /api/v1/sentinel/incidents/ingest.
+// -----------------------------------------------------------------------------
+NineLivesAudit_CL
+| where TimeGenerated > ago(1h)
+| where Action has_any ("Saml", "Auth", "Webhook", "Hmac")
+| where Outcome in~ ("Failed", "Denied", "Rejected", "Invalid")
+| extend Details = parse_json(DetailsJson)
+| extend FailureReason = coalesce(tostring(Details.reason), tostring(Details.error), DetailsJson)
+| extend IsSignatureOrReplayAnomaly = FailureReason has_any (
+    "signature", "xmldsig", "xsw", "replay", "inResponseTo", "audience", "hmac", "certificate", "xxe", "dtd"
+)
+| summarize
+    FailureCount = count(),
+    SignatureAnomalyCount = countif(IsSignatureOrReplayAnomaly),
+    SampleReasons = make_set(FailureReason, 5),
+    FirstSeen = min(TimeGenerated),
+    LastSeen = max(TimeGenerated)
+    by SourceIp, Actor, AuthMethod, Action
+| where SignatureAnomalyCount >= 1 or FailureCount >= 5
+| sort by SignatureAnomalyCount desc, FailureCount desc;
+
+// -----------------------------------------------------------------------------
+// 3. ANALYTICS RULE: Tamper-Evident Audit Hash Chain Integrity Break
+// Severity: Critical | MITRE ATT&CK: T1070 (Indicator Removal)
+// Verifies consecutive NineLivesAudit_CL records ordered by SequenceId to ensure
+// PreviousHash equals the prior record's EntryHash and detects sequence gaps.
+// -----------------------------------------------------------------------------
+NineLivesAudit_CL
+| where TimeGenerated > ago(24h)
+| sort by SequenceId asc
+| serialize
+| extend
+    PrevSeq = prev(SequenceId),
+    ExpectedPreviousHash = prev(EntryHash)
+| where isnotnull(PrevSeq)
+| extend
+    HasSequenceGap = (SequenceId != PrevSeq + 1),
+    HasHashMismatch = (PreviousHash != ExpectedPreviousHash)
+| where HasSequenceGap or HasHashMismatch
+| project
+    TimeGenerated,
+    SequenceId,
+    ExpectedSequenceId = PrevSeq + 1,
+    EntryId,
+    Action,
+    Actor,
+    ExpectedPreviousHash,
+    ObservedPreviousHash = PreviousHash,
+    EntryHash,
+    HasSequenceGap,
+    HasHashMismatch;
+
+// -----------------------------------------------------------------------------
+// 4. HUNTING QUERY: High-Risk / Malicious Detonations & Burn Audit Trail
+// Tracks end-to-end lifecycle of cases scored >= 70 or Malicious, correlating
+// chamber launch and burn timestamps to verify ephemeral container hygiene.
+// -----------------------------------------------------------------------------
+let HighRiskCases = NineLivesAudit_CL
+| where TimeGenerated > ago(7d)
+| where Action has_any ("CreateCase", "SentinelIngest", "AnalyzeSample", "InspectUrl")
+| extend Details = parse_json(DetailsJson)
+| extend Verdict = tostring(Details.verdict), RiskScore = toint(Details.riskScore)
+| where Verdict =~ "Malicious" or RiskScore >= 70
+| project CaseCreatedAt = TimeGenerated, CaseId = ResourceId, Actor, Verdict, RiskScore, Action;
+let ChamberEvents = NineLivesAudit_CL
+| where TimeGenerated > ago(7d)
+| where ResourceType =~ "DetonationChamber" or Action has "Chamber"
+| extend Details = parse_json(DetailsJson)
+| extend CaseId = coalesce(tostring(Details.caseId), ResourceId)
+| summarize
+    LaunchCount = countif(Action has "Launch"),
+    BurnCount = countif(Action has_any ("Burn", "Reap")),
+    FirstLaunch = minif(TimeGenerated, Action has "Launch"),
+    LastBurn = maxif(TimeGenerated, Action has_any ("Burn", "Reap")),
+    ChamberIds = make_set(ResourceId, 10)
+    by CaseId;
+HighRiskCases
+| join kind=leftouter ChamberEvents on CaseId
+| extend LiveDurationMinutes = datetime_diff('minute', coalesce(LastBurn, now()), FirstLaunch)
+| project
+    CaseCreatedAt,
+    CaseId,
+    Actor,
+    Verdict,
+    RiskScore,
+    LaunchCount = coalesce(LaunchCount, 0),
+    BurnCount = coalesce(BurnCount, 0),
+    LiveDurationMinutes,
+    ChamberIds
+| sort by CaseCreatedAt desc;
+
+// -----------------------------------------------------------------------------
+// 5. ANALYTICS RULE: Active Detonation Chamber Abuse & Orphan Detection
+// Severity: Medium | MITRE ATT&CK: T1496 (Resource Hijacking), T1572
+// Alerts on rapid chamber spawning (>5 chambers in 15m by one operator) OR
+// chambers launched without a corresponding Burn/Reap event past max TTL (65m).
+// -----------------------------------------------------------------------------
+// 5a. Rapid chamber provisioning burst:
+NineLivesAudit_CL
+| where TimeGenerated > ago(15m)
+| where Action in~ ("chamber.launch", "LaunchChamber") and Outcome in~ ("Success", "Succeeded")
+| summarize
+    ChambersLaunched = count(),
+    ChamberIds = make_set(ResourceId, 20),
+    SourceIps = make_set(SourceIp, 5)
+    by Actor, ActorRole
+| where ChambersLaunched > 5;
+
+// 5b. Unburned / orphaned detonation chambers exceeding max TTL (65 minutes):
+let Launched = NineLivesAudit_CL
+| where TimeGenerated between (ago(24h) .. ago(65m))
+| where Action in~ ("chamber.launch", "LaunchChamber") and Outcome in~ ("Success", "Succeeded")
+| project LaunchedAt = TimeGenerated, ChamberId = ResourceId, Actor, SourceIp;
+let Burned = NineLivesAudit_CL
+| where TimeGenerated > ago(24h)
+| where Action has_any ("chamber.burn", "BurnChamber", "ReapChamber", "ReapExpired")
+| distinct ChamberId = ResourceId;
+Launched
+| join kind=leftanti Burned on ChamberId
+| extend OrphanAgeMinutes = datetime_diff('minute', now(), LaunchedAt)
+| project LaunchedAt, ChamberId, Actor, SourceIp, OrphanAgeMinutes
+| sort by OrphanAgeMinutes desc;
+
+// -----------------------------------------------------------------------------
+// 6. HUNTING QUERY: Correlate NineLives STIX Indicators Against Network Telemetry
+// Matches indicators published to Microsoft Sentinel by NineLives Cyber SOAR
+// against live DNS queries and firewall/proxy logs to catch active victims.
+// -----------------------------------------------------------------------------
+let NineLivesTI = ThreatIntelligenceIndicator
+| where TimeGenerated > ago(30d)
+| where SourceSystem has "NineLives" or Description has "NineLives" or Tags has "ninelives"
+| where Active == true and ExpirationDateTime > now()
+| summarize arg_max(TimeGenerated, *) by IndicatorId
+| project
+    IndicatorId,
+    ThreatType,
+    ConfidenceScore,
+    DomainName = tolower(DomainName),
+    Url = tolower(Url),
+    NetworkIP,
+    FileHashValue = tolower(FileHashValue),
+    Description;
+// Match against DNS queries (DnsEvents)
+DnsEvents
+| where TimeGenerated > ago(24h)
+| extend QueriedDomain = tolower(Name)
+| join kind=inner (NineLivesTI | where isnotempty(DomainName)) on $left.QueriedDomain == $right.DomainName
+| project
+    TimeGenerated,
+    TelemetrySource = "DnsEvents",
+    ClientIP,
+    Computer,
+    MatchedIndicator = QueriedDomain,
+    ConfidenceScore,
+    Description
+| sort by TimeGenerated desc;
