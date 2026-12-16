@@ -14,7 +14,6 @@
       <div class="brand-copy">
         <div class="brand-title-row">
           <h1 class="wordmark">Nine<span class="wordmark-accent">Lives</span></h1>
-          <span class="badge badge-aot" id="aotBadge">.NET 11 AOT</span>
         </div>
         <p class="tagline">Burn a life, not an endpoint</p>
       </div>
@@ -35,35 +34,25 @@
         <div class="auth-deck-brand">
           <div class="auth-emblem-row">
             <img src="/logo.png" alt="NineLives" class="auth-gate-logo">
-            <span class="kicker">CYBER SOAR // ACCESS GATE</span>
+            <span class="kicker">SECURITY OPERATIONS</span>
           </div>
           <h2 class="auth-gate-title">Nine<span class="wordmark-accent">Lives</span></h2>
           <p class="auth-gate-tagline">Burn a life, not an endpoint.</p>
           <p class="auth-gate-desc">
-            Isolated WebRTC browser detonation, air-gapped Cyberbro CTI enrichment, and bidirectional Microsoft Sentinel SOAR behind enterprise SAML 2.0 authentication.
+            Isolated browser detonation, threat intelligence enrichment, and incident triage in one sealed workspace.
           </p>
-          <ul class="capability-strip" aria-label="Platform capabilities">
-            <li class="cap-chip">.NET 11 Native AOT</li>
-            <li class="cap-chip">Microsoft Sentinel SOAR</li>
-            <li class="cap-chip">m1k1o/neko Chambers</li>
-            <li class="cap-chip">Cyberbro CTI</li>
-            <li class="cap-chip">Enterprise SAML 2.0</li>
-          </ul>
         </div>
 
         <div class="auth-deck-panel">
-          <span class="kicker">IDENTITY VERIFICATION</span>
-          <h3 class="auth-panel-heading">Authenticate to unlock workbench</h3>
+          <span class="kicker">SIGN IN</span>
+          <h3 class="auth-panel-heading">Access your workspace</h3>
           <p class="muted auth-panel-copy">
-            Console telemetry, investigation cases, detonation controls, and the SHA-256 audit ledger stay sealed until your SAML 2.0 assertion is verified.
+            Sign in with your organization account to continue.
           </p>
 
           <div class="auth-gate-actions">
             <a class="btn btn-primary btn-lg" href="/saml/login" id="samlLoginBtn" data-testid="saml-login-btn">
-              Sign in with Enterprise SAML 2.0 SSO
-            </a>
-            <a class="link mono" href="/saml/metadata" target="_blank" rel="noopener">
-              View SAML 2.0 SP Metadata XML
+              Sign in with SSO
             </a>
           </div>
 
@@ -141,9 +130,9 @@
         <div class="deck-grid" id="analystFormsGrid">
           <section class="deck" id="triageCard" data-testid="triage-card">
             <header class="deck-head">
-              <span class="kicker">01 // PHISHING &amp; IOC TRIAGE</span>
+              <span class="kicker">01 // TRIAGE</span>
               <h2>Phishing &amp; IoC Triage</h2>
-              <p class="deck-sub">Cyberbro CTI enrichment + SSRF-guarded URL redirect &amp; TLS inspection.</p>
+              <p class="deck-sub">Inspect suspicious links and enrich threat indicators.</p>
             </header>
 
             <form id="caseForm" class="stack">
@@ -165,15 +154,15 @@
               <div class="toggle-strip">
                 <label class="checkbox">
                   <input type="checkbox" id="runPhishing" checked>
-                  <span>Pre-flight Phishing Inspector</span>
+                  <span>Inspect URL</span>
                 </label>
                 <label class="checkbox">
                   <input type="checkbox" id="runCyberbro" checked>
-                  <span>Cyberbro CTI Enrichment</span>
+                  <span>Threat Intel Enrichment</span>
                 </label>
                 <label class="checkbox checkbox-ember" id="launchNekoWrap" data-testid="launch-neko-wrap">
                   <input type="checkbox" id="launchNeko">
-                  <span>Launch Neko Chamber</span>
+                  <span>Launch Detonation Chamber</span>
                 </label>
               </div>
 
@@ -181,16 +170,16 @@
                 <label class="field field-compact">
                   <span class="field-label">Browser Profile</span>
                   <select id="browserProfile">
-                    <option value="Firefox">m1k1o/neko Firefox</option>
-                    <option value="Chromium">m1k1o/neko Chromium</option>
-                    <option value="TorBrowser">m1k1o/neko Tor Browser</option>
+                    <option value="Firefox">Firefox</option>
+                    <option value="Chromium">Chromium</option>
+                    <option value="TorBrowser">Tor Browser</option>
                   </select>
                 </label>
                 <label class="field field-ttl">
                   <span class="field-label">TTL (min)</span>
                   <input type="number" id="chamberTtl" min="1" max="60" value="15">
                 </label>
-                <button class="btn btn-primary" type="submit">Run SOAR Triage</button>
+                <button class="btn btn-primary" type="submit">Run Triage</button>
               </div>
             </form>
 
@@ -199,9 +188,9 @@
 
           <section class="deck" id="sampleCard" data-testid="sample-card">
             <header class="deck-head">
-              <span class="kicker">01B // STATIC ARTIFACT ANALYSIS</span>
+              <span class="kicker">01B // ARTIFACT ANALYSIS</span>
               <h2>Static Malware Triage</h2>
-              <p class="deck-sub">In-memory SHA-256 hashing, Shannon entropy, YARA-style heuristics, and IoC carving.</p>
+              <p class="deck-sub">In-memory hashing, entropy, rule matching, and indicator carving.</p>
             </header>
 
             <form id="sampleForm" class="stack">
@@ -212,7 +201,7 @@
 
               <label class="checkbox">
                 <input type="checkbox" id="sampleCyberbro" checked>
-                <span>Lookup SHA-256 hash in Cyberbro</span>
+                <span>Lookup file hash in threat intel</span>
               </label>
 
               <div class="form-action-row">
@@ -228,8 +217,8 @@
         <section class="deck" id="chambersCard" data-testid="chambers-card">
           <div class="deck-bar">
             <header class="deck-head">
-              <span class="kicker">02 // ISOLATED WEBRTC SANDBOXES</span>
-              <h2>Ephemeral Detonation Chambers (m1k1o/neko)</h2>
+              <span class="kicker">02 // SANDBOXES</span>
+              <h2>Detonation Chambers</h2>
             </header>
             <div class="btn-group">
               <button class="btn btn-secondary" id="refreshChambersBtn" type="button">Refresh</button>
@@ -289,8 +278,8 @@
         <section class="deck" id="auditCard" data-testid="audit-card">
           <div class="deck-bar">
             <header class="deck-head">
-              <span class="kicker">04 // CRYPTOGRAPHIC CHAIN OF CUSTODY</span>
-              <h2>Tamper-Evident Audit Ledger (SHA-256 Hash Chain)</h2>
+              <span class="kicker">04 // AUDIT</span>
+              <h2>Audit Log</h2>
             </header>
             <div class="toolbar-controls">
               <input type="search" id="auditFilter" class="filter-input" placeholder="Filter actor or action..." aria-label="Filter audit entries">
@@ -344,11 +333,9 @@
         </section>
 
         <footer class="inline-footer">
-          <span>NineLives Cyber SOAR</span>
+          <span>NineLives</span>
           <span class="sep" aria-hidden="true">/</span>
           <span>Burn a life, not an endpoint</span>
-          <span class="sep" aria-hidden="true">/</span>
-          <span class="mono">SHA-256 Hash-Chained Ledger</span>
         </footer>
       </div>
     </div>

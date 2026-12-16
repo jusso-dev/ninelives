@@ -150,16 +150,12 @@
   }
 
   async function loadHealth(authenticated) {
+    if (!authenticated) return;
     try {
       const h = await apiFetch("/healthz");
-      setText("aotBadge", h.isNativeAot ? `${h.runtime} Native AOT` : `${h.runtime}`);
-      if (authenticated) {
-        setText("chamberPill", `Active Lives: ${h.activeChambers}`);
-      }
+      setText("chamberPill", `Active Lives: ${h.activeChambers}`);
     } catch {
-      if (authenticated) {
-        setText("chamberPill", "Health: Degraded");
-      }
+      setText("chamberPill", "Health: Degraded");
     }
   }
 
