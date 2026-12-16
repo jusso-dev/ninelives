@@ -95,7 +95,30 @@ public sealed record SamlStatusResponse(
     string MetadataUrl,
     string? IdpEntityId,
     bool Authenticated,
-    AuthenticatedPrincipal? Principal);
+    AuthenticatedPrincipal? Principal,
+    bool DevBootstrapEnabled = false,
+    IReadOnlyList<string>? Permissions = null);
+
+public sealed record RbacRoleDefinition(
+    string Role,
+    string EntraAppRoleValue,
+    string Description,
+    IReadOnlyList<string> Permissions);
+
+public sealed record RbacMeResponse(
+    string Subject,
+    string Email,
+    string DisplayName,
+    string AuthMethod,
+    IReadOnlyList<string> Roles,
+    IReadOnlyList<string> Permissions);
+
+public sealed record RbacMatrixResponse(
+    bool RequireMappedRole,
+    string DefaultRole,
+    string AppRolePrefix,
+    IReadOnlyList<RbacRoleDefinition> Roles,
+    IReadOnlyDictionary<string, string> GroupToRoleMap);
 
 public sealed record DevLoginRequest(
     string Email,

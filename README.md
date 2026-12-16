@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./docs/assets/ninelives-banner.png" alt="NineLives — Burn a life, not an endpoint." width="100%" />
+</p>
+
 # NineLives Cyber SOAR
 
 > ***"Burn a life, not an endpoint."***

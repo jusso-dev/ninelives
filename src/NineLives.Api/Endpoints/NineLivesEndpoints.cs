@@ -21,6 +21,7 @@ public static class NineLivesEndpoints
     {
         MapHealthAndMetrics(app);
         MapSamlAndAuth(app);
+        MapRbacEndpoints(app);
         MapCasesAndAnalysis(app);
         MapDetonationChambers(app);
         MapSentinelSoar(app);
@@ -30,20 +31,24 @@ public static class NineLivesEndpoints
     private static void MapHealthAndMetrics(WebApplication app)
     {
         app.MapGet("/healthz", async (
+            HttpContext http,
             IAuditAndCaseStore store,
             IOptions<CyberbroOptions> cyberbroOptions,
             IOptions<Saml2Options> samlOptions,
             IOptions<SentinelOptions> sentinelOptions,
             CancellationToken ct) =>
         {
-            var activeChambers = await store.ListChambersAsync(activeOnly: true, ct);
+            var activeChambersCount = http.GetPrincipal() is not null
+                ? (await store.ListChambersAsync(activeOnly: true, ct)).Count
+                : 0;
+
             var response = new HealthStatusResponse(
                 Service: "NineLives Cyber SOAR",
                 Version: "1.0.0",
                 Runtime: $".NET {Environment.Version}",
                 IsNativeAot: !RuntimeFeature.IsDynamicCodeSupported,
                 Status: "Healthy",
-                ActiveChambers: activeChambers.Count,
+                ActiveChambers: activeChambersCount,
                 CyberbroConfigured: cyberbroOptions.Value.Enabled,
                 SamlEnabled: samlOptions.Value.Enabled,
                 SentinelConfigured: sentinelOptions.Value.Enabled,
@@ -73,8 +78,7 @@ public static class NineLivesEndpoints
             CancellationToken ct) =>
         {
             if (securityOptions.Value.RequireAuthForMetrics &&
-                RequireRole(http, out var _, out var errorResult,
-                    NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.SoarAutomation, NineLivesRoles.PlatformAdmin))
+                RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditRead))
             {
                 return errorResult!;
             }
@@ -129,20 +133,37 @@ public static class NineLivesEndpoints
 
         app.MapGet("/api/v1/auth/status", (
             HttpContext http,
-            IOptions<Saml2Options> samlOptions) =>
+            IOptions<Saml2Options> samlOptions,
+            IOptions<NineLivesSecurityOptions> securityOptions) =>
         {
             var opts = samlOptions.Value;
+            var secOpts = securityOptions.Value;
             var principal = http.GetPrincipal();
-            var response = new SamlStatusResponse(
+
+            if (principal is null)
+            {
+                return Results.Ok(new SamlStatusResponse(
+                    Enabled: opts.Enabled,
+                    EntityId: opts.EntityId,
+                    AcsUrl: opts.AssertionConsumerServiceUrl,
+                    MetadataUrl: "/saml/metadata",
+                    IdpEntityId: null,
+                    Authenticated: false,
+                    Principal: null,
+                    DevBootstrapEnabled: secOpts.EnableDevBootstrapAuth,
+                    Permissions: []));
+            }
+
+            return Results.Ok(new SamlStatusResponse(
                 Enabled: opts.Enabled,
                 EntityId: opts.EntityId,
                 AcsUrl: opts.AssertionConsumerServiceUrl,
                 MetadataUrl: "/saml/metadata",
                 IdpEntityId: string.IsNullOrWhiteSpace(opts.IdpEntityId) ? null : opts.IdpEntityId,
-                Authenticated: principal is not null,
-                Principal: principal);
-
-            return Results.Ok(response);
+                Authenticated: true,
+                Principal: principal,
+                DevBootstrapEnabled: secOpts.EnableDevBootstrapAuth,
+                Permissions: NineLivesRbacPolicy.ResolvePermissions(principal.Roles)));
         });
 
         app.MapPost("/api/v1/auth/dev-login", async (
@@ -240,6 +261,53 @@ public static class NineLivesEndpoints
         });
     }
 
+    private static void MapRbacEndpoints(WebApplication app)
+    {
+        app.MapGet("/api/v1/rbac/me", (HttpContext http) =>
+        {
+            var principal = http.GetPrincipal();
+            if (principal is null)
+            {
+                return Results.Json(
+                    new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var response = new RbacMeResponse(
+                Subject: principal.Subject,
+                Email: principal.Email,
+                DisplayName: principal.DisplayName,
+                AuthMethod: principal.AuthMethod,
+                Roles: principal.Roles,
+                Permissions: NineLivesRbacPolicy.ResolvePermissions(principal.Roles));
+
+            return Results.Ok(response);
+        });
+
+        app.MapGet("/api/v1/rbac/matrix", (
+            HttpContext http,
+            IOptions<Saml2Options> samlOptions) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead))
+            {
+                return errorResult!;
+            }
+
+            var opts = samlOptions.Value;
+            var groupMap = new Dictionary<string, string>(opts.GroupToRoleMap, StringComparer.OrdinalIgnoreCase);
+
+            var response = new RbacMatrixResponse(
+                RequireMappedRole: opts.RequireMappedRole,
+                DefaultRole: opts.DefaultRole,
+                AppRolePrefix: opts.AppRolePrefix,
+                Roles: NineLivesRbacPolicy.GetRoleDefinitions(),
+                GroupToRoleMap: groupMap);
+
+            return Results.Ok(response);
+        });
+    }
+
     private static void MapCasesAndAnalysis(WebApplication app)
     {
         app.MapGet("/api/v1/cases", async (
@@ -248,8 +316,7 @@ public static class NineLivesEndpoints
             int? limit,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
@@ -264,8 +331,7 @@ public static class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
@@ -282,11 +348,11 @@ public static class NineLivesEndpoints
             IDetonationWorkflowService workflow,
             CancellationToken ct) =>
         {
-            var requiredRoles = request.LaunchDetonationChamber
-                ? new[] { NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation }
-                : new[] { NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation };
+            var requiredPermission = request.LaunchDetonationChamber
+                ? NineLivesPermissions.ChambersLaunch
+                : NineLivesPermissions.CasesCreate;
 
-            if (RequireRole(http, out var principal, out var errorResult, requiredRoles))
+            if (RequirePermission(http, out var principal, out var errorResult, requiredPermission))
             {
                 return errorResult!;
             }
@@ -312,8 +378,7 @@ public static class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl))
             {
                 return errorResult!;
             }
@@ -346,8 +411,7 @@ public static class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.EnrichCyberbro))
             {
                 return errorResult!;
             }
@@ -374,8 +438,7 @@ public static class NineLivesEndpoints
             IDetonationWorkflowService workflow,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ArtifactsAnalyze))
             {
                 return errorResult!;
             }
@@ -404,8 +467,7 @@ public static class NineLivesEndpoints
             bool? activeOnly,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.ChambersRead))
             {
                 return errorResult!;
             }
@@ -420,8 +482,7 @@ public static class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.ChambersRead))
             {
                 return errorResult!;
             }
@@ -440,8 +501,7 @@ public static class NineLivesEndpoints
             INekoChamberOrchestrator orchestrator,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersLaunch))
             {
                 return errorResult!;
             }
@@ -476,8 +536,7 @@ public static class NineLivesEndpoints
             ISessionTokenService sessionService,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.DetonationOperator))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersAccess))
             {
                 return errorResult!;
             }
@@ -522,8 +581,7 @@ public static class NineLivesEndpoints
             INekoChamberOrchestrator orchestrator,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersBurn))
             {
                 return errorResult!;
             }
@@ -553,26 +611,34 @@ public static class NineLivesEndpoints
             var rawBody = ms.ToArray();
 
             var principal = http.GetPrincipal();
-            var hasSoarRole = principal is not null && principal.HasRole(NineLivesRoles.SoarAutomation, NineLivesRoles.DetonationOperator);
+            var hasSoarPermission = principal is not null && principal.HasPermission(NineLivesPermissions.SentinelIngest);
 
             var sigHeader = http.Request.Headers[NineLivesAuthKeys.SentinelSignatureHeaderName].ToString();
             var tsHeader = http.Request.Headers[NineLivesAuthKeys.SentinelTimestampHeaderName].ToString();
             var hmacValid = !string.IsNullOrWhiteSpace(sigHeader) &&
                             hmacValidator.ValidateSignature(rawBody, sigHeader, string.IsNullOrWhiteSpace(tsHeader) ? null : tsHeader);
 
-            if (!hmacValid && !hasSoarRole)
+            if (!hmacValid && !hasSoarPermission)
             {
                 await store.AppendAuditAsync(
                     actor: principal?.Email ?? "unauthenticated",
                     actorRole: principal?.PrimaryRole ?? "None",
-                    authMethod: "SentinelWebhook",
+                    authMethod: principal?.AuthMethod ?? "SentinelWebhook",
                     sourceIp: http.GetClientIp(),
                     action: "sentinel.ingest.rejected",
                     resourceType: "SentinelIncident",
                     resourceId: "unknown",
                     outcome: "Denied",
-                    detailsJson: SerializeDetails("reason", "Invalid HMAC signature and missing SoarAutomation role"),
+                    detailsJson: SerializeDetails("reason", "Invalid HMAC signature and missing sentinel:ingest permission"),
                     ct: ct);
+
+                if (principal is not null)
+                {
+                    return Results.Json(
+                        new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{NineLivesPermissions.SentinelIngest}'."),
+                        NineLivesJsonContext.Default.ErrorResponse,
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
 
                 return Results.Json(
                     new ErrorResponse("Unauthorized", "Valid Sentinel HMAC signature or SoarAutomation credential required."),
@@ -622,8 +688,7 @@ public static class NineLivesEndpoints
             ISentinelSoarClient sentinelClient,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var principal, out var errorResult,
-                NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.SentinelWriteback))
             {
                 return errorResult!;
             }
@@ -660,8 +725,7 @@ public static class NineLivesEndpoints
             long? afterSequenceId,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditRead))
             {
                 return errorResult!;
             }
@@ -676,8 +740,7 @@ public static class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocViewer, NineLivesRoles.SocAnalyst, NineLivesRoles.DetonationOperator, NineLivesRoles.SoarAutomation))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditRead))
             {
                 return errorResult!;
             }
@@ -693,8 +756,7 @@ public static class NineLivesEndpoints
             int? limit,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult,
-                NineLivesRoles.SocAnalyst, NineLivesRoles.PlatformAdmin))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditExport))
             {
                 return errorResult!;
             }
@@ -716,7 +778,7 @@ public static class NineLivesEndpoints
             int? limit,
             CancellationToken ct) =>
         {
-            if (RequireRole(http, out var _, out var errorResult, NineLivesRoles.PlatformAdmin))
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminAuditShip))
             {
                 return errorResult!;
             }
@@ -731,11 +793,11 @@ public static class NineLivesEndpoints
         });
     }
 
-    private static bool RequireRole(
+    private static bool RequirePermission(
         HttpContext http,
         out AuthenticatedPrincipal? principal,
         out IResult? errorResult,
-        params string[] allowedRoles)
+        string requiredPermission)
     {
         principal = http.GetPrincipal();
         if (principal is null)
@@ -747,10 +809,10 @@ public static class NineLivesEndpoints
             return true;
         }
 
-        if (!principal.HasRole(allowedRoles))
+        if (!principal.HasPermission(requiredPermission))
         {
             errorResult = Results.Json(
-                new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. Required one of: {string.Join(", ", allowedRoles)}."),
+                new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."),
                 NineLivesJsonContext.Default.ErrorResponse,
                 statusCode: StatusCodes.Status403Forbidden);
             return true;
@@ -888,11 +950,11 @@ public static class NineLivesEndpoints
             });
         }
 
-        // (b) Authenticated NineLives session principal with DetonationOperator or PlatformAdmin role
+        // (b) Authenticated NineLives session principal with chambers:access permission (DetonationOperator / PlatformAdmin)
         var principal = http.GetPrincipal();
         if (principal is not null)
         {
-            if (principal.HasRole(NineLivesRoles.DetonationOperator, NineLivesRoles.PlatformAdmin))
+            if (principal.HasPermission(NineLivesPermissions.ChambersAccess))
             {
                 http.Response.Headers["X-NineLives-Subject"] = principal.Email;
                 return Results.Ok(new Dictionary<string, string>

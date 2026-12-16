@@ -20,6 +20,192 @@ public static class NineLivesRoles
     ];
 }
 
+public static class NineLivesPermissions
+{
+    public const string CasesRead = "cases:read";
+    public const string CasesCreate = "cases:create";
+    public const string InspectUrl = "inspect:url";
+    public const string EnrichCyberbro = "enrich:cyberbro";
+    public const string ArtifactsAnalyze = "artifacts:analyze";
+    public const string ChambersRead = "chambers:read";
+    public const string ChambersLaunch = "chambers:launch";
+    public const string ChambersAccess = "chambers:access";
+    public const string ChambersBurn = "chambers:burn";
+    public const string AuditRead = "audit:read";
+    public const string AuditExport = "audit:export";
+    public const string SentinelIngest = "sentinel:ingest";
+    public const string SentinelWriteback = "sentinel:writeback";
+    public const string AdminAuditShip = "admin:audit_ship";
+    public const string AdminRbacRead = "admin:rbac_read";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        AdminAuditShip,
+        AdminRbacRead,
+        ArtifactsAnalyze,
+        AuditExport,
+        AuditRead,
+        CasesCreate,
+        CasesRead,
+        ChambersAccess,
+        ChambersBurn,
+        ChambersLaunch,
+        ChambersRead,
+        EnrichCyberbro,
+        InspectUrl,
+        SentinelIngest,
+        SentinelWriteback
+    ];
+}
+
+public static class NineLivesRbacPolicy
+{
+    private static readonly IReadOnlyList<string> SocViewerPermissions =
+    [
+        NineLivesPermissions.AuditRead,
+        NineLivesPermissions.CasesRead,
+        NineLivesPermissions.ChambersRead
+    ];
+
+    private static readonly IReadOnlyList<string> SocAnalystPermissions =
+    [
+        NineLivesPermissions.ArtifactsAnalyze,
+        NineLivesPermissions.AuditExport,
+        NineLivesPermissions.AuditRead,
+        NineLivesPermissions.CasesCreate,
+        NineLivesPermissions.CasesRead,
+        NineLivesPermissions.ChambersRead,
+        NineLivesPermissions.EnrichCyberbro,
+        NineLivesPermissions.InspectUrl,
+        NineLivesPermissions.SentinelWriteback
+    ];
+
+    private static readonly IReadOnlyList<string> DetonationOperatorPermissions =
+    [
+        NineLivesPermissions.ArtifactsAnalyze,
+        NineLivesPermissions.AuditExport,
+        NineLivesPermissions.AuditRead,
+        NineLivesPermissions.CasesCreate,
+        NineLivesPermissions.CasesRead,
+        NineLivesPermissions.ChambersAccess,
+        NineLivesPermissions.ChambersBurn,
+        NineLivesPermissions.ChambersLaunch,
+        NineLivesPermissions.ChambersRead,
+        NineLivesPermissions.EnrichCyberbro,
+        NineLivesPermissions.InspectUrl,
+        NineLivesPermissions.SentinelWriteback
+    ];
+
+    private static readonly IReadOnlyList<string> SoarAutomationPermissions =
+    [
+        NineLivesPermissions.ArtifactsAnalyze,
+        NineLivesPermissions.AuditRead,
+        NineLivesPermissions.CasesCreate,
+        NineLivesPermissions.CasesRead,
+        NineLivesPermissions.ChambersBurn,
+        NineLivesPermissions.ChambersLaunch,
+        NineLivesPermissions.ChambersRead,
+        NineLivesPermissions.EnrichCyberbro,
+        NineLivesPermissions.InspectUrl,
+        NineLivesPermissions.SentinelIngest,
+        NineLivesPermissions.SentinelWriteback
+    ];
+
+    private static readonly IReadOnlyList<string> PlatformAdminPermissions = NineLivesPermissions.All;
+
+    private static readonly IReadOnlyList<RbacRoleDefinition> RoleDefinitions =
+    [
+        new RbacRoleDefinition(
+            Role: NineLivesRoles.SocViewer,
+            EntraAppRoleValue: $"NineLives.{NineLivesRoles.SocViewer}",
+            Description: "Read-only visibility into investigation cases, active detonation chambers, and the tamper-evident audit ledger.",
+            Permissions: SocViewerPermissions),
+        new RbacRoleDefinition(
+            Role: NineLivesRoles.SocAnalyst,
+            EntraAppRoleValue: $"NineLives.{NineLivesRoles.SocAnalyst}",
+            Description: "Create investigation cases, run SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artifact analysis, CEF audit export, and Sentinel write-back.",
+            Permissions: SocAnalystPermissions),
+        new RbacRoleDefinition(
+            Role: NineLivesRoles.DetonationOperator,
+            EntraAppRoleValue: $"NineLives.{NineLivesRoles.DetonationOperator}",
+            Description: "All SocAnalyst capabilities plus launching, interactively accessing, and burning ephemeral m1k1o/neko detonation chambers.",
+            Permissions: DetonationOperatorPermissions),
+        new RbacRoleDefinition(
+            Role: NineLivesRoles.SoarAutomation,
+            EntraAppRoleValue: $"NineLives.{NineLivesRoles.SoarAutomation}",
+            Description: "Headless SOAR automation identity for Microsoft Sentinel incident ingestion, automated enrichment, and ephemeral chamber lifecycle without interactive WebRTC access.",
+            Permissions: SoarAutomationPermissions),
+        new RbacRoleDefinition(
+            Role: NineLivesRoles.PlatformAdmin,
+            EntraAppRoleValue: $"NineLives.{NineLivesRoles.PlatformAdmin}",
+            Description: "Full NineLives platform administration including RBAC policy inspection, Sentinel DCR audit shipping, and unrestricted detonation operations.",
+            Permissions: PlatformAdminPermissions)
+    ];
+
+    public static IReadOnlyList<string> GetRolePermissions(string role)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            return [];
+        }
+
+        if (string.Equals(role, NineLivesRoles.SocViewer, StringComparison.OrdinalIgnoreCase))
+        {
+            return SocViewerPermissions;
+        }
+
+        if (string.Equals(role, NineLivesRoles.SocAnalyst, StringComparison.OrdinalIgnoreCase))
+        {
+            return SocAnalystPermissions;
+        }
+
+        if (string.Equals(role, NineLivesRoles.DetonationOperator, StringComparison.OrdinalIgnoreCase))
+        {
+            return DetonationOperatorPermissions;
+        }
+
+        if (string.Equals(role, NineLivesRoles.SoarAutomation, StringComparison.OrdinalIgnoreCase))
+        {
+            return SoarAutomationPermissions;
+        }
+
+        if (string.Equals(role, NineLivesRoles.PlatformAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            return PlatformAdminPermissions;
+        }
+
+        return [];
+    }
+
+    public static IReadOnlyList<string> ResolvePermissions(IEnumerable<string>? roles)
+    {
+        if (roles is null)
+        {
+            return [];
+        }
+
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var role in roles)
+        {
+            foreach (var permission in GetRolePermissions(role))
+            {
+                set.Add(permission);
+            }
+        }
+
+        if (set.Count == 0)
+        {
+            return [];
+        }
+
+        var sorted = new List<string>(set);
+        sorted.Sort(StringComparer.Ordinal);
+        return sorted;
+    }
+
+    public static IReadOnlyList<RbacRoleDefinition> GetRoleDefinitions() => RoleDefinitions;
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<ThreatVerdict>))]
 public enum ThreatVerdict
 {
@@ -215,6 +401,28 @@ public sealed record AuthenticatedPrincipal(
             if (Roles.Contains(role, StringComparer.OrdinalIgnoreCase))
             {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    public bool HasPermission(string permission)
+    {
+        if (string.IsNullOrWhiteSpace(permission))
+        {
+            return false;
+        }
+
+        foreach (var role in Roles)
+        {
+            var permissions = NineLivesRbacPolicy.GetRolePermissions(role);
+            for (var i = 0; i < permissions.Count; i++)
+            {
+                if (string.Equals(permissions[i], permission, StringComparison.Ordinal))
+                {
+                    return true;
+                }
             }
         }
 

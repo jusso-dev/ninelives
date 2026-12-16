@@ -104,6 +104,8 @@ services:
       Saml2__IdpSigningCertificatesPem__0: ${SAML2_IDP_SIGNING_CERT_PEM:-}
       Saml2__ClockSkewSeconds: ${SAML2_CLOCK_SKEW_SECONDS:-120}
       Saml2__AllowIdpInitiated: ${SAML2_ALLOW_IDP_INITIATED:-false}
+      Saml2__RequireMappedRole: ${SAML2_REQUIRE_MAPPED_ROLE:-false}
+      Saml2__AppRolePrefix: ${SAML2_APP_ROLE_PREFIX:-NineLives.}
       Saml2__DefaultRole: ${SAML2_DEFAULT_ROLE:-SocViewer}
 
       # --- Ephemeral m1k1o/neko Detonation Orchestrator ---

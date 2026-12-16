@@ -64,6 +64,7 @@ public sealed class Saml2Options
     [
         "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
         "http://schemas.microsoft.com/ws/2008/06/identity/claims/role",
+        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/role",
         "http://schemas.xmlsoap.org/claims/Group",
         "groups",
         "roles"
@@ -73,6 +74,17 @@ public sealed class Saml2Options
     /// Maps IdP group GUIDs or role names to NineLives RBAC roles.
     /// </summary>
     public Dictionary<string, string> GroupToRoleMap { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// When true, fail closed and reject SAML assertions whose user does not match any authorized
+    /// GroupToRoleMap entry, AppRolePrefix role, or direct NineLives role claim.
+    /// </summary>
+    public bool RequireMappedRole { get; set; } = false;
+
+    /// <summary>
+    /// Prefix used for Microsoft Entra ID Enterprise Application App Roles (e.g., NineLives.DetonationOperator).
+    /// </summary>
+    public string AppRolePrefix { get; set; } = "NineLives.";
 
     public string DefaultRole { get; set; } = "SocViewer";
 }

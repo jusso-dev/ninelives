@@ -481,7 +481,17 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         }
 
         var (displayName, email, rawGroups) = ExtractAttributes(assertionEl, opts.RoleAttributeNames);
-        var mappedRoles = MapGroupsToRoles(rawGroups, opts.GroupToRoleMap, opts.DefaultRole);
+        var mappedRoles = MapGroupsToRoles(rawGroups, opts.GroupToRoleMap, opts.AppRolePrefix);
+        if (mappedRoles.Count == 0)
+        {
+            if (opts.RequireMappedRole)
+            {
+                return Fail("Authenticated identity does not belong to any authorized NineLives Entra ID role or security group.");
+            }
+
+            var fallback = CanonicalizeRoleName(opts.DefaultRole) ?? NineLivesRoles.SocViewer;
+            mappedRoles.Add(fallback);
+        }
 
         var effectiveNotOnOrAfter = MinTimestamp(conditionsNotOnOrAfter, scNotOnOrAfter);
         var replayExpiry = (effectiveNotOnOrAfter ?? now.AddHours(1)) + clockSkew;
@@ -622,15 +632,16 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
     private static List<string> MapGroupsToRoles(
         IReadOnlyList<string> rawGroups,
         IDictionary<string, string>? groupToRoleMap,
-        string defaultRole)
+        string? appRolePrefix)
     {
         var mapped = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        Dictionary<string, string>? lookup = null;
         if (groupToRoleMap is { Count: > 0 })
         {
             // Build case-insensitive lookup in case caller supplied a default ordinal dictionary
-            var lookup = new Dictionary<string, string>(groupToRoleMap.Count, StringComparer.OrdinalIgnoreCase);
+            lookup = new Dictionary<string, string>(groupToRoleMap.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var kvp in groupToRoleMap)
             {
                 if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
@@ -638,24 +649,42 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
                     lookup[kvp.Key.Trim()] = kvp.Value.Trim();
                 }
             }
-
-            foreach (var group in rawGroups)
-            {
-                if (lookup.TryGetValue(group, out var roleName))
-                {
-                    var canonicalRole = CanonicalizeRoleName(roleName);
-                    if (canonicalRole is not null && seen.Add(canonicalRole))
-                    {
-                        mapped.Add(canonicalRole);
-                    }
-                }
-            }
         }
 
-        if (mapped.Count == 0)
+        var normalizedPrefix = string.IsNullOrWhiteSpace(appRolePrefix) ? null : appRolePrefix.Trim();
+
+        foreach (var rawGroup in rawGroups)
         {
-            var fallback = CanonicalizeRoleName(defaultRole) ?? NineLivesRoles.SocViewer;
-            mapped.Add(fallback);
+            if (string.IsNullOrWhiteSpace(rawGroup))
+            {
+                continue;
+            }
+
+            var trimmed = rawGroup.Trim();
+            string? resolvedRole = null;
+
+            // 1. Explicit GroupToRoleMap entry (e.g. Entra ID Security Group GUID or group display name)
+            if (lookup is not null && lookup.TryGetValue(trimmed, out var explicitRole))
+            {
+                resolvedRole = CanonicalizeRoleName(explicitRole);
+            }
+
+            // 2. Entra ID App Role with configured AppRolePrefix (e.g. "NineLives.DetonationOperator")
+            if (resolvedRole is null &&
+                normalizedPrefix is not null &&
+                trimmed.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase) &&
+                trimmed.Length > normalizedPrefix.Length)
+            {
+                resolvedRole = CanonicalizeRoleName(trimmed[normalizedPrefix.Length..]);
+            }
+
+            // 3. Direct valid NineLivesRoles value (e.g. "SocAnalyst")
+            resolvedRole ??= CanonicalizeRoleName(trimmed);
+
+            if (resolvedRole is not null && seen.Add(resolvedRole))
+            {
+                mapped.Add(resolvedRole);
+            }
         }
 
         return mapped;

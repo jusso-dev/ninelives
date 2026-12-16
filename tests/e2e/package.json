@@ -1,0 +1,16 @@
+{
+  "name": "ninelives-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright Chromium End-to-End browser tests for NineLives Cyber SOAR & Ephemeral Detonation Console",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}
