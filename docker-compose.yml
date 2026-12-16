@@ -167,9 +167,6 @@ services:
     image: ghcr.io/stanfrbd/cyberbro:latest
     container_name: ninelives-cyberbro
     restart: unless-stopped
-    environment:
-      FLASK_HOST: "0.0.0.0"
-      FLASK_PORT: "5000"
     cap_drop:
       - ALL
     cap_add:
@@ -182,6 +179,9 @@ services:
     tmpfs:
       - /tmp
     environment:
+      # Bind on all interfaces so ninelives-api can reach cyberbro:5000 on internal_net
+      FLASK_HOST: "0.0.0.0"
+      FLASK_PORT: "5000"
       # Route Cyberbro outbound API lookups through the hardened egress proxy if needed
       HTTP_PROXY: http://egress-proxy:3128
       HTTPS_PROXY: http://egress-proxy:3128
