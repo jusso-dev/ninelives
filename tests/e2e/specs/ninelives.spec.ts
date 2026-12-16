@@ -528,4 +528,47 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const csrfBody = (await csrfResp.json()) as { error?: string };
     expect(csrfBody.error).toBe('CsrfValidationFailed');
   });
+
+  test('Journey 8 — Responsive Layout Integrity (320px–1280px) & Tactical Side-Rail Navigation', async ({
+    page
+  }) => {
+    const viewports = [
+      { width: 320, height: 700 },
+      { width: 375, height: 812 },
+      { width: 414, height: 896 },
+      { width: 768, height: 1024 },
+      { width: 1280, height: 800 }
+    ];
+
+    // 1. Verify unauthenticated Auth Gate has zero horizontal overflow at every Hallmark width
+    await page.goto('/');
+    await expect(page.getByTestId('auth-gate')).toBeVisible();
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `Auth gate must not horizontally overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
+    }
+
+    // 2. Authenticate as PlatformAdmin and verify authenticated Workbench & side-rail at every Hallmark width
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const login = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'ux.admin@contoso.com',
+      displayName: 'UX Admin',
+      entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
+    });
+    expect(login.acsStatus).toBe(302);
+    await expect(page.getByTestId('soc-workspace')).toBeVisible();
+
+    // Side-rail navigation activates target link cleanly
+    const auditNavLink = page.locator('.rail-link[data-nav-target="auditCard"]');
+    await auditNavLink.click();
+    await expect(auditNavLink).toHaveClass(/is-active/);
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `SOC Workbench must not horizontally overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
+    }
+  });
 });

@@ -11,12 +11,16 @@
   <header class="topbar">
     <div class="brand">
       <img src="/logo.png" alt="NineLives" class="logo-mark">
-      <div>
-        <h1>NineLives <span class="badge badge-aot" id="aotBadge">.NET 11 AOT</span></h1>
-        <p class="tagline">Burn a life, not an endpoint &middot; Microsoft Sentinel SOAR &amp; Ephemeral Neko Detonation</p>
+      <div class="brand-copy">
+        <div class="brand-title-row">
+          <h1 class="wordmark">Nine<span class="wordmark-accent">Lives</span></h1>
+          <span class="badge badge-aot" id="aotBadge">.NET 11 AOT</span>
+        </div>
+        <p class="tagline">Burn a life, not an endpoint</p>
       </div>
     </div>
-    <div class="status-bar">
+
+    <div class="status-bar" aria-label="Session telemetry">
       <span class="pill hidden" id="chainPill" data-testid="chain-pill">Audit Chain: Checking...</span>
       <span class="pill hidden" id="chamberPill" data-testid="chamber-pill">Active Lives: 0</span>
       <span class="pill pill-warn" id="authPill" data-testid="auth-pill">Sign in required</span>
@@ -24,207 +28,329 @@
     </div>
   </header>
 
-  <main class="container">
-    <section class="auth-gate" id="authGate" data-testid="auth-gate">
-      <div class="auth-gate-card">
-        <img src="/logo.png" alt="NineLives" class="auth-gate-logo">
-        <h2 class="auth-gate-title">NineLives</h2>
-        <p class="auth-gate-tagline">Burn a life, not an endpoint.</p>
-        <p class="muted auth-gate-desc">
-          Sign in with your organization identity provider to access the Cyber SOAR &amp; Ephemeral Detonation Console.
-        </p>
-
-        <div class="auth-gate-actions">
-          <a class="btn btn-primary btn-lg" href="/saml/login" id="samlLoginBtn" data-testid="saml-login-btn">
-            Sign in with Enterprise SAML 2.0 SSO
-          </a>
-          <a class="link" href="/saml/metadata" target="_blank" rel="noopener">View SAML 2.0 SP Metadata XML</a>
-        </div>
-
-        <div class="dev-auth-section hidden" id="devAuthSection" data-testid="dev-auth-section">
-          <div class="divider"><span>Local Development Bootstrap</span></div>
-          <div class="stack">
-            <label>
-              <span>Analyst Email</span>
-              <input type="email" id="devEmail" data-testid="dev-email" placeholder="analyst@contoso.com" value="analyst@ninelives.local">
-            </label>
-            <label>
-              <span>RBAC Role</span>
-              <select id="devRole" data-testid="dev-role">
-                <option value="PlatformAdmin">PlatformAdmin</option>
-                <option value="DetonationOperator">DetonationOperator</option>
-                <option value="SocAnalyst">SocAnalyst</option>
-                <option value="SocViewer">SocViewer</option>
-                <option value="SoarAutomation">SoarAutomation</option>
-              </select>
-            </label>
-            <button class="btn btn-secondary" id="devLoginBtn" data-testid="dev-login-btn" type="button">
-              Dev Bootstrap Sign In
-            </button>
+  <main class="shell">
+    <!-- ZERO-LEAK AUTHENTICATION GATE (ONLY VISIBLE SURFACE WHEN UNAUTHENTICATED) -->
+    <section class="auth-gate" id="authGate" data-testid="auth-gate" aria-label="Authentication required">
+      <div class="auth-deck">
+        <div class="auth-deck-brand">
+          <div class="auth-emblem-row">
+            <img src="/logo.png" alt="NineLives" class="auth-gate-logo">
+            <span class="kicker">CYBER SOAR // ACCESS GATE</span>
           </div>
+          <h2 class="auth-gate-title">Nine<span class="wordmark-accent">Lives</span></h2>
+          <p class="auth-gate-tagline">Burn a life, not an endpoint.</p>
+          <p class="auth-gate-desc">
+            Isolated WebRTC browser detonation, air-gapped Cyberbro CTI enrichment, and bidirectional Microsoft Sentinel SOAR behind enterprise SAML 2.0 authentication.
+          </p>
+          <ul class="capability-strip" aria-label="Platform capabilities">
+            <li class="cap-chip">.NET 11 Native AOT</li>
+            <li class="cap-chip">Microsoft Sentinel SOAR</li>
+            <li class="cap-chip">m1k1o/neko Chambers</li>
+            <li class="cap-chip">Cyberbro CTI</li>
+            <li class="cap-chip">Enterprise SAML 2.0</li>
+          </ul>
         </div>
 
-        <p class="error-text" id="authError"></p>
+        <div class="auth-deck-panel">
+          <span class="kicker">IDENTITY VERIFICATION</span>
+          <h3 class="auth-panel-heading">Authenticate to unlock workbench</h3>
+          <p class="muted auth-panel-copy">
+            Console telemetry, investigation cases, detonation controls, and the SHA-256 audit ledger stay sealed until your SAML 2.0 assertion is verified.
+          </p>
+
+          <div class="auth-gate-actions">
+            <a class="btn btn-primary btn-lg" href="/saml/login" id="samlLoginBtn" data-testid="saml-login-btn">
+              Sign in with Enterprise SAML 2.0 SSO
+            </a>
+            <a class="link mono" href="/saml/metadata" target="_blank" rel="noopener">
+              View SAML 2.0 SP Metadata XML
+            </a>
+          </div>
+
+          <div class="dev-auth-section hidden" id="devAuthSection" data-testid="dev-auth-section">
+            <div class="divider"><span>Local Development Bootstrap</span></div>
+            <div class="stack">
+              <label class="field">
+                <span class="field-label">Analyst Email</span>
+                <input type="email" id="devEmail" data-testid="dev-email" placeholder="analyst@contoso.com" value="analyst@ninelives.local">
+              </label>
+              <label class="field">
+                <span class="field-label">RBAC Role</span>
+                <select id="devRole" data-testid="dev-role">
+                  <option value="PlatformAdmin">PlatformAdmin</option>
+                  <option value="DetonationOperator">DetonationOperator</option>
+                  <option value="SocAnalyst">SocAnalyst</option>
+                  <option value="SocViewer">SocViewer</option>
+                  <option value="SoarAutomation">SoarAutomation</option>
+                </select>
+              </label>
+              <button class="btn btn-secondary btn-lg" id="devLoginBtn" data-testid="dev-login-btn" type="button">
+                Dev Bootstrap Sign In
+              </button>
+            </div>
+          </div>
+
+          <p class="error-text" id="authError" role="alert"></p>
+        </div>
       </div>
     </section>
 
-    <div id="socWorkspace" class="soc-workspace hidden" data-testid="soc-workspace">
-      <div class="grid-two" id="analystFormsGrid">
-        <section class="card" id="triageCard" data-testid="triage-card">
-          <div class="card-header">
-            <h2>Phishing &amp; IoC Triage</h2>
-            <span class="badge">Cyberbro + SSRF-Safe Inspector</span>
+    <!-- AUTHENTICATED SOC WORKBENCH -->
+    <div id="socWorkspace" class="workbench hidden" data-testid="soc-workspace">
+      <nav class="side-rail" id="sideNav" aria-label="Console sections">
+        <span class="rail-heading">NAV // DECK</span>
+        <ul class="rail-list">
+          <li id="navItemTriage">
+            <a class="rail-link is-active" href="#analystFormsGrid" data-nav-target="analystFormsGrid">
+              <span class="rail-idx">01</span>
+              <span class="rail-label">Triage</span>
+            </a>
+          </li>
+          <li>
+            <a class="rail-link" href="#chambersCard" data-nav-target="chambersCard">
+              <span class="rail-idx">02</span>
+              <span class="rail-label">Chambers</span>
+              <span class="rail-count" id="navChambersCount">0</span>
+            </a>
+          </li>
+          <li>
+            <a class="rail-link" href="#casesCard" data-nav-target="casesCard">
+              <span class="rail-idx">03</span>
+              <span class="rail-label">Cases</span>
+              <span class="rail-count" id="navCasesCount">0</span>
+            </a>
+          </li>
+          <li>
+            <a class="rail-link" href="#auditCard" data-nav-target="auditCard">
+              <span class="rail-idx">04</span>
+              <span class="rail-label">Audit</span>
+              <span class="rail-count" id="navAuditCount">0</span>
+            </a>
+          </li>
+          <li class="hidden" id="navItemRbac">
+            <a class="rail-link" href="#rbacCard" data-nav-target="rbacCard">
+              <span class="rail-idx">05</span>
+              <span class="rail-label">RBAC</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="workbench-main">
+        <!-- 01 · TRIAGE & STATIC MALWARE COMMAND DECKS -->
+        <div class="deck-grid" id="analystFormsGrid">
+          <section class="deck" id="triageCard" data-testid="triage-card">
+            <header class="deck-head">
+              <span class="kicker">01 // PHISHING &amp; IOC TRIAGE</span>
+              <h2>Phishing &amp; IoC Triage</h2>
+              <p class="deck-sub">Cyberbro CTI enrichment + SSRF-guarded URL redirect &amp; TLS inspection.</p>
+            </header>
+
+            <form id="caseForm" class="stack">
+              <label class="field">
+                <span class="field-label">Case Title</span>
+                <input type="text" id="caseTitle" placeholder="Suspicious O365 credential phishing link" required>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Target URL (optional)</span>
+                <input type="url" id="targetUrl" placeholder="https://suspicious-login.example/verify">
+              </label>
+
+              <label class="field">
+                <span class="field-label">Raw Threat Text / Defanged IoCs / Email Headers</span>
+                <textarea id="rawInput" rows="4" placeholder="Paste raw logs, hxxps://phish[.]example/login, hashes, IPs, or CVE IDs..."></textarea>
+              </label>
+
+              <div class="toggle-strip">
+                <label class="checkbox">
+                  <input type="checkbox" id="runPhishing" checked>
+                  <span>Pre-flight Phishing Inspector</span>
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="runCyberbro" checked>
+                  <span>Cyberbro CTI Enrichment</span>
+                </label>
+                <label class="checkbox checkbox-ember" id="launchNekoWrap" data-testid="launch-neko-wrap">
+                  <input type="checkbox" id="launchNeko">
+                  <span>Launch Neko Chamber</span>
+                </label>
+              </div>
+
+              <div class="form-action-row">
+                <label class="field field-compact">
+                  <span class="field-label">Browser Profile</span>
+                  <select id="browserProfile">
+                    <option value="Firefox">m1k1o/neko Firefox</option>
+                    <option value="Chromium">m1k1o/neko Chromium</option>
+                    <option value="TorBrowser">m1k1o/neko Tor Browser</option>
+                  </select>
+                </label>
+                <label class="field field-ttl">
+                  <span class="field-label">TTL (min)</span>
+                  <input type="number" id="chamberTtl" min="1" max="60" value="15">
+                </label>
+                <button class="btn btn-primary" type="submit">Run SOAR Triage</button>
+              </div>
+            </form>
+
+            <pre class="output hidden" id="triageOutput"></pre>
+          </section>
+
+          <section class="deck" id="sampleCard" data-testid="sample-card">
+            <header class="deck-head">
+              <span class="kicker">01B // STATIC ARTIFACT ANALYSIS</span>
+              <h2>Static Malware Triage</h2>
+              <p class="deck-sub">In-memory SHA-256 hashing, Shannon entropy, YARA-style heuristics, and IoC carving.</p>
+            </header>
+
+            <form id="sampleForm" class="stack">
+              <label class="field">
+                <span class="field-label">Suspicious Artifact (never executed on host)</span>
+                <input type="file" id="sampleFile" required>
+              </label>
+
+              <label class="checkbox">
+                <input type="checkbox" id="sampleCyberbro" checked>
+                <span>Lookup SHA-256 hash in Cyberbro</span>
+              </label>
+
+              <div class="form-action-row">
+                <button class="btn btn-primary" type="submit">Analyze Artifact</button>
+              </div>
+            </form>
+
+            <pre class="output hidden" id="sampleOutput"></pre>
+          </section>
+        </div>
+
+        <!-- 02 · EPHEMERAL DETONATION CHAMBERS -->
+        <section class="deck" id="chambersCard" data-testid="chambers-card">
+          <div class="deck-bar">
+            <header class="deck-head">
+              <span class="kicker">02 // ISOLATED WEBRTC SANDBOXES</span>
+              <h2>Ephemeral Detonation Chambers (m1k1o/neko)</h2>
+            </header>
+            <div class="btn-group">
+              <button class="btn btn-secondary" id="refreshChambersBtn" type="button">Refresh</button>
+            </div>
           </div>
-          <form id="caseForm" class="stack">
-            <label>
-              <span>Case Title</span>
-              <input type="text" id="caseTitle" placeholder="Suspicious O365 credential phishing link" required>
-            </label>
-            <label>
-              <span>Target URL (optional)</span>
-              <input type="url" id="targetUrl" placeholder="https://suspicious-login.example/verify">
-            </label>
-            <label>
-              <span>Raw Threat Text / Defanged IoCs / Email Headers</span>
-              <textarea id="rawInput" rows="4" placeholder="Paste messy logs, hxxps://phish[.]example/login, hashes, IPs, or CVE IDs..."></textarea>
-            </label>
-            <div class="row-controls">
-              <label class="checkbox"><input type="checkbox" id="runPhishing" checked> Pre-flight Phishing Inspector</label>
-              <label class="checkbox"><input type="checkbox" id="runCyberbro" checked> Cyberbro CTI Enrichment</label>
-              <label class="checkbox" id="launchNekoWrap" data-testid="launch-neko-wrap"><input type="checkbox" id="launchNeko"> Launch Neko Chamber</label>
-            </div>
-            <div class="row-controls">
-              <label>
-                <span>Browser Profile</span>
-                <select id="browserProfile">
-                  <option value="Firefox">m1k1o/neko Firefox</option>
-                  <option value="Chromium">m1k1o/neko Chromium</option>
-                  <option value="TorBrowser">m1k1o/neko Tor Browser</option>
-                </select>
-              </label>
-              <label>
-                <span>TTL (min)</span>
-                <input type="number" id="chamberTtl" min="1" max="60" value="15">
-              </label>
-              <button class="btn btn-primary" type="submit">Run SOAR Triage</button>
-            </div>
-          </form>
-          <pre class="output hidden" id="triageOutput"></pre>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Chamber ID</th>
+                  <th>Profile</th>
+                  <th>Target</th>
+                  <th>Status</th>
+                  <th>WebRTC UDP</th>
+                  <th>Expires (UTC)</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="chambersBody" data-testid="chambers-body"></tbody>
+            </table>
+          </div>
         </section>
 
-        <section class="card" id="sampleCard" data-testid="sample-card">
-          <div class="card-header">
-            <h2>Static Malware Triage</h2>
-            <span class="badge">Entropy + YARA-Style + String Carve</span>
+        <!-- 03 · INVESTIGATION CASES -->
+        <section class="deck" id="casesCard" data-testid="cases-card">
+          <div class="deck-bar">
+            <header class="deck-head">
+              <span class="kicker">03 // INCIDENT TRIAGE QUEUE</span>
+              <h2>Investigation Cases</h2>
+            </header>
+            <div class="toolbar-controls">
+              <input type="search" id="caseFilter" class="filter-input" placeholder="Filter cases..." aria-label="Filter investigation cases">
+              <button class="btn btn-secondary" id="refreshCasesBtn" type="button">Refresh</button>
+            </div>
           </div>
-          <form id="sampleForm" class="stack">
-            <label>
-              <span>Select Suspicious File (analyzed in-memory, never executed on host)</span>
-              <input type="file" id="sampleFile" required>
-            </label>
-            <label class="checkbox">
-              <input type="checkbox" id="sampleCyberbro" checked> Lookup SHA-256 hash in Cyberbro
-            </label>
-            <button class="btn btn-primary" type="submit">Analyze Artifact</button>
-          </form>
-          <pre class="output hidden" id="sampleOutput"></pre>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Case ID</th>
+                  <th>Title</th>
+                  <th>Source</th>
+                  <th>Verdict</th>
+                  <th>Risk</th>
+                  <th>IoCs</th>
+                  <th>Created (UTC)</th>
+                </tr>
+              </thead>
+              <tbody id="casesBody" data-testid="cases-body"></tbody>
+            </table>
+          </div>
         </section>
+
+        <!-- 04 · TAMPER-EVIDENT AUDIT LEDGER -->
+        <section class="deck" id="auditCard" data-testid="audit-card">
+          <div class="deck-bar">
+            <header class="deck-head">
+              <span class="kicker">04 // CRYPTOGRAPHIC CHAIN OF CUSTODY</span>
+              <h2>Tamper-Evident Audit Ledger (SHA-256 Hash Chain)</h2>
+            </header>
+            <div class="toolbar-controls">
+              <input type="search" id="auditFilter" class="filter-input" placeholder="Filter actor or action..." aria-label="Filter audit entries">
+              <button class="btn btn-secondary" id="verifyAuditBtn" data-testid="verify-audit-btn" type="button">Verify Chain</button>
+              <a class="btn btn-secondary" id="exportCefBtn" data-testid="export-cef-btn" href="/api/v1/audit/export/cef" target="_blank" rel="noopener">Export CEF</a>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Seq</th>
+                  <th>Timestamp (UTC)</th>
+                  <th>Actor</th>
+                  <th>Action</th>
+                  <th>Resource</th>
+                  <th>Outcome</th>
+                  <th>SHA-256 Hash</th>
+                </tr>
+              </thead>
+              <tbody id="auditBody" data-testid="audit-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 05 · ENTERPRISE RBAC & ENTRA ID MAPPING MATRIX (PLATFORMADMIN ONLY) -->
+        <section class="deck hidden" id="rbacCard" data-testid="rbac-card">
+          <div class="deck-bar">
+            <header class="deck-head">
+              <span class="kicker">05 // LEAST-PRIVILEGE ACCESS CONTROL</span>
+              <h2>Enterprise RBAC &amp; Entra ID Mapping Matrix</h2>
+              <p class="deck-sub mono" id="rbacMetaSummary"></p>
+            </header>
+            <span class="badge badge-aot">PlatformAdmin Only</span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Role</th>
+                  <th>Entra ID App Role Value</th>
+                  <th>Description</th>
+                  <th>Granted Permissions</th>
+                </tr>
+              </thead>
+              <tbody id="rbacMatrixBody" data-testid="rbac-matrix-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <footer class="inline-footer">
+          <span>NineLives Cyber SOAR</span>
+          <span class="sep" aria-hidden="true">/</span>
+          <span>Burn a life, not an endpoint</span>
+          <span class="sep" aria-hidden="true">/</span>
+          <span class="mono">SHA-256 Hash-Chained Ledger</span>
+        </footer>
       </div>
-
-      <section class="card" id="chambersCard" data-testid="chambers-card">
-        <div class="card-header">
-          <h2>Ephemeral Detonation Chambers (m1k1o/neko)</h2>
-          <button class="btn btn-secondary" id="refreshChambersBtn" type="button">Refresh</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Chamber ID</th>
-                <th>Profile</th>
-                <th>Target</th>
-                <th>Status</th>
-                <th>WebRTC UDP</th>
-                <th>Expires (UTC)</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="chambersBody" data-testid="chambers-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card" id="casesCard" data-testid="cases-card">
-        <div class="card-header">
-          <h2>Investigation Cases</h2>
-          <button class="btn btn-secondary" id="refreshCasesBtn" type="button">Refresh</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Case ID</th>
-                <th>Title</th>
-                <th>Source</th>
-                <th>Verdict</th>
-                <th>Risk</th>
-                <th>IoCs</th>
-                <th>Created (UTC)</th>
-              </tr>
-            </thead>
-            <tbody id="casesBody" data-testid="cases-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card" id="auditCard" data-testid="audit-card">
-        <div class="card-header">
-          <h2>Tamper-Evident Audit Ledger (SHA-256 Hash Chain)</h2>
-          <div class="btn-group">
-            <button class="btn btn-secondary" id="verifyAuditBtn" data-testid="verify-audit-btn" type="button">Verify Chain</button>
-            <a class="btn btn-secondary" id="exportCefBtn" data-testid="export-cef-btn" href="/api/v1/audit/export/cef" target="_blank" rel="noopener">Export CEF</a>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Seq</th>
-                <th>Timestamp (UTC)</th>
-                <th>Actor</th>
-                <th>Action</th>
-                <th>Resource</th>
-                <th>Outcome</th>
-                <th>SHA-256 Hash</th>
-              </tr>
-            </thead>
-            <tbody id="auditBody" data-testid="audit-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card hidden" id="rbacCard" data-testid="rbac-card">
-        <div class="card-header">
-          <div>
-            <h2>Enterprise RBAC &amp; Entra ID Mapping Matrix</h2>
-            <p class="muted" id="rbacMetaSummary"></p>
-          </div>
-          <span class="badge badge-aot">PlatformAdmin Only</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Entra ID App Role Value</th>
-                <th>Description</th>
-                <th>Granted Permissions</th>
-              </tr>
-            </thead>
-            <tbody id="rbacMatrixBody" data-testid="rbac-matrix-body"></tbody>
-          </table>
-        </div>
-      </section>
     </div>
   </main>
 

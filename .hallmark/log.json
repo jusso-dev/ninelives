@@ -1,0 +1,18 @@
+[
+  {
+    "date": "2026-12-16",
+    "scope": "app",
+    "genre": "atmospheric",
+    "macrostructure": "Workbench",
+    "theme": "custom-ninelives-banner",
+    "axes": {
+      "paperBand": "dark",
+      "displayStyle": "grotesk-sans",
+      "accentHue": "cool-cyan"
+    },
+    "nav": "N3-side-rail-responsive",
+    "footer": "Ft2-inline",
+    "enrichment": "none",
+    "brief": "NineLives Cyber SOAR Console — retro cyberpunk professional workbench aligned to banner theme"
+  }
+]

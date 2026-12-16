@@ -3,6 +3,8 @@
 
   const el = (id) => document.getElementById(id);
   let currentPermissions = new Set();
+  let cachedCases = [];
+  let cachedAuditEntries = [];
 
   const hasPerm = (permission) => currentPermissions.has(permission);
 
@@ -48,7 +50,20 @@
     return span;
   }
 
+  function renderStatusBadge(status) {
+    const span = document.createElement("span");
+    span.className = "badge";
+    span.textContent = status || "Unknown";
+    if (status === "Running") span.classList.add("pill-ok");
+    else if (status === "Burned") span.classList.add("pill-warn");
+    else if (status === "Failed") span.classList.add("pill-danger");
+    return span;
+  }
+
   function clearWorkspaceData() {
+    cachedCases = [];
+    cachedAuditEntries = [];
+
     for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody"]) {
       const tbody = el(tbodyId);
       if (tbody) tbody.replaceChildren();
@@ -62,12 +77,20 @@
       }
     }
 
+    for (const inputId of ["caseFilter", "auditFilter"]) {
+      const input = el(inputId);
+      if (input) input.value = "";
+    }
+
     const launchNeko = el("launchNeko");
     if (launchNeko) launchNeko.checked = false;
 
     setText("rbacMetaSummary", "");
     setText("chainPill", "Audit Chain: Checking...");
     setText("chamberPill", "Active Lives: 0");
+    setText("navChambersCount", "0");
+    setText("navCasesCount", "0");
+    setText("navAuditCount", "0");
   }
 
   function applyUnauthenticatedView(devBootstrapEnabled) {
@@ -80,6 +103,7 @@
     setVisible("chamberPill", false);
     setVisible("logoutBtn", false);
     setVisible("rbacCard", false);
+    setVisible("navItemRbac", false);
     setVisible("devAuthSection", Boolean(devBootstrapEnabled));
 
     const authPill = el("authPill");
@@ -95,6 +119,7 @@
     const canAnalyzeArtifacts = hasPerm("artifacts:analyze");
     const canExportAudit = hasPerm("audit:export");
     const canReadRbac = hasPerm("admin:rbac_read");
+    const showForms = canCreateCases || canAnalyzeArtifacts;
 
     setVisible("triageCard", canCreateCases);
     setVisible("launchNekoWrap", canLaunchChambers);
@@ -104,9 +129,24 @@
     }
 
     setVisible("sampleCard", canAnalyzeArtifacts);
-    setVisible("analystFormsGrid", canCreateCases || canAnalyzeArtifacts);
+    setVisible("analystFormsGrid", showForms);
+    setVisible("navItemTriage", showForms);
     setVisible("exportCefBtn", canExportAudit);
     setVisible("rbacCard", canReadRbac);
+    setVisible("navItemRbac", canReadRbac);
+
+    setActiveNav(showForms ? "analystFormsGrid" : "chambersCard");
+  }
+
+  function setActiveNav(targetId) {
+    const links = document.querySelectorAll(".rail-link[data-nav-target]");
+    links.forEach((link) => {
+      if (link.getAttribute("data-nav-target") === targetId) {
+        link.classList.add("is-active");
+      } else {
+        link.classList.remove("is-active");
+      }
+    });
   }
 
   async function loadHealth(authenticated) {
@@ -165,6 +205,7 @@
     if (!tbody) return;
     try {
       const chambers = await apiFetch("/api/v1/chambers");
+      setText("navChambersCount", String(chambers.length));
       tbody.replaceChildren();
       if (!chambers.length) {
         const tr = document.createElement("tr");
@@ -182,20 +223,27 @@
 
       for (const ch of chambers) {
         const tr = document.createElement("tr");
-        const cells = [
-          ch.chamberId,
-          ch.browserProfile,
-          ch.targetUrl || ch.sampleSha256 || "clean-room",
-          ch.status,
-          `${ch.allocatedUdpStart}-${ch.allocatedUdpEnd}`,
-          ch.expiresAtUtc
-        ];
-        cells.forEach((val, idx) => {
-          const td = document.createElement("td");
-          if (idx === 0 || idx === 4) td.className = "mono";
-          td.textContent = val;
-          tr.appendChild(td);
-        });
+
+        const idTd = document.createElement("td");
+        idTd.className = "mono";
+        idTd.textContent = ch.chamberId;
+
+        const profileTd = document.createElement("td");
+        profileTd.textContent = ch.browserProfile;
+
+        const targetTd = document.createElement("td");
+        targetTd.textContent = ch.targetUrl || ch.sampleSha256 || "clean-room";
+
+        const statusTd = document.createElement("td");
+        statusTd.appendChild(renderStatusBadge(ch.status));
+
+        const udpTd = document.createElement("td");
+        udpTd.className = "mono";
+        udpTd.textContent = `${ch.allocatedUdpStart}-${ch.allocatedUdpEnd}`;
+
+        const expTd = document.createElement("td");
+        expTd.className = "mono";
+        expTd.textContent = ch.expiresAtUtc;
 
         const actionTd = document.createElement("td");
         if (ch.status === "Running") {
@@ -205,32 +253,42 @@
 
             if (canAccess) {
               const openBtn = document.createElement("button");
-              openBtn.className = "btn btn-primary";
+              openBtn.className = "btn btn-primary btn-sm";
               openBtn.type = "button";
               openBtn.dataset.testid = "open-chamber-btn";
               openBtn.textContent = "Open Chamber";
               openBtn.addEventListener("click", async () => {
-                const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/token`, {
-                  method: "POST"
-                });
-                window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
-                await loadAudit();
+                openBtn.disabled = true;
+                try {
+                  const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/token`, {
+                    method: "POST"
+                  });
+                  window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
+                  await loadAudit();
+                } finally {
+                  openBtn.disabled = false;
+                }
               });
               btnWrap.appendChild(openBtn);
             }
 
             if (canBurn) {
               const burnBtn = document.createElement("button");
-              burnBtn.className = "btn btn-danger";
+              burnBtn.className = "btn btn-danger btn-sm";
               burnBtn.type = "button";
               burnBtn.dataset.testid = "burn-chamber-btn";
               burnBtn.textContent = "Burn Life";
               burnBtn.addEventListener("click", async () => {
-                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/burn`, {
-                  method: "POST",
-                  body: JSON.stringify({ reason: "Analyst burned life from SOC Console" })
-                });
-                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+                burnBtn.disabled = true;
+                try {
+                  await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/burn`, {
+                    method: "POST",
+                    body: JSON.stringify({ reason: "Analyst burned life from SOC Console" })
+                  });
+                  await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+                } finally {
+                  burnBtn.disabled = false;
+                }
               });
               btnWrap.appendChild(burnBtn);
             }
@@ -244,7 +302,8 @@
           actionTd.className = "muted";
           actionTd.textContent = ch.burnReason || "Burned";
         }
-        tr.appendChild(actionTd);
+
+        tr.append(idTd, profileTd, targetTd, statusTd, udpTd, expTd, actionTd);
         tbody.appendChild(tr);
       }
     } catch {
@@ -252,62 +311,123 @@
     }
   }
 
-  async function loadCases() {
+  function renderCasesTable() {
     const tbody = el("casesBody");
     if (!tbody) return;
+    const filter = (el("caseFilter")?.value || "").trim().toLowerCase();
+    const visible = filter
+      ? cachedCases.filter((c) =>
+          `${c.caseId} ${c.title} ${c.source} ${c.verdict}`.toLowerCase().includes(filter)
+        )
+      : cachedCases;
+
+    tbody.replaceChildren();
+    if (!visible.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.className = "muted";
+      td.textContent = cachedCases.length
+        ? "No investigation cases match the current filter."
+        : "No investigation cases recorded yet.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const c of visible) {
+      const tr = document.createElement("tr");
+      const idTd = document.createElement("td");
+      idTd.className = "mono";
+      idTd.textContent = c.caseId;
+
+      const titleTd = document.createElement("td");
+      titleTd.textContent = c.title;
+
+      const srcTd = document.createElement("td");
+      srcTd.textContent = c.source;
+
+      const verdictTd = document.createElement("td");
+      verdictTd.appendChild(renderVerdictBadge(c.verdict));
+
+      const riskTd = document.createElement("td");
+      riskTd.className = "mono";
+      riskTd.textContent = `${c.riskScore}/100`;
+
+      const iocTd = document.createElement("td");
+      iocTd.className = "mono";
+      iocTd.textContent = String((c.extractedIocs || []).length);
+
+      const timeTd = document.createElement("td");
+      timeTd.className = "mono";
+      timeTd.textContent = c.createdAtUtc;
+
+      tr.append(idTd, titleTd, srcTd, verdictTd, riskTd, iocTd, timeTd);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function loadCases() {
     try {
-      const cases = await apiFetch("/api/v1/cases?limit=25");
-      tbody.replaceChildren();
-      if (!cases.length) {
-        const tr = document.createElement("tr");
-        const td = document.createElement("td");
-        td.colSpan = 7;
-        td.className = "muted";
-        td.textContent = "No investigation cases recorded yet.";
-        tr.appendChild(td);
-        tbody.appendChild(tr);
-        return;
-      }
-
-      for (const c of cases) {
-        const tr = document.createElement("tr");
-        const idTd = document.createElement("td");
-        idTd.className = "mono";
-        idTd.textContent = c.caseId;
-
-        const titleTd = document.createElement("td");
-        titleTd.textContent = c.title;
-
-        const srcTd = document.createElement("td");
-        srcTd.textContent = c.source;
-
-        const verdictTd = document.createElement("td");
-        verdictTd.appendChild(renderVerdictBadge(c.verdict));
-
-        const riskTd = document.createElement("td");
-        riskTd.className = "mono";
-        riskTd.textContent = `${c.riskScore}/100`;
-
-        const iocTd = document.createElement("td");
-        iocTd.textContent = String((c.extractedIocs || []).length);
-
-        const timeTd = document.createElement("td");
-        timeTd.className = "mono";
-        timeTd.textContent = c.createdAtUtc;
-
-        tr.append(idTd, titleTd, srcTd, verdictTd, riskTd, iocTd, timeTd);
-        tbody.appendChild(tr);
-      }
+      cachedCases = await apiFetch("/api/v1/cases?limit=25");
+      setText("navCasesCount", String(cachedCases.length));
+      renderCasesTable();
     } catch {
       // Ignored until signed in
     }
   }
 
-  async function loadAudit() {
+  function renderAuditTable() {
     const tbody = el("auditBody");
     if (!tbody) return;
+    const filter = (el("auditFilter")?.value || "").trim().toLowerCase();
+    const visible = filter
+      ? cachedAuditEntries.filter((e) =>
+          `${e.actor} ${e.actorRole} ${e.action} ${e.resourceType} ${e.resourceId} ${e.outcome}`
+            .toLowerCase()
+            .includes(filter)
+        )
+      : cachedAuditEntries;
+
+    tbody.replaceChildren();
+    if (!visible.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.className = "muted";
+      td.textContent = "No matching audit entries.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const entry of visible) {
+      const tr = document.createElement("tr");
+      const vals = [
+        String(entry.sequenceId),
+        entry.timestampUtc,
+        `${entry.actor} (${entry.actorRole})`,
+        entry.action,
+        `${entry.resourceType}:${entry.resourceId}`,
+        entry.outcome,
+        entry.entryHash ? `${entry.entryHash.slice(0, 16)}...` : ""
+      ];
+      vals.forEach((v, idx) => {
+        const td = document.createElement("td");
+        if (idx === 0 || idx === 1 || idx === 6) td.className = "mono";
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function loadAudit() {
     try {
       const data = await apiFetch("/api/v1/audit?limit=50");
+      cachedAuditEntries = data.entries || [];
+      setText("navAuditCount", String(cachedAuditEntries.length));
+
       const chainPill = el("chainPill");
       if (chainPill) {
         if (data.chainHealth && data.chainHealth.isValid) {
@@ -319,26 +439,7 @@
         }
       }
 
-      tbody.replaceChildren();
-      for (const entry of data.entries || []) {
-        const tr = document.createElement("tr");
-        const vals = [
-          String(entry.sequenceId),
-          entry.timestampUtc,
-          `${entry.actor} (${entry.actorRole})`,
-          entry.action,
-          `${entry.resourceType}:${entry.resourceId}`,
-          entry.outcome,
-          entry.entryHash ? `${entry.entryHash.slice(0, 16)}...` : ""
-        ];
-        vals.forEach((v, idx) => {
-          const td = document.createElement("td");
-          if (idx === 0 || idx === 1 || idx === 6) td.className = "mono";
-          td.textContent = v;
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
-      }
+      renderAuditTable();
     } catch {
       // Ignored if unauthorized
     }
@@ -389,8 +490,21 @@
     }
   }
 
+  // Side-rail navigation activation
+  document.querySelectorAll(".rail-link[data-nav-target]").forEach((link) => {
+    link.addEventListener("click", () => {
+      const targetId = link.getAttribute("data-nav-target");
+      if (targetId) setActiveNav(targetId);
+    });
+  });
+
+  el("caseFilter")?.addEventListener("input", renderCasesTable);
+  el("auditFilter")?.addEventListener("input", renderAuditTable);
+
   el("devLoginBtn").addEventListener("click", async () => {
     setText("authError", "");
+    const btn = el("devLoginBtn");
+    btn.disabled = true;
     try {
       await apiFetch("/api/v1/auth/dev-login", {
         method: "POST",
@@ -403,6 +517,8 @@
       await loadAuthStatus();
     } catch (err) {
       setText("authError", `Login failed: ${err.message}`);
+    } finally {
+      btn.disabled = false;
     }
   });
 
