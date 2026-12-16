@@ -81,6 +81,22 @@ builder.Services.AddHttpClient("cyberbro", (sp, client) =>
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
 });
 
+builder.Services.AddHttpClient("cyberbro-proxy", (sp, client) =>
+{
+    var opts = sp.GetRequiredService<IOptions<CyberbroOptions>>().Value;
+    if (Uri.TryCreate(opts.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    client.Timeout = TimeSpan.FromSeconds(45);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    AutomaticDecompression = System.Net.DecompressionMethods.None
+});
+
 builder.Services.AddHttpClient("sentinel", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);

@@ -571,4 +571,59 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       expect(overflow, `SOC Workbench must not horizontally overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
     }
   });
+
+  test('Journey 9 — Interactive Guided Demo & RBAC-Gated Live Threat Intel Preview', async ({
+    page
+  }) => {
+    // 1. Unauthenticated /cyberbro must return 401
+    const unauthCyberbro = await page.request.get('/cyberbro');
+    expect(unauthCyberbro.status(), 'Unauthenticated /cyberbro must return 401').toBe(401);
+
+    // 2. SocViewer must get 403 on /cyberbro and not see the Live Intel card
+    const viewerLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'viewer.demo@contoso.com',
+      displayName: 'Viewer Demo',
+      entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]
+    });
+    expect(viewerLogin.acsStatus).toBe(302);
+    await expect(page.getByTestId('cyberbro-card')).not.toBeVisible();
+    const viewerCyberbro = await page.request.get('/cyberbro');
+    expect(viewerCyberbro.status(), 'SocViewer /cyberbro must return 403').toBe(403);
+
+    // 3. Sign in as SocAnalyst and walk through the Interactive Guided Demo -> Live Preview iframe
+    await page.getByTestId('logout-btn').click();
+    await expect(page.getByTestId('auth-gate')).toBeVisible();
+
+    const analystLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'analyst.demo@contoso.com',
+      displayName: 'Analyst Demo',
+      entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    expect(analystLogin.acsStatus).toBe(302);
+    await expect(page.getByTestId('quickstart-hub')).toBeVisible();
+    await expect(page.getByTestId('cyberbro-card')).toBeVisible();
+
+    // Start the Guided Demo
+    await page.getByTestId('start-demo-btn').click();
+    await expect(page.getByTestId('demo-banner')).toBeVisible();
+
+    // Step 1: Load & Triage sample IoCs
+    await page.getByTestId('demo-next-btn').click();
+    await expect(page.locator('#triageOutput')).toBeVisible();
+    await expect(page.locator('#triageSummaryCard')).toBeVisible();
+    await expect(page.getByTestId('cases-body')).toContainText('Demo: Suspected Credential Phishing Alert');
+
+    // Step 2: Launch Live Threat Intel Preview inside the embedded iframe
+    await page.getByTestId('demo-next-btn').click();
+    const previewFrame = page.getByTestId('cyberbro-frame');
+    await expect(previewFrame).toBeVisible();
+    await expect(previewFrame).toHaveAttribute('src', /\/cyberbro|\/results\//);
+
+    const frameHandle = page.frameLocator('[data-testid="cyberbro-frame"]');
+    await expect(frameHandle.locator('body')).toContainText(/Live Threat Intel Preview|Observable Analysis/i);
+
+    // Confirm audit log captured the live preview launch
+    await page.locator('#verifyAuditBtn').click();
+    await expect(page.getByTestId('audit-body')).toContainText('cyberbro.live_ui.open');
+  });
 });

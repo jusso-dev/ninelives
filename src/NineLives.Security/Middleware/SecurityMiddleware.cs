@@ -39,7 +39,20 @@ public sealed class SecurityHeadersMiddleware
         "img-src 'self' data:; " +
         "font-src 'self'; " +
         "connect-src 'self' wss: ws:; " +
+        "frame-src 'self'; " +
         "frame-ancestors 'none'; " +
+        "base-uri 'self'; " +
+        "form-action 'self'; " +
+        "object-src 'none'";
+
+    private const string CyberbroPreviewCspValue =
+        "default-src 'self'; " +
+        "script-src 'self' 'unsafe-inline'; " +
+        "style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: https://img.icons8.com https://upload.wikimedia.org; " +
+        "font-src 'self' data:; " +
+        "connect-src 'self'; " +
+        "frame-ancestors 'self'; " +
         "base-uri 'self'; " +
         "form-action 'self'; " +
         "object-src 'none'";
@@ -57,14 +70,16 @@ public sealed class SecurityHeadersMiddleware
     public Task InvokeAsync(HttpContext context)
     {
         var headers = context.Response.Headers;
+        var isCyberbroPreview = IsCyberbroPreviewPath(context.Request.Path);
+
         headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload";
         headers["X-Content-Type-Options"] = "nosniff";
-        headers["X-Frame-Options"] = "DENY";
+        headers["X-Frame-Options"] = isCyberbroPreview ? "SAMEORIGIN" : "DENY";
         headers["Referrer-Policy"] = "no-referrer";
         headers["Permissions-Policy"] = PermissionsPolicyValue;
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
-        headers["Content-Security-Policy"] = ContentSecurityPolicyValue;
+        headers["Content-Security-Policy"] = isCyberbroPreview ? CyberbroPreviewCspValue : ContentSecurityPolicyValue;
 
         context.Response.OnStarting(static state =>
         {
@@ -75,6 +90,19 @@ public sealed class SecurityHeadersMiddleware
         }, context);
 
         return _next(context);
+    }
+
+    private static bool IsCyberbroPreviewPath(PathString path)
+    {
+        return path.StartsWithSegments("/cyberbro", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/results", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/graph", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/history", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/stats", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/about", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/analyze", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/export", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/static", StringComparison.OrdinalIgnoreCase);
     }
 }
 

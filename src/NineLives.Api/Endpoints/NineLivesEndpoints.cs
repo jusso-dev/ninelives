@@ -26,6 +26,7 @@ public static class NineLivesEndpoints
         MapDetonationChambers(app);
         MapSentinelSoar(app);
         MapAuditEndpoints(app);
+        MapCyberbroLiveProxy(app);
     }
 
     private static void MapHealthAndMetrics(WebApplication app)
@@ -999,6 +1000,161 @@ public static class NineLivesEndpoints
             new ErrorResponse("Unauthorized", "Valid chamber access token or DetonationOperator session required."),
             NineLivesJsonContext.Default.ErrorResponse,
             statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    private static void MapCyberbroLiveProxy(WebApplication app)
+    {
+        app.MapGet("/cyberbro", HandleCyberbroRootProxy);
+        app.MapPost("/analyze", HandleCyberbroPassThrough);
+        app.MapGet("/results/{analysisId}", HandleCyberbroPassThrough);
+        app.MapGet("/graph/{analysisId}", HandleCyberbroPassThrough);
+        app.MapGet("/export/{analysisId}", HandleCyberbroPassThrough);
+        app.MapGet("/history", HandleCyberbroPassThrough);
+        app.MapGet("/stats", HandleCyberbroPassThrough);
+        app.MapGet("/about", HandleCyberbroPassThrough);
+        app.MapGet("/static/{**assetPath}", HandleCyberbroPassThrough);
+        app.MapGet("/api/is_analysis_complete/{analysisId}", HandleCyberbroPassThrough);
+        app.MapGet("/api/results/{analysisId}", HandleCyberbroPassThrough);
+    }
+
+    private static Task<IResult> HandleCyberbroRootProxy(
+        HttpContext http,
+        IHttpClientFactory httpClientFactory,
+        IOptions<CyberbroOptions> cyberbroOptions,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        return ProxyToCyberbroAsync(http, "/", auditOpen: true, httpClientFactory, cyberbroOptions.Value, store, ct);
+    }
+
+    private static Task<IResult> HandleCyberbroPassThrough(
+        HttpContext http,
+        IHttpClientFactory httpClientFactory,
+        IOptions<CyberbroOptions> cyberbroOptions,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        var path = http.Request.Path.Value ?? "/";
+        if (path.Contains("..", StringComparison.Ordinal) || path.Contains('\\'))
+        {
+            return Task.FromResult<IResult>(Results.BadRequest(
+                new ErrorResponse("InvalidPath", "Disallowed path characters.")));
+        }
+
+        return ProxyToCyberbroAsync(http, path, auditOpen: false, httpClientFactory, cyberbroOptions.Value, store, ct);
+    }
+
+    private static async Task<IResult> ProxyToCyberbroAsync(
+        HttpContext http,
+        string upstreamPath,
+        bool auditOpen,
+        IHttpClientFactory httpClientFactory,
+        CyberbroOptions opts,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.EnrichCyberbro))
+        {
+            return errorResult!;
+        }
+
+        if (auditOpen)
+        {
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "cyberbro.live_ui.open",
+                resourceType: "ThreatIntel",
+                resourceId: "cyberbro-live",
+                outcome: opts.Enabled ? "Success" : "Degraded",
+                detailsJson: SerializeDetails("enabled", opts.Enabled ? "true" : "false"),
+                ct: ct);
+        }
+
+        if (!opts.Enabled)
+        {
+            const string offlineHtml = """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <meta charset="UTF-8">
+                  <title>Threat Intel Live Preview</title>
+                  <style>
+                    body { margin: 0; padding: 2rem; background: #0c1220; color: #e2e8f0; font-family: system-ui, sans-serif; }
+                    .box { max-width: 36rem; margin: 2rem auto; padding: 1.5rem; border: 1px solid #2b3b57; border-radius: 8px; background: #131c2e; }
+                    h2 { margin: 0 0 0.5rem; color: #38bdf8; font-size: 1.1rem; }
+                    p { margin: 0; color: #94a3b8; font-size: 0.9rem; line-height: 1.5; }
+                  </style>
+                </head>
+                <body>
+                  <div class="box" data-testid="cyberbro-offline-preview">
+                    <h2>Live Threat Intel Preview (Dry-Run Mode)</h2>
+                    <p>The live Cyberbro sidecar is currently disabled in this test environment. On homelab or production, this live preview streams the authenticated Cyberbro workbench directly behind NineLives SSO and RBAC.</p>
+                  </div>
+                </body>
+                </html>
+                """;
+            return Results.Text(offlineHtml, "text/html; charset=utf-8");
+        }
+
+        var query = http.Request.QueryString.HasValue ? http.Request.QueryString.Value : string.Empty;
+        var targetUri = $"{upstreamPath}{query}";
+
+        using var upstreamRequest = new HttpRequestMessage(new HttpMethod(http.Request.Method), targetUri);
+
+        if (HttpMethods.IsPost(http.Request.Method))
+        {
+            using var ms = new MemoryStream();
+            await http.Request.Body.CopyToAsync(ms, ct);
+            var bodyContent = new ByteArrayContent(ms.ToArray());
+            if (!string.IsNullOrWhiteSpace(http.Request.ContentType))
+            {
+                bodyContent.Headers.TryAddWithoutValidation("Content-Type", http.Request.ContentType);
+            }
+
+            upstreamRequest.Content = bodyContent;
+        }
+
+        try
+        {
+            var client = httpClientFactory.CreateClient("cyberbro-proxy");
+            using var upstreamResponse = await client.SendAsync(
+                upstreamRequest,
+                HttpCompletionOption.ResponseHeadersRead,
+                ct);
+
+            http.Response.StatusCode = (int)upstreamResponse.StatusCode;
+
+            if (upstreamResponse.Headers.Location is { } location)
+            {
+                // Rewrite absolute internal upstream redirects to safe relative paths
+                var locValue = location.IsAbsoluteUri ? location.PathAndQuery : location.ToString();
+                if (!locValue.StartsWith('/'))
+                {
+                    locValue = "/" + locValue;
+                }
+
+                http.Response.Headers["Location"] = locValue;
+            }
+
+            if (upstreamResponse.Content.Headers.ContentType is { } contentType)
+            {
+                http.Response.ContentType = contentType.ToString();
+            }
+
+            await using var upstreamStream = await upstreamResponse.Content.ReadAsStreamAsync(ct);
+            await upstreamStream.CopyToAsync(http.Response.Body, ct);
+            return Results.Empty;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return Results.Json(
+                new ErrorResponse("ThreatIntelUnavailable", $"Unable to reach internal threat intel service: {Redactor.Sanitize(ex.Message)}"),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status502BadGateway);
+        }
     }
 
     private static bool IsSafeRelativePath(string? path)

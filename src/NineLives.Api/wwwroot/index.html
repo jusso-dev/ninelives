@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NineLives — Cyber SOAR &amp; Ephemeral Detonation Console</title>
+  <title>NineLives — Burn a life, not an endpoint</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -28,7 +28,7 @@
   </header>
 
   <main class="shell">
-    <!-- ZERO-LEAK AUTHENTICATION GATE (ONLY VISIBLE SURFACE WHEN UNAUTHENTICATED) -->
+    <!-- ZERO-LEAK AUTHENTICATION GATE -->
     <section class="auth-gate" id="authGate" data-testid="auth-gate" aria-label="Authentication required">
       <div class="auth-deck">
         <div class="auth-deck-brand">
@@ -87,58 +87,190 @@
     <!-- AUTHENTICATED SOC WORKBENCH -->
     <div id="socWorkspace" class="workbench hidden" data-testid="soc-workspace">
       <nav class="side-rail" id="sideNav" aria-label="Console sections">
-        <span class="rail-heading">NAV // DECK</span>
+        <span class="rail-heading">WORKSPACE</span>
         <ul class="rail-list">
-          <li id="navItemTriage">
-            <a class="rail-link is-active" href="#analystFormsGrid" data-nav-target="analystFormsGrid">
+          <li id="navItemQuickStart">
+            <a class="rail-link is-active" href="#quickStartHub" data-nav-target="quickStartHub">
+              <span class="rail-idx">00</span>
+              <span class="rail-label">Quick Launch</span>
+            </a>
+          </li>
+          <li id="navItemCyberbro">
+            <a class="rail-link" href="#cyberbroCard" data-nav-target="cyberbroCard">
               <span class="rail-idx">01</span>
+              <span class="rail-label">Live Intel</span>
+            </a>
+          </li>
+          <li id="navItemTriage">
+            <a class="rail-link" href="#analystFormsGrid" data-nav-target="analystFormsGrid">
+              <span class="rail-idx">02</span>
               <span class="rail-label">Triage</span>
             </a>
           </li>
           <li>
             <a class="rail-link" href="#chambersCard" data-nav-target="chambersCard">
-              <span class="rail-idx">02</span>
+              <span class="rail-idx">03</span>
               <span class="rail-label">Chambers</span>
               <span class="rail-count" id="navChambersCount">0</span>
             </a>
           </li>
           <li>
             <a class="rail-link" href="#casesCard" data-nav-target="casesCard">
-              <span class="rail-idx">03</span>
+              <span class="rail-idx">04</span>
               <span class="rail-label">Cases</span>
               <span class="rail-count" id="navCasesCount">0</span>
             </a>
           </li>
           <li>
             <a class="rail-link" href="#auditCard" data-nav-target="auditCard">
-              <span class="rail-idx">04</span>
-              <span class="rail-label">Audit</span>
+              <span class="rail-idx">05</span>
+              <span class="rail-label">Audit Log</span>
               <span class="rail-count" id="navAuditCount">0</span>
             </a>
           </li>
           <li class="hidden" id="navItemRbac">
             <a class="rail-link" href="#rbacCard" data-nav-target="rbacCard">
-              <span class="rail-idx">05</span>
-              <span class="rail-label">RBAC</span>
+              <span class="rail-idx">06</span>
+              <span class="rail-label">Roles</span>
             </a>
           </li>
         </ul>
       </nav>
 
       <div class="workbench-main">
-        <!-- 01 · TRIAGE & STATIC MALWARE COMMAND DECKS -->
+        <!-- 00 · QUICK-START ACTION HUB & INTERACTIVE GUIDED DEMO -->
+        <section class="deck" id="quickStartHub" data-testid="quickstart-hub">
+          <div class="deck-bar">
+            <header class="deck-head">
+              <span class="kicker">00 // QUICK LAUNCH</span>
+              <h2>Start an investigation</h2>
+              <p class="deck-sub">Pick a workflow below or run the guided demo to see live threat intel preview in action.</p>
+            </header>
+            <div class="btn-group">
+              <button class="btn btn-primary" id="startDemoBtn" data-testid="start-demo-btn" type="button">
+                Run Guided Demo
+              </button>
+            </div>
+          </div>
+
+          <div class="action-hub-grid">
+            <button class="action-tile" id="quickLaunchIntelBtn" type="button">
+              <span class="tile-tag">STEP 1 · ENRICH</span>
+              <strong class="tile-title">Launch Live Threat Intel</strong>
+              <span class="tile-desc">Open the interactive observable analyzer directly inside the live preview pane.</span>
+            </button>
+
+            <button class="action-tile" id="quickLaunchUrlBtn" type="button">
+              <span class="tile-tag">STEP 2 · PHISHING</span>
+              <strong class="tile-title">Inspect Suspicious URL</strong>
+              <span class="tile-desc">Check redirects, TLS certificates, lookalike domains, and spin up an isolated browser.</span>
+            </button>
+
+            <button class="action-tile" id="quickLaunchFileBtn" type="button">
+              <span class="tile-tag">STEP 3 · MALWARE</span>
+              <strong class="tile-title">Scan Suspicious File</strong>
+              <span class="tile-desc">Hash, score entropy, match detection rules, and carve indicators safely in memory.</span>
+            </button>
+
+            <button class="action-tile action-tile-ember" id="quickLaunchChamberBtn" type="button">
+              <span class="tile-tag tile-tag-ember">STEP 4 · DETONATE</span>
+              <strong class="tile-title">Open Isolated Chamber</strong>
+              <span class="tile-desc">View running browser sandboxes, authorize analyst access, or burn a life in one click.</span>
+            </button>
+          </div>
+
+          <!-- INTERACTIVE GUIDED DEMO STEPPER (SHOWN WHEN USER CLICKS "RUN GUIDED DEMO") -->
+          <div class="demo-banner hidden" id="demoBanner" data-testid="demo-banner">
+            <div class="demo-banner-head">
+              <div>
+                <span class="kicker">INTERACTIVE WALKTHROUGH</span>
+                <h3 class="demo-title" id="demoStepTitle">Step 1 of 3 — Load sample threat indicators</h3>
+                <p class="muted" id="demoStepDesc">Loads a safe phishing URL, public IP, and CVE into Triage, runs enrichment, and launches the live preview.</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="closeDemoBtn" type="button">Close Demo</button>
+            </div>
+            <ol class="demo-steps" aria-label="Demo progress">
+              <li class="demo-step is-current" id="demoStep1"><span class="mono">01</span> Load &amp; Triage Sample IoCs</li>
+              <li class="demo-step" id="demoStep2"><span class="mono">02</span> Launch Live Threat Intel Preview</li>
+              <li class="demo-step" id="demoStep3"><span class="mono">03</span> Review Case &amp; Audit Trail</li>
+            </ol>
+            <div class="btn-group">
+              <button class="btn btn-primary btn-sm" id="demoNextBtn" data-testid="demo-next-btn" type="button">
+                Run Step 1: Load &amp; Triage Sample
+              </button>
+              <button class="btn btn-secondary btn-sm" id="demoOpenLiveBtn" type="button">
+                Jump Straight to Live Preview
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 01 · LIVE THREAT INTEL WORKSPACE (EMBEDDED LIVE CYBERBRO PREVIEW) -->
+        <section class="deck" id="cyberbroCard" data-testid="cyberbro-card">
+          <div class="deck-bar">
+            <header class="deck-head">
+              <span class="kicker">01 // LIVE THREAT INTEL PREVIEW</span>
+              <h2>Interactive Observable Analyzer</h2>
+              <p class="deck-sub">Submit IPs, domains, URLs, or hashes here — or work directly inside the live embedded preview below.</p>
+            </header>
+            <div class="btn-group">
+              <button class="btn btn-primary btn-sm" id="cyberbroLiveBtn" data-testid="cyberbro-live-btn" type="button">
+                Load Live Preview
+              </button>
+              <button class="btn btn-secondary btn-sm" id="cyberbroHistoryBtn" type="button">History</button>
+              <a class="btn btn-secondary btn-sm" id="cyberbroFullscreenBtn" href="/cyberbro" target="_blank" rel="noopener">
+                Open Fullscreen
+              </a>
+            </div>
+          </div>
+
+          <form id="quickIntelForm" class="quick-intel-bar">
+            <input
+              type="text"
+              id="quickIntelInput"
+              data-testid="quick-intel-input"
+              placeholder="Paste an IP, domain, URL, or SHA-256 hash (e.g. 1.1.1.1 or hxxps://example[.]com/login)..."
+              aria-label="Quick observable input"
+              required>
+            <button class="btn btn-primary" type="submit" id="quickIntelSubmitBtn">Analyze &amp; Preview</button>
+          </form>
+
+          <div class="summary-strip hidden" id="quickIntelSummary" data-testid="quick-intel-summary"></div>
+
+          <div class="live-preview-shell" id="livePreviewShell">
+            <div class="live-preview-empty" id="cyberbroEmptyState">
+              <span class="kicker">LIVE WORKBENCH READY</span>
+              <h3>Launch into the live interactive analyzer</h3>
+              <p class="muted">
+                Click <strong>Load Live Preview</strong> to open the authenticated analyzer right here, or submit an indicator above to inspect its live report.
+              </p>
+              <button class="btn btn-primary" id="cyberbroEmptyLaunchBtn" type="button">
+                Launch Live Preview
+              </button>
+            </div>
+            <iframe
+              id="cyberbroFrame"
+              data-testid="cyberbro-frame"
+              class="live-preview-frame hidden"
+              title="Live Threat Intel Preview"
+              sandbox="allow-same-origin allow-scripts allow-forms allow-popups">
+            </iframe>
+          </div>
+        </section>
+
+        <!-- 02 · TRIAGE & STATIC MALWARE COMMAND DECKS -->
         <div class="deck-grid" id="analystFormsGrid">
           <section class="deck" id="triageCard" data-testid="triage-card">
             <header class="deck-head">
-              <span class="kicker">01 // TRIAGE</span>
+              <span class="kicker">02 // TRIAGE</span>
               <h2>Phishing &amp; IoC Triage</h2>
-              <p class="deck-sub">Inspect suspicious links and enrich threat indicators.</p>
+              <p class="deck-sub">Inspect suspicious links, enrich threat indicators, and optionally launch an isolated browser.</p>
             </header>
 
             <form id="caseForm" class="stack">
               <label class="field">
                 <span class="field-label">Case Title</span>
-                <input type="text" id="caseTitle" placeholder="Suspicious O365 credential phishing link" required>
+                <input type="text" id="caseTitle" placeholder="Suspicious credential phishing link" required>
               </label>
 
               <label class="field">
@@ -183,12 +315,13 @@
               </div>
             </form>
 
+            <div class="verdict-card hidden" id="triageSummaryCard"></div>
             <pre class="output hidden" id="triageOutput"></pre>
           </section>
 
           <section class="deck" id="sampleCard" data-testid="sample-card">
             <header class="deck-head">
-              <span class="kicker">01B // ARTIFACT ANALYSIS</span>
+              <span class="kicker">02B // ARTIFACT ANALYSIS</span>
               <h2>Static Malware Triage</h2>
               <p class="deck-sub">In-memory hashing, entropy, rule matching, and indicator carving.</p>
             </header>
@@ -209,15 +342,16 @@
               </div>
             </form>
 
+            <div class="verdict-card hidden" id="sampleSummaryCard"></div>
             <pre class="output hidden" id="sampleOutput"></pre>
           </section>
         </div>
 
-        <!-- 02 · EPHEMERAL DETONATION CHAMBERS -->
+        <!-- 03 · DETONATION CHAMBERS -->
         <section class="deck" id="chambersCard" data-testid="chambers-card">
           <div class="deck-bar">
             <header class="deck-head">
-              <span class="kicker">02 // SANDBOXES</span>
+              <span class="kicker">03 // SANDBOXES</span>
               <h2>Detonation Chambers</h2>
             </header>
             <div class="btn-group">
@@ -243,11 +377,11 @@
           </div>
         </section>
 
-        <!-- 03 · INVESTIGATION CASES -->
+        <!-- 04 · INVESTIGATION CASES -->
         <section class="deck" id="casesCard" data-testid="cases-card">
           <div class="deck-bar">
             <header class="deck-head">
-              <span class="kicker">03 // INCIDENT TRIAGE QUEUE</span>
+              <span class="kicker">04 // INCIDENT TRIAGE QUEUE</span>
               <h2>Investigation Cases</h2>
             </header>
             <div class="toolbar-controls">
@@ -274,11 +408,11 @@
           </div>
         </section>
 
-        <!-- 04 · TAMPER-EVIDENT AUDIT LEDGER -->
+        <!-- 05 · AUDIT LOG -->
         <section class="deck" id="auditCard" data-testid="audit-card">
           <div class="deck-bar">
             <header class="deck-head">
-              <span class="kicker">04 // AUDIT</span>
+              <span class="kicker">05 // AUDIT</span>
               <h2>Audit Log</h2>
             </header>
             <div class="toolbar-controls">
@@ -306,11 +440,11 @@
           </div>
         </section>
 
-        <!-- 05 · ENTERPRISE RBAC & ENTRA ID MAPPING MATRIX (PLATFORMADMIN ONLY) -->
+        <!-- 06 · ENTERPRISE RBAC & ENTRA ID MAPPING MATRIX (PLATFORMADMIN ONLY) -->
         <section class="deck hidden" id="rbacCard" data-testid="rbac-card">
           <div class="deck-bar">
             <header class="deck-head">
-              <span class="kicker">05 // LEAST-PRIVILEGE ACCESS CONTROL</span>
+              <span class="kicker">06 // ACCESS CONTROL</span>
               <h2>Enterprise RBAC &amp; Entra ID Mapping Matrix</h2>
               <p class="deck-sub mono" id="rbacMetaSummary"></p>
             </header>
