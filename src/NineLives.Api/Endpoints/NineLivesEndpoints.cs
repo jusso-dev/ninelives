@@ -104,158 +104,17 @@ public static class NineLivesEndpoints
 
     private static void MapSamlAndAuth(WebApplication app)
     {
-        var metadataHandler = (ISaml2ServiceProvider saml) =>
-        {
-            var xml = saml.BuildServiceProviderMetadataXml();
-            return Results.Text(xml, "application/samlmetadata+xml; charset=utf-8");
-        };
-        app.MapGet("/saml/metadata", metadataHandler);
-        app.MapGet("/api/auth/saml/metadata", metadataHandler);
+        app.MapGet("/saml/metadata", HandleSamlMetadata);
+        app.MapGet("/api/auth/saml/metadata", HandleSamlMetadata);
 
-        var loginHandler = async (
-            HttpContext http,
-            ISaml2ServiceProvider saml,
-            IOptions<Saml2Options> samlOptions,
-            IAuditAndCaseStore store,
-            string? relayState,
-            CancellationToken ct) =>
-        {
-            var opts = samlOptions.Value;
-            if (!opts.Enabled || string.IsNullOrWhiteSpace(opts.IdpSsoUrl))
-            {
-                return Results.Json(
-                    new ErrorResponse("SamlNotConfigured", "SAML 2.0 SSO IdP endpoint (Saml2:IdpSsoUrl) is not configured."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
+        app.MapGet("/saml/login", HandleSamlLogin);
+        app.MapGet("/api/auth/saml/login", HandleSamlLogin);
 
-            // Prevent open redirect via RelayState
-            var safeRelayState = IsSafeRelativePath(relayState) ? relayState : "/";
-            var authnRequest = saml.CreateAuthnRequest(safeRelayState);
+        app.MapPost("/saml/acs", HandleSamlAcs);
+        app.MapPost("/api/auth/saml/acs", HandleSamlAcs);
 
-            await store.AppendAuditAsync(
-                actor: "anonymous",
-                actorRole: "None",
-                authMethod: "SAML2",
-                sourceIp: http.GetClientIp(),
-                action: "saml.authn_request.issued",
-                resourceType: "SamlAuthnRequest",
-                resourceId: authnRequest.RequestId,
-                outcome: "Success",
-                detailsJson: "{}",
-                ct: ct);
-
-            return Results.Redirect(authnRequest.RedirectUrl, permanent: false);
-        };
-        app.MapGet("/saml/login", loginHandler);
-        app.MapGet("/api/auth/saml/login", loginHandler);
-
-        var acsHandler = async (
-            HttpContext http,
-            ISaml2ServiceProvider saml,
-            ISessionTokenService sessionService,
-            IOptions<NineLivesSecurityOptions> securityOptions,
-            IAuditAndCaseStore store,
-            CancellationToken ct) =>
-        {
-            if (!http.Request.HasFormContentType)
-            {
-                return Results.Json(
-                    new ErrorResponse("InvalidRequest", "SAML ACS requires application/x-www-form-urlencoded POST."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status400BadRequest);
-            }
-
-            var form = await http.Request.ReadFormAsync(ct);
-            var samlResponse = form["SAMLResponse"].ToString();
-            var relayState = form["RelayState"].ToString();
-
-            var validation = saml.ValidateSamlResponse(samlResponse);
-            if (!validation.IsValid || string.IsNullOrWhiteSpace(validation.NameId))
-            {
-                var safeReason = Redactor.Sanitize(validation.Error ?? "SAML assertion validation failed");
-                await store.AppendAuditAsync(
-                    actor: "anonymous",
-                    actorRole: "None",
-                    authMethod: "SAML2",
-                    sourceIp: http.GetClientIp(),
-                    action: "saml.acs.rejected",
-                    resourceType: "SamlAssertion",
-                    resourceId: validation.AssertionId ?? "unknown",
-                    outcome: "Denied",
-                    detailsJson: SerializeDetails("reason", safeReason),
-                    ct: ct);
-
-                return Results.Json(
-                    new ErrorResponse("SamlValidationFailed", safeReason),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status401Unauthorized);
-            }
-
-            var secOpts = securityOptions.Value;
-            var now = DateTimeOffset.UtcNow;
-            var sessionExpiry = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
-            if (validation.NotOnOrAfterUtc.HasValue && validation.NotOnOrAfterUtc.Value < sessionExpiry)
-            {
-                sessionExpiry = validation.NotOnOrAfterUtc.Value;
-            }
-
-            var principal = new AuthenticatedPrincipal(
-                Subject: validation.NameId,
-                DisplayName: validation.DisplayName ?? validation.NameId,
-                Email: validation.Email ?? validation.NameId,
-                Roles: validation.MappedRoles,
-                AuthMethod: "SAML2",
-                SessionId: $"sess-{Guid.NewGuid():N}"[..20],
-                IssuedAtUtc: now,
-                ExpiresAtUtc: sessionExpiry);
-
-            var token = sessionService.IssueSessionToken(principal);
-            AppendSessionCookie(http, secOpts, token, sessionExpiry);
-
-            await store.AppendAuditAsync(
-                actor: principal.Email,
-                actorRole: principal.PrimaryRole,
-                authMethod: "SAML2",
-                sourceIp: http.GetClientIp(),
-                action: "saml.acs.authenticated",
-                resourceType: "Session",
-                resourceId: principal.SessionId,
-                outcome: "Success",
-                detailsJson: SerializeDetails("assertionId", validation.AssertionId ?? "unknown"),
-                ct: ct);
-
-            var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
-            return Results.Redirect(redirectTarget, permanent: false);
-        };
-        app.MapPost("/saml/acs", acsHandler);
-        app.MapPost("/api/auth/saml/acs", acsHandler);
-
-        var sloHandler = async (
-            HttpContext http,
-            IOptions<NineLivesSecurityOptions> securityOptions,
-            IAuditAndCaseStore store,
-            CancellationToken ct) =>
-        {
-            var principal = http.GetPrincipal();
-            ClearSessionCookie(http, securityOptions.Value);
-
-            await store.AppendAuditAsync(
-                actor: principal?.Email ?? "anonymous",
-                actorRole: principal?.PrimaryRole ?? "None",
-                authMethod: principal?.AuthMethod ?? "SAML2",
-                sourceIp: http.GetClientIp(),
-                action: "saml.slo.completed",
-                resourceType: "Session",
-                resourceId: principal?.SessionId ?? "none",
-                outcome: "Success",
-                detailsJson: "{}",
-                ct: ct);
-
-            return Results.Redirect("/", permanent: false);
-        };
-        app.MapMethods("/saml/slo", ["GET", "POST"], sloHandler);
-        app.MapMethods("/api/auth/saml/slo", ["GET", "POST"], sloHandler);
+        app.MapMethods("/saml/slo", ["GET", "POST"], HandleSamlSlo);
+        app.MapMethods("/api/auth/saml/slo", ["GET", "POST"], HandleSamlSlo);
 
         app.MapGet("/api/v1/auth/status", (
             HttpContext http,
@@ -920,6 +779,150 @@ public static class NineLivesEndpoints
         }
 
         return path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && !path.Contains('\\');
+    }
+
+    private static IResult HandleSamlMetadata(ISaml2ServiceProvider saml)
+    {
+        var xml = saml.BuildServiceProviderMetadataXml();
+        return Results.Text(xml, "application/samlmetadata+xml; charset=utf-8");
+    }
+
+    private static async Task<IResult> HandleSamlLogin(
+        HttpContext http,
+        ISaml2ServiceProvider saml,
+        IOptions<Saml2Options> samlOptions,
+        IAuditAndCaseStore store,
+        string? relayState,
+        CancellationToken ct)
+    {
+        var opts = samlOptions.Value;
+        if (!opts.Enabled || string.IsNullOrWhiteSpace(opts.IdpSsoUrl))
+        {
+            return Results.Json(
+                new ErrorResponse("SamlNotConfigured", "SAML 2.0 SSO IdP endpoint (Saml2:IdpSsoUrl) is not configured."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var safeRelayState = IsSafeRelativePath(relayState) ? relayState : "/";
+        var authnRequest = saml.CreateAuthnRequest(safeRelayState);
+
+        await store.AppendAuditAsync(
+            actor: "anonymous",
+            actorRole: "None",
+            authMethod: "SAML2",
+            sourceIp: http.GetClientIp(),
+            action: "saml.authn_request.issued",
+            resourceType: "SamlAuthnRequest",
+            resourceId: authnRequest.RequestId,
+            outcome: "Success",
+            detailsJson: "{}",
+            ct: ct);
+
+        return Results.Redirect(authnRequest.RedirectUrl, permanent: false);
+    }
+
+    private static async Task<IResult> HandleSamlAcs(
+        HttpContext http,
+        ISaml2ServiceProvider saml,
+        ISessionTokenService sessionService,
+        IOptions<NineLivesSecurityOptions> securityOptions,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        if (!http.Request.HasFormContentType)
+        {
+            return Results.Json(
+                new ErrorResponse("InvalidRequest", "SAML ACS requires application/x-www-form-urlencoded POST."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var form = await http.Request.ReadFormAsync(ct);
+        var samlResponse = form["SAMLResponse"].ToString();
+        var relayState = form["RelayState"].ToString();
+
+        var validation = saml.ValidateSamlResponse(samlResponse);
+        if (!validation.IsValid || string.IsNullOrWhiteSpace(validation.NameId))
+        {
+            var safeReason = Redactor.Sanitize(validation.Error ?? "SAML assertion validation failed");
+            await store.AppendAuditAsync(
+                actor: "anonymous",
+                actorRole: "None",
+                authMethod: "SAML2",
+                sourceIp: http.GetClientIp(),
+                action: "saml.acs.rejected",
+                resourceType: "SamlAssertion",
+                resourceId: validation.AssertionId ?? "unknown",
+                outcome: "Denied",
+                detailsJson: SerializeDetails("reason", safeReason),
+                ct: ct);
+
+            return Results.Json(
+                new ErrorResponse("SamlValidationFailed", safeReason),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        var secOpts = securityOptions.Value;
+        var now = DateTimeOffset.UtcNow;
+        var sessionExpiry = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
+        if (validation.NotOnOrAfterUtc.HasValue && validation.NotOnOrAfterUtc.Value < sessionExpiry)
+        {
+            sessionExpiry = validation.NotOnOrAfterUtc.Value;
+        }
+
+        var principal = new AuthenticatedPrincipal(
+            Subject: validation.NameId,
+            DisplayName: validation.DisplayName ?? validation.NameId,
+            Email: validation.Email ?? validation.NameId,
+            Roles: validation.MappedRoles,
+            AuthMethod: "SAML2",
+            SessionId: $"sess-{Guid.NewGuid():N}"[..20],
+            IssuedAtUtc: now,
+            ExpiresAtUtc: sessionExpiry);
+
+        var token = sessionService.IssueSessionToken(principal);
+        AppendSessionCookie(http, secOpts, token, sessionExpiry);
+
+        await store.AppendAuditAsync(
+            actor: principal.Email,
+            actorRole: principal.PrimaryRole,
+            authMethod: "SAML2",
+            sourceIp: http.GetClientIp(),
+            action: "saml.acs.authenticated",
+            resourceType: "Session",
+            resourceId: principal.SessionId,
+            outcome: "Success",
+            detailsJson: SerializeDetails("assertionId", validation.AssertionId ?? "unknown"),
+            ct: ct);
+
+        var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
+        return Results.Redirect(redirectTarget, permanent: false);
+    }
+
+    private static async Task<IResult> HandleSamlSlo(
+        HttpContext http,
+        IOptions<NineLivesSecurityOptions> securityOptions,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        var principal = http.GetPrincipal();
+        ClearSessionCookie(http, securityOptions.Value);
+
+        await store.AppendAuditAsync(
+            actor: principal?.Email ?? "anonymous",
+            actorRole: principal?.PrimaryRole ?? "None",
+            authMethod: principal?.AuthMethod ?? "SAML2",
+            sourceIp: http.GetClientIp(),
+            action: "saml.slo.completed",
+            resourceType: "Session",
+            resourceId: principal?.SessionId ?? "none",
+            outcome: "Success",
+            detailsJson: "{}",
+            ct: ct);
+
+        return Results.Redirect("/", permanent: false);
     }
 
     private static string SerializeDetails(params string[] kvPairs)
