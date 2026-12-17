@@ -1602,6 +1602,11 @@ th {
   white-space: nowrap;
 }
 
+.col-resource {
+  max-width: 17rem;
+  overflow-wrap: anywhere;
+}
+
 .col-actions {
   width: 1%;
 }

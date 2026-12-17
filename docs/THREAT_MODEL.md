@@ -8,7 +8,7 @@ This document defines the formal **STRIDE Threat Model**, **Trust Boundaries**, 
 
 ## 1. System Scope & Security Objectives
 
-NineLives is a **.NET 11 Native AOT** Cyber SOAR and ephemeral browser detonation platform operated by SOC analysts and automated Microsoft Sentinel playbooks. Because NineLives deliberately fetches hostile URLs, inspects untrusted phishing payloads, enriches indicators via internal CTI services, and executes interactive remote browsers (`m1k1o/neko`) against active threat infrastructure, **every external input and every detonation container is treated as actively compromised**.
+NineLives is a **.NET 11 Native AOT** Cyber SOAR and ephemeral browser detonation platform operated by SOC analysts and automated Microsoft Sentinel playbooks. Because NineLives deliberately fetches hostile URLs, inspects untrusted phishing payloads, enriches indicators via internal CTI services, and provisions interactive remote browsers (**Kasm Workspaces Community Edition** primary backend over HTTPS/KasmVNC, or optional legacy `m1k1o/neko` Docker containers) against active threat infrastructure, **every external input and every detonation session is treated as actively compromised**.
 
 ### Core Security Objectives
 1. **Zero Endpoint Blast Radius:** Analysts inspect hostile links and files exclusively inside disposable, network-isolated browser chambers streamed over WebRTC/HTTPS — never on corporate endpoints.
@@ -35,10 +35,10 @@ NineLives is a **.NET 11 Native AOT** Cyber SOAR and ephemeral browser detonatio
 | **A-01** | Session Encryption Key (`AES-256-GCM`) | Confidentiality, Integrity | Arbitrary session & chamber token forgery across all RBAC roles. |
 | **A-02** | Sentinel HMAC Webhook Secret & API Keys | Confidentiality | Unauthorized incident ingestion, spam chamber creation (DoS), false STIX TI indicators. |
 | **A-03** | SAML 2.0 Pinned IdP Signing Certs & RBAC Mapping | Integrity | Identity spoofing or privilege escalation to `PlatformAdmin`. |
-| **A-04** | Docker Socket Proxy (`docker-proxy:2375`) | Confidentiality, Availability, Integrity | Unauthorized container lifecycle actions or host resource exhaustion. |
+| **A-04** | Kasm Developer API Credentials & Legacy Docker Proxy | Confidentiality, Availability, Integrity | Unauthorized session provisioning/destruction, quota exhaustion, or container lifecycle abuse. |
 | **A-05** | Cyberbro CTI Engine & Upstream CTI API Keys | Confidentiality, Availability | Quota exhaustion, API key theft, or internal pivoting via unauthenticated Cyberbro API. |
 | **A-06** | Investigation Cases & SHA-256 Audit Ledger | Integrity, Confidentiality | Evidence tampering, repudiation of analyst actions, leakage of sensitive incident artifacts. |
-| **A-07** | Active Ephemeral Neko Chambers | Isolation, Confidentiality | Unauthorized analyst session hijacking, screenshot/credential theft, or lateral network pivoting. |
+| **A-07** | Active Ephemeral Browser Sessions (Kasm CE / Neko) | Isolation, Confidentiality | Unauthorized analyst session hijacking, screenshot/credential theft, or lateral network pivoting. |
 | **A-08** | Host / Azure VNet / Cloud IMDS (`169.254.169.254`) | Confidentiality, Integrity | Managed Identity token theft (Azure) or host/Tailnet compromise (homelab). |
 
 ### Trust Boundaries (`TB-1` – `TB-6`)
@@ -115,7 +115,7 @@ During deep threat modeling and full codebase review, **7 security findings** we
 | :--- | :--- | :--- | :--- | :--- |
 | **RR-01** | **Kernel Zero-Day Container Escape from Neko Chamber:** A Linux kernel privilege-escalation exploit executed from a compromised browser could attempt container escape despite `CapDrop=ALL` and cgroups. | Low | High | Mitigate further in production by running detonation workloads on dedicated **gVisor / Kata Containers** runtime class or Azure Container Apps / AKS confidential/isolated node pools with strict AppArmor/seccomp profiles and short 15-minute TTLs. |
 | **RR-02** | **Malicious Browser Traffic Over Approved Public HTTPS (443):** A detonated phishing site can still communicate with attacker C2 over public port 443 via Squid/Azure Firewall (inherent to browsing live URLs). | High | Low | Chambers contain zero corporate credentials, zero persistent volumes, and zero internal network reachability. All CONNECT destinations are JSON-logged to Sentinel for post-incident hunting. |
-| **RR-03** | **WebRTC UDP Port Exposure:** Direct WebRTC media requires UDP ports (`52000–52199/udp`) reachable from the analyst network. | Medium | Low | Restrict UDP ingress strictly to corporate VPN / Tailnet / analyst egress CIDRs via Azure NSG or host firewall; media is encrypted via DTLS-SRTP and session negotiation requires `TM-01` authorized HTTPS/WebSocket signaling. |
+| **RR-03** | **Remote Streaming Transport Exposure:** Kasm Workspaces CE streams over HTTPS/WebSocket (`KasmVNC`), removing the need to open UDP media port ranges; legacy `m1k1o/neko` mode requires UDP `52000–52199/udp`. | Low–Medium | Low | Default to Kasm Workspaces CE over Tailscale/VPN HTTPS with per-session JWT `session_token` and short TTLs; when running legacy Neko mode, restrict UDP ingress strictly to corporate VPN / Tailnet CIDRs. |
 | **RR-04** | **Single-Node SQLite Availability (Homelab):** Homelab deployments use local SQLite WAL storage on a single Docker volume. | Low | Medium | Continuous DCR audit export to Microsoft Sentinel preserves audit integrity off-box; enterprise Azure deployments migrate to **Azure Database for PostgreSQL Flexible Server** (Zone-Redundant, Private Link). |
 
 ---

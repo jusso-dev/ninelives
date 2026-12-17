@@ -22,7 +22,25 @@ Instead of analysts clicking phishing links or inspecting suspicious payloads on
 
 ![NineLives Enterprise Microsoft Azure Hosting Architecture](./docs/diagrams/azure-hosting-architecture.png)
 
-For full **Azure Enterprise** & **Homelab Docker Compose** network segmentation, detonation sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md). For the formal **STRIDE Threat Model**, Data Flow Diagram, and verified security audit remediations (`TM-01`–`TM-07`), see [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
+For full **Azure Enterprise** & **Homelab Docker Compose** network segmentation, Kasm Workspaces CE detonation sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md). For the formal **STRIDE Threat Model**, Data Flow Diagram, and verified security audit remediations (`TM-01`–`TM-07`), see [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
+
+---
+
+## Enterprise Control Plane Preview
+
+Benchmarked against **10 leading enterprise control planes** (ServiceNow Next Experience, Jira Service Management / Confluence, Kasm Workspaces, Microsoft Sentinel, CrowdStrike Falcon, Cloudflare Zero Trust, Okta / Microsoft Entra, Cortex XSOAR, Datadog / Elastic Security, and VirusTotal Enterprise) — see [`design.md`](./design.md).
+
+| Zero-Leak Enterprise SSO Portal | Operations Control Plane Overview |
+| :---: | :---: |
+| ![Enterprise SSO Portal Gate](./docs/screenshots/01-sso-gate.png) | ![Operations Control Plane Overview](./docs/screenshots/02-control-plane-overview.png) |
+
+| Kasm CE Workspace Launcher & Incident Queue | Tabbed Case Inspector Drawer |
+| :---: | :---: |
+| ![Kasm CE Browser Launcher & Cases](./docs/screenshots/03-kasm-chambers-and-cases.png) | ![Tabbed Case Inspector Slide-Over Drawer](./docs/screenshots/04-case-inspector-drawer.png) |
+
+| Global `⌘K` Command Palette | Expandable Audit Ledger & RBAC Matrix |
+| :---: | :---: |
+| ![Global Command Palette](./docs/screenshots/05-command-palette.png) | ![Expandable Hash-Chained Audit Ledger & RBAC](./docs/screenshots/06-audit-and-rbac.png) |
 
 ---
 
@@ -123,10 +141,10 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 | `GET /cyberbro` | `SocAnalyst`+ (`enrich:cyberbro`) | RBAC-gated live proxy to the air-gapped Cyberbro interactive workbench (with dry-run fallback when disabled). |
 | `POST /api/v1/artifacts/analyze` | `SocAnalyst`+ | Static malware/script analysis (hashes, entropy, YARA-style rules, carved IOCs). |
 | `GET /api/v1/chambers` | `SocViewer`+ | Lists active or historical ephemeral Neko detonation chambers. |
-| `POST /api/v1/chambers/launch` | `DetonationOperator`+ | Provisions an isolated `m1k1o/neko` browser chamber (`Firefox`, `Chromium`, `TorBrowser`). |
-| `POST /api/v1/chambers/{chamberId}/token` | `DetonationOperator`+ | Issues a short-lived AES-256-GCM chamber access token. |
+| `POST /api/v1/chambers/launch` | `DetonationOperator`+ | Provisions an isolated **Kasm Workspaces CE** browser session (`Firefox`, `Chromium`, `TorBrowser`) via `request_kasm` (or legacy Neko when `Kasm:Enabled=false`). |
+| `POST /api/v1/chambers/{chamberId}/token` | `DetonationOperator`+ | Issues a short-lived AES-256-GCM chamber access token while preserving Kasm SPA `#/connect/kasm/...` URL fragments. |
 | `GET /api/v1/chambers/{chamberId}/authorize` | Chamber Token / `DetonationOperator`+ | Reverse-proxy `forward_auth` endpoint validating ephemeral chamber access tokens or operator sessions. |
-| `POST /api/v1/chambers/{chamberId}/burn` | `DetonationOperator`+ | Immediately kills and force-removes the detonation container ("burns a life"). |
+| `POST /api/v1/chambers/{chamberId}/burn` | `DetonationOperator`+ | Immediately terminates and removes the Kasm CE session (`destroy_kasm`, `force: true`) or legacy container ("burns a life"). |
 | `POST /api/v1/sentinel/incidents/ingest` | HMAC-SHA256 / `SoarAutomation` | Microsoft Sentinel Logic App webhook for automated triage, detonation, and write-back. |
 | `POST /api/v1/sentinel/cases/{caseId}/writeback` | `SocAnalyst`+ | Writes case summary and STIX indicators back to Microsoft Sentinel. |
 | `GET /api/v1/audit` | `SocViewer`+ (`audit:read`) | Queries tamper-evident hash-chained audit ledger with chain health summary. |
@@ -150,7 +168,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 ## Security Highlights
 
 - **Verified Threat-Model Hardening (`TM-01`–`TM-07`):** Mandatory Caddy `forward_auth` chamber authorization (`/api/v1/chambers/{chamberId}/authorize`), dedicated `cti_egress_net` (`10.219.4.0/28`) isolation for Cyberbro, `Dns=["127.0.0.1"]` sinkhole on Neko chambers, `CsrfOriginValidationMiddleware` (`X-Requested-With: NineLives`), single-use Sentinel HMAC replay cache, Markdown-sanitized Sentinel comments, auth-gated `/metrics`, and `TrustedProxyCidrs` real client IP extraction.
-- **No Direct Docker Socket:** `ninelives-api` talks only to `tecnativa/docker-socket-proxy` over `internal_net` with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, `BUILD=0`.
+- **No Direct Docker Socket:** With **Kasm Workspaces CE** enabled (default), `ninelives-api` communicates strictly over HTTPS with the Kasm Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`) and needs zero Docker socket access. For optional legacy Docker/`m1k1o/neko` deployments (`Kasm:Enabled=false`), `ninelives-api` talks only to `tecnativa/docker-socket-proxy` over `internal_net` with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, `BUILD=0`.
 - **Zero-Trust Egress:** All detonation chambers route through hardened Squid 6 (`deploy/squid/squid.conf`) or Azure Firewall blocking RFC1918, `10.219.0.0/16`, loopback, IPv6 ULA, Tailnet, and cloud metadata (`169.254.169.254`), while streaming JSON egress logs.
 - **Chiseled Non-Root API:** No shell, no curl, no JIT, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`.
 - **Cryptographic Integrity:** SHA-256 hash-chained audit ledger mirrored to Microsoft Sentinel `NineLivesAudit_CL` with automated chain-break KQL detection.

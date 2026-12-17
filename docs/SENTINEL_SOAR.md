@@ -2,7 +2,7 @@
 
 NineLives provides bidirectional integration with **Microsoft Sentinel**:
 
-1. **Inbound SOAR Automation:** Sentinel Logic App playbooks invoke `POST /api/v1/sentinel/incidents/ingest` with HMAC-SHA256 signatures to automatically triage phishing URLs, enrich IOCs via Cyberbro, and optionally provision ephemeral `m1k1o/neko` detonation chambers.
+1. **Inbound SOAR Automation:** Sentinel Logic App playbooks invoke `POST /api/v1/sentinel/incidents/ingest` with HMAC-SHA256 signatures to automatically triage phishing URLs, enrich IOCs via Cyberbro, and optionally provision ephemeral **Kasm Workspaces CE** (or legacy `m1k1o/neko`) browser detonation sessions.
 2. **Outbound Sentinel Write-Back:** NineLives posts structured triage summaries as **Sentinel Incident Comments** and publishes confirmed malicious IOCs as **STIX 2.1 Threat Intelligence Indicators**.
 3. **Tamper-Evident Audit Streaming:** NineLives ships its SHA-256 hash-chained audit ledger into the custom Log Analytics table `NineLivesAudit_CL` via an **Azure Monitor Data Collection Rule (DCR)**.
 
@@ -53,7 +53,7 @@ SENTINEL_AUDIT_STREAM_NAME=Custom-NineLivesAudit_CL
 ## 3. Deploy Microsoft Sentinel Playbooks
 
 ### Playbook A: Auto-Triage Phishing Incidents
-Triggered on Microsoft Sentinel Incident creation. Extracts URL and IP entities, runs Cyberbro + NineLives pre-flight phishing inspection, optionally spins up a Firefox Neko detonation chamber, and escalates confirmed malicious incidents to `High` severity.
+Triggered on Microsoft Sentinel Incident creation. Extracts URL and IP entities, runs Cyberbro + NineLives pre-flight phishing inspection, optionally spins up an isolated **Firefox** detonation chamber (via Kasm Workspaces CE), and escalates confirmed malicious incidents to `High` severity.
 
 ```bash
 az deployment group create \
@@ -67,7 +67,7 @@ az deployment group create \
 ```
 
 ### Playbook B: Malware Detonation & STIX Threat Intelligence
-Triggered on Microsoft Sentinel Alert creation (FileHash / URL entities). Enriches hashes via Cyberbro, launches an ephemeral **TorBrowser** (or Firefox) Neko detonation chamber, and uploads confirmed malicious/suspicious IOCs back to Sentinel Threat Intelligence.
+Triggered on Microsoft Sentinel Alert creation (FileHash / URL entities). Enriches hashes via Cyberbro, launches an ephemeral **TorBrowser** (or Firefox) detonation chamber via Kasm Workspaces CE, and uploads confirmed malicious/suspicious IOCs back to Sentinel Threat Intelligence.
 
 ```bash
 az deployment group create \

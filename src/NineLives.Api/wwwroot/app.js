@@ -1437,7 +1437,7 @@
       actionTd.textContent = entry.action;
 
       const resTd = document.createElement("td");
-      resTd.className = "mono";
+      resTd.className = "mono col-resource";
       resTd.textContent = `${entry.resourceType}:${entry.resourceId}`;
 
       const outcomeTd = document.createElement("td");

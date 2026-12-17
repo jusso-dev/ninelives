@@ -19,8 +19,9 @@ NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**
 When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives computes the **deduplicated union** of all assigned roles and their resolved permissions.
 
 ### Inspecting Effective Permissions & Policy Matrix
-- **`GET /api/v1/rbac/me`** (any authenticated session/API key): returns the caller's resolved roles and sorted permission list.
-- **`GET /api/v1/rbac/matrix`** (`PlatformAdmin` only): returns the complete RBAC role/permission matrix, `RequireMappedRole`, `DefaultRole`, `AppRolePrefix`, and active `GroupToRoleMap`.
+- **`GET /api/v1/rbac/me`** (any authenticated session/API key): returns the caller's resolved roles and sorted permission list (surfaced directly in the topbar **Session Account Popover** in the Enterprise Control Plane UI).
+- **`GET /api/v1/rbac/matrix`** (`PlatformAdmin` only): returns the complete RBAC role/permission matrix, `RequireMappedRole`, `DefaultRole`, `AppRolePrefix`, and active `GroupToRoleMap` (rendered in the searchable **Access Control** panel).
+- **Session Lifetime:** SAML `Conditions/@NotOnOrAfter` governs only the short assertion validation window (commonly 5 minutes in Entra ID / Authentik); authenticated NineLives sessions use `Security__SessionTtlMinutes` (default 480 minutes / 8 hours) stored in AES-256-GCM encrypted `__Host-ninelives_session` cookies.
 
 ---
 
