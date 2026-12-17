@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NineLives — Security Operations Portal</title>
+  <title>NineLives: Security Operations Portal</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -86,7 +86,7 @@
         <span class="section-eyebrow">Enterprise Security Control Plane</span>
         <h2 class="auth-gate-title">Isolated Threat Triage &amp; Browser Detonation</h2>
         <p class="auth-gate-desc">
-          Centralized incident triage, observable threat intelligence enrichment, and disposable browser sandboxes governed by role-based access control and tamper-evident auditing.
+          Centralised incident triage, observable threat intelligence enrichment, and disposable browser sandboxes governed by role-based access control and tamper-evident auditing.
         </p>
 
         <ul class="auth-capabilities" aria-label="Platform capabilities">
@@ -105,7 +105,7 @@
             </span>
             <div>
               <strong>Unified Threat Intelligence &amp; Triage</strong>
-              <span>Correlate defanged indicators, inspect phishing redirects, and analyze suspicious artifacts in memory.</span>
+              <span>Correlate defanged indicators, inspect phishing redirects, and analyse suspicious artefacts in memory.</span>
             </div>
           </li>
           <li>
@@ -122,7 +122,7 @@
 
       <div class="auth-portal-signin">
         <div class="auth-signin-header">
-          <span class="section-eyebrow">Organization Sign In</span>
+          <span class="section-eyebrow">Organisation Sign In</span>
           <h3 class="auth-panel-heading">Sign in to your workspace</h3>
           <p class="muted auth-panel-copy">
             Authenticate with your enterprise identity provider to access cases, enrichment tools, and operational controls assigned to your role.
@@ -161,7 +161,7 @@
         <p class="error-text" id="authError" role="alert"></p>
 
         <p class="auth-security-note">
-          Access is restricted to authorized personnel. All sessions and API requests are logged.
+          Access is restricted to authorised personnel. All sessions and API requests are logged.
         </p>
       </div>
     </div>
@@ -299,7 +299,7 @@
             <button class="action-tile" id="quickLaunchIntelBtn" type="button">
               <span class="tile-tag">Threat Intelligence</span>
               <strong class="tile-title">Launch Live Threat Intel</strong>
-              <span class="tile-desc">Open the interactive observable analyzer directly inside the embedded preview workspace.</span>
+              <span class="tile-desc">Open the interactive observable analyser directly inside the embedded preview workspace.</span>
             </button>
 
             <button class="action-tile" id="quickLaunchUrlBtn" type="button">
@@ -309,7 +309,7 @@
             </button>
 
             <button class="action-tile" id="quickLaunchFileBtn" type="button">
-              <span class="tile-tag">Artifact Triage</span>
+              <span class="tile-tag">Artefact Triage</span>
               <strong class="tile-title">Scan Suspicious File</strong>
               <span class="tile-desc">Hash, score Shannon entropy, match detection rules, and carve indicators safely in memory.</span>
             </button>
@@ -317,7 +317,7 @@
             <button class="action-tile action-tile-ember" id="quickLaunchChamberBtn" type="button">
               <span class="tile-tag tile-tag-ember">Browser Sandbox</span>
               <strong class="tile-title">Manage Detonation Chambers</strong>
-              <span class="tile-desc">Launch Kasm-style browser profiles, mint analyst tokens, or burn active sandboxes.</span>
+              <span class="tile-desc">Launch Kasm CE browser profiles, quarantine suspect workspaces, or burn active sandboxes.</span>
             </button>
           </div>
 
@@ -326,7 +326,7 @@
             <div class="demo-banner-head">
               <div>
                 <span class="section-eyebrow">Interactive Walkthrough</span>
-                <h3 class="demo-title" id="demoStepTitle">Step 1 of 3 — Load sample threat indicators</h3>
+                <h3 class="demo-title" id="demoStepTitle">Step 1 of 3: Load sample threat indicators</h3>
                 <p class="muted" id="demoStepDesc">Loads a safe phishing URL, public IP, and CVE into Triage, runs enrichment, and launches the live preview.</p>
               </div>
               <button class="btn btn-secondary btn-sm" id="closeDemoBtn" type="button">Close Demo</button>
@@ -352,7 +352,7 @@
           <div class="deck-bar">
             <header class="deck-head">
               <span class="section-eyebrow">Threat Intelligence</span>
-              <h2>Interactive Observable Analyzer</h2>
+              <h2>Interactive Observable Analyser</h2>
               <p class="deck-sub">Submit IPs, domains, URLs, or hashes for multi-engine enrichment, or work directly in the authenticated preview below.</p>
             </header>
             <div class="btn-group">
@@ -374,7 +374,7 @@
               placeholder="Paste an IP, domain, URL, or SHA-256 hash (e.g. 1.1.1.1 or hxxps://example[.]com/login)..."
               aria-label="Quick observable input"
               required>
-            <button class="btn btn-primary" type="submit" id="quickIntelSubmitBtn">Analyze &amp; Preview</button>
+            <button class="btn btn-primary" type="submit" id="quickIntelSubmitBtn">Analyse &amp; Preview</button>
           </form>
 
           <div class="quick-sample-bar" aria-label="Quick observable presets">
@@ -390,9 +390,9 @@
           <div class="live-preview-shell" id="livePreviewShell">
             <div class="live-preview-empty" id="cyberbroEmptyState">
               <span class="section-eyebrow">Embedded Workspace Ready</span>
-              <h3>Launch the interactive observable analyzer</h3>
+              <h3>Launch the interactive observable analyser</h3>
               <p class="muted">
-                Select <strong>Load Live Preview</strong> to open the authenticated analyzer inside this portal, or submit an indicator above to inspect its report.
+                Select <strong>Load Live Preview</strong> to open the authenticated analyser inside this portal, or submit an indicator above to inspect its report.
               </p>
               <button class="btn btn-primary" id="cyberbroEmptyLaunchBtn" type="button">
                 Launch Live Preview
@@ -477,13 +477,13 @@
           <section class="deck" id="sampleCard" data-testid="sample-card">
             <header class="deck-head">
               <span class="section-eyebrow">Static Malware Analysis</span>
-              <h2>Artifact Triage</h2>
+              <h2>Artefact Triage</h2>
               <p class="deck-sub">In-memory hashing, entropy scoring, YARA rule matching, and indicator carving. Files are never executed on the host.</p>
             </header>
 
             <form id="sampleForm" class="stack">
               <label class="field">
-                <span class="field-label">Suspicious Artifact <span class="label-optional">(max 25 MiB)</span></span>
+                <span class="field-label">Suspicious Artefact <span class="label-optional">(max 25 MiB)</span></span>
                 <input type="file" id="sampleFile" required>
               </label>
 
@@ -493,14 +493,14 @@
               </label>
 
               <div class="form-action-row">
-                <button class="btn btn-primary" type="submit" id="analyzeArtifactBtn">Analyze Artifact</button>
+                <button class="btn btn-primary" type="submit" id="analyzeArtifactBtn">Analyse Artefact</button>
               </div>
             </form>
 
             <div class="verdict-card hidden" id="sampleSummaryCard"></div>
             <div class="output-panel hidden" id="sampleOutputPanel">
               <div class="output-bar">
-                <span class="output-label">Artifact Analysis Result (JSON)</span>
+                <span class="output-label">Artefact Analysis Result (JSON)</span>
                 <button class="btn btn-ghost btn-xs" type="button" id="copySampleJsonBtn">Copy JSON</button>
               </div>
               <pre class="output hidden" id="sampleOutput"></pre>
@@ -514,17 +514,40 @@
             <header class="deck-head">
               <span class="section-eyebrow">Browser Isolation</span>
               <h2>Detonation Chambers</h2>
-              <p class="deck-sub">Disposable Kasm Workspaces CE browser sessions streamed via KasmVNC with automatic TTL expiration and one-click destruction.</p>
+              <p class="deck-sub">Disposable Kasm Workspaces CE browser sessions streamed via KasmVNC with automatic TTL expiry, admin quarantine controls, and one-click destruction.</p>
             </header>
             <div class="toolbar-controls">
               <select id="chamberStatusFilter" class="filter-select" aria-label="Filter chambers by status">
                 <option value="all">All statuses</option>
                 <option value="Running">Running</option>
+                <option value="Quarantined">Quarantined</option>
                 <option value="Burned">Burned</option>
                 <option value="Failed">Failed</option>
               </select>
               <button class="btn btn-primary btn-sm hidden" id="toggleLaunchChamberBtn" type="button">Custom Launch</button>
               <button class="btn btn-secondary btn-sm" id="refreshChambersBtn" type="button">Refresh</button>
+            </div>
+          </div>
+
+          <!-- PLATFORM ADMIN WORKSPACE QUARANTINE CONTROL BAR -->
+          <div class="admin-containment-bar hidden" id="adminQuarantineBar" data-testid="admin-quarantine-bar" role="region" aria-label="Administrator workspace quarantine controls">
+            <div class="containment-meta">
+              <span class="containment-badge">PlatformAdmin Control</span>
+              <strong class="containment-title">Workspace Quarantine &amp; Containment</strong>
+              <span class="containment-desc" id="quarantineSummaryText">Lock analyst KasmVNC access immediately while holding a workspace for forensic review, then release or burn.</span>
+            </div>
+            <div class="containment-controls">
+              <input
+                type="text"
+                id="quarantineReasonInput"
+                data-testid="quarantine-reason-input"
+                class="filter-input containment-reason-input"
+                value="Suspected egress policy breach or forensic hold"
+                placeholder="Quarantine reason..."
+                aria-label="Quarantine reason">
+              <button class="btn btn-warn btn-sm" id="quarantineAllBtn" data-testid="quarantine-all-btn" type="button">
+                Quarantine All Running
+              </button>
             </div>
           </div>
 
@@ -632,7 +655,7 @@
             <header class="deck-head">
               <span class="section-eyebrow">Incident Queue</span>
               <h2>Investigation Cases</h2>
-              <p class="deck-sub">Select any case row to open the tabbed Case Inspector with IoCs, phishing telemetry, artifact rules, and Sentinel actions.</p>
+              <p class="deck-sub">Select any case row to open the tabbed Case Inspector with IoCs, phishing telemetry, artefact rules, and Sentinel actions.</p>
             </header>
             <div class="toolbar-controls">
               <input type="search" id="caseFilter" class="filter-input" placeholder="Search cases..." aria-label="Filter investigation cases">

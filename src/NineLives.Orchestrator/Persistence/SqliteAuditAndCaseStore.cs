@@ -539,11 +539,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
             cmd.CommandText = """
                 SELECT payload_json
                 FROM chambers
-                WHERE status IN ($provisioning, $running)
+                WHERE status IN ($provisioning, $running, $quarantined)
                 ORDER BY created_at_utc DESC;
                 """;
             cmd.Parameters.AddWithValue("$provisioning", nameof(ChamberStatus.Provisioning));
             cmd.Parameters.AddWithValue("$running", nameof(ChamberStatus.Running));
+            cmd.Parameters.AddWithValue("$quarantined", nameof(ChamberStatus.Quarantined));
         }
         else
         {

@@ -21,6 +21,13 @@ public sealed record LaunchChamberRequest(
 public sealed record BurnChamberRequest(
     string? Reason);
 
+public sealed record QuarantineChamberRequest(
+    string? Reason = null,
+    bool TerminateUpstreamSession = false);
+
+public sealed record ReleaseChamberRequest(
+    string? Reason = null);
+
 public sealed record InspectUrlRequest(
     string Url,
     string? CaseId = null);

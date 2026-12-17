@@ -91,6 +91,19 @@ public interface INekoChamberOrchestrator
         string actor,
         CancellationToken ct = default);
 
+    Task<DetonationChamber?> QuarantineChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        bool terminateUpstreamSession = false,
+        CancellationToken ct = default);
+
+    Task<DetonationChamber?> ReleaseChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        CancellationToken ct = default);
+
     Task<int> ReapExpiredChambersAsync(CancellationToken ct = default);
 
     string? TryGetEphemeralRoomPassword(string chamberId) => null;

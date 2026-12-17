@@ -704,4 +704,81 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.getByTestId('audit-body').locator('tr').first().click();
     await expect(page.getByTestId('audit-body')).toContainText('Previous Hash');
   });
+
+  test('Journey 11 — PlatformAdmin Workspace Quarantine, Access Lockout, Release & Burn Controls', async ({
+    page
+  }) => {
+    // 1. DetonationOperator must NOT see the Admin Quarantine bar or Quarantine button
+    const opLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'op.quarantine@contoso.com',
+      displayName: 'Operator Quarantine Check',
+      entraGroupGuids: [ENTRA_GROUPS.DETONATION_OPERATOR]
+    });
+    expect(opLogin.acsStatus).toBe(302);
+    await expect(page.getByTestId('admin-quarantine-bar')).not.toBeVisible();
+
+    // Launch a workspace as DetonationOperator via API
+    const launchResp = await page.request.post('/api/v1/chambers/launch', {
+      headers: {
+        'X-Requested-With': 'NineLives',
+        'Content-Type': 'application/json'
+      },
+      data: {
+        caseId: 'CASE-QUARANTINE-E2E',
+        targetUrl: 'https://93.184.216.34/suspect',
+        browserProfile: 'Chromium',
+        ttlMinutes: 15
+      }
+    });
+    expect(launchResp.status()).toBe(201);
+    const launched = (await launchResp.json()) as { chamberId: string };
+
+    // Operator cannot quarantine via API (403 Forbidden)
+    const opQuarantineResp = await page.request.post(`/api/v1/chambers/${encodeURIComponent(launched.chamberId)}/quarantine`, {
+      headers: {
+        'X-Requested-With': 'NineLives',
+        'Content-Type': 'application/json'
+      },
+      data: { reason: 'Unauthorised quarantine attempt' }
+    });
+    expect(opQuarantineResp.status()).toBe(403);
+
+    // 2. Sign out and sign in as PlatformAdmin
+    await page.getByTestId('logout-btn').click();
+    const adminLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'admin.quarantine@contoso.com',
+      displayName: 'Admin Quarantine Controller',
+      entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
+    });
+    expect(adminLogin.acsStatus).toBe(302);
+
+    await expect(page.getByTestId('admin-quarantine-bar')).toBeVisible();
+
+    const row = page.getByTestId('chambers-body').locator('tr', { hasText: launched.chamberId });
+    await expect(row).toBeVisible();
+    await expect(row.getByTestId('quarantine-chamber-btn')).toBeVisible();
+
+    // Quarantine the workspace via the UI button
+    await page.getByTestId('quarantine-reason-input').fill('Suspected data exfiltration during detonation');
+    await row.getByTestId('quarantine-chamber-btn').click();
+    await expect(row).toContainText('Quarantined');
+    await expect(row).toContainText('Suspected data exfiltration during detonation');
+    await expect(row.getByTestId('release-chamber-btn')).toBeVisible();
+    await expect(row.getByTestId('open-chamber-btn')).toHaveCount(0);
+
+    // Verify token minting is locked (423 Locked) while quarantined
+    const lockedTok = await page.request.post(`/api/v1/chambers/${encodeURIComponent(launched.chamberId)}/token`, {
+      headers: { 'X-Requested-With': 'NineLives', 'Content-Type': 'application/json' }
+    });
+    expect(lockedTok.status()).toBe(423);
+
+    // Release back to Running, verify Open Chamber reappears, then Burn cleanly
+    await row.getByTestId('release-chamber-btn').click();
+    await expect(row).toContainText('Running');
+    await expect(row.getByTestId('open-chamber-btn')).toBeVisible();
+
+    await row.getByTestId('burn-chamber-btn').click();
+    await expect(row).toContainText('Burned');
+    await expect(page.getByTestId('audit-body')).toContainText('chamber.quarantine');
+  });
 });

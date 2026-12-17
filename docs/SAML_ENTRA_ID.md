@@ -2,8 +2,6 @@
 
 NineLives ships with a zero-dependency, **.NET 11 Native AOT** SAML 2.0 Service Provider hardened against XXE, XML Signature Wrapping (XSW), certificate injection, and assertion replay attacks, paired with a granular least-privilege RBAC permission matrix and a zero-leak unauthenticated auth gate.
 
----
-
 ## 1. NineLives Enterprise RBAC & Permission Matrix
 
 NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**, or direct role claims to five least-privilege RBAC roles defined in `NineLivesRoles` and enforced via `NineLivesRbacPolicy`:
@@ -14,36 +12,37 @@ NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**
 | `SocAnalyst` | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
 | `DetonationOperator` | `NineLives.DetonationOperator` | `SocAnalyst` + `chambers:launch`, `chambers:access`, `chambers:burn` | `SG-NineLives-DetonationOperator` |
 | `SoarAutomation` | `NineLives.SoarAutomation` | `cases:read`, `cases:create`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `chambers:read`, `chambers:launch`, `chambers:burn`, `audit:read`, `sentinel:ingest`, `sentinel:writeback` | *(Assigned via HMAC + Scoped API Key or Workload App Role)* |
-| `PlatformAdmin` | `NineLives.PlatformAdmin` | All 15 permissions (including `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`, and full detonation control) | `SG-NineLives-PlatformAdmin` |
+| `PlatformAdmin` | `NineLives.PlatformAdmin` | All 16 permissions (including `chambers:quarantine` workspace containment and release, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`, and full detonation control) | `SG-NineLives-PlatformAdmin` |
 
 When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives computes the **deduplicated union** of all assigned roles and their resolved permissions.
+
+### Admin Workspace Quarantine Governance (`chambers:quarantine`)
+- Only `PlatformAdmin` holds the `chambers:quarantine` permission (`SocViewer`, `SocAnalyst`, `DetonationOperator`, and `SoarAutomation` receive HTTP `403 Forbidden` on `/quarantine` and `/release`).
+- Calling `POST /api/v1/chambers/{chamberId}/quarantine` immediately places a running Kasm CE workspace into `Quarantined` status, locks out new ephemeral token requests (`423 Locked`), rejects reverse-proxy `forward_auth` checks (`403 Forbidden`), and logs a hash-chained `chamber.quarantine` audit entry.
+- Administrators can inspect the quarantined state and then either restore analyst access via `POST /api/v1/chambers/{chamberId}/release` or permanently destroy the container via `POST /api/v1/chambers/{chamberId}/burn`.
 
 ### Inspecting Effective Permissions & Policy Matrix
 - **`GET /api/v1/rbac/me`** (any authenticated session/API key): returns the caller's resolved roles and sorted permission list (surfaced directly in the topbar **Session Account Popover** in the Enterprise Control Plane UI).
 - **`GET /api/v1/rbac/matrix`** (`PlatformAdmin` only): returns the complete RBAC role/permission matrix, `RequireMappedRole`, `DefaultRole`, `AppRolePrefix`, and active `GroupToRoleMap` (rendered in the searchable **Access Control** panel).
 - **Session Lifetime:** SAML `Conditions/@NotOnOrAfter` governs only the short assertion validation window (commonly 5 minutes in Entra ID / Authentik); authenticated NineLives sessions use `Security__SessionTtlMinutes` (default 480 minutes / 8 hours) stored in AES-256-GCM encrypted `__Host-ninelives_session` cookies.
 
----
-
 ## 2. Role Resolution Patterns & Fail-Closed Production Mode
 
 During SAML 2.0 assertion validation, `Saml2ServiceProvider` extracts group and role claims from `Saml2:RoleAttributeNames` (including `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`, `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/role`, `http://schemas.xmlsoap.org/claims/Group`, `groups`, and `roles`) and resolves roles using all three enterprise Entra ID patterns:
 
-1. **Explicit `GroupToRoleMap` entry** — maps Entra ID Security Group Object GUIDs (e.g. `11111111-2222-3333-4444-555555555555` -> `DetonationOperator`) or group display names (`SOC-Analysts` -> `SocAnalyst`).
-2. **Entra ID App Role with `AppRolePrefix`** (default `NineLives.`) — automatically maps claims such as `NineLives.DetonationOperator` -> `DetonationOperator` and `NineLives.SocViewer` -> `SocViewer` (case-insensitive).
-3. **Direct valid `NineLivesRoles` value** — maps direct role names such as `SocAnalyst` -> `SocAnalyst`.
+1. **Explicit `GroupToRoleMap` entry:** maps Entra ID Security Group Object GUIDs (for example `11111111-2222-3333-4444-555555555555` -> `DetonationOperator`) or group display names (`SOC-Analysts` -> `SocAnalyst`).
+2. **Entra ID App Role with `AppRolePrefix`** (default `NineLives.`): automatically maps claims such as `NineLives.DetonationOperator` -> `DetonationOperator` and `NineLives.SocViewer` -> `SocViewer` (case-insensitive).
+3. **Direct valid `NineLivesRoles` value:** maps direct role names such as `SocAnalyst` -> `SocAnalyst`.
 
-### Fail-Closed Authorization (`Saml2__RequireMappedRole=true`)
+### Fail-Closed Authorisation (`Saml2__RequireMappedRole=true`)
 For production Entra ID deployments, set **`Saml2__RequireMappedRole=true`**. When enabled:
 - Any authenticated IdP user who has **zero** matching Entra ID security group mappings, `NineLives.*` App Roles, or direct role claims is **rejected with HTTP 401 (`SamlValidationFailed`)** instead of falling back to `DefaultRole`.
 - When `Saml2__RequireMappedRole=false` (default for local dev), unmapped users fall back to `Saml2__DefaultRole` (validated against `NineLivesRoles.All`, defaulting to `SocViewer`).
 
----
-
 ## 3. Configuring Microsoft Entra ID (Azure AD)
 
 ### Step 1: Create the Enterprise Application
-1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com).
+1. Sign in to the [Microsoft Entra admin centre](https://entra.microsoft.com).
 2. Navigate to **Identity** -> **Applications** -> **Enterprise applications** -> **New application**.
 3. Click **Create your own application**.
    - **Name:** `NineLives Cyber SOAR`
@@ -62,7 +61,7 @@ For production Entra ID deployments, set **`Saml2__RequireMappedRole=true`**. Wh
    - **Sign on URL (Optional):** `https://<your-ninelives-domain>/saml/login`
    - **Logout Url (Optional):** `https://<your-ninelives-domain>/saml/slo`
 
-### Step 3A: Configure Entra ID App Roles (`NineLives.*`) — Recommended
+### Step 3A: Configure Entra ID App Roles (`NineLives.*`, Recommended)
 1. Open **App registrations** -> select **NineLives Cyber SOAR** -> **App roles** -> **Create app role**.
 2. Create an App Role (Allowed member types: **Users/Groups**) for each NineLives role using the exact **Value**:
    - `NineLives.SocViewer`
@@ -119,8 +118,6 @@ services:
       Saml2__GroupToRoleMap__44444444-4444-4444-4444-444444444444: SocViewer
 ```
 
----
-
 ## 4. Zero-Downtime Certificate Rotation
 
 `Saml2Options.IdpSigningCertificatesPem` accepts a **list** of pinned X.509 certificates. To rotate an expiring Entra ID SAML signing certificate without analyst downtime:
@@ -135,8 +132,6 @@ services:
 4. Activate the new signing certificate in Entra ID and test SSO login.
 5. Remove the old certificate (`__0`), shift the new certificate to `__0`, and restart `ninelives-api`.
 
----
-
 ## 5. Local Development Testing with `test-saml-idp`
 
 NineLives includes a ready-to-run local SAML 2.0 Identity Provider (`kristophjunge/test-saml-idp`) in `docker-compose.dev.yml`:
@@ -149,7 +144,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
    ```bash
    curl -s http://localhost:8081/simplesaml/saml2/idp/metadata.php
    ```
-2. Navigate to `http://localhost:8080/saml/login` — you will be redirected to `http://localhost:8081/simplesaml/saml2/idp/SSOService.php`.
+2. Navigate to `http://localhost:8080/saml/login` to be redirected to `http://localhost:8081/simplesaml/saml2/idp/SSOService.php`.
 3. Sign in with the built-in test credentials:
    - **`user1` / `user1pass`** -> member of `group1` -> mapped to `SocAnalyst`
    - **`user2` / `user2pass`** -> member of `group2` -> mapped to `PlatformAdmin`

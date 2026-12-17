@@ -400,6 +400,26 @@ public sealed class OrchestratorTests
             chamber.AccessUrl);
         Assert.Equal(2, statusCalls);
 
+        // 2b. Admin quarantine -> marks chamber Quarantined without destroying upstream until burn, then release restores Running
+        var quarantined = await orchestrator.QuarantineChamberAsync(
+            chamber.ChamberId,
+            "Suspected lateral movement during triage",
+            "admin@corp.local",
+            terminateUpstreamSession: false);
+        Assert.NotNull(quarantined);
+        Assert.Equal(ChamberStatus.Quarantined, quarantined!.Status);
+        Assert.Equal("admin@corp.local", quarantined.QuarantinedBy);
+        Assert.Equal("Suspected lateral movement during triage", quarantined.QuarantineReason);
+        Assert.Null(destroyedKasmId);
+
+        var released = await orchestrator.ReleaseChamberAsync(
+            chamber.ChamberId,
+            "Forensic hold cleared",
+            "admin@corp.local");
+        Assert.NotNull(released);
+        Assert.Equal(ChamberStatus.Running, released!.Status);
+        Assert.Null(released.QuarantinedBy);
+
         // 3. Burn chamber -> invokes POST /api/public/destroy_kasm
         var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "Triage complete", "operator@corp.local");
         Assert.NotNull(burned);

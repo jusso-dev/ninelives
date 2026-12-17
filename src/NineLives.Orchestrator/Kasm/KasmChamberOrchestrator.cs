@@ -306,6 +306,162 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         return burnedChamber;
     }
 
+    public async Task<DetonationChamber?> QuarantineChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        bool terminateUpstreamSession = false,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
+
+        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
+        if (chamber is null)
+        {
+            return null;
+        }
+
+        if (chamber.Status == ChamberStatus.Burned)
+        {
+            throw new InvalidOperationException("Cannot quarantine a chamber that has already been burned.");
+        }
+
+        if (chamber.Status == ChamberStatus.Quarantined)
+        {
+            return chamber;
+        }
+
+        var effectiveReason = string.IsNullOrWhiteSpace(reason)
+            ? "Administrator quarantined workspace for containment"
+            : reason.Trim();
+        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
+
+        var isSimulated = IsDryRun ||
+                          chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) ||
+                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
+
+        if (!isSimulated && terminateUpstreamSession)
+        {
+            await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName, ct)
+                .ConfigureAwait(false);
+        }
+
+        var quarantinedChamber = chamber with
+        {
+            Status = ChamberStatus.Quarantined,
+            QuarantinedAtUtc = DateTimeOffset.UtcNow,
+            QuarantinedBy = normalizedActor,
+            QuarantineReason = effectiveReason
+        };
+
+        await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
+        await TryUpdateCaseChamberStateAsync(quarantinedChamber, ct).ConfigureAwait(false);
+
+        var detailsJson = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["provider"] = "KasmCE",
+                ["caseId"] = quarantinedChamber.CaseId,
+                ["kasmId"] = quarantinedChamber.ContainerId,
+                ["reason"] = effectiveReason,
+                ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
+                ["dryRun"] = isSimulated ? "true" : "false"
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: normalizedActor,
+            actorRole: NineLivesRoles.PlatformAdmin,
+            authMethod: "Internal",
+            sourceIp: "127.0.0.1",
+            action: "chamber.quarantine",
+            resourceType: "DetonationChamber",
+            resourceId: quarantinedChamber.ChamberId,
+            outcome: "Success",
+            detailsJson: detailsJson,
+            ct: ct).ConfigureAwait(false);
+
+        _logger.LogWarning(
+            "Quarantined Kasm CE detonation chamber {ChamberId} (kasm_id {KasmId}) by {Actor}: {Reason}",
+            quarantinedChamber.ChamberId,
+            quarantinedChamber.ContainerId,
+            normalizedActor,
+            effectiveReason);
+
+        return quarantinedChamber;
+    }
+
+    public async Task<DetonationChamber?> ReleaseChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
+
+        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
+        if (chamber is null)
+        {
+            return null;
+        }
+
+        if (chamber.Status != ChamberStatus.Quarantined)
+        {
+            throw new InvalidOperationException("Only quarantined chambers can be released back to running state.");
+        }
+
+        if (chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+        {
+            throw new InvalidOperationException("Cannot release an expired chamber; burn it instead.");
+        }
+
+        var effectiveReason = string.IsNullOrWhiteSpace(reason)
+            ? "Administrator released workspace from quarantine"
+            : reason.Trim();
+        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
+
+        var releasedChamber = chamber with
+        {
+            Status = ChamberStatus.Running,
+            QuarantinedAtUtc = null,
+            QuarantinedBy = null,
+            QuarantineReason = null
+        };
+
+        await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);
+        await TryUpdateCaseChamberStateAsync(releasedChamber, ct).ConfigureAwait(false);
+
+        var detailsJson = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["provider"] = "KasmCE",
+                ["caseId"] = releasedChamber.CaseId,
+                ["kasmId"] = releasedChamber.ContainerId,
+                ["reason"] = effectiveReason
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: normalizedActor,
+            actorRole: NineLivesRoles.PlatformAdmin,
+            authMethod: "Internal",
+            sourceIp: "127.0.0.1",
+            action: "chamber.quarantine.released",
+            resourceType: "DetonationChamber",
+            resourceId: releasedChamber.ChamberId,
+            outcome: "Success",
+            detailsJson: detailsJson,
+            ct: ct).ConfigureAwait(false);
+
+        _logger.LogInformation(
+            "Released Kasm CE detonation chamber {ChamberId} from quarantine by {Actor}: {Reason}",
+            releasedChamber.ChamberId,
+            normalizedActor,
+            effectiveReason);
+
+        return releasedChamber;
+    }
+
     public async Task<int> ReapExpiredChambersAsync(CancellationToken ct = default)
     {
         var activeChambers = await _store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false);
@@ -323,7 +479,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             {
                 await BurnChamberAsync(
                     chamber.ChamberId,
-                    "TTL expired — Kasm session burned automatically",
+                    "TTL expired: Kasm session burned automatically",
                     "system:chamber-reaper",
                     ct).ConfigureAwait(false);
                 reapedCount++;

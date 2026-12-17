@@ -31,6 +31,7 @@ public static class NineLivesPermissions
     public const string ChambersLaunch = "chambers:launch";
     public const string ChambersAccess = "chambers:access";
     public const string ChambersBurn = "chambers:burn";
+    public const string ChambersQuarantine = "chambers:quarantine";
     public const string AuditRead = "audit:read";
     public const string AuditExport = "audit:export";
     public const string SentinelIngest = "sentinel:ingest";
@@ -50,6 +51,7 @@ public static class NineLivesPermissions
         ChambersAccess,
         ChambersBurn,
         ChambersLaunch,
+        ChambersQuarantine,
         ChambersRead,
         EnrichCyberbro,
         InspectUrl,
@@ -128,17 +130,17 @@ public static class NineLivesRbacPolicy
         new RbacRoleDefinition(
             Role: NineLivesRoles.DetonationOperator,
             EntraAppRoleValue: $"NineLives.{NineLivesRoles.DetonationOperator}",
-            Description: "All SocAnalyst capabilities plus launching, interactively accessing, and burning ephemeral m1k1o/neko detonation chambers.",
+            Description: "All SocAnalyst capabilities plus launching, interactively accessing, and burning ephemeral Kasm Workspaces CE detonation chambers.",
             Permissions: DetonationOperatorPermissions),
         new RbacRoleDefinition(
             Role: NineLivesRoles.SoarAutomation,
             EntraAppRoleValue: $"NineLives.{NineLivesRoles.SoarAutomation}",
-            Description: "Headless SOAR automation identity for Microsoft Sentinel incident ingestion, automated enrichment, and ephemeral chamber lifecycle without interactive WebRTC access.",
+            Description: "Headless SOAR automation identity for Microsoft Sentinel incident ingestion, automated enrichment, and ephemeral chamber lifecycle without interactive KasmVNC access.",
             Permissions: SoarAutomationPermissions),
         new RbacRoleDefinition(
             Role: NineLivesRoles.PlatformAdmin,
             EntraAppRoleValue: $"NineLives.{NineLivesRoles.PlatformAdmin}",
-            Description: "Full NineLives platform administration including RBAC policy inspection, Sentinel DCR audit shipping, and unrestricted detonation operations.",
+            Description: "Full NineLives platform administration including RBAC policy inspection, Sentinel DCR audit shipping, admin workspace quarantine and release controls, and unrestricted detonation operations.",
             Permissions: PlatformAdminPermissions)
     ];
 
@@ -241,6 +243,7 @@ public enum ChamberStatus
 {
     Provisioning,
     Running,
+    Quarantined,
     Terminating,
     Burned,
     Failed
@@ -331,7 +334,10 @@ public sealed record DetonationChamber(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset ExpiresAtUtc,
     DateTimeOffset? BurnedAtUtc = null,
-    string? BurnReason = null);
+    string? BurnReason = null,
+    DateTimeOffset? QuarantinedAtUtc = null,
+    string? QuarantinedBy = null,
+    string? QuarantineReason = null);
 
 public sealed record InvestigationCase(
     string CaseId,

@@ -93,10 +93,14 @@ public static class NineLivesEndpoints
             var uptimeSeconds = (DateTimeOffset.UtcNow - StartedAtUtc).TotalSeconds;
             var isAot = !RuntimeFeature.IsDynamicCodeSupported ? 1 : 0;
 
+            var quarantinedCount = activeChambers.Count(c => c.Status == ChamberStatus.Quarantined);
             var sb = new StringBuilder(512);
-            sb.AppendLine("# HELP ninelives_active_chambers Current number of running ephemeral Neko detonation chambers.");
+            sb.AppendLine("# HELP ninelives_active_chambers Current number of active ephemeral detonation chambers.");
             sb.AppendLine("# TYPE ninelives_active_chambers gauge");
             sb.Append("ninelives_active_chambers ").AppendLine(activeChambers.Count.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("# HELP ninelives_quarantined_chambers Current number of administrator-quarantined workspaces.");
+            sb.AppendLine("# TYPE ninelives_quarantined_chambers gauge");
+            sb.Append("ninelives_quarantined_chambers ").AppendLine(quarantinedCount.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("# HELP ninelives_total_chambers Total detonation chambers provisioned.");
             sb.AppendLine("# TYPE ninelives_total_chambers counter");
             sb.Append("ninelives_total_chambers ").AppendLine(allChambers.Count.ToString(CultureInfo.InvariantCulture));
@@ -547,7 +551,32 @@ public static class NineLivesEndpoints
             }
 
             var chamber = await store.GetChamberAsync(chamberId, ct);
-            if (chamber is null || chamber.Status != ChamberStatus.Running)
+            if (chamber is null)
+            {
+                return Results.Json(new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+            }
+
+            if (chamber.Status == ChamberStatus.Quarantined)
+            {
+                await store.AppendAuditAsync(
+                    actor: principal!.Email,
+                    actorRole: principal.PrimaryRole,
+                    authMethod: principal.AuthMethod,
+                    sourceIp: http.GetClientIp(),
+                    action: "chamber.access_token.denied",
+                    resourceType: "DetonationChamber",
+                    resourceId: chamber.ChamberId,
+                    outcome: "Denied",
+                    detailsJson: SerializeDetails("reason", "Workspace is quarantined by an administrator."),
+                    ct: ct);
+
+                return Results.Json(
+                    new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator ({chamber.QuarantineReason ?? "containment hold"})."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status423Locked);
+            }
+
+            if (chamber.Status != ChamberStatus.Running)
             {
                 return Results.Json(new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
             }
@@ -608,6 +637,81 @@ public static class NineLivesEndpoints
             return burned is null
                 ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
                 : Results.Ok(burned);
+        });
+
+        app.MapPost("/api/v1/chambers/{chamberId}/quarantine", async (
+            HttpContext http,
+            string chamberId,
+            QuarantineChamberRequest? request,
+            INekoChamberOrchestrator orchestrator,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersQuarantine))
+            {
+                return errorResult!;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(request?.Reason)
+                ? "Administrator quarantined workspace for containment"
+                : request.Reason.Trim();
+
+            try
+            {
+                var quarantined = await orchestrator.QuarantineChamberAsync(
+                    chamberId,
+                    reason,
+                    principal!.Email,
+                    request?.TerminateUpstreamSession ?? false,
+                    ct);
+
+                return quarantined is null
+                    ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                    : Results.Ok(quarantined);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("InvalidChamberState", ex.Message),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+        });
+
+        app.MapPost("/api/v1/chambers/{chamberId}/release", async (
+            HttpContext http,
+            string chamberId,
+            ReleaseChamberRequest? request,
+            INekoChamberOrchestrator orchestrator,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersQuarantine))
+            {
+                return errorResult!;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(request?.Reason)
+                ? "Administrator released workspace from quarantine"
+                : request.Reason.Trim();
+
+            try
+            {
+                var released = await orchestrator.ReleaseChamberAsync(
+                    chamberId,
+                    reason,
+                    principal!.Email,
+                    ct);
+
+                return released is null
+                    ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                    : Results.Ok(released);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("InvalidChamberState", ex.Message),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
         });
     }
 
@@ -906,6 +1010,27 @@ public static class NineLivesEndpoints
                 new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."),
                 NineLivesJsonContext.Default.ErrorResponse,
                 statusCode: StatusCodes.Status404NotFound);
+        }
+
+        if (chamber.Status == ChamberStatus.Quarantined)
+        {
+            var actor = http.GetPrincipal()?.Email ?? "anonymous";
+            await store.AppendAuditAsync(
+                actor: actor,
+                actorRole: http.GetPrincipal()?.PrimaryRole ?? "None",
+                authMethod: http.GetPrincipal()?.AuthMethod ?? "ChamberToken",
+                sourceIp: http.GetClientIp(),
+                action: "chamber.authorize.denied",
+                resourceType: "DetonationChamber",
+                resourceId: chamber.ChamberId,
+                outcome: "Denied",
+                detailsJson: SerializeDetails("reason", "Workspace is quarantined by an administrator."),
+                ct: ct);
+
+            return Results.Json(
+                new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status403Forbidden);
         }
 
         if (chamber.Status != ChamberStatus.Running || chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)

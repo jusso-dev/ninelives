@@ -279,6 +279,162 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         return burnedChamber;
     }
 
+    public async Task<DetonationChamber?> QuarantineChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        bool terminateUpstreamSession = false,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
+
+        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
+        if (chamber is null)
+        {
+            return null;
+        }
+
+        if (chamber.Status == ChamberStatus.Burned)
+        {
+            throw new InvalidOperationException("Cannot quarantine a chamber that has already been burned.");
+        }
+
+        if (chamber.Status == ChamberStatus.Quarantined)
+        {
+            return chamber;
+        }
+
+        var effectiveReason = string.IsNullOrWhiteSpace(reason)
+            ? "Administrator quarantined workspace for containment"
+            : reason.Trim();
+        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
+
+        var isSimulated = _options.DryRunMode ||
+                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
+
+        if (!isSimulated)
+        {
+            if (terminateUpstreamSession)
+            {
+                await KillAndForceRemoveDockerContainerAsync(chamber.ContainerId, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await TryToggleDockerPauseAsync(chamber.ContainerId, pause: true, ct).ConfigureAwait(false);
+            }
+        }
+
+        _ephemeralRoomPasswords.TryRemove(chamber.ChamberId, out _);
+
+        var quarantinedChamber = chamber with
+        {
+            Status = ChamberStatus.Quarantined,
+            QuarantinedAtUtc = DateTimeOffset.UtcNow,
+            QuarantinedBy = normalizedActor,
+            QuarantineReason = effectiveReason
+        };
+
+        await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
+        await TryUpdateCaseChamberStateAsync(quarantinedChamber, ct).ConfigureAwait(false);
+
+        var detailsJson = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["caseId"] = quarantinedChamber.CaseId,
+                ["containerId"] = quarantinedChamber.ContainerId,
+                ["reason"] = effectiveReason,
+                ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
+                ["dryRun"] = isSimulated ? "true" : "false"
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: normalizedActor,
+            actorRole: NineLivesRoles.PlatformAdmin,
+            authMethod: "Internal",
+            sourceIp: "127.0.0.1",
+            action: "chamber.quarantine",
+            resourceType: "DetonationChamber",
+            resourceId: quarantinedChamber.ChamberId,
+            outcome: "Success",
+            detailsJson: detailsJson,
+            ct: ct).ConfigureAwait(false);
+
+        return quarantinedChamber;
+    }
+
+    public async Task<DetonationChamber?> ReleaseChamberAsync(
+        string chamberId,
+        string reason,
+        string actor,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
+
+        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
+        if (chamber is null)
+        {
+            return null;
+        }
+
+        if (chamber.Status != ChamberStatus.Quarantined)
+        {
+            throw new InvalidOperationException("Only quarantined chambers can be released back to running state.");
+        }
+
+        if (chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+        {
+            throw new InvalidOperationException("Cannot release an expired chamber; burn it instead.");
+        }
+
+        var effectiveReason = string.IsNullOrWhiteSpace(reason)
+            ? "Administrator released workspace from quarantine"
+            : reason.Trim();
+        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
+
+        var isSimulated = _options.DryRunMode ||
+                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
+
+        if (!isSimulated)
+        {
+            await TryToggleDockerPauseAsync(chamber.ContainerId, pause: false, ct).ConfigureAwait(false);
+        }
+
+        var releasedChamber = chamber with
+        {
+            Status = ChamberStatus.Running,
+            QuarantinedAtUtc = null,
+            QuarantinedBy = null,
+            QuarantineReason = null
+        };
+
+        await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);
+        await TryUpdateCaseChamberStateAsync(releasedChamber, ct).ConfigureAwait(false);
+
+        var detailsJson = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["caseId"] = releasedChamber.CaseId,
+                ["containerId"] = releasedChamber.ContainerId,
+                ["reason"] = effectiveReason
+            },
+            OrchestratorJsonContext.Default.DictionaryStringString);
+
+        await _store.AppendAuditAsync(
+            actor: normalizedActor,
+            actorRole: NineLivesRoles.PlatformAdmin,
+            authMethod: "Internal",
+            sourceIp: "127.0.0.1",
+            action: "chamber.quarantine.released",
+            resourceType: "DetonationChamber",
+            resourceId: releasedChamber.ChamberId,
+            outcome: "Success",
+            detailsJson: detailsJson,
+            ct: ct).ConfigureAwait(false);
+
+        return releasedChamber;
+    }
+
     public async Task<int> ReapExpiredChambersAsync(CancellationToken ct = default)
     {
         var activeChambers = await _store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false);
@@ -296,7 +452,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             {
                 await BurnChamberAsync(
                     chamber.ChamberId,
-                    "TTL expired — life burned automatically",
+                    "TTL expired: life burned automatically",
                     "system:chamber-reaper",
                     ct).ConfigureAwait(false);
                 reapedCount++;
@@ -548,6 +704,24 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         }
 
         return $"http://{containerName}:8080";
+    }
+
+    private async Task TryToggleDockerPauseAsync(string containerId, bool pause, CancellationToken ct)
+    {
+        try
+        {
+            var client = CreateDockerHttpClient();
+            var escapedId = Uri.EscapeDataString(containerId);
+            var action = pause ? "pause" : "unpause";
+            using var resp = await client.PostAsync(
+                $"{DockerApiVersionPrefix}/containers/{escapedId}/{action}",
+                content: null,
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Best-effort Docker {Action} failed for container {ContainerId}.", pause ? "pause" : "unpause", containerId);
+        }
     }
 
     private async Task KillAndForceRemoveDockerContainerAsync(string containerId, CancellationToken ct)

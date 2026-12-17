@@ -1500,6 +1500,18 @@ select.filter-select {
   color: var(--color-ink);
 }
 
+.btn-warn {
+  background-color: var(--color-warn-soft);
+  border-color: var(--color-warn-border);
+  color: var(--color-warn);
+}
+
+.btn-warn:hover:not(:disabled) {
+  background-color: var(--color-warn);
+  border-color: var(--color-warn);
+  color: var(--color-accent-ink);
+}
+
 .btn-danger {
   background-color: var(--color-danger-soft);
   border-color: var(--color-danger-border);
@@ -1520,6 +1532,85 @@ select.filter-select {
 .btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* ==========================================================================
+   PLATFORM ADMIN WORKSPACE QUARANTINE BAR
+   ========================================================================== */
+.admin-containment-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  margin-bottom: var(--space-sm);
+  padding: 0.7rem 0.9rem;
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-warn);
+  border-radius: var(--radius-sm);
+}
+
+.containment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  min-width: 0;
+  flex: 1 1 24rem;
+}
+
+.containment-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.45rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-warn-border);
+  background-color: var(--color-warn-soft);
+  color: var(--color-warn);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.containment-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.containment-desc {
+  flex-basis: 100%;
+  font-size: 0.78rem;
+  color: var(--color-ink-secondary);
+}
+
+.containment-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+input.containment-reason-input {
+  width: 17.5rem;
+}
+
+.quarantine-note {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  color: var(--color-warn);
+  font-weight: 500;
+}
+
+.pill-quarantine {
+  background-color: var(--color-warn-soft);
+  border-color: var(--color-warn-border);
+  color: var(--color-warn);
+  font-weight: 700;
 }
 
 /* ==========================================================================

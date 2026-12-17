@@ -157,6 +157,7 @@
     span.className = "badge";
     span.textContent = status || "Unknown";
     if (status === "Running") span.classList.add("pill-ok");
+    else if (status === "Quarantined") span.classList.add("pill-quarantine");
     else if (status === "Burned") span.classList.add("pill-warn");
     else if (status === "Failed") span.classList.add("pill-danger");
     else if (status === "Provisioning" || status === "Terminating") span.classList.add("pill-info");
@@ -233,8 +234,27 @@
 
   function updateKpiStrip() {
     const runningCount = cachedChambers.filter((c) => c.status === "Running").length;
+    const quarantinedCount = cachedChambers.filter((c) => c.status === "Quarantined").length;
     setText("kpiActiveChambers", String(runningCount));
-    setText("kpiActiveChambersSub", `${cachedChambers.length} total provisioned`);
+    setText(
+      "kpiActiveChambersSub",
+      quarantinedCount > 0
+        ? `${quarantinedCount} quarantined · ${cachedChambers.length} total provisioned`
+        : `${cachedChambers.length} total provisioned`
+    );
+
+    const quarantineAllBtn = el("quarantineAllBtn");
+    if (quarantineAllBtn) {
+      quarantineAllBtn.disabled = runningCount === 0;
+    }
+    if (hasPerm("chambers:quarantine")) {
+      setText(
+        "quarantineSummaryText",
+        quarantinedCount > 0
+          ? `${quarantinedCount} workspace${quarantinedCount === 1 ? "" : "s"} currently quarantined (KasmVNC access locked). Release or burn below after forensic review.`
+          : "Lock analyst KasmVNC access immediately while holding a workspace for forensic review, then release or burn."
+      );
+    }
 
     const highRiskCount = cachedCases.filter(
       (c) => c.verdict === "Malicious" || c.verdict === "Suspicious"
@@ -627,7 +647,7 @@
             ul.className = "finding-list";
             for (const rule of rules) {
               const li = document.createElement("li");
-              li.textContent = `[${rule.ruleId}] ${rule.ruleName} (${rule.severity}) — ${rule.description}`;
+              li.textContent = `[${rule.ruleId}] ${rule.ruleName} (${rule.severity}): ${rule.description}`;
               ul.appendChild(li);
             }
             artSection.appendChild(ul);
@@ -730,7 +750,7 @@
 
     const navActions = [
       { label: "Overview & Quick Launch", sub: "Section", run: () => scrollToSection("quickStartHub"), allowed: true },
-      { label: "Live Threat Intel Analyzer", sub: "Section", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
+      { label: "Live Threat Intel Analyser", sub: "Section", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
       { label: "Phishing & Malware Triage", sub: "Section", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
       { label: "Detonation Chambers", sub: "Section", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
       { label: "Investigation Cases Queue", sub: "Section", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
@@ -748,7 +768,7 @@
     ].filter((a) => a.allowed);
 
     const caseItems = cachedCases.slice(0, 12).map((c) => ({
-      label: `${c.caseId} — ${c.title}`,
+      label: `${c.caseId}: ${c.title}`,
       sub: `${c.verdict} · ${c.riskScore}/100`,
       run: () => openCaseDrawer(c.caseId)
     }));
@@ -921,6 +941,7 @@
     setVisible("logoutBtn", false);
     setVisible("rbacCard", false);
     setVisible("navItemRbac", false);
+    setVisible("adminQuarantineBar", false);
     setVisible("devAuthSection", Boolean(devBootstrapEnabled));
 
     const authPill = el("authPill");
@@ -934,6 +955,7 @@
     const canCreateCases = hasPerm("cases:create");
     const canEnrich = hasPerm("enrich:cyberbro");
     const canLaunchChambers = hasPerm("chambers:launch");
+    const canQuarantineChambers = hasPerm("chambers:quarantine");
     const canAnalyzeArtifacts = hasPerm("artifacts:analyze");
     const canExportAudit = hasPerm("audit:export");
     const canReadRbac = hasPerm("admin:rbac_read");
@@ -950,6 +972,7 @@
     setVisible("launchNekoWrap", canLaunchChambers);
     setVisible("toggleLaunchChamberBtn", canLaunchChambers);
     setVisible("kasmLauncherShelf", canLaunchChambers);
+    setVisible("adminQuarantineBar", canQuarantineChambers);
     if (!canLaunchChambers) {
       const launchNeko = el("launchNeko");
       if (launchNeko) launchNeko.checked = false;
@@ -998,20 +1021,20 @@
 
     if (stage === 1) {
       s1?.classList.add("is-current");
-      setText("demoStepTitle", "Step 1 of 3 — Load & triage sample threat indicators");
+      setText("demoStepTitle", "Step 1 of 3: Load & triage sample threat indicators");
       setText("demoStepDesc", "Populates a safe phishing URL, public IP, and CVE, then runs automated triage and threat intel enrichment.");
       if (nextBtn) nextBtn.textContent = "Run Step 1: Load & Triage Sample";
     } else if (stage === 2) {
       s1?.classList.add("is-done");
       s2?.classList.add("is-current");
-      setText("demoStepTitle", "Step 2 of 3 — Launch Live Threat Intel Preview");
-      setText("demoStepDesc", "Opens the live interactive analyzer directly inside NineLives so you can pivot across engines and graphs.");
+      setText("demoStepTitle", "Step 2 of 3: Launch Live Threat Intel Preview");
+      setText("demoStepDesc", "Opens the live interactive analyser directly inside NineLives so you can pivot across engines and graphs.");
       if (nextBtn) nextBtn.textContent = "Run Step 2: Open Live Preview";
     } else {
       s1?.classList.add("is-done");
       s2?.classList.add("is-done");
       s3?.classList.add("is-current");
-      setText("demoStepTitle", "Step 3 of 3 — Demo live! Explore Cases & Audit Log");
+      setText("demoStepTitle", "Step 3 of 3: Demo live. Explore Cases & Audit Log");
       setText("demoStepDesc", "Every lookup and session action is recorded in the Investigation Cases queue and hash-chained Audit Log below.");
       if (nextBtn) nextBtn.textContent = "Jump to Audit Log";
     }
@@ -1034,7 +1057,7 @@
     if (hasPerm("audit:read")) loaders.push(loadAudit());
     if (hasPerm("admin:rbac_read")) loaders.push(loadRbacMatrix());
     await Promise.all(loaders);
-    if (announce) showToast("Workspace synchronized.", "info");
+    if (announce) showToast("Workspace synchronised.", "info");
   }
 
   async function loadAuthStatus() {
@@ -1126,6 +1149,7 @@
 
     const canAccess = hasPerm("chambers:access");
     const canBurn = hasPerm("chambers:burn");
+    const canQuarantine = hasPerm("chambers:quarantine");
 
     for (const ch of visible) {
       const tr = document.createElement("tr");
@@ -1140,6 +1164,12 @@
       const targetTd = document.createElement("td");
       targetTd.className = "mono";
       targetTd.textContent = ch.targetUrl || ch.sampleSha256 || "clean-room";
+      if (ch.status === "Quarantined" && ch.quarantineReason) {
+        const qNote = document.createElement("span");
+        qNote.className = "quarantine-note";
+        qNote.textContent = `Quarantined: ${ch.quarantineReason}${ch.quarantinedBy ? ` (${ch.quarantinedBy})` : ""}`;
+        targetTd.appendChild(qNote);
+      }
 
       const statusTd = document.createElement("td");
       statusTd.appendChild(renderStatusBadge(ch.status));
@@ -1154,16 +1184,18 @@
       expTd.className = "mono col-time";
       expTd.title = ch.expiresAtUtc || "";
       expTd.textContent = formatUtcTimestamp(ch.expiresAtUtc);
-      if (ch.status === "Running") {
+      if (ch.status === "Running" || ch.status === "Quarantined") {
         const sub = document.createElement("span");
         sub.className = "ttl-sub";
-        sub.textContent = formatRemainingTtl(ch.expiresAtUtc);
+        sub.textContent = ch.status === "Quarantined"
+          ? `Access locked · ${formatRemainingTtl(ch.expiresAtUtc)}`
+          : formatRemainingTtl(ch.expiresAtUtc);
         expTd.appendChild(sub);
       }
 
       const actionTd = document.createElement("td");
       if (ch.status === "Running") {
-        if (canAccess || canBurn) {
+        if (canAccess || canQuarantine || canBurn) {
           const btnWrap = document.createElement("div");
           btnWrap.className = "btn-group";
 
@@ -1176,7 +1208,7 @@
             openBtn.addEventListener("click", async () => {
               openBtn.disabled = true;
               const prevLabel = openBtn.textContent;
-              openBtn.textContent = "Authorizing...";
+              openBtn.textContent = "Authorising...";
               try {
                 const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/token`, {
                   method: "POST"
@@ -1185,13 +1217,40 @@
                 showToast(`Ephemeral session token issued for ${ch.chamberId}.`, "ok");
                 await loadAudit();
               } catch (err) {
-                showToast(`Unable to authorize chamber: ${err.message}`, "danger");
+                showToast(`Unable to authorise chamber: ${err.message}`, "danger");
               } finally {
                 openBtn.textContent = prevLabel;
                 openBtn.disabled = false;
               }
             });
             btnWrap.appendChild(openBtn);
+          }
+
+          if (canQuarantine) {
+            const quarantineBtn = document.createElement("button");
+            quarantineBtn.className = "btn btn-warn btn-sm";
+            quarantineBtn.type = "button";
+            quarantineBtn.dataset.testid = "quarantine-chamber-btn";
+            quarantineBtn.textContent = "Quarantine";
+            quarantineBtn.addEventListener("click", async () => {
+              quarantineBtn.disabled = true;
+              const prevLabel = quarantineBtn.textContent;
+              quarantineBtn.textContent = "Quarantining...";
+              const reason = (el("quarantineReasonInput")?.value || "").trim() || "Administrator quarantined workspace from SOC Console";
+              try {
+                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/quarantine`, {
+                  method: "POST",
+                  body: JSON.stringify({ reason, terminateUpstreamSession: false })
+                });
+                showToast(`Workspace ${ch.chamberId} quarantined. Analyst access is locked.`, "warn");
+                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+              } catch (err) {
+                showToast(`Failed to quarantine workspace: ${err.message}`, "danger");
+                quarantineBtn.textContent = prevLabel;
+                quarantineBtn.disabled = false;
+              }
+            });
+            btnWrap.appendChild(quarantineBtn);
           }
 
           if (canBurn) {
@@ -1224,6 +1283,68 @@
         } else {
           actionTd.className = "muted";
           actionTd.textContent = "Read-only";
+        }
+      } else if (ch.status === "Quarantined") {
+        if (canQuarantine || canBurn) {
+          const btnWrap = document.createElement("div");
+          btnWrap.className = "btn-group";
+
+          if (canQuarantine) {
+            const releaseBtn = document.createElement("button");
+            releaseBtn.className = "btn btn-secondary btn-sm";
+            releaseBtn.type = "button";
+            releaseBtn.dataset.testid = "release-chamber-btn";
+            releaseBtn.textContent = "Release";
+            releaseBtn.addEventListener("click", async () => {
+              releaseBtn.disabled = true;
+              const prevLabel = releaseBtn.textContent;
+              releaseBtn.textContent = "Releasing...";
+              try {
+                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/release`, {
+                  method: "POST",
+                  body: JSON.stringify({ reason: "Administrator released workspace from SOC Console" })
+                });
+                showToast(`Workspace ${ch.chamberId} released back to Running.`, "ok");
+                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+              } catch (err) {
+                showToast(`Failed to release workspace: ${err.message}`, "danger");
+                releaseBtn.textContent = prevLabel;
+                releaseBtn.disabled = false;
+              }
+            });
+            btnWrap.appendChild(releaseBtn);
+          }
+
+          if (canBurn) {
+            const burnBtn = document.createElement("button");
+            burnBtn.className = "btn btn-danger btn-sm";
+            burnBtn.type = "button";
+            burnBtn.dataset.testid = "burn-chamber-btn";
+            burnBtn.textContent = "Burn Life";
+            burnBtn.addEventListener("click", async () => {
+              burnBtn.disabled = true;
+              const prevLabel = burnBtn.textContent;
+              burnBtn.textContent = "Burning...";
+              try {
+                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/burn`, {
+                  method: "POST",
+                  body: JSON.stringify({ reason: "Administrator burned quarantined workspace" })
+                });
+                showToast(`Quarantined workspace ${ch.chamberId} burned and disposed.`, "ok");
+                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+              } catch (err) {
+                showToast(`Failed to burn chamber: ${err.message}`, "danger");
+                burnBtn.textContent = prevLabel;
+                burnBtn.disabled = false;
+              }
+            });
+            btnWrap.appendChild(burnBtn);
+          }
+
+          actionTd.appendChild(btnWrap);
+        } else {
+          actionTd.className = "muted";
+          actionTd.textContent = "Quarantined (Admin Hold)";
         }
       } else {
         actionTd.className = "muted";
@@ -1960,7 +2081,7 @@
 
     setVisible("sampleOutputPanel", true);
     out.classList.remove("hidden");
-    out.textContent = "Hashing & analyzing artifact...";
+    out.textContent = "Hashing & analysing artefact...";
     if (submitBtn) submitBtn.disabled = true;
 
     try {
@@ -1985,7 +2106,7 @@
       });
 
       out.textContent = JSON.stringify(result, null, 2);
-      showToast(`Artifact ${file.name} analyzed (${result.verdict}).`, "ok");
+      showToast(`Artefact ${file.name} analysed (${result.verdict}).`, "ok");
       await Promise.all([loadCases(), loadAudit()]);
     } catch (err) {
       out.textContent = `Error: ${err.message}`;
@@ -1998,6 +2119,32 @@
   el("refreshChambersBtn")?.addEventListener("click", async () => {
     await loadChambers();
     showToast("Detonation chambers refreshed.", "info");
+  });
+
+  el("quarantineAllBtn")?.addEventListener("click", async () => {
+    if (!hasPerm("chambers:quarantine")) return;
+    const running = cachedChambers.filter((c) => c.status === "Running");
+    if (!running.length) return;
+    const btn = el("quarantineAllBtn");
+    const reason = (el("quarantineReasonInput")?.value || "").trim() || "Bulk administrator quarantine from SOC Console";
+    if (btn) btn.disabled = true;
+    try {
+      await Promise.all(
+        running.map((ch) =>
+          apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/quarantine`, {
+            method: "POST",
+            body: JSON.stringify({ reason, terminateUpstreamSession: false })
+          })
+        )
+      );
+      showToast(`Quarantined ${running.length} active workspace${running.length === 1 ? "" : "s"}.`, "warn");
+      await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+    } catch (err) {
+      showToast(`Bulk quarantine failed: ${err.message}`, "danger");
+    } finally {
+      if (btn) btn.disabled = false;
+      updateKpiStrip();
+    }
   });
 
   el("refreshCasesBtn")?.addEventListener("click", async () => {

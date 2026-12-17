@@ -85,6 +85,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.Contains(NineLivesPermissions.ChambersBurn, op);
         Assert.DoesNotContain(NineLivesPermissions.AdminAuditShip, op);
         Assert.DoesNotContain(NineLivesPermissions.AdminRbacRead, op);
+        Assert.DoesNotContain(NineLivesPermissions.ChambersQuarantine, op);
 
         var soar = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SoarAutomation);
         Assert.Equal(11, soar.Count);
@@ -99,6 +100,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.Equal(NineLivesPermissions.All.Count, admin.Count);
         Assert.Contains(NineLivesPermissions.AdminAuditShip, admin);
         Assert.Contains(NineLivesPermissions.AdminRbacRead, admin);
+        Assert.Contains(NineLivesPermissions.ChambersQuarantine, admin);
         Assert.Contains(NineLivesPermissions.SentinelIngest, admin);
     }
 
@@ -421,6 +423,29 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.Equal(HttpStatusCode.Forbidden, (await soarClient.PostAsync($"/api/v1/chambers/{liveChamberId}/token", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await operatorClient.PostAsync($"/api/v1/chambers/{liveChamberId}/token", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync($"/api/v1/chambers/{liveChamberId}/token", null)).StatusCode);
+
+        // 5b. Admin Quarantine & Release controls: PlatformAdmin ONLY; quarantine locks /token (423) and /authorize (403)
+        var quarantineReq = new QuarantineChamberRequest("RBAC quarantine check", TerminateUpstreamSession: false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/quarantine", quarantineReq, NineLivesJsonContext.Default.QuarantineChamberRequest)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await analystClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/quarantine", quarantineReq, NineLivesJsonContext.Default.QuarantineChamberRequest)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await operatorClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/quarantine", quarantineReq, NineLivesJsonContext.Default.QuarantineChamberRequest)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await soarClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/quarantine", quarantineReq, NineLivesJsonContext.Default.QuarantineChamberRequest)).StatusCode);
+
+        using var adminQuarantineResp = await adminClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/quarantine", quarantineReq, NineLivesJsonContext.Default.QuarantineChamberRequest);
+        Assert.Equal(HttpStatusCode.OK, adminQuarantineResp.StatusCode);
+        var quarantinedChamber = await adminQuarantineResp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber);
+        Assert.Equal(ChamberStatus.Quarantined, quarantinedChamber!.Status);
+
+        // Quarantined workspace rejects token issuance (423 Locked) and /authorize (403 Forbidden)
+        Assert.Equal(HttpStatusCode.Locked, (await operatorClient.PostAsync($"/api/v1/chambers/{liveChamberId}/token", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await operatorClient.GetAsync($"/api/v1/chambers/{liveChamberId}/authorize")).StatusCode);
+
+        // Non-admins cannot release; PlatformAdmin can release back to Running
+        var releaseReq = new ReleaseChamberRequest("RBAC release check");
+        Assert.Equal(HttpStatusCode.Forbidden, (await operatorClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/release", releaseReq, NineLivesJsonContext.Default.ReleaseChamberRequest)).StatusCode);
+        using var adminReleaseResp = await adminClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/release", releaseReq, NineLivesJsonContext.Default.ReleaseChamberRequest);
+        Assert.Equal(HttpStatusCode.OK, adminReleaseResp.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await operatorClient.PostAsync($"/api/v1/chambers/{liveChamberId}/token", null)).StatusCode);
 
         // 6. POST /api/v1/chambers/{id}/burn: SocViewer & SocAnalyst -> 403; Operator, Soar, Admin -> 200
         var burnReq = new BurnChamberRequest("RBAC matrix burn check");
