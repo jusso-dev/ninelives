@@ -39,9 +39,13 @@ Benchmarked against **10 leading enterprise control planes** (ServiceNow Next Ex
 | :---: | :---: |
 | ![Enterprise SSO Portal Gate](./docs/screenshots/01-sso-gate.png) | ![Operations Control Plane Overview](./docs/screenshots/02-control-plane-overview.png) |
 
-| Admin Workspace Quarantine & Kasm CE Launcher | Tabbed Case Inspector Drawer |
+| Admin Workspace Quarantine & Live Kasm CE Chambers | Tabbed Case Inspector Drawer |
 | :---: | :---: |
-| ![Kasm CE Browser Launcher & Admin Quarantine Controls](./docs/screenshots/03-kasm-chambers-and-cases.png) | ![Tabbed Case Inspector Slide-Over Drawer](./docs/screenshots/04-case-inspector-drawer.png) |
+| ![Live Kasm CE Chambers & Admin Quarantine Controls](./docs/screenshots/03-kasm-chambers-and-cases.png) | ![Tabbed Case Inspector Slide-Over Drawer](./docs/screenshots/04-case-inspector-drawer.png) |
+
+| Live Kasm Workspaces CE: Anti-Fingerprint Firefox (KasmVNC Control Panel) | Live Kasm Workspaces CE: Isolated Brave (CISA KEV Triage) |
+| :---: | :---: |
+| ![Live Kasm CE Anti-Fingerprint Firefox Session](./docs/screenshots/07-live-kasm-firefox-workspace.png) | ![Live Kasm CE Isolated Brave Session](./docs/screenshots/08-live-kasm-brave-threat-intel.png) |
 
 | Global `⌘K` Command Palette | Expandable Audit Ledger & RBAC Matrix |
 | :---: | :---: |
