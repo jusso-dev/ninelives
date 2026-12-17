@@ -567,7 +567,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             ApiKeySecret = _options.ApiKeySecret
         };
 
-        using var content = JsonContent.Create(payload, OrchestratorJsonContext.Default.KasmAuthRequest);
+        using var content = CreateBufferedJsonContent(payload, OrchestratorJsonContext.Default.KasmAuthRequest);
         using var response = await client.PostAsync("api/public/get_images", content, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -614,7 +614,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             }
         };
 
-        using var content = JsonContent.Create(request, OrchestratorJsonContext.Default.KasmRequestSessionPayload);
+        using var content = CreateBufferedJsonContent(request, OrchestratorJsonContext.Default.KasmRequestSessionPayload);
         using var response = await client.PostAsync("api/public/request_kasm", content, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -659,7 +659,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 UserId = string.IsNullOrWhiteSpace(userId) ? null : userId
             };
 
-            using var content = JsonContent.Create(payload, OrchestratorJsonContext.Default.KasmStatusRequest);
+            using var content = CreateBufferedJsonContent(payload, OrchestratorJsonContext.Default.KasmStatusRequest);
             using var response = await client.PostAsync("api/public/get_kasm_status", content, ct).ConfigureAwait(false);
 
             if (response.IsSuccessStatusCode)
@@ -711,7 +711,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 Force = true
             };
 
-            using var content = JsonContent.Create(payload, OrchestratorJsonContext.Default.KasmDestroyRequest);
+            using var content = CreateBufferedJsonContent(payload, OrchestratorJsonContext.Default.KasmDestroyRequest);
             using var response = await client.PostAsync("api/public/destroy_kasm", content, ct).ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
@@ -776,6 +776,20 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 updatedChamber.ChamberId,
                 updatedChamber.CaseId);
         }
+    }
+
+    private static ByteArrayContent CreateBufferedJsonContent<T>(
+        T value,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, typeInfo);
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")
+        {
+            CharSet = "utf-8"
+        };
+        content.Headers.ContentLength = bytes.Length;
+        return content;
     }
 
     private HttpClient CreateKasmHttpClient()

@@ -71,7 +71,7 @@ services:
       Saml2__GroupToRoleMap__soc_analysts: "SocAnalyst"
       # Kasm Workspaces Community Edition Detonation Backend (Primary)
       Kasm__Enabled: "${KASM_ENABLED:-true}"
-      Kasm__BaseUrl: "${KASM_BASE_URL:-https://homelab.tail073805.ts.net:8491}"
+      Kasm__BaseUrl: "${KASM_BASE_URL:-http://kasm_api:8080}"
       Kasm__PublicBaseUrl: "${KASM_PUBLIC_BASE_URL:-https://homelab.tail073805.ts.net:8491}"
       Kasm__ApiKey: "${KASM_API_KEY:-}"
       Kasm__ApiKeySecret: "${KASM_API_KEY_SECRET:-}"
@@ -115,6 +115,7 @@ services:
     networks:
       - frontend_net
       - internal_net
+      - kasm_default_network
 
   cyberbro:
     image: ghcr.io/stanfrbd/cyberbro:latest
@@ -218,3 +219,5 @@ networks:
     ipam:
       config:
         - subnet: 10.219.4.0/28
+  kasm_default_network:
+    external: true

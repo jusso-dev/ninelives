@@ -299,6 +299,8 @@ public sealed class OrchestratorTests
         {
             var path = req.RequestUri!.AbsolutePath;
             seenEndpoints.Add($"{req.Method} {path}");
+            Assert.NotNull(req.Content?.Headers.ContentLength);
+            Assert.True(req.Content!.Headers.ContentLength > 0, $"Kasm endpoint {path} requires explicit Content-Length (HTTP 411 guard).");
             var rawBody = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
 
             if (path.EndsWith("/api/public/get_images", StringComparison.Ordinal))
