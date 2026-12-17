@@ -37,6 +37,7 @@ public static class NineLivesEndpoints
             IOptions<CyberbroOptions> cyberbroOptions,
             IOptions<Saml2Options> samlOptions,
             IOptions<SentinelOptions> sentinelOptions,
+            IOptions<KasmOptions> kasmOptions,
             CancellationToken ct) =>
         {
             var activeChambersCount = http.GetPrincipal() is not null
@@ -53,7 +54,8 @@ public static class NineLivesEndpoints
                 CyberbroConfigured: cyberbroOptions.Value.Enabled,
                 SamlEnabled: samlOptions.Value.Enabled,
                 SentinelConfigured: sentinelOptions.Value.Enabled,
-                TimestampUtc: DateTimeOffset.UtcNow);
+                TimestampUtc: DateTimeOffset.UtcNow,
+                DetonationProvider: kasmOptions.Value.Enabled ? "KasmCE" : "NekoDocker");
 
             return Results.Ok(response);
         });
@@ -570,7 +572,7 @@ public static class NineLivesEndpoints
 
             return Results.Ok(new ChamberAccessTokenResponse(
                 ChamberId: chamber.ChamberId,
-                AccessUrl: $"{chamber.AccessUrl}?token={Uri.EscapeDataString(token)}",
+                AccessUrl: AppendTokenPreservingFragment(chamber.AccessUrl, token),
                 EphemeralToken: token,
                 ExpiresAtUtc: tokenExpiry));
         });
@@ -1082,10 +1084,10 @@ public static class NineLivesEndpoints
                   <meta charset="UTF-8">
                   <title>Threat Intel Live Preview</title>
                   <style>
-                    body { margin: 0; padding: 2rem; background: #0c1220; color: #e2e8f0; font-family: system-ui, sans-serif; }
-                    .box { max-width: 36rem; margin: 2rem auto; padding: 1.5rem; border: 1px solid #2b3b57; border-radius: 8px; background: #131c2e; }
-                    h2 { margin: 0 0 0.5rem; color: #38bdf8; font-size: 1.1rem; }
-                    p { margin: 0; color: #94a3b8; font-size: 0.9rem; line-height: 1.5; }
+                    body { margin: 0; padding: 2rem; background: #f4f5f7; color: #172b4d; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+                    .box { max-width: 38rem; margin: 2rem auto; padding: 1.5rem; border: 1px solid #dfe1e6; border-left: 4px solid #0c66e4; border-radius: 6px; background: #ffffff; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.08); }
+                    h2 { margin: 0 0 0.5rem; color: #172b4d; font-size: 1.05rem; font-weight: 700; }
+                    p { margin: 0; color: #44546f; font-size: 0.88rem; line-height: 1.55; }
                   </style>
                 </head>
                 <body>
@@ -1155,6 +1157,22 @@ public static class NineLivesEndpoints
                 NineLivesJsonContext.Default.ErrorResponse,
                 statusCode: StatusCodes.Status502BadGateway);
         }
+    }
+
+    private static string AppendTokenPreservingFragment(string accessUrl, string token)
+    {
+        var encodedToken = Uri.EscapeDataString(token);
+        var hashIndex = accessUrl.IndexOf('#');
+        if (hashIndex >= 0)
+        {
+            var beforeHash = accessUrl[..hashIndex];
+            var fragment = accessUrl[hashIndex..];
+            var separator = beforeHash.Contains('?') ? "&" : "?";
+            return $"{beforeHash}{separator}token={encodedToken}{fragment}";
+        }
+
+        var sep = accessUrl.Contains('?') ? "&" : "?";
+        return $"{accessUrl}{sep}token={encodedToken}";
     }
 
     private static bool IsSafeRelativePath(string? path)

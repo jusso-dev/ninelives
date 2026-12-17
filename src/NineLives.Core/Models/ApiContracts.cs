@@ -86,7 +86,8 @@ public sealed record HealthStatusResponse(
     bool CyberbroConfigured,
     bool SamlEnabled,
     bool SentinelConfigured,
-    DateTimeOffset TimestampUtc);
+    DateTimeOffset TimestampUtc,
+    string DetonationProvider = "KasmCE");
 
 public sealed record SamlStatusResponse(
     bool Enabled,

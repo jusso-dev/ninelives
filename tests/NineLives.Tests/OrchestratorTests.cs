@@ -7,6 +7,7 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Cyberbro;
+using NineLives.Orchestrator.Kasm;
 using NineLives.Orchestrator.Neko;
 using NineLives.Orchestrator.Persistence;
 using NineLives.Orchestrator.Sentinel;
@@ -276,6 +277,189 @@ public sealed class OrchestratorTests
 
         var chain = await store.VerifyAuditChainAsync();
         Assert.True(chain.IsValid, chain.FailureReason);
+    }
+
+    // =========================================================================
+    // KasmChamberOrchestrator (Kasm Workspaces Community Edition) Tests
+    // =========================================================================
+
+    [Fact]
+    public async Task KasmChamberOrchestrator_FullApiLifecycle_DiscoversImageRequestsPollsAndDestroysSession()
+    {
+        await using var store = CreateMemoryStore();
+        await store.InitializeAsync();
+
+        var statusCalls = 0;
+        var seenEndpoints = new List<string>();
+        string? destroyedKasmId = null;
+        string? requestedTargetUrl = null;
+        string? requestedImageId = null;
+
+        var factory = new StubHttpClientFactory(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            seenEndpoints.Add($"{req.Method} {path}");
+            var rawBody = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+
+            if (path.EndsWith("/api/public/get_images", StringComparison.Ordinal))
+            {
+                return JsonResponse("""
+                {
+                  "images": [
+                    { "image_id": "img-ff-001", "friendly_name": "Firefox", "name": "kasmweb/firefox:1.16.0", "enabled": true, "available": true },
+                    { "image_id": "img-cr-002", "friendly_name": "Chromium", "name": "kasmweb/chromium:1.16.0", "enabled": true, "available": true }
+                  ]
+                }
+                """);
+            }
+
+            if (path.EndsWith("/api/public/request_kasm", StringComparison.Ordinal))
+            {
+                using var doc = JsonDocument.Parse(rawBody);
+                requestedImageId = doc.RootElement.GetProperty("image_id").GetString();
+                requestedTargetUrl = doc.RootElement.TryGetProperty("kasm_url", out var urlProp) ? urlProp.GetString() : null;
+                Assert.Equal("kasm-test-key", doc.RootElement.GetProperty("api_key").GetString());
+                Assert.Equal("kasm-test-secret", doc.RootElement.GetProperty("api_key_secret").GetString());
+
+                return JsonResponse("""
+                {
+                  "kasm_id": "kasm-sess-998877",
+                  "user_id": "kasm-anon-user-42",
+                  "session_token": "jwt-kasm-token-xyz",
+                  "kasm_url": "/#/connect/kasm/kasm-sess-998877/kasm-anon-user-42/jwt-kasm-token-xyz",
+                  "operational_status": "starting"
+                }
+                """);
+            }
+
+            if (path.EndsWith("/api/public/get_kasm_status", StringComparison.Ordinal))
+            {
+                statusCalls++;
+                var state = statusCalls >= 2 ? "running" : "starting";
+                return JsonResponse(
+                    "{\"operational_status\":\"" + state + "\",\"kasm\":{\"kasm_id\":\"kasm-sess-998877\",\"operational_status\":\"" + state + "\"}}");
+            }
+
+            if (path.EndsWith("/api/public/destroy_kasm", StringComparison.Ordinal))
+            {
+                using var doc = JsonDocument.Parse(rawBody);
+                destroyedKasmId = doc.RootElement.GetProperty("kasm_id").GetString();
+                Assert.Equal("kasm-anon-user-42", doc.RootElement.GetProperty("user_id").GetString());
+                Assert.True(doc.RootElement.GetProperty("force").GetBoolean());
+                return JsonResponse("{}");
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var orchestrator = new KasmChamberOrchestrator(
+            factory,
+            Options.Create(new KasmOptions
+            {
+                Enabled = true,
+                BaseUrl = "https://kasm.internal:443",
+                PublicBaseUrl = "https://kasm.corp.example",
+                ApiKey = "kasm-test-key",
+                ApiKeySecret = "kasm-test-secret",
+                PollIntervalMs = 100,
+                PollReadyTimeoutSeconds = 10,
+                MaxConcurrentChambers = 5,
+                DryRunMode = false
+            }),
+            store,
+            new SsrfGuard(),
+            NullLogger<KasmChamberOrchestrator>.Instance);
+
+        // 1. SSRF URL must be blocked BEFORE any Kasm API call
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orchestrator.LaunchChamberAsync(
+                caseId: "CASE-KASM-SSRF",
+                targetUrl: "http://169.254.169.254/latest/meta-data/",
+                sampleSha256: null,
+                profile: NekoBrowserProfile.Firefox,
+                ttlMinutes: 15,
+                actor: "operator@corp.local"));
+        Assert.Empty(seenEndpoints);
+
+        // 2. Launch Firefox chamber -> auto-discovers img-ff-001, requests Kasm session, polls until running
+        var chamber = await orchestrator.LaunchChamberAsync(
+            caseId: "CASE-KASM-01",
+            targetUrl: "https://1.1.1.1/phish",
+            sampleSha256: null,
+            profile: NekoBrowserProfile.Firefox,
+            ttlMinutes: 15,
+            actor: "operator@corp.local");
+
+        Assert.Equal(ChamberStatus.Running, chamber.Status);
+        Assert.Equal("kasm-sess-998877", chamber.ContainerId);
+        Assert.Equal("kasm-anon-user-42", chamber.ContainerName);
+        Assert.Equal("img-ff-001", requestedImageId);
+        Assert.Equal("https://1.1.1.1/phish", requestedTargetUrl);
+        Assert.Equal(
+            "https://kasm.corp.example/#/connect/kasm/kasm-sess-998877/kasm-anon-user-42/jwt-kasm-token-xyz",
+            chamber.AccessUrl);
+        Assert.Equal(2, statusCalls);
+
+        // 3. Burn chamber -> invokes POST /api/public/destroy_kasm
+        var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "Triage complete", "operator@corp.local");
+        Assert.NotNull(burned);
+        Assert.Equal(ChamberStatus.Burned, burned!.Status);
+        Assert.Equal("kasm-sess-998877", destroyedKasmId);
+
+        Assert.Contains("POST /api/public/get_images", seenEndpoints);
+        Assert.Contains("POST /api/public/request_kasm", seenEndpoints);
+        Assert.Contains("POST /api/public/get_kasm_status", seenEndpoints);
+        Assert.Contains("POST /api/public/destroy_kasm", seenEndpoints);
+
+        var chain = await store.VerifyAuditChainAsync();
+        Assert.True(chain.IsValid, chain.FailureReason);
+    }
+
+    [Fact]
+    public async Task KasmChamberOrchestrator_DryRunMode_EnforcesQuotaAndReapsExpiredSessions()
+    {
+        await using var store = CreateMemoryStore();
+        await store.InitializeAsync();
+
+        using var orchestrator = new KasmChamberOrchestrator(
+            new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            Options.Create(new KasmOptions
+            {
+                Enabled = true,
+                PublicBaseUrl = "https://kasm.corp.example",
+                MaxConcurrentChambers = 1,
+                DryRunMode = true
+            }),
+            store,
+            new SsrfGuard(),
+            NullLogger<KasmChamberOrchestrator>.Instance);
+
+        var ch1 = await orchestrator.LaunchChamberAsync(
+            caseId: "CASE-DRY-1",
+            targetUrl: "https://1.1.1.1/test",
+            sampleSha256: null,
+            profile: NekoBrowserProfile.Chromium,
+            ttlMinutes: 10,
+            actor: "operator@corp.local");
+
+        Assert.StartsWith("kasm-dryrun-", ch1.ContainerId);
+        Assert.Contains("/#/connect/kasm/", ch1.AccessUrl);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orchestrator.LaunchChamberAsync(
+                caseId: "CASE-DRY-2",
+                targetUrl: "https://8.8.8.8/test",
+                sampleSha256: null,
+                profile: NekoBrowserProfile.Firefox,
+                ttlMinutes: 10,
+                actor: "operator@corp.local"));
+
+        await store.SaveChamberAsync(ch1 with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-2) });
+        var reaped = await orchestrator.ReapExpiredChambersAsync();
+        Assert.Equal(1, reaped);
+
+        var reloaded = await store.GetChamberAsync(ch1.ChamberId);
+        Assert.Equal(ChamberStatus.Burned, reloaded!.Status);
     }
 
     // =========================================================================

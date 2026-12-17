@@ -1,43 +1,46 @@
-# Design — NineLives Cyber SOAR
+# Design — NineLives Enterprise Security Operations Portal
 
-A locked Hallmark design system aligned to the NineLives hero banner and nine-ember shield logo.
+An enterprise control-plane design system benchmarked against **10 leading enterprise operational portals, SOC consoles, and browser-isolation platforms** — engineered for high information density, calm visual hierarchy, long analyst shifts, and strict Content-Security-Policy compliance.
 
-## Genre
-`atmospheric` (Cyber-Retro Tactical Workbench)
+## 10-Product Enterprise UI Benchmark & Adaptations
 
-## Macrostructure family
-- App / Console pages: `Workbench` (sticky left tactical rail navigation + structured command decks + live tabular telemetry + inline Ft2 footer)
-- Auth Gate: Asymmetric split command deck fitting above the fold at `1280x800` and collapsing cleanly to single column at `320px–768px`.
+| Reference Product | Adopted Enterprise UI Pattern | NineLives Implementation |
+| :--- | :--- | :--- |
+| **ServiceNow Next Experience (Polaris)** | Unified top chrome + contextual workspace sub-header, collapsible left rail, and tabbed right-hand record inspector. | Collapsible docked sidebar (`#sidebarToggleBtn`), contextual workspace header with breadcrumbs, and 4-tab slide-over Case Inspector (`Overview`, `Indicators`, `Evidence & Sandboxes`, `Raw JSON`). |
+| **Jira Service Management / Confluence** | Global `⌘K` / `Ctrl+K` Command Palette in top navigation bar and breadcrumb context trails. | Global search & command palette (`#cmdPaletteBtn` / `⌘K`) searching sections, live cases, chambers, and RBAC-gated actions with keyboard navigation. |
+| **Kasm Workspaces** | Profile card launcher grid for disposable browser workspaces and active session countdown visibility. | 1-click Kasm-style Browser Profile Launcher Shelf (`Firefox Isolated`, `Chromium Isolated`, `Tor Browser Isolated`) for `DetonationOperator`+ plus live remaining TTL countdown on running chambers. |
+| **Microsoft Sentinel / Defender XDR** | Incident queue with visual risk-score bars, entity counts, and slide-over blade with Sentinel write-back. | Inline Risk Score progress meters (`0–100`), IoC count badges, and contextual Sentinel write-back action inside the Case Inspector. |
+| **CrowdStrike Falcon Console** | Fast 1-click inline verdict/severity facet filter pills with live counts. | Synchronized verdict facet strip (`All`, `Malicious`, `Suspicious`, `Benign`, `Unknown`) with live counts above the Investigation Cases table. |
+| **Cloudflare Zero Trust / One** | Full-bleed docked enterprise app shell (flush top bar + full-height left navigation rail + content canvas). | Full-bleed CSS grid shell (`.app-shell`) with sticky full-height `.side-rail` (`#FAFBFC`) and structured content canvas collapsing cleanly on mobile/tablet. |
+| **Okta / Microsoft Entra Admin Center** | Topbar session identity popover and searchable RBAC role/permission governance matrix. | Interactive Account Popover (`#accountPopover`) showing display name, auth method, session ID, expiry, roles, and granted permissions; live search filter (`#rbacFilter`) on the RBAC Matrix. |
+| **Splunk SOAR / Cortex XSOAR** | Structured triage summary cards paired with copyable telemetry payloads. | Visual verdict + risk meter + IoC count cards above copyable JSON panels for both Phishing Triage and Static Artifact Analysis. |
+| **Datadog / Elastic Security (Kibana)** | Expandable audit/event log rows revealing full cryptographic/forensic fields on click. | Click-to-expand Audit Ledger rows surfacing `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, full `SHA-256 Entry Hash`, and `Event Metadata`. |
+| **VirusTotal Enterprise / Any.Run** | Front-and-center observable lookup bar with quick sample chips and full-bleed interactive preview. | Quick sample observable chips (`1.1.1.1`, `8.8.8.8`, sample URL, CVE) paired with the embedded RBAC-gated Cyberbro preview frame. |
 
-## Theme (Banner-Aligned OKLCH Tokens)
-- `--color-paper`:      `oklch(15.5% 0.022 258)`
-- `--color-paper-2`:    `oklch(19.5% 0.026 256)`
-- `--color-paper-3`:    `oklch(23.5% 0.030 254)`
-- `--color-ink`:        `oklch(93.5% 0.012 240)`
-- `--color-ink-2`:      `oklch(76.5% 0.024 245)`
-- `--color-muted`:      `oklch(67.5% 0.022 248)`
-- `--color-rule`:       `oklch(31.5% 0.034 252)`
-- `--color-rule-strong`:`oklch(44.5% 0.062 244)`
-- `--color-accent`:     `oklch(77.5% 0.145 224)` (Banner Electric Cyan)
-- `--color-accent-ink`: `oklch(14.0% 0.024 258)`
-- `--color-indigo`:     `oklch(62.5% 0.185 274)` (Banner Shield Indigo)
-- `--color-ember`:      `oklch(69.5% 0.185 45)`  (Logo Nine-Slash Ember)
-- `--color-ember-ink`:  `oklch(15.0% 0.020 35)`
-- `--color-ok`:         `oklch(74.0% 0.165 152)`
-- `--color-danger`:     `oklch(64.5% 0.215 24)`
-- `--color-focus`:      `oklch(83.0% 0.140 218)`
+## Visual Direction
+- **Enterprise Control Plane**: Crisp neutral light surfaces, high-contrast slate typography, structured 1px borders, subtle elevation, and quiet status-dot telemetry.
+- **Zero visual noise**: No dark cyberpunk neon blooms, glowing borders, background grid patterns, loud colored header pills, duplicated brand logos, slash-prefixed kickers, or ornamental brackets.
 
-## Typography (2+1 Rule — Zero External CDN Calls / CSP `font-src 'self'`)
-- Display: `"Space Grotesk", "DIN Alternate", "Avenir Next", "Segoe UI", sans-serif`, weight `700`, style `normal` (roman only — italic headers forbidden)
-- Body: `"IBM Plex Sans", "Avenir Next", "Segoe UI", sans-serif`, weight `400`
-- Mono (outlier — wordmark accent, telemetry, hashes, IDs): `"JetBrains Mono", "Berkeley Mono", "SFMono-Regular", Menlo, Consolas, monospace`, weight `500`
+## Color System (OKLCH Enterprise Neutral & Cobalt Tokens)
+- `--color-canvas`:         `oklch(96.8% 0.004 250)` (`#F4F5F7` — calm neutral portal backdrop)
+- `--color-surface`:        `oklch(100% 0 0)` (`#FFFFFF` — cards, drawers, topbar, modals)
+- `--color-surface-subtle`: `oklch(98.4% 0.003 250)` (`#FAFBFC` — docked sidebar, table headers, wells)
+- `--color-surface-muted`:  `oklch(95.2% 0.005 250)` (`#F1F2F4` — interactive hover fill)
+- `--color-ink`:            `oklch(26.5% 0.032 256)` (`#172B4D` — primary headings and body text)
+- `--color-ink-secondary`:  `oklch(42.5% 0.028 256)` (`#44546F` — secondary copy and labels)
+- `--color-muted`:          `oklch(52.5% 0.022 254)` (`#626F86` — metadata and helper captions)
+- `--color-border`:         `oklch(89.5% 0.008 250)` (`#DFE1E6` — standard structural rules)
+- `--color-border-strong`:  `oklch(79.5% 0.014 252)` (`#C1C7D0` — inputs and emphasis dividers)
+- `--color-accent`:         `oklch(51.0% 0.185 256)` (`#0C66E4` — enterprise cobalt primary action)
+- `--color-accent-hover`:   `oklch(44.5% 0.175 256)` (`#0055CC` — primary hover)
+- `--color-accent-soft`:    `oklch(95.2% 0.024 252)` (`#E9F2FF` — active nav and callout fill)
+- `--color-ok`:             `oklch(46.0% 0.125 154)` (`#1F845A` — subtle status dots only)
+- `--color-warn`:           `oklch(48.0% 0.130 62)`  (`#974F0C` — suspicious / warning status)
+- `--color-danger`:         `oklch(49.0% 0.185 25)`  (`#AE2E24` — malicious / failed / tamper alerts)
+- `--color-focus`:          `oklch(58.0% 0.175 254)` (`#388BFF` — crisp 2px focus ring)
 
-## Spacing & Geometry
-- Strict 4-point named spacing scale (`--space-3xs: 0.25rem` through `--space-3xl: 4rem`).
-- Shared 44px minimum height across inputs, selects, and buttons (`border-width: 1px` constant across all states).
-- Instant `2px` `:focus-visible` outline (`outline-offset: 2px`, zero focus transition).
-
-## Motion & Microinteractions
-- Explicit property transitions (`--dur-short: 160ms`, `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`), never `transition: all`.
-- Full `@media (prefers-reduced-motion: reduce)` fallback.
-- Silent success for inline state updates; explicit error messaging only.
+## Typography & Accessibility (Strict CSP `font-src 'self'`)
+- UI & Headings: `-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif`
+- Technical / Monospace (strictly for IDs, SHA-256 hashes, IPs, UDP ranges, timestamps, JSON): `"SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace`
+- Full keyboard accessibility (`⌘K`/`Ctrl+K` palette, `Escape` modal/drawer/popover dismiss, `2px` `:focus-visible` rings, `aria-live="polite"` toasts, and `@media (prefers-reduced-motion: reduce)`).
+- Zero external CDN assets, zero `innerHTML` with dynamic data, zero horizontal overflow across `320px–1440px+`.

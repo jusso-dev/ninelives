@@ -124,6 +124,157 @@ public sealed class DockerEndpointSettings
 }
 
 // ============================================================================
+// Kasm Workspaces Community Edition Developer API Wire DTOs
+// ============================================================================
+
+public sealed class KasmAuthRequest
+{
+    [JsonPropertyName("api_key")]
+    public string ApiKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("api_key_secret")]
+    public string ApiKeySecret { get; set; } = string.Empty;
+}
+
+public sealed class KasmGetImagesResponse
+{
+    [JsonPropertyName("images")]
+    public List<KasmImageDto>? Images { get; set; }
+
+    [JsonPropertyName("error_message")]
+    public string? ErrorMessage { get; set; }
+}
+
+public sealed class KasmImageDto
+{
+    [JsonPropertyName("image_id")]
+    public string? ImageId { get; set; }
+
+    [JsonPropertyName("friendly_name")]
+    public string? FriendlyName { get; set; }
+
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("available")]
+    public bool Available { get; set; } = true;
+}
+
+public sealed class KasmRequestSessionPayload
+{
+    [JsonPropertyName("api_key")]
+    public string ApiKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("api_key_secret")]
+    public string ApiKeySecret { get; set; } = string.Empty;
+
+    [JsonPropertyName("image_id")]
+    public string ImageId { get; set; } = string.Empty;
+
+    [JsonPropertyName("user_id")]
+    public string? UserId { get; set; }
+
+    [JsonPropertyName("enable_sharing")]
+    public bool EnableSharing { get; set; }
+
+    [JsonPropertyName("kasm_url")]
+    public string? KasmUrl { get; set; }
+
+    [JsonPropertyName("environment")]
+    public Dictionary<string, string>? Environment { get; set; }
+}
+
+public sealed class KasmRequestSessionResponse
+{
+    [JsonPropertyName("kasm_id")]
+    public string? KasmId { get; set; }
+
+    [JsonPropertyName("user_id")]
+    public string? UserId { get; set; }
+
+    [JsonPropertyName("session_token")]
+    public string? SessionToken { get; set; }
+
+    [JsonPropertyName("kasm_url")]
+    public string? KasmUrl { get; set; }
+
+    [JsonPropertyName("operational_status")]
+    public string? OperationalStatus { get; set; }
+
+    [JsonPropertyName("error_message")]
+    public string? ErrorMessage { get; set; }
+}
+
+public sealed class KasmStatusRequest
+{
+    [JsonPropertyName("api_key")]
+    public string ApiKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("api_key_secret")]
+    public string ApiKeySecret { get; set; } = string.Empty;
+
+    [JsonPropertyName("kasm_id")]
+    public string KasmId { get; set; } = string.Empty;
+
+    [JsonPropertyName("user_id")]
+    public string? UserId { get; set; }
+}
+
+public sealed class KasmStatusResponse
+{
+    [JsonPropertyName("operational_status")]
+    public string? OperationalStatus { get; set; }
+
+    [JsonPropertyName("kasm")]
+    public KasmSessionDetails? Kasm { get; set; }
+
+    [JsonPropertyName("error_message")]
+    public string? ErrorMessage { get; set; }
+}
+
+public sealed class KasmSessionDetails
+{
+    [JsonPropertyName("kasm_id")]
+    public string? KasmId { get; set; }
+
+    [JsonPropertyName("operational_status")]
+    public string? OperationalStatus { get; set; }
+
+    [JsonPropertyName("hostname")]
+    public string? Hostname { get; set; }
+
+    [JsonPropertyName("port")]
+    public int? Port { get; set; }
+}
+
+public sealed class KasmDestroyRequest
+{
+    [JsonPropertyName("api_key")]
+    public string ApiKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("api_key_secret")]
+    public string ApiKeySecret { get; set; } = string.Empty;
+
+    [JsonPropertyName("kasm_id")]
+    public string KasmId { get; set; } = string.Empty;
+
+    [JsonPropertyName("user_id")]
+    public string? UserId { get; set; }
+
+    [JsonPropertyName("force")]
+    public bool Force { get; set; } = true;
+}
+
+public sealed class KasmDestroyResponse
+{
+    [JsonPropertyName("error_message")]
+    public string? ErrorMessage { get; set; }
+}
+
+// ============================================================================
 // Cyberbro CTI API Wire DTOs
 // ============================================================================
 
@@ -305,6 +456,17 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(DockerContainerState))]
 [JsonSerializable(typeof(DockerNetworkSettings))]
 [JsonSerializable(typeof(DockerEndpointSettings))]
+[JsonSerializable(typeof(KasmAuthRequest))]
+[JsonSerializable(typeof(KasmGetImagesResponse))]
+[JsonSerializable(typeof(KasmImageDto))]
+[JsonSerializable(typeof(List<KasmImageDto>))]
+[JsonSerializable(typeof(KasmRequestSessionPayload))]
+[JsonSerializable(typeof(KasmRequestSessionResponse))]
+[JsonSerializable(typeof(KasmStatusRequest))]
+[JsonSerializable(typeof(KasmStatusResponse))]
+[JsonSerializable(typeof(KasmSessionDetails))]
+[JsonSerializable(typeof(KasmDestroyRequest))]
+[JsonSerializable(typeof(KasmDestroyResponse))]
 [JsonSerializable(typeof(CyberbroAnalyzeRequest))]
 [JsonSerializable(typeof(CyberbroAnalyzeResponse))]
 [JsonSerializable(typeof(CyberbroStatusResponse))]

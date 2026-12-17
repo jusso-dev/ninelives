@@ -69,7 +69,21 @@ services:
       Saml2__GroupToRoleMap__admins: "PlatformAdmin"
       Saml2__GroupToRoleMap__soc_operators: "DetonationOperator"
       Saml2__GroupToRoleMap__soc_analysts: "SocAnalyst"
-      # Ephemeral m1k1o/neko Detonation Orchestrator
+      # Kasm Workspaces Community Edition Detonation Backend (Primary)
+      Kasm__Enabled: "${KASM_ENABLED:-true}"
+      Kasm__BaseUrl: "${KASM_BASE_URL:-https://homelab.tail073805.ts.net:8491}"
+      Kasm__PublicBaseUrl: "${KASM_PUBLIC_BASE_URL:-https://homelab.tail073805.ts.net:8491}"
+      Kasm__ApiKey: "${KASM_API_KEY:-}"
+      Kasm__ApiKeySecret: "${KASM_API_KEY_SECRET:-}"
+      Kasm__DefaultUserId: "${KASM_DEFAULT_USER_ID:-}"
+      Kasm__FirefoxImageId: "${KASM_FIREFOX_IMAGE_ID:-}"
+      Kasm__ChromiumImageId: "${KASM_CHROMIUM_IMAGE_ID:-}"
+      Kasm__TorImageId: "${KASM_TOR_IMAGE_ID:-}"
+      Kasm__DefaultTtlMinutes: "${KASM_DEFAULT_TTL_MINUTES:-15}"
+      Kasm__MaxTtlMinutes: "${KASM_MAX_TTL_MINUTES:-60}"
+      Kasm__MaxConcurrentChambers: "${KASM_MAX_CONCURRENT_CHAMBERS:-5}"
+      Kasm__DryRunMode: "${KASM_DRY_RUN_MODE:-false}"
+      # Legacy Ephemeral m1k1o/neko Detonation Orchestrator (Optional when KASM_ENABLED=false)
       Neko__DockerApiBaseUrl: "http://docker-proxy:2375"
       Neko__NetworkName: "ninelives_detonation_net"
       Neko__EgressProxyUrl: "http://egress-proxy:3128"

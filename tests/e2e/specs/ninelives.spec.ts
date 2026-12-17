@@ -626,4 +626,72 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.locator('#verifyAuditBtn').click();
     await expect(page.getByTestId('audit-body')).toContainText('cyberbro.live_ui.open');
   });
+
+  test('Journey 10 — Enterprise Control Plane KPI Strip, Case Inspector Drawer & Table Filters', async ({
+    page
+  }) => {
+    const login = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'enterprise.ops@contoso.com',
+      displayName: 'Enterprise SOC Operator',
+      entraGroupGuids: [ENTRA_GROUPS.DETONATION_OPERATOR]
+    });
+    expect(login.acsStatus).toBe(302);
+
+    // Executive KPI summary strip renders real telemetry
+    const kpiStrip = page.getByTestId('kpi-strip');
+    await expect(kpiStrip).toBeVisible();
+    await expect(page.locator('#kpiAuditStatus')).toContainText('Verified');
+    await expect(page.locator('#kpiRoleScope')).toContainText('DetonationOperator');
+
+    // Create a case so we can inspect it via the slide-over Case Inspector drawer
+    const title = 'Enterprise Drawer Inspection Case';
+    await page.fill('#caseTitle', title);
+    await page.fill('#rawInput', 'Observed beacon to 198.51.100.42 referencing CVE-2026-9901');
+    await page.uncheck('#runPhishing');
+    await page.uncheck('#runCyberbro');
+    await page.click('#caseForm button[type="submit"]');
+
+    const caseRow = page.getByTestId('cases-body').locator('tr', { hasText: title });
+    await expect(caseRow).toBeVisible();
+
+    // Open Case Inspector Drawer via Inspect button and exercise tabs (ServiceNow / Sentinel blade)
+    await caseRow.getByTestId('inspect-case-btn').click();
+    const drawer = page.getByTestId('case-detail-drawer');
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText(title);
+    await expect(drawer).toContainText('198[.]51[.]100[.]42');
+    await expect(drawer).toContainText('CVE-2026-9901');
+    await drawer.getByRole('tab', { name: /Raw JSON/i }).click();
+    await expect(drawer).toContainText('"caseId"');
+
+    // Close drawer with Escape key
+    await page.keyboard.press('Escape');
+    await expect(drawer).not.toBeVisible();
+
+    // Verify Kasm-style Browser Profile Launcher shelf is visible for DetonationOperator
+    await expect(page.getByTestId('kasm-launcher-shelf')).toBeVisible();
+
+    // Open Global Command Palette (Jira / Atlassian Cmd+K) and search for the new case
+    await page.getByTestId('cmd-palette-btn').click();
+    const cmdModal = page.getByTestId('cmd-palette-modal');
+    await expect(cmdModal).toBeVisible();
+    await page.getByTestId('cmd-palette-input').fill('Enterprise Drawer');
+    await expect(cmdModal).toContainText(title);
+    await page.keyboard.press('Escape');
+    await expect(cmdModal).not.toBeVisible();
+
+    // Open Account Popover (Okta / Entra style) and verify session identity metadata
+    await page.getByTestId('auth-pill').click();
+    const popover = page.getByTestId('account-popover');
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText('enterprise.ops@contoso.com');
+    await page.keyboard.press('Escape');
+    await expect(popover).not.toBeVisible();
+
+    // Filter audit log by outcome and expand an audit row (Datadog / Elastic explorer)
+    await page.selectOption('#auditOutcomeFilter', 'Success');
+    await expect(page.getByTestId('audit-body')).toContainText('Success');
+    await page.getByTestId('audit-body').locator('tr').first().click();
+    await expect(page.getByTestId('audit-body')).toContainText('Previous Hash');
+  });
 });

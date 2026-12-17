@@ -1,18 +1,18 @@
 [
   {
-    "date": "2026-12-16",
+    "date": "2026-12-17",
     "scope": "app",
-    "genre": "atmospheric",
-    "macrostructure": "Workbench",
-    "theme": "custom-ninelives-banner",
+    "genre": "enterprise-control-plane",
+    "macrostructure": "EnterprisePortal",
+    "theme": "enterprise-neutral-cobalt",
     "axes": {
-      "paperBand": "dark",
-      "displayStyle": "grotesk-sans",
-      "accentHue": "cool-cyan"
+      "paperBand": "light",
+      "displayStyle": "system-sans",
+      "accentHue": "enterprise-cobalt"
     },
-    "nav": "N3-side-rail-responsive",
+    "nav": "N3-grouped-sidebar-responsive",
     "footer": "Ft2-inline",
-    "enrichment": "none",
-    "brief": "NineLives Cyber SOAR Console — retro cyberpunk professional workbench aligned to banner theme"
+    "enrichment": "case-inspector-drawer-kpi-strip",
+    "brief": "NineLives Enterprise Security Operations Portal — Confluence & ServiceNow inspired light control plane"
   }
 ]

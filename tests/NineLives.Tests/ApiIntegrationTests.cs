@@ -177,6 +177,11 @@ public sealed class ApiIntegrationTests : IClassFixture<ApiIntegrationTests.Nine
         Assert.Equal(chamber.ChamberId, accessTokenResp!.ChamberId);
         Assert.False(string.IsNullOrWhiteSpace(accessTokenResp.EphemeralToken));
         Assert.Contains("?token=", accessTokenResp.AccessUrl);
+        Assert.Contains("#/connect/kasm/", accessTokenResp.AccessUrl);
+        Assert.True(
+            accessTokenResp.AccessUrl.IndexOf("?token=", StringComparison.Ordinal) <
+            accessTokenResp.AccessUrl.IndexOf("#/connect/kasm/", StringComparison.Ordinal),
+            "Ephemeral token query parameter must appear before the Kasm SPA hash fragment.");
 
         // 4. Burn chamber life
         var burnReq = new BurnChamberRequest("Detonation complete — burning life");

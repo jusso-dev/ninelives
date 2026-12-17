@@ -119,6 +119,67 @@ public sealed class NekoOptions
     public bool DryRunMode { get; set; } = false;
 }
 
+public sealed class KasmOptions
+{
+    public const string SectionName = "Kasm";
+
+    /// <summary>
+    /// Enables Kasm Workspaces Community Edition as the primary detonation chamber orchestrator.
+    /// Set to false only if reverting to the legacy Docker/m1k1o/neko orchestrator.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Base URL for the Kasm Workspaces server Developer API (e.g. https://kasm.internal:443).
+    /// </summary>
+    public string BaseUrl { get; set; } = "https://kasm:443";
+
+    /// <summary>
+    /// Browser-reachable Kasm Workspaces URL prefixed to relative `kasm_url` session paths
+    /// returned by `/api/public/request_kasm` (defaults to BaseUrl when omitted).
+    /// </summary>
+    public string PublicBaseUrl { get; set; } = "https://kasm.ninelives.local";
+
+    /// <summary>
+    /// Kasm Developer API key generated under Settings -> Developers -> Add API Key.
+    /// </summary>
+    public string ApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Kasm Developer API secret paired with ApiKey.
+    /// </summary>
+    public string ApiKeySecret { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional Kasm User UUID. When empty, Kasm CE automatically provisions an isolated anonymous session user.
+    /// </summary>
+    public string DefaultUserId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional explicit Kasm Workspace image UUIDs. When empty, NineLives auto-discovers matching
+    /// enabled browser images via POST /api/public/get_images.
+    /// </summary>
+    public string FirefoxImageId { get; set; } = string.Empty;
+    public string ChromiumImageId { get; set; } = string.Empty;
+    public string TorImageId { get; set; } = string.Empty;
+
+    public bool EnableSharing { get; set; } = false;
+    public int PollReadyTimeoutSeconds { get; set; } = 30;
+    public int PollIntervalMs { get; set; } = 1000;
+    public int DefaultTtlMinutes { get; set; } = 15;
+    public int MaxTtlMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// Maximum active sessions (defaults to 5 to align with Kasm Community Edition's concurrent session limit).
+    /// </summary>
+    public int MaxConcurrentChambers { get; set; } = 5;
+
+    /// <summary>
+    /// Simulates Kasm CE sessions locally without calling a live Kasm server (for CI / unit / E2E tests).
+    /// </summary>
+    public bool DryRunMode { get; set; } = false;
+}
+
 public sealed class CyberbroOptions
 {
     public const string SectionName = "Cyberbro";

@@ -1,0 +1,35 @@
+# ==============================================================================
+# NineLives + Kasm Workspaces Community Edition Overlay (Lab / Homelab)
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d
+#
+# Notes:
+# - Uses LinuxServer's Kasm Workspaces Community Edition DinD container so you
+#   can bootstrap a complete Kasm CE server on a single Docker host.
+# - First-time Kasm setup wizard runs on https://<host>:3000; once configured,
+#   Kasm serves workspaces on https://<host>:8443 (mapped to container :443).
+# - Create a Developer API key in Kasm UI (Settings -> Developers -> Add API Key)
+#   and set KASM_API_KEY / KASM_API_KEY_SECRET in your `.env`.
+# ==============================================================================
+
+services:
+  kasm:
+    image: lscr.io/linuxserver/kasm:latest
+    container_name: ninelives-kasm
+    privileged: true
+    restart: unless-stopped
+    environment:
+      KASM_PORT: "8443"
+    ports:
+      - "3000:3000"
+      - "8443:443"
+    volumes:
+      - kasm_opt:/opt
+      - kasm_profiles:/profiles
+    networks:
+      - frontend_net
+      - detonation_net
+
+volumes:
+  kasm_opt:
+  kasm_profiles:

@@ -7,6 +7,7 @@ using NineLives.Core.Interfaces;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Cyberbro;
+using NineLives.Orchestrator.Kasm;
 using NineLives.Orchestrator.Neko;
 using NineLives.Orchestrator.Persistence;
 using NineLives.Orchestrator.Sentinel;
@@ -49,6 +50,8 @@ builder.Services.Configure<Saml2Options>(
     builder.Configuration.GetSection(Saml2Options.SectionName));
 builder.Services.Configure<NekoOptions>(
     builder.Configuration.GetSection(NekoOptions.SectionName));
+builder.Services.Configure<KasmOptions>(
+    builder.Configuration.GetSection(KasmOptions.SectionName));
 builder.Services.Configure<CyberbroOptions>(
     builder.Configuration.GetSection(CyberbroOptions.SectionName));
 builder.Services.Configure<SentinelOptions>(
@@ -57,6 +60,18 @@ builder.Services.Configure<StorageOptions>(
     builder.Configuration.GetSection(StorageOptions.SectionName));
 
 // Named HTTP clients for external/internal integrations
+builder.Services.AddHttpClient("kasm", (sp, client) =>
+{
+    var opts = sp.GetRequiredService<IOptions<KasmOptions>>().Value;
+    if (Uri.TryCreate(opts.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/");
+    }
+
+    client.Timeout = TimeSpan.FromSeconds(45);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+});
+
 builder.Services.AddHttpClient("docker", (sp, client) =>
 {
     var opts = sp.GetRequiredService<IOptions<NekoOptions>>().Value;
@@ -116,9 +131,17 @@ builder.Services.AddSingleton<ISaml2ServiceProvider, Saml2ServiceProvider>();
 builder.Services.AddSingleton<ISessionTokenService, SessionTokenService>();
 builder.Services.AddSingleton<ISentinelHmacValidator, SentinelHmacValidator>();
 
-// Orchestrator, persistence & SOAR services
+// Orchestrator, persistence & SOAR services (Kasm Workspaces CE primary backend; legacy Docker/Neko optional)
 builder.Services.AddSingleton<IAuditAndCaseStore, SqliteAuditAndCaseStore>();
-builder.Services.AddSingleton<INekoChamberOrchestrator, NekoChamberOrchestrator>();
+builder.Services.AddSingleton<KasmChamberOrchestrator>();
+builder.Services.AddSingleton<NekoChamberOrchestrator>();
+builder.Services.AddSingleton<INekoChamberOrchestrator>(sp =>
+{
+    var kasmOpts = sp.GetRequiredService<IOptions<KasmOptions>>().Value;
+    return kasmOpts.Enabled
+        ? sp.GetRequiredService<KasmChamberOrchestrator>()
+        : sp.GetRequiredService<NekoChamberOrchestrator>();
+});
 builder.Services.AddSingleton<ICyberbroClient, CyberbroClient>();
 builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
 builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowService>();
