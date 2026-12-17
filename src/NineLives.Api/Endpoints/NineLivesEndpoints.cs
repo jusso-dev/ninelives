@@ -537,6 +537,8 @@ public static class NineLivesEndpoints
             string chamberId,
             IAuditAndCaseStore store,
             ISessionTokenService sessionService,
+            INekoChamberOrchestrator orchestrator,
+            IOptions<NineLivesSecurityOptions> securityOptions,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersAccess))
@@ -557,6 +559,7 @@ public static class NineLivesEndpoints
             }
 
             var token = sessionService.IssueChamberAccessToken(chamber.ChamberId, principal!.Email, tokenExpiry);
+            AppendChamberCookie(http, securityOptions.Value, chamber.ChamberId, token, tokenExpiry);
 
             await store.AppendAuditAsync(
                 actor: principal.Email,
@@ -570,11 +573,19 @@ public static class NineLivesEndpoints
                 detailsJson: SerializeDetails("expiresAtUtc", tokenExpiry.ToString("O")),
                 ct: ct);
 
+            var isKasmFragmentUrl = chamber.AccessUrl.Contains('#');
+            var cleanAccessUrl = isKasmFragmentUrl || chamber.AccessUrl.EndsWith('/')
+                ? chamber.AccessUrl
+                : chamber.AccessUrl + "/";
+            var roomPassword = orchestrator.TryGetEphemeralRoomPassword(chamber.ChamberId);
+
             return Results.Ok(new ChamberAccessTokenResponse(
                 ChamberId: chamber.ChamberId,
-                AccessUrl: AppendTokenPreservingFragment(chamber.AccessUrl, token),
+                AccessUrl: AppendTokenPreservingFragment(cleanAccessUrl, token),
                 EphemeralToken: token,
-                ExpiresAtUtc: tokenExpiry));
+                ExpiresAtUtc: tokenExpiry,
+                CleanAccessUrl: cleanAccessUrl,
+                RoomPassword: roomPassword));
         });
 
         app.MapPost("/api/v1/chambers/{chamberId}/burn", async (
@@ -865,13 +876,17 @@ public static class NineLivesEndpoints
             return;
         }
 
+        var cookiePath = opts.ChamberCookieName.StartsWith("__Host-", StringComparison.Ordinal)
+            ? "/"
+            : $"/chambers/{chamberId}";
+
         http.Response.Cookies.Append(opts.ChamberCookieName, token, new CookieOptions
         {
             HttpOnly = true,
             Secure = opts.RequireHttpsCookies,
             SameSite = SameSiteMode.Lax,
             Expires = expiresAt,
-            Path = $"/chambers/{chamberId}",
+            Path = cookiePath,
             IsEssential = true
         });
     }
@@ -1270,11 +1285,9 @@ public static class NineLivesEndpoints
 
         var secOpts = securityOptions.Value;
         var now = DateTimeOffset.UtcNow;
+        // SAML Conditions/@NotOnOrAfter governs the short assertion validation window (typically 5 min in Authentik/Entra),
+        // NOT the authenticated application session lifetime. Use configured SessionTtlMinutes (default 8 hours).
         var sessionExpiry = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
-        if (validation.NotOnOrAfterUtc.HasValue && validation.NotOnOrAfterUtc.Value < sessionExpiry)
-        {
-            sessionExpiry = validation.NotOnOrAfterUtc.Value;
-        }
 
         var principal = new AuthenticatedPrincipal(
             Subject: validation.NameId,

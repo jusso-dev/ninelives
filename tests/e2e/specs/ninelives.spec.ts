@@ -141,6 +141,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('auth-pill')).toContainText('viewer.entra@contoso.com');
     await expect(page.getByTestId('auth-pill')).toContainText('SocViewer');
+
+    // Verify SAML session uses configured SessionTtlMinutes (not clamped to short SAML Conditions/@NotOnOrAfter)
+    const cookies = await page.context().cookies();
+    const sessionCookie = cookies.find((c) => c.name === 'ninelives_e2e_session' || c.name.includes('session'));
+    expect(sessionCookie, 'Expected session cookie to be issued after SAML login').toBeTruthy();
+    const remainingSeconds = (sessionCookie!.expires ?? 0) - Date.now() / 1000;
+    expect(
+      remainingSeconds,
+      'SAML session cookie should reflect full SessionTtlMinutes (hours), not short assertion Conditions/@NotOnOrAfter'
+    ).toBeGreaterThan(3600);
   });
 
   test('Journey 3 — SocViewer Role Journey (Strict Read-Only)', async ({ page }) => {

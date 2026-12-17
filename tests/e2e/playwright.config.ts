@@ -19,9 +19,22 @@ const buildConfig = process.env.NINELIVES_BUILD_CONFIG;
 const noBuildFlag = process.env.NINELIVES_NO_BUILD === '1' ? ' --no-build' : '';
 const configFlag = buildConfig ? ` -c ${buildConfig}` : '';
 
+// Entra group GUID -> role map is passed as .NET command-line config, NOT env vars:
+// Playwright launches webServer via /bin/sh, and on Ubuntu (dash) env var names
+// containing '-' (every GUID key) are silently dropped, so group-mapped SAML users got 401.
+const groupRoleMap: Record<string, string> = {
+  [ENTRA_GROUPS.SOC_VIEWER]: 'SocViewer',
+  [ENTRA_GROUPS.SOC_ANALYST]: 'SocAnalyst',
+  [ENTRA_GROUPS.DETONATION_OPERATOR]: 'DetonationOperator',
+  [ENTRA_GROUPS.PLATFORM_ADMIN]: 'PlatformAdmin'
+};
+const appArgs = Object.entries(groupRoleMap)
+  .map(([group, role]) => `--Saml2:GroupToRoleMap:${group}=${role}`)
+  .join(' ');
+
 const serverCommand = process.env.NINELIVES_API_DLL
-  ? `dotnet exec "${process.env.NINELIVES_API_DLL}"`
-  : `dotnet run --no-launch-profile${configFlag}${noBuildFlag}`;
+  ? `dotnet exec "${process.env.NINELIVES_API_DLL}" ${appArgs}`
+  : `dotnet run --no-launch-profile${configFlag}${noBuildFlag} -- ${appArgs}`;
 
 export default defineConfig({
   testDir: './specs',
@@ -81,11 +94,7 @@ export default defineConfig({
       Saml2__AssertionConsumerServiceUrl: E2E_ACS_URL,
       Saml2__IdpEntityId: E2E_IDP_ENTITY_ID,
       Saml2__IdpSsoUrl: E2E_IDP_SSO_URL,
-      Saml2__IdpSigningCertificatesPem__0: idpCert.certDerBase64,
-      [`Saml2__GroupToRoleMap__${ENTRA_GROUPS.SOC_VIEWER}`]: 'SocViewer',
-      [`Saml2__GroupToRoleMap__${ENTRA_GROUPS.SOC_ANALYST}`]: 'SocAnalyst',
-      [`Saml2__GroupToRoleMap__${ENTRA_GROUPS.DETONATION_OPERATOR}`]: 'DetonationOperator',
-      [`Saml2__GroupToRoleMap__${ENTRA_GROUPS.PLATFORM_ADMIN}`]: 'PlatformAdmin'
+      Saml2__IdpSigningCertificatesPem__0: idpCert.certDerBase64
     }
   }
 });

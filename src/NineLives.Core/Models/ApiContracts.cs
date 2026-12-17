@@ -69,7 +69,9 @@ public sealed record ChamberAccessTokenResponse(
     string ChamberId,
     string AccessUrl,
     string EphemeralToken,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc,
+    string? CleanAccessUrl = null,
+    string? RoomPassword = null);
 
 public sealed record AuditQueryResponse(
     IReadOnlyList<AuditEntry> Entries,
