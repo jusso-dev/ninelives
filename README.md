@@ -10,6 +10,7 @@
 [![Chiseled Distroless](https://img.shields.io/badge/Container-Chiseled_Non--Root-0db7ed?logo=docker&logoColor=white)](./Dockerfile)
 [![Microsoft Sentinel](https://img.shields.io/badge/SIEM%2FSOAR-Microsoft_Sentinel-0078D4?logo=microsoftazure&logoColor=white)](./docs/SENTINEL_SOAR.md)
 [![SAML 2.0 SSO](https://img.shields.io/badge/SSO-SAML_2.0_Entra_ID-00A4EF)](./docs/SAML_ENTRA_ID.md)
+[![Documentation](https://img.shields.io/badge/Docs-GitHub_Pages-0C66E4?logo=githubpages&logoColor=white)](https://jusso-dev.github.io/ninelives/)
 [![Licence: MIT](https://img.shields.io/badge/Licence-MIT-green.svg)](./LICENSE)
 
 **NineLives** (`jusso-dev/ninelives`) is a security-first, **.NET 11 Native AOT** Cyber SOAR and Ephemeral **Kasm Workspaces Community Edition** Browser Detonation Platform engineered for SOC teams running **Microsoft Sentinel**, **Cyberbro** CTI enrichment, and **Enterprise SAML 2.0 SSO**.
@@ -159,6 +160,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 
 ## Documentation & Guides
 
+- **Exhaustive GitHub Pages Documentation Site (All Roles, User Actions, Screenshots & API):** [https://jusso-dev.github.io/ninelives/](https://jusso-dev.github.io/ninelives/) *(source in [`docs-site/`](./docs-site/))*
 - **Enterprise Portal Design System:** [`design.md`](./design.md)
 - **System & Azure Hosting Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
 - **STRIDE Threat Model, DFD & Security Audit (`TM-01` to `TM-07`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)

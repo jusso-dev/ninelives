@@ -1,0 +1,85 @@
+# Audit Ledger, Chain Verification, CEF Export & RBAC Governance
+
+<RoleBadges
+  :roles="['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
+  :permissions="['audit:read', 'audit:export', 'admin:audit_ship', 'admin:rbac_read']"
+  label="Read/Verify (All) · CEF Export (Analyst+) · RBAC & DCR Ship (PlatformAdmin):"
+/>
+
+Every authentication, triage, enrichment, static analysis, chamber launch, quarantine, release, burn, and Sentinel write-back action in NineLives is recorded in an **immutable SHA-256 hash-chained SQLite audit ledger** (`#auditCard`).
+
+<ScreenshotFigure
+  src="/screenshots/06-audit-and-rbac.png"
+  alt="Expandable SHA-256 hash-chained Audit Ledger showing expanded forensic fields"
+  title="Audit Ledger — Click-to-Expand Cryptographic Linkage & Forensic Metadata"
+  caption="Clicking any audit row expands Auth Method, Source IP, Entry ID, Previous Hash, full 64-character SHA-256 Entry Hash, and structured Event Metadata JSON. Clicking a truncated hash pill copies the full SHA-256 hash directly to clipboard."
+  :roles="['All Authenticated']"
+/>
+
+## How Cryptographic Hash Chaining Works
+
+Each row (`AuditEntry`) stores:
+- `SequenceId` (monotonically increasing integer)
+- `PreviousHash` (exact `EntryHash` of row `SequenceId - 1`, or the genesis seed for row `1`)
+- `EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | Actor | ActorRole | AuthMethod | SourceIp | Action | ResourceType | ResourceId | Outcome | DetailsJson | PreviousHash)`
+
+If **any** field in **any** historical row is altered, deleted, or inserted out of order directly in SQLite:
+- `GET /api/v1/audit/verify` and `GET /readyz` immediately report `isValid: false` with `firstBrokenSequenceId` and `failureReason` (`GET /readyz` returns **HTTP `503 Service Unavailable`** so Kubernetes/Container Apps pulls the tampered replica from rotation).
+- The topbar `#chainPill` switches to **`Audit Chain: TAMPER DETECTED`** (red) and the Executive KPI card displays **`Tamper Alert`**.
+- The Sentinel KQL rule (**Audit Hash Chain Integrity Break**, `Critical`) detects chain breaks independently inside Log Analytics `NineLivesAudit_CL`.
+
+## Audit Ledger Toolbar & Interactive Actions (`#auditCard`)
+
+| Control | Element ID | Permission | Action |
+| :--- | :--- | :--- | :--- |
+| **Search Actor or Action** | `#auditFilter` | `audit:read` | Live filter across `Actor`, `ActorRole`, `Action`, `ResourceType`, `ResourceId`, and `Outcome`. |
+| **Outcome Filter** | `#auditOutcomeFilter` | `audit:read` | Filter by `All outcomes`, `Success`, `Denied`, `Degraded`, or `Failed`. |
+| **Verify Chain** | `#verifyAuditBtn` | `audit:read` | Re-fetches `/api/v1/audit` and runs cryptographic SHA-256 verification across every ledger entry; shows confirmation or tamper-alert toast. *(Also available via `⌘K → Verify Audit Hash Chain`.)* |
+| **Export CEF** | `#exportCefBtn` | `audit:export` | Opens `GET /api/v1/audit/export/cef` (hidden for `SocViewer` & `SoarAutomation`) returning ArcSight / Microsoft Sentinel Common Event Format v0 (`CEF:0|NineLives|CyberSOAR|1.0|...`). |
+| **Click Any Row** | `tbody#auditBody tr` | `audit:read` | Expands/collapses the forensic detail panel displaying `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, `Entry Hash (SHA-256)`, and `Event Metadata`. |
+| **Click Truncated Hash** | `button.hash-btn` | `audit:read` | Copies the full 64-character SHA-256 `EntryHash` to clipboard without collapsing the row. |
+
+## Complete Catalogue of Audited Actions
+
+| Category | Audit Action Name | Outcomes | Trigger |
+| :--- | :--- | :--- | :--- |
+| **Platform** | `platform.startup` | `Success` | NineLives API startup genesis/boot record. |
+| **Auth / SAML** | `saml.authn_request.issued` | `Success` | `GET /saml/login` issued an SP-initiated `AuthnRequest`. |
+| **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. |
+| **Auth / SAML** | `saml.acs.rejected` | `Denied` | Invalid XMLDSig, replay, XSW attempt, or fail-closed unmapped user. |
+| **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout completed. |
+| **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |
+| **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
+| **Cases & Triage** | `case.create` | `Success` | New `InvestigationCase` created manually or via Sentinel ingest. |
+| **Phishing** | `phishing.inspect` | `Success` | Standalone or case pre-flight URL inspection completed. |
+| **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback). |
+| **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro CTI sidecar. |
+| **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened RBAC-gated `/cyberbro` live workbench. |
+| **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
+| **Chambers** | `chamber.launch` | `Success` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned. |
+| **Chambers** | `chamber.access_token.issued` | `Success` | Short-lived AES-256-GCM chamber token minted (`Open Chamber`). |
+| **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
+| **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |
+| **Quarantine** | `chamber.quarantine` | `Success` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). |
+| **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
+| **Chambers** | `chamber.burn` | `Success` | Chamber destroyed via `Burn Life` or automatic TTL reaper. |
+| **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
+| **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
+
+## On-Demand Sentinel DCR Shipping (`PlatformAdmin`)
+
+In addition to continuous export, `PlatformAdmin` can push up to 1,000 recent audit entries on demand to Microsoft Sentinel's `Custom-NineLivesAudit_CL` stream via `POST /api/v1/audit/ship-sentinel?limit=200` (`admin:audit_ship`).
+
+## Access Control & Entra ID RBAC Matrix (`PlatformAdmin` Only)
+
+Located under **Governance → Access Control** (`#rbacCard`, backed by `GET /api/v1/rbac/matrix`), this panel gives `PlatformAdmin` real-time visibility into the active identity policy:
+
+<ScreenshotFigure
+  src="/screenshots/19-rbac-governance-matrix.png"
+  alt="PlatformAdmin Enterprise RBAC and Entra ID Mapping Matrix panel"
+  title="Access Control — Searchable Enterprise RBAC & Entra ID Mapping Matrix"
+  caption="Displays RequireMappedRole fail-closed state, DefaultRole, AppRolePrefix, mapped Entra ID Security Group count, live search filter (#rbacFilter), and all five role definitions with Entra App Role values and permission chips."
+  :roles="['PlatformAdmin']"
+/>
+
+Type any keyword in **Filter role or permission...** (`#rbacFilter`)—such as `quarantine`, `sentinel`, `DetonationOperator`, or `audit:export`—to filter the matrix instantaneously.

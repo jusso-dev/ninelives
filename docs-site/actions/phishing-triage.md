@@ -1,0 +1,70 @@
+# Phishing & IoC Triage
+
+<RoleBadges
+  :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
+  :permissions="['cases:create', 'inspect:url', 'enrich:cyberbro', 'chambers:launch']"
+/>
+
+The **Phishing & IoC Triage** workbench (`#triageCard`) is the primary manual incident intake workflow. In a single form submission, analysts create a persisted `InvestigationCase`, automatically extract and defang all embedded IoCs, execute SSRF-guarded URL/TLS pre-flight inspection, enrich indicators via Cyberbro, and (for `DetonationOperator`/`PlatformAdmin`) launch a linked disposable browser chamber.
+
+<ScreenshotFigure
+  src="/screenshots/15-phishing-and-artifact-triage.png"
+  alt="Phishing & IoC Triage and Static Artefact Triage side-by-side results in NineLives"
+  title="Phishing & IoC Triage (Left) + Static Artefact Analysis (Right)"
+  caption="Completed intake showing extracted IoC count, visual verdict & risk meter summary card, quick pivot buttons ('Inspect Case', 'Open Live Preview'), and a copyable JSON telemetry panel."
+  :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
+/>
+
+## Form Fields & Options (`#caseForm`)
+
+| Field | Element ID | Required | Description |
+| :--- | :--- | :---: | :--- |
+| **Case Title** | `#caseTitle` | Yes | Short descriptive incident title (e.g., `Credential Harvest Lure — Finance Portal`). |
+| **Target URL** | `#targetUrl` | No | Suspicious URL to inspect (SSRF-guarded) and/or pre-load in a detonation chamber. |
+| **Raw Threat Text / Defanged IoCs / Email Headers** | `#rawInput` | No | Free-form email body, headers, chat alert, or logs containing URLs (`hxxps://...`), defanged domains (`example[.]com`), IPs (`198[.]51[.]100[.]42`), MD5/SHA-1/SHA-256 hashes, email addresses, or CVE IDs. |
+| **Inspect URL** | `#runPhishing` | Default: On | Runs `IPhishingInspector` against `Target URL` (or the first extracted URL from `Raw Input`). |
+| **Threat Intel Enrichment** | `#runCyberbro` | Default: On | Submits extracted IoCs to the internal Cyberbro CTI sidecar. |
+| **Launch Detonation Chamber** | `#launchNeko` | Default: Off | **Visible only to roles with `chambers:launch` (`DetonationOperator`, `SoarAutomation`, `PlatformAdmin`).** Provisions a disposable browser sandbox attached to the new case. |
+| **Browser Profile** | `#browserProfile` | Default: `Firefox` | Choose `Firefox`, `Chromium`, or `TorBrowser` when launching a chamber. |
+| **TTL (min)** | `#chamberTtl` | Default: `15` | Sandbox lifetime between `1` and `60` minutes before automatic reaping. |
+
+::: info Role-Gated Permission Escalation Check
+Submitting `POST /api/v1/cases` with `launchDetonationChamber: false` requires **`cases:create`**. Submitting with `launchDetonationChamber: true` enforces **`chambers:launch`** server-side—so even a crafted API call from a `SocAnalyst` is rejected with `403 Forbidden`.
+:::
+
+## Automatic IoC Extraction & Defanging (`IocExtractor`)
+
+NineLives automatically parses `Raw Input` and `Target URL`, refanging common analyst notations (`hxxp://`, `hxxps://`, `[.]`, `(.)`, `[@]`) while storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
+
+- `Url` (`hxxps://example[.]com/login`)
+- `Domain` (`example[.]com`)
+- `IpAddress` (`198[.]51[.]100[.]42`)
+- `Sha256`, `Sha1`, `Md5`
+- `Email` (`attacker[@]example[.]com`)
+- `Cve` (`CVE-2026-1337`)
+
+## SSRF-Guarded Pre-Flight Phishing Inspection (`PhishingInspector` & `SsrfGuard`)
+
+When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` standalone), NineLives inspects the URL **without** rendering it in a browser:
+
+1. **Strict SSRF Guard (`T-11`)**:
+   - Permits only `http://` and `https://` schemes.
+   - Resolves DNS **before** connecting and blocks RFC1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`, `::1`), cloud metadata IMDS (`169.254.169.254`), link-local, CGNAT/Tailnet (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and multicast ranges.
+   - **Re-validates every HTTP 3xx redirect hop** against `SsrfGuard` to defeat open-redirect / DNS-rebinding SSRF attacks.
+   - Blocked probes return `BlockedReason` and log `phishing.inspect.blocked_ssrf` (`Outcome: Denied`) to the audit ledger (monitored by Sentinel KQL Rule #1).
+2. **Telemetry Collected**:
+   - Complete redirect chain (`OriginalUrl` → intermediate hops → `FinalUrl`)
+   - Resolved public IP addresses
+   - HTTP status code
+   - X.509 TLS certificate details (`TlsSubject`, `TlsIssuer`, `TlsValidFromUtc`, `TlsValidToUtc`)
+   - Punycode / IDN lookalike domain detection (`xn--...`)
+   - Structured phishing findings, numeric `RiskScore` (`0–100`), and `Verdict` (`Benign`, `Suspicious`, `Malicious`, `Unknown`)
+
+## Post-Triage Actions
+
+Once **Run Triage** (`#runTriageBtn`) completes:
+1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, and Case ID.
+2. Click **Inspect Case** to immediately slide open the 4-tab **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
+3. Click **Open Live Preview** / **Open Report in Live Preview** to jump to the Cyberbro workbench for that analysis.
+4. Click **Copy JSON** (`#copyTriageJsonBtn`) in the Case Telemetry panel to copy the complete `InvestigationCase` payload to your clipboard.
+5. The **Investigation Cases**, **Detonation Chambers**, **KPI Strip**, and **Audit Ledger** refresh automatically.

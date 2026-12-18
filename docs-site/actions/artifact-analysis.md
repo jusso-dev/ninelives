@@ -1,0 +1,66 @@
+# Static Malware & Artefact Analysis
+
+<RoleBadges
+  :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
+  :permissions="['artifacts:analyze']"
+/>
+
+The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **strictly in-memory static malware and script analysis** for suspicious files up to **25 MiB** (`Security:MaxSampleSizeBytes`). Uploaded payloads are **never** written as executable files or executed on the NineLives host.
+
+<ScreenshotFigure
+  src="/screenshots/15-phishing-and-artifact-triage.png"
+  alt="Static Artefact Triage analysis result for invoice_2026.pdf.exe"
+  title="Static Artefact Analysis — Hashes, Entropy, YARA Rules & Carved IoCs"
+  caption="Right panel shows an in-memory static scan of 'invoice_2026.pdf.exe' returning Malicious (100/100), detected file type (PowerShell Script), Shannon entropy (4.93), 4 matched built-in YARA-style rules, carved IoCs, and copyable JSON output."
+  :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
+/>
+
+## How to Analyse a Suspicious File
+
+1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
+2. Optionally toggle **Lookup file hash in threat intelligence** (`#sampleCyberbro`, enabled by default) to enrich the file's computed SHA-256 hash against Cyberbro CTI engines.
+3. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
+4. Review the **Verdict Summary Card** (`#sampleSummaryCard`), inspect or **Copy JSON** (`#copySampleJsonBtn`), and open the automatically created or linked case in **Investigation Cases** (`Source: SampleUpload`).
+
+## What `StaticArtifactAnalyzer` Computes
+
+Every upload passes through five deterministic in-memory analysis stages:
+
+1. **Cryptographic Fingerprints**: Computes lowercase `SHA-256`, `SHA-1`, and `MD5` digests.
+2. **Magic-Byte File Type & Masquerading Detection**:
+   - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
+   - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
+3. **Shannon Entropy Scoring**:
+   - Calculates byte-frequency Shannon entropy (`0.0` to `8.0` bits/byte).
+   - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads.
+4. **Printable String & IoC Carving**:
+   - Scans up to the first 4 MiB for printable strings (capped at 512 KiB carved text for bounded latency) and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
+   - Carved network indicators (URLs or IP addresses) add **+10 risk points**.
+5. **12 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
+
+## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-012`)
+
+| Rule ID | Rule Name | Severity | Weight | Detection Scope |
+| :--- | :--- | :---: | :---: | :--- |
+| `NL-YARA-001` | `PowerShell_Encoded_Or_DownloadCradle` | **High** | +25 | `-EncodedCommand`, `-enc `, `DownloadString`, `DownloadFile`, `Invoke-Expression`, `Invoke-WebRequest`, `IEX(`, `FromBase64String`, `-ExecutionPolicy Bypass`, `Net.WebClient`, `-w hidden` |
+| `NL-YARA-002` | `LOLBin_Proxy_Execution` | **High** | +25 | `mshta.exe`, `certutil.exe`, `bitsadmin.exe`, `rundll32.exe`, `regsvr32 /s /n /u`, `wmic process call create` |
+| `NL-YARA-003` | `Office_VBA_Macro_AutoExecution` | **High** | +25 | `AutoOpen`, `Auto_Open`, `Document_Open`, `Workbook_Open`, `AutoExec`, `WScript.Shell`, `CreateObject("WScript` |
+| `NL-YARA-004` | `Credential_Stealer_LSASS_Mimikatz` | **Critical** | +35 | `mimikatz`, `sekurlsa`, `logonpasswords`, `lsass.exe`, `comsvcs.dll`, `MiniDump`, `ntds.dit`, `procdump` |
+| `NL-YARA-005` | `C2_Framework_CobaltStrike_Meterpreter` | **Critical** | +35 | `ReflectiveLoader`, `beacon.dll`, `beacon.x64.dll`, `meterpreter`, `metasploit`, `metsrv`, `spawnto_x64` |
+| `NL-YARA-006` | `Ransomware_Recovery_Inhibition` | **Critical** | +35 | `vssadmin delete shadows`, `wbadmin delete catalog`, `wmic shadowcopy delete`, `bcdedit /set`, `recoveryenabled no` |
+| `NL-YARA-007` | `HTML_Smuggling_Dropper` | **High** | +25 | ≥2 matches of `atob(`, `Blob(`, `createObjectURL`, `msSaveOrOpenBlob`, `Uint8Array` |
+| `NL-YARA-008` | `PE_Process_Injection_APIs` | **High** | +25 | ≥2 matches of `VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`, `NtUnmapViewOfSection`, `QueueUserAPC`, `SetThreadContext` |
+| `NL-YARA-009` | `Reverse_Shell_Payload` | **Critical** | +35 | `/dev/tcp/`, `nc -e `, `ncat -e `, `bash -i >&`, `mkfifo /tmp/`, `System.Net.Sockets.TCPClient`, `socat exec:` |
+| `NL-YARA-010` | `Double_Extension_Lure_Filename` | **High** | +25 | Filename regex matching deceptive double extensions (e.g., `.pdf.exe`, `.docx.lnk`, `.jpg.scr`, `.xlsx.hta`, `.txt.ps1`, `.png.iso`) |
+| `NL-YARA-011` | `Defense_Evasion_AMSI_ETW_Tampering` | **Critical** | +35 | `AmsiScanBuffer`, `amsiInitFailed`, `EtwEventWrite`, `DisableRealtimeMonitoring`, `Set-MpPreference`, `Add-MpPreference` |
+| `NL-YARA-012` | `Persistence_ScheduledTask_Or_RunKey` | **Medium** | +15 | `schtasks /create`, `CurrentVersion\Run`, `New-ScheduledTask`, `CurrentVersion\RunOnce` |
+
+## Verdict Thresholds
+
+| Composite Risk Score | Verdict | Visual Indicator |
+| :---: | :---: | :--- |
+| **60 – 100** | **`Malicious`** | Red badge & red risk progress bar |
+| **25 – 59** | **`Suspicious`** | Amber badge & amber risk progress bar |
+| **0 – 24** | **`Benign`** | Green badge & neutral risk progress bar |
+
+Every static analysis is audited as `sample.analyze` with SHA-256 resource ID and attached to the associated `InvestigationCase` so you can inspect all matched rules under the **Evidence & Sandboxes** tab of the **[Case Inspector Drawer](/actions/investigation-cases)**.

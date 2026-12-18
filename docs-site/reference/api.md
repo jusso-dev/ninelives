@@ -1,0 +1,72 @@
+# REST API Reference
+
+Every endpoint exposed by `NineLivesEndpoints.cs` is documented below along with its exact required permission, allowed roles, HTTP status codes, and payload contracts.
+
+::: info Authentication & CSRF Headers
+- **Browser / Cookie Sessions**: Include `X-Requested-With: NineLives` on all state-changing (`POST`/`PUT`/`DELETE`) requests (`TM-04`).
+- **Scoped Automation Keys**: Include `X-Api-Key: <secret>`.
+- **Sentinel Webhooks**: Include `X-NineLives-Timestamp` and `X-NineLives-Signature: sha256=<hex>`.
+:::
+
+## Health, Readiness & Observability
+
+| Method & Path | Auth / Permission | Responses | Description |
+| :--- | :--- | :--- | :--- |
+| `GET /healthz` | Public *(chamber count requires session)* | `200 OK` | Returns service version, `.NET` runtime, `isNativeAot`, `detonationProvider` (`KasmCE` or `NekoDocker`), integration booleans, and `activeChambers` (0 when unauthenticated). |
+| `GET /readyz` | Public | `200 OK`, `503 Service Unavailable` | Cryptographically verifies the SHA-256 audit hash chain before serving traffic; returns `503 AuditChainCompromised` on tamper. |
+| `GET /metrics` | `audit:read` *(when `RequireAuthForMetrics=true`)* | `200 OK`, `401`, `403` | Prometheus text exposition (`ninelives_active_chambers`, `ninelives_quarantined_chambers`, `ninelives_total_chambers`, `ninelives_total_cases`, `ninelives_audit_entries_total`, `ninelives_audit_chain_valid`, `ninelives_native_aot`, `ninelives_uptime_seconds`). |
+
+## SAML 2.0 SSO & Session Authentication
+
+| Method & Path | Auth / Permission | Responses | Description |
+| :--- | :--- | :--- | :--- |
+| `GET /saml/metadata` *(alias `/api/auth/saml/metadata`)* | Public | `200 OK` (`application/samlmetadata+xml`) | Returns SAML 2.0 Service Provider Metadata XML for Microsoft Entra ID / IdP import. |
+| `GET /saml/login` *(alias `/api/auth/saml/login`)* | Public | `302 Found`, `503` | Generates SP-initiated `AuthnRequest` (optional safe relative `?relayState=/`), logs `saml.authn_request.issued`, and redirects to `Saml2:IdpSsoUrl`. |
+| `POST /saml/acs` *(alias `/api/auth/saml/acs`)* | SAML Assertion (`application/x-www-form-urlencoded`) | `302 Found`, `400`, `401` | Verifies XMLDSig against pinned IdP certs, prevents XXE/XSW/replay, enforces `RequireMappedRole`, issues AES-256-GCM `__Host-ninelives_session` cookie, and redirects. |
+| `GET`/`POST /saml/slo` *(alias `/api/auth/saml/slo`)* | Any | `302 Found` | Clears session cookie, logs `saml.slo.completed`, and redirects to `/`. |
+| `GET /api/v1/auth/status` | Public / Session | `200 OK` | Returns SAML SP config, `authenticated` state, active `principal`, `devBootstrapEnabled`, and resolved `permissions`. |
+| `POST /api/v1/auth/dev-login` | Dev Only (`EnableDevBootstrapAuth=true`) | `200 OK`, `400`, `403` | Local dev session bootstrap accepting `{ email, displayName?, roles? }`. Strictly `403 Forbidden` in production. |
+| `POST /api/v1/auth/logout` | Any | `200 OK` | Clears session cookie and appends `auth.logout` audit entry. |
+
+## RBAC & Identity Governance
+
+| Method & Path | Required Permission | Allowed Roles | Responses | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET /api/v1/rbac/me` | Authenticated | All 5 roles | `200 OK`, `401` | Returns caller's `subject`, `email`, `displayName`, `authMethod`, `roles`, and sorted `permissions`. |
+| `GET /api/v1/rbac/matrix` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Returns `requireMappedRole`, `defaultRole`, `appRolePrefix`, all 5 `RbacRoleDefinition` objects, and active `groupToRoleMap`. |
+
+## Investigation Cases, Phishing, CTI & Static Artefacts
+
+| Method & Path | Required Permission | Allowed Roles | Responses | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET /api/v1/cases?limit=50` | `cases:read` | All 5 roles | `200 OK`, `401`, `403` | Lists recent investigation cases (`limit` clamped `1–200`). |
+| `GET /api/v1/cases/{caseId}` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns complete `InvestigationCase` dossier including IoCs, phishing telemetry, artefact analyses, Cyberbro report, and linked chambers. |
+| `POST /api/v1/cases` | `cases:create` *(or `chambers:launch` when `launchDetonationChamber: true`)* | `SocAnalyst`+ *(or `DetonationOperator`+ with chamber)* | `201 Created`, `400`, `401`, `403` | Creates case, extracts/defangs IoCs, runs optional URL inspection, Cyberbro enrichment, and chamber launch. |
+| `POST /api/v1/inspect/url` | `inspect:url` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403` | Standalone SSRF-guarded redirect chain, DNS, TLS cert, and punycode phishing inspection (`{ url, caseId? }`). |
+| `POST /api/v1/enrich/cyberbro` | `enrich:cyberbro` | `SocAnalyst`+ | `200 OK`, `401`, `403` | Extracts IoCs from `{ rawText, caseId?, engines? }` and queries the air-gapped Cyberbro CTI engine. |
+| `GET /cyberbro` *(+ pass-through routes)* | `enrich:cyberbro` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403`, `502` | RBAC-gated reverse proxy to Cyberbro interactive workbench (`/cyberbro`, `/analyze`, `/results/{id}`, `/graph/{id}`, `/export/{id}`, `/history`, `/stats`). |
+| `POST /api/v1/artifacts/analyze` | `artifacts:analyze` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403` | In-memory static malware analysis up to 25 MiB (`{ fileName, contentBase64, caseId?, runCyberbroHashLookup }`). |
+
+## Detonation Chambers & Admin Workspace Quarantine
+
+| Method & Path | Required Permission | Allowed Roles | Responses | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET /api/v1/chambers?activeOnly=false` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403` | Lists active (`Running`/`Quarantined`) or all historical detonation chambers. |
+| `GET /api/v1/chambers/{chamberId}` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns full `DetonationChamber` record including quarantine metadata. |
+| `POST /api/v1/chambers/launch` | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `201 Created`, `400`, `401`, `403` | Provisions a Kasm CE (or legacy Neko) browser session (`{ caseId, targetUrl?, sampleSha256?, browserProfile, ttlMinutes? }`). |
+| `POST /api/v1/chambers/{chamberId}/token` | `chambers:access` | `DetonationOperator`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404`, **`423 Locked`** | Mints short-lived AES-256-GCM ephemeral chamber token (max 5m or TTL), sets chamber cookie, preserves Kasm `#/connect/kasm/...` fragment. Returns **`423 Locked`** when quarantined. |
+| `GET /api/v1/chambers/{chamberId}/authorize` | Chamber Token OR `chambers:access` | `DetonationOperator`, `PlatformAdmin`, valid chamber token | `200 OK`, `401`, `403`, `404` | Caddy/WAF `forward_auth` verification endpoint (accepts `?token=`, `X-NineLives-Chamber-Token`, chamber cookie, or operator session). Returns **`403 Forbidden`** when quarantined or expired. |
+| `POST /api/v1/chambers/{chamberId}/quarantine` | `chambers:quarantine` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404`, `409` | Immediately quarantines a `Running` workspace (`{ reason?, terminateUpstreamSession? }`), locks analyst access (`423`/`403`), and logs `chamber.quarantine`. |
+| `POST /api/v1/chambers/{chamberId}/release` | `chambers:quarantine` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404`, `409` | Releases a `Quarantined` workspace back to `Running` (`{ reason? }`) if TTL has not expired, logging `chamber.quarantine.released`. |
+| `POST /api/v1/chambers/{chamberId}/burn` | `chambers:burn` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404` | Immediately destroys the Kasm CE session (`destroy_kasm`, `force: true`) or legacy container (`{ reason? }`) and logs `chamber.burn`. |
+
+## Microsoft Sentinel SOAR & Audit Ledger
+
+| Method & Path | Required Permission | Allowed Roles | Responses | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST /api/v1/sentinel/incidents/ingest` | Valid HMAC-SHA256 OR `sentinel:ingest` | Sentinel Playbook (HMAC), `SoarAutomation`, `PlatformAdmin` | `200 OK`, `400`, `401`, `403` | Ingests Sentinel Incident webhook, runs automated triage/enrichment/optional detonation, and optionally writes back comments & STIX TI. Rejects replayed HMAC signatures (`401`, `TM-05`). |
+| `POST /api/v1/sentinel/cases/{caseId}/writeback` | `sentinel:writeback` | `SocAnalyst`+ | `200 OK`, `401`, `403`, `404` | Posts sanitised Markdown summary comment & STIX 2.1 indicators back to Sentinel and logs `sentinel.writeback`. |
+| `GET /api/v1/audit?limit=100&afterSequenceId=` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Returns hash-chained audit entries (`limit` `1–1000`) plus `chainHealth` verification summary. |
+| `GET /api/v1/audit/verify` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Cryptographically re-verifies every row in the SHA-256 audit hash chain. |
+| `GET /api/v1/audit/export/cef?limit=500` | `audit:export` | `SocAnalyst`, `DetonationOperator`, `PlatformAdmin` | `200 OK` (`text/plain`), `401`, `403` | Exports up to 5,000 audit entries in ArcSight / Sentinel CEF v0 format. |
+| `POST /api/v1/audit/ship-sentinel?limit=200` | `admin:audit_ship` | **`PlatformAdmin` only** | `200 OK`, `401`, `403` | Ships up to 1,000 recent audit entries on demand to Azure Monitor DCR (`Custom-NineLivesAudit_CL`). |

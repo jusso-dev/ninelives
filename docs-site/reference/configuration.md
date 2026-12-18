@@ -1,0 +1,87 @@
+# Configuration & Environment Variables Reference
+
+NineLives binds strongly typed configuration sections defined in `NineLivesOptions.cs` using standard ASP.NET Core double-underscore (`Section__Key`) environment variables or `appsettings.json`.
+
+## `Security` (`NineLivesSecurityOptions`)
+
+| Config Key (`Security__*`) | Default | Description |
+| :--- | :--- | :--- |
+| `SessionEncryptionKeyBase64` | *(ephemeral in dev)* | **Required in production.** Base64-encoded 32-byte (256-bit) master key for AES-256-GCM session & chamber tokens (`openssl rand -base64 32`). |
+| `SessionCookieName` | `__Host-ninelives_session` | Encrypted session cookie name. `__Host-` enforces `Secure`, `Path=/`, and host-only scope. |
+| `ChamberCookieName` | `__Host-ninelives_chamber` | Encrypted short-lived chamber access cookie issued during `/token` and `/authorize`. |
+| `SessionTtlMinutes` | `480` | Authenticated user session lifetime in minutes (clamped `5–1440`, default 8 hours). |
+| `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
+| `RequireAuthForMetrics` | `false` *(code default)* / `true` *(recommended)* | When `true`, `/metrics` requires `audit:read` authentication (`TM-06`). |
+| `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). |
+| `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
+| `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |
+| `RateLimitRequestsPerMinute` | `120` | Per-client-IP API rate limit window. |
+| `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. |
+| `AllowedCorsOrigins` | `[]` | Explicit CORS origin allowlist (empty by default for same-origin portal). |
+
+## `Saml2` (`Saml2Options`)
+
+| Config Key (`Saml2__*`) | Default | Description |
+| :--- | :--- | :--- |
+| `Enabled` | `true` | Enables SAML 2.0 Service Provider endpoints (`/saml/login`, `/saml/acs`, `/saml/metadata`, `/saml/slo`). |
+| `EntityId` | `https://ninelives.local/saml/metadata` | SAML SP Entity ID registered in Entra ID / IdP. |
+| `AssertionConsumerServiceUrl` | `https://ninelives.local/saml/acs` | SAML ACS Reply URL. |
+| `SingleLogoutUrl` | `https://ninelives.local/saml/slo` | SAML Single Logout URL. |
+| `IdpEntityId` | `""` | Identity Provider Entity ID (e.g., `https://sts.windows.net/<TENANT-GUID>/`). |
+| `IdpSsoUrl` | `""` | Identity Provider SSO Redirect URL. |
+| `IdpSloUrl` | `""` | Identity Provider Single Logout URL. |
+| `IdpSigningCertificatesPem__0` *(list)* | `[]` | One or more pinned X.509 PEM/Base64 IdP signing certificates (supports zero-downtime cert rotation). |
+| `ClockSkewSeconds` | `120` | Allowed clock skew when validating `NotBefore` / `NotOnOrAfter`. |
+| `AuthnRequestTtlMinutes` | `10` | Expiry window for pending SP-initiated `InResponseTo` request IDs. |
+| `AllowIdpInitiated` | `false` | Keep `false` in production to enforce SP-initiated `InResponseTo` correlation. |
+| `RequireMappedRole` | `false` *(code default)* / `true` *(production)* | Fail closed (`401`) if a SAML user matches zero `GroupToRoleMap`, `AppRolePrefix`, or direct role claims. |
+| `AppRolePrefix` | `NineLives.` | Prefix stripped from Entra ID App Role claims (e.g., `NineLives.DetonationOperator`). |
+| `DefaultRole` | `SocViewer` | Fallback role used only when `RequireMappedRole=false`. |
+| `GroupToRoleMap__<GUID>` | `{}` | Maps Entra ID Security Group Object GUIDs or group names to NineLives RBAC roles. |
+
+## `Kasm` (`KasmOptions` — Primary Detonation Provider)
+
+| Config Key (`Kasm__*`) | Default | Description |
+| :--- | :--- | :--- |
+| `Enabled` | `true` | Uses Kasm Workspaces CE Developer API as the primary detonation chamber orchestrator. |
+| `BaseUrl` | `https://kasm:443` | Internal HTTPS base URL for Kasm Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`). |
+| `PublicBaseUrl` | `https://kasm.ninelives.local` | Browser-reachable Kasm URL prefixed to relative `kasm_url` paths returned by `request_kasm`. |
+| `ApiKey` / `ApiKeySecret` | `""` | Kasm Developer API credentials created under **Settings → Developers → Add API Key**. |
+| `DefaultUserId` | `""` | Optional Kasm User UUID; when empty, Kasm CE provisions an isolated anonymous session user. |
+| `FirefoxImageId`, `ChromiumImageId`, `TorImageId` | `""` | Optional explicit Kasm Workspace image UUIDs; when empty, auto-discovered via `get_images`. |
+| `EnableSharing` | `false` | Controls Kasm session sharing flag on `request_kasm`. |
+| `PollReadyTimeoutSeconds` / `PollIntervalMs` | `30` / `1000` | Readiness polling parameters waiting for `operational_status=running`. |
+| `DefaultTtlMinutes` / `MaxTtlMinutes` | `15` / `60` | Default and maximum session TTL before `ChamberReaperService` destroys the chamber. |
+| `MaxConcurrentChambers` | `5` | Maximum concurrent active/quarantined sessions (aligned with Kasm CE 5-session limit). |
+| `DryRunMode` | `false` | Simulates Kasm CE sessions without calling a live Kasm server (CI/E2E testing). |
+
+## `Neko` (`NekoOptions` — Optional Legacy Fallback)
+
+Used only when `Kasm__Enabled=false`:
+- `DockerApiBaseUrl` (`http://docker-proxy:2375`), `NetworkName` (`ninelives_detonation_net`), `EgressProxyUrl` (`http://egress-proxy:3128`)
+- `FirefoxImage`, `ChromiumImage`, `TorImage` (`ghcr.io/m1k1o/neko/*`)
+- `UdpPortPoolStart` (`52000`), `UdpPortPoolEnd` (`52199`), `UdpPortsPerChamber` (`10`)
+- Hard resource caps: `ContainerMemoryLimitBytes` (2 GiB), `ContainerNanoCpus` (2 vCPU), `ContainerPidsLimit` (512), `ShmSizeBytes` (2 GiB), `MaxConcurrentChambers` (`10`), `DryRunMode` (`false`).
+
+## `Cyberbro` (`CyberbroOptions`)
+
+| Config Key (`Cyberbro__*`) | Default | Description |
+| :--- | :--- | :--- |
+| `Enabled` | `true` | Enables Cyberbro CTI enrichment and the RBAC-gated `/cyberbro` live workbench proxy. |
+| `BaseUrl` | `http://cyberbro:5000` | Internal air-gapped Cyberbro endpoint on `ninelives_cti_egress_net`. |
+| `PollIntervalMs` / `TimeoutSeconds` | `1000` / `45` | Analysis polling cadence and request timeout. |
+| `DefaultEngines` | 9 engines | `reverse_dns`, `rdap_whois`, `ipquery`, `threatfox`, `urlhaus`, `virustotal`, `abuseipdb`, `google_safe_browsing`, `mde`. |
+
+## `Sentinel` (`SentinelOptions`) & `Storage` (`StorageOptions`)
+
+| Config Key | Default | Description |
+| :--- | :--- | :--- |
+| `Sentinel__Enabled` | `false` | Enables outbound Sentinel Incident Comments, STIX 2.1 TI upload, and DCR audit shipping. |
+| `Sentinel__WebhookHmacSecret` | `""` | Shared secret for HMAC-SHA256 inbound webhook verification (`TM-05`). |
+| `Sentinel__UseManagedIdentity` | `false` | Uses Azure Managed Identity instead of `TenantId`/`ClientId`/`ClientSecret`. |
+| `Sentinel__SubscriptionId`, `ResourceGroupName`, `WorkspaceName` | `""` | Target Microsoft Sentinel workspace coordinates. |
+| `Sentinel__DcrImmutableId`, `DceEndpoint`, `AuditStreamName` | `Custom-NineLivesAudit_CL` | Azure Monitor Logs Ingestion API target for tamper-evident audit shipping. |
+| `Sentinel__PublicPortalBaseUrl` | `https://ninelives.local` | Deep-link base URL included in Sentinel Incident Comments. |
+| `Storage__SqliteConnectionString` | `Data Source=/data/ninelives.db;Cache=Shared` | SQLite WAL store for cases, chambers, and hash-chained audit ledger. |
+| `Storage__AuditLogExportPath` | `/data/audit.jsonl` | Optional local append-only JSONL audit export mirror. |
+| `Storage__RetentionDays` | `90` | Local retention horizon in days. |

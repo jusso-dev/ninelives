@@ -33,6 +33,7 @@ data/
 # Deployment configs & documentation (not needed in API build context)
 deploy/
 docs/
+docs-site/
 docker-compose*.yml
 README.md
 SECURITY.md

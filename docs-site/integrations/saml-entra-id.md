@@ -1,0 +1,125 @@
+# Enterprise SAML 2.0 SSO & Microsoft Entra ID Setup
+
+NineLives ships with a zero-dependency, **.NET 11 Native AOT** SAML 2.0 Service Provider (`Saml2ServiceProvider`, `ExclusiveXmlCanonicalizer`, `XmlDsigVerifier`) hardened against XXE, XML Signature Wrapping (XSW 1–8), rogue `<KeyInfo>` certificate injection, and assertion replay attacks.
+
+## 1. Enterprise RBAC & Entra ID Mapping Overview
+
+NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**, or direct role claims to five least-privilege RBAC roles:
+
+| NineLives Role | Entra ID App Role Value | Granted Permissions | Recommended Entra ID Security Group |
+| :--- | :--- | :--- | :--- |
+| [`SocViewer`](/roles/soc-viewer) | `NineLives.SocViewer` | `cases:read`, `chambers:read`, `audit:read` | `SG-NineLives-SocViewer` |
+| [`SocAnalyst`](/roles/soc-analyst) | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
+| [`DetonationOperator`](/roles/detonation-operator) | `NineLives.DetonationOperator` | `SocAnalyst` + `chambers:launch`, `chambers:access`, `chambers:burn` | `SG-NineLives-DetonationOperator` |
+| [`SoarAutomation`](/roles/soar-automation) | `NineLives.SoarAutomation` | `cases:*`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `chambers:read/launch/burn`, `audit:read`, `sentinel:ingest/writeback` | *(HMAC + Scoped API Key / Workload App Role)* |
+| [`PlatformAdmin`](/roles/platform-admin) | `NineLives.PlatformAdmin` | All 16 permissions (including `chambers:quarantine`, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`) | `SG-NineLives-PlatformAdmin` |
+
+When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives resolves the **deduplicated union** of all assigned roles and permissions.
+
+## 2. Role Resolution Patterns & Fail-Closed Production Mode
+
+`Saml2ServiceProvider` inspects `Saml2:RoleAttributeNames` (`http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`, `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/role`, `http://schemas.xmlsoap.org/claims/Group`, `groups`, `roles`) and resolves roles via all three patterns:
+
+1. **Explicit `GroupToRoleMap`**: Maps Entra ID Security Group Object GUIDs (e.g., `11111111-2222-3333-4444-555555555555 → DetonationOperator`) or group display names (`SOC-Analysts → SocAnalyst`).
+2. **Entra ID App Role with `AppRolePrefix`** (default `NineLives.`): Automatically maps `NineLives.DetonationOperator → DetonationOperator` (case-insensitive).
+3. **Direct Valid `NineLivesRoles` Value**: Maps direct role names such as `SocAnalyst`.
+
+### Fail-Closed Authorisation (`Saml2__RequireMappedRole=true`)
+For all production deployments, set **`Saml2__RequireMappedRole=true`**:
+- Any authenticated IdP user with **zero** matching security group mappings, `NineLives.*` App Roles, or direct role claims is **rejected with HTTP `401` (`SamlValidationFailed`)** instead of falling back to `DefaultRole`.
+- When `Saml2__RequireMappedRole=false` (local dev only), unmapped users fall back to `Saml2__DefaultRole` (default `SocViewer`).
+
+## 3. Configuring Microsoft Entra ID
+
+### Step 1: Create the Enterprise Application
+1. Sign in to the [Microsoft Entra admin centre](https://entra.microsoft.com).
+2. Go to **Identity → Applications → Enterprise applications → New application**.
+3. Click **Create your own application**:
+   - **Name**: `NineLives Cyber SOAR`
+   - Select **Integrate any other application you don't find in the gallery (Non-gallery)** → **Create**.
+
+### Step 2: Configure Basic SAML 2.0 Settings
+1. Open the application → **Single sign-on → SAML**.
+2. **Fastest (Option A)**: Upload NineLives SP Metadata XML downloaded from `https://<your-ninelives-domain>/saml/metadata`.
+3. **Manual (Option B)**: Configure **Basic SAML Configuration**:
+   - **Identifier (Entity ID)**: `https://<your-ninelives-domain>/saml/metadata`
+   - **Reply URL (ACS URL)**: `https://<your-ninelives-domain>/saml/acs`
+   - **Sign on URL (Optional)**: `https://<your-ninelives-domain>/saml/login`
+   - **Logout URL (Optional)**: `https://<your-ninelives-domain>/saml/slo`
+
+### Step 3A: Configure Entra ID App Roles (`NineLives.*`, Recommended)
+1. Open **App registrations → NineLives Cyber SOAR → App roles → Create app role**.
+2. Create an App Role (Allowed member types: **Users/Groups**) for each exact **Value**:
+   - `NineLives.SocViewer`
+   - `NineLives.SocAnalyst`
+   - `NineLives.DetonationOperator`
+   - `NineLives.SoarAutomation`
+   - `NineLives.PlatformAdmin`
+3. Entra ID automatically emits assigned App Role values under `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`.
+4. Under **Enterprise applications → NineLives Cyber SOAR → Users and groups → Add user/group**, assign each security group or user to the corresponding App Role.
+
+### Step 3B: Configure Security Group Object GUID Claims (Alternative / Combined)
+1. Edit **Attributes & Claims**:
+   - Ensure `Unique User Identifier (Name ID)` maps to `user.userprincipalname` or `user.mail`.
+   - Click **Add a group claim** → select **Groups assigned to the application** (avoids overage claims in large tenants) → Source attribute: **`Group ID`**.
+2. Assign `SG-NineLives-PlatformAdmin`, `SG-NineLives-DetonationOperator`, `SG-NineLives-SocAnalyst`, and `SG-NineLives-SocViewer` to the Enterprise Application.
+
+### Step 4: Pin the IdP Signing Certificate & Endpoints
+1. In **SAML Certificates**, download **Certificate (Base64)** (`.cer` / PEM).
+2. Copy **Login URL** (`SAML2_IDP_SSO_URL`), **Microsoft Entra Identifier** (`SAML2_IDP_ENTITY_ID`), and **Logout URL** (`SAML2_IDP_SLO_URL`).
+3. Configure `.env` / Azure Key Vault secrets:
+
+```dotenv
+SAML2_ENABLED=true
+SAML2_ENTITY_ID=https://soar.example.com/saml/metadata
+SAML2_ACS_URL=https://soar.example.com/saml/acs
+SAML2_SLO_URL=https://soar.example.com/saml/slo
+SAML2_IDP_ENTITY_ID=https://sts.windows.net/<TENANT-GUID>/
+SAML2_IDP_SSO_URL=https://login.microsoftonline.com/<TENANT-GUID>/saml2
+SAML2_IDP_SLO_URL=https://login.microsoftonline.com/<TENANT-GUID>/saml2
+SAML2_IDP_SIGNING_CERT_PEM=-----BEGIN CERTIFICATE-----\nMIID...\n-----END CERTIFICATE-----
+SAML2_ALLOW_IDP_INITIATED=false
+SAML2_REQUIRE_MAPPED_ROLE=true
+SAML2_APP_ROLE_PREFIX=NineLives.
+SAML2_DEFAULT_ROLE=SocViewer
+```
+
+4. Optionally map Entra ID Security Group GUIDs via environment variables:
+
+```yaml
+services:
+  ninelives-api:
+    environment:
+      Saml2__RequireMappedRole: "true"
+      Saml2__AppRolePrefix: "NineLives."
+      Saml2__GroupToRoleMap__11111111-1111-1111-1111-111111111111: PlatformAdmin
+      Saml2__GroupToRoleMap__22222222-2222-2222-2222-222222222222: DetonationOperator
+      Saml2__GroupToRoleMap__33333333-3333-3333-3333-333333333333: SocAnalyst
+      Saml2__GroupToRoleMap__44444444-4444-4444-4444-444444444444: SocViewer
+```
+
+## 4. Zero-Downtime Signing Certificate Rotation
+
+`Saml2Options.IdpSigningCertificatesPem` accepts a **list** of pinned X.509 certificates so you can rotate expiring certificates with zero analyst downtime:
+
+1. Create the new SAML signing certificate in Entra ID (keep it inactive initially).
+2. Add the new Base64 PEM certificate as index `1` alongside the active certificate at index `0`:
+   ```yaml
+   Saml2__IdpSigningCertificatesPem__0: "${OLD_CERT_PEM}"
+   Saml2__IdpSigningCertificatesPem__1: "${NEW_CERT_PEM}"
+   ```
+3. Restart `ninelives-api` so both certificates are trusted simultaneously.
+4. Activate the new signing certificate in Entra ID and test SSO sign-in.
+5. Remove the old certificate (`__0`), shift the new certificate to `__0`, and restart.
+
+## 5. Local Development Testing with `test-saml-idp`
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+- Extract test IdP metadata: `curl -s http://localhost:8081/simplesaml/saml2/idp/metadata.php`
+- Visit `http://localhost:8080/saml/login` and sign in with:
+  - **`user1` / `user1pass`** → `group1` → **`SocAnalyst`**
+  - **`user2` / `user2pass`** → `group2` → **`PlatformAdmin`**
+- Verify your active session and resolved permissions at `GET /api/v1/auth/status` or `GET /api/v1/rbac/me`.

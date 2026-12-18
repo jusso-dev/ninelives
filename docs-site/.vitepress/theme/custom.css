@@ -1,0 +1,378 @@
+/* NineLives Enterprise Control Plane Documentation Theme
+ * Mirrors OKLCH Enterprise Neutral & Cobalt tokens from design.md
+ */
+
+:root {
+  --vp-c-brand-1: #0c66e4;
+  --vp-c-brand-2: #0055cc;
+  --vp-c-brand-3: #1d7afc;
+  --vp-c-brand-soft: rgba(12, 102, 228, 0.1);
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f4f5f7;
+  --vp-c-bg-soft: #fafbfc;
+
+  --vp-c-text-1: #172b4d;
+  --vp-c-text-2: #44546f;
+  --vp-c-text-3: #626f86;
+
+  --vp-c-border: #dfe1e6;
+  --vp-c-divider: #dfe1e6;
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #0c66e4 15%, #172b4d 85%);
+  --vp-home-hero-image-background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(12, 102, 228, 0.22) 0%,
+    rgba(249, 115, 22, 0.1) 50%,
+    transparent 74%
+  );
+  --vp-home-hero-image-filter: blur(44px);
+
+  --nl-ok: #1f845a;
+  --nl-ok-soft: #dffcf0;
+  --nl-warn: #974f0c;
+  --nl-warn-soft: #fff7d6;
+  --nl-danger: #ae2e24;
+  --nl-danger-soft: #ffeceb;
+  --nl-purple: #5e4db2;
+  --nl-purple-soft: #f3f0ff;
+}
+
+.dark {
+  --vp-c-brand-1: #579dff;
+  --vp-c-brand-2: #85b8ff;
+  --vp-c-brand-3: #388bff;
+  --vp-c-brand-soft: rgba(87, 157, 255, 0.16);
+
+  --vp-c-bg: #0f172a;
+  --vp-c-bg-alt: #0b1120;
+  --vp-c-bg-soft: #162033;
+
+  --vp-c-text-1: #e2e8f0;
+  --vp-c-text-2: #94a3b8;
+  --vp-c-text-3: #64748b;
+
+  --vp-c-border: #24324a;
+  --vp-c-divider: #1e293b;
+
+  --vp-home-hero-name-background: linear-gradient(120deg, #579dff 20%, #f59e0b 90%);
+
+  --nl-ok: #4bce97;
+  --nl-ok-soft: rgba(31, 132, 90, 0.22);
+  --nl-warn: #f5cd47;
+  --nl-warn-soft: rgba(151, 79, 12, 0.25);
+  --nl-danger: #f87168;
+  --nl-danger-soft: rgba(174, 46, 36, 0.25);
+  --nl-purple: #b8acf6;
+  --nl-purple-soft: rgba(94, 77, 178, 0.25);
+}
+
+/* Rounded enterprise emblem for hero logo */
+.VPHero .image-src {
+  border-radius: 24px;
+  box-shadow: 0 20px 50px rgba(9, 30, 66, 0.22);
+}
+
+/* Crisp screenshot framing */
+.nl-screenshot-figure {
+  margin: 1.5rem 0 2rem;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--vp-c-bg-soft);
+  box-shadow: 0 4px 16px rgba(9, 30, 66, 0.08);
+}
+
+.nl-screenshot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.95rem;
+  border-bottom: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-alt);
+  font-size: 0.82rem;
+}
+
+.nl-screenshot-title {
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.nl-screenshot-img-wrap {
+  padding: 0.65rem;
+  background: var(--vp-c-bg);
+}
+
+.nl-screenshot-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-border);
+  cursor: zoom-in;
+}
+
+.nl-screenshot-caption {
+  padding: 0.65rem 0.95rem;
+  border-top: 1px solid var(--vp-c-border);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--vp-c-text-2);
+  background: var(--vp-c-bg-soft);
+}
+
+/* Role & Permission badges */
+.nl-badge-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+.nl-badge-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vp-c-text-3);
+  margin-right: 0.2rem;
+}
+
+.nl-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-family: var(--vp-font-family-mono);
+  text-decoration: none !important;
+  border: 1px solid transparent;
+  transition: opacity 0.15s ease;
+}
+
+.nl-role-pill:hover {
+  opacity: 0.85;
+}
+
+.nl-role-viewer {
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  border-color: var(--vp-c-border);
+}
+
+.nl-role-analyst {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  border-color: rgba(12, 102, 228, 0.25);
+}
+
+.nl-role-operator {
+  background: var(--nl-ok-soft);
+  color: var(--nl-ok);
+  border-color: rgba(31, 132, 90, 0.25);
+}
+
+.nl-role-soar {
+  background: var(--nl-purple-soft);
+  color: var(--nl-purple);
+  border-color: rgba(94, 77, 178, 0.25);
+}
+
+.nl-role-admin {
+  background: var(--nl-warn-soft);
+  color: var(--nl-warn);
+  border-color: rgba(151, 79, 12, 0.3);
+}
+
+.nl-perm-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 5px;
+  font-size: 0.74rem;
+  font-family: var(--vp-font-family-mono);
+  background: var(--vp-c-bg-alt);
+  border: 1px solid var(--vp-c-border);
+  color: var(--vp-c-text-1);
+}
+
+/* Interactive RBAC Matrix Explorer */
+.nl-matrix-card {
+  margin: 1.25rem 0 1.75rem;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--vp-c-bg);
+}
+
+.nl-matrix-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-alt);
+}
+
+.nl-matrix-search {
+  flex: 1 1 220px;
+  max-width: 340px;
+  padding: 0.42rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 0.86rem;
+}
+
+.nl-matrix-search:focus {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 1px;
+}
+
+.nl-matrix-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.nl-matrix-filter-btn {
+  padding: 0.28rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nl-matrix-filter-btn.is-active {
+  background: var(--vp-c-brand-1);
+  border-color: var(--vp-c-brand-1);
+  color: #ffffff;
+}
+
+.nl-matrix-table-wrap {
+  overflow-x: auto;
+}
+
+.nl-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 !important;
+  font-size: 0.84rem;
+}
+
+.nl-matrix-table th,
+.nl-matrix-table td {
+  padding: 0.58rem 0.75rem;
+  border-bottom: 1px solid var(--vp-c-border);
+  text-align: left;
+}
+
+.nl-matrix-table th {
+  background: var(--vp-c-bg-soft);
+  font-weight: 700;
+  color: var(--vp-c-text-1);
+  white-space: nowrap;
+}
+
+.nl-matrix-table td.nl-center,
+.nl-matrix-table th.nl-center {
+  text-align: center;
+}
+
+.nl-check-yes {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--nl-ok-soft);
+  color: var(--nl-ok);
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+
+.nl-check-no {
+  color: var(--vp-c-text-3);
+  opacity: 0.45;
+  font-size: 0.82rem;
+}
+
+/* Gallery grid */
+.nl-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 1.25rem;
+  margin: 1.25rem 0 2rem;
+}
+
+.nl-gallery-grid .nl-screenshot-figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nl-gallery-grid .nl-screenshot-caption {
+  flex: 1;
+}
+
+/* Role quick-cards on landing page */
+.nl-role-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem;
+  margin: 1.25rem 0 2rem;
+}
+
+.nl-role-card {
+  display: block;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+  text-decoration: none !important;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.nl-role-card:hover {
+  border-color: var(--vp-c-brand-1);
+  transform: translateY(-2px);
+}
+
+.nl-role-card h4 {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.96rem;
+  color: var(--vp-c-text-1);
+}
+
+.nl-role-card p {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.48;
+  color: var(--vp-c-text-2);
+}
+
+/* Medium zoom z-index above VitePress nav */
+.medium-zoom-overlay,
+.medium-zoom-image--opened {
+  z-index: 999 !important;
+}
+
+/* Wider doc container for high-density tables & screenshots */
+@media (min-width: 1440px) {
+  .VPDoc:not(.has-aside) .content-container {
+    max-width: 1080px;
+  }
+}

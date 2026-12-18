@@ -1,0 +1,16 @@
+{
+  "name": "ninelives-docs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Exhaustive GitHub Pages documentation site for NineLives Cyber SOAR",
+  "scripts": {
+    "docs:dev": "vitepress dev .",
+    "docs:build": "vitepress build .",
+    "docs:preview": "vitepress preview ."
+  },
+  "devDependencies": {
+    "medium-zoom": "^1.1.0",
+    "vitepress": "^1.6.3"
+  }
+}
