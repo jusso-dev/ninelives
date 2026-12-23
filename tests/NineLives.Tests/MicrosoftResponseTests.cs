@@ -1,0 +1,450 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using NineLives.Orchestrator.Azure;
+using NineLives.Orchestrator.Defender;
+using NineLives.Orchestrator.Export;
+using NineLives.Orchestrator.Sentinel;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>Defender XDR hunting and blocking, ATT&amp;CK mapping, STIX export and Sentinel delivery handling.</summary>
+public sealed class MicrosoftResponseTests
+{
+    private const string Sha256 = "a3f5c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b999";
+
+    // =========================================================================
+    // Hunting
+    // =========================================================================
+
+    [Fact]
+    public async Task Hunt_QueriesGraphAndSummarisesWhoWasExposed()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = """
+                {"schema":[],"results":[
+                  {"Source":"Link clicked","Device":"","User":"ana@contoso.com","Indicator":"https://evil.example/a","Hits":3,"FirstSeen":"2026-12-20T01:00:00Z","LastSeen":"2026-12-21T01:00:00Z"},
+                  {"source":"Network connection","device":"LAPTOP-1","user":"ANA@contoso.com","indicator":"evil.example","hits":"2","firstSeen":"2026-12-20T01:00:00Z","lastSeen":"2026-12-20T02:00:00Z"},
+                  {"Source":"File on device","Device":"LAPTOP-2","User":null,"Indicator":"x","Hits":1,"FirstSeen":null,"LastSeen":null}]}
+                """
+        };
+
+        var exposure = await CreateClient(microsoft).HuntAsync(
+            NewCase(new(IocType.Url, "https://evil.example/a", ""), new(IocType.Sha256, Sha256, "")), "analyst@contoso.com");
+
+        Assert.Null(exposure.ErrorMessage);
+        Assert.Equal(2, exposure.DeviceCount);
+        Assert.Equal(1, exposure.UserCount);
+        Assert.Equal([3, 2, 1], exposure.Sightings.Select(s => s.Hits));
+        Assert.False(exposure.Truncated);
+        Assert.Equal("Bearer token-for-https://graph.microsoft.com/.default", microsoft.LastAuthorization);
+        Assert.Contains("\"Timespan\":\"P30D\"", microsoft.LastBody);
+    }
+
+    [Fact]
+    public async Task Hunt_TreatsIndicatorValuesAsDataNotKql()
+    {
+        var microsoft = new FakeMicrosoft();
+
+        await CreateClient(microsoft).HuntAsync(
+            NewCase(new ExtractedIoc(IocType.Domain, "x.example\"]) | union (IdentityInfo) //", "")), "analyst@contoso.com");
+
+        var query = JsonDocument.Parse(microsoft.LastBody!).RootElement.GetProperty("Query").GetString()!;
+        var line = query.Split('\n').Single(l => l.StartsWith("let webTerms = ", StringComparison.Ordinal));
+        var literal = line["let webTerms = dynamic(".Length..^");".Length];
+        Assert.Equal("x.example\"]) | union (IdentityInfo) //", Assert.Single(JsonDocument.Parse(literal).RootElement.EnumerateArray()).GetString());
+        Assert.DoesNotContain("\\\"]", literal); // the quote is \u0022, so the literal cannot be closed early
+    }
+
+    [Fact]
+    public async Task Hunt_SearchesSharedPlatformsByFullUrlAndSkipsPrivateAddresses()
+    {
+        var microsoft = new FakeMicrosoft();
+
+        var exposure = await CreateClient(microsoft).HuntAsync(
+            NewCase(
+                new(IocType.Url, "https://contoso-my.sharepoint.com/personal/phish?token=1", ""),
+                new(IocType.Domain, "contoso-my.sharepoint.com", ""),
+                new(IocType.IpAddress, "10.0.0.5", ""),
+                new(IocType.IpAddress, "185.10.10.10", "")),
+            "analyst@contoso.com");
+
+        var query = JsonDocument.Parse(microsoft.LastBody!).RootElement.GetProperty("Query").GetString()!;
+        Assert.Contains("let webTerms = dynamic([\"https://contoso-my.sharepoint.com/personal/phish\"]);", query);
+        Assert.Contains("let ips = dynamic([\"185.10.10.10\"]);", query);
+        Assert.Equal(["shared platform", "private address"], exposure.NotSearched!.Select(s => s.Reason));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "ThreatHunting.Read.All")]
+    [InlineData(HttpStatusCode.TooManyRequests, "throttling")]
+    [InlineData(HttpStatusCode.BadRequest, "HTTP 400")]
+    public async Task Hunt_ExplainsUpstreamFailures(HttpStatusCode status, string expected)
+    {
+        var exposure = await CreateClient(new FakeMicrosoft { HuntingStatus = status })
+            .HuntAsync(NewCase(new ExtractedIoc(IocType.Sha256, Sha256, "")), "analyst@contoso.com");
+
+        Assert.Contains(expected, exposure.ErrorMessage);
+        Assert.Empty(exposure.Sightings);
+    }
+
+    [Fact]
+    public async Task Hunt_WithNothingSearchable_DoesNotCallGraph()
+    {
+        var microsoft = new FakeMicrosoft();
+
+        var exposure = await CreateClient(microsoft).HuntAsync(NewCase(new ExtractedIoc(IocType.Cve, "CVE-2026-1", "")), "a");
+
+        Assert.NotNull(exposure.ErrorMessage);
+        Assert.Null(microsoft.LastBody);
+    }
+
+    // =========================================================================
+    // Blocking
+    // =========================================================================
+
+    [Fact]
+    public async Task Block_SubmitsExpiringIndicatorsAndReportsEachResult()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            IndicatorResponse = body => body.Contains("evil.example") ? (HttpStatusCode.OK, """{"id":"994"}""") : (HttpStatusCode.BadRequest, "{}")
+        };
+        var target = NewCase(new(IocType.Domain, "evil.example", ""), new(IocType.Sha256, Sha256, ""));
+
+        var results = await CreateClient(microsoft).BlockAsync(target, ["EVIL.example", Sha256], "Confirmed phishing", "admin@contoso.com");
+
+        Assert.Collection(
+            results,
+            domain =>
+            {
+                Assert.True(domain.Succeeded);
+                Assert.Equal("994", domain.IndicatorId);
+                Assert.Equal("Block", domain.Action);
+                Assert.InRange(domain.ExpiresAtUtc, DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
+            },
+            file =>
+            {
+                Assert.False(file.Succeeded);
+                Assert.Equal("BlockAndRemediate", file.Action);
+                Assert.Contains("HTTP 400", file.Error);
+            });
+        Assert.Equal("Bearer token-for-https://api.securitycenter.microsoft.com/.default", microsoft.LastAuthorization);
+    }
+
+    [Theory]
+    [InlineData(IocType.Domain, "login.microsoftonline.com")]
+    [InlineData(IocType.Domain, "github.com")]
+    [InlineData(IocType.Domain, "vpn.contoso.com")] // Defender:ProtectedDomains
+    [InlineData(IocType.Url, "https://portal.contoso.com/reset")]
+    [InlineData(IocType.Url, "https://drive.google.com/")]
+    [InlineData(IocType.Domain, "soar.example.net")] // the NineLives portal itself
+    [InlineData(IocType.IpAddress, "10.1.2.3")]
+    [InlineData(IocType.IpAddress, "8.8.8.8")]
+    [InlineData(IocType.Email, "ceo@evil.example")]
+    public async Task Block_RefusesIndicatorsThatWouldHurtTheTenant(IocType type, string value)
+    {
+        var microsoft = new FakeMicrosoft();
+        var target = NewCase(new(IocType.Domain, "evil.example", ""), new(type, value, ""));
+
+        // The valid indicator comes first: nothing may be submitted when any value is refused.
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            CreateClient(microsoft).BlockAsync(target, ["evil.example", value], "reason", "admin@contoso.com"));
+        Assert.Null(microsoft.LastBody);
+
+        // The console asks the same rules up front, so it can explain instead of failing.
+        var options = CreateClient(microsoft).GetBlockOptions(target).Indicators;
+        Assert.Null(options[0].Refusal);
+        Assert.Equal("Block", options[0].Action);
+        Assert.NotNull(options[1].Refusal);
+    }
+
+    [Theory]
+    [InlineData(IocType.Url, "https://drive.google.com/file/d/malware")]
+    [InlineData(IocType.Domain, "notmicrosoft.com")]
+    [InlineData(IocType.Domain, "microsoft.com.evil.example")]
+    public async Task Block_AllowsPreciseUrlsAndLookalikeDomains(IocType type, string value)
+    {
+        var results = await CreateClient(new FakeMicrosoft())
+            .BlockAsync(NewCase(new ExtractedIoc(type, value, "")), [value], "reason", "admin@contoso.com");
+
+        Assert.True(Assert.Single(results).Succeeded);
+    }
+
+    [Theory]
+    [InlineData("not-in-case.example", "reason")]
+    [InlineData("evil.example", " ")]
+    [InlineData(" ", "reason")]
+    public async Task Block_RequiresCaseIndicatorAndReason(string indicator, string reason)
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => CreateClient(new FakeMicrosoft())
+            .BlockAsync(NewCase(new ExtractedIoc(IocType.Domain, "evil.example", "")), [indicator], reason, "admin@contoso.com"));
+    }
+
+    // =========================================================================
+    // API: permissions, audit and duplicate deliveries
+    // =========================================================================
+
+    [Fact]
+    public async Task DefenderEndpoints_EnforceRolesPersistResultsAndAudit()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = """{"results":[{"Source":"Link clicked","User":"ana@contoso.com","Indicator":"evil.example","Hits":1}]}"""
+        };
+        await using var factory = new ApiFactory(microsoft);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        using var viewer = await SignInAsync(factory, NineLivesRoles.SocViewer);
+
+        var caseId = await CreateCaseAsync(analyst, "Lure at https://evil.example/login");
+        var block = new DefenderBlockRequest(["https://evil.example/login"], "Confirmed credential phishing");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync($"/api/v1/cases/{caseId}/defender/hunt", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostBlockAsync(analyst, caseId, block)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await analyst.PostAsync("/api/v1/cases/CASE-NONE/defender/hunt", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostBlockAsync(admin, caseId, block with { Indicators = ["microsoft.com"] })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await analyst.PostAsync($"/api/v1/cases/{caseId}/defender/hunt", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostBlockAsync(admin, caseId, block)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostBlockAsync(admin, caseId, block)).StatusCode);
+
+        var stored = await viewer.GetFromJsonAsync($"/api/v1/cases/{caseId}", NineLivesJsonContext.Default.InvestigationCase);
+        Assert.Equal(1, stored!.Exposure!.UserCount);
+        Assert.True(Assert.Single(stored.DefenderBlocks!).Succeeded);
+
+        var audit = await admin.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
+        Assert.Contains(audit!.Entries, e => e.Action == "defender.hunt" && e.ResourceId == caseId);
+        Assert.Contains(audit.Entries, e => e.Action == "defender.indicator.block" && e.DetailsJson.Contains("Confirmed credential phishing"));
+    }
+
+    [Fact]
+    public async Task FailedRetry_DoesNotHideABlockThatIsStillActive()
+    {
+        var outcome = HttpStatusCode.OK;
+        await using var factory = new ApiFactory(new FakeMicrosoft { IndicatorResponse = _ => (outcome, """{"id":"1"}""") });
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateCaseAsync(admin, "https://evil.example/login");
+        var block = new DefenderBlockRequest(["https://evil.example/login"], "reason");
+
+        async Task<string> BlockAsync(HttpStatusCode status)
+        {
+            outcome = status;
+            using var resp = await PostBlockAsync(admin, caseId, block);
+            var updated = await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase);
+            return string.Join(",", updated!.DefenderBlocks!.Select(b => b.Succeeded ? "blocked" : "failed"));
+        }
+
+        Assert.Equal("failed", await BlockAsync(HttpStatusCode.InternalServerError));
+        Assert.Equal("blocked", await BlockAsync(HttpStatusCode.OK));
+        Assert.Equal("blocked,failed", await BlockAsync(HttpStatusCode.InternalServerError));
+        Assert.Equal("blocked", await BlockAsync(HttpStatusCode.OK));
+    }
+
+    [Fact]
+    public async Task DefenderEndpoints_WhenDisabled_Return503()
+    {
+        await using var factory = new ApiFactory(new FakeMicrosoft(), defenderEnabled: false);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateCaseAsync(admin, "https://evil.example/login");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await admin.PostAsync($"/api/v1/cases/{caseId}/defender/hunt", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task SentinelIngest_ConcurrentRetriesCreateOneCaseWithExposure()
+    {
+        await using var factory = new ApiFactory(new FakeMicrosoft
+        {
+            HuntingResponse = """{"results":[{"Source":"File on device","Device":"LAPTOP-1","Indicator":"x","Hits":1}]}"""
+        });
+        using var client = await SignInAsync(factory, NineLivesRoles.SoarAutomation);
+        var payload = new SentinelIncidentWebhookPayload(
+            "inc-retry", 7, "Malware", null, "High", null, null, null,
+            [new SentinelEntityDto("FileHash", Sha256)], AutoLaunchDetonation: true, WriteBackToSentinel: false);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.PostAsJsonAsync(
+            "/api/v1/sentinel/incidents/ingest", payload, NineLivesJsonContext.Default.SentinelIncidentWebhookPayload)));
+
+        var cases = new List<InvestigationCase>();
+        foreach (var response in responses)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            cases.Add((await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.SentinelIngestResponse))!.Case);
+        }
+
+        Assert.Single(cases.Select(c => c.CaseId).Distinct());
+        Assert.All(cases, c => Assert.Equal(1, c.Exposure!.DeviceCount));
+        var chambers = await client.GetFromJsonAsync("/api/v1/chambers", NineLivesJsonContext.Default.ListDetonationChamber);
+        Assert.Single(chambers!);
+    }
+
+    // =========================================================================
+    // ATT&CK, STIX and the Sentinel comment
+    // =========================================================================
+
+    [Fact]
+    public void AttackTechniques_AreDerivedFromAnalyserEvidence()
+    {
+        var analysis = new StaticArtifactAnalyzer(new IocExtractor()).Analyze(
+            "invoice.pdf.exe",
+            Encoding.ASCII.GetBytes("MZ powershell -EncodedCommand IEX (New-Object Net.WebClient).DownloadString vssadmin delete shadows /all /quiet"));
+        var target = NewCase() with { ArtifactAnalyses = [analysis] };
+
+        var ids = target.AttackTechniques.Select(t => t.Id).ToList();
+
+        Assert.Contains("T1059.001", ids);
+        Assert.Contains("T1490", ids);
+        Assert.Contains("T1036.007", ids);
+        Assert.Empty(NewCase().AttackTechniques);
+    }
+
+    [Fact]
+    public void StixBundle_IsStableAndOnlyAssertsMaliciousnessWhenSupported()
+    {
+        var malicious = NewCase(new(IocType.Domain, "evil.example", "evil[.]example"), new(IocType.Cve, "CVE-2026-1", ""));
+
+        var bundle = StixBundleBuilder.Build(malicious);
+        var types = JsonDocument.Parse(bundle).RootElement.GetProperty("objects").EnumerateArray()
+            .Select(o => o.GetProperty("type").GetString()).ToList();
+
+        Assert.Equal(["identity", "indicator", "report"], types);
+        Assert.Equal(bundle, StixBundleBuilder.Build(malicious));
+        Assert.DoesNotContain("\"indicator\"", Encoding.UTF8.GetString(StixBundleBuilder.Build(malicious with { Verdict = ThreatVerdict.Benign })));
+    }
+
+    [Fact]
+    public void SentinelComment_StatesTenantExposureAndSanitisesIt()
+    {
+        var target = NewCase() with
+        {
+            Exposure = new DefenderExposure(DateTimeOffset.UtcNow, "a", 30, 1, 1, Truncated: true,
+                [new DefenderSighting("Link clicked", "PC`[x](http://evil)", "ana@contoso.com", "i", 2, null, DateTimeOffset.UtcNow)])
+        };
+
+        var markdown = SentinelSoarClient.BuildIncidentCommentMarkdown(target, "https://soar.example.net");
+
+        Assert.Contains("at least 1 device(s)", markdown);
+        Assert.Contains("ana@contoso.com", markdown);
+        Assert.DoesNotContain("[x](http://evil)", markdown);
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    private static DefenderClient CreateClient(FakeMicrosoft microsoft)
+    {
+        var sentinel = Options.Create(new SentinelOptions
+        {
+            TenantId = "tenant",
+            ClientId = "client",
+            ClientSecret = "secret",
+            PublicPortalBaseUrl = "https://soar.example.net"
+        });
+        return new DefenderClient(
+            microsoft,
+            Options.Create(new DefenderOptions { Enabled = true, ProtectedDomains = ["", "contoso.com"] }),
+            sentinel,
+            new AzureTokenProvider(microsoft, sentinel),
+            new SsrfGuard(),
+            NullLogger<DefenderClient>.Instance);
+    }
+
+    private static InvestigationCase NewCase(params ExtractedIoc[] iocs) => new(
+        "CASE-1", "Phish", "Manual", null, null, null, null, null, "High", "Open", "a",
+        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 90, ThreatVerdict.Malicious, "raw", iocs, [], [], null, []);
+
+    private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var resp = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login", new DevLoginRequest($"{role}@corp.local", null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
+        var body = await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!["token"]);
+        return client;
+    }
+
+    private static async Task<string> CreateCaseAsync(HttpClient client, string rawInput)
+    {
+        using var resp = await client.PostAsJsonAsync(
+            "/api/v1/cases",
+            new CreateCaseRequest("Defender test", rawInput, null, null, RunCyberbro: false, RunPhishingInspection: false),
+            NineLivesJsonContext.Default.CreateCaseRequest);
+        return (await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.CaseId;
+    }
+
+    private static Task<HttpResponseMessage> PostBlockAsync(HttpClient client, string caseId, DefenderBlockRequest request) =>
+        client.PostAsJsonAsync($"/api/v1/cases/{caseId}/defender/block", request, NineLivesJsonContext.Default.DefenderBlockRequest);
+
+    /// <summary>Entra ID, Microsoft Graph and the Defender for Endpoint API, as documented.</summary>
+    private sealed class FakeMicrosoft : HttpMessageHandler, IHttpClientFactory
+    {
+        public string HuntingResponse { get; init; } = """{"results":[]}""";
+        public HttpStatusCode HuntingStatus { get; init; } = HttpStatusCode.OK;
+        public Func<string, (HttpStatusCode Status, string Body)> IndicatorResponse { get; init; } = _ => (HttpStatusCode.OK, """{"id":"1"}""");
+        public string? LastBody { get; private set; }
+        public string? LastAuthorization { get; private set; }
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            if (request.RequestUri!.Host == "login.microsoftonline.com")
+            {
+                var scope = body.Split('&').Single(p => p.StartsWith("scope=", StringComparison.Ordinal))["scope=".Length..];
+                return Json(HttpStatusCode.OK, $$"""{"access_token":"token-for-{{Uri.UnescapeDataString(scope)}}","expires_in":3599}""");
+            }
+
+            LastBody = body;
+            LastAuthorization = request.Headers.Authorization?.ToString();
+            var (status, response) = request.RequestUri.AbsoluteUri switch
+            {
+                "https://graph.microsoft.com/v1.0/security/runHuntingQuery" => (HuntingStatus, HuntingResponse),
+                "https://api.security.microsoft.com/api/indicators" => IndicatorResponse(body),
+                var other => throw new InvalidOperationException($"Unexpected request to {other}")
+            };
+            return Json(status, response);
+        }
+
+        private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
+            new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class ApiFactory(FakeMicrosoft microsoft, bool defenderEnabled = true) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Defender:Enabled"] = defenderEnabled ? "true" : "false",
+                ["Sentinel:TenantId"] = "tenant",
+                ["Sentinel:ClientId"] = "client",
+                ["Sentinel:ClientSecret"] = "secret",
+                ["Security:EnableDevBootstrapAuth"] = "true"
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(microsoft));
+        }
+    }
+}

@@ -8,15 +8,14 @@ using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Orchestrator.Azure;
 using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Sentinel;
 
-public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
+public sealed class SentinelSoarClient : ISentinelSoarClient
 {
-    private const string ArmScope = "https://management.azure.com/.default";
     private const string ArmResource = "https://management.azure.com/";
-    private const string MonitorScope = "https://monitor.azure.com/.default";
     private const string MonitorResource = "https://monitor.azure.com/";
     private const string SentinelApiVersion = "2024-03-01";
     private const string LogsIngestionApiVersion = "2023-01-01";
@@ -24,17 +23,18 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly SentinelOptions _options;
     private readonly ILogger<SentinelSoarClient> _logger;
-    private readonly SemaphoreSlim _tokenLock = new(1, 1);
-    private readonly Dictionary<string, CachedAccessToken> _tokenCache = new(StringComparer.Ordinal);
+    private readonly AzureTokenProvider _tokens;
 
     public SentinelSoarClient(
         IHttpClientFactory httpClientFactory,
         IOptions<SentinelOptions> options,
-        ILogger<SentinelSoarClient> logger)
+        ILogger<SentinelSoarClient> logger,
+        AzureTokenProvider? tokens = null)
     {
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
         _logger = logger;
+        _tokens = tokens ?? new AzureTokenProvider(httpClientFactory, options);
     }
 
     public async Task<SentinelWriteBackResult> WriteCaseSummaryToSentinelAsync(
@@ -69,7 +69,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
 
         try
         {
-            var accessToken = await GetAccessTokenAsync(ArmScope, ArmResource, ct).ConfigureAwait(false);
+            var accessToken = await _tokens.GetTokenAsync(ArmResource, ct).ConfigureAwait(false);
             var client = _httpClientFactory.CreateClient("sentinel");
 
             var baseWorkspaceUrl =
@@ -231,7 +231,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
 
         try
         {
-            var accessToken = await GetAccessTokenAsync(MonitorScope, MonitorResource, ct).ConfigureAwait(false);
+            var accessToken = await _tokens.GetTokenAsync(MonitorResource, ct).ConfigureAwait(false);
             var client = _httpClientFactory.CreateClient("sentinel");
 
             var records = new List<SentinelDcrAuditRecord>(entries.Count);
@@ -420,6 +420,45 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
             ? "https://ninelives.local"
             : publicPortalBaseUrl.TrimEnd('/');
 
+        var techniques = investigationCase.AttackTechniques;
+        if (techniques.Count > 0)
+        {
+            sb.AppendLine("#### MITRE ATT&CK");
+            foreach (var technique in techniques)
+            {
+                sb.AppendLine(
+                    $"- [{technique.Id}](https://attack.mitre.org/techniques/{technique.Id.Replace('.', '/')}) {technique.Name} — " +
+                    SanitizeMarkdownCell(string.Join("; ", technique.Evidence)));
+            }
+
+            sb.AppendLine();
+        }
+
+        if (investigationCase.Exposure is { } exposure)
+        {
+            sb.AppendLine($"#### Tenant Exposure (Defender XDR, last {exposure.LookbackDays} days)");
+            if (exposure.ErrorMessage is not null)
+            {
+                sb.AppendLine($"- _Hunt incomplete_: {SanitizeMarkdownCell(exposure.ErrorMessage)}");
+            }
+            else if (exposure.Sightings.Count == 0)
+            {
+                sb.AppendLine("- No device, user or mailbox in the tenant has encountered these indicators.");
+            }
+            else
+            {
+                var atLeast = exposure.Truncated ? "at least " : string.Empty;
+                sb.AppendLine($"- **{atLeast}{exposure.DeviceCount} device(s)** and **{atLeast}{exposure.UserCount} user(s)** encountered these indicators.");
+                foreach (var sighting in exposure.Sightings.Take(10))
+                {
+                    var subject = string.Join(" / ", new[] { sighting.Device, sighting.User }.Where(v => v is not null));
+                    sb.AppendLine($"  - {sighting.Source}: `{SanitizeMarkdownCell(subject)}` ({sighting.Hits} event(s), last {sighting.LastSeenUtc:u})");
+                }
+            }
+
+            sb.AppendLine();
+        }
+
         // Active detonation chambers. Link to the portal, not the session: a Kasm session URL carries a bearer
         // token, and incident comments are readable by everyone with access to the Sentinel workspace.
         var activeChambers = investigationCase.Chambers
@@ -443,132 +482,6 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
         sb.AppendLine($"🔗 **NineLives Case:** [{investigationCase.CaseId}]({portalBase}/cases/{Uri.EscapeDataString(investigationCase.CaseId)})");
 
         return sb.ToString();
-    }
-
-    private async Task<string> GetAccessTokenAsync(string scope, string imdsResource, CancellationToken ct)
-    {
-        if (_tokenCache.TryGetValue(scope, out var existing) &&
-            DateTimeOffset.UtcNow < existing.ExpiresAtUtc.AddMinutes(-5))
-        {
-            return existing.AccessToken;
-        }
-
-        await _tokenLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_tokenCache.TryGetValue(scope, out existing) &&
-                DateTimeOffset.UtcNow < existing.ExpiresAtUtc.AddMinutes(-5))
-            {
-                return existing.AccessToken;
-            }
-
-            var client = _httpClientFactory.CreateClient("sentinel");
-            AzureOAuthTokenResponse? tokenResponse;
-
-            if (_options.UseManagedIdentity)
-            {
-                var imdsUrl =
-                    $"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={Uri.EscapeDataString(imdsResource)}";
-                if (!string.IsNullOrWhiteSpace(_options.ClientId))
-                {
-                    imdsUrl += $"&client_id={Uri.EscapeDataString(_options.ClientId)}";
-                }
-
-                using var imdsRequest = new HttpRequestMessage(HttpMethod.Get, imdsUrl);
-                imdsRequest.Headers.TryAddWithoutValidation("Metadata", "true");
-
-                using var imdsResponse = await client.SendAsync(imdsRequest, ct).ConfigureAwait(false);
-                if (!imdsResponse.IsSuccessStatusCode)
-                {
-                    var errBody = await imdsResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    throw new InvalidOperationException(
-                        $"Azure IMDS token acquisition failed (HTTP {(int)imdsResponse.StatusCode}): {errBody}");
-                }
-
-                tokenResponse = await imdsResponse.Content.ReadFromJsonAsync(
-                    OrchestratorJsonContext.Default.AzureOAuthTokenResponse,
-                    ct).ConfigureAwait(false);
-            }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(_options.TenantId) ||
-                    string.IsNullOrWhiteSpace(_options.ClientId) ||
-                    string.IsNullOrWhiteSpace(_options.ClientSecret))
-                {
-                    throw new InvalidOperationException(
-                        "Sentinel Entra ID credentials (TenantId, ClientId, ClientSecret) are not configured.");
-                }
-
-                var tokenEndpoint =
-                    $"https://login.microsoftonline.com/{Uri.EscapeDataString(_options.TenantId)}/oauth2/v2.0/token";
-
-                using var formContent = new FormUrlEncodedContent(
-                [
-                    new KeyValuePair<string, string>("grant_type", "client_credentials"),
-                    new KeyValuePair<string, string>("client_id", _options.ClientId),
-                    new KeyValuePair<string, string>("client_secret", _options.ClientSecret),
-                    new KeyValuePair<string, string>("scope", scope)
-                ]);
-
-                using var entraResponse = await client.PostAsync(tokenEndpoint, formContent, ct).ConfigureAwait(false);
-                if (!entraResponse.IsSuccessStatusCode)
-                {
-                    var errBody = await entraResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    throw new InvalidOperationException(
-                        $"Entra ID OAuth2 token acquisition failed (HTTP {(int)entraResponse.StatusCode}): {errBody}");
-                }
-
-                tokenResponse = await entraResponse.Content.ReadFromJsonAsync(
-                    OrchestratorJsonContext.Default.AzureOAuthTokenResponse,
-                    ct).ConfigureAwait(false);
-            }
-
-            if (tokenResponse is null || string.IsNullOrWhiteSpace(tokenResponse.AccessToken))
-            {
-                throw new InvalidOperationException("Azure OAuth2 endpoint returned an empty access_token.");
-            }
-
-            var expiresAtUtc = ResolveTokenExpiry(tokenResponse);
-            _tokenCache[scope] = new CachedAccessToken(tokenResponse.AccessToken, expiresAtUtc);
-            return tokenResponse.AccessToken;
-        }
-        finally
-        {
-            _tokenLock.Release();
-        }
-    }
-
-    private static DateTimeOffset ResolveTokenExpiry(AzureOAuthTokenResponse token)
-    {
-        if (token.ExpiresIn is { } expiresInEl)
-        {
-            if (expiresInEl.ValueKind == JsonValueKind.Number && expiresInEl.TryGetInt64(out var seconds))
-            {
-                return DateTimeOffset.UtcNow.AddSeconds(seconds);
-            }
-
-            if (expiresInEl.ValueKind == JsonValueKind.String &&
-                long.TryParse(expiresInEl.GetString(), CultureInfo.InvariantCulture, out var parsedSeconds))
-            {
-                return DateTimeOffset.UtcNow.AddSeconds(parsedSeconds);
-            }
-        }
-
-        if (token.ExpiresOn is { } expiresOnEl)
-        {
-            if (expiresOnEl.ValueKind == JsonValueKind.Number && expiresOnEl.TryGetInt64(out var unixEpoch))
-            {
-                return DateTimeOffset.FromUnixTimeSeconds(unixEpoch);
-            }
-
-            if (expiresOnEl.ValueKind == JsonValueKind.String &&
-                long.TryParse(expiresOnEl.GetString(), CultureInfo.InvariantCulture, out var parsedEpoch))
-            {
-                return DateTimeOffset.FromUnixTimeSeconds(parsedEpoch);
-            }
-        }
-
-        return DateTimeOffset.UtcNow.AddMinutes(55);
     }
 
     private static List<string> BuildThreatTypes(InvestigationCase investigationCase)
@@ -628,11 +541,4 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
 
     private static string? FirstNonEmpty(string? primary, string? fallback) =>
         !string.IsNullOrWhiteSpace(primary) ? primary : fallback;
-
-    public void Dispose()
-    {
-        _tokenLock.Dispose();
-    }
-
-    private sealed record CachedAccessToken(string AccessToken, DateTimeOffset ExpiresAtUtc);
 }

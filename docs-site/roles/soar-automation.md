@@ -2,7 +2,7 @@
 
 <RoleBadges
   :roles="['SoarAutomation']"
-  :permissions="['artifacts:analyze', 'audit:read', 'cases:create', 'cases:read', 'chambers:burn', 'chambers:launch', 'chambers:read', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
+  :permissions="['artifacts:analyze', 'audit:read', 'cases:create', 'cases:read', 'chambers:burn', 'chambers:launch', 'chambers:read', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
   label="Role:"
 />
 

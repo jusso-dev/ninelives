@@ -398,6 +398,46 @@ public sealed class SentinelThreatIndicatorProperties
 }
 
 // ============================================================================
+// Microsoft Graph advanced hunting & Defender for Endpoint indicator Wire DTOs
+// ============================================================================
+
+public sealed class GraphHuntingQueryRequest
+{
+    [JsonPropertyName("Query")]
+    public string Query { get; set; } = string.Empty;
+
+    [JsonPropertyName("Timespan")]
+    public string Timespan { get; set; } = string.Empty;
+}
+
+public sealed class DefenderIndicatorRequest
+{
+    [JsonPropertyName("indicatorValue")]
+    public string IndicatorValue { get; set; } = string.Empty;
+
+    [JsonPropertyName("indicatorType")]
+    public string IndicatorType { get; set; } = string.Empty;
+
+    [JsonPropertyName("action")]
+    public string Action { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("severity")]
+    public string Severity { get; set; } = string.Empty;
+
+    [JsonPropertyName("expirationTime")]
+    public DateTimeOffset ExpirationTime { get; set; }
+
+    [JsonPropertyName("generateAlert")]
+    public bool GenerateAlert { get; set; }
+}
+
+// ============================================================================
 // Azure Monitor Logs Ingestion API (DCR) Audit Record Wire DTO
 // ============================================================================
 
@@ -453,6 +493,9 @@ public sealed class SentinelDcrAuditRecord
 [JsonSourceGenerationOptions(
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]
+[JsonSerializable(typeof(GraphHuntingQueryRequest))]
+[JsonSerializable(typeof(DefenderIndicatorRequest))]
+[JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(DockerEmptyObject))]
 [JsonSerializable(typeof(DockerPortBinding))]
 [JsonSerializable(typeof(DockerHostConfig))]

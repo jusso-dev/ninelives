@@ -54,7 +54,7 @@ Every surface in the NineLives Enterprise Control Plane dynamically adapts to th
   <a class="nl-role-card" href="./roles/soc-viewer">
     <span class="nl-role-pill nl-role-viewer">SocViewer</span>
     <h4>3 Permissions · Read-Only</h4>
-    <p>Monitor active &amp; quarantined chambers, inspect investigation cases in the 4-tab drawer, and verify the SHA-256 audit ledger.</p>
+    <p>Monitor active &amp; quarantined chambers, inspect investigation cases in the 5-tab drawer, and verify the SHA-256 audit ledger.</p>
   </a>
   <a class="nl-role-card" href="./roles/soc-analyst">
     <span class="nl-role-pill nl-role-analyst">SocAnalyst</span>
@@ -93,7 +93,7 @@ Every surface in the NineLives Enterprise Control Plane dynamically adapts to th
 | Area | What You'll Find |
 | :--- | :--- |
 | **[Getting Started](/getting-started/overview)** | Core concepts, deployment options (Dev Compose, Hardened Production + Kasm CE, Native AOT), and Enterprise SAML 2.0 SSO authentication. |
-| **[Roles & RBAC Matrix](/roles/)** | Interactive searchable 5×16 permission matrix, Entra ID App Role & Group GUID mappings, UI surface visibility table, and dedicated role guides. |
+| **[Roles & RBAC Matrix](/roles/)** | Interactive searchable 5×18 permission matrix, Entra ID App Role & Group GUID mappings, UI surface visibility table, and dedicated role guides. |
 | **[User Actions & Workflows](/actions/navigation-and-workspace)** | Step-by-step documentation for every button, form, filter, keyboard shortcut (`⌘K`, `Esc`), drawer tab, Kasm CE chamber lifecycle, and admin quarantine control. |
 | **[Screenshot Gallery](/screenshots/)** | Complete 20-screenshot annotated visual tour spanning every role perspective, drawer tab, popover, modal, mobile viewport, and live Kasm CE browser workspace. |
 | **[Architecture & Threat Model](/architecture/overview)** | Microsoft Azure Enterprise & Homelab topologies, 6 Trust Boundaries (`TB-1`–`TB-6`), STRIDE matrix (`T-01`–`T-14`), and verified remediations (`TM-01`–`TM-07`). |

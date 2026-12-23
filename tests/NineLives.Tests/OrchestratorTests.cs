@@ -641,7 +641,7 @@ public sealed class OrchestratorTests
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        using var sentinelClient = new SentinelSoarClient(
+        var sentinelClient = new SentinelSoarClient(
             factory,
             Options.Create(new SentinelOptions
             {

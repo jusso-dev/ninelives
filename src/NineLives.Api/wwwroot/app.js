@@ -24,6 +24,7 @@
   let expandedAuditSeqs = new Set();
   let activeDrawerCase = null;
   let activeDrawerTab = "overview";
+  let defenderEnabled = false;
   let cmdItems = [];
   let cmdSelectedIndex = 0;
   let demoStage = 0;
@@ -137,7 +138,9 @@
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
     if (!response.ok) {
-      throw new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
+      const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
     }
     return json;
   }
@@ -445,6 +448,466 @@
     return list;
   }
 
+  // =========================================================================
+  // ATT&CK TECHNIQUES, DEFENDER EXPOSURE & TENANT-WIDE BLOCKING
+  // =========================================================================
+  function createDrawerSection(title) {
+    const section = document.createElement("section");
+    section.className = "drawer-section";
+    const heading = document.createElement("h3");
+    heading.className = "drawer-section-title";
+    heading.textContent = title;
+    section.appendChild(heading);
+    return section;
+  }
+
+  function createParagraph(text, className = "muted") {
+    const p = document.createElement("p");
+    p.className = className;
+    p.textContent = text;
+    return p;
+  }
+
+  function pluralise(count, singular) {
+    return `${count} ${singular}${count === 1 ? "" : "s"}`;
+  }
+
+  function defang(value) {
+    return String(value || "").replace(/^http/i, "hxxp").replace(/\./g, "[.]");
+  }
+
+  function buildAttackSection(techniques) {
+    const section = createDrawerSection(`MITRE ATT&CK Techniques (${techniques.length})`);
+    const list = document.createElement("ul");
+    list.className = "technique-list";
+    list.dataset.testid = "attack-techniques";
+    for (const technique of techniques) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.className = "technique-id";
+      link.href = `https://attack.mitre.org/techniques/${technique.id.replace(".", "/")}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = technique.id;
+      const text = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = technique.name;
+      const evidence = document.createElement("span");
+      evidence.className = "technique-evidence";
+      evidence.textContent = (technique.evidence || []).join("; ");
+      text.append(name, evidence);
+      item.append(link, text);
+      list.appendChild(item);
+    }
+    section.appendChild(list);
+    return section;
+  }
+
+  /** Re-renders the open case. `focusId` names the result to move keyboard and screen-reader focus to. */
+  function showUpdatedCase(updated, focusId) {
+    const index = cachedCases.findIndex((c) => c.caseId === updated.caseId);
+    if (index >= 0) cachedCases[index] = updated;
+    if (!activeDrawerCase || activeDrawerCase.caseId !== updated.caseId) return;
+    renderCaseDrawerContent(updated);
+    if (focusId) el(focusId)?.focus();
+  }
+
+  function shortenIndicator(value) {
+    const text = defang(value);
+    return /^[a-f0-9]{32,64}$/i.test(text) ? `${text.slice(0, 10)}…${text.slice(-6)}` : text;
+  }
+
+  function isActiveBlock(block) {
+    return block.succeeded && new Date(block.expiresAtUtc) > new Date();
+  }
+
+  function buildResponseSections(caseData) {
+    const sections = [buildExposureSection(caseData)];
+    if ((caseData.defenderBlocks || []).length > 0) sections.push(buildBlocksSection(caseData.defenderBlocks));
+    if (defenderEnabled && hasPerm("defender:block")) sections.push(buildBlockFormSection(caseData));
+    return sections;
+  }
+
+  function buildExposureSection(caseData) {
+    const section = createDrawerSection("Who Has Seen These Indicators");
+    section.dataset.testid = "defender-exposure";
+    const exposure = caseData.exposure;
+
+    if (!exposure) {
+      section.appendChild(createParagraph(
+        defenderEnabled
+          ? "Search Microsoft Defender XDR for devices, users and mailboxes that already encountered this case's indicators."
+          : "Microsoft Defender is not connected. An administrator can connect it with the Defender settings in the deployment configuration."
+      ));
+    } else {
+      section.append(...buildExposureResult(exposure));
+    }
+
+    if (defenderEnabled && hasPerm("defender:hunt")) {
+      const huntBtn = document.createElement("button");
+      huntBtn.type = "button";
+      huntBtn.className = exposure ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+      huntBtn.dataset.testid = "defender-hunt-btn";
+      const label = exposure ? "Search Again" : "Search Defender";
+      huntBtn.textContent = label;
+      huntBtn.addEventListener("click", async () => {
+        huntBtn.disabled = true;
+        huntBtn.textContent = "Searching…";
+        try {
+          const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/defender/hunt`, { method: "POST" });
+          showUpdatedCase(updated, "exposureSummary");
+          await loadAudit();
+        } catch (err) {
+          showToast(`Defender search failed: ${err.message}`, "danger");
+          huntBtn.disabled = false;
+          huntBtn.textContent = label;
+        }
+      });
+      const bar = document.createElement("div");
+      bar.className = "btn-group";
+      bar.appendChild(huntBtn);
+      section.appendChild(bar);
+    }
+    return section;
+  }
+
+  function buildExposureResult(exposure) {
+    const sightings = exposure.sightings || [];
+    const found = !exposure.errorMessage && sightings.length > 0;
+    let summaryText = exposure.errorMessage;
+    if (found) {
+      summaryText = `${exposure.truncated ? "At least " : ""}${pluralise(exposure.deviceCount, "device")} and ` +
+        `${pluralise(exposure.userCount, "user")} encountered these indicators in the last ${exposure.lookbackDays} days.`;
+    } else if (!summaryText) {
+      summaryText = `No matches found in the last ${exposure.lookbackDays} days.`;
+    }
+
+    const summary = createParagraph(
+      summaryText,
+      `response-notice${exposure.errorMessage ? " response-notice-warn" : found ? " response-notice-danger" : ""}`
+    );
+    summary.id = "exposureSummary";
+    summary.tabIndex = -1;
+    const nodes = [summary];
+    if (found) nodes.push(buildSightingsTable(sightings));
+
+    const skipped = exposure.notSearched || [];
+    if (skipped.length > 0) {
+      nodes.push(createParagraph(
+        `Not searched: ${skipped.map((s) => `${s.defangedValue} (${s.reason})`).join(", ")}.`,
+        "cell-sub"
+      ));
+    }
+    nodes.push(createParagraph(
+      `Searched ${formatUtcTimestamp(exposure.huntedAtUtc)} by ${exposure.huntedBy}, in the Defender data your organisation is licensed for.`,
+      "cell-sub"
+    ));
+    return nodes;
+  }
+
+  function buildSightingsTable(sightings) {
+    const VISIBLE_ROWS = 10;
+    // Contact with the threat matters more than having been sent it.
+    const priority = ["File on device", "Link clicked", "Network connection"];
+    const rank = (sighting) => (priority.indexOf(sighting.source) + priority.length + 1) % (priority.length + 1);
+    const ordered = [...sightings].sort((a, b) =>
+      rank(a) - rank(b) || String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || "")));
+
+    const container = document.createElement("div");
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    const table = document.createElement("table");
+    table.className = "sightings-table";
+    const headRow = table.createTHead().insertRow();
+    for (const label of ["Activity", "Device / User", "Indicator", "Last Seen (UTC)"]) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = label;
+      headRow.appendChild(th);
+    }
+
+    const tbody = table.createTBody();
+    ordered.forEach((sighting, index) => {
+      const row = tbody.insertRow();
+      row.classList.toggle("hidden", index >= VISIBLE_ROWS);
+
+      const activity = row.insertCell();
+      activity.textContent = sighting.source;
+      const hits = document.createElement("span");
+      hits.className = "cell-sub";
+      hits.textContent = pluralise(sighting.hits, "event");
+      activity.appendChild(hits);
+
+      const subject = row.insertCell();
+      subject.textContent = sighting.device || sighting.user || "—";
+      if (sighting.device && sighting.user) {
+        const user = document.createElement("span");
+        user.className = "cell-sub";
+        user.textContent = sighting.user;
+        subject.appendChild(user);
+      }
+
+      const indicator = row.insertCell();
+      indicator.className = "mono";
+      indicator.title = defang(sighting.indicator);
+      indicator.textContent = shortenIndicator(sighting.indicator);
+
+      const seen = row.insertCell();
+      seen.className = "mono";
+      seen.textContent = formatUtcTimestamp(sighting.lastSeenUtc).replace(/ UTC$/, "");
+    });
+    wrap.appendChild(table);
+    container.appendChild(wrap);
+
+    if (ordered.length > VISIBLE_ROWS) {
+      const showAll = document.createElement("button");
+      showAll.type = "button";
+      showAll.className = "btn btn-ghost btn-sm";
+      showAll.textContent = `Show All ${ordered.length} Rows`;
+      showAll.addEventListener("click", () => {
+        const firstHidden = tbody.querySelector("tr.hidden");
+        for (const row of tbody.rows) row.classList.remove("hidden");
+        showAll.remove();
+        firstHidden.tabIndex = -1;
+        firstHidden.focus();
+      });
+      container.appendChild(showAll);
+    }
+    return container;
+  }
+
+  function buildBlocksSection(blocks) {
+    const section = createDrawerSection(`Defender Blocks (${blocks.length})`);
+    const heading = section.querySelector("h3");
+    heading.id = "defenderBlocksHeading";
+    heading.tabIndex = -1;
+
+    const list = document.createElement("div");
+    list.className = "ioc-list";
+    list.dataset.testid = "defender-blocks";
+    for (const block of blocks) {
+      const active = isActiveBlock(block);
+      const row = document.createElement("div");
+      row.className = "ioc-row";
+      const left = document.createElement("div");
+      left.className = "ioc-row-left";
+      const badge = document.createElement("span");
+      badge.className = `badge ${active ? "pill-ok" : block.succeeded ? "badge-info" : "pill-danger"}`;
+      badge.textContent = active ? "Blocked" : block.succeeded ? "Expired" : "Failed";
+      const text = document.createElement("div");
+      const value = document.createElement("span");
+      value.className = "ioc-value";
+      value.textContent = defang(block.value);
+      const detail = document.createElement("span");
+      detail.className = "cell-sub";
+      detail.textContent = block.succeeded
+        ? `By ${block.requestedBy}, ${active ? "expires" : "expired"} ${formatUtcTimestamp(block.expiresAtUtc)}`
+        : block.error;
+      text.append(value, detail);
+      left.append(badge, text);
+      row.appendChild(left);
+      list.appendChild(row);
+    }
+    section.append(list, createParagraph(
+      "To remove a block early, open Settings > Endpoints > Indicators in the Microsoft Defender portal.",
+      "cell-sub"
+    ));
+    return section;
+  }
+
+  function buildBlockFormSection(caseData) {
+    const section = createDrawerSection("Block Across the Tenant");
+    const status = createParagraph("Checking which indicators can be blocked…");
+    status.setAttribute("role", "status");
+    section.appendChild(status);
+    apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/defender/block-options`)
+      .then((options) => {
+        status.remove();
+        section.append(...buildBlockForm(caseData, options));
+      })
+      .catch((err) => {
+        status.textContent = `Could not load the blocking options: ${err.message}`;
+      });
+    return section;
+  }
+
+  function buildBlockForm(caseData, options) {
+    const active = new Map((caseData.defenderBlocks || []).filter(isActiveBlock).map((block) => [block.value.toLowerCase(), block]));
+    const unavailable = (option) => {
+      const block = active.get(option.value.toLowerCase());
+      return block ? `blocked until ${block.expiresAtUtc.slice(0, 10)}` : option.refusal;
+    };
+    if (!options.indicators.some((option) => !unavailable(option))) {
+      return [createParagraph("This case has no further indicators that can be blocked.")];
+    }
+
+    const form = document.createElement("form");
+    form.className = "block-form";
+    form.dataset.testid = "defender-block-form";
+
+    const fieldset = document.createElement("fieldset");
+    fieldset.className = "block-options";
+    const legend = document.createElement("legend");
+    legend.className = "field-label";
+    legend.textContent = `Indicators to block on every device managed by Defender (up to ${options.maxIndicators})`;
+    fieldset.appendChild(legend);
+    for (const option of options.indicators) {
+      const why = unavailable(option);
+      const label = document.createElement("label");
+      label.className = why ? "block-option is-unavailable" : "block-option";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.name = "indicator";
+      checkbox.value = option.value;
+      checkbox.disabled = Boolean(why);
+      const type = document.createElement("span");
+      type.className = "badge badge-info";
+      type.textContent = option.type;
+      const text = document.createElement("span");
+      const value = document.createElement("span");
+      value.className = "ioc-value";
+      value.textContent = option.defangedValue || option.value;
+      text.appendChild(value);
+      if (why) {
+        const note = document.createElement("span");
+        note.className = "cell-sub";
+        note.textContent = why.charAt(0).toUpperCase() + why.slice(1);
+        text.appendChild(note);
+      }
+      label.append(checkbox, type, text);
+      fieldset.appendChild(label);
+    }
+
+    const reasonField = document.createElement("label");
+    reasonField.className = "field";
+    const reasonLabel = document.createElement("span");
+    reasonLabel.className = "field-label";
+    reasonLabel.textContent = "Reason (recorded in Defender and the audit ledger)";
+    const reason = document.createElement("input");
+    reason.type = "text";
+    reason.name = "reason";
+    reason.maxLength = 500;
+    reason.autocomplete = "off";
+    reasonField.append(reasonLabel, reason);
+
+    const bar = document.createElement("div");
+    bar.className = "btn-group";
+    const review = document.createElement("button");
+    review.type = "submit";
+    review.className = "btn btn-secondary btn-sm";
+    review.dataset.testid = "defender-review-btn";
+    bar.appendChild(review);
+
+    const errorText = createParagraph("", "response-notice response-notice-danger hidden");
+    errorText.setAttribute("role", "alert");
+    form.append(fieldset, reasonField, errorText, bar);
+
+    const selected = () => {
+      const values = new Set([...form.querySelectorAll("input[name=indicator]:checked")].map((box) => box.value));
+      return options.indicators.filter((option) => values.has(option.value));
+    };
+    const refresh = () => {
+      const count = selected().length;
+      review.textContent = count === 0 ? "Review Block" : `Review Block of ${pluralise(count, "Indicator")}`;
+      review.disabled = count === 0 || count > options.maxIndicators || reason.value.trim() === "";
+      errorText.classList.add("hidden");
+    };
+    form.addEventListener("input", refresh);
+    refresh();
+
+    // Reviewing swaps the form for a separate panel whose confirm button never receives focus by itself, so a
+    // double click or a second Enter cannot carry through to a tenant-wide block.
+    const host = document.createElement("div");
+    host.appendChild(form);
+    form.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      if (review.disabled) return;
+      const panel = buildBlockConfirmation(caseData, options, selected(), reason.value.trim(), (message) => {
+        host.replaceChildren(form);
+        if (message) {
+          errorText.textContent = message;
+          errorText.classList.remove("hidden");
+        }
+        review.focus();
+      });
+      host.replaceChildren(panel);
+      panel.querySelector("h4").focus();
+    });
+    return [host];
+  }
+
+  function buildBlockConfirmation(caseData, options, chosen, reason, close) {
+    const panel = document.createElement("div");
+    panel.className = "block-confirm";
+    panel.dataset.testid = "defender-block-confirm";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-labelledby", "blockConfirmTitle");
+
+    const heading = document.createElement("h4");
+    heading.id = "blockConfirmTitle";
+    heading.tabIndex = -1;
+    heading.textContent = `Block ${pluralise(chosen.length, "indicator")} on every managed device?`;
+
+    const list = document.createElement("ul");
+    for (const option of chosen) {
+      const item = document.createElement("li");
+      item.className = "ioc-value";
+      item.textContent = option.defangedValue || option.value;
+      list.appendChild(item);
+    }
+
+    const expires = new Date(Date.now() + options.expiryDays * 86400000).toISOString().slice(0, 10);
+    panel.append(heading, list);
+    if (chosen.some((option) => option.action === "BlockAndRemediate")) {
+      panel.appendChild(createParagraph("Defender will also quarantine matching files wherever it finds them.", "block-confirm-text"));
+    }
+    panel.append(
+      createParagraph(`The block starts now and expires on ${expires} (${options.expiryDays} days).`, "block-confirm-text"),
+      createParagraph(`Reason: ${reason}`, "block-confirm-text")
+    );
+
+    const bar = document.createElement("div");
+    bar.className = "btn-group";
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "btn btn-secondary btn-sm";
+    back.textContent = "Go Back";
+    back.addEventListener("click", () => close());
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.className = "btn btn-danger-solid btn-sm";
+    confirm.dataset.testid = "defender-block-btn";
+    confirm.textContent = "Block Tenant-Wide";
+    confirm.addEventListener("click", async () => {
+      confirm.disabled = true;
+      back.disabled = true;
+      confirm.textContent = "Blocking…";
+      const caseUrl = `/api/v1/cases/${encodeURIComponent(caseData.caseId)}`;
+      try {
+        const updated = await apiFetch(`${caseUrl}/defender/block`, {
+          method: "POST",
+          body: JSON.stringify({ indicators: chosen.map((option) => option.value), reason })
+        });
+        showUpdatedCase(updated, "defenderBlocksHeading");
+        await loadAudit();
+      } catch (err) {
+        if (err.status >= 400 && err.status < 500) {
+          close(`Nothing was blocked. ${err.message}`);
+          return;
+        }
+
+        // The server finishes a block it has started even when the connection drops, so ask it what happened.
+        const current = await apiFetch(caseUrl).catch(() => null);
+        if (current) showUpdatedCase(current, "defenderBlocksHeading");
+        showToast("The result could not be confirmed, and some indicators may be blocked. Check Defender Blocks before trying again.", "danger");
+        if (!current) close("The result could not be confirmed. Some indicators may be blocked.");
+      }
+    });
+    bar.append(back, confirm);
+    panel.appendChild(bar);
+    return panel;
+  }
+
   function renderCaseDrawerTabs(caseData) {
     const tabsBar = el("caseDrawerTabs");
     if (!tabsBar) return;
@@ -460,6 +923,7 @@
       { id: "overview", label: "Overview" },
       { id: "indicators", label: `Indicators (${iocCount})` },
       { id: "evidence", label: `Evidence & Sandboxes (${evidenceCount})` },
+      { id: "response", label: "Exposure & Response" },
       { id: "raw", label: "Raw JSON" }
     ];
 
@@ -469,13 +933,17 @@
       btn.className = tab.id === activeDrawerTab ? "drawer-tab is-active" : "drawer-tab";
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", tab.id === activeDrawerTab ? "true" : "false");
+      btn.dataset.testid = `drawer-tab-${tab.id}`;
       btn.textContent = tab.label;
       btn.addEventListener("click", () => {
         activeDrawerTab = tab.id;
         renderCaseDrawerContent(caseData);
+        // Rendering replaces the tabs, so return keyboard focus to the one that was activated.
+        tabsBar.querySelector(".is-active")?.focus();
       });
       tabsBar.appendChild(btn);
     }
+    tabsBar.querySelector(".is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   function renderCaseDrawerContent(caseData) {
@@ -530,6 +998,14 @@
       );
       actionBar.appendChild(copyJsonBtn);
 
+      const stixLink = document.createElement("a");
+      stixLink.className = "btn btn-secondary btn-sm";
+      stixLink.dataset.testid = "export-stix-link";
+      stixLink.href = `/api/v1/cases/${encodeURIComponent(caseData.caseId)}/export/stix`;
+      stixLink.download = `${caseData.caseId}.stix.json`;
+      stixLink.textContent = "Export STIX 2.1";
+      actionBar.appendChild(stixLink);
+
       if (hasPerm("enrich:cyberbro") && caseData.cyberbroReport && caseData.cyberbroReport.analysisId) {
         const openIntelBtn = document.createElement("button");
         openIntelBtn.type = "button";
@@ -572,6 +1048,11 @@
 
       metaSection.appendChild(actionBar);
       body.appendChild(metaSection);
+
+      const techniques = caseData.attackTechniques || [];
+      if (techniques.length > 0) {
+        body.appendChild(buildAttackSection(techniques));
+      }
 
       const iocSection = document.createElement("section");
       iocSection.className = "drawer-section";
@@ -689,6 +1170,8 @@
         empty.textContent = "No phishing inspections, artifact analyses, or detonation chambers are attached to this case yet.";
         body.appendChild(empty);
       }
+    } else if (activeDrawerTab === "response") {
+      body.append(...buildResponseSections(caseData));
     } else {
       const rawSection = document.createElement("section");
       rawSection.className = "drawer-section";
@@ -1044,6 +1527,7 @@
     if (!authenticated) return;
     try {
       const h = await apiFetch("/healthz");
+      defenderEnabled = h.defenderEnabled === true;
       setText("chamberPill", `Active Lives: ${h.activeChambers}`);
     } catch {
       setText("chamberPill", "Health: Degraded");

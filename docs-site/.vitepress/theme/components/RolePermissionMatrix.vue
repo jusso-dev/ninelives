@@ -104,6 +104,20 @@ const rows: PermissionRow[] = [
     roles: ['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']
   },
   {
+    permission: 'defender:hunt',
+    category: 'Defender XDR',
+    description: 'Search Defender XDR for devices, users and mailboxes that met a case\'s indicators.',
+    endpoints: 'POST /api/v1/cases/{id}/defender/hunt',
+    roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
+  },
+  {
+    permission: 'defender:block',
+    category: 'Defender XDR',
+    description: 'Block case indicators on every device managed by Defender for Endpoint.',
+    endpoints: 'GET /api/v1/cases/{id}/defender/block-options, POST /api/v1/cases/{id}/defender/block',
+    roles: ['PlatformAdmin']
+  },
+  {
     permission: 'sentinel:ingest',
     category: 'Sentinel SOAR',
     description: 'Invoke the Microsoft Sentinel Logic App incident ingestion webhook (or authenticate via HMAC-SHA256).',

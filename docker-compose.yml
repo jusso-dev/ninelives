@@ -162,6 +162,12 @@ services:
       Sentinel__AuditStreamName: ${SENTINEL_AUDIT_STREAM_NAME:-Custom-NineLivesAudit_CL}
       Sentinel__PublicPortalBaseUrl: ${SENTINEL_PUBLIC_PORTAL_BASE_URL:-https://ninelives.local}
 
+      # --- Microsoft Defender XDR (uses the Sentinel identity above) ---
+      Defender__Enabled: ${DEFENDER_ENABLED:-false}
+      Defender__HuntLookbackDays: ${DEFENDER_HUNT_LOOKBACK_DAYS:-30}
+      Defender__IndicatorExpiryDays: ${DEFENDER_INDICATOR_EXPIRY_DAYS:-30}
+      Defender__ProtectedDomains__0: ${DEFENDER_PROTECTED_DOMAIN:-}
+
       # --- Storage & Tamper-Evident Audit Ledger ---
       Storage__SqliteConnectionString: Data Source=/data/ninelives.db;Cache=Shared
       Storage__AuditLogExportPath: /data/audit.jsonl

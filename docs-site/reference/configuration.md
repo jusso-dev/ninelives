@@ -87,6 +87,10 @@ Used only when `Kasm__Enabled=false`:
 | `Sentinel__SubscriptionId`, `ResourceGroupName`, `WorkspaceName` | `""` | Target Microsoft Sentinel workspace coordinates. |
 | `Sentinel__DcrImmutableId`, `DceEndpoint`, `AuditStreamName` | `Custom-NineLivesAudit_CL` | Azure Monitor Logs Ingestion API target for tamper-evident audit shipping. |
 | `Sentinel__PublicPortalBaseUrl` | `https://ninelives.local` | Deep-link base URL included in Sentinel Incident Comments. |
+| `Defender__Enabled` | `false` | Enables [Defender XDR](/integrations/defender) hunting and blocking with the Sentinel identity. |
+| `Defender__HuntLookbackDays` | `30` | How far back to search (clamped `1–30`, the advanced hunting retention period). |
+| `Defender__IndicatorExpiryDays` | `30` | Days until a block expires (clamped `1–365`). |
+| `Defender__ProtectedDomains__0` *(list)* | `[]` | Your own domains. They and their subdomains are never blocked. |
 | `Storage__SqliteConnectionString` | `Data Source=/data/ninelives.db;Cache=Shared` | SQLite WAL store for cases, chambers, and hash-chained audit ledger. |
 | `Storage__AuditLogExportPath` | `/data/audit.jsonl` | Optional local append-only JSONL audit export mirror. |
 | `Storage__RetentionDays` | `90` | Advisory only. NineLives never deletes cases, chambers or audit entries automatically. |

@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { expect, request as playwrightRequest, test } from '@playwright/test';
+import { expect, request as playwrightRequest, test, type Route } from '@playwright/test';
 import {
   computeSentinelSignature,
   E2E_BASE_URL,
@@ -780,5 +780,123 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await row.getByTestId('burn-chamber-btn').click();
     await expect(row).toContainText('Burned');
     await expect(page.getByTestId('audit-body')).toContainText('chamber.quarantine');
+  });
+
+  test('Journey 12 — Defender XDR Exposure Hunt, ATT&CK Mapping, STIX Export & Confirmed Tenant-Wide Block', async ({
+    page
+  }) => {
+    const login = await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'response.admin@contoso.com',
+      displayName: 'Response Admin',
+      entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
+    });
+    expect(login.acsStatus).toBe(302);
+
+    const headers = { 'X-Requested-With': 'NineLives' };
+    const title = 'Invoice lure with PowerShell dropper';
+    const created = await page.request.post('/api/v1/cases', {
+      headers,
+      data: {
+        title,
+        rawInput: 'User clicked https://invoice-update.example/login then ran the attachment. Sender used https://login.microsoftonline.com/',
+        severity: 'High',
+        runCyberbro: false,
+        runPhishingInspection: false
+      }
+    });
+    const { caseId } = (await created.json()) as { caseId: string };
+    const dropper = 'powershell -NoProfile -EncodedCommand SQBFAFgA; vssadmin delete shadows /all /quiet';
+    const analyzed = await page.request.post('/api/v1/artifacts/analyze', {
+      headers,
+      data: { caseId, fileName: 'invoice.pdf.exe', contentBase64: Buffer.from(dropper).toString('base64'), runCyberbroHashLookup: false }
+    });
+    expect(analyzed.status()).toBe(200);
+
+    // Stand in for Microsoft Graph and Defender: the stored case plus the result the API would add
+    const respondWith = async (route: Route, addition: object) => {
+      const stored = await (await page.request.get(`/api/v1/cases/${caseId}`)).json();
+      await route.fulfill({ json: { ...stored, ...addition } });
+    };
+    const exposure = {
+      huntedAtUtc: new Date().toISOString(),
+      huntedBy: 'response.admin@contoso.com',
+      lookbackDays: 30,
+      deviceCount: 1,
+      userCount: 2,
+      truncated: false,
+      notSearched: [{ defangedValue: 'login[.]microsoftonline[.]com', reason: 'shared platform' }],
+      sightings: [
+        { source: 'Link clicked', user: 'ana@contoso.com', indicator: 'https://invoice-update.example/login', hits: 3, lastSeenUtc: new Date().toISOString() },
+        { source: 'File on device', device: 'LAPTOP-7F2K', user: 'ben@contoso.com', indicator: 'a3f5c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b999', hits: 1, lastSeenUtc: new Date().toISOString() }
+      ]
+    };
+    await page.route('**/defender/hunt', (route) => respondWith(route, { exposure }));
+    let blockRequest: { indicators: string[]; reason: string } | undefined;
+    await page.route('**/defender/block', (route) => {
+      blockRequest = route.request().postDataJSON();
+      return respondWith(route, {
+        exposure,
+        defenderBlocks: blockRequest!.indicators.map((value) => ({
+          value,
+          type: 'Url',
+          succeeded: true,
+          indicatorId: '994',
+          action: 'Block',
+          expiresAtUtc: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+          requestedBy: 'response.admin@contoso.com',
+          requestedAtUtc: new Date().toISOString()
+        }))
+      });
+    });
+
+    await page.locator('#refreshAllBtn').click();
+    await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
+    const drawer = page.getByTestId('case-detail-drawer');
+
+    // ATT&CK techniques come from the analyser's evidence, and the case exports as STIX
+    await expect(drawer.getByTestId('attack-techniques')).toContainText('T1059.001');
+    await expect(drawer.getByTestId('attack-techniques')).toContainText('T1490');
+    const stix = await page.request.get(await drawer.getByTestId('export-stix-link').getAttribute('href') ?? '');
+    expect(stix.status()).toBe(200);
+    expect(((await stix.json()) as { type: string }).type).toBe('bundle');
+
+    // Hunt
+    await drawer.getByTestId('drawer-tab-response').click();
+    await drawer.getByTestId('defender-hunt-btn').click();
+    await expect(drawer.getByTestId('defender-exposure')).toContainText('1 device and 2 users');
+    await expect(drawer.getByTestId('defender-exposure')).toContainText('hxxps://invoice-update[.]example/login');
+    await expect(drawer.getByTestId('defender-exposure')).toContainText('login[.]microsoftonline[.]com (shared platform)');
+    await expect(page.locator('#exposureSummary')).toBeFocused();
+
+    // Blocking needs a selection, a reason and an explicit confirmation
+    const form = drawer.getByTestId('defender-block-form');
+    const reviewBtn = form.getByTestId('defender-review-btn');
+    await expect(reviewBtn).toBeDisabled();
+    await expect(form.locator('input[value="login.microsoftonline.com"]')).toBeDisabled();
+    await form.locator('input[value="https://invoice-update.example/login"]').check();
+    await expect(reviewBtn).toBeDisabled();
+    await form.locator('input[name=reason]').fill('Confirmed credential phishing');
+
+    // Repeated Enter must stop at the review step
+    await form.locator('input[name=reason]').press('Enter');
+    await page.keyboard.press('Enter');
+    const confirmation = drawer.getByTestId('defender-block-confirm');
+    await expect(confirmation).toContainText('Block 1 indicator on every managed device?');
+    await expect(confirmation).toContainText('30 days');
+    expect(blockRequest).toBeUndefined();
+    await confirmation.getByTestId('defender-block-btn').click();
+    await expect(drawer.getByTestId('defender-blocks')).toContainText('Blocked');
+    expect(blockRequest).toEqual({ indicators: ['https://invoice-update.example/login'], reason: 'Confirmed credential phishing' });
+
+    // The blocked indicator is no longer offered
+    await expect(form.locator('input[value="https://invoice-update.example/login"]')).toBeDisabled();
+
+    // The real API refuses to block a platform the whole tenant depends on
+    await page.unroute('**/defender/block');
+    const refused = await page.request.post(`/api/v1/cases/${caseId}/defender/block`, {
+      headers,
+      data: { indicators: ['https://login.microsoftonline.com/'], reason: 'mistake' }
+    });
+    expect(refused.status()).toBe(400);
   });
 });

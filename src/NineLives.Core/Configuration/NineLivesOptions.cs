@@ -228,6 +228,30 @@ public sealed class SentinelOptions
     public string PublicPortalBaseUrl { get; set; } = "https://ninelives.local";
 }
 
+/// <summary>
+/// Microsoft Defender XDR integration. Uses the managed identity or app registration from <see cref="SentinelOptions"/>.
+/// </summary>
+public sealed class DefenderOptions
+{
+    public const string SectionName = "Defender";
+
+    /// <summary>
+    /// Enables hunting (Graph ThreatHunting.Read.All) and indicator blocking (WindowsDefenderATP Ti.ReadWrite.All).
+    /// </summary>
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>How far back to search tenant telemetry. Advanced hunting retains 30 days.</summary>
+    public int HuntLookbackDays { get; set; } = 30;
+
+    /// <summary>Block indicators expire after this many days, so a mistaken block does not last forever.</summary>
+    public int IndicatorExpiryDays { get; set; } = 30;
+
+    /// <summary>
+    /// Your own domains, never blocked in addition to the built-in list of shared platforms such as microsoft.com.
+    /// </summary>
+    public List<string> ProtectedDomains { get; set; } = [];
+}
+
 public sealed class StorageOptions
 {
     public const string SectionName = "Storage";

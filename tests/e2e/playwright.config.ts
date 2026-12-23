@@ -92,6 +92,8 @@ export default defineConfig({
       Security__RateLimitRequestsPerMinute: '1000',
       Neko__DryRunMode: 'true',
       Cyberbro__Enabled: 'false',
+      // No credentials are configured, so nothing reaches Microsoft; Journey 12 supplies the API responses
+      Defender__Enabled: 'true',
       Sentinel__WebhookHmacSecret: E2E_SENTINEL_HMAC_SECRET,
       Saml2__Enabled: 'true',
       Saml2__AllowIdpInitiated: 'true',
