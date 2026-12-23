@@ -28,6 +28,15 @@ public sealed record QuarantineChamberRequest(
 public sealed record ReleaseChamberRequest(
     string? Reason = null);
 
+public sealed record DefenderBlockOptionsResponse(
+    int ExpiryDays,
+    int MaxIndicators,
+    IReadOnlyList<DefenderBlockOption> Indicators);
+
+public sealed record DefenderBlockRequest(
+    IReadOnlyList<string> Indicators,
+    string Reason);
+
 public sealed record InspectUrlRequest(
     string Url,
     string? CaseId = null);
@@ -96,7 +105,8 @@ public sealed record HealthStatusResponse(
     bool SamlEnabled,
     bool SentinelConfigured,
     DateTimeOffset TimestampUtc,
-    string DetonationProvider = "KasmCE");
+    string DetonationProvider = "KasmCE",
+    bool DefenderEnabled = false);
 
 public sealed record SamlStatusResponse(
     bool Enabled,

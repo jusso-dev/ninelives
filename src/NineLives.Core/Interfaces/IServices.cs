@@ -75,6 +75,8 @@ public interface IAuditAndCaseStore
 
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
+    /// <summary>Finds the newest case for a Sentinel incident created since <paramref name="sinceUtc"/>.</summary>
+    Task<InvestigationCase?> FindRecentCaseByIncidentAsync(string incidentId, DateTimeOffset sinceUtc, CancellationToken ct = default);
     Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
@@ -145,6 +147,28 @@ public interface ISentinelSoarClient
         CancellationToken ct = default);
 }
 
+public interface IDefenderClient
+{
+    bool IsEnabled { get; }
+
+    /// <summary>Searches tenant telemetry for the case's indicators. Upstream failures are reported in the result.</summary>
+    Task<DefenderExposure> HuntAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default);
+
+    /// <summary>States which of the case's indicators can be blocked, using the same rules as <see cref="BlockAsync"/>.</summary>
+    DefenderBlockOptionsResponse GetBlockOptions(InvestigationCase investigationCase);
+
+    /// <summary>
+    /// Blocks indicators across the tenant. Throws <see cref="ArgumentException"/> without blocking anything when any
+    /// requested value is unsafe or does not belong to the case.
+    /// </summary>
+    Task<IReadOnlyList<DefenderIndicatorBlock>> BlockAsync(
+        InvestigationCase investigationCase,
+        IReadOnlyList<string> indicators,
+        string reason,
+        string actor,
+        CancellationToken ct = default);
+}
+
 public interface IDetonationWorkflowService
 {
     Task<InvestigationCase> CreateAndTriageCaseAsync(
@@ -155,6 +179,17 @@ public interface IDetonationWorkflowService
 
     Task<SentinelIngestResponse> HandleSentinelIncidentAsync(
         SentinelIncidentWebhookPayload payload,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+
+    /// <summary>Returns null when the case does not exist.</summary>
+    Task<InvestigationCase?> HuntCaseAsync(string caseId, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);
+
+    /// <summary>Returns null when the case does not exist.</summary>
+    Task<InvestigationCase?> BlockCaseIndicatorsAsync(
+        string caseId,
+        DefenderBlockRequest request,
         AuthenticatedPrincipal principal,
         string sourceIp,
         CancellationToken ct = default);

@@ -62,6 +62,8 @@ Benchmarked against **10 leading enterprise control planes** (ServiceNow Next Ex
 | **Air-Gapped Cyberbro CTI Enrichment** | Runs `ghcr.io/stanfrbd/cyberbro` strictly on an `internal: true` Docker network with zero host ports, neutralising Cyberbro's lack of native authentication while exposing multi-engine enrichment (VirusTotal, AbuseIPDB, ThreatFox, URLhaus, Google Safe Browsing, RDAP/WHOIS, MDE) behind NineLives RBAC. |
 | **Pre-Flight Phishing & Static Artefact Analysis** | SSRF-guarded URL redirect-chain inspection, TLS certificate inspection, punycode/IDN detection, IOC extraction and automatic defanging, plus static binary/script analysis (SHA-256/SHA-1/MD5, Shannon entropy, magic bytes, YARA-style heuristic rules, carved IOCs). |
 | **Microsoft Sentinel Bidirectional SOAR** | Deployable Azure Logic App ARM templates ([Phishing Auto-Triage](./deploy/sentinel/NineLives-AutoTriage-Phishing.json), [Malware Detonation](./deploy/sentinel/NineLives-Malware-Detonation.json)), HMAC-SHA256 webhook verification, automated Incident Comments, STIX 2.1 Threat Intelligence upload, and Azure Monitor DCR audit ingestion (`NineLivesAudit_CL`) plus a KQL hunting pack. |
+| **Microsoft Defender XDR Response** | Finds the devices, users and mailboxes in your tenant that already met a case's indicators (Microsoft Graph advanced hunting), reports them in the Sentinel incident, and lets a `PlatformAdmin` block indicators on every managed device. Blocks need a reason and a confirmation, expire automatically, and refuse shared platforms and your own domains. See the [Defender guide](https://jusso-dev.github.io/ninelives/integrations/defender). |
+| **MITRE ATT&CK & STIX 2.1** | Maps analysis evidence to ATT&CK techniques and exports any case as a STIX 2.1 bundle. |
 | **Enterprise SAML 2.0 SSO & RBAC** | AOT-native SAML 2.0 Service Provider with hardened Exclusive XML Canonicalisation (`xml-exc-c14n#`), pinned-certificate XMLDSig verification (XSW/XXE/replay defences), Entra ID security group GUID -> role mapping, and AES-256-GCM encrypted `__Host-` session cookies. |
 | **Tamper-Evident Audit Ledger** | Every action is SHA-256 hash-chained in SQLite, exportable in JSONL/CEF, verifiable via API and Sentinel KQL analytics. |
 | **Zero-JIT Chiseled Native AOT** | Single native Linux binary built with `.NET 11` (`PublishAot=true`, `StripSymbols=true`, `InvariantGlobalization=true`) running on `runtime-deps:11.0-resolute-chiseled` as non-root `USER $APP_UID` with `read_only: true` and `cap_drop: [ALL]`. |
@@ -108,7 +110,7 @@ docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 dotnet restore NineLives.slnx
 dotnet test NineLives.slnx --configuration Release
 
-# Run full Playwright Chromium E2E suite (11 enterprise journeys: SSO, RBAC, Detonation, Quarantine, Sentinel HMAC, Drawer, Responsive)
+# Run full Playwright Chromium E2E suite (12 enterprise journeys: SSO, RBAC, Detonation, Quarantine, Sentinel HMAC, Drawer, Responsive)
 cd tests/e2e
 npm ci
 npm run typecheck

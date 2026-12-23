@@ -8,6 +8,7 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Orchestrator.Export;
 using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 
@@ -27,6 +28,7 @@ public static class NineLivesEndpoints
         MapRbacEndpoints(app);
         MapCasesAndAnalysis(app);
         MapDetonationChambers(app);
+        MapDefender(app);
         MapSentinelSoar(app);
         MapAuditEndpoints(app);
         MapCyberbroLiveProxy(app);
@@ -41,6 +43,7 @@ public static class NineLivesEndpoints
             IOptions<Saml2Options> samlOptions,
             IOptions<SentinelOptions> sentinelOptions,
             IOptions<KasmOptions> kasmOptions,
+            IDefenderClient defender,
             CancellationToken ct) =>
         {
             var activeChambersCount = http.GetPrincipal() is not null
@@ -58,7 +61,8 @@ public static class NineLivesEndpoints
                 SamlEnabled: samlOptions.Value.Enabled,
                 SentinelConfigured: sentinelOptions.Value.Enabled,
                 TimestampUtc: DateTimeOffset.UtcNow,
-                DetonationProvider: kasmOptions.Value.Enabled ? "KasmCE" : "NekoDocker");
+                DetonationProvider: kasmOptions.Value.Enabled ? "KasmCE" : "NekoDocker",
+                DefenderEnabled: defender.IsEnabled);
 
             return Results.Ok(response);
         });
@@ -348,6 +352,37 @@ public static class NineLivesEndpoints
             return found is null
                 ? Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
                 : Results.Ok(found.WithoutChamberAccessUrls());
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}/export/stix", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } found)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "case.export.stix",
+                resourceType: "InvestigationCase",
+                resourceId: caseId,
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+
+            return Results.File(StixBundleBuilder.Build(found), "application/stix+json;version=2.1", $"{found.CaseId}.stix.json");
         });
 
         app.MapPost("/api/v1/cases", async (
@@ -723,6 +758,86 @@ public static class NineLivesEndpoints
             }
         });
     }
+
+    private static void MapDefender(WebApplication app)
+    {
+        app.MapPost("/api/v1/cases/{caseId}/defender/hunt", async (
+            HttpContext http,
+            string caseId,
+            IDefenderClient defender,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.DefenderHunt))
+            {
+                return errorResult!;
+            }
+
+            if (!defender.IsEnabled)
+            {
+                return DefenderDisabled();
+            }
+
+            var updated = await workflow.HuntCaseAsync(caseId, principal!, http.GetClientIp(), ct);
+            return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}/defender/block-options", async (
+            HttpContext http,
+            string caseId,
+            IDefenderClient defender,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.DefenderBlock))
+            {
+                return errorResult!;
+            }
+
+            return await store.GetCaseAsync(caseId, ct) is { } found
+                ? Results.Ok(defender.GetBlockOptions(found))
+                : CaseNotFound(caseId);
+        });
+
+        app.MapPost("/api/v1/cases/{caseId}/defender/block", async (
+            HttpContext http,
+            string caseId,
+            DefenderBlockRequest request,
+            IDefenderClient defender,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.DefenderBlock))
+            {
+                return errorResult!;
+            }
+
+            if (!defender.IsEnabled)
+            {
+                return DefenderDisabled();
+            }
+
+            try
+            {
+                var updated = await workflow.BlockCaseIndicatorsAsync(caseId, request, principal!, http.GetClientIp(), ct);
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+        });
+    }
+
+    private static IResult DefenderDisabled() => Results.Json(
+        new ErrorResponse("DefenderNotConfigured", "Microsoft Defender integration is disabled. Set Defender:Enabled and grant the application permissions."),
+        NineLivesJsonContext.Default.ErrorResponse,
+        statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    private static IResult CaseNotFound(string caseId) => Results.Json(
+        new ErrorResponse("NotFound", $"Case '{caseId}' not found."),
+        NineLivesJsonContext.Default.ErrorResponse,
+        statusCode: StatusCodes.Status404NotFound);
 
     private static void MapSentinelSoar(WebApplication app)
     {

@@ -7,7 +7,9 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
+using NineLives.Orchestrator.Azure;
 using NineLives.Orchestrator.Cyberbro;
+using NineLives.Orchestrator.Defender;
 using NineLives.Orchestrator.Kasm;
 using NineLives.Orchestrator.Neko;
 using NineLives.Orchestrator.Persistence;
@@ -68,6 +70,8 @@ builder.Services.Configure<CyberbroOptions>(
     builder.Configuration.GetSection(CyberbroOptions.SectionName));
 builder.Services.Configure<SentinelOptions>(
     builder.Configuration.GetSection(SentinelOptions.SectionName));
+builder.Services.Configure<DefenderOptions>(
+    builder.Configuration.GetSection(DefenderOptions.SectionName));
 builder.Services.Configure<StorageOptions>(
     builder.Configuration.GetSection(StorageOptions.SectionName));
 
@@ -130,6 +134,12 @@ builder.Services.AddHttpClient("sentinel", client =>
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
 });
 
+builder.Services.AddHttpClient("defender", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+});
+
 // Core analysis & cryptography services
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
@@ -157,7 +167,9 @@ builder.Services.AddSingleton<INekoChamberOrchestrator>(sp =>
         : sp.GetRequiredService<NekoChamberOrchestrator>();
 });
 builder.Services.AddSingleton<ICyberbroClient, CyberbroClient>();
+builder.Services.AddSingleton<AzureTokenProvider>();
 builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
+builder.Services.AddSingleton<IDefenderClient, DefenderClient>();
 builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowService>();
 builder.Services.AddHostedService<ChamberReaperService>();
 

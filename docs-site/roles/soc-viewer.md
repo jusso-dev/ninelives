@@ -22,7 +22,7 @@
 
 | Permission | What It Unlocks |
 | :--- | :--- |
-| `cases:read` | View the Investigation Cases table, filter by keyword or verdict facet pills, open the 4-tab **Case Inspector Drawer**, copy defanged IoCs, and copy full Case JSON. |
+| `cases:read` | View the Investigation Cases table, filter by keyword or verdict facet pills, open the 5-tab **Case Inspector Drawer**, copy defanged IoCs, and copy full Case JSON. |
 | `chambers:read` | View the Detonation Chambers table, filter by status (`Running`, `Quarantined`, `Burned`, `Failed`), monitor live TTL countdowns, and inspect quarantine reasons/metadata. |
 | `audit:read` | Browse and filter the immutable SHA-256 **Audit Ledger**, expand rows to inspect cryptographic chain linkage & metadata, copy SHA-256 hashes, run **Verify Chain**, and read `/metrics` (when auth-gated). |
 
@@ -40,7 +40,7 @@
 3. **Inspecting Investigation Cases**
    - Search cases by Case ID, Title, Source, Verdict, or Creator (`#caseFilter`).
    - Filter by verdict via the dropdown or CrowdStrike-style facet pills (`All`, `Malicious`, `Suspicious`, `Benign`, `Unknown`).
-   - Click any case row or **Inspect** to open the 4-tab **Case Inspector Drawer** (`Overview`, `Indicators`, `Evidence & Sandboxes`, `Raw JSON`), copy Case JSON, and copy individual defanged IoCs.
+   - Click any case row or **Inspect** to open the 5-tab **Case Inspector Drawer** (`Overview`, `Indicators`, `Evidence & Sandboxes`, `Exposure & Response`, `Raw JSON`), copy Case JSON, and copy individual defanged IoCs.
 4. **Compliance & Audit Ledger Verification**
    - Search audit entries by actor, role, action, resource, or outcome (`#auditFilter`) and filter by outcome (`Success`, `Denied`, `Degraded`, `Failed`).
    - Click any audit row to expand `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, full `Entry Hash (SHA-256)`, and `Event Metadata`.

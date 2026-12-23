@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using NineLives.Core.Services;
 
 namespace NineLives.Core.Models;
 
@@ -34,6 +35,8 @@ public static class NineLivesPermissions
     public const string ChambersQuarantine = "chambers:quarantine";
     public const string AuditRead = "audit:read";
     public const string AuditExport = "audit:export";
+    public const string DefenderBlock = "defender:block";
+    public const string DefenderHunt = "defender:hunt";
     public const string SentinelIngest = "sentinel:ingest";
     public const string SentinelWriteback = "sentinel:writeback";
     public const string AdminAuditShip = "admin:audit_ship";
@@ -53,6 +56,8 @@ public static class NineLivesPermissions
         ChambersLaunch,
         ChambersQuarantine,
         ChambersRead,
+        DefenderBlock,
+        DefenderHunt,
         EnrichCyberbro,
         InspectUrl,
         SentinelIngest,
@@ -77,6 +82,7 @@ public static class NineLivesRbacPolicy
         NineLivesPermissions.CasesCreate,
         NineLivesPermissions.CasesRead,
         NineLivesPermissions.ChambersRead,
+        NineLivesPermissions.DefenderHunt,
         NineLivesPermissions.EnrichCyberbro,
         NineLivesPermissions.InspectUrl,
         NineLivesPermissions.SentinelWriteback
@@ -93,6 +99,7 @@ public static class NineLivesRbacPolicy
         NineLivesPermissions.ChambersBurn,
         NineLivesPermissions.ChambersLaunch,
         NineLivesPermissions.ChambersRead,
+        NineLivesPermissions.DefenderHunt,
         NineLivesPermissions.EnrichCyberbro,
         NineLivesPermissions.InspectUrl,
         NineLivesPermissions.SentinelWriteback
@@ -107,6 +114,7 @@ public static class NineLivesRbacPolicy
         NineLivesPermissions.ChambersBurn,
         NineLivesPermissions.ChambersLaunch,
         NineLivesPermissions.ChambersRead,
+        NineLivesPermissions.DefenderHunt,
         NineLivesPermissions.EnrichCyberbro,
         NineLivesPermissions.InspectUrl,
         NineLivesPermissions.SentinelIngest,
@@ -125,7 +133,7 @@ public static class NineLivesRbacPolicy
         new RbacRoleDefinition(
             Role: NineLivesRoles.SocAnalyst,
             EntraAppRoleValue: $"NineLives.{NineLivesRoles.SocAnalyst}",
-            Description: "Create investigation cases, run SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artifact analysis, CEF audit export, and Sentinel write-back.",
+            Description: "Create investigation cases, run SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artifact analysis, Defender XDR exposure hunting, CEF audit export, and Sentinel write-back.",
             Permissions: SocAnalystPermissions),
         new RbacRoleDefinition(
             Role: NineLivesRoles.DetonationOperator,
@@ -140,7 +148,7 @@ public static class NineLivesRbacPolicy
         new RbacRoleDefinition(
             Role: NineLivesRoles.PlatformAdmin,
             EntraAppRoleValue: $"NineLives.{NineLivesRoles.PlatformAdmin}",
-            Description: "Full NineLives platform administration including RBAC policy inspection, Sentinel DCR audit shipping, admin workspace quarantine and release controls, and unrestricted detonation operations.",
+            Description: "Full NineLives platform administration including RBAC policy inspection, Sentinel DCR audit shipping, tenant-wide Defender indicator blocking, admin workspace quarantine and release controls, and unrestricted detonation operations.",
             Permissions: PlatformAdminPermissions)
     ];
 
@@ -368,12 +376,66 @@ public sealed record InvestigationCase(
     IReadOnlyList<PhishingInspectionResult> PhishingInspections,
     IReadOnlyList<StaticArtifactAnalysisResult> ArtifactAnalyses,
     CyberbroAnalysisReport? CyberbroReport,
-    IReadOnlyList<DetonationChamber> Chambers)
+    IReadOnlyList<DetonationChamber> Chambers,
+    DefenderExposure? Exposure = null,
+    IReadOnlyList<DefenderIndicatorBlock>? DefenderBlocks = null)
 {
+    /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
+    public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
+
     /// <summary>Removes live session URLs from every linked chamber. See <see cref="DetonationChamber.WithoutAccessUrl"/>.</summary>
     public InvestigationCase WithoutChamberAccessUrls() =>
         Chambers.Count == 0 ? this : this with { Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList() };
 }
+
+public sealed record AttackTechnique(
+    string Id,
+    string Name,
+    IReadOnlyList<string> Evidence);
+
+/// <summary>One group of matching events in the tenant's own Defender XDR telemetry.</summary>
+public sealed record DefenderSighting(
+    string Source,
+    string? Device,
+    string? User,
+    string Indicator,
+    long Hits,
+    DateTimeOffset? FirstSeenUtc,
+    DateTimeOffset? LastSeenUtc);
+
+/// <summary>Who in the tenant has already encountered this case's indicators.</summary>
+public sealed record DefenderExposure(
+    DateTimeOffset HuntedAtUtc,
+    string HuntedBy,
+    int LookbackDays,
+    int DeviceCount,
+    int UserCount,
+    bool Truncated,
+    IReadOnlyList<DefenderSighting> Sightings,
+    string? ErrorMessage = null,
+    IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null);
+
+/// <summary>An indicator the hunt left out. Reported so that "no matches" is not mistaken for full coverage.</summary>
+public sealed record DefenderSkippedIndicator(string DefangedValue, string Reason);
+
+/// <summary>Whether Defender can block an indicator, and if not, why NineLives refuses.</summary>
+public sealed record DefenderBlockOption(
+    string Value,
+    string DefangedValue,
+    IocType Type,
+    string? Action,
+    string? Refusal);
+
+public sealed record DefenderIndicatorBlock(
+    string Value,
+    IocType Type,
+    bool Succeeded,
+    string? IndicatorId,
+    string Action,
+    DateTimeOffset ExpiresAtUtc,
+    string RequestedBy,
+    DateTimeOffset RequestedAtUtc,
+    string? Error = null);
 
 public sealed record StoreStatistics(
     long TotalCases,

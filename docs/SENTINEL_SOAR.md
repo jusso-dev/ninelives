@@ -97,6 +97,10 @@ Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-S
 
 NineLives verifies signatures using constant-time comparison (`CryptographicOperations.FixedTimeEquals`) to prevent timing side-channel attacks.
 
+### Retries
+
+Logic Apps retries a call that times out. NineLives returns the existing case for an incident it triaged in the last 10 minutes, so a retry does not create a second case, comment or detonation session. Run the playbook again after that to triage the incident afresh.
+
 ## 6. Importing KQL Analytics & Hunting Rules
 
 The file [`deploy/sentinel/kql/ninelives-hunting.kql`](../deploy/sentinel/kql/ninelives-hunting.kql) contains six production-ready KQL queries you can import as Microsoft Sentinel Scheduled Analytics Rules or Hunting Queries:

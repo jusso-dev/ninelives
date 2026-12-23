@@ -2,7 +2,7 @@
 
 <RoleBadges
   :roles="['DetonationOperator']"
-  :permissions="['artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:read', 'enrich:cyberbro', 'inspect:url', 'sentinel:writeback']"
+  :permissions="['artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:read', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:writeback']"
   label="Role:"
 />
 

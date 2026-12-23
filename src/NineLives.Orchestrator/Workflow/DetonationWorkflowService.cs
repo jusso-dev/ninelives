@@ -10,9 +10,14 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Workflow;
 
-public sealed class DetonationWorkflowService : IDetonationWorkflowService
+public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
 {
     private const int MaxUrlsToInspect = 5;
+
+    // Longer than a Logic Apps HTTP action keeps retrying, short enough that a deliberate re-run is a new case.
+    private static readonly TimeSpan DuplicateIncidentWindow = TimeSpan.FromMinutes(10);
+
+    private readonly KeyedLocks _incidentLocks = new();
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IPhishingInspector _phishingInspector;
@@ -20,6 +25,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
     private readonly ICyberbroClient _cyberbroClient;
     private readonly INekoChamberOrchestrator _nekoOrchestrator;
     private readonly ISentinelSoarClient _sentinelClient;
+    private readonly IDefenderClient _defenderClient;
     private readonly IAuditAndCaseStore _store;
     private readonly NineLivesSecurityOptions _securityOptions;
     private readonly ILogger<DetonationWorkflowService> _logger;
@@ -31,6 +37,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
         ICyberbroClient cyberbroClient,
         INekoChamberOrchestrator nekoOrchestrator,
         ISentinelSoarClient sentinelClient,
+        IDefenderClient defenderClient,
         IAuditAndCaseStore store,
         IOptions<NineLivesSecurityOptions> securityOptions,
         ILogger<DetonationWorkflowService> logger)
@@ -41,6 +48,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
         _cyberbroClient = cyberbroClient;
         _nekoOrchestrator = nekoOrchestrator;
         _sentinelClient = sentinelClient;
+        _defenderClient = defenderClient;
         _store = store;
         _securityOptions = securityOptions.Value;
         _logger = logger;
@@ -201,6 +209,22 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(principal);
 
+        // Logic Apps retries a call that times out while the first one is still running. Without this, one incident
+        // would produce several cases, comments and detonation sessions.
+        using var incidentLock = await _incidentLocks.AcquireAsync(payload.IncidentId, ct).ConfigureAwait(false);
+        var duplicate = await _store.FindRecentCaseByIncidentAsync(
+            payload.IncidentId,
+            DateTimeOffset.UtcNow - DuplicateIncidentWindow,
+            ct).ConfigureAwait(false);
+        if (duplicate is not null)
+        {
+            _logger.LogInformation(
+                "Sentinel incident {IncidentId} was already triaged as {CaseId}; returning the existing case.",
+                payload.IncidentId,
+                duplicate.CaseId);
+            return new SentinelIngestResponse(duplicate, SentinelWriteBack: null);
+        }
+
         var (normalizedInput, primaryTargetUrl) = NormalizeSentinelIncidentInput(payload);
         var extractedIocs = _iocExtractor.Extract(normalizedInput);
         primaryTargetUrl ??= ResolvePrimaryUrl(null, extractedIocs);
@@ -265,6 +289,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
             CyberbroReport: cyberbroReport,
             Chambers: chambers);
 
+        if (_defenderClient.IsEnabled)
+        {
+            // Read-only, and done before write-back so the incident comment states who is already affected.
+            investigationCase = investigationCase with
+            {
+                Exposure = await _defenderClient.HuntAsync(investigationCase, actor, ct).ConfigureAwait(false)
+            };
+        }
+
         await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
 
         if (payload.AutoLaunchDetonation)
@@ -316,6 +349,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
                 ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
                 ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
                 ["autoDetonationLaunched"] = (chambers.Count > 0).ToString(),
+                ["defenderDevicesExposed"] = (investigationCase.Exposure?.DeviceCount ?? 0).ToString(CultureInfo.InvariantCulture),
+                ["defenderUsersExposed"] = (investigationCase.Exposure?.UserCount ?? 0).ToString(CultureInfo.InvariantCulture),
                 ["writeBackRequested"] = payload.WriteBackToSentinel.ToString(),
                 ["writeBackSucceeded"] = (writeBackResult?.Succeeded ?? false).ToString(),
                 ["threatIndicatorsPushed"] = (writeBackResult?.ThreatIndicatorsPushed ?? 0).ToString(CultureInfo.InvariantCulture)
@@ -361,6 +396,117 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
         return new SentinelIngestResponse(investigationCase, writeBackResult);
     }
+
+    public async Task<InvestigationCase?> HuntCaseAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        var investigationCase = await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false);
+        if (investigationCase is null)
+        {
+            return null;
+        }
+
+        var exposure = await _defenderClient.HuntAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
+        var updated = await UpdateCaseAsync(caseId, c => c with { Exposure = exposure }).ConfigureAwait(false);
+
+        await AuditDefenderActionAsync(
+            "defender.hunt",
+            caseId,
+            exposure.ErrorMessage is null ? "Success" : "Failed",
+            new Dictionary<string, string>
+            {
+                ["devices"] = exposure.DeviceCount.ToString(CultureInfo.InvariantCulture),
+                ["users"] = exposure.UserCount.ToString(CultureInfo.InvariantCulture),
+                ["lookbackDays"] = exposure.LookbackDays.ToString(CultureInfo.InvariantCulture),
+                ["error"] = exposure.ErrorMessage ?? string.Empty
+            },
+            principal,
+            sourceIp).ConfigureAwait(false);
+        return updated;
+    }
+
+    public async Task<InvestigationCase?> BlockCaseIndicatorsAsync(
+        string caseId,
+        DefenderBlockRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        var investigationCase = await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false);
+        if (investigationCase is null)
+        {
+            return null;
+        }
+
+        var blocks = await _defenderClient
+            .BlockAsync(investigationCase, request.Indicators, request.Reason, ResolveActor(principal), ct)
+            .ConfigureAwait(false);
+
+        // A new result replaces the earlier one, except that a failed retry does not end a block that is still active.
+        var updated = await UpdateCaseAsync(
+            caseId,
+            c => c with
+            {
+                DefenderBlocks = (c.DefenderBlocks ?? [])
+                    .Where(existing => !blocks.Any(b =>
+                        string.Equals(b.Value, existing.Value, StringComparison.OrdinalIgnoreCase) &&
+                        (b.Succeeded || !existing.Succeeded)))
+                    .Concat(blocks)
+                    .ToList()
+            }).ConfigureAwait(false);
+
+        var succeeded = blocks.Count(b => b.Succeeded);
+        await AuditDefenderActionAsync(
+            "defender.indicator.block",
+            caseId,
+            succeeded == blocks.Count ? "Success" : succeeded == 0 ? "Failed" : "Partial",
+            new Dictionary<string, string>
+            {
+                ["blocked"] = string.Join(' ', blocks.Where(b => b.Succeeded).Select(b => b.Value)),
+                ["failed"] = string.Join(' ', blocks.Where(b => !b.Succeeded).Select(b => b.Value)),
+                ["expiresAtUtc"] = blocks[0].ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
+                ["reason"] = request.Reason.Trim()
+            },
+            principal,
+            sourceIp).ConfigureAwait(false);
+        return updated;
+    }
+
+    /// <summary>Applies a change to the current stored case, so work done during a slow Defender call is kept.</summary>
+    private async Task<InvestigationCase?> UpdateCaseAsync(string caseId, Func<InvestigationCase, InvestigationCase> change)
+    {
+        if (await _store.GetCaseAsync(caseId, CancellationToken.None).ConfigureAwait(false) is not { } current)
+        {
+            return null;
+        }
+
+        var updated = change(current) with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+        await _store.SaveCaseAsync(updated, CancellationToken.None).ConfigureAwait(false);
+        return updated;
+    }
+
+    private Task AuditDefenderActionAsync(
+        string action,
+        string caseId,
+        string outcome,
+        Dictionary<string, string> details,
+        AuthenticatedPrincipal principal,
+        string sourceIp) =>
+        _store.AppendAuditAsync(
+            actor: ResolveActor(principal),
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: NormalizeSourceIp(sourceIp),
+            action: action,
+            resourceType: "InvestigationCase",
+            resourceId: caseId,
+            outcome: outcome,
+            detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString));
+
+    public void Dispose() => _incidentLocks.Dispose();
 
     public async Task<StaticArtifactAnalysisResult> AnalyzeSampleForCaseAsync(
         AnalyzeSampleRequest request,

@@ -65,7 +65,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.DoesNotContain(NineLivesPermissions.AuditExport, viewer);
 
         var analyst = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SocAnalyst);
-        Assert.Equal(9, analyst.Count);
+        Assert.Equal(10, analyst.Count);
         Assert.All(viewer, p => Assert.Contains(p, analyst));
         Assert.Contains(NineLivesPermissions.CasesCreate, analyst);
         Assert.Contains(NineLivesPermissions.InspectUrl, analyst);
@@ -78,7 +78,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.DoesNotContain(NineLivesPermissions.ChambersBurn, analyst);
 
         var op = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.DetonationOperator);
-        Assert.Equal(12, op.Count);
+        Assert.Equal(13, op.Count);
         Assert.All(analyst, p => Assert.Contains(p, op));
         Assert.Contains(NineLivesPermissions.ChambersLaunch, op);
         Assert.Contains(NineLivesPermissions.ChambersAccess, op);
@@ -86,14 +86,17 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.DoesNotContain(NineLivesPermissions.AdminAuditShip, op);
         Assert.DoesNotContain(NineLivesPermissions.AdminRbacRead, op);
         Assert.DoesNotContain(NineLivesPermissions.ChambersQuarantine, op);
+        Assert.Contains(NineLivesPermissions.DefenderHunt, analyst);
+        Assert.DoesNotContain(NineLivesPermissions.DefenderBlock, op);
 
         var soar = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SoarAutomation);
-        Assert.Equal(11, soar.Count);
+        Assert.Equal(12, soar.Count);
         Assert.Contains(NineLivesPermissions.SentinelIngest, soar);
         Assert.Contains(NineLivesPermissions.ChambersLaunch, soar);
         Assert.Contains(NineLivesPermissions.ChambersBurn, soar);
         Assert.DoesNotContain(NineLivesPermissions.ChambersAccess, soar);
         Assert.DoesNotContain(NineLivesPermissions.AuditExport, soar);
+        Assert.DoesNotContain(NineLivesPermissions.DefenderBlock, soar);
         Assert.DoesNotContain(NineLivesPermissions.AdminRbacRead, soar);
 
         var admin = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.PlatformAdmin);

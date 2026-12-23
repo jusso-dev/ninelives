@@ -552,6 +552,30 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase);
     }
 
+    public async Task<InvestigationCase?> FindRecentCaseByIncidentAsync(
+        string incidentId,
+        DateTimeOffset sinceUtc,
+        CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT payload_json
+            FROM cases
+            WHERE sentinel_incident_id = $incident_id AND created_at_utc >= $since_utc
+            ORDER BY created_at_utc DESC
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$incident_id", incidentId);
+        cmd.Parameters.AddWithValue("$since_utc", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is string payloadJson
+            ? JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase)
+            : null;
+    }
+
     public async Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);

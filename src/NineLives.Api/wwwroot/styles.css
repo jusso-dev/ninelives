@@ -2283,6 +2283,184 @@ th {
   gap: 0.25rem;
 }
 
+/* ATT&CK techniques, Defender exposure and tenant-wide blocking */
+.technique-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+}
+
+.technique-list li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: var(--space-xs);
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.technique-list li:last-child {
+  border-bottom: 0;
+}
+
+.technique-id {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--color-accent);
+}
+
+.technique-evidence,
+.cell-sub {
+  display: block;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.response-notice {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.response-notice-warn {
+  background-color: var(--color-warn-soft);
+  border-color: var(--color-warn-border);
+}
+
+.response-notice-danger {
+  background-color: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+}
+
+.sightings-table td {
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.sightings-table .mono {
+  overflow-wrap: anywhere;
+}
+
+.drawer-section p.cell-sub {
+  margin: 0;
+}
+
+.ioc-row-left .badge,
+.block-option .badge {
+  flex-shrink: 0;
+}
+
+.block-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.block-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.block-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: 2.25rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 0;
+  cursor: pointer;
+}
+
+.block-option:first-of-type {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.block-option:last-of-type {
+  border-bottom-width: 1px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.block-option:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.block-option.is-unavailable {
+  background-color: var(--color-surface-muted);
+  cursor: not-allowed;
+}
+
+.block-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-danger-soft);
+}
+
+.block-confirm h4 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.block-confirm ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.block-confirm-text {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.block-confirm .btn-group {
+  justify-content: space-between;
+  margin-top: var(--space-2xs);
+}
+
+.btn-danger-solid {
+  background-color: var(--color-danger);
+  border-color: var(--color-danger);
+  color: var(--color-danger-ink);
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  background-color: var(--color-danger-hover);
+}
+
+@media (max-width: 40rem) {
+  .sightings-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .sightings-table tr:not(.hidden) {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+  }
+
+  .sightings-table tbody tr {
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .sightings-table td {
+    border-bottom: 0;
+    padding: 0.35rem 0.6rem;
+  }
+}
+
 /* ==========================================================================
    GLOBAL COMMAND PALETTE MODAL (JIRA / ATLASSIAN ⌘K)
    ========================================================================== */

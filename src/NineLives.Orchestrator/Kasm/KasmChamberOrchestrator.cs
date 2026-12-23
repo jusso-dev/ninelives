@@ -30,7 +30,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<KasmChamberOrchestrator> _logger;
     private readonly SemaphoreSlim _allocationLock = new(1, 1);
-    private readonly ChamberTransitionLocks _transitions = new();
+    private readonly KeyedLocks _transitions = new();
 
     private IReadOnlyList<KasmImageDto>? _cachedImages;
     private DateTimeOffset _cachedImagesExpiresUtc = DateTimeOffset.MinValue;

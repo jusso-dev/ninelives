@@ -64,7 +64,7 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
 
 Once **Run Triage** (`#runTriageBtn`) completes:
 1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, and Case ID.
-2. Click **Inspect Case** to immediately slide open the 4-tab **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
+2. Click **Inspect Case** to immediately slide open the 5-tab **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
 3. Click **Open Live Preview** / **Open Report in Live Preview** to jump to the Cyberbro workbench for that analysis.
 4. Click **Copy JSON** (`#copyTriageJsonBtn`) in the Case Telemetry panel to copy the complete `InvestigationCase` payload to your clipboard.
 5. The **Investigation Cases**, **Detonation Chambers**, **KPI Strip**, and **Audit Ledger** refresh automatically.

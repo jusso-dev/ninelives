@@ -1,0 +1,72 @@
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Services;
+
+/// <summary>
+/// Maps static-analysis rules and phishing verdicts to MITRE ATT&amp;CK techniques. Only evidence that identifies a
+/// technique is mapped; tactics are omitted because MITRE has been regrouping them between releases.
+/// </summary>
+public static class AttackTechniqueMapper
+{
+    private static readonly Dictionary<string, (string Id, string Name)[]> RuleTechniques = new(StringComparer.Ordinal)
+    {
+        ["NL-YARA-001"] = [("T1059.001", "PowerShell")],
+        ["NL-YARA-002"] = [("T1218", "System Binary Proxy Execution")],
+        ["NL-YARA-003"] = [("T1204.002", "Malicious File"), ("T1059.005", "Visual Basic")],
+        ["NL-YARA-004"] = [("T1003.001", "LSASS Memory")],
+        ["NL-YARA-005"] = [("T1071.001", "Web Protocols")],
+        ["NL-YARA-006"] = [("T1490", "Inhibit System Recovery")],
+        ["NL-YARA-007"] = [("T1027.006", "HTML Smuggling")],
+        ["NL-YARA-008"] = [("T1055", "Process Injection")],
+        ["NL-YARA-009"] = [("T1059", "Command and Scripting Interpreter")],
+        ["NL-YARA-010"] = [("T1036.007", "Double File Extension")],
+        ["NL-YARA-011"] = [("T1685", "Disable or Modify Tools")],
+        ["NL-YARA-012"] = [("T1053.005", "Scheduled Task"), ("T1547.001", "Registry Run Keys / Startup Folder")]
+    };
+
+    public static IReadOnlyList<AttackTechnique> Map(
+        IReadOnlyList<PhishingInspectionResult> inspections,
+        IReadOnlyList<StaticArtifactAnalysisResult> artifacts)
+    {
+        var techniques = new SortedDictionary<string, (string Name, List<string> Evidence)>(StringComparer.Ordinal);
+
+        void Add(string id, string name, string evidence)
+        {
+            if (!techniques.TryGetValue(id, out var entry))
+            {
+                techniques[id] = entry = (name, []);
+            }
+
+            if (!entry.Evidence.Contains(evidence, StringComparer.Ordinal))
+            {
+                entry.Evidence.Add(evidence);
+            }
+        }
+
+        foreach (var inspection in inspections)
+        {
+            if (inspection.Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious)
+            {
+                Add("T1566.002", "Spearphishing Link", $"{inspection.Verdict} URL (risk {inspection.RiskScore}/100)");
+            }
+        }
+
+        foreach (var artifact in artifacts)
+        {
+            foreach (var rule in artifact.MatchedRules)
+            {
+                foreach (var (id, name) in RuleTechniques.GetValueOrDefault(rule.RuleId, []))
+                {
+                    Add(id, name, $"{artifact.FileName}: {rule.RuleName}");
+                }
+            }
+
+            if (artifact.Findings.Any(f => f.StartsWith("File extension masquerading", StringComparison.Ordinal)))
+            {
+                Add("T1036.008", "Masquerade File Type", $"{artifact.FileName}: contents are {artifact.DetectedFileType}");
+            }
+        }
+
+        return techniques.Select(t => new AttackTechnique(t.Key, t.Value.Name, t.Value.Evidence)).ToList();
+    }
+}

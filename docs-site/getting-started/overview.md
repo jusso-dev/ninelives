@@ -36,7 +36,7 @@ The NineLives Security Operations Portal was benchmarked against **10 leading en
 3. **Enrich & Correlate** extracted IoCs against multi-engine threat intelligence in the **Interactive Observable Analyser (Cyberbro)** without exposing Cyberbro directly to the network.
 4. **Detonate Safely** inside an ephemeral **Kasm Workspaces CE** browser (**Firefox**, **Chromium**, or **Tor Browser**) streamed via KasmVNC—completely isolated from corporate endpoints and internal networks.
 5. **Contain if Needed**: `PlatformAdmin` can immediately **Quarantine** any suspect workspace (or all active workspaces), locking analyst access while preserving forensic metadata before **Releasing** or **Burning** the chamber.
-6. **Close the Loop**: Inspect full telemetry in the 4-tab **Case Inspector Drawer**, **Write Back to Sentinel** (Incident Comment + STIX 2.1 TI), **Burn Life** to destroy the sandbox, and verify/export the **SHA-256 Hash-Chained Audit Ledger**.
+6. **Close the Loop**: Inspect full telemetry in the 5-tab **Case Inspector Drawer**, **Write Back to Sentinel** (Incident Comment + STIX 2.1 TI), **Burn Life** to destroy the sandbox, and verify/export the **SHA-256 Hash-Chained Audit Ledger**.
 
 ## Next Steps
 

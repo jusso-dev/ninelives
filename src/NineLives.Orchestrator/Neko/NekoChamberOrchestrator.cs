@@ -24,7 +24,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<NekoChamberOrchestrator> _logger;
     private readonly SemaphoreSlim _allocationLock = new(1, 1);
-    private readonly ChamberTransitionLocks _transitions = new();
+    private readonly KeyedLocks _transitions = new();
     private readonly ConcurrentDictionary<string, string> _ephemeralRoomPasswords = new(StringComparer.Ordinal);
 
     public string? TryGetEphemeralRoomPassword(string chamberId)

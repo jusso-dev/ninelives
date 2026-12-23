@@ -6,7 +6,7 @@
   label="View (All Roles) · Pivot/Write-Back (Analyst+):"
 />
 
-The **Investigation Cases** deck (`#casesCard`) and its 4-tab slide-over **Case Inspector Drawer** (`#caseDetailDrawer`) provide a unified incident workbench modeled after Microsoft Sentinel / Defender XDR, CrowdStrike Falcon, and ServiceNow Next Experience.
+The **Investigation Cases** deck (`#casesCard`) and its 5-tab slide-over **Case Inspector Drawer** (`#caseDetailDrawer`) provide a unified incident workbench modeled after Microsoft Sentinel / Defender XDR, CrowdStrike Falcon, and ServiceNow Next Experience.
 
 <ScreenshotFigure
   src="/screenshots/17-investigation-cases-queue.png"
@@ -74,5 +74,8 @@ Aggregates all forensic evidence linked to the case in three structured sub-sect
   :roles="['All Authenticated']"
 />
 
-### Tab 4: `Raw JSON`
+### Tab 4: `Exposure & Response`
+Shows which devices and users met the case's indicators, existing Defender blocks, and, for `PlatformAdmin`, the form to block indicators tenant-wide. See [Microsoft Defender XDR Response](/integrations/defender).
+
+### Tab 5: `Raw JSON`
 Renders the complete, unmodified `InvestigationCase` JSON record returned by `GET /api/v1/cases/{caseId}` in a scrollable monospace viewer for debugging, ticketing, or SIEM ingestion.

@@ -44,6 +44,7 @@ export default defineConfig({
         items: [
           { text: 'Entra ID SAML 2.0 SSO', link: '/integrations/saml-entra-id' },
           { text: 'Microsoft Sentinel SOAR', link: '/integrations/sentinel-soar' },
+          { text: 'Microsoft Defender XDR', link: '/integrations/defender' },
           { text: 'System Architecture', link: '/architecture/overview' },
           { text: 'STRIDE Threat Model', link: '/architecture/threat-model' }
         ]
@@ -105,6 +106,7 @@ export default defineConfig({
         items: [
           { text: 'Entra ID SAML 2.0 SSO', link: '/integrations/saml-entra-id' },
           { text: 'Microsoft Sentinel SOAR', link: '/integrations/sentinel-soar' },
+          { text: 'Microsoft Defender XDR', link: '/integrations/defender' },
           { text: 'System & Azure Architecture', link: '/architecture/overview' },
           { text: 'STRIDE Threat Model & Audit', link: '/architecture/threat-model' }
         ]
