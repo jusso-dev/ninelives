@@ -117,37 +117,67 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
         if (request.LaunchDetonationChamber)
         {
-            var primaryUrl = ResolvePrimaryUrl(request.TargetUrl, extractedIocs);
-            var chamber = await _nekoOrchestrator.LaunchChamberAsync(
-                caseId: caseId,
-                targetUrl: primaryUrl,
-                sampleSha256: null,
-                profile: request.BrowserProfile,
-                ttlMinutes: request.ChamberTtlMinutes,
-                actor: actor,
-                ct: ct).ConfigureAwait(false);
-
-            investigationCase = investigationCase with
+            try
             {
-                Chambers = [chamber],
-                UpdatedAtUtc = DateTimeOffset.UtcNow
-            };
+                var chamber = await _nekoOrchestrator.LaunchChamberAsync(
+                    caseId: caseId,
+                    targetUrl: ResolvePrimaryUrl(request.TargetUrl, extractedIocs),
+                    sampleSha256: null,
+                    profile: request.BrowserProfile,
+                    ttlMinutes: request.ChamberTtlMinutes,
+                    actor: actor,
+                    ct: ct).ConfigureAwait(false);
 
-            await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+                investigationCase = investigationCase with
+                {
+                    Chambers = [chamber],
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
+                };
+
+                await _store.SaveCaseAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception launchFailure)
+            {
+                // The case is already stored, so it is audited even though the launch that followed it failed.
+                try
+                {
+                    await AuditCaseCreatedAsync(investigationCase, launchFailure.GetType().Name, actor, principal, sourceIp)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception auditFailure)
+                {
+                    _logger.LogError(auditFailure, "Could not audit case {CaseId} after its chamber launch failed.", caseId);
+                }
+
+                throw;
+            }
         }
 
-        var auditDetails = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["title"] = investigationCase.Title,
-                ["source"] = investigationCase.Source,
-                ["verdict"] = investigationCase.Verdict.ToString(),
-                ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
-                ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
-                ["phishingCount"] = investigationCase.PhishingInspections.Count.ToString(CultureInfo.InvariantCulture),
-                ["chamberCount"] = investigationCase.Chambers.Count.ToString(CultureInfo.InvariantCulture)
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
+        await AuditCaseCreatedAsync(investigationCase, launchFailure: null, actor, principal, sourceIp).ConfigureAwait(false);
+        return investigationCase;
+    }
+
+    private async Task AuditCaseCreatedAsync(
+        InvestigationCase investigationCase,
+        string? launchFailure,
+        string actor,
+        AuthenticatedPrincipal principal,
+        string sourceIp)
+    {
+        var details = new Dictionary<string, string>
+        {
+            ["title"] = investigationCase.Title,
+            ["source"] = investigationCase.Source,
+            ["verdict"] = investigationCase.Verdict.ToString(),
+            ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
+            ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
+            ["phishingCount"] = investigationCase.PhishingInspections.Count.ToString(CultureInfo.InvariantCulture),
+            ["chamberCount"] = investigationCase.Chambers.Count.ToString(CultureInfo.InvariantCulture)
+        };
+        if (launchFailure is not null)
+        {
+            details["chamberLaunchFailure"] = launchFailure;
+        }
 
         await _store.AppendAuditAsync(
             actor: actor,
@@ -158,10 +188,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
             resourceType: "InvestigationCase",
             resourceId: investigationCase.CaseId,
             outcome: "Success",
-            detailsJson: auditDetails,
-            ct: ct).ConfigureAwait(false);
-
-        return investigationCase;
+            detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString))
+            .ConfigureAwait(false);
     }
 
     public async Task<SentinelIngestResponse> HandleSentinelIncidentAsync(

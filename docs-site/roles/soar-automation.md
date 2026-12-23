@@ -33,8 +33,8 @@ An automated SOAR playbook or compromised Logic App API key should **never** be 
 
 `SoarAutomation` workloads authenticate using either (or both, for defence in depth):
 
-### 1. Timestamped HMAC-SHA256 Webhook Signatures (Recommended for Sentinel Logic Apps)
-Every call to `POST /api/v1/sentinel/incidents/ingest` includes:
+### 1. Timestamped HMAC-SHA256 Webhook Signatures (clients that can sign)
+Logic Apps has no HMAC function, so the shipped playbooks use the API key below. Signed calls to `POST /api/v1/sentinel/incidents/ingest` include:
 - `X-NineLives-Timestamp`: Unix epoch seconds or ISO-8601 UTC timestamp (enforced within a ±5-minute clock skew window).
 - `X-NineLives-Signature`: `sha256=<64-char-lowercase-hex>` computed as `HMAC-SHA256(Sentinel:WebhookHmacSecret, "{timestamp}.{rawRequestBody}")`.
 
@@ -46,7 +46,7 @@ When authenticated solely via valid HMAC, NineLives synthesises an audited princ
 - `Roles`: `["SoarAutomation"]`
 - `AuthMethod`: `SentinelHMAC`
 
-### 2. Scoped API Key (`X-Api-Key`)
+### 2. Scoped API Key (`X-Api-Key`, used by the Sentinel playbooks)
 Configure scoped automation keys in `Security:ApiKeys` (stored in Azure Key Vault):
 
 ```json

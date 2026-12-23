@@ -17,6 +17,9 @@ public static class NineLivesEndpoints
 {
     private static readonly DateTimeOffset StartedAtUtc = DateTimeOffset.UtcNow;
 
+    // A full ledger scan grows with history, so probes and scrapes share one result for this long.
+    private static readonly TimeSpan ProbeVerificationMaxAge = TimeSpan.FromSeconds(30);
+
     public static void MapNineLivesEndpoints(this WebApplication app)
     {
         MapHealthAndMetrics(app);
@@ -41,7 +44,7 @@ public static class NineLivesEndpoints
             CancellationToken ct) =>
         {
             var activeChambersCount = http.GetPrincipal() is not null
-                ? (await store.ListChambersAsync(activeOnly: true, ct)).Count
+                ? (int)(await store.GetStatisticsAsync(ct)).ActiveChambers
                 : 0;
 
             var response = new HealthStatusResponse(
@@ -62,7 +65,7 @@ public static class NineLivesEndpoints
 
         app.MapGet("/readyz", async (IAuditAndCaseStore store, CancellationToken ct) =>
         {
-            var verification = await store.VerifyAuditChainAsync(ct);
+            var verification = await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct);
             if (!verification.IsValid)
             {
                 return Results.Json(
@@ -86,27 +89,24 @@ public static class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var activeChambers = await store.ListChambersAsync(activeOnly: true, ct);
-            var allChambers = await store.ListChambersAsync(activeOnly: false, ct);
-            var cases = await store.ListCasesAsync(limit: 500, ct);
-            var verification = await store.VerifyAuditChainAsync(ct);
+            var statistics = await store.GetStatisticsAsync(ct);
+            var verification = await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct);
             var uptimeSeconds = (DateTimeOffset.UtcNow - StartedAtUtc).TotalSeconds;
             var isAot = !RuntimeFeature.IsDynamicCodeSupported ? 1 : 0;
 
-            var quarantinedCount = activeChambers.Count(c => c.Status == ChamberStatus.Quarantined);
             var sb = new StringBuilder(512);
             sb.AppendLine("# HELP ninelives_active_chambers Current number of active ephemeral detonation chambers.");
             sb.AppendLine("# TYPE ninelives_active_chambers gauge");
-            sb.Append("ninelives_active_chambers ").AppendLine(activeChambers.Count.ToString(CultureInfo.InvariantCulture));
+            sb.Append("ninelives_active_chambers ").AppendLine(statistics.ActiveChambers.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("# HELP ninelives_quarantined_chambers Current number of administrator-quarantined workspaces.");
             sb.AppendLine("# TYPE ninelives_quarantined_chambers gauge");
-            sb.Append("ninelives_quarantined_chambers ").AppendLine(quarantinedCount.ToString(CultureInfo.InvariantCulture));
+            sb.Append("ninelives_quarantined_chambers ").AppendLine(statistics.QuarantinedChambers.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("# HELP ninelives_total_chambers Total detonation chambers provisioned.");
             sb.AppendLine("# TYPE ninelives_total_chambers counter");
-            sb.Append("ninelives_total_chambers ").AppendLine(allChambers.Count.ToString(CultureInfo.InvariantCulture));
+            sb.Append("ninelives_total_chambers ").AppendLine(statistics.TotalChambers.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("# HELP ninelives_total_cases Total investigation cases stored.");
             sb.AppendLine("# TYPE ninelives_total_cases gauge");
-            sb.Append("ninelives_total_cases ").AppendLine(cases.Count.ToString(CultureInfo.InvariantCulture));
+            sb.Append("ninelives_total_cases ").AppendLine(statistics.TotalCases.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("# HELP ninelives_audit_entries_total Total immutable audit ledger entries.");
             sb.AppendLine("# TYPE ninelives_audit_entries_total counter");
             sb.Append("ninelives_audit_entries_total ").AppendLine(verification.TotalEntries.ToString(CultureInfo.InvariantCulture));
@@ -247,10 +247,11 @@ public static class NineLivesEndpoints
             HttpContext http,
             IOptions<NineLivesSecurityOptions> securityOptions,
             IAuditAndCaseStore store,
+            ISessionRevocationStore revocations,
             CancellationToken ct) =>
         {
             var principal = http.GetPrincipal();
-            ClearSessionCookie(http, securityOptions.Value);
+            await EndSessionAsync(http, principal, securityOptions.Value, revocations, ct);
 
             await store.AppendAuditAsync(
                 actor: principal?.Email ?? "anonymous",
@@ -329,7 +330,7 @@ public static class NineLivesEndpoints
             }
 
             var cases = await store.ListCasesAsync(Math.Clamp(limit ?? 50, 1, 200), ct);
-            return Results.Ok(cases);
+            return Results.Ok(cases.Select(c => c.WithoutChamberAccessUrls()).ToList());
         });
 
         app.MapGet("/api/v1/cases/{caseId}", async (
@@ -346,7 +347,7 @@ public static class NineLivesEndpoints
             var found = await store.GetCaseAsync(caseId, ct);
             return found is null
                 ? Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
-                : Results.Ok(found);
+                : Results.Ok(found.WithoutChamberAccessUrls());
         });
 
         app.MapPost("/api/v1/cases", async (
@@ -367,7 +368,11 @@ public static class NineLivesEndpoints
             try
             {
                 var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
-                return Results.Created($"/api/v1/cases/{created.CaseId}", created);
+                return Results.Created($"/api/v1/cases/{created.CaseId}", created.WithoutChamberAccessUrls());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
             catch (InvalidOperationException ex)
             {
@@ -455,6 +460,10 @@ public static class NineLivesEndpoints
                 var result = await workflow.AnalyzeSampleForCaseAsync(request, principal!, http.GetClientIp(), ct);
                 return Results.Ok(result);
             }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Json(new ErrorResponse("NotFound", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+            }
             catch (ArgumentException ex)
             {
                 return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
@@ -480,7 +489,7 @@ public static class NineLivesEndpoints
             }
 
             var chambers = await store.ListChambersAsync(activeOnly ?? false, ct);
-            return Results.Ok(chambers);
+            return Results.Ok(chambers.Select(c => c.WithoutAccessUrl()).ToList());
         });
 
         app.MapGet("/api/v1/chambers/{chamberId}", async (
@@ -497,7 +506,7 @@ public static class NineLivesEndpoints
             var chamber = await store.GetChamberAsync(chamberId, ct);
             return chamber is null
                 ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
-                : Results.Ok(chamber);
+                : Results.Ok(chamber.WithoutAccessUrl());
         });
 
         app.MapGet("/api/v1/chambers/{chamberId}/authorize", HandleChamberAuthorize);
@@ -524,7 +533,7 @@ public static class NineLivesEndpoints
                     actor: principal!.Email,
                     ct: ct);
 
-                return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber);
+                return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber.WithoutAccessUrl());
             }
             catch (ArgumentException ex)
             {
@@ -636,7 +645,7 @@ public static class NineLivesEndpoints
             var burned = await orchestrator.BurnChamberAsync(chamberId, reason, principal!.Email, ct);
             return burned is null
                 ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
-                : Results.Ok(burned);
+                : Results.Ok(burned.WithoutAccessUrl());
         });
 
         app.MapPost("/api/v1/chambers/{chamberId}/quarantine", async (
@@ -666,7 +675,7 @@ public static class NineLivesEndpoints
 
                 return quarantined is null
                     ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
-                    : Results.Ok(quarantined);
+                    : Results.Ok(quarantined.WithoutAccessUrl());
             }
             catch (InvalidOperationException ex)
             {
@@ -703,7 +712,7 @@ public static class NineLivesEndpoints
 
                 return released is null
                     ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
-                    : Results.Ok(released);
+                    : Results.Ok(released.WithoutAccessUrl());
             }
             catch (InvalidOperationException ex)
             {
@@ -796,7 +805,7 @@ public static class NineLivesEndpoints
                 ExpiresAtUtc: DateTimeOffset.UtcNow.AddMinutes(5));
 
             var result = await workflow.HandleSentinelIncidentAsync(payload, effectivePrincipal, http.GetClientIp(), ct);
-            return Results.Ok(result);
+            return Results.Ok(result with { Case = result.Case.WithoutChamberAccessUrls() });
         });
 
         app.MapPost("/api/v1/sentinel/cases/{caseId}/writeback", async (
@@ -955,6 +964,23 @@ public static class NineLivesEndpoints
             Path = "/",
             IsEssential = true
         });
+    }
+
+    private static async Task EndSessionAsync(
+        HttpContext http,
+        AuthenticatedPrincipal? principal,
+        NineLivesSecurityOptions opts,
+        ISessionRevocationStore revocations,
+        CancellationToken ct)
+    {
+        ClearSessionCookie(http, opts);
+
+        // Session tokens are stateless, so a copied cookie would otherwise stay valid until it expires.
+        // API keys are configured credentials rather than sessions and are not affected.
+        if (principal is not null && !string.Equals(principal.AuthMethod, "ApiKey", StringComparison.Ordinal))
+        {
+            await revocations.RevokeSessionAsync(principal.SessionId, principal.ExpiresAtUtc, ct);
+        }
     }
 
     private static void ClearSessionCookie(HttpContext http, NineLivesSecurityOptions opts)
@@ -1322,7 +1348,11 @@ public static class NineLivesEndpoints
             return false;
         }
 
-        return path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && !path.Contains('\\');
+        // Browsers drop tabs and newlines while parsing, which would turn "/\t/evil.example" into "//evil.example".
+        return path.StartsWith('/') &&
+               !path.StartsWith("//", StringComparison.Ordinal) &&
+               !path.Contains('\\') &&
+               !path.Any(char.IsControl);
     }
 
     private static IResult HandleSamlMetadata(ISaml2ServiceProvider saml)
@@ -1447,10 +1477,11 @@ public static class NineLivesEndpoints
         HttpContext http,
         IOptions<NineLivesSecurityOptions> securityOptions,
         IAuditAndCaseStore store,
+        ISessionRevocationStore revocations,
         CancellationToken ct)
     {
         var principal = http.GetPrincipal();
-        ClearSessionCookie(http, securityOptions.Value);
+        await EndSessionAsync(http, principal, securityOptions.Value, revocations, ct);
 
         await store.AppendAuditAsync(
             actor: principal?.Email ?? "anonymous",

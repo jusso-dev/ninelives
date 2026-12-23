@@ -24,6 +24,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<NekoChamberOrchestrator> _logger;
     private readonly SemaphoreSlim _allocationLock = new(1, 1);
+    private readonly ChamberTransitionLocks _transitions = new();
     private readonly ConcurrentDictionary<string, string> _ephemeralRoomPasswords = new(StringComparer.Ordinal);
 
     public string? TryGetEphemeralRoomPassword(string chamberId)
@@ -144,6 +145,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             }
             else
             {
+                ct.ThrowIfCancellationRequested();
                 (containerId, internalEndpoint) = await CreateAndStartDockerContainerAsync(
                     containerName,
                     containerSpec,
@@ -172,7 +174,16 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 CreatedAtUtc: createdAtUtc,
                 ExpiresAtUtc: expiresAtUtc);
 
-            await _store.SaveChamberAsync(chamber, ct).ConfigureAwait(false);
+            try
+            {
+                await _store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch when (!_options.DryRunMode)
+            {
+                // An untracked container would never be reaped.
+                await TryRemoveDockerContainerAsync(containerId).ConfigureAwait(false);
+                throw;
+            }
         }
         finally
         {
@@ -214,6 +225,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
 
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
         {
@@ -225,18 +237,26 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             return chamber;
         }
 
+        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
+        ct = CancellationToken.None;
+
         var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Manual chamber burn" : reason;
         var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
 
         var isSimulated = _options.DryRunMode ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
-        if (!isSimulated)
-        {
-            await KillAndForceRemoveDockerContainerAsync(chamber.ContainerId, ct).ConfigureAwait(false);
-        }
-
         _ephemeralRoomPasswords.TryRemove(chamber.ChamberId, out _);
+
+        if (!isSimulated && !chamber.UpstreamTerminated &&
+            !await TryRemoveDockerContainerAsync(chamber.ContainerId).ConfigureAwait(false))
+        {
+            var terminating = await ChamberTeardown
+                .RecordFailureAsync(_store, chamber, "NekoDocker", effectiveReason, normalizedActor)
+                .ConfigureAwait(false);
+            await TryUpdateCaseChamberStateAsync(terminating, ct).ConfigureAwait(false);
+            throw ChamberTeardown.Failure(terminating);
+        }
 
         var burnedChamber = chamber with
         {
@@ -288,21 +308,27 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
 
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
         {
             return null;
         }
 
-        if (chamber.Status == ChamberStatus.Burned)
+        if (chamber.Status is not (ChamberStatus.Running or ChamberStatus.Provisioning or ChamberStatus.Quarantined))
         {
-            throw new InvalidOperationException("Cannot quarantine a chamber that has already been burned.");
+            throw new InvalidOperationException(
+                $"Cannot quarantine a chamber that is already {chamber.Status.ToString().ToLowerInvariant()}.");
         }
 
-        if (chamber.Status == ChamberStatus.Quarantined)
+        // An existing hold can still be escalated to terminate the upstream session.
+        if (chamber.Status == ChamberStatus.Quarantined && (!terminateUpstreamSession || chamber.UpstreamTerminated))
         {
             return chamber;
         }
+
+        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
+        ct = CancellationToken.None;
 
         var effectiveReason = string.IsNullOrWhiteSpace(reason)
             ? "Administrator quarantined workspace for containment"
@@ -312,13 +338,12 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         var isSimulated = _options.DryRunMode ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
+        var upstreamTerminated = terminateUpstreamSession;
         if (!isSimulated)
         {
-            if (terminateUpstreamSession)
-            {
-                await KillAndForceRemoveDockerContainerAsync(chamber.ContainerId, ct).ConfigureAwait(false);
-            }
-            else
+            upstreamTerminated = terminateUpstreamSession &&
+                                 await TryRemoveDockerContainerAsync(chamber.ContainerId).ConfigureAwait(false);
+            if (!upstreamTerminated)
             {
                 await TryToggleDockerPauseAsync(chamber.ContainerId, pause: true, ct).ConfigureAwait(false);
             }
@@ -329,9 +354,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         var quarantinedChamber = chamber with
         {
             Status = ChamberStatus.Quarantined,
-            QuarantinedAtUtc = DateTimeOffset.UtcNow,
-            QuarantinedBy = normalizedActor,
-            QuarantineReason = effectiveReason
+            QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
+            QuarantinedBy = chamber.QuarantinedBy ?? normalizedActor,
+            QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
+            UpstreamTerminated = upstreamTerminated
         };
 
         await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
@@ -344,6 +370,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 ["containerId"] = quarantinedChamber.ContainerId,
                 ["reason"] = effectiveReason,
                 ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
+                ["upstreamTerminated"] = quarantinedChamber.UpstreamTerminated ? "true" : "false",
                 ["dryRun"] = isSimulated ? "true" : "false"
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
@@ -371,6 +398,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
 
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
         {
@@ -386,6 +414,14 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         {
             throw new InvalidOperationException("Cannot release an expired chamber; burn it instead.");
         }
+
+        if (chamber.UpstreamTerminated)
+        {
+            throw new InvalidOperationException("Cannot release a chamber whose upstream session was terminated; burn it instead.");
+        }
+
+        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
+        ct = CancellationToken.None;
 
         var effectiveReason = string.IsNullOrWhiteSpace(reason)
             ? "Administrator released workspace from quarantine"
@@ -443,7 +479,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         foreach (var chamber in activeChambers)
         {
-            if (chamber.ExpiresAtUtc > now)
+            // Terminating chambers are burns whose upstream teardown failed; keep retrying regardless of TTL.
+            if (chamber.ExpiresAtUtc > now && chamber.Status != ChamberStatus.Terminating)
             {
                 continue;
             }
@@ -452,7 +489,9 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             {
                 await BurnChamberAsync(
                     chamber.ChamberId,
-                    "TTL expired: life burned automatically",
+                    chamber.Status == ChamberStatus.Terminating && chamber.BurnReason is not null
+                        ? chamber.BurnReason
+                        : "TTL expired: life burned automatically",
                     "system:chamber-reaper",
                     ct).ConfigureAwait(false);
                 reapedCount++;
@@ -621,18 +660,20 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         var createUri = $"{DockerApiVersionPrefix}/containers/create?name={Uri.EscapeDataString(containerName)}";
         using var createContent = JsonContent.Create(spec, OrchestratorJsonContext.Default.DockerCreateContainerRequest);
-        using var createResponse = await client.PostAsync(createUri, createContent, ct).ConfigureAwait(false);
+        // Not cancellable: abandoning the call after Docker accepts it would leave a container we have no ID for.
+        using var createResponse = await SendDockerAsync(
+            () => client.PostAsync(createUri, createContent, CancellationToken.None)).ConfigureAwait(false);
 
         if (!createResponse.IsSuccessStatusCode)
         {
-            var body = await createResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var body = await createResponse.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
             throw new InvalidOperationException(
                 $"Docker Engine failed to create Neko container '{containerName}' (HTTP {(int)createResponse.StatusCode}): {body}");
         }
 
         var created = await createResponse.Content.ReadFromJsonAsync(
             OrchestratorJsonContext.Default.DockerCreateContainerResponse,
-            ct).ConfigureAwait(false);
+            CancellationToken.None).ConfigureAwait(false);
 
         if (created is null || string.IsNullOrWhiteSpace(created.Id))
         {
@@ -644,7 +685,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         try
         {
             var startUri = $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}/start";
-            using var startResponse = await client.PostAsync(startUri, content: null, ct).ConfigureAwait(false);
+            using var startResponse = await SendDockerAsync(
+                () => client.PostAsync(startUri, content: null, CancellationToken.None)).ConfigureAwait(false);
 
             if (!startResponse.IsSuccessStatusCode && startResponse.StatusCode != HttpStatusCode.NotModified)
             {
@@ -655,11 +697,11 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         }
         catch
         {
-            await KillAndForceRemoveDockerContainerAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+            await TryRemoveDockerContainerAsync(containerId).ConfigureAwait(false);
             throw;
         }
 
-        var internalEndpoint = await ResolveContainerInternalEndpointAsync(client, containerId, containerName, ct)
+        var internalEndpoint = await ResolveContainerInternalEndpointAsync(client, containerId, containerName, CancellationToken.None)
             .ConfigureAwait(false);
 
         return (containerId, internalEndpoint);
@@ -724,54 +766,46 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         }
     }
 
-    private async Task KillAndForceRemoveDockerContainerAsync(string containerId, CancellationToken ct)
+    /// <summary>Returns true only when Docker removed the container or reports that it no longer exists.</summary>
+    private async Task<bool> TryRemoveDockerContainerAsync(string containerId)
     {
-        var client = CreateDockerHttpClient();
-        var escapedId = Uri.EscapeDataString(containerId);
-
-        // Best-effort SIGKILL first
         try
         {
-            using var killResponse = await client.PostAsync(
-                $"{DockerApiVersionPrefix}/containers/{escapedId}/kill",
-                content: null,
-                ct).ConfigureAwait(false);
+            // force=true sends SIGKILL before removal; v=true purges anonymous volumes. The HTTP client timeout
+            // bounds this call. Caller cancellation must not abandon a teardown.
+            using var response = await CreateDockerHttpClient().DeleteAsync(
+                $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}?force=true&v=true",
+                CancellationToken.None).ConfigureAwait(false);
 
-            if (!killResponse.IsSuccessStatusCode &&
-                killResponse.StatusCode != HttpStatusCode.NotFound &&
-                killResponse.StatusCode != HttpStatusCode.Conflict)
+            if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound)
             {
-                _logger.LogWarning(
-                    "Docker kill for container {ContainerId} returned HTTP {StatusCode}.",
-                    containerId,
-                    (int)killResponse.StatusCode);
+                return true;
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Best-effort Docker kill failed for container {ContainerId}.", containerId);
-        }
 
-        // Deterministic force-remove + anonymous volume purge (?force=true&v=true)
-        try
-        {
-            using var deleteResponse = await client.DeleteAsync(
-                $"{DockerApiVersionPrefix}/containers/{escapedId}?force=true&v=true",
-                ct).ConfigureAwait(false);
-
-            if (!deleteResponse.IsSuccessStatusCode && deleteResponse.StatusCode != HttpStatusCode.NotFound)
-            {
-                var body = await deleteResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                _logger.LogWarning(
-                    "Docker force-remove for container {ContainerId} returned HTTP {StatusCode}: {Body}",
-                    containerId,
-                    (int)deleteResponse.StatusCode,
-                    body);
-            }
+            var body = await response.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
+            _logger.LogError(
+                "Docker force-remove for container {ContainerId} returned HTTP {StatusCode}: {Body}",
+                containerId,
+                (int)response.StatusCode,
+                body);
+            return false;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             _logger.LogError(ex, "Docker force-remove failed for container {ContainerId}.", containerId);
+            return false;
+        }
+    }
+
+    private static async Task<HttpResponseMessage> SendDockerAsync(Func<Task<HttpResponseMessage>> send)
+    {
+        try
+        {
+            return await send().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            throw new UpstreamServiceException("Docker Engine API could not be reached; check Neko:DockerApiBaseUrl.", ex);
         }
     }
 
@@ -853,5 +887,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     public void Dispose()
     {
         _allocationLock.Dispose();
+        _transitions.Dispose();
     }
 }

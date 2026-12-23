@@ -20,7 +20,7 @@ services:
   # 1. Caddy Reverse Proxy & TLS Termination
   # ----------------------------------------------------------------------------
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: ninelives-caddy
     restart: unless-stopped
     ports:
@@ -30,7 +30,8 @@ services:
     environment:
       NINELIVES_DOMAIN: ${NINELIVES_DOMAIN:-localhost}
       CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-security@example.com}
-      CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE:-tls internal}
+      # "-" rather than ":-", so an explicitly empty value selects Let's Encrypt instead of a self-signed cert
+      CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE-tls internal}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -39,7 +40,8 @@ services:
       - frontend_net
       - detonation_net
     depends_on:
-      - ninelives-api
+      ninelives-api:
+        condition: service_healthy
     cap_drop:
       - ALL
     cap_add:
@@ -53,11 +55,8 @@ services:
   # ----------------------------------------------------------------------------
   # 2. NineLives .NET 11 Native AOT API & SOAR Orchestrator
   # ----------------------------------------------------------------------------
-  # NOTE ON HEALTHCHECKS:
-  # The final image uses `mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled`
-  # which intentionally contains no shell, curl, or wget to minimize attack surface.
-  # Health checks are performed externally by Caddy (`health_uri /healthz`) or an
-  # external HTTP probe targeting `/healthz` rather than a shell-based `HEALTHCHECK`.
+  # The chiseled runtime image has no shell, curl, or wget. Its HEALTHCHECK runs the
+  # application binary with `--healthcheck`, which probes `/healthz` from inside.
   ninelives-api:
     build:
       context: .
@@ -150,6 +149,7 @@ services:
       # --- Microsoft Sentinel SOAR Integration ---
       Sentinel__Enabled: ${SENTINEL_ENABLED:-false}
       Sentinel__WebhookHmacSecret: ${SENTINEL_WEBHOOK_HMAC_SECRET:-}
+      Sentinel__RequireWebhookTimestamp: ${SENTINEL_REQUIRE_WEBHOOK_TIMESTAMP:-true}
       Sentinel__TenantId: ${SENTINEL_TENANT_ID:-}
       Sentinel__ClientId: ${SENTINEL_CLIENT_ID:-}
       Sentinel__ClientSecret: ${SENTINEL_CLIENT_SECRET:-}
@@ -180,7 +180,7 @@ services:
   # Cyberbro has no native authentication; isolating it strictly on `internal_net`
   # ensures it can ONLY be reached by `ninelives-api` after RBAC/SAML enforcement.
   cyberbro:
-    image: ghcr.io/stanfrbd/cyberbro:latest
+    image: ghcr.io/stanfrbd/cyberbro:latest@sha256:3a96b7e8bfdffb787d596a29eb6092b9a30eb2f88aaf7069903a16830a723c22
     container_name: ninelives-cyberbro
     restart: unless-stopped
     cap_drop:
@@ -220,7 +220,7 @@ services:
   # Eliminates direct `/var/run/docker.sock` mounting into the API container.
   # Explicitly denies EXEC, IMAGES, SECRETS, SWARM, SYSTEM, VOLUMES, AUTH, BUILD.
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:latest
+    image: tecnativa/docker-socket-proxy:latest@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
     container_name: ninelives-docker-proxy
     restart: unless-stopped
     read_only: true
@@ -264,7 +264,7 @@ services:
   # 5. Hardened Squid Egress Proxy (SSRF/RFC1918/IMDS Blocking + JSON Audit Log)
   # ----------------------------------------------------------------------------
   egress-proxy:
-    image: ubuntu/squid:latest
+    image: ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
     container_name: ninelives-egress-proxy
     restart: unless-stopped
     cap_drop:
@@ -286,27 +286,41 @@ services:
 # Segmented Docker Networks
 # ==============================================================================
 networks:
-  # TLS edge network between Caddy and NineLives API
+  # TLS edge network between Caddy and NineLives API.
+  # The subnet is fixed because Security__TrustedProxyCidrs trusts exactly this range for client IPs;
+  # on a random Docker subnet every request would be audited and rate limited as Caddy's own address.
   frontend_net:
     name: ninelives_frontend_net
     driver: bridge
+    ipam:
+      config:
+        - subnet: 10.219.1.0/28
 
   # Air-gapped internal service mesh (ZERO direct internet egress)
   internal_net:
     name: ninelives_internal_net
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: 10.219.2.0/28
 
   # Isolated detonation chamber network (ephemeral m1k1o/neko containers)
   # Outbound HTTP/HTTPS is routed through `egress-proxy:3128` blocking RFC1918/IMDS.
   detonation_net:
     name: ninelives_detonation_net
     driver: bridge
+    ipam:
+      config:
+        - subnet: 10.219.3.0/26
 
   # Dedicated CTI enrichment egress network (isolates Cyberbro from untrusted detonation_net)
   cti_egress_net:
     name: ninelives_cti_egress_net
     driver: bridge
+    ipam:
+      config:
+        - subnet: 10.219.4.0/28
 
 # ==============================================================================
 # Persistent Volumes

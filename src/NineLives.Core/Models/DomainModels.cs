@@ -337,7 +337,15 @@ public sealed record DetonationChamber(
     string? BurnReason = null,
     DateTimeOffset? QuarantinedAtUtc = null,
     string? QuarantinedBy = null,
-    string? QuarantineReason = null);
+    string? QuarantineReason = null,
+    bool UpstreamTerminated = false)
+{
+    /// <summary>
+    /// Removes the live session URL. In Kasm mode it embeds a bearer session token, so it may only leave the API
+    /// through the audited, quarantine-aware <c>/chambers/{id}/token</c> endpoint.
+    /// </summary>
+    public DetonationChamber WithoutAccessUrl() => this with { AccessUrl = string.Empty };
+}
 
 public sealed record InvestigationCase(
     string CaseId,
@@ -360,7 +368,29 @@ public sealed record InvestigationCase(
     IReadOnlyList<PhishingInspectionResult> PhishingInspections,
     IReadOnlyList<StaticArtifactAnalysisResult> ArtifactAnalyses,
     CyberbroAnalysisReport? CyberbroReport,
-    IReadOnlyList<DetonationChamber> Chambers);
+    IReadOnlyList<DetonationChamber> Chambers)
+{
+    /// <summary>Removes live session URLs from every linked chamber. See <see cref="DetonationChamber.WithoutAccessUrl"/>.</summary>
+    public InvestigationCase WithoutChamberAccessUrls() =>
+        Chambers.Count == 0 ? this : this with { Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList() };
+}
+
+public sealed record StoreStatistics(
+    long TotalCases,
+    long TotalChambers,
+    long ActiveChambers,
+    long QuarantinedChambers);
+
+/// <summary>
+/// An upstream dependency (Kasm Workspaces, Docker) was unreachable or did not complete a requested operation.
+/// </summary>
+public sealed class UpstreamServiceException : Exception
+{
+    public UpstreamServiceException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
+}
 
 public sealed record AuditEntry(
     long SequenceId,

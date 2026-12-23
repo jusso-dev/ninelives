@@ -91,6 +91,30 @@ public static partial class SecurityLogMessages
         Level = LogLevel.Warning,
         Message = "Rejected state-changing cookie-authenticated request to {Path} from client IP {ClientIp}: CSRF origin validation failed.")]
     public static partial void CsrfValidationFailed(ILogger logger, string path, string clientIp);
+
+    [LoggerMessage(
+        EventId = 1016,
+        Level = LogLevel.Error,
+        Message = "Unhandled exception while processing {Method} {Path} (correlation {CorrelationId}).")]
+    public static partial void UnhandledRequestException(ILogger logger, Exception exception, string method, string path, string correlationId);
+
+    [LoggerMessage(
+        EventId = 1017,
+        Level = LogLevel.Warning,
+        Message = "Upstream dependency failed while processing {Method} {Path} (correlation {CorrelationId}).")]
+    public static partial void UpstreamDependencyFailed(ILogger logger, Exception exception, string method, string path, string correlationId);
+
+    [LoggerMessage(
+        EventId = 1018,
+        Level = LogLevel.Warning,
+        Message = "Configuration warning: {Finding}")]
+    public static partial void ConfigurationWarning(ILogger logger, string finding);
+
+    [LoggerMessage(
+        EventId = 1019,
+        Level = LogLevel.Critical,
+        Message = "Refusing to start with an unsafe production configuration: {Finding}")]
+    public static partial void UnsafeConfiguration(ILogger logger, string finding);
 }
 
 /// <summary>

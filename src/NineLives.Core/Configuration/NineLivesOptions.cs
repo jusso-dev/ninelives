@@ -208,6 +208,13 @@ public sealed class SentinelOptions
 
     public bool Enabled { get; set; } = false;
     public string WebhookHmacSecret { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Requires X-NineLives-Timestamp on HMAC-signed webhooks. A signature without a timestamp never expires
+    /// and cannot be tracked by the replay cache, so only disable this for a legacy sender on a trusted network.
+    /// </summary>
+    public bool RequireWebhookTimestamp { get; set; } = true;
+
     public string TenantId { get; set; } = string.Empty;
     public string ClientId { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
@@ -227,5 +234,9 @@ public sealed class StorageOptions
 
     public string SqliteConnectionString { get; set; } = "Data Source=/data/ninelives.db;Cache=Shared";
     public string AuditLogExportPath { get; set; } = "/data/audit.jsonl";
+
+    /// <summary>
+    /// Advisory retention horizon. NineLives never deletes cases, chambers or audit entries automatically.
+    /// </summary>
     public int RetentionDays { get; set; } = 90;
 }

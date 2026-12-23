@@ -17,7 +17,7 @@ namespace NineLives.Security.Auth;
 public sealed class SentinelHmacValidator : ISentinelHmacValidator
 {
     private const string SignaturePrefix = "sha256=";
-    private const long MaxTimestampSkewSeconds = 300; // ±5 minutes
+    private static readonly TimeSpan MaxTimestampSkew = TimeSpan.FromMinutes(5);
     private const int MaxReplayCacheEntries = 2048;
 
     private readonly IOptions<SentinelOptions> _options;
@@ -73,25 +73,26 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
             return false;
         }
 
-        // Validate optional Unix epoch timestamp header (±5 minutes skew)
+        // Validate the Unix epoch or ISO-8601 timestamp header (±5 minutes skew)
+        var signedAt = default(DateTimeOffset);
         if (!string.IsNullOrWhiteSpace(timestampHeader))
         {
-            if (!long.TryParse(
-                    timestampHeader.Trim(),
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out var timestampSeconds))
+            if (!TryParseTimestamp(timestampHeader.Trim(), out signedAt))
             {
                 SecurityLogMessages.SentinelHmacFailed(_logger, "Invalid X-NineLives-Timestamp header format.");
                 return false;
             }
 
-            var nowSeconds = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
-            if (Math.Abs(nowSeconds - timestampSeconds) > MaxTimestampSkewSeconds)
+            if ((_timeProvider.GetUtcNow() - signedAt).Duration() > MaxTimestampSkew)
             {
                 SecurityLogMessages.SentinelHmacFailed(_logger, "Webhook timestamp outside permitted ±5 minute skew window.");
                 return false;
             }
+        }
+        else if (_options.Value.RequireWebhookTimestamp)
+        {
+            SecurityLogMessages.SentinelHmacFailed(_logger, "Missing X-NineLives-Timestamp header.");
+            return false;
         }
 
         var hexPart = trimmedSignature.AsSpan(SignaturePrefix.Length);
@@ -141,7 +142,8 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
             var replayInput = Encoding.UTF8.GetBytes($"{timestampHeader.Trim()}:{providedMacHex}");
             var replayKey = Convert.ToHexStringLower(SHA256.HashData(replayInput));
 
-            if (!_seenSignatures.TryAdd(replayKey, now.AddSeconds(MaxTimestampSkewSeconds)))
+            // Remember the signature for as long as its own timestamp stays acceptable, including future-dated ones.
+            if (!_seenSignatures.TryAdd(replayKey, signedAt + MaxTimestampSkew))
             {
                 SecurityLogMessages.SentinelHmacFailed(_logger, "Webhook signature replay detected within skew window.");
                 return false;
@@ -149,6 +151,31 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Accepts Unix epoch seconds or an ISO-8601 instant with an explicit offset (Logic Apps <c>utcNow()</c>).
+    /// </summary>
+    private static bool TryParseTimestamp(string value, out DateTimeOffset timestamp)
+    {
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var epochSeconds))
+        {
+            timestamp = default;
+            if (epochSeconds < 0 || epochSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+            {
+                return false;
+            }
+
+            timestamp = DateTimeOffset.FromUnixTimeSeconds(epochSeconds);
+            return true;
+        }
+
+        return DateTimeOffset.TryParseExact(
+            value,
+            ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"],
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out timestamp);
     }
 
     private static void ComputeMacBytes(

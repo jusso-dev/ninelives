@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
@@ -29,6 +30,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<KasmChamberOrchestrator> _logger;
     private readonly SemaphoreSlim _allocationLock = new(1, 1);
+    private readonly ChamberTransitionLocks _transitions = new();
 
     private IReadOnlyList<KasmImageDto>? _cachedImages;
     private DateTimeOffset _cachedImagesExpiresUtc = DateTimeOffset.MinValue;
@@ -155,7 +157,10 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             {
                 EnsureCredentialsConfigured();
                 var imageId = await ResolveImageIdAsync(profile, ct).ConfigureAwait(false);
-                var session = await RequestKasmSessionAsync(chamberId, caseId, imageId, targetUrl, ct)
+                ct.ThrowIfCancellationRequested();
+
+                // Not cancellable: abandoning the call after Kasm accepts it would leave a session we have no ID for.
+                var session = await RequestKasmSessionAsync(chamberId, caseId, imageId, targetUrl, CancellationToken.None)
                     .ConfigureAwait(false);
 
                 kasmSessionId = session.KasmId!;
@@ -163,18 +168,19 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                     ? session.UserId!
                     : _options.DefaultUserId.Trim();
 
+                string? currentKasmUrl;
                 try
                 {
-                    await WaitUntilRunningAsync(kasmSessionId, kasmUserId, ct).ConfigureAwait(false);
+                    currentKasmUrl = await WaitUntilRunningAsync(kasmSessionId, kasmUserId, ct).ConfigureAwait(false);
                 }
                 catch
                 {
-                    await TryDestroyKasmSessionAsync(kasmSessionId, kasmUserId, CancellationToken.None)
-                        .ConfigureAwait(false);
+                    await TryDestroyKasmSessionAsync(kasmSessionId, kasmUserId).ConfigureAwait(false);
                     throw;
                 }
 
-                var relativeOrFullUrl = session.KasmUrl ?? $"/#/connect/kasm/{kasmSessionId}/{kasmUserId}/{session.SessionToken}";
+                // Every status call issues a new session token, so the link from request_kasm is stale after polling.
+                var relativeOrFullUrl = currentKasmUrl ?? session.KasmUrl ?? $"/#/connect/kasm/{kasmSessionId}/{kasmUserId}/{session.SessionToken}";
                 accessUrl = BuildFullAccessUrl(relativeOrFullUrl);
                 internalEndpoint = $"{_options.BaseUrl.TrimEnd('/')}/api/public/get_kasm_status";
                 sessionTokenHash = ComputeSha256Hex(session.SessionToken ?? kasmSessionId);
@@ -198,7 +204,16 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 CreatedAtUtc: createdAtUtc,
                 ExpiresAtUtc: expiresAtUtc);
 
-            await _store.SaveChamberAsync(chamber, ct).ConfigureAwait(false);
+            try
+            {
+                await _store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch when (!IsDryRun)
+            {
+                // An untracked session would never be reaped.
+                await TryDestroyKasmSessionAsync(kasmSessionId, kasmUserId).ConfigureAwait(false);
+                throw;
+            }
         }
         finally
         {
@@ -240,6 +255,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
 
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
         {
@@ -251,6 +267,9 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             return chamber;
         }
 
+        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
+        ct = CancellationToken.None;
+
         var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Manual chamber burn" : reason;
         var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
 
@@ -258,10 +277,14 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                           chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
-        if (!isSimulated)
+        if (!isSimulated && !chamber.UpstreamTerminated &&
+            !await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName).ConfigureAwait(false))
         {
-            await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName, ct)
+            var terminating = await ChamberTeardown
+                .RecordFailureAsync(_store, chamber, "KasmCE", effectiveReason, normalizedActor)
                 .ConfigureAwait(false);
+            await TryUpdateCaseChamberStateAsync(terminating, ct).ConfigureAwait(false);
+            throw ChamberTeardown.Failure(terminating);
         }
 
         var burnedChamber = chamber with
@@ -315,21 +338,27 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
 
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
         {
             return null;
         }
 
-        if (chamber.Status == ChamberStatus.Burned)
+        if (chamber.Status is not (ChamberStatus.Running or ChamberStatus.Provisioning or ChamberStatus.Quarantined))
         {
-            throw new InvalidOperationException("Cannot quarantine a chamber that has already been burned.");
+            throw new InvalidOperationException(
+                $"Cannot quarantine a chamber that is already {chamber.Status.ToString().ToLowerInvariant()}.");
         }
 
-        if (chamber.Status == ChamberStatus.Quarantined)
+        // An existing hold can still be escalated to terminate the upstream session.
+        if (chamber.Status == ChamberStatus.Quarantined && (!terminateUpstreamSession || chamber.UpstreamTerminated))
         {
             return chamber;
         }
+
+        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
+        ct = CancellationToken.None;
 
         var effectiveReason = string.IsNullOrWhiteSpace(reason)
             ? "Administrator quarantined workspace for containment"
@@ -340,18 +369,26 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                           chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
-        if (!isSimulated && terminateUpstreamSession)
+        var upstreamTerminated = terminateUpstreamSession;
+        string? rotatedAccessUrl = null;
+        if (!isSimulated)
         {
-            await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName, ct)
-                .ConfigureAwait(false);
+            upstreamTerminated = terminateUpstreamSession &&
+                                 await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName).ConfigureAwait(false);
+            if (!upstreamTerminated)
+            {
+                rotatedAccessUrl = await TryRotateAccessUrlAsync(chamber).ConfigureAwait(false);
+            }
         }
 
         var quarantinedChamber = chamber with
         {
             Status = ChamberStatus.Quarantined,
-            QuarantinedAtUtc = DateTimeOffset.UtcNow,
-            QuarantinedBy = normalizedActor,
-            QuarantineReason = effectiveReason
+            AccessUrl = rotatedAccessUrl ?? chamber.AccessUrl,
+            QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
+            QuarantinedBy = chamber.QuarantinedBy ?? normalizedActor,
+            QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
+            UpstreamTerminated = upstreamTerminated
         };
 
         await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
@@ -365,6 +402,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 ["kasmId"] = quarantinedChamber.ContainerId,
                 ["reason"] = effectiveReason,
                 ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
+                ["upstreamTerminated"] = quarantinedChamber.UpstreamTerminated ? "true" : "false",
+                ["accessLinkRotated"] = rotatedAccessUrl is not null ? "true" : "false",
                 ["dryRun"] = isSimulated ? "true" : "false"
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
@@ -399,6 +438,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
 
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
         {
@@ -414,6 +454,14 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         {
             throw new InvalidOperationException("Cannot release an expired chamber; burn it instead.");
         }
+
+        if (chamber.UpstreamTerminated)
+        {
+            throw new InvalidOperationException("Cannot release a chamber whose upstream session was terminated; burn it instead.");
+        }
+
+        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
+        ct = CancellationToken.None;
 
         var effectiveReason = string.IsNullOrWhiteSpace(reason)
             ? "Administrator released workspace from quarantine"
@@ -470,7 +518,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         foreach (var chamber in activeChambers)
         {
-            if (chamber.ExpiresAtUtc > now)
+            // Terminating chambers are burns whose upstream teardown failed; keep retrying regardless of TTL.
+            if (chamber.ExpiresAtUtc > now && chamber.Status != ChamberStatus.Terminating)
             {
                 continue;
             }
@@ -479,7 +528,9 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             {
                 await BurnChamberAsync(
                     chamber.ChamberId,
-                    "TTL expired: Kasm session burned automatically",
+                    chamber.Status == ChamberStatus.Terminating && chamber.BurnReason is not null
+                        ? chamber.BurnReason
+                        : "TTL expired: Kasm session burned automatically",
                     "system:chamber-reaper",
                     ct).ConfigureAwait(false);
                 reapedCount++;
@@ -560,24 +611,14 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             return _cachedImages;
         }
 
-        var client = CreateKasmHttpClient();
-        var payload = new KasmAuthRequest
-        {
-            ApiKey = _options.ApiKey,
-            ApiKeySecret = _options.ApiKeySecret
-        };
-
-        using var content = CreateBufferedJsonContent(payload, OrchestratorJsonContext.Default.KasmAuthRequest);
-        using var response = await client.PostAsync("api/public/get_images", content, ct).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            throw new InvalidOperationException(
-                $"Kasm Workspaces get_images failed (HTTP {(int)response.StatusCode}): {body}");
-        }
-
-        var parsed = await response.Content.ReadFromJsonAsync(
+        var parsed = await PostKasmAsync(
+            "get_images",
+            new KasmAuthRequest
+            {
+                ApiKey = _options.ApiKey,
+                ApiKeySecret = _options.ApiKeySecret
+            },
+            OrchestratorJsonContext.Default.KasmAuthRequest,
             OrchestratorJsonContext.Default.KasmGetImagesResponse,
             ct).ConfigureAwait(false);
 
@@ -598,7 +639,6 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         string? targetUrl,
         CancellationToken ct)
     {
-        var client = CreateKasmHttpClient();
         var request = new KasmRequestSessionPayload
         {
             ApiKey = _options.ApiKey,
@@ -614,17 +654,10 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             }
         };
 
-        using var content = CreateBufferedJsonContent(request, OrchestratorJsonContext.Default.KasmRequestSessionPayload);
-        using var response = await client.PostAsync("api/public/request_kasm", content, ct).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            throw new InvalidOperationException(
-                $"Kasm Workspaces request_kasm failed (HTTP {(int)response.StatusCode}): {body}");
-        }
-
-        var parsed = await response.Content.ReadFromJsonAsync(
+        var parsed = await PostKasmAsync(
+            "request_kasm",
+            request,
+            OrchestratorJsonContext.Default.KasmRequestSessionPayload,
             OrchestratorJsonContext.Default.KasmRequestSessionResponse,
             ct).ConfigureAwait(false);
 
@@ -642,36 +675,25 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         return parsed;
     }
 
-    private async Task WaitUntilRunningAsync(string kasmId, string? userId, CancellationToken ct)
+    /// <summary>Polls until the session is running and returns the most recent link Kasm issued, if any.</summary>
+    private async Task<string?> WaitUntilRunningAsync(string kasmId, string? userId, CancellationToken ct)
     {
         var timeoutSec = Math.Clamp(_options.PollReadyTimeoutSeconds, 1, 180);
         var pollDelayMs = Math.Clamp(_options.PollIntervalMs, 100, 5000);
         var deadline = DateTimeOffset.UtcNow.AddSeconds(timeoutSec);
-        var client = CreateKasmHttpClient();
+        string? latestKasmUrl = null;
 
         while (DateTimeOffset.UtcNow < deadline)
         {
-            var payload = new KasmStatusRequest
+            try
             {
-                ApiKey = _options.ApiKey,
-                ApiKeySecret = _options.ApiKeySecret,
-                KasmId = kasmId,
-                UserId = string.IsNullOrWhiteSpace(userId) ? null : userId
-            };
-
-            using var content = CreateBufferedJsonContent(payload, OrchestratorJsonContext.Default.KasmStatusRequest);
-            using var response = await client.PostAsync("api/public/get_kasm_status", content, ct).ConfigureAwait(false);
-
-            if (response.IsSuccessStatusCode)
-            {
-                var status = await response.Content.ReadFromJsonAsync(
-                    OrchestratorJsonContext.Default.KasmStatusResponse,
-                    ct).ConfigureAwait(false);
+                var status = await GetKasmStatusAsync(kasmId, userId, ct).ConfigureAwait(false);
+                latestKasmUrl = NullIfBlank(status?.KasmUrl) ?? latestKasmUrl;
 
                 var opStatus = status?.Kasm?.OperationalStatus ?? status?.OperationalStatus;
                 if (string.Equals(opStatus, "running", StringComparison.OrdinalIgnoreCase))
                 {
-                    return;
+                    return latestKasmUrl;
                 }
 
                 if (string.Equals(opStatus, "failed", StringComparison.OrdinalIgnoreCase) ||
@@ -682,6 +704,10 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                         $"Kasm session '{kasmId}' entered terminal state '{opStatus}' before becoming ready.");
                 }
             }
+            catch (UpstreamServiceException ex)
+            {
+                _logger.LogDebug(ex, "Transient Kasm status failure for session {KasmId}; polling again.", kasmId);
+            }
 
             await Task.Delay(pollDelayMs, ct).ConfigureAwait(false);
         }
@@ -690,45 +716,136 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             "Timed out waiting {TimeoutSeconds}s for Kasm session {KasmId} to report running; returning session handle.",
             timeoutSec,
             kasmId);
+        return latestKasmUrl;
     }
 
-    private async Task TryDestroyKasmSessionAsync(string kasmId, string? userId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(_options.ApiKey) || string.IsNullOrWhiteSpace(_options.ApiKeySecret))
-        {
-            return;
-        }
-
-        try
-        {
-            var client = CreateKasmHttpClient();
-            var payload = new KasmDestroyRequest
+    private Task<KasmStatusResponse?> GetKasmStatusAsync(string kasmId, string? userId, CancellationToken ct) =>
+        PostKasmAsync(
+            "get_kasm_status",
+            new KasmStatusRequest
             {
                 ApiKey = _options.ApiKey,
                 ApiKeySecret = _options.ApiKeySecret,
                 KasmId = kasmId,
-                UserId = string.IsNullOrWhiteSpace(userId) ? null : userId,
-                Force = true
-            };
+                UserId = NullIfBlank(userId)
+            },
+            OrchestratorJsonContext.Default.KasmStatusRequest,
+            OrchestratorJsonContext.Default.KasmStatusResponse,
+            ct);
 
-            using var content = CreateBufferedJsonContent(payload, OrchestratorJsonContext.Default.KasmDestroyRequest);
-            using var response = await client.PostAsync("api/public/destroy_kasm", content, ct).ConfigureAwait(false);
+    /// <summary>
+    /// Kasm issues a new session token on every status call and invalidates the previous link, which cuts off
+    /// links handed out before a quarantine. The new link is stored for release and is never returned to callers.
+    /// </summary>
+    private async Task<string?> TryRotateAccessUrlAsync(DetonationChamber chamber)
+    {
+        try
+        {
+            var status = await GetKasmStatusAsync(chamber.ContainerId, chamber.ContainerName, CancellationToken.None)
+                .ConfigureAwait(false);
+            return NullIfBlank(status?.KasmUrl) is { } url ? BuildFullAccessUrl(url) : null;
+        }
+        catch (UpstreamServiceException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not rotate the Kasm link for quarantined chamber {ChamberId}; terminate the upstream session if it must be cut off.",
+                chamber.ChamberId);
+            return null;
+        }
+    }
 
-            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+    /// <summary>Returns true only when Kasm accepted the deletion or reports that the session no longer exists.</summary>
+    private async Task<bool> TryDestroyKasmSessionAsync(string kasmId, string? userId)
+    {
+        if (string.IsNullOrWhiteSpace(_options.ApiKey) || string.IsNullOrWhiteSpace(_options.ApiKeySecret))
+        {
+            _logger.LogError("Cannot destroy Kasm session {KasmId}: Kasm API credentials are not configured.", kasmId);
+            return false;
+        }
+
+        try
+        {
+            // The HTTP client timeout bounds this call. Caller cancellation must not abandon a teardown.
+            var response = await PostKasmAsync(
+                "destroy_kasm",
+                new KasmDestroyRequest
+                {
+                    ApiKey = _options.ApiKey,
+                    ApiKeySecret = _options.ApiKeySecret,
+                    KasmId = kasmId,
+                    UserId = NullIfBlank(userId),
+                    Force = true
+                },
+                OrchestratorJsonContext.Default.KasmDestroyRequest,
+                OrchestratorJsonContext.Default.KasmDestroyResponse,
+                CancellationToken.None).ConfigureAwait(false);
+
+            var error = response?.ErrorMessage;
+            if (string.IsNullOrWhiteSpace(error) || error.Contains("Invalid kasm_id", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            _logger.LogError("Kasm refused to destroy session {KasmId}: {Error}", kasmId, error);
+            return false;
+        }
+        catch (UpstreamServiceException ex) when (ex.InnerException is HttpRequestException { StatusCode: HttpStatusCode.NotFound })
+        {
+            return true;
+        }
+        catch (UpstreamServiceException ex)
+        {
+            _logger.LogError(ex, "Failed to call Kasm destroy_kasm for session {KasmId}.", kasmId);
+            return false;
+        }
+    }
+
+    private async Task<TResponse?> PostKasmAsync<TRequest, TResponse>(
+        string operation,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken ct)
+        where TResponse : class
+    {
+        try
+        {
+            var client = CreateKasmHttpClient();
+            using var content = CreateBufferedJsonContent(payload, requestTypeInfo);
+            using var response = await client.PostAsync($"api/public/{operation}", content, ct).ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 _logger.LogWarning(
-                    "Kasm destroy_kasm for session {KasmId} returned HTTP {StatusCode}: {Body}",
-                    kasmId,
+                    "Kasm {Operation} returned HTTP {StatusCode}: {Body}",
+                    operation,
                     (int)response.StatusCode,
-                    body);
+                    body.Length > 500 ? body[..500] : body);
+                throw new HttpRequestException(
+                    $"Kasm returned HTTP {(int)response.StatusCode}.",
+                    inner: null,
+                    response.StatusCode);
             }
+
+            return await response.Content.ReadFromJsonAsync(responseTypeInfo, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+                                   (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            _logger.LogError(ex, "Failed to call Kasm destroy_kasm for session {KasmId}.", kasmId);
+            var cause = ex switch
+            {
+                HttpRequestException { StatusCode: { } status } => $"returned HTTP {(int)status}",
+                JsonException => "returned a response that is not valid JSON; check Kasm:BaseUrl",
+                OperationCanceledException => "timed out",
+                _ => "could not be reached"
+            };
+            throw new UpstreamServiceException($"Kasm Workspaces API {cause} ({operation}).", ex);
         }
     }
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private async Task TryUpdateCaseChamberStateAsync(DetonationChamber updatedChamber, CancellationToken ct)
     {
@@ -778,9 +895,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         }
     }
 
-    private static ByteArrayContent CreateBufferedJsonContent<T>(
-        T value,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+    private static ByteArrayContent CreateBufferedJsonContent<T>(T value, JsonTypeInfo<T> typeInfo)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, typeInfo);
         var content = new ByteArrayContent(bytes);
@@ -847,5 +962,6 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     public void Dispose()
     {
         _allocationLock.Dispose();
+        _transitions.Dispose();
     }
 }

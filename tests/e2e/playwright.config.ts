@@ -32,7 +32,11 @@ const appArgs = Object.entries(groupRoleMap)
   .map(([group, role]) => `--Saml2:GroupToRoleMap:${group}=${role}`)
   .join(' ');
 
-const serverCommand = process.env.NINELIVES_API_DLL
+// NINELIVES_API_BINARY runs the suite against the published Native AOT executable, which is what ships.
+const apiBinary = process.env.NINELIVES_API_BINARY;
+const serverCommand = apiBinary
+  ? `"${path.resolve(apiBinary)}" ${appArgs}`
+  : process.env.NINELIVES_API_DLL
   ? `dotnet exec "${process.env.NINELIVES_API_DLL}" ${appArgs}`
   : `dotnet run --no-launch-profile${configFlag}${noBuildFlag} -- ${appArgs}`;
 
@@ -68,13 +72,15 @@ export default defineConfig({
   ],
   webServer: {
     command: serverCommand,
-    cwd: apiProjectDir,
+    cwd: apiBinary ? path.dirname(path.resolve(apiBinary)) : apiProjectDir,
     url: `${E2E_BASE_URL}/healthz`,
     reuseExistingServer: false,
     timeout: 120_000,
     stdout: 'pipe',
     stderr: 'pipe',
     env: {
+      // The suite uses developer sign-in, which the app refuses to start with in Production
+      ASPNETCORE_ENVIRONMENT: 'Testing',
       ASPNETCORE_URLS: E2E_BASE_URL,
       Storage__SqliteConnectionString: 'Data Source=:memory:',
       Storage__AuditLogExportPath: '',

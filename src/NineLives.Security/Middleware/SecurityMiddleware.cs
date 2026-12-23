@@ -258,19 +258,22 @@ public sealed class NineLivesAuthMiddleware
     private readonly IOptions<NineLivesSecurityOptions> _options;
     private readonly ILogger<NineLivesAuthMiddleware> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly ISessionRevocationStore? _revocations;
 
     public NineLivesAuthMiddleware(
         RequestDelegate next,
         ISessionTokenService sessionTokenService,
         IOptions<NineLivesSecurityOptions> options,
         ILogger<NineLivesAuthMiddleware> logger,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ISessionRevocationStore? revocations = null)
     {
         _next = next ?? throw new ArgumentNullException(nameof(next));
         _sessionTokenService = sessionTokenService ?? throw new ArgumentNullException(nameof(sessionTokenService));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _revocations = revocations;
     }
 
     public Task InvokeAsync(HttpContext context)
@@ -285,7 +288,7 @@ public sealed class NineLivesAuthMiddleware
             context.Request.Cookies.TryGetValue(opts.SessionCookieName, out var cookieToken) &&
             !string.IsNullOrWhiteSpace(cookieToken))
         {
-            principal = _sessionTokenService.ValidateSessionToken(cookieToken);
+            principal = ValidateActiveSession(cookieToken);
             if (principal is null)
             {
                 SecurityLogMessages.InvalidSessionToken(_logger, clientIp, "cookie");
@@ -302,7 +305,7 @@ public sealed class NineLivesAuthMiddleware
                 var bearerToken = authHeader[BearerPrefix.Length..].Trim();
                 if (!string.IsNullOrEmpty(bearerToken))
                 {
-                    principal = _sessionTokenService.ValidateSessionToken(bearerToken);
+                    principal = ValidateActiveSession(bearerToken);
                     if (principal is null)
                     {
                         SecurityLogMessages.InvalidSessionToken(_logger, clientIp, "bearer");
@@ -352,6 +355,14 @@ public sealed class NineLivesAuthMiddleware
         }
 
         return _next(context);
+    }
+
+    private AuthenticatedPrincipal? ValidateActiveSession(string token)
+    {
+        var principal = _sessionTokenService.ValidateSessionToken(token);
+        return principal is not null && _revocations?.IsSessionRevoked(principal.SessionId) == true
+            ? null
+            : principal;
     }
 
     private static ScopedApiKeyConfig? MatchApiKeyConstantTime(
@@ -416,8 +427,10 @@ public sealed class NineLivesAuthMiddleware
     }
 
     /// <summary>
-    /// Resolves the authoritative client IP address. Forwarded headers (X-Real-IP, X-Forwarded-For)
+    /// Resolves the authoritative client IP address. Forwarded headers (X-Forwarded-For, X-Real-IP)
     /// are honored ONLY when the immediate TCP peer (RemoteIpAddress) belongs to a configured TrustedProxyCidrs range.
+    /// X-Forwarded-For is read right to left and stops at the first untrusted hop: proxies append to it, so
+    /// everything further left is supplied by the client and can be forged.
     /// </summary>
     public static string ResolveClientIp(HttpContext context, IReadOnlyList<string>? trustedProxyCidrs)
     {
@@ -436,28 +449,16 @@ public sealed class NineLivesAuthMiddleware
 
         if (IsTrustedProxy(remoteIp, trustedProxyCidrs))
         {
-            if (context.Request.Headers.TryGetValue("X-Real-IP", out var realIpValues))
+            if (context.Request.Headers.TryGetValue("X-Forwarded-For", out var xffValues) &&
+                ResolveForwardedFor(xffValues.ToString(), trustedProxyCidrs) is { } forwardedIp)
             {
-                var candidate = realIpValues.ToString().Trim();
-                if (TryNormalizeIp(candidate, out var parsedRealIp))
-                {
-                    return parsedRealIp;
-                }
+                return forwardedIp;
             }
 
-            if (context.Request.Headers.TryGetValue("X-Forwarded-For", out var xffValues))
+            if (context.Request.Headers.TryGetValue("X-Real-IP", out var realIpValues) &&
+                IPAddress.TryParse(realIpValues.ToString().Trim(), out var realIp))
             {
-                var rawXff = xffValues.ToString();
-                if (!string.IsNullOrWhiteSpace(rawXff))
-                {
-                    foreach (var segment in rawXff.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    {
-                        if (TryNormalizeIp(segment, out var parsedForwardedIp))
-                        {
-                            return parsedForwardedIp;
-                        }
-                    }
-                }
+                return Normalize(realIp).ToString();
             }
         }
 
@@ -559,22 +560,29 @@ public sealed class NineLivesAuthMiddleware
         return true;
     }
 
-    private static bool TryNormalizeIp(string candidate, out string normalized)
+    private static string? ResolveForwardedFor(string forwardedFor, IReadOnlyList<string>? trustedProxyCidrs)
     {
-        if (IPAddress.TryParse(candidate, out var ip))
+        var hops = forwardedFor.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? furthestTrustedHop = null;
+
+        for (var i = hops.Length - 1; i >= 0; i--)
         {
-            if (ip.IsIPv4MappedToIPv6)
+            if (!IPAddress.TryParse(hops[i], out var hop))
             {
-                ip = ip.MapToIPv4();
+                break;
             }
 
-            normalized = ip.ToString();
-            return true;
+            furthestTrustedHop = Normalize(hop).ToString();
+            if (!IsTrustedProxy(hop, trustedProxyCidrs))
+            {
+                break;
+            }
         }
 
-        normalized = string.Empty;
-        return false;
+        return furthestTrustedHop;
     }
+
+    private static IPAddress Normalize(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 }
 
 /// <summary>

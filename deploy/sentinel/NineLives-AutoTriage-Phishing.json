@@ -7,7 +7,7 @@
     "author": "Justin Middler (jusso-dev)",
     "prerequisites": [
       "NineLives API deployed and reachable over HTTPS",
-      "Azure Key Vault containing the NineLives webhook HMAC secret and/or SOAR API key",
+      "Azure Key Vault containing the NineLives SoarAutomation API key (SOAR_API_KEY_SECRET)",
       "Grant the Playbook's System-Assigned Managed Identity 'Key Vault Secrets User' on the Key Vault and 'Microsoft Sentinel Responder' on the Sentinel workspace"
     ],
     "entities": [
@@ -43,13 +43,6 @@
       "type": "string",
       "metadata": {
         "description": "Name of the Azure Key Vault storing NineLives SOAR credentials."
-      }
-    },
-    "HmacSecretName": {
-      "type": "string",
-      "defaultValue": "ninelives-sentinel-hmac-secret",
-      "metadata": {
-        "description": "Key Vault secret name containing Sentinel__WebhookHmacSecret."
       }
     },
     "ApiKeySecretName": {
@@ -146,10 +139,6 @@
               "defaultValue": "[parameters('NineLivesBaseUrl')]",
               "type": "String"
             },
-            "HmacSecretName": {
-              "defaultValue": "[parameters('HmacSecretName')]",
-              "type": "String"
-            },
             "ApiKeySecretName": {
               "defaultValue": "[parameters('ApiKeySecretName')]",
               "type": "String"
@@ -191,31 +180,6 @@
                     "value": []
                   }
                 ]
-              }
-            },
-            "Get_HMAC_Secret_From_KeyVault": {
-              "runAfter": {
-                "Initialize_Entities_Array": [
-                  "Succeeded"
-                ]
-              },
-              "type": "ApiConnection",
-              "runtimeConfiguration": {
-                "secureData": {
-                  "properties": [
-                    "inputs",
-                    "outputs"
-                  ]
-                }
-              },
-              "inputs": {
-                "host": {
-                  "connection": {
-                    "name": "@parameters('$connections')['keyvault']['connectionId']"
-                  }
-                },
-                "method": "get",
-                "path": "/secrets/@{encodeURIComponent(parameters('HmacSecretName'))}/value"
               }
             },
             "Get_API_Key_From_KeyVault": {
@@ -325,7 +289,7 @@
               },
               "type": "Foreach"
             },
-            "Compose_Request_Timestamp": {
+            "Compose_NineLives_Payload": {
               "runAfter": {
                 "Append_URL_Entities": [
                   "Succeeded"
@@ -333,19 +297,7 @@
                 "Append_IP_Entities": [
                   "Succeeded"
                 ],
-                "Get_HMAC_Secret_From_KeyVault": [
-                  "Succeeded"
-                ],
                 "Get_API_Key_From_KeyVault": [
-                  "Succeeded"
-                ]
-              },
-              "type": "Compose",
-              "inputs": "@{utcNow('o')}"
-            },
-            "Compose_NineLives_Payload": {
-              "runAfter": {
-                "Compose_Request_Timestamp": [
                   "Succeeded"
                 ]
               },
@@ -365,26 +317,9 @@
                 "writeBackToSentinel": true
               }
             },
-            "Compose_Webhook_Signature": {
-              "runAfter": {
-                "Compose_NineLives_Payload": [
-                  "Succeeded"
-                ]
-              },
-              "type": "Compose",
-              "runtimeConfiguration": {
-                "secureData": {
-                  "properties": [
-                    "inputs",
-                    "outputs"
-                  ]
-                }
-              },
-              "inputs": "@{concat('sha256=', hmacsha256(concat(outputs('Compose_Request_Timestamp'), '.', string(outputs('Compose_NineLives_Payload'))), body('Get_HMAC_Secret_From_KeyVault')?['value']))}"
-            },
             "Invoke_NineLives_Incident_Ingest": {
               "runAfter": {
-                "Compose_Webhook_Signature": [
+                "Compose_NineLives_Payload": [
                   "Succeeded"
                 ]
               },
@@ -401,9 +336,7 @@
                 "uri": "@{parameters('NineLivesBaseUrl')}/api/v1/sentinel/incidents/ingest",
                 "headers": {
                   "Content-Type": "application/json",
-                  "X-Api-Key": "@{body('Get_API_Key_From_KeyVault')?['value']}",
-                  "X-NineLives-Timestamp": "@{outputs('Compose_Request_Timestamp')}",
-                  "X-NineLives-Signature": "@{outputs('Compose_Webhook_Signature')}"
+                  "X-Api-Key": "@{body('Get_API_Key_From_KeyVault')?['value']}"
                 },
                 "body": "@outputs('Compose_NineLives_Payload')",
                 "retryPolicy": {
@@ -429,17 +362,29 @@
                     "case": {
                       "type": "object",
                       "properties": {
-                        "caseId": { "type": "string" },
-                        "verdict": { "type": "string" },
-                        "riskScore": { "type": "integer" },
+                        "caseId": {
+                          "type": "string"
+                        },
+                        "verdict": {
+                          "type": "string"
+                        },
+                        "riskScore": {
+                          "type": "integer"
+                        },
                         "chambers": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
-                              "chamberId": { "type": "string" },
-                              "accessUrl": { "type": "string" },
-                              "expiresAtUtc": { "type": "string" }
+                              "chamberId": {
+                                "type": "string"
+                              },
+                              "accessUrl": {
+                                "type": "string"
+                              },
+                              "expiresAtUtc": {
+                                "type": "string"
+                              }
                             }
                           }
                         }
@@ -448,9 +393,15 @@
                     "sentinelWriteBack": {
                       "type": "object",
                       "properties": {
-                        "succeeded": { "type": "boolean" },
-                        "commentPosted": { "type": "boolean" },
-                        "threatIndicatorsPushed": { "type": "integer" }
+                        "succeeded": {
+                          "type": "boolean"
+                        },
+                        "commentPosted": {
+                          "type": "boolean"
+                        },
+                        "threatIndicatorsPushed": {
+                          "type": "integer"
+                        }
                       }
                     }
                   }

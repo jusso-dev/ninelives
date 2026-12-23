@@ -1,5 +1,9 @@
 # Configuration & Environment Variables Reference
 
+::: warning Production startup checks
+With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses to start when the session key is missing, when a credential that grants access to NineLives (session key, API key, webhook secret) still holds a published template value, or when `EnableDevBootstrapAuth` is `true`. Risky but valid settings, such as an elevated `DefaultRole` for unmapped users, are logged as warnings.
+:::
+
 NineLives binds strongly typed configuration sections defined in `NineLivesOptions.cs` using standard ASP.NET Core double-underscore (`Section__Key`) environment variables or `appsettings.json`.
 
 ## `Security` (`NineLivesSecurityOptions`)
@@ -78,10 +82,11 @@ Used only when `Kasm__Enabled=false`:
 | :--- | :--- | :--- |
 | `Sentinel__Enabled` | `false` | Enables outbound Sentinel Incident Comments, STIX 2.1 TI upload, and DCR audit shipping. |
 | `Sentinel__WebhookHmacSecret` | `""` | Shared secret for HMAC-SHA256 inbound webhook verification (`TM-05`). |
+| `Sentinel__RequireWebhookTimestamp` | `true` | Rejects signed webhooks without `X-NineLives-Timestamp`, which could otherwise be replayed indefinitely. |
 | `Sentinel__UseManagedIdentity` | `false` | Uses Azure Managed Identity instead of `TenantId`/`ClientId`/`ClientSecret`. |
 | `Sentinel__SubscriptionId`, `ResourceGroupName`, `WorkspaceName` | `""` | Target Microsoft Sentinel workspace coordinates. |
 | `Sentinel__DcrImmutableId`, `DceEndpoint`, `AuditStreamName` | `Custom-NineLivesAudit_CL` | Azure Monitor Logs Ingestion API target for tamper-evident audit shipping. |
 | `Sentinel__PublicPortalBaseUrl` | `https://ninelives.local` | Deep-link base URL included in Sentinel Incident Comments. |
 | `Storage__SqliteConnectionString` | `Data Source=/data/ninelives.db;Cache=Shared` | SQLite WAL store for cases, chambers, and hash-chained audit ledger. |
 | `Storage__AuditLogExportPath` | `/data/audit.jsonl` | Optional local append-only JSONL audit export mirror. |
-| `Storage__RetentionDays` | `90` | Local retention horizon in days. |
+| `Storage__RetentionDays` | `90` | Advisory only. NineLives never deletes cases, chambers or audit entries automatically. |

@@ -65,6 +65,14 @@ public interface IAuditAndCaseStore
     Task<IReadOnlyList<AuditEntry>> GetAuditEntriesAsync(int limit = 100, long? afterSequenceId = null, CancellationToken ct = default);
     Task<AuditVerificationResult> VerifyAuditChainAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// Returns the last full verification when it is younger than <paramref name="maxAge"/>, otherwise re-verifies.
+    /// Concurrent callers share one verification, so unauthenticated probes cannot multiply the cost of a full scan.
+    /// </summary>
+    Task<AuditVerificationResult> GetRecentAuditVerificationAsync(TimeSpan maxAge, CancellationToken ct = default);
+
+    Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default);
+
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
     Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default);
@@ -72,6 +80,15 @@ public interface IAuditAndCaseStore
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);
     Task<IReadOnlyList<DetonationChamber>> ListChambersAsync(bool activeOnly = false, CancellationToken ct = default);
+}
+
+/// <summary>
+/// Server-side revocation list for otherwise stateless session tokens, so sign-out ends the session everywhere.
+/// </summary>
+public interface ISessionRevocationStore
+{
+    Task RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
+    bool IsSessionRevoked(string sessionId);
 }
 
 public interface INekoChamberOrchestrator

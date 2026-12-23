@@ -493,8 +493,13 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             mappedRoles.Add(fallback);
         }
 
-        var effectiveNotOnOrAfter = MinTimestamp(conditionsNotOnOrAfter, scNotOnOrAfter);
-        var replayExpiry = (effectiveNotOnOrAfter ?? now.AddHours(1)) + clockSkew;
+        if (MinTimestamp(conditionsNotOnOrAfter, scNotOnOrAfter) is not { } effectiveNotOnOrAfter)
+        {
+            // Without an expiry the assertion would outlive any bounded replay cache.
+            return Fail("SAML Assertion has no NotOnOrAfter expiry.");
+        }
+
+        var replayExpiry = effectiveNotOnOrAfter + clockSkew;
 
         PruneIfNeeded(_seenAssertionIds, now);
         if (!_seenAssertionIds.TryAdd(assertionId, replayExpiry))
@@ -555,7 +560,8 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
 
             try
             {
-                var trimmed = rawCert.Trim();
+                // .env files and most secret stores carry a PEM on one line with literal "\n" escapes.
+                var trimmed = rawCert.Replace("\\n", "\n", StringComparison.Ordinal).Trim();
                 if (trimmed.Contains("-----BEGIN CERTIFICATE-----", StringComparison.Ordinal))
                 {
                     certs.Add(X509Certificate2.CreateFromPem(trimmed));

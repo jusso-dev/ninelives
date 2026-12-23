@@ -2,7 +2,7 @@
 
 NineLives provides bidirectional integration with **Microsoft Sentinel**:
 
-1. **Inbound SOAR Automation:** Sentinel Logic App playbooks invoke `POST /api/v1/sentinel/incidents/ingest` with HMAC-SHA256 signatures to automatically triage phishing URLs, enrich IOCs via Cyberbro, and optionally provision ephemeral **Kasm Workspaces CE** (or legacy `m1k1o/neko`) browser detonation sessions.
+1. **Inbound SOAR Automation:** Sentinel Logic App playbooks invoke `POST /api/v1/sentinel/incidents/ingest` with a scoped API key to automatically triage phishing URLs, enrich IOCs via Cyberbro, and optionally provision ephemeral **Kasm Workspaces CE** (or legacy `m1k1o/neko`) browser detonation sessions.
 2. **Outbound Sentinel Write-Back:** NineLives posts structured triage summaries as **Sentinel Incident Comments** and publishes confirmed malicious IOCs as **STIX 2.1 Threat Intelligence Indicators**.
 3. **Tamper-Evident Audit Streaming:** NineLives ships its SHA-256 hash-chained audit ledger (including admin `chamber.quarantine` and `chamber.quarantine.released` events) into the custom Log Analytics table `NineLivesAudit_CL` via an **Azure Monitor Data Collection Rule (DCR)**.
 
@@ -11,18 +11,11 @@ NineLives provides bidirectional integration with **Microsoft Sentinel**:
 Generate strong random credentials locally and store them in **Azure Key Vault** (never hardcode secrets in Logic App definitions):
 
 ```bash
-# Shared HMAC-SHA256 webhook signing secret (Sentinel__WebhookHmacSecret)
-openssl rand -hex 32
-
-# Scoped SOAR Automation API Key (Security__ApiKeys__0__Secret)
+# Scoped SOAR Automation API key (Security__ApiKeys__0__Secret)
 openssl rand -hex 32
 ```
 
-Store both secrets in your Azure Key Vault:
-- `ninelives-sentinel-hmac-secret`
-- `ninelives-soar-api-key`
-
-Set the matching values in your NineLives `.env` (`SENTINEL_WEBHOOK_HMAC_SECRET` and `SOAR_API_KEY_SECRET`).
+Store it in your Azure Key Vault as `ninelives-soar-api-key` and set the same value as `SOAR_API_KEY_SECRET` in your NineLives `.env`.
 
 ## 2. Deploy the Audit DCR & Custom Table (`NineLivesAudit_CL`)
 
@@ -83,7 +76,7 @@ Grant each playbook's `playbookPrincipalId` (from ARM deployment output):
 
 | Target Resource | Azure RBAC Role | Purpose |
 | :--- | :--- | :--- |
-| Azure Key Vault | **Key Vault Secrets User** | Read HMAC secret and SOAR API key at runtime (masked via `secureData`). |
+| Azure Key Vault | **Key Vault Secrets User** | Read the SOAR API key at runtime (masked via `secureData`). |
 | Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** (`AutoTriage`) / **Microsoft Sentinel Contributor** (`Malware-Detonation`) | Read incident entities, post comments, escalate severity, and create Threat Intelligence indicators. |
 
 ### B. NineLives Service Identity (Outbound Write-Back & Audit DCR)
@@ -94,12 +87,13 @@ Grant the NineLives Managed Identity or Entra App Registration:
 | Sentinel Workspace | **Microsoft Sentinel Contributor** | Post incident triage comments and push STIX 2.1 Threat Intelligence indicators. |
 | Audit DCR (`dcr-ninelives-audit`) | **Monitoring Metrics Publisher** | Ingest tamper-evident audit batches into `Custom-NineLivesAudit_CL` via Azure Monitor Logs Ingestion API. |
 
-## 5. HMAC-SHA256 Webhook Signing Protocol
+## 5. Webhook Authentication
 
-Every Sentinel webhook call to `POST /api/v1/sentinel/incidents/ingest` is authenticated with:
-- `X-NineLives-Timestamp`: ISO-8601 UTC timestamp (`yyyy-MM-ddTHH:mm:ss.fffffffZ`) to prevent replay attacks outside the allowed clock skew window.
-- `X-NineLives-Signature`: `sha256=<hex-encoded HMAC-SHA256>` computed over `{timestamp}.{rawRequestBody}` (or raw body when timestamp header is omitted) using `Sentinel__WebhookHmacSecret`.
-- `X-Api-Key`: Optional scoped `SoarAutomation` key for defence-in-depth identity binding.
+The playbooks authenticate with the scoped `SoarAutomation` API key in `X-Api-Key`, read from Key Vault at run time and masked with `secureData`. Logic Apps has no HMAC function, so playbooks cannot sign requests themselves.
+
+Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-SHA256 instead of, or as well as, the API key:
+- `X-NineLives-Timestamp`: Unix epoch seconds or an ISO-8601 UTC timestamp, within ±5 minutes. Required unless `Sentinel__RequireWebhookTimestamp=false`, because a signature without a timestamp can be replayed forever.
+- `X-NineLives-Signature`: `sha256=<hex-encoded HMAC-SHA256>` computed over `{timestamp}.{rawRequestBody}` using `Sentinel__WebhookHmacSecret` (`SENTINEL_WEBHOOK_HMAC_SECRET`). A legacy client allowed to omit the timestamp signs the raw body alone. Each signature is accepted once.
 
 NineLives verifies signatures using constant-time comparison (`CryptographicOperations.FixedTimeEquals`) to prevent timing side-channel attacks.
 

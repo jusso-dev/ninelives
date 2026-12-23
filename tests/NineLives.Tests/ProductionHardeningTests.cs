@@ -1,0 +1,743 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using NineLives.Orchestrator.Kasm;
+using NineLives.Orchestrator.Neko;
+using NineLives.Orchestrator.Persistence;
+using NineLives.Orchestrator.Sentinel;
+using NineLives.Security.Auth;
+using NineLives.Security.Configuration;
+using NineLives.Security.Middleware;
+using Xunit;
+
+namespace NineLives.Tests;
+
+public sealed class ProductionHardeningTests : IClassFixture<ProductionHardeningTests.ApiFactory>
+{
+    private const string SoarApiKey = "nl_hardening_soar_api_key_0123456789";
+    private const string Operator = "operator@corp.local";
+
+    private readonly ApiFactory _factory;
+
+    public ProductionHardeningTests(ApiFactory factory)
+    {
+        _factory = factory;
+    }
+
+    // =========================================================================
+    // Live session URLs only leave through the audited token endpoint
+    // =========================================================================
+
+    [Fact]
+    public async Task ChamberResponses_NeverExposeLiveSessionUrlOutsideTokenEndpoint()
+    {
+        using var client = await SignedInClientAsync([NineLivesRoles.PlatformAdmin]);
+
+        using var createResp = await client.PostAsJsonAsync(
+            "/api/v1/cases",
+            new CreateCaseRequest(
+                Title: "Session URL exposure",
+                RawInput: null,
+                TargetUrl: "https://1.1.1.1/login",
+                Severity: null,
+                RunCyberbro: false,
+                RunPhishingInspection: false,
+                LaunchDetonationChamber: true),
+            NineLivesJsonContext.Default.CreateCaseRequest);
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase);
+        var chamberId = Assert.Single(created!.Chambers).ChamberId;
+
+        using var viewer = await SignedInClientAsync([NineLivesRoles.SocViewer]);
+        foreach (var path in new[] { "/api/v1/chambers", $"/api/v1/chambers/{chamberId}", "/api/v1/cases", $"/api/v1/cases/{created.CaseId}" })
+        {
+            var body = await viewer.GetStringAsync(path);
+            Assert.Contains(chamberId, body);
+            Assert.DoesNotContain("/connect/kasm/", body);
+        }
+
+        using var tokenResp = await client.PostAsync($"/api/v1/chambers/{chamberId}/token", content: null);
+        Assert.Contains("/connect/kasm/", await tokenResp.Content.ReadAsStringAsync());
+
+        foreach (var action in new[] { "quarantine", "release", "burn" })
+        {
+            using var resp = await client.PostAsync($"/api/v1/chambers/{chamberId}/{action}", content: null);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.DoesNotContain("/connect/kasm/", await resp.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public void SentinelComment_LinksToPortalInsteadOfLiveSession()
+    {
+        var chamber = NewChamber("chm-sentinel01", "kasm-1") with
+        {
+            AccessUrl = "https://kasm.example/#/connect/kasm/kasm-1/user/secret-session-token"
+        };
+
+        var markdown = SentinelSoarClient.BuildIncidentCommentMarkdown(NewCase([chamber]), "https://soar.example");
+
+        Assert.Contains("chm-sentinel01", markdown);
+        Assert.DoesNotContain("secret-session-token", markdown);
+    }
+
+    // =========================================================================
+    // A burn is only reported once the upstream session is gone
+    // =========================================================================
+
+    [Fact]
+    public async Task KasmBurn_WhenDestroyFails_BlocksAccessKeepsQuotaAndRetriesUntilDestroyed()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm { DestroyResponse = () => Json("""{"error_message":"Agent unavailable"}""") };
+        using var orchestrator = CreateKasm(store, kasm);
+        var chamber = await LaunchAsync(orchestrator);
+
+        await Assert.ThrowsAsync<UpstreamServiceException>(() => orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator));
+
+        Assert.Equal(ChamberStatus.Terminating, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
+        Assert.Single(await store.ListChambersAsync(activeOnly: true));
+
+        // Retries run before the TTL expires, and do not fill the ledger with one failure every 30 seconds.
+        Assert.Equal(0, await orchestrator.ReapExpiredChambersAsync());
+        Assert.Equal(0, await orchestrator.ReapExpiredChambersAsync());
+        Assert.Equal(["Failed"], await BurnOutcomesAsync(store));
+
+        kasm.DestroyResponse = () => Json("{}");
+        Assert.Equal(1, await orchestrator.ReapExpiredChambersAsync());
+
+        var burned = await store.GetChamberAsync(chamber.ChamberId);
+        Assert.Equal(ChamberStatus.Burned, burned!.Status);
+        Assert.Equal("done", burned.BurnReason);
+        Assert.Equal(["Failed", "Success"], await BurnOutcomesAsync(store));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"error_message":"Invalid kasm_id (7540775ad7d54634b8e7f5ec38b6373a)"}""")]
+    [InlineData(HttpStatusCode.NotFound, "")]
+    public async Task KasmBurn_WhenSessionIsAlreadyGone_Succeeds(HttpStatusCode status, string body)
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm { DestroyResponse = () => Json(body, status) };
+        using var orchestrator = CreateKasm(store, kasm);
+        var chamber = await LaunchAsync(orchestrator);
+
+        var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator);
+
+        Assert.Equal(ChamberStatus.Burned, burned!.Status);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, ChamberStatus.Terminating)]
+    [InlineData(HttpStatusCode.NoContent, ChamberStatus.Burned)]
+    [InlineData(HttpStatusCode.NotFound, ChamberStatus.Burned)]
+    public async Task NekoBurn_ReflectsWhetherDockerRemovedTheContainer(HttpStatusCode removeStatus, ChamberStatus expected)
+    {
+        await using var store = await CreateStoreAsync();
+        using var orchestrator = new NekoChamberOrchestrator(
+            new FakeHttpClientFactory(_ => new HttpResponseMessage(removeStatus) { Content = new StringContent(string.Empty) }),
+            Options.Create(new NekoOptions()),
+            store,
+            new SsrfGuard(),
+            NullLogger<NekoChamberOrchestrator>.Instance);
+        await store.SaveChamberAsync(NewChamber("chm-neko01", "container-1"));
+
+        var error = await Record.ExceptionAsync(() => orchestrator.BurnChamberAsync("chm-neko01", "done", Operator));
+
+        Assert.Equal(expected == ChamberStatus.Terminating, error is UpstreamServiceException);
+        Assert.Equal(expected, (await store.GetChamberAsync("chm-neko01"))!.Status);
+    }
+
+    // =========================================================================
+    // Launch: no orphaned sessions, no stale links
+    // =========================================================================
+
+    [Fact]
+    public async Task KasmLaunch_WhenCallerDisconnectsWhileSessionStarts_DestroysTheSession()
+    {
+        await using var store = await CreateStoreAsync();
+        using var disconnect = new CancellationTokenSource();
+        var kasm = new FakeKasm { OnStatus = disconnect.Cancel, Status = "starting" };
+        using var orchestrator = CreateKasm(store, kasm);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => LaunchAsync(orchestrator, disconnect.Token));
+
+        Assert.Equal(1, kasm.DestroyCalls);
+        Assert.Empty(await store.ListChambersAsync());
+    }
+
+    [Fact]
+    public async Task KasmLaunch_UsesLatestLinkAndQuarantineRotatesIt()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm();
+        using var orchestrator = CreateKasm(store, kasm);
+
+        // Each status call invalidates earlier links, so the link must come from the last one.
+        var chamber = await LaunchAsync(orchestrator);
+        Assert.EndsWith("/token-1", chamber.AccessUrl);
+
+        var quarantined = await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", "admin@corp.local");
+        Assert.EndsWith("/token-2", quarantined!.AccessUrl);
+
+        var released = await orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", "admin@corp.local");
+        Assert.EndsWith("/token-2", released!.AccessUrl);
+    }
+
+    [Fact]
+    public async Task KasmUnreachable_IsReportedAsUpstreamFailure()
+    {
+        await using var store = await CreateStoreAsync();
+        using var orchestrator = CreateKasm(store, new FakeHttpClientFactory(_ => throw new HttpRequestException("refused")));
+
+        var ex = await Assert.ThrowsAsync<UpstreamServiceException>(() => LaunchAsync(orchestrator));
+
+        Assert.Contains("could not be reached", ex.Message);
+    }
+
+    // =========================================================================
+    // Quarantine state machine
+    // =========================================================================
+
+    [Fact]
+    public async Task Quarantine_CanEscalateToTerminationAndThenCannotBeReleased()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm();
+        using var orchestrator = CreateKasm(store, kasm);
+        var chamber = await LaunchAsync(orchestrator);
+
+        await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "forensic hold", "admin@corp.local");
+        Assert.Equal(0, kasm.DestroyCalls);
+
+        var escalated = await orchestrator.QuarantineChamberAsync(
+            chamber.ChamberId, "confirmed C2", "admin2@corp.local", terminateUpstreamSession: true);
+
+        Assert.Equal(1, kasm.DestroyCalls);
+        Assert.True(escalated!.UpstreamTerminated);
+        Assert.Equal("forensic hold", escalated.QuarantineReason);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", "admin@corp.local"));
+
+        // The session is already gone, so burning does not call Kasm again.
+        Assert.Equal(ChamberStatus.Burned, (await orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator))!.Status);
+        Assert.Equal(1, kasm.DestroyCalls);
+    }
+
+    [Fact]
+    public async Task ConcurrentBurnAndQuarantine_NeverResurrectABurnedChamber()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm();
+        using var orchestrator = CreateKasm(store, kasm);
+
+        for (var i = 0; i < 20; i++)
+        {
+            var chamber = await LaunchAsync(orchestrator);
+            await Task.WhenAll(
+                Task.Run(() => orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator)),
+                Task.Run(() => Record.ExceptionAsync(() =>
+                    orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", "admin@corp.local"))));
+
+            Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
+        }
+    }
+
+    // =========================================================================
+    // Audit ledger and storage
+    // =========================================================================
+
+    [Fact]
+    public async Task AppendAudit_RecordsTheActionEvenWhenTheRequestWasAborted()
+    {
+        await using var store = await CreateStoreAsync();
+
+        await store.AppendAuditAsync(
+            Operator, "PlatformAdmin", "SAML2", "192.0.2.1", "chamber.burn", "DetonationChamber", "chm-1", "Success", "{}",
+            new CancellationToken(canceled: true));
+
+        Assert.Single(await store.GetAuditEntriesAsync());
+    }
+
+    [Fact]
+    public async Task FailedChamberLaunch_StillAuditsTheStoredCase()
+    {
+        using var client = await SignedInClientAsync([NineLivesRoles.PlatformAdmin]);
+
+        using var resp = await client.PostAsJsonAsync(
+            "/api/v1/cases",
+            new CreateCaseRequest(
+                Title: "Launch rejected by SSRF guard",
+                RawInput: null,
+                TargetUrl: "http://169.254.169.254/latest/meta-data/",
+                Severity: null,
+                RunCyberbro: false,
+                RunPhishingInspection: false,
+                LaunchDetonationChamber: true),
+            NineLivesJsonContext.Default.CreateCaseRequest);
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+
+        var audit = await client.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
+        Assert.Contains(audit!.Entries, e =>
+            e.Action == "case.create" &&
+            e.DetailsJson.Contains("Launch rejected by SSRF guard") &&
+            e.DetailsJson.Contains("chamberLaunchFailure"));
+    }
+
+    [Fact]
+    public async Task FileStore_WithLegacySharedCacheSetting_HandlesConcurrentReadersAndWriters()
+    {
+        var dir = Directory.CreateTempSubdirectory("ninelives-store-");
+        try
+        {
+            await using var store = CreateStore($"Data Source={Path.Combine(dir.FullName, "nl.db")};Cache=Shared");
+            await store.InitializeAsync();
+
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(worker => Task.Run(async () =>
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    await store.SaveChamberAsync(NewChamber($"chm-{worker}-{i}", $"c-{worker}-{i}"));
+                    await store.AppendAuditAsync("a", "r", "m", "ip", "x", "t", "id", "Success", "{}");
+                    await store.GetStatisticsAsync();
+                }
+            })));
+
+            var verification = await store.VerifyAuditChainAsync();
+            Assert.True(verification.IsValid, verification.FailureReason);
+            Assert.Equal(80, verification.TotalEntries);
+            Assert.Equal(80, (await store.GetStatisticsAsync()).ActiveChambers);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RecentVerification_IsReusedWithinMaxAgeAndRefreshedAfterwards()
+    {
+        await using var store = await CreateStoreAsync();
+        var first = await store.GetRecentAuditVerificationAsync(TimeSpan.FromMinutes(1));
+        await store.AppendAuditAsync("a", "r", "m", "ip", "x", "t", "id", "Success", "{}");
+
+        Assert.Same(first, await store.GetRecentAuditVerificationAsync(TimeSpan.FromMinutes(1)));
+        Assert.Equal(1, (await store.GetRecentAuditVerificationAsync(TimeSpan.Zero)).TotalEntries);
+    }
+
+    // =========================================================================
+    // Sessions, redirects and error responses
+    // =========================================================================
+
+    [Fact]
+    public async Task Logout_RevokesTheSessionTokenItself()
+    {
+        using var client = await SignedInClientAsync([NineLivesRoles.SocViewer]);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/cases")).StatusCode);
+
+        (await client.PostAsync("/api/v1/auth/logout", content: null)).EnsureSuccessStatusCode();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/cases")).StatusCode);
+    }
+
+    [Fact]
+    public async Task RevokedSessions_SurviveARestart()
+    {
+        var dir = Directory.CreateTempSubdirectory("ninelives-revoke-");
+        try
+        {
+            var connectionString = $"Data Source={Path.Combine(dir.FullName, "nl.db")}";
+            await using (var before = CreateStore(connectionString))
+            {
+                await before.RevokeSessionAsync("sess-live", DateTimeOffset.UtcNow.AddHours(1));
+                await before.RevokeSessionAsync("sess-expired", DateTimeOffset.UtcNow.AddHours(-1));
+            }
+
+            await using var after = CreateStore(connectionString);
+            await after.InitializeAsync();
+
+            Assert.True(after.IsSessionRevoked("sess-live"));
+            Assert.False(after.IsSessionRevoked("sess-expired"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("/cases", "/cases")]
+    [InlineData("//evil.example", "/")]
+    [InlineData("/\t/evil.example", "/")]
+    [InlineData("/\\evil.example", "/")]
+    [InlineData("https://evil.example", "/")]
+    public async Task SamlLogin_OnlyForwardsLocalRelayState(string relayState, string expected)
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        using var resp = await client.GetAsync($"/saml/login?relayState={Uri.EscapeDataString(relayState)}");
+
+        Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
+        Assert.EndsWith($"&RelayState={Uri.EscapeDataString(expected)}", resp.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task MalformedJson_ReturnsStructuredErrorWithSecurityHeaders()
+    {
+        using var client = await SignedInClientAsync([NineLivesRoles.PlatformAdmin]);
+
+        using var resp = await client.PostAsync("/api/v1/cases", new StringContent("{ not json", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.True(resp.Headers.Contains("Content-Security-Policy"));
+        var error = await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+        Assert.Equal("InvalidRequest", error!.Error);
+        Assert.False(string.IsNullOrWhiteSpace(error.CorrelationId));
+    }
+
+    [Fact]
+    public async Task AnalyzeSample_ForUnknownCase_Returns404()
+    {
+        using var client = await SignedInClientAsync([NineLivesRoles.PlatformAdmin]);
+
+        using var resp = await client.PostAsJsonAsync(
+            "/api/v1/artifacts/analyze",
+            new AnalyzeSampleRequest("a.txt", Convert.ToBase64String("hello"u8), CaseId: "CASE-MISSING", RunCyberbroHashLookup: false),
+            NineLivesJsonContext.Default.AnalyzeSampleRequest);
+
+        Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task UnexpectedException_IsNotLeakedToTheCaller()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => throw new InvalidDataException("connection string secret"),
+            NullLogger<ExceptionHandlingMiddleware>.Instance);
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        Assert.Contains("InternalError", body);
+        Assert.DoesNotContain("connection string secret", body);
+    }
+
+    // =========================================================================
+    // Sentinel webhook timestamps
+    // =========================================================================
+
+    [Fact]
+    public void WebhookSignature_AcceptsLogicAppsIsoTimestampOnce()
+    {
+        var validator = CreateHmacValidator();
+        var body = "{}"u8.ToArray();
+        var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
+        var signature = validator.ComputeSignature(body, timestamp);
+
+        Assert.True(validator.ValidateSignature(body, signature, timestamp));
+        Assert.False(validator.ValidateSignature(body, signature, timestamp));
+    }
+
+    [Theory]
+    [InlineData("2020-01-01T00:00:00Z")]
+    [InlineData("99999999999999999")]
+    [InlineData("yesterday")]
+    public void WebhookSignature_RejectsStaleOrInvalidTimestamps(string timestamp)
+    {
+        var validator = CreateHmacValidator();
+        var body = "{}"u8.ToArray();
+
+        Assert.False(validator.ValidateSignature(body, validator.ComputeSignature(body, timestamp), timestamp));
+    }
+
+    [Fact]
+    public void WebhookSignature_WithoutTimestamp_IsRejectedUnlessExplicitlyAllowed()
+    {
+        var body = "{}"u8.ToArray();
+        var strict = CreateHmacValidator();
+        Assert.False(strict.ValidateSignature(body, strict.ComputeSignature(body)));
+
+        var legacy = CreateHmacValidator(requireTimestamp: false);
+        Assert.True(legacy.ValidateSignature(body, legacy.ComputeSignature(body)));
+    }
+
+    // =========================================================================
+    // Network boundaries
+    // =========================================================================
+
+    [Theory]
+    [InlineData("198.51.100.1, 203.0.113.7", null, "203.0.113.7")] // client-supplied left-hand entry is ignored
+    [InlineData("203.0.113.7, 10.219.1.2", null, "203.0.113.7")] // trusted hops are skipped
+    [InlineData("203.0.113.7", "198.51.100.1", "203.0.113.7")] // proxy-appended value wins over a forwarded client header
+    [InlineData("not-an-ip", "203.0.113.7", "203.0.113.7")]
+    [InlineData("not-an-ip", null, "10.219.1.4")]
+    public void ClientIp_UsesTheHopReportedByTheTrustedProxy(string forwardedFor, string? realIp, string expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.219.1.4");
+        context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        if (realIp is not null)
+        {
+            context.Request.Headers["X-Real-IP"] = realIp;
+        }
+
+        Assert.Equal(expected, NineLivesAuthMiddleware.ResolveClientIp(context, ["10.219.1.0/28"]));
+    }
+
+    [Theory]
+    [InlineData("168.63.129.16")] // Azure WireServer
+    [InlineData("192.88.99.1")]
+    [InlineData("2001:0:4136:e378:8000:63bf:3fff:fdd2")] // Teredo
+    [InlineData("64:ff9b:1::a00:1")]
+    public void SsrfGuard_BlocksPlatformAndTunnelledAddresses(string address)
+    {
+        Assert.True(new SsrfGuard().IsBlockedIpAddress(IPAddress.Parse(address)));
+    }
+
+    [Theory]
+    [InlineData("168.63.129.17")]
+    [InlineData("2001:4860:4860::8888")]
+    public void SsrfGuard_AllowsNeighbouringPublicAddresses(string address)
+    {
+        Assert.False(new SsrfGuard().IsBlockedIpAddress(IPAddress.Parse(address)));
+    }
+
+    // =========================================================================
+    // Startup configuration
+    // =========================================================================
+
+    [Fact]
+    public void StartupValidation_AcceptsARealisticProductionConfiguration()
+    {
+        var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions());
+
+        Assert.Empty(findings.Errors);
+        Assert.Empty(findings.Warnings);
+    }
+
+    [Fact]
+    public void StartupValidation_RejectsPublishedSecretsAndDeveloperSignIn()
+    {
+        var security = ProductionSecurity();
+        security.SessionEncryptionKeyBase64 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+        security.EnableDevBootstrapAuth = true;
+        security.ApiKeys = [new ScopedApiKeyConfig { Name = "soar", Secret = "REPLACE_WITH_RANDOM_API_KEY_SECRET" }];
+
+        var findings = StartupConfigurationValidator.Validate(
+            security,
+            ProductionSaml(),
+            ProductionKasm(),
+            new SentinelOptions { WebhookHmacSecret = "REPLACE_WITH_SHARED_HMAC_SECRET" });
+
+        Assert.Equal(4, findings.Errors.Count);
+        Assert.DoesNotContain(findings.Errors, e => e.Contains("REPLACE_WITH") || e.Contains("MDEy"));
+    }
+
+    [Fact]
+    public void StartupValidation_WarnsWhenEveryIdentityProviderUserBecomesAdmin()
+    {
+        var saml = ProductionSaml();
+        saml.RequireMappedRole = false;
+        saml.DefaultRole = NineLivesRoles.PlatformAdmin;
+
+        var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), saml, ProductionKasm(), new SentinelOptions());
+
+        Assert.Empty(findings.Errors);
+        Assert.Contains(findings.Warnings, w => w.Contains("Saml2:DefaultRole"));
+    }
+
+    [Fact]
+    public void SamlCertificate_WithEscapedNewlines_IsLoaded()
+    {
+        using var rsa = RSA.Create(2048);
+        using var cert = new CertificateRequest("CN=idp", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var singleLinePem = cert.ExportCertificatePem().ReplaceLineEndings("\\n");
+
+        var provider = new Security.Saml.Saml2ServiceProvider(
+            Options.Create(new Saml2Options { IdpSigningCertificatesPem = [singleLinePem] }),
+            NullLogger<Security.Saml.Saml2ServiceProvider>.Instance);
+        var unsigned = Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            """
+            <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
+            <samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+            <saml:Assertion/></samlp:Response>
+            """));
+
+        // Getting as far as the signature check proves the pinned certificate was parsed.
+        Assert.Equal("SAML Response and Assertion are both unsigned.", provider.ValidateSamlResponse(unsigned).Error);
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    private async Task<HttpClient> SignedInClientAsync(IReadOnlyList<string> roles)
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var resp = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login",
+            new DevLoginRequest($"{Guid.NewGuid():N}@corp.local", null, roles),
+            NineLivesJsonContext.Default.DevLoginRequest);
+        resp.EnsureSuccessStatusCode();
+        var body = await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!["token"]);
+        return client;
+    }
+
+    private static SentinelHmacValidator CreateHmacValidator(bool requireTimestamp = true) =>
+        new(
+            Options.Create(new SentinelOptions { WebhookHmacSecret = "hardening-hmac-secret-0123456789", RequireWebhookTimestamp = requireTimestamp }),
+            NullLogger<SentinelHmacValidator>.Instance);
+
+    private static NineLivesSecurityOptions ProductionSecurity() => new()
+    {
+        SessionEncryptionKeyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+        ApiKeys = [new ScopedApiKeyConfig { Name = "soar", Secret = new string('k', 64) }, new ScopedApiKeyConfig { Name = "unused" }]
+    };
+
+    private static Saml2Options ProductionSaml() => new()
+    {
+        IdpEntityId = "https://sts.windows.net/tenant/",
+        IdpSsoUrl = "https://login.microsoftonline.com/tenant/saml2",
+        IdpSigningCertificatesPem = ["MIIC"]
+    };
+
+    private static KasmOptions ProductionKasm() => new() { ApiKey = "key", ApiKeySecret = "secret" };
+
+    private static SqliteAuditAndCaseStore CreateStore(string connectionString) =>
+        new(
+            Options.Create(new StorageOptions { SqliteConnectionString = connectionString, AuditLogExportPath = string.Empty }),
+            new AuditHashChain(),
+            NullLogger<SqliteAuditAndCaseStore>.Instance);
+
+    private static async Task<SqliteAuditAndCaseStore> CreateStoreAsync()
+    {
+        var store = CreateStore("Data Source=:memory:");
+        await store.InitializeAsync();
+        return store;
+    }
+
+    private static KasmChamberOrchestrator CreateKasm(IAuditAndCaseStore store, FakeKasm kasm) =>
+        CreateKasm(store, new FakeHttpClientFactory(kasm.Handle));
+
+    private static KasmChamberOrchestrator CreateKasm(IAuditAndCaseStore store, IHttpClientFactory http) =>
+        new(
+            http,
+            Options.Create(new KasmOptions
+            {
+                BaseUrl = "https://kasm.internal",
+                PublicBaseUrl = "https://kasm.corp.example",
+                ApiKey = "key",
+                ApiKeySecret = "secret",
+                FirefoxImageId = "img-firefox",
+                PollIntervalMs = 100
+            }),
+            store,
+            new SsrfGuard(),
+            NullLogger<KasmChamberOrchestrator>.Instance);
+
+    private static Task<DetonationChamber> LaunchAsync(KasmChamberOrchestrator orchestrator, CancellationToken ct = default) =>
+        orchestrator.LaunchChamberAsync("CASE-1", "https://1.1.1.1/", null, NekoBrowserProfile.Firefox, 15, Operator, ct);
+
+    private static async Task<List<string>> BurnOutcomesAsync(SqliteAuditAndCaseStore store) =>
+        (await store.GetAuditEntriesAsync(100, afterSequenceId: 0))
+        .Where(e => e.Action == "chamber.burn")
+        .Select(e => e.Outcome)
+        .ToList();
+
+    private static DetonationChamber NewChamber(string chamberId, string containerId) => new(
+        chamberId, "CASE-1", containerId, "name", NekoBrowserProfile.Firefox, null, null, 0, 0, "http://internal", "https://portal/x/",
+        "hash", ChamberStatus.Running, Operator, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(15));
+
+    private static InvestigationCase NewCase(IReadOnlyList<DetonationChamber> chambers) => new(
+        "CASE-1", "t", "Manual", null, null, null, null, null, "High", "Open", Operator, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+        10, ThreatVerdict.Benign, "raw", [], [], [], null, chambers);
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    /// <summary>Models the documented Kasm contract: every status call issues a new session link.</summary>
+    private sealed class FakeKasm
+    {
+        private int _statusCalls;
+        private int _sessions;
+        private int _destroyCalls;
+
+        public int DestroyCalls => _destroyCalls;
+        public string Status { get; init; } = "running";
+        public Action? OnStatus { get; init; }
+        public Func<HttpResponseMessage> DestroyResponse { get; set; } = () => Json("{}");
+
+        public HttpResponseMessage Handle(HttpRequestMessage request)
+        {
+            switch (request.RequestUri!.Segments[^1])
+            {
+                case "request_kasm":
+                    var id = Interlocked.Increment(ref _sessions);
+                    return Json($$"""{"kasm_id":"kasm-{{id}}","user_id":"u","session_token":"token-0","kasm_url":"/#/connect/kasm/kasm-{{id}}/u/token-0"}""");
+                case "get_kasm_status":
+                    OnStatus?.Invoke();
+                    var call = Interlocked.Increment(ref _statusCalls);
+                    return Json($$"""{"operational_status":"{{Status}}","kasm_url":"/#/connect/kasm/kasm-1/u/token-{{call}}"}""");
+                case "destroy_kasm":
+                    Interlocked.Increment(ref _destroyCalls);
+                    return DestroyResponse();
+                default:
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        }
+    }
+
+    private sealed class FakeHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handle) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new Handler(handle)) { BaseAddress = new Uri("http://upstream.test/") };
+
+        private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> handle) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+                Task.FromResult(handle(request));
+        }
+    }
+
+    public sealed class ApiFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Saml2:IdpSsoUrl"] = "https://idp.example/sso",
+                ["Security:EnableDevBootstrapAuth"] = "true",
+                ["Security:RateLimitRequestsPerMinute"] = "1000",
+                ["Security:ApiKeys:0:Name"] = "soar",
+                ["Security:ApiKeys:0:Secret"] = SoarApiKey,
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation
+            }));
+        }
+    }
+}
