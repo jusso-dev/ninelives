@@ -49,7 +49,8 @@ public static class StartupConfigurationValidator
 
     private static void ValidateSecurity(NineLivesSecurityOptions security, List<string> errors, List<string> warnings)
     {
-        var sessionKey = security.SessionEncryptionKeyBase64?.Trim();
+        // Base64 decoding ignores whitespace, so compare without it.
+        var sessionKey = string.Concat((security.SessionEncryptionKeyBase64 ?? string.Empty).Where(c => !char.IsWhiteSpace(c)));
         if (string.IsNullOrEmpty(sessionKey))
         {
             errors.Add("Security:SessionEncryptionKeyBase64 is not set. Generate one with 'openssl rand -base64 32'.");

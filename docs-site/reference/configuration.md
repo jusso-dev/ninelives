@@ -1,7 +1,7 @@
 # Configuration & Environment Variables Reference
 
 ::: warning Production startup checks
-With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses to start when the session key is missing, when any secret still holds a published template value, or when `EnableDevBootstrapAuth` is `true`. Risky but valid settings, such as an elevated `DefaultRole` for unmapped users, are logged as warnings.
+With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses to start when the session key is missing, when a credential that grants access to NineLives (session key, API key, webhook secret) still holds a published template value, or when `EnableDevBootstrapAuth` is `true`. Risky but valid settings, such as an elevated `DefaultRole` for unmapped users, are logged as warnings.
 :::
 
 NineLives binds strongly typed configuration sections defined in `NineLivesOptions.cs` using standard ASP.NET Core double-underscore (`Section__Key`) environment variables or `appsettings.json`.

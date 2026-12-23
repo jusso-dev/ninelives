@@ -115,10 +115,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
         await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
 
-        string? launchFailure = null;
-        try
+        if (request.LaunchDetonationChamber)
         {
-            if (request.LaunchDetonationChamber)
+            try
             {
                 var chamber = await _nekoOrchestrator.LaunchChamberAsync(
                     caseId: caseId,
@@ -137,18 +136,24 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
                 await _store.SaveCaseAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
             }
-        }
-        catch (Exception ex)
-        {
-            launchFailure = ex.GetType().Name;
-            throw;
-        }
-        finally
-        {
-            // The case is already stored, so it is audited even when the launch that followed it fails.
-            await AuditCaseCreatedAsync(investigationCase, launchFailure, actor, principal, sourceIp).ConfigureAwait(false);
+            catch (Exception launchFailure)
+            {
+                // The case is already stored, so it is audited even though the launch that followed it failed.
+                try
+                {
+                    await AuditCaseCreatedAsync(investigationCase, launchFailure.GetType().Name, actor, principal, sourceIp)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception auditFailure)
+                {
+                    _logger.LogError(auditFailure, "Could not audit case {CaseId} after its chamber launch failed.", caseId);
+                }
+
+                throw;
+            }
         }
 
+        await AuditCaseCreatedAsync(investigationCase, launchFailure: null, actor, principal, sourceIp).ConfigureAwait(false);
         return investigationCase;
     }
 

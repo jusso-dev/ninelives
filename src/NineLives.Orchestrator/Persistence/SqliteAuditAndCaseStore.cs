@@ -445,7 +445,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         // Sign-out must complete even if the browser navigates away before the response arrives.
         ct = CancellationToken.None;
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
-        _revokedSessions[sessionId] = expiresAtUtc;
 
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
@@ -460,6 +459,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         cmd.Parameters.AddWithValue("$expires_at_unix", expiresAtUtc.ToUnixTimeSeconds() + 1);
         cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        // Only after the durable write: if it fails, the session still works and the user can sign out again.
+        _revokedSessions[sessionId] = expiresAtUtc;
 
         // Expired tokens are rejected on their own expiry, so their revocations no longer matter.
         var now = DateTimeOffset.UtcNow;

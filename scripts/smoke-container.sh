@@ -50,13 +50,13 @@ wait_healthy() {
 HARDENING=(--read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=64m,noexec,nosuid,nodev)
 
 # --- An unsafe production configuration must not start -------------------------------------------------------
-if timeout 30 docker run --name "$ID-bad" "${HARDENING[@]}" --tmpfs /data:uid=1654 \
+refusal=0
+timeout 30 docker run --name "$ID-bad" "${HARDENING[@]}" --tmpfs /data:uid=1654 \
   -e Security__SessionEncryptionKeyBase64="$SESSION_KEY" \
   -e Security__ApiKeys__0__Name=soar \
   -e Security__ApiKeys__0__Secret=REPLACE_WITH_RANDOM_API_KEY_SECRET \
-  "$IMAGE" >/dev/null 2>&1; then
-  fail "started with a published template secret"
-fi
+  "$IMAGE" >/dev/null 2>&1 || refusal=$?
+[ "$refusal" -eq 1 ] || fail "started with a published template secret (exit $refusal, 124 means it kept running)"
 grep -q "Refusing to start" <<<"$(docker logs "$ID-bad" 2>&1)" || fail "no explanation for refusing to start"
 pass "refuses to start with a published template secret"
 

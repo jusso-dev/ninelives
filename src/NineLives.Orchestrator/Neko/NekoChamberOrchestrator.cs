@@ -666,14 +666,14 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         if (!createResponse.IsSuccessStatusCode)
         {
-            var body = await createResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var body = await createResponse.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
             throw new InvalidOperationException(
                 $"Docker Engine failed to create Neko container '{containerName}' (HTTP {(int)createResponse.StatusCode}): {body}");
         }
 
         var created = await createResponse.Content.ReadFromJsonAsync(
             OrchestratorJsonContext.Default.DockerCreateContainerResponse,
-            ct).ConfigureAwait(false);
+            CancellationToken.None).ConfigureAwait(false);
 
         if (created is null || string.IsNullOrWhiteSpace(created.Id))
         {

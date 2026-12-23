@@ -93,7 +93,7 @@ The playbooks authenticate with the scoped `SoarAutomation` API key in `X-Api-Ke
 
 Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-SHA256 instead of, or as well as, the API key:
 - `X-NineLives-Timestamp`: Unix epoch seconds or an ISO-8601 UTC timestamp, within ±5 minutes. Required unless `Sentinel__RequireWebhookTimestamp=false`, because a signature without a timestamp can be replayed forever.
-- `X-NineLives-Signature`: `sha256=<hex-encoded HMAC-SHA256>` computed over `{timestamp}.{rawRequestBody}` using `Sentinel__WebhookHmacSecret` (`SENTINEL_WEBHOOK_HMAC_SECRET`). Each signature is accepted once.
+- `X-NineLives-Signature`: `sha256=<hex-encoded HMAC-SHA256>` computed over `{timestamp}.{rawRequestBody}` using `Sentinel__WebhookHmacSecret` (`SENTINEL_WEBHOOK_HMAC_SECRET`). A legacy client allowed to omit the timestamp signs the raw body alone. Each signature is accepted once.
 
 NineLives verifies signatures using constant-time comparison (`CryptographicOperations.FixedTimeEquals`) to prevent timing side-channel attacks.
 
