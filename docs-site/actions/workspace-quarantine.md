@@ -22,6 +22,10 @@ NineLives provides dedicated **`PlatformAdmin`-exclusive workspace quarantine co
 - **Forensic Preservation**: You need to lock analyst KasmVNC access immediately while reviewing egress logs, case metadata, or container state before deciding whether to release or destroy.
 - **Emergency SOC Freeze**: An active incident requires pausing all running interactive detonation workspaces across the entire platform in one click (**Quarantine All Running**).
 
+::: tip What quarantine cuts off
+Kasm streams directly between the analyst's browser and the Kasm server. Quarantine blocks new access through NineLives and asks Kasm for a new session link, which per Kasm's API documentation invalidates links handed out earlier. To be certain an open stream has ended, also terminate the upstream session (step 3).
+:::
+
 ## Step-by-Step Containment Actions
 
 ### 1. Quarantine a Single Running Workspace
@@ -51,6 +55,8 @@ curl -sS -X POST "https://soar.example.com/api/v1/chambers/chm-3459ebcb8a10/quar
   }' | jq
 ```
 
+The response reports `upstreamTerminated: true` once Kasm confirms. You can send this request for a workspace that is already quarantined. A terminated workspace cannot be released, only burned.
+
 ### 4. Release a Quarantined Workspace Back to `Running`
 If forensic review clears the workspace and its TTL has not yet expired:
 1. Click **Release** (`[data-testid="release-chamber-btn"]`) on the `Quarantined` row (`POST /api/v1/chambers/{chamberId}/release`).
@@ -59,6 +65,8 @@ If forensic review clears the workspace and its TTL has not yet expired:
 
 ### 5. Permanently Dispose From Quarantine (`Burn Life`)
 If forensic review confirms malicious or compromised behaviour, click **Burn Life** (`POST /api/v1/chambers/{chamberId}/burn`) on the quarantined row to permanently destroy the container and record `chamber.burn`.
+
+If Kasm cannot confirm the destruction, the API returns `502`, the chamber shows **`Terminating`**, access stays blocked, and the reaper retries every 30 seconds until the session is gone. It is never reported as burned while it may still be running.
 
 ## Enforcement Guarantees While Quarantined
 

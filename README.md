@@ -114,8 +114,12 @@ npm ci
 npm run typecheck
 npx playwright test
 
-# Compile Native AOT binary locally
 cd ../..
+
+# Test the production container image (Native AOT, read-only, no capabilities, behind Caddy)
+docker build -t ninelives:ci-test . && scripts/smoke-container.sh ninelives:ci-test
+
+# Compile Native AOT binary locally
 dotnet publish src/NineLives.Api/NineLives.Api.csproj \
   -c Release \
   /p:PublishAot=true \
