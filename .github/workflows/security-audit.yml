@@ -1,0 +1,42 @@
+name: Weekly Dependency Audit
+
+# Advisories are published without a code change, so they are checked on a schedule
+# instead of turning unrelated pull requests red.
+on:
+  schedule:
+    - cron: '17 20 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit NuGet & npm Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Audit NuGet packages
+        run: |
+          dotnet restore NineLives.slnx
+          dotnet list NineLives.slnx package --vulnerable --include-transitive --format json > nuget-audit.json
+          jq '[.projects[] | .path as $project | .frameworks[]? | (.topLevelPackages // []) + (.transitivePackages // []) | .[] | {project: $project, id, version: .resolvedVersion, vulnerabilities}]' nuget-audit.json | tee vulnerable.json
+          jq -e 'length == 0' vulnerable.json > /dev/null
+
+      - name: Audit E2E npm packages
+        if: ${{ !cancelled() }}
+        run: npm --prefix tests/e2e audit --audit-level=high
+
+      - name: Audit documentation npm packages
+        if: ${{ !cancelled() }}
+        run: npm --prefix docs-site audit --audit-level=high
