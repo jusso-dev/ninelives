@@ -3,8 +3,8 @@ name: NineLives CI — .NET 11 Native AOT & Security Verification
 on:
   push:
     branches: [main, develop]
+  # Every pull request, so stacked ones are tested before their base merges
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
