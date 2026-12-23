@@ -50,4 +50,8 @@ EXPOSE 8080
 
 USER $APP_UID
 
+# The image has no shell or curl, so the binary probes its own /healthz endpoint.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/app/NineLives.Api", "--healthcheck"]
+
 ENTRYPOINT ["/app/NineLives.Api"]
