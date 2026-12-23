@@ -416,28 +416,30 @@ public sealed class SentinelSoarClient : ISentinelSoarClient, IDisposable
             sb.AppendLine();
         }
 
-        // Active Neko Detonation Chambers
+        var portalBase = string.IsNullOrWhiteSpace(publicPortalBaseUrl)
+            ? "https://ninelives.local"
+            : publicPortalBaseUrl.TrimEnd('/');
+
+        // Active detonation chambers. Link to the portal, not the session: a Kasm session URL carries a bearer
+        // token, and incident comments are readable by everyone with access to the Sentinel workspace.
         var activeChambers = investigationCase.Chambers
             .Where(c => c.Status is ChamberStatus.Running or ChamberStatus.Provisioning)
             .ToList();
 
         if (activeChambers.Count > 0)
         {
-            sb.AppendLine("#### Active Ephemeral Neko Detonation Chamber(s)");
+            sb.AppendLine("#### Active Detonation Chamber(s)");
             foreach (var chamber in activeChambers)
             {
                 sb.AppendLine(
                     $"- **{chamber.ChamberId}** ({chamber.BrowserProfile}) — " +
-                    $"[Launch Detonation View]({chamber.AccessUrl}) (auto-burns at `{chamber.ExpiresAtUtc:u}`)");
+                    $"[Open in NineLives]({portalBase}/#chambersCard) (auto-burns at `{chamber.ExpiresAtUtc:u}`)");
             }
 
             sb.AppendLine();
         }
 
         // Portal link
-        var portalBase = string.IsNullOrWhiteSpace(publicPortalBaseUrl)
-            ? "https://ninelives.local"
-            : publicPortalBaseUrl.TrimEnd('/');
         sb.AppendLine($"🔗 **NineLives Case:** [{investigationCase.CaseId}]({portalBase}/cases/{Uri.EscapeDataString(investigationCase.CaseId)})");
 
         return sb.ToString();

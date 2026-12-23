@@ -177,6 +177,9 @@ public sealed class SsrfGuard : ISsrfGuard
         // 127.0.0.0/8 (Loopback)
         if (b[0] == 127) return true;
 
+        // 168.63.129.16/32 (Azure WireServer / host agent virtual IP — publicly routable range, platform-internal service)
+        if (b[0] == 168 && b[1] == 63 && b[2] == 129 && b[3] == 16) return true;
+
         // 169.254.0.0/16 (Link-local & Cloud Instance Metadata Service 169.254.169.254)
         if (b[0] == 169 && b[1] == 254) return true;
 
@@ -188,6 +191,9 @@ public sealed class SsrfGuard : ISsrfGuard
 
         // 192.0.2.0/24 (TEST-NET-1 documentation)
         if (b[0] == 192 && b[1] == 0 && b[2] == 2) return true;
+
+        // 192.88.99.0/24 (Deprecated 6to4 relay anycast, RFC 7526)
+        if (b[0] == 192 && b[1] == 88 && b[2] == 99) return true;
 
         // 192.168.0.0/16 (RFC 1918 private)
         if (b[0] == 192 && b[1] == 168) return true;
@@ -264,6 +270,12 @@ public sealed class SsrfGuard : ISsrfGuard
         {
             return IsBlockedIpv4(new IPAddress(b[12..16]));
         }
+
+        // 64:ff9b:1::/48 (NAT64 local-use prefix, RFC 8215)
+        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4] == 0x00 && b[5] == 0x01) return true;
+
+        // 2001::/32 (Teredo tunnelling — embeds an obfuscated IPv4 address)
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return true;
 
         // 2002::/16 (6to4 — inspect embedded IPv4)
         if (b[0] == 0x20 && b[1] == 0x02)

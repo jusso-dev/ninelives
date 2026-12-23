@@ -228,6 +228,9 @@ public sealed class KasmStatusRequest
 
 public sealed class KasmStatusResponse
 {
+    [JsonPropertyName("kasm_url")]
+    public string? KasmUrl { get; set; }
+
     [JsonPropertyName("operational_status")]
     public string? OperationalStatus { get; set; }
 

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using NineLives.Api;
 using NineLives.Api.Endpoints;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
@@ -13,8 +14,16 @@ using NineLives.Orchestrator.Persistence;
 using NineLives.Orchestrator.Sentinel;
 using NineLives.Orchestrator.Workflow;
 using NineLives.Security.Auth;
+using NineLives.Security.Configuration;
+using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 using NineLives.Security.Saml;
+
+// Container health probe: the chiseled image has no shell or curl, so the binary checks itself.
+if (args is ["--healthcheck"])
+{
+    return await ContainerHealthProbe.RunAsync();
+}
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
@@ -42,6 +51,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, NineLivesJsonContext.Default);
 });
+
+// Surface malformed requests to ExceptionHandlingMiddleware so callers get an ErrorResponse instead of an empty 400
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
 // Strongly-typed configuration options (source-generated configuration binding)
 builder.Services.Configure<NineLivesSecurityOptions>(
@@ -132,7 +144,9 @@ builder.Services.AddSingleton<ISessionTokenService, SessionTokenService>();
 builder.Services.AddSingleton<ISentinelHmacValidator, SentinelHmacValidator>();
 
 // Orchestrator, persistence & SOAR services (Kasm Workspaces CE primary backend; legacy Docker/Neko optional)
-builder.Services.AddSingleton<IAuditAndCaseStore, SqliteAuditAndCaseStore>();
+builder.Services.AddSingleton<SqliteAuditAndCaseStore>();
+builder.Services.AddSingleton<IAuditAndCaseStore>(sp => sp.GetRequiredService<SqliteAuditAndCaseStore>());
+builder.Services.AddSingleton<ISessionRevocationStore>(sp => sp.GetRequiredService<SqliteAuditAndCaseStore>());
 builder.Services.AddSingleton<KasmChamberOrchestrator>();
 builder.Services.AddSingleton<NekoChamberOrchestrator>();
 builder.Services.AddSingleton<INekoChamberOrchestrator>(sp =>
@@ -148,6 +162,13 @@ builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowServ
 builder.Services.AddHostedService<ChamberReaperService>();
 
 var app = builder.Build();
+
+if (!ConfigurationIsSafe(app))
+{
+    // Disposing flushes the console logger; without it the process exits before the reason is written.
+    await app.DisposeAsync();
+    return 1;
+}
 
 // Initialize tamper-evident SQLite WAL store before serving requests
 var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
@@ -165,6 +186,7 @@ await store.AppendAuditAsync(
 
 // Security-first middleware pipeline
 app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseMiddleware<NineLivesAuthMiddleware>();
 app.UseMiddleware<CsrfOriginValidationMiddleware>();
 app.UseMiddleware<SlidingWindowRateLimiterMiddleware>();
@@ -177,5 +199,35 @@ app.UseStaticFiles();
 app.MapNineLivesEndpoints();
 
 await app.RunAsync();
+return 0;
+
+static bool ConfigurationIsSafe(WebApplication app)
+{
+    var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("NineLives.Startup");
+    var findings = StartupConfigurationValidator.Validate(
+        app.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value,
+        app.Services.GetRequiredService<IOptions<Saml2Options>>().Value,
+        app.Services.GetRequiredService<IOptions<KasmOptions>>().Value,
+        app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value);
+
+    foreach (var warning in findings.Warnings)
+    {
+        SecurityLogMessages.ConfigurationWarning(logger, warning);
+    }
+
+    foreach (var error in findings.Errors)
+    {
+        if (app.Environment.IsProduction())
+        {
+            SecurityLogMessages.UnsafeConfiguration(logger, error);
+        }
+        else
+        {
+            SecurityLogMessages.ConfigurationWarning(logger, error);
+        }
+    }
+
+    return findings.Errors.Count == 0 || !app.Environment.IsProduction();
+}
 
 public partial class Program;

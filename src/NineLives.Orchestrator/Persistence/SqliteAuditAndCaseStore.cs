@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -11,8 +12,13 @@ using NineLives.Core.Serialization;
 
 namespace NineLives.Orchestrator.Persistence;
 
-public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposable, IDisposable
+public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevocationStore, IAsyncDisposable, IDisposable
 {
+    // Terminating chambers still hold an upstream session, so they count as active until it is confirmed gone.
+    private const string ActiveStatusSql =
+        $"'{nameof(ChamberStatus.Provisioning)}', '{nameof(ChamberStatus.Running)}', " +
+        $"'{nameof(ChamberStatus.Quarantined)}', '{nameof(ChamberStatus.Terminating)}'";
+
     private readonly StorageOptions _options;
     private readonly IAuditHashChain _hashChain;
     private readonly ILogger<SqliteAuditAndCaseStore> _logger;
@@ -21,6 +27,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
 
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _auditWriteLock = new(1, 1);
+    private readonly SemaphoreSlim _verificationLock = new(1, 1);
+
+    // Read on every authenticated request, so revocations are served from memory and written through to SQLite.
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
+    private volatile AuditVerificationResult? _lastVerification;
 
     private SqliteConnection? _memoryKeeperConnection;
     private volatile bool _initialized;
@@ -54,6 +65,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
         else if (_isMemoryDatabase && builder.Cache != SqliteCacheMode.Shared)
         {
             builder.Cache = SqliteCacheMode.Shared;
+        }
+        else if (!_isMemoryDatabase && builder.Cache == SqliteCacheMode.Shared)
+        {
+            // Shared-cache mode takes table-level locks that ignore busy_timeout and defeat WAL's concurrent readers.
+            builder.Cache = SqliteCacheMode.Default;
         }
 
         _effectiveConnectionString = builder.ToString();
@@ -141,9 +157,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
 
                 CREATE INDEX IF NOT EXISTS idx_chambers_case_id
                     ON chambers (case_id);
+
+                CREATE TABLE IF NOT EXISTS revoked_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    expires_at_unix INTEGER NOT NULL
+                );
                 """;
 
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
             _initialized = true;
         }
         finally
@@ -164,6 +186,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
         string detailsJson,
         CancellationToken ct = default)
     {
+        // By the time an action is audited it has already happened. Honouring the request token here would let a
+        // caller keep an action out of the ledger simply by disconnecting.
+        ct = CancellationToken.None;
+
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
         await _auditWriteLock.WaitAsync(ct).ConfigureAwait(false);
@@ -367,7 +393,98 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
             orderedEntries.Add(ReadAuditEntry(reader));
         }
 
-        return _hashChain.VerifyChain(orderedEntries);
+        var result = _hashChain.VerifyChain(orderedEntries);
+        _lastVerification = result;
+        return result;
+    }
+
+    public async Task<AuditVerificationResult> GetRecentAuditVerificationAsync(TimeSpan maxAge, CancellationToken ct = default)
+    {
+        if (IsRecent(_lastVerification, maxAge) is { } cached)
+        {
+            return cached;
+        }
+
+        await _verificationLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return IsRecent(_lastVerification, maxAge) ?? await VerifyAuditChainAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _verificationLock.Release();
+        }
+
+        static AuditVerificationResult? IsRecent(AuditVerificationResult? result, TimeSpan maxAge) =>
+            result is not null && DateTimeOffset.UtcNow - result.VerifiedAtUtc < maxAge ? result : null;
+    }
+
+    public async Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT
+                (SELECT COUNT(*) FROM cases),
+                (SELECT COUNT(*) FROM chambers),
+                (SELECT COUNT(*) FROM chambers WHERE status IN ({ActiveStatusSql})),
+                (SELECT COUNT(*) FROM chambers WHERE status = '{nameof(ChamberStatus.Quarantined)}');
+            """;
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.ReadAsync(ct).ConfigureAwait(false);
+        return new StoreStatistics(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3));
+    }
+
+    public async Task RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+
+        // Sign-out must complete even if the browser navigates away before the response arrives.
+        ct = CancellationToken.None;
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        _revokedSessions[sessionId] = expiresAtUtc;
+
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO revoked_sessions (session_id, expires_at_unix)
+            VALUES ($session_id, $expires_at_unix)
+            ON CONFLICT(session_id) DO UPDATE SET expires_at_unix = excluded.expires_at_unix;
+
+            DELETE FROM revoked_sessions WHERE expires_at_unix <= $now_unix;
+            """;
+        cmd.Parameters.AddWithValue("$session_id", sessionId);
+        cmd.Parameters.AddWithValue("$expires_at_unix", expiresAtUtc.ToUnixTimeSeconds() + 1);
+        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        // Expired tokens are rejected on their own expiry, so their revocations no longer matter.
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (id, expiry) in _revokedSessions)
+        {
+            if (expiry <= now)
+            {
+                _revokedSessions.TryRemove(id, out _);
+            }
+        }
+    }
+
+    public bool IsSessionRevoked(string sessionId) => _revokedSessions.ContainsKey(sessionId);
+
+    private async Task LoadRevokedSessionsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT session_id, expires_at_unix FROM revoked_sessions WHERE expires_at_unix > $now_unix;";
+        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            _revokedSessions[reader.GetString(0)] = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(1));
+        }
     }
 
     public async Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default)
@@ -536,15 +653,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
 
         if (activeOnly)
         {
-            cmd.CommandText = """
+            cmd.CommandText = $"""
                 SELECT payload_json
                 FROM chambers
-                WHERE status IN ($provisioning, $running, $quarantined)
+                WHERE status IN ({ActiveStatusSql})
                 ORDER BY created_at_utc DESC;
                 """;
-            cmd.Parameters.AddWithValue("$provisioning", nameof(ChamberStatus.Provisioning));
-            cmd.Parameters.AddWithValue("$running", nameof(ChamberStatus.Running));
-            cmd.Parameters.AddWithValue("$quarantined", nameof(ChamberStatus.Quarantined));
         }
         else
         {
@@ -665,6 +779,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
         _memoryKeeperConnection?.Dispose();
         _initLock.Dispose();
         _auditWriteLock.Dispose();
+        _verificationLock.Dispose();
     }
 
     public async ValueTask DisposeAsync()
@@ -676,5 +791,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, IAsyncDisposab
 
         _initLock.Dispose();
         _auditWriteLock.Dispose();
+        _verificationLock.Dispose();
     }
 }
