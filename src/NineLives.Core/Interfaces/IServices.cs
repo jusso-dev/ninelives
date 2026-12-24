@@ -15,6 +15,14 @@ public interface ISsrfGuard
     bool IsBlockedIpAddress(System.Net.IPAddress address);
 }
 
+public interface IIndicatorPolicy
+{
+    /// <summary>
+    /// Returns why an indicator must not be blocked, published or exported, or null when it is safe to act on.
+    /// </summary>
+    string? GetRefusal(ExtractedIoc ioc);
+}
+
 public interface IPhishingInspector
 {
     Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default);
@@ -75,8 +83,26 @@ public interface IAuditAndCaseStore
 
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
-    /// <summary>Finds the newest case for a Sentinel incident created since <paramref name="sinceUtc"/>.</summary>
-    Task<InvestigationCase?> FindRecentCaseByIncidentAsync(string incidentId, DateTimeOffset sinceUtc, CancellationToken ct = default);
+
+    /// <summary>
+    /// Applies a change to the stored case and returns the result, or null when the case does not exist. Reading and
+    /// writing are one transaction, so simultaneous changes to a case are all kept. <paramref name="change"/> must not block.
+    /// </summary>
+    Task<InvestigationCase?> UpdateCaseAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Finds the newest case created from the same incident and the same input since <paramref name="sinceUtc"/>.
+    /// The input matters because one incident can group several alerts, each with its own indicators.
+    /// </summary>
+    Task<InvestigationCase?> FindRecentCaseByIncidentAsync(
+        string incidentId,
+        string rawInput,
+        DateTimeOffset sinceUtc,
+        CancellationToken ct = default);
+
     Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
@@ -179,6 +205,15 @@ public interface IDetonationWorkflowService
 
     Task<SentinelIngestResponse> HandleSentinelIncidentAsync(
         SentinelIncidentWebhookPayload payload,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Writes the case to its Sentinel incident and records what was written. Returns null when the case does not exist.
+    /// </summary>
+    Task<SentinelWriteBackResult?> WriteBackCaseAsync(
+        string caseId,
         AuthenticatedPrincipal principal,
         string sourceIp,
         CancellationToken ct = default);

@@ -109,6 +109,7 @@ A second review before production release found and fixed the following. Each ha
 | **TM-15** | **Medium** | **Unbounded probe cost:** each unauthenticated `/readyz` call re-read the whole audit ledger. | Probes share one verification result for 30 seconds. `/api/v1/audit/verify` always runs a full check. |
 | **TM-16** | **Low** | **Open redirect** through tab characters in `RelayState`, **untimestamped webhooks** replayable forever, and **SSRF gaps** for Azure WireServer (`168.63.129.16`) and Teredo. | Control characters rejected, timestamps required, ranges blocked in the guard and Squid. |
 | **TM-17** | **High** | **Sidecar could reach the Docker API:** Cyberbro is unauthenticated third-party software with internet access, and it shared `internal_net` with `docker-proxy`. The proxy must allow container creation, so a compromised Cyberbro could start a privileged container and take over the host. The proxy also ran when Kasm made it unnecessary. | The proxy has its own network shared only with the API, and runs only with `--profile neko` (CI checks both). |
+| **TM-18** | **Medium** | **Self-inflicted threat intelligence:** every indicator extracted from a malicious case was published to Sentinel, including the organisation's own domains, internal addresses and recipients. An attacker could mention a victim's infrastructure in an email to flood the SOC with alerts. | One policy now governs blocking, publishing and STIX export. |
 
 ## 7. Residual Risk Register
 

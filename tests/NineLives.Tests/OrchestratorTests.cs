@@ -604,6 +604,7 @@ public sealed class OrchestratorTests
         var tokenFetched = false;
         var commentPutReceived = false;
         var pushedPatterns = new List<string>();
+        var patternTypes = new List<string>();
 
         var factory = new StubHttpClientFactory(req =>
         {
@@ -632,7 +633,7 @@ public sealed class OrchestratorTests
                 var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
                 using var doc = JsonDocument.Parse(body);
                 var props = doc.RootElement.GetProperty("properties");
-                Assert.Equal("stix", props.GetProperty("patternType").GetString());
+                patternTypes.Add(props.GetProperty("patternType").GetString()!);
                 Assert.Equal("2.1", props.GetProperty("patternVersion").GetString());
                 pushedPatterns.Add(props.GetProperty("pattern").GetString()!);
                 return new HttpResponseMessage(HttpStatusCode.OK);
@@ -654,6 +655,7 @@ public sealed class OrchestratorTests
                 WorkspaceName = "ws-sentinel",
                 PublicPortalBaseUrl = "https://ninelives.corp.local"
             }),
+            new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions()), Options.Create(new SentinelOptions())),
             NullLogger<SentinelSoarClient>.Instance);
 
         var testCase = CreateSampleMaliciousCase(sha256);
@@ -664,8 +666,9 @@ public sealed class OrchestratorTests
         Assert.True(result.Succeeded, result.Message);
         Assert.True(result.CommentPosted);
         Assert.Equal(3, result.ThreatIndicatorsPushed);
+        Assert.Equal(["url", "ipv4-addr", "file"], patternTypes);
         Assert.Contains("[url:value = 'https://phish.example.com/login']", pushedPatterns);
-        Assert.Contains("[ipv4-addr:value = '198.51.100.77']", pushedPatterns);
+        Assert.Contains("[ipv4-addr:value = '93.184.216.34']", pushedPatterns);
         Assert.Contains($"[file:hashes.'SHA-256' = '{sha256}']", pushedPatterns);
     }
 
@@ -704,11 +707,11 @@ public sealed class OrchestratorTests
             UpdatedAtUtc: now,
             RiskScore: 92,
             Verdict: ThreatVerdict.Malicious,
-            RawInput: "https://phish.example.com/login 198.51.100.77 " + sha256,
+            RawInput: "https://phish.example.com/login 93.184.216.34 " + sha256,
             ExtractedIocs:
             [
                 new ExtractedIoc(IocType.Url, "https://phish.example.com/login", "hxxps://phish[.]example[.]com/login"),
-                new ExtractedIoc(IocType.IpAddress, "198.51.100.77", "198[.]51[.]100[.]77"),
+                new ExtractedIoc(IocType.IpAddress, "93.184.216.34", "93[.]184[.]216[.]34"),
                 new ExtractedIoc(IocType.Sha256, sha256, sha256)
             ],
             PhishingInspections: [],

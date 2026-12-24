@@ -30,6 +30,9 @@
   let demoStage = 0;
   let lastAnalysisId = null;
 
+  // Sentinel comments link to /cases/<id>. Kept here so the case still opens after a sign-in in between.
+  let linkedCaseId = /^\/cases\/([\w-]+)$/.exec(window.location.pathname)?.[1] ?? null;
+
   const hasPerm = (permission) => currentPermissions.has(permission);
 
   function setText(id, value) {
@@ -368,6 +371,13 @@
     setVisible("caseDrawerBackdrop", false);
     setVisible("caseDetailDrawer", false);
     activeDrawerCase = null;
+    showCaseInAddressBar(null);
+  }
+
+  /** Makes the open case linkable without adding a history entry for every case an analyst looks at. */
+  function showCaseInAddressBar(caseId) {
+    const path = caseId ? `/cases/${encodeURIComponent(caseId)}` : "/";
+    if (window.location.pathname !== path) window.history.replaceState(null, "", path);
   }
 
   function createMetaItem(key, value, isMono = false) {
@@ -1191,6 +1201,7 @@
   async function openCaseDrawer(caseId) {
     if (!caseId) return;
     activeDrawerTab = "overview";
+    showCaseInAddressBar(caseId);
     setVisible("caseDrawerBackdrop", true);
     setVisible("caseDetailDrawer", true);
 
@@ -1426,6 +1437,10 @@
     setVisible("navItemRbac", false);
     setVisible("adminQuarantineBar", false);
     setVisible("devAuthSection", Boolean(devBootstrapEnabled));
+    el("samlLoginBtn")?.setAttribute(
+      "href",
+      linkedCaseId ? `/saml/login?relayState=${encodeURIComponent(`/cases/${linkedCaseId}`)}` : "/saml/login"
+    );
 
     const authPill = el("authPill");
     if (authPill) {
@@ -1568,6 +1583,8 @@
 
         applyRolePermissions();
         await syncAllWorkspace(false);
+        if (linkedCaseId && hasPerm("cases:read")) await openCaseDrawer(linkedCaseId);
+        linkedCaseId = null;
       } else {
         applyUnauthenticatedView(Boolean(status && status.devBootstrapEnabled));
       }

@@ -144,6 +144,7 @@ builder.Services.AddHttpClient("defender", client =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
 builder.Services.AddSingleton<ISsrfGuard, SsrfGuard>();
+builder.Services.AddSingleton<IIndicatorPolicy, IndicatorPolicy>();
 builder.Services.AddSingleton<IPhishingInspector, PhishingInspector>();
 builder.Services.AddSingleton<IStaticArtifactAnalyzer, StaticArtifactAnalyzer>();
 builder.Services.AddSingleton<IAuditHashChain, AuditHashChain>();
@@ -220,7 +221,8 @@ static bool ConfigurationIsSafe(WebApplication app)
         app.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value,
         app.Services.GetRequiredService<IOptions<Saml2Options>>().Value,
         app.Services.GetRequiredService<IOptions<KasmOptions>>().Value,
-        app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value);
+        app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value,
+        app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value);
 
     foreach (var warning in findings.Warnings)
     {

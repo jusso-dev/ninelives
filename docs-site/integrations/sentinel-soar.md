@@ -67,6 +67,8 @@ az deployment group create \
     DetonationBrowserProfile=TorBrowser
 ```
 
+The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
+
 ## 4. Required Azure RBAC & Managed Identity Permissions
 
 Both Logic Apps use **System-Assigned Managed Identities** with `secureData` masking enabled. NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
@@ -76,7 +78,7 @@ Both Logic Apps use **System-Assigned Managed Identities** with `secureData` mas
 | Target Resource | Azure RBAC Role | Purpose |
 | :--- | :--- | :--- |
 | Azure Key Vault | **Key Vault Secrets User** | Read the SOAR API key at runtime (masked via `secureData`). |
-| Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** (`AutoTriage`) / **Microsoft Sentinel Contributor** (`Malware-Detonation`) | Read incident entities, post comments, escalate severity, and create STIX TI indicators. |
+| Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** | Read incidents and entities, post comments and escalate severity. |
 
 ### NineLives Service Identity (Outbound Write-Back & Audit DCR)
 
@@ -97,7 +99,18 @@ Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-S
 
 ### Retries
 
-Logic Apps retries a call that times out. NineLives returns the existing case for an incident it triaged in the last 10 minutes, so a retry does not create a second case, comment or detonation session. Run the playbook again after that to triage the incident afresh.
+Logic Apps retries a call that times out. NineLives finishes the first request even after Logic Apps stops waiting. For 10 minutes, the same incident with the same indicators returns the existing case, so a retry does not create a second case, comment or detonation session. If the incident comment failed the first time, the retry posts it. Another alert in the same incident has different indicators and gets its own case. Run the playbook again after that to triage the incident afresh.
+
+### Which indicators are published
+
+A `Malicious` case, or a `Suspicious` one with a risk score of 60 or more, publishes its indicators to Sentinel threat intelligence for 30 days. Emails and incidents also mention your own systems, so these are never published:
+
+- your domains in `Defender__ProtectedDomains` (this applies even when Defender is disabled) and the NineLives portal
+- private and reserved addresses, and public DNS resolvers
+- whole shared platforms such as `microsoft.com`; a specific page on one is published
+- email addresses, because NineLives cannot tell a sender from a recipient
+
+Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports follow the same rules. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
 
 ## 6. KQL Analytics & Hunting Pack (`deploy/sentinel/kql/ninelives-hunting.kql`)
 
@@ -106,8 +119,8 @@ Import all six production-ready KQL queries as Microsoft Sentinel Scheduled Anal
 | # | Rule / Hunting Query | Severity | Detection Focus |
 | :---: | :--- | :---: | :--- |
 | **1** | **SSRF & Blocked Internal Network Probe Attempts** | High | Alerts on `phishing.inspect.blocked_ssrf` events targeting RFC1918 / IMDS / loopback. |
-| **2** | **SAML 2.0 / XSW / Replay Authentication Anomalies** | High | Alerts on spikes or malformed `saml.acs.rejected` assertions. |
+| **2** | **SAML 2.0 / XSW / Replay Authentication Anomalies** | High | Alerts on spikes or malformed `saml.acs.rejected` assertions and `sentinel.ingest.rejected` webhooks. |
 | **3** | **Tamper-Evident Audit Hash Chain Integrity Break** | **Critical** | Independently verifies `prev(EntryHash) == PreviousHash` across `SequenceId` in `NineLivesAudit_CL`. |
-| **4** | **High-Risk / Malicious Detonations, Quarantine & Burn Audit Trail** | Hunting | Correlates `chamber.launch`, `chamber.quarantine`, `chamber.quarantine.released`, and `chamber.burn` with actor and reason. |
-| **5** | **Active Detonation Chamber Abuse & Orphan Detection** | Medium | Flags excessive launches, concurrency pressure, or denied chamber token/authorize attempts. |
-| **6** | **NineLives STIX TI Correlation vs Live DNS Telemetry** | Hunting | Joins NineLives-published STIX indicators against corporate DNS/firewall logs. |
+| **4** | **High-Risk / Malicious Detonations, Quarantine & Burn Audit Trail** | Hunting | Correlates malicious cases with their `chamber.launch` and `chamber.burn` events. |
+| **5** | **Active Detonation Chamber Abuse & Orphan Detection** | Medium | Flags more than five launches by one person in 15 minutes, and chambers that were never burned. |
+| **6** | **NineLives STIX TI Correlation vs Live DNS Telemetry** | Hunting | Joins indicators published by NineLives (`ThreatIntelIndicators`) against DNS logs. |

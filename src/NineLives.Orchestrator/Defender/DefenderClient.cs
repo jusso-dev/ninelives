@@ -30,30 +30,26 @@ public sealed class DefenderClient : IDefenderClient
     private const string DefenderResource = "https://api.securitycenter.microsoft.com/";
     private const string IndicatorEndpoint = "https://api.security.microsoft.com/api/indicators";
 
-    // Blocking a public resolver would cut off name resolution for whole sites.
-    private static readonly string[] PublicResolvers =
-        ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"];
-
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly DefenderOptions _options;
-    private readonly SentinelOptions _sentinelOptions;
     private readonly AzureTokenProvider _tokens;
     private readonly ISsrfGuard _addressPolicy;
+    private readonly IIndicatorPolicy _indicatorPolicy;
     private readonly ILogger<DefenderClient> _logger;
 
     public DefenderClient(
         IHttpClientFactory httpClientFactory,
         IOptions<DefenderOptions> options,
-        IOptions<SentinelOptions> sentinelOptions,
         AzureTokenProvider tokens,
         ISsrfGuard addressPolicy,
+        IIndicatorPolicy indicatorPolicy,
         ILogger<DefenderClient> logger)
     {
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
-        _sentinelOptions = sentinelOptions.Value;
         _tokens = tokens;
         _addressPolicy = addressPolicy;
+        _indicatorPolicy = indicatorPolicy;
         _logger = logger;
     }
 
@@ -197,48 +193,19 @@ public sealed class DefenderClient : IDefenderClient
         indicatorType.StartsWith("File", StringComparison.Ordinal) ? "BlockAndRemediate" : "Block";
 
     /// <summary>Returns the Defender indicator type, or the reason the indicator must not be blocked.</summary>
-    private (string? IndicatorType, string? Refusal) Classify(ExtractedIoc ioc)
-    {
-        const string ownDomain = "belongs to your organisation";
-        const string sharedPlatform = "shared platform your organisation depends on";
-
-        switch (ioc.Type)
-        {
-            case IocType.Sha256: return ("FileSha256", null);
-            case IocType.Sha1: return ("FileSha1", null);
-            case IocType.Md5: return ("FileMd5", null);
-
-            case IocType.IpAddress:
-                if (!IPAddress.TryParse(ioc.Value, out var address) || _addressPolicy.IsBlockedIpAddress(address))
-                {
-                    return (null, "private or reserved address");
-                }
-
-                return PublicResolvers.Contains(address.ToString())
-                    ? (null, "public DNS resolver")
-                    : ("IpAddress", null);
-
-            case IocType.Domain:
-                return IsProtectedHost(ioc.Value) ? (null, ownDomain)
-                    : WellKnownDomains.Contains(ioc.Value) ? (null, sharedPlatform)
-                    : ("DomainName", null);
-
-            case IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri):
-                // A specific page on a shared platform is precise enough to block; its root is not.
-                return IsProtectedHost(uri.IdnHost) ? (null, ownDomain)
-                    : WellKnownDomains.Contains(uri.IdnHost) && uri.AbsolutePath.Length <= 1 ? (null, sharedPlatform)
-                    : ("Url", null);
-
-            default:
-                return (null, "not supported by Defender");
-        }
-    }
-
-    private bool IsProtectedHost(string host)
-    {
-        var portalHost = Uri.TryCreate(_sentinelOptions.PublicPortalBaseUrl, UriKind.Absolute, out var portal) ? portal.IdnHost : string.Empty;
-        return WellKnownDomains.IsWithin(host, _options.ProtectedDomains.Append(portalHost));
-    }
+    private (string? IndicatorType, string? Refusal) Classify(ExtractedIoc ioc) =>
+        _indicatorPolicy.GetRefusal(ioc) is { } refusal
+            ? (null, refusal)
+            : ioc.Type switch
+            {
+                IocType.Sha256 => ("FileSha256", null),
+                IocType.Sha1 => ("FileSha1", null),
+                IocType.Md5 => ("FileMd5", null),
+                IocType.IpAddress => ("IpAddress", null),
+                IocType.Domain => ("DomainName", null),
+                IocType.Url => ("Url", null),
+                _ => (null, "not supported by Defender")
+            };
 
     private async Task<(string? IndicatorId, string? Error)> SubmitIndicatorAsync(DefenderIndicatorRequest indicator)
     {

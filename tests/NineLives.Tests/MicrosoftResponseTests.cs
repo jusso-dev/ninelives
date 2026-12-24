@@ -317,15 +317,16 @@ public sealed class MicrosoftResponseTests
     [Fact]
     public void StixBundle_IsStableAndOnlyAssertsMaliciousnessWhenSupported()
     {
-        var malicious = NewCase(new(IocType.Domain, "evil.example", "evil[.]example"), new(IocType.Cve, "CVE-2026-1", ""));
+        var malicious = NewCase(new(IocType.Domain, "evil.example", "evil[.]example"), new(IocType.Cve, "CVE-2026-1", ""),
+            new(IocType.Email, "victim@contoso.com", ""), new(IocType.Domain, "contoso.com", ""), new(IocType.IpAddress, "10.0.0.5", ""));
 
-        var bundle = StixBundleBuilder.Build(malicious);
+        var bundle = StixBundleBuilder.Build(malicious, Policy);
         var types = JsonDocument.Parse(bundle).RootElement.GetProperty("objects").EnumerateArray()
             .Select(o => o.GetProperty("type").GetString()).ToList();
 
         Assert.Equal(["identity", "indicator", "report"], types);
-        Assert.Equal(bundle, StixBundleBuilder.Build(malicious));
-        Assert.DoesNotContain("\"indicator\"", Encoding.UTF8.GetString(StixBundleBuilder.Build(malicious with { Verdict = ThreatVerdict.Benign })));
+        Assert.Equal(bundle, StixBundleBuilder.Build(malicious, Policy));
+        Assert.DoesNotContain("\"indicator\"", Encoding.UTF8.GetString(StixBundleBuilder.Build(malicious with { Verdict = ThreatVerdict.Benign }, Policy)));
     }
 
     [Fact]
@@ -348,21 +349,30 @@ public sealed class MicrosoftResponseTests
     // Helpers
     // =========================================================================
 
+    private static readonly IOptions<SentinelOptions> Sentinel = Options.Create(new SentinelOptions
+    {
+        TenantId = "tenant",
+        ClientId = "client",
+        ClientSecret = "secret",
+        PublicPortalBaseUrl = "https://soar.example.net"
+    });
+
+    private static readonly IOptions<DefenderOptions> Defender = Options.Create(new DefenderOptions
+    {
+        Enabled = true,
+        ProtectedDomains = ["", "contoso.com"]
+    });
+
+    private static readonly IndicatorPolicy Policy = new(new SsrfGuard(), Defender, Sentinel);
+
     private static DefenderClient CreateClient(FakeMicrosoft microsoft)
     {
-        var sentinel = Options.Create(new SentinelOptions
-        {
-            TenantId = "tenant",
-            ClientId = "client",
-            ClientSecret = "secret",
-            PublicPortalBaseUrl = "https://soar.example.net"
-        });
         return new DefenderClient(
             microsoft,
-            Options.Create(new DefenderOptions { Enabled = true, ProtectedDomains = ["", "contoso.com"] }),
-            sentinel,
-            new AzureTokenProvider(microsoft, sentinel),
+            Defender,
+            new AzureTokenProvider(microsoft, Sentinel),
             new SsrfGuard(),
+            Policy,
             NullLogger<DefenderClient>.Instance);
     }
 

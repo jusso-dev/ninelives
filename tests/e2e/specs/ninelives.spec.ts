@@ -899,4 +899,34 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(refused.status()).toBe(400);
   });
+
+  test('Journey 13 — Case Link from a Sentinel Comment Survives Sign-In', async ({ page }) => {
+    const analyst = { email: 'link.analyst@contoso.com', displayName: 'Link Analyst', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST] };
+    await loginViaSamlPost(page, E2E_BASE_URL, analyst);
+    const title = 'Opened from a Sentinel incident';
+    const created = await page.request.post('/api/v1/cases', {
+      headers: { 'X-Requested-With': 'NineLives' },
+      data: { title, rawInput: 'https://link-test.example/', runCyberbro: false, runPhishingInspection: false }
+    });
+    const { caseId } = (await created.json()) as { caseId: string };
+    const casePath = `/cases/${caseId}`;
+
+    // Signed out, the link shows the gate and nothing about the case, and sign-in returns to the case
+    await page.context().clearCookies();
+    await page.goto(casePath);
+    await expect(page.getByTestId('auth-gate')).toBeVisible();
+    await expect(page.getByTestId('case-detail-drawer')).toBeHidden();
+    await expect(page.getByTestId('saml-login-btn')).toHaveAttribute('href', `/saml/login?relayState=${encodeURIComponent(casePath)}`);
+
+    await loginViaSamlPost(page, E2E_BASE_URL, { ...analyst, relayState: casePath });
+    const drawer = page.getByTestId('case-detail-drawer');
+    await expect(drawer).toContainText(title);
+
+    // The address follows the open case, so it can be copied, and clears when the case is closed
+    await page.locator('#caseDrawerCloseBtn').click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(`${E2E_BASE_URL}/`);
+    await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
+    await expect(page).toHaveURL(`${E2E_BASE_URL}${casePath}`);
+  });
 });

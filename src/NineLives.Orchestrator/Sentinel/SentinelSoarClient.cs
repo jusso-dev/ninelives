@@ -24,15 +24,18 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
     private readonly SentinelOptions _options;
     private readonly ILogger<SentinelSoarClient> _logger;
     private readonly AzureTokenProvider _tokens;
+    private readonly IIndicatorPolicy _indicatorPolicy;
 
     public SentinelSoarClient(
         IHttpClientFactory httpClientFactory,
         IOptions<SentinelOptions> options,
+        IIndicatorPolicy indicatorPolicy,
         ILogger<SentinelSoarClient> logger,
         AzureTokenProvider? tokens = null)
     {
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
+        _indicatorPolicy = indicatorPolicy;
         _logger = logger;
         _tokens = tokens ?? new AzureTokenProvider(httpClientFactory, options);
     }
@@ -67,6 +70,10 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 Message: "Incomplete Sentinel target metadata (incidentId, subscriptionId, resourceGroup, or workspaceName missing).");
         }
 
+        // Declared outside the try block so that a failure part-way still reports what Sentinel already has.
+        var commentPosted = false;
+        var published = new List<string>();
+
         try
         {
             var accessToken = await _tokens.GetTokenAsync(ArmResource, ct).ConfigureAwait(false);
@@ -99,7 +106,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             commentRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
             using var commentResponse = await client.SendAsync(commentRequest, ct).ConfigureAwait(false);
-            var commentPosted = commentResponse.IsSuccessStatusCode;
+            commentPosted = commentResponse.IsSuccessStatusCode;
 
             if (!commentPosted)
             {
@@ -112,7 +119,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             }
 
             // 2. Push STIX 2.1 Threat Intelligence Indicators for Malicious or high-confidence Suspicious cases
-            var indicatorsPushed = 0;
+            var alreadyPublished = investigationCase.SentinelSync?.PublishedIndicators ?? [];
             var shouldPushTi = investigationCase.Verdict == ThreatVerdict.Malicious ||
                                (investigationCase.Verdict == ThreatVerdict.Suspicious && investigationCase.RiskScore >= 60);
 
@@ -126,8 +133,11 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
                 foreach (var ioc in investigationCase.ExtractedIocs)
                 {
-                    var stixPattern = BuildStixPattern(ioc);
-                    if (stixPattern is null)
+                    // Sentinel alerts on every published indicator, so the victim's own domains must never become one.
+                    // The API also creates a new indicator on each call, so a repeated write-back would duplicate them.
+                    if (_indicatorPolicy.GetRefusal(ioc) is not null ||
+                        BuildStixPattern(ioc) is not { } stixPattern ||
+                        alreadyPublished.Contains(stixPattern))
                     {
                         continue;
                     }
@@ -142,8 +152,9 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                                 $"Automated SOAR indicator from NineLives case {investigationCase.CaseId} " +
                                 $"(Verdict: {investigationCase.Verdict}, RiskScore: {investigationCase.RiskScore}/100).",
                             Pattern = stixPattern,
-                            PatternType = "stix",
+                            PatternType = PatternTypeOf(stixPattern),
                             PatternVersion = "2.1",
+                            ThreatIntelligenceTags = ["ninelives", investigationCase.CaseId],
                             Source = "NineLives-SOAR",
                             Confidence = confidence,
                             ThreatTypes = threatTypes,
@@ -168,7 +179,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                     using var tiResponse = await client.SendAsync(tiRequest, ct).ConfigureAwait(false);
                     if (tiResponse.IsSuccessStatusCode)
                     {
-                        indicatorsPushed++;
+                        published.Add(stixPattern);
                     }
                     else
                     {
@@ -183,14 +194,15 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             }
 
             var message = commentPosted
-                ? $"Posted Sentinel incident comment and pushed {indicatorsPushed} STIX 2.1 indicator(s)."
-                : $"Failed to post Sentinel incident comment; pushed {indicatorsPushed} STIX 2.1 indicator(s).";
+                ? $"Posted Sentinel incident comment and pushed {published.Count} STIX 2.1 indicator(s)."
+                : $"Failed to post Sentinel incident comment; pushed {published.Count} STIX 2.1 indicator(s).";
 
             return new SentinelWriteBackResult(
                 Succeeded: commentPosted,
                 CommentPosted: commentPosted,
-                ThreatIndicatorsPushed: indicatorsPushed,
-                Message: message);
+                ThreatIndicatorsPushed: published.Count,
+                Message: message,
+                PublishedIndicators: published);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -206,9 +218,10 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
             return new SentinelWriteBackResult(
                 Succeeded: false,
-                CommentPosted: false,
-                ThreatIndicatorsPushed: 0,
-                Message: $"Sentinel write-back failed: {ex.Message}");
+                CommentPosted: commentPosted,
+                ThreatIndicatorsPushed: published.Count,
+                Message: $"Sentinel write-back failed: {ex.Message}",
+                PublishedIndicators: published);
         }
     }
 
@@ -313,6 +326,9 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             _ => null
         };
     }
+
+    /// <summary>Sentinel names the pattern type after the STIX object it matches, for example <c>domain-name</c>.</summary>
+    private static string PatternTypeOf(string stixPattern) => stixPattern[1..stixPattern.IndexOf(':')];
 
     public static string BuildIncidentCommentMarkdown(InvestigationCase investigationCase, string? publicPortalBaseUrl)
     {

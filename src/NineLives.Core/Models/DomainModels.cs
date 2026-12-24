@@ -378,7 +378,8 @@ public sealed record InvestigationCase(
     CyberbroAnalysisReport? CyberbroReport,
     IReadOnlyList<DetonationChamber> Chambers,
     DefenderExposure? Exposure = null,
-    IReadOnlyList<DefenderIndicatorBlock>? DefenderBlocks = null)
+    IReadOnlyList<DefenderIndicatorBlock>? DefenderBlocks = null,
+    SentinelSyncState? SentinelSync = null)
 {
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
@@ -386,7 +387,20 @@ public sealed record InvestigationCase(
     /// <summary>Removes live session URLs from every linked chamber. See <see cref="DetonationChamber.WithoutAccessUrl"/>.</summary>
     public InvestigationCase WithoutChamberAccessUrls() =>
         Chambers.Count == 0 ? this : this with { Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList() };
+
+    /// <summary>Adds a chamber, or replaces the earlier copy of the same chamber.</summary>
+    public InvestigationCase WithChamber(DetonationChamber chamber) => this with
+    {
+        Chambers = Chambers.Any(c => c.ChamberId == chamber.ChamberId)
+            ? Chambers.Select(c => c.ChamberId == chamber.ChamberId ? chamber : c).ToList()
+            : [.. Chambers, chamber]
+    };
 }
+
+/// <summary>What Sentinel already has for a case, so a retry completes the write-back instead of repeating it.</summary>
+public sealed record SentinelSyncState(
+    DateTimeOffset? CommentedAtUtc,
+    IReadOnlyList<string> PublishedIndicators);
 
 public sealed record AttackTechnique(
     string Id,

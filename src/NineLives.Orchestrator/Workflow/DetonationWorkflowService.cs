@@ -136,13 +136,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     actor: actor,
                     ct: ct).ConfigureAwait(false);
 
-                investigationCase = investigationCase with
-                {
-                    Chambers = [chamber],
-                    UpdatedAtUtc = DateTimeOffset.UtcNow
-                };
-
-                await _store.SaveCaseAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
+                investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
             }
             catch (Exception launchFailure)
             {
@@ -209,11 +203,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(principal);
 
+        var (normalizedInput, primaryTargetUrl) = NormalizeSentinelIncidentInput(payload);
+
         // Logic Apps retries a call that times out while the first one is still running. Without this, one incident
         // would produce several cases, comments and detonation sessions.
         using var incidentLock = await _incidentLocks.AcquireAsync(payload.IncidentId, ct).ConfigureAwait(false);
         var duplicate = await _store.FindRecentCaseByIncidentAsync(
             payload.IncidentId,
+            normalizedInput,
             DateTimeOffset.UtcNow - DuplicateIncidentWindow,
             ct).ConfigureAwait(false);
         if (duplicate is not null)
@@ -222,10 +219,13 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 "Sentinel incident {IncidentId} was already triaged as {CaseId}; returning the existing case.",
                 payload.IncidentId,
                 duplicate.CaseId);
-            return new SentinelIngestResponse(duplicate, SentinelWriteBack: null);
+
+            // The earlier delivery may have failed before the incident got its comment. This retry is the last chance.
+            return payload.WriteBackToSentinel && duplicate.SentinelSync?.CommentedAtUtc is null
+                ? await WriteBackAsync(duplicate, principal, sourceIp).ConfigureAwait(false)
+                : new SentinelIngestResponse(duplicate, SentinelWriteBack: null);
         }
 
-        var (normalizedInput, primaryTargetUrl) = NormalizeSentinelIncidentInput(payload);
         var extractedIocs = _iocExtractor.Extract(normalizedInput);
         primaryTargetUrl ??= ResolvePrimaryUrl(null, extractedIocs);
 
@@ -264,8 +264,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ? $"Sentinel Incident {payload.IncidentId}"
             : payload.Title.Trim();
 
-        var chambers = new List<DetonationChamber>();
-
         var investigationCase = new InvestigationCase(
             CaseId: caseId,
             Title: title,
@@ -287,7 +285,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             PhishingInspections: phishingInspections,
             ArtifactAnalyses: [],
             CyberbroReport: cyberbroReport,
-            Chambers: chambers);
+            Chambers: []);
 
         if (_defenderClient.IsEnabled)
         {
@@ -298,6 +296,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             };
         }
 
+        // From here on, finish even if Logic Apps gives up waiting: its retry finds this case and does not triage again.
+        ct = CancellationToken.None;
         await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
 
         if (payload.AutoLaunchDetonation)
@@ -313,30 +313,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     actor: actor,
                     ct: ct).ConfigureAwait(false);
 
-                chambers.Add(chamber);
-                investigationCase = investigationCase with
-                {
-                    Chambers = chambers,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow
-                };
-
-                await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+                investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(
                     ex,
-                    "Auto-launch Neko detonation chamber failed for Sentinel incident {IncidentId} (case {CaseId}); continuing write-back.",
+                    "Automatic detonation failed for Sentinel incident {IncidentId} (case {CaseId}); continuing write-back.",
                     payload.IncidentId,
                     caseId);
             }
-        }
-
-        SentinelWriteBackResult? writeBackResult = null;
-        if (payload.WriteBackToSentinel)
-        {
-            writeBackResult = await _sentinelClient.WriteCaseSummaryToSentinelAsync(investigationCase, ct)
-                .ConfigureAwait(false);
         }
 
         var ingestAuditDetails = JsonSerializer.Serialize(
@@ -348,12 +334,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 ["verdict"] = investigationCase.Verdict.ToString(),
                 ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
                 ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
-                ["autoDetonationLaunched"] = (chambers.Count > 0).ToString(),
+                ["autoDetonationLaunched"] = (investigationCase.Chambers.Count > 0).ToString(),
                 ["defenderDevicesExposed"] = (investigationCase.Exposure?.DeviceCount ?? 0).ToString(CultureInfo.InvariantCulture),
                 ["defenderUsersExposed"] = (investigationCase.Exposure?.UserCount ?? 0).ToString(CultureInfo.InvariantCulture),
-                ["writeBackRequested"] = payload.WriteBackToSentinel.ToString(),
-                ["writeBackSucceeded"] = (writeBackResult?.Succeeded ?? false).ToString(),
-                ["threatIndicatorsPushed"] = (writeBackResult?.ThreatIndicatorsPushed ?? 0).ToString(CultureInfo.InvariantCulture)
+                ["writeBackRequested"] = payload.WriteBackToSentinel.ToString()
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
 
@@ -369,33 +353,67 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             detailsJson: ingestAuditDetails,
             ct: ct).ConfigureAwait(false);
 
-        if (writeBackResult is not null)
-        {
-            var writeBackDetails = JsonSerializer.Serialize(
-                new Dictionary<string, string>
-                {
-                    ["sentinelIncidentId"] = payload.IncidentId,
-                    ["commentPosted"] = writeBackResult.CommentPosted.ToString(),
-                    ["threatIndicatorsPushed"] = writeBackResult.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture),
-                    ["message"] = writeBackResult.Message ?? string.Empty
-                },
-                OrchestratorJsonContext.Default.DictionaryStringString);
+        return payload.WriteBackToSentinel
+            ? await WriteBackAsync(investigationCase, principal, sourceIp).ConfigureAwait(false)
+            : new SentinelIngestResponse(investigationCase, SentinelWriteBack: null);
+    }
 
-            await _store.AppendAuditAsync(
-                actor: actor,
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: NormalizeSourceIp(sourceIp),
-                action: "sentinel.incident.writeback",
-                resourceType: "SentinelIncident",
-                resourceId: payload.IncidentId,
-                outcome: writeBackResult.Succeeded ? "Success" : "Failed",
-                detailsJson: writeBackDetails,
-                ct: ct).ConfigureAwait(false);
+    public async Task<SentinelWriteBackResult?> WriteBackCaseAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default) =>
+        await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is { } investigationCase
+            ? (await WriteBackAsync(investigationCase, principal, sourceIp).ConfigureAwait(false)).SentinelWriteBack
+            : null;
+
+    /// <summary>Not cancellable: whatever reaches Sentinel must also be recorded on the case.</summary>
+    private async Task<SentinelIngestResponse> WriteBackAsync(
+        InvestigationCase investigationCase,
+        AuthenticatedPrincipal principal,
+        string sourceIp)
+    {
+        var result = await _sentinelClient.WriteCaseSummaryToSentinelAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
+        var published = result.PublishedIndicators ?? [];
+        if (result.CommentPosted || published.Count > 0)
+        {
+            investigationCase = await _store.UpdateCaseAsync(
+                investigationCase.CaseId,
+                c => c with
+                {
+                    SentinelSync = new SentinelSyncState(
+                        result.CommentPosted ? DateTimeOffset.UtcNow : c.SentinelSync?.CommentedAtUtc,
+                        [.. (c.SentinelSync?.PublishedIndicators ?? []).Union(published)])
+                },
+                CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
         }
 
-        return new SentinelIngestResponse(investigationCase, writeBackResult);
+        await _store.AppendAuditAsync(
+            actor: ResolveActor(principal),
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: NormalizeSourceIp(sourceIp),
+            action: "sentinel.writeback",
+            resourceType: "InvestigationCase",
+            resourceId: investigationCase.CaseId,
+            outcome: result.Succeeded ? "Success" : "Failed",
+            detailsJson: JsonSerializer.Serialize(
+                new Dictionary<string, string>
+                {
+                    ["sentinelIncidentId"] = investigationCase.SentinelIncidentId ?? string.Empty,
+                    ["commentPosted"] = result.CommentPosted.ToString(),
+                    ["indicatorsPushed"] = result.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture),
+                    ["message"] = result.Message ?? string.Empty
+                },
+                OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
+
+        return new SentinelIngestResponse(investigationCase, result);
     }
+
+    /// <summary>The launch already linked the chamber in the store; this picks up that copy and any concurrent change.</summary>
+    private async Task<InvestigationCase> WithLaunchedChamberAsync(InvestigationCase investigationCase, DetonationChamber chamber) =>
+        (await _store.GetCaseAsync(investigationCase.CaseId, CancellationToken.None).ConfigureAwait(false) ?? investigationCase)
+        .WithChamber(chamber);
 
     public async Task<InvestigationCase?> HuntCaseAsync(
         string caseId,
@@ -410,7 +428,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         var exposure = await _defenderClient.HuntAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
-        var updated = await UpdateCaseAsync(caseId, c => c with { Exposure = exposure }).ConfigureAwait(false);
+        var updated = await _store.UpdateCaseAsync(caseId, c => c with { Exposure = exposure }, CancellationToken.None).ConfigureAwait(false);
 
         await AuditDefenderActionAsync(
             "defender.hunt",
@@ -446,7 +464,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             .ConfigureAwait(false);
 
         // A new result replaces the earlier one, except that a failed retry does not end a block that is still active.
-        var updated = await UpdateCaseAsync(
+        var updated = await _store.UpdateCaseAsync(
             caseId,
             c => c with
             {
@@ -456,7 +474,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                         (b.Succeeded || !existing.Succeeded)))
                     .Concat(blocks)
                     .ToList()
-            }).ConfigureAwait(false);
+            },
+            CancellationToken.None).ConfigureAwait(false);
 
         var succeeded = blocks.Count(b => b.Succeeded);
         await AuditDefenderActionAsync(
@@ -472,19 +491,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             },
             principal,
             sourceIp).ConfigureAwait(false);
-        return updated;
-    }
-
-    /// <summary>Applies a change to the current stored case, so work done during a slow Defender call is kept.</summary>
-    private async Task<InvestigationCase?> UpdateCaseAsync(string caseId, Func<InvestigationCase, InvestigationCase> change)
-    {
-        if (await _store.GetCaseAsync(caseId, CancellationToken.None).ConfigureAwait(false) is not { } current)
-        {
-            return null;
-        }
-
-        var updated = change(current) with { UpdatedAtUtc = DateTimeOffset.UtcNow };
-        await _store.SaveCaseAsync(updated, CancellationToken.None).ConfigureAwait(false);
         return updated;
     }
 
@@ -577,32 +583,24 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         if (!string.IsNullOrWhiteSpace(request.CaseId))
         {
-            var existingCase = await _store.GetCaseAsync(request.CaseId, ct).ConfigureAwait(false)
+            var updatedCase = await _store.UpdateCaseAsync(
+                request.CaseId,
+                c =>
+                {
+                    IReadOnlyList<StaticArtifactAnalysisResult> artifacts = [.. c.ArtifactAnalyses, analysisResult];
+                    var cyberbro = MergeCyberbroReports(c.CyberbroReport, hashCyberbroReport);
+                    var (riskScore, verdict) = ComputeCompositeRisk(c.PhishingInspections, cyberbro, artifacts);
+                    return c with
+                    {
+                        ArtifactAnalyses = artifacts,
+                        ExtractedIocs = MergeIocs(c.ExtractedIocs, sampleIocs),
+                        CyberbroReport = cyberbro,
+                        RiskScore = riskScore,
+                        Verdict = verdict
+                    };
+                },
+                ct).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException($"Investigation case '{request.CaseId}' was not found.");
-
-            var updatedArtifacts = new List<StaticArtifactAnalysisResult>(existingCase.ArtifactAnalyses)
-            {
-                analysisResult
-            };
-
-            var mergedIocs = MergeIocs(existingCase.ExtractedIocs, sampleIocs);
-            var mergedCyberbro = MergeCyberbroReports(existingCase.CyberbroReport, hashCyberbroReport);
-            var (riskScore, verdict) = ComputeCompositeRisk(
-                existingCase.PhishingInspections,
-                mergedCyberbro,
-                updatedArtifacts);
-
-            var updatedCase = existingCase with
-            {
-                ArtifactAnalyses = updatedArtifacts,
-                ExtractedIocs = mergedIocs,
-                CyberbroReport = mergedCyberbro,
-                RiskScore = riskScore,
-                Verdict = verdict,
-                UpdatedAtUtc = DateTimeOffset.UtcNow
-            };
-
-            await _store.SaveCaseAsync(updatedCase, ct).ConfigureAwait(false);
             targetCaseId = updatedCase.CaseId;
         }
         else
