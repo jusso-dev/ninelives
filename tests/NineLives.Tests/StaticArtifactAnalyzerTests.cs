@@ -47,6 +47,9 @@ public sealed class StaticArtifactAnalyzerTests
         { "docs.zip", Zip(("folder/Contract.LNK", "x"u8.ToArray())), "NL-YARA-017" },
         { "setup.zip", Zip(("setup.exe", Noise(3000))), "NL-YARA-018" },
         { "secret.zip", Encrypted(Zip(("statement.pdf", Noise(3000)))), "NL-YARA-019" },
+        { "dde.docx", Office(("word/a.xml", Word("<w:r><w:instrText> dde</w:instrText></w:r><w:r><w:instrText>auto cmd.exe \"/k calc\"</w:instrText></w:r>"))), "NL-YARA-020" },
+        { "nested.docx", Office(("word/a.xml", Word("<w:r><w:instrText>IF 1 = </w:instrText><w:fldChar w:fldCharType='begin'/><w:instrText>DDE excel x</w:instrText></w:r>"))), "NL-YARA-020" },
+        { "dde.xlsx", Office(("xl/externalLinks/externalLink1.xml", "<externalLink><ddeLink ddeService=\"cmd\" ddeTopic=\"/c calc\"/></externalLink>"u8.ToArray())), "NL-YARA-020" },
         { "form.pdf", [.. "%PDF-1.7\n1 0 obj << /S /JavaScript /JS (app.alert(1)) >>"u8], "NL-YARA-013" }
     };
 
@@ -114,16 +117,58 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Contains(result.CarvedIocs, i => i.Type == IocType.Url && i.Value == "https://sign-in.cfd/m365");
     }
 
+    public static TheoryData<string, byte[]> LinksInDocumentBodies => new()
+    {
+        { "word/document2.xml", Word("<w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText>HYPER</w:instrText></w:r><w:r><w:instrText>LINK \"https://sign-in.cfd/m365?a=1&amp;b=2\"</w:instrText></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r>") },
+        { "word/header1.xml", Word("<w:fldSimple w:instr=' HYPERLINK &quot;https://sign-in.cfd/m365?a=1&amp;b=2&quot; '/>") },
+        { "word/footnotes.xml", Word("<w:r><w:t>Copy https://sign-in.</w:t></w:r><w:r><w:t>cfd/m365?a=1&amp;b=2 to your browser</w:t></w:r>") },
+        { "xl/worksheets/sheet1.xml", "<worksheet><c><f>HYPERLINK(&quot;https://sign-in.cfd/m365?a=1&amp;b=2&quot;,&quot;Open&quot;)</f><v>Open</v></c></worksheet>"u8.ToArray() },
+        { "xl/connections.xml", "<connections><connection><webPr url='https://sign-in.cfd/m365?a=1&amp;b=2'/></connection></connections>"u8.ToArray() }
+    };
+
+    [Theory]
+    [MemberData(nameof(LinksInDocumentBodies))]
+    public void LinksInTheBodyOfOfficeDocuments_BecomeIndicators(string part, byte[] content)
+    {
+        var result = Analyze("lure.docx", Office((part, content)));
+
+        Assert.Contains(result.CarvedIocs, i => i.Type == IocType.Url && i.Value == "https://sign-in.cfd/m365?a=1&b=2");
+        Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("openxmlformats", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Findings, f => f.Contains("may have been missed"));
+    }
+
+    [Fact]
+    public void OpenDocumentLinks_BecomeIndicators_AndOrdinaryArchivesAreOnlyListed()
+    {
+        var body = "<office xmlns:xlink=\"http://www.w3.org/1999/xlink\"><a xlink:href=\"https://sign-in.cfd/odf\">Open</a></office>"u8.ToArray();
+
+        Assert.Contains(Analyze("a.odt", Zip(("content.xml", body))).CarvedIocs, i => i.Value == "https://sign-in.cfd/odf");
+        Assert.Empty(Analyze("a.zip", Zip(("data/feed.xml", body))).CarvedIocs);
+    }
+
+    [Fact]
+    public void DocumentThatIsTooLong_SaysSoAndKeepsWhatWasFound()
+    {
+        var link = Word("<w:r><w:t>https://sign-in.cfd/first</w:t></w:r>");
+        var padding = Encoding.ASCII.GetBytes($"<w>{new string(' ', 20_000_000)}</w>");
+
+        var result = Analyze("a.docx", Office(("word/a.xml", link), ("word/b.xml", padding)));
+
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://sign-in.cfd/first");
+        Assert.Contains(result.Findings, f => f.Contains("may have been missed"));
+    }
+
     [Fact]
     public void HostileArchives_AreHandledQuickly()
     {
         // 200 MB of zeros in a relationship file, a file that ends early, and an XML entity bomb
         var bomb = Office(("word/_rels/a.rels", new byte[200_000_000]));
         var truncated = Zip(("a.txt", Noise(5000)))[..3000];
+        var documentBomb = Office(("word/a.xml", new byte[200_000_000]), ("word/b.xml", Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("<a b='://'>", 1_000_000)))));
         var entities = Office(("word/_rels/b.rels", "<!DOCTYPE r [<!ENTITY a \"aaaa\"><!ENTITY b \"&a;&a;&a;\">]><Relationships>&b;</Relationships>"u8.ToArray()));
         var elapsed = Stopwatch.StartNew();
 
-        foreach (var content in new[] { bomb, truncated, entities })
+        foreach (var content in new[] { bomb, documentBomb, truncated, entities })
         {
             Assert.NotEqual(ThreatVerdict.Malicious, Analyze("a.docx", content).Verdict);
         }
@@ -142,6 +187,9 @@ public sealed class StaticArtifactAnalyzerTests
 
     private static byte[] Relationship(string type, string target) => Encoding.UTF8.GetBytes(
         $"""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{type}" Target="{target}" TargetMode="External"/></Relationships>""");
+
+    private static byte[] Word(string content) => Encoding.UTF8.GetBytes(
+        $"<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p>{content}</w:p></w:body></w:document>");
 
     private static byte[] Office(params (string Name, byte[] Content)[] parts) =>
         Zip([("[Content_Types].xml", "<Types/>"u8.ToArray()), ("word/document.xml", "<w/>"u8.ToArray()), .. parts]);

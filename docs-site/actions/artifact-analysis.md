@@ -53,7 +53,7 @@ Every upload passes through five deterministic in-memory analysis stages:
 1. **Cryptographic Fingerprints**: Computes lowercase `SHA-256`, `SHA-1`, and `MD5` digests.
 2. **Magic-Byte File Type & Masquerading Detection**:
    - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, audio and video, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
-   - Lists ZIP files and Office documents without extracting them, including password-protected ones, and reads the external links, templates and objects of Office documents.
+   - Lists ZIP files and Office documents without extracting them, including password-protected ones, and reads the external links, templates and objects of Office documents. Links in field codes, formulas and text are read too, also in OpenDocument files, up to 16 MB of content.
    - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. An encrypted PDF cannot be read, and the case says so under **Not Checked**.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:
@@ -88,6 +88,7 @@ Every upload passes through five deterministic in-memory analysis stages:
 | `NL-YARA-017` | `Archive_Contains_Script_Or_Shortcut` | **High** | +25 | ZIP files with `.js`, `.vbs`, `.wsf`, `.hta`, `.lnk`, `.ps1`, `.bat`, `.scr`, `.chm` and similar |
 | `NL-YARA-018` | `Archive_Contains_Program` | **Medium** | +15 | ZIP files with `.exe`, `.dll`, `.msi`, `.jar`, `.iso`, `.vhd`, `.xll`, `.one` and similar |
 | `NL-YARA-019` | `Archive_Password_Protected` | **Medium** | +15 | ZIP files with encrypted entries |
+| `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields and links that start another program (`DDE`, `DDEAUTO`) |
 
 ## Verdict Thresholds
 

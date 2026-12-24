@@ -74,6 +74,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
             .Concat(_iocExtractor.Extract($"{archive.ExternalTargets}\n{links}"))
+            .Concat(_iocExtractor.Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash
             .Concat(_iocExtractor.Extract(pdf.Text).Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(_iocExtractor.Extract(pdf.Script, isProgramCode: true))
@@ -107,9 +108,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
-        if (pdf.Gap is not null)
+        if ((pdf.Gap ?? archive.Gap) is { } gap)
         {
-            findings.Add(pdf.Gap);
+            findings.Add(gap);
         }
 
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
@@ -782,8 +783,20 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "Medium",
             "The archive is protected with a password, so neither mail filters nor this analysis can read it.",
             ["archive entry is encrypted"],
-            MinimumMatches: 1)
+            MinimumMatches: 1),
+
+        new StaticYaraRule(
+            "NL-YARA-020",
+            "Office_DDE_Command",
+            "High",
+            "The document starts another program when its fields are updated (DDE).",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: OfficeDdeRegex())
     ];
+
+    [GeneratedRegex(@"^office field: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex OfficeDdeRegex();
 
     [GeneratedRegex(@"^archive entry: .*\.(?:js|jse|vbs|vbe|wsf|wsh|hta|lnk|ps1|bat|cmd|scr|pif|com|chm|url)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ArchivedScriptRegex();

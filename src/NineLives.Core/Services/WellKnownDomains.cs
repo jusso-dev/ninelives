@@ -29,7 +29,7 @@ public static class WellKnownDomains
     // Named in almost every document, web page and signed program: XML schemas and certificate authorities
     private static readonly FrozenSet<string> Infrastructure = FrozenSet.ToFrozenSet(
     [
-        "w3.org", "xmlsoap.org", "openxmlformats.org", "purl.org", "schemas.microsoft.com", "ns.adobe.com", "iptc.org",
+        "w3.org", "xmlsoap.org", "openxmlformats.org", "purl.org", "schemas.microsoft.com", "ns.adobe.com", "iptc.org", "oasis-open.org", "openoffice.org",
         "verisign.com", "symcb.com", "symcd.com", "thawte.com", "sectigo.com", "usertrust.com", "comodoca.com",
         "globalsign.com", "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org", "digicert.com"
     ], StringComparer.OrdinalIgnoreCase);

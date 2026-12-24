@@ -29,6 +29,7 @@ public static class AttackTechniqueMapper
         ["NL-YARA-017"] = [("T1204.002", "Malicious File")],
         ["NL-YARA-018"] = [("T1204.002", "Malicious File")],
         ["NL-YARA-019"] = [("T1027.013", "Encrypted/Encoded File")],
+        ["NL-YARA-020"] = [("T1559.002", "Dynamic Data Exchange"), ("T1204.002", "Malicious File")],
         ["NL-MAIL-001"] = [("T1684.002", "Email Spoofing")],
         ["NL-MAIL-002"] = [("T1684.001", "Impersonation")],
         ["NL-MAIL-003"] = [("T1566.002", "Spearphishing Link")],

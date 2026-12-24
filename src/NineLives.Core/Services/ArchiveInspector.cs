@@ -6,14 +6,16 @@ namespace NineLives.Core.Services;
 
 /// <param name="Listing">One line per fact, in a form the detection rules can match.</param>
 /// <param name="ExternalTargets">Addresses an Office document links to or loads from.</param>
-internal sealed record ArchiveContents(string Listing, string ExternalTargets)
+/// <param name="Text">Fields, formulas and paragraphs of an Office document that contain an address.</param>
+/// <param name="Gap">Why something may have been missed, or null.</param>
+internal sealed record ArchiveContents(string Listing, string ExternalTargets, string Text, string? Gap)
 {
-    public static readonly ArchiveContents None = new(string.Empty, string.Empty);
+    public static readonly ArchiveContents None = new(string.Empty, string.Empty, string.Empty, null);
 }
 
 /// <summary>
-/// Lists a ZIP file, which includes Office documents, without extracting it. Only the small relationship files of
-/// Office documents are decompressed, up to a fixed size, so a decompression bomb has nothing to expand.
+/// Lists a ZIP file, which includes Office documents, without extracting it. Only the XML parts of Office documents are
+/// decompressed, up to a fixed size, so a decompression bomb has nothing to expand.
 /// </summary>
 internal static class ArchiveInspector
 {
@@ -21,15 +23,21 @@ internal static class ArchiveInspector
     private const int MaxNameLength = 300;
     private const int MaxRelationshipFiles = 40;
     private const int MaxRelationshipFileBytes = 256 * 1024;
+    private const long MaxDocumentBytes = 16 * 1024 * 1024;
 
     public static ArchiveContents Inspect(ReadOnlySpan<byte> content)
     {
         var listing = new StringBuilder();
         var targets = new StringBuilder();
+        var text = new StringBuilder();
+        long? documentBytes = MaxDocumentBytes;
         try
         {
             using var archive = new ZipArchive(new MemoryStream(content.ToArray(), writable: false), ZipArchiveMode.Read);
             var relationshipFiles = 0;
+
+            // Microsoft Office and OpenDocument
+            var isDocument = archive.Entries.Take(MaxEntries).Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
             foreach (var entry in archive.Entries.Take(MaxEntries))
             {
                 listing.Append("archive entry: ").Append(Printable(entry.FullName)).Append('\n');
@@ -41,6 +49,11 @@ internal static class ArchiveInspector
                 {
                     ReadRelationships(entry, listing, targets);
                 }
+                else if (isDocument && documentBytes > 0 && OfficeText.IsDocumentPart(entry.FullName))
+                {
+                    using var part = entry.Open();
+                    documentBytes -= OfficeText.Read(part, documentBytes.Value, listing, text);
+                }
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException)
@@ -49,7 +62,9 @@ internal static class ArchiveInspector
             listing.Append("archive is malformed\n");
         }
 
-        return new ArchiveContents(listing.ToString(), targets.ToString());
+        return new ArchiveContents(listing.ToString(), targets.ToString(), text.ToString(), documentBytes > 0
+            ? null
+            : "The document is too long to be read completely, so links in it may have been missed.");
     }
 
     private static void ReadRelationships(ZipArchiveEntry entry, StringBuilder listing, StringBuilder targets)
@@ -80,7 +95,7 @@ internal static class ArchiveInspector
         }
     }
 
-    private static string Printable(string value)
+    public static string Printable(string value)
     {
         var text = value.Length > MaxNameLength ? value[..MaxNameLength] : value;
         return string.Concat(text.Select(ch => char.IsControl(ch) ? ' ' : ch));
