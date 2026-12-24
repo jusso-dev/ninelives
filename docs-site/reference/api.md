@@ -13,8 +13,8 @@ Every endpoint exposed by `NineLivesEndpoints.cs` is documented below along with
 | Method & Path | Auth / Permission | Responses | Description |
 | :--- | :--- | :--- | :--- |
 | `GET /healthz` | Public *(chamber count requires session)* | `200 OK` | Returns service version, `.NET` runtime, `isNativeAot`, `detonationProvider` (`KasmCE` or `NekoDocker`), integration booleans, and `activeChambers` (0 when unauthenticated). |
-| `GET /readyz` | Public | `200 OK`, `503 Service Unavailable` | Cryptographically verifies the SHA-256 audit hash chain before serving traffic; returns `503 AuditChainCompromised` on tamper. |
-| `GET /metrics` | `audit:read` *(when `RequireAuthForMetrics=true`)* | `200 OK`, `401`, `403` | Prometheus text exposition (`ninelives_active_chambers`, `ninelives_quarantined_chambers`, `ninelives_total_chambers`, `ninelives_total_cases`, `ninelives_audit_entries_total`, `ninelives_audit_chain_valid`, `ninelives_native_aot`, `ninelives_uptime_seconds`). |
+| `GET /readyz` | Public | `200 OK`, `503 Service Unavailable` | Verifies new audit entries on each check and the whole chain every 15 minutes; returns `503 AuditChainCompromised` on tamper. |
+| `GET /metrics` | `audit:read` *(when `RequireAuthForMetrics=true`)* | `200 OK`, `401`, `403` | Prometheus text exposition (`ninelives_active_chambers`, `ninelives_quarantined_chambers`, `ninelives_total_chambers`, `ninelives_total_cases`, `ninelives_audit_entries_total`, `ninelives_active_cases`, `ninelives_unassigned_cases`, `ninelives_terminating_chambers`, `ninelives_audit_unshipped_entries`, `ninelives_audit_chain_valid`, `ninelives_native_aot`, `ninelives_uptime_seconds`). |
 
 ## SAML 2.0 SSO & Session Authentication
 
@@ -81,5 +81,5 @@ Return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`.
 | `POST /api/v1/sentinel/cases/{caseId}/writeback` | `sentinel:writeback` | `SocAnalyst`+ | `200 OK`, `401`, `403`, `404` | Posts a summary comment to the incident, publishes indicators that Sentinel does not have yet, and logs `sentinel.writeback`. |
 | `GET /api/v1/audit?limit=100&afterSequenceId=` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Returns hash-chained audit entries (`limit` `1–1000`) plus `chainHealth` verification summary. |
 | `GET /api/v1/audit/verify` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Cryptographically re-verifies every row in the SHA-256 audit hash chain. |
-| `GET /api/v1/audit/export/cef?limit=500` | `audit:export` | `SocAnalyst`, `DetonationOperator`, `PlatformAdmin` | `200 OK` (`text/plain`), `401`, `403` | Exports up to 5,000 audit entries in ArcSight / Sentinel CEF v0 format. |
-| `POST /api/v1/audit/ship-sentinel?limit=200` | `admin:audit_ship` | **`PlatformAdmin` only** | `200 OK`, `401`, `403` | Ships up to 1,000 recent audit entries on demand to Azure Monitor DCR (`Custom-NineLivesAudit_CL`). |
+| `GET /api/v1/audit/export/cef?limit=500&afterSequenceId=` | `audit:export` | `SocAnalyst`, `DetonationOperator`, `PlatformAdmin` | `200 OK` (`text/plain`), `401`, `403` | Exports up to 5,000 audit entries in ArcSight / Sentinel CEF v0 format and logs `audit.export`. Without `afterSequenceId` it returns the newest. To page through the whole ledger, start at `0` and pass back the `X-NineLives-Last-Sequence-Id` response header. |
+| `POST /api/v1/audit/ship-sentinel` | `admin:audit_ship` | **`PlatformAdmin` only** | `200 OK`, `401`, `403` | Sends every entry Sentinel does not have yet now, instead of within a minute. Returns `shipped` and `entryCount`. |

@@ -85,6 +85,8 @@ With the Neko backend, then start the stack with `--profile neko` to create it a
 If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestrator instead of Kasm Workspaces CE, set `KASM_ENABLED=false` and start the stack with `docker compose --profile neko up -d`. The profile adds `tecnativa/docker-socket-proxy`, which only `ninelives-api` can reach, with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, and `BUILD=0`.
 :::
 
+Before you give it to your team, work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
+
 ## Option 3: Local .NET 11 Build, Unit Tests & Playwright E2E Suite
 
 Requires the **.NET 11 SDK** and **Node.js 22+**.

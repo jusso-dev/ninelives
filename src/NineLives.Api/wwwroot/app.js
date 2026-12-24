@@ -2522,6 +2522,8 @@
 
   async function loadAudit(announceResult = false) {
     try {
+      // The button promises a check of every entry. A routine refresh only checks what was added since the last one.
+      if (announceResult) await apiFetch("/api/v1/audit/verify");
       const data = await apiFetch("/api/v1/audit?limit=100");
       cachedAuditEntries = data.entries || [];
       cachedChainHealth = data.chainHealth || null;

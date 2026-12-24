@@ -19,6 +19,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         $"'{nameof(ChamberStatus.Provisioning)}', '{nameof(ChamberStatus.Running)}', " +
         $"'{nameof(ChamberStatus.Quarantined)}', '{nameof(ChamberStatus.Terminating)}'";
 
+    // Tampering with old entries is found within this time; new entries are verified on every check.
+    private static readonly TimeSpan FullVerificationInterval = TimeSpan.FromMinutes(15);
+    private const int VerificationBatchSize = 1000;
+
     private readonly StorageOptions _options;
     private readonly IAuditHashChain _hashChain;
     private readonly ILogger<SqliteAuditAndCaseStore> _logger;
@@ -33,6 +37,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     // Read on every authenticated request, so revocations are served from memory and written through to SQLite.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
     private volatile AuditVerificationResult? _lastVerification;
+    private volatile VerifiedChain? _verifiedChain;
 
     private SqliteConnection? _memoryKeeperConnection;
     private volatile bool _initialized;
@@ -161,6 +166,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
                 CREATE INDEX IF NOT EXISTS idx_chambers_case_id
                     ON chambers (case_id);
+
+                CREATE TABLE IF NOT EXISTS audit_shipping (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    last_sequence_id INTEGER NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS revoked_sessions (
                     session_id TEXT PRIMARY KEY,
@@ -333,7 +343,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
-        var clampedLimit = Math.Clamp(limit, 1, 1000);
+        var clampedLimit = Math.Clamp(limit, 1, 5000);
         var entries = new List<AuditEntry>();
 
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -375,32 +385,75 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return entries;
     }
 
-    public async Task<AuditVerificationResult> VerifyAuditChainAsync(CancellationToken ct = default)
+    public Task<AuditVerificationResult> VerifyAuditChainAsync(CancellationToken ct = default) => VerifyAsync(resumeFrom: null, ct);
+
+    /// <summary>Reads the ledger in batches, so memory use does not depend on its size.</summary>
+    private async Task<AuditVerificationResult> VerifyAsync(VerifiedChain? resumeFrom, CancellationToken ct)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
-
-        var orderedEntries = new List<AuditEntry>();
-
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+        // One read transaction, so the entries and the counter below describe the same moment.
+        await using var snapshot = connection.BeginTransaction(deferred: true);
         await using var cmd = connection.CreateCommand();
+        cmd.Transaction = snapshot;
         cmd.CommandText = """
             SELECT sequence_id, entry_id, timestamp_utc, actor, actor_role, auth_method,
                    source_ip, action, resource_type, resource_id, outcome, details_json,
                    previous_hash, entry_hash
             FROM audit_ledger
+            WHERE sequence_id > $after
             ORDER BY sequence_id ASC;
             """;
+        cmd.Parameters.AddWithValue("$after", resumeFrom?.Position.SequenceId ?? 0);
 
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        var startedAt = DateTimeOffset.UtcNow;
+        var position = resumeFrom?.Position;
+        var result = _hashChain.VerifyChain([], position);
+        var batch = new List<AuditEntry>(VerificationBatchSize);
+        await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            orderedEntries.Add(ReadAuditEntry(reader));
+            var more = true;
+            while (more && result.IsValid)
+            {
+                batch.Clear();
+                while (batch.Count < VerificationBatchSize && (more = await reader.ReadAsync(ct).ConfigureAwait(false)))
+                {
+                    batch.Add(ReadAuditEntry(reader));
+                }
+
+                if (batch.Count > 0)
+                {
+                    result = _hashChain.VerifyChain(batch, position);
+                    position = new AuditChainPosition(batch[^1].SequenceId, batch[^1].EntryHash);
+                }
+            }
         }
 
-        var result = _hashChain.VerifyChain(orderedEntries);
+        if (result.IsValid)
+        {
+            // SQLite remembers the highest sequence ID ever issued. A chain that was cut short is otherwise still valid.
+            await using var counter = connection.CreateCommand();
+            counter.Transaction = snapshot;
+            counter.CommandText = "SELECT seq FROM sqlite_sequence WHERE name = 'audit_ledger';";
+            var issued = await counter.ExecuteScalarAsync(ct).ConfigureAwait(false) as long? ?? 0;
+            if (issued > result.TotalEntries)
+            {
+                result = result with
+                {
+                    IsValid = false,
+                    FirstBrokenSequenceId = result.TotalEntries + 1,
+                    FailureReason = $"Entries are missing from the end: {issued} were written, but the ledger stops at {result.TotalEntries}."
+                };
+            }
+        }
+
+        _verifiedChain = result.IsValid && position is not null ? new VerifiedChain(position, resumeFrom?.FullyVerifiedAtUtc ?? startedAt) : null;
         _lastVerification = result;
         return result;
     }
+
+    private sealed record VerifiedChain(AuditChainPosition Position, DateTimeOffset FullyVerifiedAtUtc);
 
     public async Task<AuditVerificationResult> GetRecentAuditVerificationAsync(TimeSpan maxAge, CancellationToken ct = default)
     {
@@ -412,7 +465,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await _verificationLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return IsRecent(_lastVerification, maxAge) ?? await VerifyAuditChainAsync(ct).ConfigureAwait(false);
+            if (IsRecent(_lastVerification, maxAge) is { } shared)
+            {
+                return shared;
+            }
+
+            var resumeFrom = _verifiedChain is { } verified && DateTimeOffset.UtcNow - verified.FullyVerifiedAtUtc < FullVerificationInterval
+                ? verified
+                : null;
+            return await VerifyAsync(resumeFrom, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -434,12 +495,45 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 (SELECT COUNT(*) FROM cases),
                 (SELECT COUNT(*) FROM chambers),
                 (SELECT COUNT(*) FROM chambers WHERE status IN ({ActiveStatusSql})),
-                (SELECT COUNT(*) FROM chambers WHERE status = '{nameof(ChamberStatus.Quarantined)}');
+                (SELECT COUNT(*) FROM chambers WHERE status = '{nameof(ChamberStatus.Quarantined)}'),
+                (SELECT COUNT(*) FROM chambers WHERE status = '{nameof(ChamberStatus.Terminating)}'),
+                (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.status') <> '{nameof(CaseStatus.Closed)}'),
+                (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.status') <> '{nameof(CaseStatus.Closed)}'
+                    AND json_extract(payload_json, '$.assignedTo') IS NULL);
             """;
 
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
-        return new StoreStatistics(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3));
+        return new StoreStatistics(
+            TotalCases: reader.GetInt64(0),
+            TotalChambers: reader.GetInt64(1),
+            ActiveChambers: reader.GetInt64(2),
+            QuarantinedChambers: reader.GetInt64(3),
+            TerminatingChambers: reader.GetInt64(4),
+            ActiveCases: reader.GetInt64(5),
+            UnassignedCases: reader.GetInt64(6));
+    }
+
+    public async Task<long> GetAuditShippingPositionAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT last_sequence_id FROM audit_shipping WHERE id = 1;";
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as long? ?? 0;
+    }
+
+    public async Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO audit_shipping (id, last_sequence_id) VALUES (1, $sequence_id)
+            ON CONFLICT(id) DO UPDATE SET last_sequence_id = excluded.last_sequence_id;
+            """;
+        cmd.Parameters.AddWithValue("$sequence_id", sequenceId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     public async Task RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)

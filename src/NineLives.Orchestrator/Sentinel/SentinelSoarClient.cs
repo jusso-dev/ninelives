@@ -225,82 +225,110 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         }
     }
 
-    public async Task<bool> ShipAuditEntriesToDcrAsync(
+    public bool CanShipAudit =>
+        _options.Enabled &&
+        !string.IsNullOrWhiteSpace(_options.DceEndpoint) &&
+        !string.IsNullOrWhiteSpace(_options.DcrImmutableId) &&
+        !string.IsNullOrWhiteSpace(_options.AuditStreamName);
+
+    public async Task<long?> ShipAuditEntriesToDcrAsync(
         IReadOnlyList<AuditEntry> entries,
         CancellationToken ct = default)
     {
-        if (!_options.Enabled || entries.Count == 0)
+        if (!CanShipAudit)
         {
-            return false;
+            return null;
         }
 
-        if (string.IsNullOrWhiteSpace(_options.DceEndpoint) ||
-            string.IsNullOrWhiteSpace(_options.DcrImmutableId) ||
-            string.IsNullOrWhiteSpace(_options.AuditStreamName))
-        {
-            _logger.LogWarning("Sentinel DCR shipping skipped: DceEndpoint, DcrImmutableId, or AuditStreamName is not configured.");
-            return false;
-        }
+        var endpoint =
+            $"{_options.DceEndpoint.TrimEnd('/')}/dataCollectionRules/{Uri.EscapeDataString(_options.DcrImmutableId)}" +
+            $"/streams/{Uri.EscapeDataString(_options.AuditStreamName)}?api-version={LogsIngestionApiVersion}";
+        long? accepted = null;
 
         try
         {
-            var accessToken = await _tokens.GetTokenAsync(MonitorResource, ct).ConfigureAwait(false);
-            var client = _httpClientFactory.CreateClient("sentinel");
-
-            var records = new List<SentinelDcrAuditRecord>(entries.Count);
-            foreach (var entry in entries)
+            foreach (var (body, lastSequenceId) in BuildIngestionBatches(entries))
             {
-                records.Add(new SentinelDcrAuditRecord
+                using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(body) };
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                request.Headers.Authorization = new AuthenticationHeaderValue(
+                    "Bearer",
+                    await _tokens.GetTokenAsync(MonitorResource, ct).ConfigureAwait(false));
+
+                using var response = await _httpClientFactory.CreateClient("sentinel").SendAsync(request, ct).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
                 {
-                    TimeGenerated = entry.TimestampUtc,
-                    SequenceId = entry.SequenceId,
-                    EntryId = entry.EntryId,
-                    Actor = entry.Actor,
-                    ActorRole = entry.ActorRole,
-                    AuthMethod = entry.AuthMethod,
-                    SourceIp = entry.SourceIp,
-                    Action = entry.Action,
-                    ResourceType = entry.ResourceType,
-                    ResourceId = entry.ResourceId,
-                    Outcome = entry.Outcome,
-                    DetailsJson = entry.DetailsJson,
-                    PreviousHash = entry.PreviousHash,
-                    EntryHash = entry.EntryHash
-                });
+                    var errBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    _logger.LogWarning(
+                        "Azure Monitor refused an audit batch with HTTP {StatusCode}: {Body}",
+                        (int)response.StatusCode,
+                        errBody.Length > 500 ? errBody[..500] : errBody);
+                    return accepted;
+                }
+
+                accepted = lastSequenceId;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Could not ship audit entries to Azure Monitor.");
+        }
+
+        return accepted;
+    }
+
+    /// <summary>Splits entries into request bodies below the 1 MB limit of the Logs Ingestion API.</summary>
+    private static IEnumerable<(byte[] Body, long LastSequenceId)> BuildIngestionBatches(IReadOnlyList<AuditEntry> entries)
+    {
+        const int maxBytes = 900_000;
+        using var body = new MemoryStream();
+        var lastSequenceId = 0L;
+
+        foreach (var entry in entries)
+        {
+            var record = JsonSerializer.SerializeToUtf8Bytes(ToDcrRecord(entry), OrchestratorJsonContext.Default.SentinelDcrAuditRecord);
+            if (body.Length > 0 && body.Length + record.Length + 2 > maxBytes)
+            {
+                body.WriteByte((byte)']');
+                yield return (body.ToArray(), lastSequenceId);
+                body.SetLength(0);
             }
 
-            var endpoint =
-                $"{_options.DceEndpoint.TrimEnd('/')}/dataCollectionRules/{Uri.EscapeDataString(_options.DcrImmutableId)}" +
-                $"/streams/{Uri.EscapeDataString(_options.AuditStreamName)}?api-version={LogsIngestionApiVersion}";
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
-            {
-                Content = JsonContent.Create(records, OrchestratorJsonContext.Default.ListSentinelDcrAuditRecord)
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-
-            using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                _logger.LogWarning(
-                    "Azure Monitor DCR audit ship returned HTTP {StatusCode}: {Body}",
-                    (int)response.StatusCode,
-                    errBody);
-                return false;
-            }
-
-            return true;
+            body.WriteByte(body.Length == 0 ? (byte)'[' : (byte)',');
+            body.Write(record);
+            lastSequenceId = entry.SequenceId;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+
+        if (body.Length > 0)
         {
-            throw;
+            body.WriteByte((byte)']');
+            yield return (body.ToArray(), lastSequenceId);
         }
-        catch (Exception ex)
+    }
+
+    private static SentinelDcrAuditRecord ToDcrRecord(AuditEntry entry)
+    {
+        // Azure truncates fields at 64 KB. Doing it here also keeps one oversized entry from blocking all later ones.
+        static string Limit(string value, int length = 1024) => value.Length <= length ? value : value[..length];
+
+        return new SentinelDcrAuditRecord
         {
-            _logger.LogError(ex, "Failed to ship {Count} audit entry(ies) to Sentinel DCR.", entries.Count);
-            return false;
-        }
+            TimeGenerated = entry.TimestampUtc,
+            TimestampUtc = entry.TimestampUtc,
+            SequenceId = entry.SequenceId,
+            EntryId = entry.EntryId,
+            Actor = Limit(entry.Actor),
+            ActorRole = entry.ActorRole,
+            AuthMethod = entry.AuthMethod,
+            SourceIp = entry.SourceIp,
+            Action = entry.Action,
+            ResourceType = entry.ResourceType,
+            ResourceId = Limit(entry.ResourceId),
+            Outcome = entry.Outcome,
+            DetailsJson = Limit(entry.DetailsJson, 16_000),
+            PreviousHash = entry.PreviousHash,
+            EntryHash = entry.EntryHash
+        };
     }
 
     public static string? BuildStixPattern(ExtractedIoc ioc)

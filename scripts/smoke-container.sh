@@ -19,8 +19,8 @@ cleanup() {
     docker logs --tail 40 "$ID-api" 2>&1 || true
     docker logs --tail 20 "$ID-caddy" 2>&1 || true
   fi
-  docker rm -f "$ID-api" "$ID-caddy" "$ID-bad" >/dev/null 2>&1 || true
-  docker volume rm "$ID-data" >/dev/null 2>&1 || true
+  docker rm -f "$ID-api" "$ID-caddy" "$ID-bad" "$ID-restored" >/dev/null 2>&1 || true
+  docker volume rm "$ID-data" "$ID-restored" >/dev/null 2>&1 || true
   docker network rm "$ID-net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -108,6 +108,26 @@ wait_healthy
 curl -sf "${AUTH[@]}" "$API/api/v1/chambers/$CHAMBER" | grep -q '"status":"Burned"' || fail "chamber was lost on restart"
 curl -sf "${AUTH[@]}" "$API/api/v1/audit/verify" | grep -q '"isValid":true' || fail "audit chain is invalid after restart"
 pass "cases and the audit chain survive a restart"
+
+# --- Backup of the running service, restored into an empty volume ----------------------------------------------
+docker exec "$ID-api" /app/NineLives.Api --backup /data/backup.db >/dev/null || fail "backup of a running container"
+docker volume create "$ID-restored" >/dev/null
+RESTORE=(docker run --rm "${HARDENING[@]}" -v "$ID-restored:/data" -v "$ID-data:/backup:ro" "$IMAGE" --restore)
+if "${RESTORE[@]}" /backup/audit.jsonl >/dev/null 2>&1; then fail "restored a file that is not a database"; fi
+"${RESTORE[@]}" /backup/backup.db >/dev/null || fail "restore into an empty volume"
+docker run -d --name "$ID-restored" "${HARDENING[@]}" --health-interval 1s -v "$ID-restored:/data" -p 127.0.0.1::8080 \
+  -e Security__SessionEncryptionKeyBase64="$SESSION_KEY" \
+  -e Security__ApiKeys__0__Name=smoke \
+  -e Security__ApiKeys__0__Secret="$API_KEY" \
+  -e Security__ApiKeys__0__Roles__0=PlatformAdmin \
+  -e Kasm__DryRunMode=true \
+  "$IMAGE" >/dev/null
+RESTORED="http://$(docker port "$ID-restored" 8080/tcp | head -1)"
+for _ in $(seq 1 40); do curl -sf -o /dev/null "$RESTORED/healthz" && break; sleep 0.5; done
+curl -sf "${AUTH[@]}" "$RESTORED/api/v1/chambers/$CHAMBER" | grep -q '"status":"Burned"' || fail "restored data is missing"
+curl -sf "${AUTH[@]}" "$RESTORED/api/v1/audit/verify" | grep -q '"isValid":true' || fail "restored audit chain is invalid"
+docker rm -f "$ID-restored" >/dev/null
+pass "backs up while running and restores into an empty volume"
 
 # --- Production Caddyfile -------------------------------------------------------------------------------------
 docker run -d --name "$ID-caddy" --network "$ID-net" -p 127.0.0.1::80 \

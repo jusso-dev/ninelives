@@ -71,7 +71,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/jusso-dev/ninelives:latest
+    image: ghcr.io/jusso-dev/ninelives:${NINELIVES_VERSION:-latest}
     container_name: ninelives-api
     restart: unless-stopped
     logging: *default-logging
@@ -183,7 +183,7 @@ services:
 
       # --- Storage & Tamper-Evident Audit Ledger ---
       Storage__SqliteConnectionString: Data Source=/data/ninelives.db;Cache=Shared
-      Storage__AuditLogExportPath: /data/audit.jsonl
+      Storage__AuditLogExportPath: ${STORAGE_AUDIT_LOG_EXPORT_PATH-/data/audit.jsonl}
       Storage__RetentionDays: ${STORAGE_RETENTION_DAYS:-90}
     networks:
       - frontend_net

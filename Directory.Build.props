@@ -15,6 +15,7 @@
     <Authors>Justin Middler (jusso-dev)</Authors>
     <Product>NineLives Cyber SOAR</Product>
     <Description>Burn a life, not an endpoint — Security-first .NET 11 Native AOT Cyber SOAR &amp; Ephemeral Neko Detonation Platform for Microsoft Sentinel.</Description>
+    <Version Condition="'$(Version)' == ''">1.1.0-dev</Version>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
 </Project>

@@ -477,7 +477,10 @@ public sealed record StoreStatistics(
     long TotalCases,
     long TotalChambers,
     long ActiveChambers,
-    long QuarantinedChambers);
+    long QuarantinedChambers,
+    long TerminatingChambers,
+    long ActiveCases,
+    long UnassignedCases);
 
 /// <summary>
 /// An upstream dependency (Kasm Workspaces, Docker) was unreachable or did not complete a requested operation.
@@ -505,6 +508,12 @@ public sealed record AuditEntry(
     string DetailsJson,
     string PreviousHash,
     string EntryHash);
+
+/// <summary>The last entry of a chain that has already been verified, from which verification can continue.</summary>
+public sealed record AuditChainPosition(long SequenceId, string EntryHash);
+
+/// <param name="Shipped">Entries accepted by this run, which can be more than zero even when a later batch failed.</param>
+public sealed record AuditShippingResult(bool Succeeded, long Shipped);
 
 public sealed record AuditVerificationResult(
     bool IsValid,

@@ -57,7 +57,7 @@ NineLives is built from the ground up as a **security-first** SOC detonation and
 
 | Version | Supported |
 | :--- | :--- |
-| `main` (.NET 11 Native AOT) | Yes |
+| Latest release and `main` | Yes |
 | Older pre-release commits | No |
 
 ## Reporting a Vulnerability

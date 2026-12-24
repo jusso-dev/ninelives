@@ -135,7 +135,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 | Method & Endpoint | Required Role / Auth | Purpose |
 | :--- | :--- | :--- |
 | `GET /healthz` | Public | Liveness, runtime, Native AOT status, active chamber count (authenticated only), and integration status. |
-| `GET /readyz` | Public | Verifies SHA-256 audit hash-chain integrity before serving traffic (`503` on tamper). |
+| `GET /readyz` | Public | Verifies SHA-256 audit hash-chain integrity (`503` on tamper). |
 | `GET /metrics` | `SocViewer`+ (when auth-gated) | Prometheus metrics for active chambers, quarantined chambers, cases, audit entries, chain validity, and uptime. |
 | `GET /saml/metadata` | Public | SAML 2.0 Service Provider Metadata XML for Entra ID / Okta / Ping import (alias: `/api/auth/saml/metadata`). |
 | `GET /saml/login` | Public | Initiates SP-initiated SAML 2.0 `AuthnRequest` redirect to configured IdP (alias: `/api/auth/saml/login`). |
@@ -170,6 +170,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 ## Documentation & Guides
 
 - **Exhaustive GitHub Pages Documentation Site (All Roles, User Actions, Screenshots & API):** [https://jusso-dev.github.io/ninelives/](https://jusso-dev.github.io/ninelives/) *(source in [`docs-site/`](./docs-site/))*
+- **Operations Runbook (go-live checklist, monitoring, backup, restore, upgrades):** [`docs-site/getting-started/operations.md`](./docs-site/getting-started/operations.md)
 - **Enterprise Portal Design System:** [`design.md`](./design.md)
 - **System & Azure Hosting Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
 - **STRIDE Threat Model, DFD & Security Audit (`TM-01` to `TM-07`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)
