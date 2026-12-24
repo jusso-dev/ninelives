@@ -34,13 +34,15 @@
   let casePageSize = CASE_PAGE_SIZE;
   let caseRequest = 0;
   let drawnCaseTable = "";
-  let casesLoadedAt = null;
+  let chamberRequest = 0;
+  let loadedAt = {};
   let drawerRequest = 0;
   let cachedAuditEntries = [];
   let auditMatching = 0;
   let auditPageSize = AUDIT_PAGE_SIZE;
   let auditRequest = 0;
   let cachedChainHealth = null;
+  let chainCheckText = "Checking...";
   let cachedRbacMatrix = null;
   let expandedAuditSeqs = new Set();
   let activeDrawerCase = null;
@@ -330,7 +332,7 @@
     if (auditStatusNode) {
       auditStatusNode.classList.remove("kpi-value-ok", "kpi-value-danger");
       if (!cachedChainHealth) {
-        auditStatusNode.textContent = "Checking...";
+        auditStatusNode.textContent = chainCheckText;
       } else if (cachedChainHealth.isValid) {
         auditStatusNode.textContent = "Verified";
         auditStatusNode.classList.add("kpi-value-ok");
@@ -2035,8 +2037,9 @@
     casePageSize = CASE_PAGE_SIZE;
     caseRequest++;
     drawnCaseTable = "";
-    casesLoadedAt = null;
-    setVisible("casesNotice", false);
+    chamberRequest++;
+    loadedAt = {};
+    for (const id of ["casesNotice", "chambersNotice", "auditNotice"]) setVisible(id, false);
     setText("kpiTotalCases", "0");
     setText("kpiCasesSub", "0 malicious or suspicious");
     cachedAuditEntries = [];
@@ -2044,6 +2047,7 @@
     auditPageSize = AUDIT_PAGE_SIZE;
     auditRequest++;
     cachedChainHealth = null;
+    chainCheckText = "Checking...";
     cachedRbacMatrix = null;
     expandedAuditSeqs = new Set();
     demoStage = 0;
@@ -2236,8 +2240,8 @@
     if (hasPerm("chambers:read")) loaders.push(loadChambers());
     if (hasPerm("audit:read")) loaders.push(loadAudit());
     if (hasPerm("admin:rbac_read")) loaders.push(loadRbacMatrix());
-    await Promise.all(loaders);
-    if (announce) showToast("Workspace synchronised.", "info");
+    const isCurrent = !(await Promise.all(loaders)).includes(false);
+    if (announce) showToast(isCurrent ? "Workspace synchronised." : "Some parts of the workspace could not be refreshed.", isCurrent ? "info" : "danger");
   }
 
   async function loadAuthStatus() {
@@ -2475,14 +2479,34 @@
     }
   }
 
+  /** A list that could not be refreshed looks as current as any other, so this says what it is. */
+  function noteListLoaded(list) {
+    loadedAt[list] = new Date();
+    setVisible(`${list}Notice`, false);
+  }
+
+  function noteListProblem(list, subject, err) {
+    const age = loadedAt[list] ? ` What you see is from ${formatUtcTimestamp(loadedAt[list].toISOString())}.` : "";
+    setText(`${list}Notice`, `${subject} could not be refreshed (${err.message}).${age}`);
+    setVisible(`${list}Notice`, true);
+  }
+
+  /** Returns whether the list is current, as the other loaders do. */
   async function loadChambers() {
+    const request = ++chamberRequest;
     try {
-      cachedChambers = await apiFetch(`/api/v1/chambers?limit=${CHAMBERS_SHOWN}`);
+      const chambers = await apiFetch(`/api/v1/chambers?limit=${CHAMBERS_SHOWN}`);
+      // A slower, older answer would bring a chamber back that was burned in the meantime
+      if (request !== chamberRequest) return true;
+      cachedChambers = chambers;
+      noteListLoaded("chambers");
       setText("navChambersCount", chamberTotal());
       renderChambersTable();
       updateKpiStrip();
-    } catch {
-      // Unauthenticated or insufficient role
+      return true;
+    } catch (err) {
+      if (currentPrincipal && request === chamberRequest) noteListProblem("chambers", "The chambers", err);
+      return false;
     }
   }
 
@@ -2623,11 +2647,10 @@
     try {
       const page = await apiFetch(`/api/v1/cases/queue?${query}`);
       // A slower, older request must not overwrite the result of a newer one.
-      if (request !== caseRequest) return;
+      if (request !== caseRequest) return true;
       cachedCases = page.cases;
       caseQueue = page;
-      casesLoadedAt = new Date();
-      setVisible("casesNotice", false);
+      noteListLoaded("cases");
       if (caseFiltersAreDefault()) {
         const highRisk = (page.verdictCounts.Malicious || 0) + (page.verdictCounts.Suspicious || 0);
         setText("navCasesCount", String(page.total));
@@ -2642,11 +2665,10 @@
         drawnCaseTable = content;
       }
       updateKpiStrip();
+      return true;
     } catch (err) {
-      if (!currentPrincipal || request !== caseRequest) return;
-      const age = casesLoadedAt ? `These cases are from ${formatUtcTimestamp(casesLoadedAt.toISOString())}.` : "";
-      setText("casesNotice", `The queue could not be refreshed (${err.message}). ${age}`);
-      setVisible("casesNotice", true);
+      if (currentPrincipal && request === caseRequest) noteListProblem("cases", "The queue", err);
+      return false;
     }
   }
 
@@ -2815,7 +2837,8 @@
       if (outcome !== "all") query.set("outcome", outcome);
       const data = await apiFetch(`/api/v1/audit?${query}`);
       // A slow answer to an earlier search must not replace the current one
-      if (request !== auditRequest) return;
+      if (request !== auditRequest) return true;
+      noteListLoaded("audit");
       cachedAuditEntries = data.entries || [];
       auditMatching = data.totalMatching || 0;
       cachedChainHealth = data.chainHealth || null;
@@ -2845,10 +2868,26 @@
 
       renderAuditTable();
       updateKpiStrip();
+      return true;
     } catch (err) {
       if (announceResult) {
         showToast(`Audit verification failed: ${err.message}`, "danger");
       }
+
+      if (currentPrincipal && request === auditRequest) {
+        noteListProblem("audit", "The ledger", err);
+        // A chain found to be broken stays broken, but one that was fine need not be so any more
+        if (cachedChainHealth?.isValid !== false) {
+          cachedChainHealth = null;
+          chainCheckText = "Not Checked";
+          setText("chainPill", "Audit Chain: Not Checked");
+          el("chainPill").className = "topbar-meta";
+          setText("kpiAuditSub", "The ledger could not be read");
+          updateKpiStrip();
+        }
+      }
+
+      return false;
     }
   }
 
@@ -3336,18 +3375,23 @@
   });
 
   el("refreshChambersBtn")?.addEventListener("click", async () => {
-    await loadChambers();
-    showToast("Detonation chambers refreshed.", "info");
+    if (await loadChambers()) showToast("Detonation chambers refreshed.", "info");
   });
 
   el("quarantineAllBtn")?.addEventListener("click", async () => {
     if (!hasPerm("chambers:quarantine")) return;
-    const running = cachedChambers.filter((c) => c.status === "Running");
-    if (!running.length) return;
     const btn = el("quarantineAllBtn");
     const reason = (el("quarantineReasonInput")?.value || "").trim() || "Bulk administrator quarantine from SOC Console";
     if (btn) btn.disabled = true;
     try {
+      // Others may have launched chambers since the last refresh. Without a new list, the known ones are better than none.
+      const isCurrent = await loadChambers();
+      const running = cachedChambers.filter((c) => c.status === "Running");
+      if (!running.length) {
+        showToast("No workspace is running any more.", "info");
+        return;
+      }
+
       // One that fails, for example because it has just expired, must not hide what happened to the others.
       const results = await Promise.allSettled(
         running.map((ch) =>
@@ -3363,7 +3407,8 @@
       let message = `Quarantined ${held.length} of ${running.length} active workspace${running.length === 1 ? "" : "s"}.`;
       if (failed.length) message += ` Not quarantined: ${failed.join(", ")}.`;
       if (warned) message += ` ${warned} may still be running, see the table.`;
-      showToast(message, failed.length || warned ? "danger" : "warn");
+      if (!isCurrent) message += " The list could not be refreshed, so there may be others.";
+      showToast(message, failed.length || warned || !isCurrent ? "danger" : "warn");
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } finally {
       if (btn) btn.disabled = false;
@@ -3372,8 +3417,7 @@
   });
 
   el("refreshCasesBtn")?.addEventListener("click", async () => {
-    await loadCases();
-    showToast("Investigation cases refreshed.", "info");
+    if (await loadCases()) showToast("Investigation cases refreshed.", "info");
   });
 
   el("verifyAuditBtn")?.addEventListener("click", () => loadAudit(true));

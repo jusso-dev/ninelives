@@ -1181,4 +1181,57 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer).toContainText('Inspected hxxp://127[.]0[.]0[.]1/admin');
     await expect(drawer).toContainText('the lookup did not finish');
   });
+
+  test('Journey 18 — A List That Could Not Be Refreshed Says So, and Bulk Quarantine Reaches Every Workspace', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'admin.stale@contoso.com',
+      displayName: 'Admin With a Bad Connection',
+      entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
+    });
+    await expect(page.locator('#kpiAuditStatus')).toHaveText('Verified');
+    const lists = /\/api\/v1\/(chambers\?|audit\?|cases\/queue)/;
+    await page.route(lists, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Back in a minute"}' }));
+
+    // Old entries stay, but do not pass for the current state
+    await page.click('#refreshChambersBtn');
+    await expect(page.locator('#chambersNotice')).toContainText('The chambers could not be refreshed (Back in a minute). What you see is from 20');
+    await page.click('#refreshCasesBtn');
+    await expect(page.locator('#casesNotice')).toContainText('The queue could not be refreshed');
+    await expect(page.locator('#toastRegion')).not.toContainText('refreshed.');
+
+    // Results of an earlier search under a new one would be wrong, and so would a chain that nobody checked
+    await page.fill('#auditFilter', 'chamber.burn');
+    await expect(page.locator('#auditNotice')).toContainText('The ledger could not be refreshed');
+    await expect(page.locator('#kpiAuditStatus')).toHaveText('Not Checked');
+    await expect(page.locator('#chainPill')).toHaveText('Audit Chain: Not Checked');
+
+    await page.unroute(lists);
+    await page.fill('#auditFilter', '');
+    await expect(page.locator('#kpiAuditStatus')).toHaveText('Verified');
+    await expect(page.locator('#auditNotice')).toBeHidden();
+    await page.click('#refreshChambersBtn');
+    await expect(page.locator('#chambersNotice')).toBeHidden();
+    await expect(page.locator('#toastRegion')).toContainText('Detonation chambers refreshed.');
+
+    // Someone else launches chambers, of which the page only knows the first
+    const launch = async () => {
+      const response = await page.request.post('/api/v1/chambers/launch', {
+        headers: { 'X-Requested-With': 'NineLives' },
+        data: { caseId: 'CASE-STALE-E2E', targetUrl: 'https://93.184.216.34/stale', browserProfile: 'Firefox', ttlMinutes: 5 }
+      });
+      expect(response.status()).toBe(201);
+      return ((await response.json()) as { chamberId: string }).chamberId;
+    };
+    const chambers = [await launch()];
+    await page.click('#refreshChambersBtn');
+    await expect(page.locator('#quarantineAllBtn')).toBeEnabled();
+    chambers.push(await launch());
+    await page.click('#quarantineAllBtn');
+    for (const chamber of chambers) {
+      const row = page.getByTestId('chambers-body').locator('tr', { hasText: chamber });
+      await expect(row).toContainText('Quarantined');
+      await row.getByTestId('burn-chamber-btn').click();
+      await expect(row).toContainText('Burned');
+    }
+  });
 });
