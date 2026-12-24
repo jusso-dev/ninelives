@@ -392,7 +392,11 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
         Assert.DoesNotContain("[click](https://evil.example)", markdown);
         Assert.DoesNotContain("High|FakeCol", markdown);
         Assert.DoesNotContain("invoice_[Click Here]", markdown);
-        Assert.Contains("invoice_Click Here(https://evil.tld)injectedbad.pdf", markdown);
+        Assert.Contains("invoice_Click Here(hxxps://evil.tld)injectedbad.pdf", markdown);
+
+        // Sentinel makes any bare address clickable, so only our own links may stay live
+        var links = markdown.Split(' ', '(', '\n').Where(word => word.StartsWith("http", StringComparison.OrdinalIgnoreCase) && word.Contains("://", StringComparison.Ordinal));
+        Assert.All(links, link => Assert.True(link.StartsWith("https://ninelives.local/", StringComparison.Ordinal) || link.StartsWith("https://attack.mitre.org/", StringComparison.Ordinal), link));
     }
 
     [Fact]

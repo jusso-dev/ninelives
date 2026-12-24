@@ -388,7 +388,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
         if (investigationCase.Resolution is { } resolution)
         {
-            sb.AppendLine($"**Closed as {resolution.Classification}** by {SanitizeMarkdownCell(resolution.ClosedBy)}: {SanitizeMarkdownCell(resolution.Comment, 1000)}");
+            sb.AppendLine($"**Closed as {resolution.Classification}** by {SanitizeMarkdownCell(resolution.ClosedBy)}: {SanitizeMarkdownCell(resolution.Comment, 1000, keepAddresses: true)}");
             sb.AppendLine();
         }
 
@@ -587,13 +587,22 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
     /// <summary>
     /// Strips Markdown control/injection characters (\r, \n, `, [, ], | and other control chars)
-    /// and bounds length before interpolating untrusted values into Sentinel Markdown comments.
+    /// and bounds length before interpolating untrusted values into Sentinel Markdown comments. Sentinel turns a bare
+    /// address into a link, so addresses are defanged unless an analyst wrote them.
     /// </summary>
-    public static string SanitizeMarkdownCell(string? value, int maxLength = 256)
+    public static string SanitizeMarkdownCell(string? value, int maxLength = 256, bool keepAddresses = false)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return string.Empty;
+        }
+
+        if (!keepAddresses)
+        {
+            value = value
+                .Replace("http://", "hxxp://", StringComparison.OrdinalIgnoreCase)
+                .Replace("https://", "hxxps://", StringComparison.OrdinalIgnoreCase)
+                .Replace("www.", "www(.)", StringComparison.OrdinalIgnoreCase);
         }
 
         var limit = maxLength > 0 ? maxLength : 256;
