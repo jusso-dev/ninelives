@@ -34,15 +34,18 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
 
     // Reading and analysing a sample takes up to about ten times the size of its body
     private const int UploadShareOfMemory = 12;
-    private const int AnonymousShareOfMemory = 24;
+
+    // Once for signed incidents and once for everything else, so that neither can be used to block the other
+    private const int AnonymousShareOfMemory = 32;
+    private const int NetworkShareOfBudget = 8;
 
     private static readonly object LeaseKey = new();
 
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestBodyLimitMiddleware> _logger;
     private readonly long _sampleLimit;
-    private readonly ConcurrencyLimiter _signedIn;
-    private readonly ConcurrencyLimiter _anonymous;
+    private readonly ConcurrencyLimiter _uploads;
+    private readonly PartitionedRateLimiter<HttpContext> _anonymous;
 
     public RequestBodyLimitMiddleware(
         RequestDelegate next,
@@ -63,13 +66,20 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         // Base64 adds a third, and some JSON encoders write each "+" as six characters
-        _sampleLimit = Math.Max(StandardLimit, options.Value.EffectiveMaxSampleSizeBytes * 3 / 2);
+        _sampleLimit = Math.Max(StandardLimit + 1, options.Value.EffectiveMaxSampleSizeBytes * 3 / 2);
 
         var uploads = Kibibytes(Math.Max(_sampleLimit, availableMemory / UploadShareOfMemory));
-        _signedIn = Limiter(uploads, queue: (int)Math.Min(int.MaxValue, uploads * 8L));
+        _uploads = new ConcurrencyLimiter(Budget(uploads, queue: (int)Math.Min(int.MaxValue, uploads * 8L)));
 
-        // Never waits: whoever holds this budget with unfinished requests must not keep others waiting as well
-        _anonymous = Limiter(Kibibytes(Math.Max(StandardLimit, availableMemory / AnonymousShareOfMemory)), queue: 0);
+        // Never waits: whoever holds this budget with unfinished requests must not keep others waiting as well. The
+        // budget is taken by the declared size, before anything has arrived, so one network gets only a part of it.
+        var anonymous = Math.Max(StandardLimit, availableMemory / AnonymousShareOfMemory);
+        var network = Math.Max(StandardLimit, anonymous / NetworkShareOfBudget);
+        _anonymous = PartitionedRateLimiter.CreateChained(
+            PartitionedRateLimiter.Create<HttpContext, string>(context => RateLimitPartition.GetConcurrencyLimiter(
+                SlidingWindowRateLimiterMiddleware.NetworkOf(context.GetClientIp()), _ => Budget(Kibibytes(network), queue: 0))),
+            PartitionedRateLimiter.Create<HttpContext, bool>(context => RateLimitPartition.GetConcurrencyLimiter(
+                IsSentinelIngest(context), _ => Budget(Kibibytes(anonymous), queue: 0))));
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -90,7 +100,7 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
         }
 
         // Ordinary requests of an analyst never wait for uploads: ending a chamber cannot be put off
-        if (length == 0 || (principal is not null && length <= AnonymousLimit))
+        if (length == 0 || (principal is not null && limit <= StandardLimit))
         {
             await _next(context);
             return;
@@ -101,7 +111,9 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
             RequireSteadyUpload(context);
         }
 
-        using var lease = await (principal is null ? _anonymous : _signedIn).AcquireAsync(Kibibytes(length), context.RequestAborted);
+        using var lease = principal is null
+            ? _anonymous.AttemptAcquire(context, Kibibytes(length))
+            : await _uploads.AcquireAsync(Kibibytes(length), context.RequestAborted);
         if (!lease.IsAcquired)
         {
             await RefuseAsync(context);
@@ -124,7 +136,7 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
 
     public void Dispose()
     {
-        _signedIn.Dispose();
+        _uploads.Dispose();
         _anonymous.Dispose();
     }
 
@@ -132,14 +144,16 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
     {
         if (principal is not null)
         {
-            return context.Request.Path.Equals(SampleUploadPath, StringComparison.OrdinalIgnoreCase) && principal.HasPermission(NineLivesPermissions.ArtifactsAnalyze)
-                ? _sampleLimit
-                : StandardLimit;
+            return IsAt(context, SampleUploadPath) && principal.HasPermission(NineLivesPermissions.ArtifactsAnalyze) ? _sampleLimit : StandardLimit;
         }
 
         // Sentinel signs the body instead of signing in, so the signature can only be checked after reading all of it
-        return context.Request.Path.Equals(SentinelIngestPath, StringComparison.OrdinalIgnoreCase) ? StandardLimit : AnonymousLimit;
+        return IsSentinelIngest(context) ? StandardLimit : AnonymousLimit;
     }
+
+    private static bool IsSentinelIngest(HttpContext context) => IsAt(context, SentinelIngestPath);
+
+    private static bool IsAt(HttpContext context, string path) => context.Request.Path.Equals(path, StringComparison.OrdinalIgnoreCase);
 
     private static void RequireSteadyUpload(HttpContext context)
     {
@@ -165,10 +179,10 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
 
     private static int Kibibytes(long bytes) => (int)Math.Min(int.MaxValue, (bytes + 1023) / 1024);
 
-    private static ConcurrencyLimiter Limiter(int kibibytes, int queue) => new(new ConcurrencyLimiterOptions
+    private static ConcurrencyLimiterOptions Budget(int kibibytes, int queue) => new()
     {
         PermitLimit = kibibytes,
         QueueLimit = queue,
         QueueProcessingOrder = QueueProcessingOrder.OldestFirst
-    });
+    };
 }

@@ -78,19 +78,31 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
     {
         var pending = new TaskCompletionSource();
         using var middleware = Middleware(_ => pending.Task);
-        var held = Enumerable.Range(0, 8).Select(_ => middleware.InvokeAsync(Request(Megabyte))).ToList();
 
+        // One network fills its share, which is a quarter of the budget here
+        var held = Enumerable.Range(0, 8).Select(_ => middleware.InvokeAsync(Request(Megabyte))).ToList();
         var refused = Request(1024);
         await middleware.InvokeAsync(refused);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, refused.Response.StatusCode);
         Assert.Equal("10", refused.Response.Headers.RetryAfter);
+
+        // Others can still sign in, until enough networks take part
+        held.AddRange(Enumerable.Range(0, 24).Select(i => middleware.InvokeAsync(Request(Megabyte, address: $"198.51.100.{i % 3}"))));
+        Assert.All(held, task => Assert.False(task.IsCompleted));
+        var signIn = Request(1024, address: "192.0.2.1");
+        await middleware.InvokeAsync(signIn);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, signIn.Response.StatusCode);
+
+        // Signed incidents do not depend on that
+        var incident = middleware.InvokeAsync(Request(8 * Megabyte, address: "192.0.2.1", path: RequestBodyLimitMiddleware.SentinelIngestPath));
+        Assert.False(incident.IsCompleted);
 
         var withoutBody = middleware.InvokeAsync(Request(0));
         var analyst = middleware.InvokeAsync(Request(Megabyte, NineLivesRoles.PlatformAdmin));
         Assert.All(held.Append(withoutBody).Append(analyst), task => Assert.False(task.IsCompleted));
 
         pending.SetResult();
-        await Task.WhenAll([.. held, withoutBody, analyst]);
+        await Task.WhenAll([.. held, withoutBody, analyst, incident]);
         var later = Request(1024);
         await middleware.InvokeAsync(later);
         Assert.Equal(StatusCodes.Status200OK, later.Response.StatusCode);
@@ -101,17 +113,20 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
     {
         var started = new List<HttpContext>();
         var pending = new TaskCompletionSource();
-        using var middleware = Middleware(context =>
-        {
-            started.Add(context);
-            return pending.Task;
-        });
+        using var middleware = Middleware(
+            context =>
+            {
+                started.Add(context);
+                return pending.Task;
+            },
+            availableMemory: 64 * Megabyte);
 
         // The budget is as large as the largest sample here
         var first = middleware.InvokeAsync(Request(35 * Megabyte, NineLivesRoles.PlatformAdmin));
         var second = middleware.InvokeAsync(Request(35 * Megabyte, NineLivesRoles.PlatformAdmin));
         Assert.Single(started);
-        var burn = middleware.InvokeAsync(Request(200, NineLivesRoles.PlatformAdmin));
+        // Clients that do not declare a size are not held up either
+        var burn = middleware.InvokeAsync(Request(null, NineLivesRoles.PlatformAdmin, path: "/api/v1/chambers/chm-1/burn"));
         Assert.Equal(2, started.Count);
 
         RequestBodyLimitMiddleware.Release(started[0]);
@@ -122,17 +137,19 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
         await Task.WhenAll(first, second, burn);
     }
 
-    private static RequestBodyLimitMiddleware Middleware(RequestDelegate next) => new(
+    private static RequestBodyLimitMiddleware Middleware(RequestDelegate next, long availableMemory = 1024 * Megabyte) => new(
         next,
         Options.Create(new NineLivesSecurityOptions()),
         NullLogger<RequestBodyLimitMiddleware>.Instance,
-        availableMemory: 64 * Megabyte);
+        availableMemory);
 
-    private static DefaultHttpContext Request(long length, string? role = null)
+    private static DefaultHttpContext Request(
+        long? length, string? role = null, string address = "203.0.113.1", string path = RequestBodyLimitMiddleware.SampleUploadPath)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Post;
-        context.Request.Path = RequestBodyLimitMiddleware.SampleUploadPath;
+        context.Request.Path = path;
+        context.Items[NineLivesAuthKeys.ClientIp] = address;
         context.Request.ContentLength = length;
         if (role is not null)
         {

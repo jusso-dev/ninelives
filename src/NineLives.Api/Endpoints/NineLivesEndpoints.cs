@@ -990,9 +990,7 @@ public static partial class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            using var ms = new MemoryStream();
-            await http.Request.Body.CopyToAsync(ms, ct);
-            var rawBody = ms.ToArray();
+            var rawBody = await ReadBodyAsync(http, ct);
 
             var principal = http.GetPrincipal();
             var hasSoarPermission = principal is not null && principal.HasPermission(NineLivesPermissions.SentinelIngest);
@@ -1043,6 +1041,10 @@ public static partial class NineLivesEndpoints
                     statusCode: StatusCodes.Status400BadRequest);
             }
 
+            // Triage takes a minute and no longer needs the body
+            rawBody = [];
+            RequestBodyLimitMiddleware.Release(http);
+
             var effectivePrincipal = principal ?? new AuthenticatedPrincipal(
                 Subject: "sentinel-playbook",
                 DisplayName: "Microsoft Sentinel Playbook",
@@ -1072,6 +1074,13 @@ public static partial class NineLivesEndpoints
                 ? Results.Ok(writeBack)
                 : CaseNotFound(caseId);
         });
+    }
+
+    private static async Task<byte[]> ReadBodyAsync(HttpContext http, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        await http.Request.Body.CopyToAsync(buffer, ct);
+        return buffer.ToArray();
     }
 
     private static void MapAuditEndpoints(WebApplication app)
