@@ -60,9 +60,18 @@ public sealed class AnalysisGapTests
         AssertGap("a.msg", file, "a damaged part of the file");
     }
 
-    /// <summary>In compressed text, two bytes repeat the last 17 letters, so a small message can have a large one.</summary>
     [Fact]
     public void LongTextOfAMessage_IsReportedWhenItIsCutOff()
+    {
+        var body = LongRichText();
+        byte[] Message(byte[] text) => CompoundFileWriter.Write([new("__properties_version1.0", new byte[32]), Text("001A", "IPM.Note"), new("__substg1.0_10090102", text)]);
+
+        AssertGap("a.msg", Message(body), "text of the message is too long");
+        Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze("a.msg", Message(body[..2000])).Verdict);
+    }
+
+    /// <summary>In compressed text, two bytes repeat the last 17 letters.</summary>
+    private static byte[] LongRichText()
     {
         const int dictionaryLength = 4096;
         const int repeated = 17;
@@ -85,11 +94,7 @@ public sealed class AnalysisGapTests
             }
         }
 
-        byte[] body = [.. BitConverter.GetBytes(data.Count + 12), .. BitConverter.GetBytes(RtfText.MaxOutput), .. "LZFu"u8, 0, 0, 0, 0, .. data];
-        byte[] Message(byte[] text) => CompoundFileWriter.Write([new("__properties_version1.0", new byte[32]), Text("001A", "IPM.Note"), new("__substg1.0_10090102", text)]);
-
-        AssertGap("a.msg", Message(body), "text of the message is too long");
-        Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze("a.msg", Message(body[..2000])).Verdict);
+        return [.. BitConverter.GetBytes(data.Count + 12), .. BitConverter.GetBytes(RtfText.MaxOutput), .. "LZFu"u8, 0, 0, 0, 0, .. data];
     }
 
     [Fact]
@@ -131,9 +136,84 @@ public sealed class AnalysisGapTests
         var entities = string.Concat(Enumerable.Range(1, 9).Select(i => $"<!ENTITY a{i} '{string.Concat(Enumerable.Repeat($"&a{i - 1};", 10))}'>"));
         var before = GC.GetAllocatedBytesForCurrentThread();
 
-        Assert.InRange(PageXml.Expand(Encoding.ASCII.GetBytes($"<!DOCTYPE svg [<!ENTITY a0 'aaaaaaaaaa'>{entities}]><svg>&a9;</svg>")).Length, 0, 2_000_000);
+        var xml = XmlText.Read(Encoding.ASCII.GetBytes($"<!DOCTYPE svg [<!ENTITY a0 'aaaaaaaaaa'>{entities}]><svg>&a9;</svg>"));
+        Assert.False(xml.IsComplete);
+        Assert.InRange(xml.Text.Length, 1000, 2_000_000);
 
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100_000_000);
+    }
+
+    /// <summary>.NET builds a model of what a document type allows, step by step into its depth, and that ends the process.</summary>
+    [Theory]
+    [InlineData("<!ELEMENT a (NESTED)>", true)]
+    [InlineData("<!ELEMENT a (MANY)>", true)]
+    [InlineData("<!ATTLIST a ATTRIBUTES>", false)]
+    [InlineData("<!ENTITY % p '<!ELEMENT a (NESTED)>'>%p;", false)]
+    [InlineData("<!ATTLIST svg xmlns:x CDATA #FIXED 'http://www.w3.org/1999/xlink' id ID #IMPLIED>", true)]
+    [InlineData("<!ATTLIST svg onload CDATA 'go()'>", false)]
+    public void DocumentType_IsNeverGivenToDotNet(string definitions, bool isComplete)
+    {
+        definitions = definitions.Replace("NESTED", $"{new string('(', 30_000)}b{string.Concat(Enumerable.Repeat(")*", 30_000))}", StringComparison.Ordinal)
+            .Replace("MANY", $"b{string.Concat(Enumerable.Repeat(",b", 50_000))}", StringComparison.Ordinal)
+            .Replace("ATTRIBUTES", string.Concat(Enumerable.Range(0, 3000).Select(i => $"a{i} CDATA 'x' ")), StringComparison.Ordinal);
+        var file = Encoding.ASCII.GetBytes($"<?xml version='1.0'?><!DOCTYPE a [{definitions}]><a xmlns:x='http://www.w3.org/1999/xhtml'>{string.Concat(Enumerable.Repeat("<a/>", 3000))}<x:p/></a>");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Equal(isComplete, XmlText.Read(file).IsComplete);
+        Assert.Equal(isComplete, !Analyzer.Analyze("a.xml", file).Findings.Any(f => f.Contains("abbreviations")));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
+    }
+
+    /// <summary>A reader follows the definitions as a browser does, and knows the character set of the file.</summary>
+    [Theory]
+    [InlineData("<!DOCTYPE a [<!ENTITY b 'c'>]><a>&b;&b;</a>", "<a>cc</a>")]
+    [InlineData("<!DOCTYPE a [<!ENTITY b \"&#60;c/>\"><!ENTITY b 'second'>]><a>&b;</a>", "<a><c/></a>")]
+    [InlineData("<!DOCTYPE a [<!-- <!ENTITY b 'comment'> --><!ENTITY b 'c'>]><a>&b;</a>", "<a>c</a>")]
+    [InlineData("<!DOCTYPE a [<!ENTITY b '&c;'><!ENTITY c \"]>'\">]><a>&b;</a>", "<a>]>'</a>")]
+    [InlineData("<!DOCTYPE a PUBLIC 'x' 'y'><a>&nbsp;&amp;&lt;&unknown;</a>", "<a>\u00A0&amp;&lt;&unknown;</a>")]
+    [InlineData("<?x?><!-- <!DOCTYPE --><a>&b;</a>", "<?x?><!-- <!DOCTYPE --><a>&b;</a>")]
+    [InlineData("<!DOCTYPE a [<!ENTITY b '&b;'>]><a>&b;</a>", "<a></a>")]
+    public void Abbreviations_AreReplaced(string xml, string expected) => Assert.Equal(expected, XmlText.Read(Encoding.ASCII.GetBytes(xml)).Text);
+
+    [Fact]
+    public void CharacterSetOfXml_IsTheOneItNames()
+    {
+        const string xml = "<?xml version='1.0' encoding='windows-1252'?><a>\u20AC</a>";
+        Assert.Equal(xml, XmlText.Read(EmailParser.EncodingOf("windows-1252").GetBytes(xml)).Text);
+        Assert.Equal("<a>\u20AC</a>", XmlText.Read(Encoding.UTF8.GetBytes("\uFEFF<a>\u20AC</a>")).Text);
+        Assert.Equal("<a>\u20AC</a>", XmlText.Read([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("<a>\u20AC</a>")]).Text);
+    }
+
+    /// <summary>An error that a crafted part causes must not hide what is known already.</summary>
+    [Fact]
+    public void ErrorInOneStep_KeepsWhatTheOthersFound()
+    {
+        var errors = new List<Exception>();
+        var analyzer = new StaticArtifactAnalyzer(new ExtractorWithoutMemory(), errors.Add);
+
+        var file = analyzer.Analyze("a.bat", "vssadmin delete shadows /all"u8);
+        Assert.Contains(file.MatchedRules, r => r.RuleId == "NL-YARA-006");
+        Assert.Contains(file.Findings, f => f.StartsWith(StaticArtifactAnalyzer.StoppedFinding, StringComparison.Ordinal));
+
+        var email = analyzer.Analyze("a.eml", "From: a@b.example\nTo: c@d.example\nSubject: x\nContent-Disposition: attachment; filename=run.js\n\nvssadmin delete shadows"u8);
+        Assert.Contains(email.MatchedRules, r => r.RuleId == "NL-MAIL-005");
+        Assert.Contains(email.Findings, f => f.StartsWith(StaticArtifactAnalyzer.StoppedFinding, StringComparison.Ordinal));
+        Assert.NotEmpty(errors);
+    }
+
+    /// <summary>Messages in a message can all have one large text, which is unpacked for each of them.</summary>
+    [Fact]
+    public void ManyMessagesInAMessage_ShareOneLimit()
+    {
+        Node[] Message(int number) => [Text("001A", "IPM.Note"), Text("0037", $"{number}"), new("__substg1.0_10090102", LongRichText())];
+        Node[] all = [new("__properties_version1.0", new byte[32]), Text("001A", "IPM.Note"),
+            .. Enumerable.Range(0, 6).Select(i => new Node($"__attach_version1.0_#{i:X8}", Children: [new("__substg1.0_3701000D", Children: Message(i))]))];
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        var result = Analyzer.Analyze("a.msg", CompoundFileWriter.Write(all));
+
+        Assert.NotEqual(ThreatVerdict.Benign, result.Verdict);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_200_000_000);
     }
 
     /// <summary>LibreOffice describes the document in a part that is neither a page nor a file of its own.</summary>
@@ -172,7 +252,8 @@ public sealed class AnalysisGapTests
         Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
         Assert.Equal(64, result.Sha256.Length);
         Assert.Contains(result.Findings, f => f.Contains("OutOfMemoryException") && AnalysisGap.IsIn(f));
-        Assert.IsType<OutOfMemoryException>(Assert.Single(errors));
+        Assert.NotEmpty(errors);
+        Assert.All(errors, error => Assert.IsType<OutOfMemoryException>(error));
     }
 
     private sealed class ExtractorWithoutMemory : NineLives.Core.Interfaces.IIocExtractor

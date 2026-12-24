@@ -13,75 +13,77 @@ internal static partial class WindowsFile
     public const string RemoteDesktop = "Remote Desktop Connection";
     public const string Registry = "Windows Registry File";
     public const string Query = "Excel Query";
+    public const string Table = "Table in a Text File (CSV)";
     public const string Sylk = "Excel Text Document (SYLK)";
     public const string Settings = "Windows Settings File";
-
-    /// <summary>The line for a file on a computer outside the organisation, which a rule looks for.</summary>
-    public const string Share = "shortcut to a file share: ";
 
     /// <summary>The line for a program that is told what to do, which a rule looks for.</summary>
     public const string Command = "shortcut command: ";
 
     private const int MaxListed = 20;
+    private const int MaxShown = 300;
+
+    public static bool Is(string type) => type is RemoteDesktop or Registry or Query or Table or Sylk or Settings;
 
     /// <summary>Returns null for a file that only shows its text.</summary>
-    public static string? Detect(string fileName, ReadOnlySpan<char> beginning) => Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() switch
+    /// <param name="extension">In lower case.</param>
+    public static string? Detect(string fileName, string extension, ReadOnlySpan<char> beginning) => extension switch
     {
         ".rdp" => RemoteDesktop,
         ".reg" when beginning.StartsWith("Windows Registry Editor", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("REGEDIT4", StringComparison.OrdinalIgnoreCase) => Registry,
         ".iqy" or ".oqy" or ".dqy" or ".rqy" => Query,
         ".library-ms" or ".searchconnector-ms" or ".search-ms" or ".settingcontent-ms" or ".scf" or ".theme" or ".website" or ".msc" or
-            ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" => Settings,
+            ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" or
+            // Lists of music are loaded like settings
+            ".asx" or ".wax" or ".wvx" or ".m3u" or ".m3u8" or ".pls" or ".wpl" or ".xspf" => Settings,
         ".slk" => Sylk,
         // Excel goes by these letters whatever the name of the spreadsheet is
         ".csv" or ".tsv" or ".xls" or ".xlsx" or ".txt" when beginning.StartsWith("ID;P", StringComparison.Ordinal) => Sylk,
-        ".ini" when fileName.EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase) => Settings,
+        ".csv" or ".tsv" => Table,
+        ".ini" when fileName.TrimEnd(' ', '.').EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase) => Settings,
         _ => null
     };
 
-    public static OfficeContents Read(string type, string fileName, string text)
+    /// <param name="extension">In lower case.</param>
+    public static OfficeContents Read(string type, string extension, string text, AnalysisBudget budget)
     {
         var listing = new StringBuilder();
         var notes = new List<string>();
+        text = text.Contains('\r', StringComparison.Ordinal) ? text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n') : text;
         var gap = type switch
         {
-            RemoteDesktop => ReadConnection(text, listing, notes),
-            Registry => ReadRegistry(text, listing, notes),
+            RemoteDesktop => ReadConnection(text, listing, notes, budget),
+            Registry => ReadRegistry(text, listing, notes, budget),
             Query => ReadQuery(text, listing),
-            Sylk => ReadSylk(text, listing),
-            Settings => ReadSettings(fileName, text, listing, notes),
-            _ => ReadCells(fileName, text, listing)
+            Table => ReadCells(text, listing),
+            Sylk => ReadSylk(text, listing, budget),
+            _ => ReadSettings(extension, text, listing, notes, budget)
         };
-        return OfficeContents.None with { Listing = listing.ToString(), Notes = notes, Gap = gap };
+        return OfficeContents.None with { Listing = listing.ToString(), Notes = notes, Gap = budget.IsOutOfTime ? TooLong : gap };
     }
 
-    /// <summary>Lists files on other computers, which are loaded or shown without a click.</summary>
-    /// <returns>Why something may have been missed, or null.</returns>
-    public static string? AddShares(IEnumerable<string> addresses, StringBuilder listing)
-    {
-        var shares = addresses.Where(NetworkShare.IsShare).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxListed).ToList();
-        foreach (var share in shares.Where(NetworkShare.IsExternal))
-        {
-            listing.Append(Share).Append(ArchiveInspector.Printable(share)).Append('\n');
-        }
+    private const string TooLong = $"The file is too long to be read completely, so something in it {AnalysisGap.Marker}.";
 
-        return shares.Count > 0 ? $"The file opens something on another computer, so what that is {AnalysisGap.Marker}." : null;
-    }
+    private const string OnAnotherComputer = $"The file opens something on another computer, so what that is {AnalysisGap.Marker}.";
 
-    private static string? ReadConnection(string text, StringBuilder listing, List<string> notes)
+    private static string? ReadConnection(string text, StringBuilder listing, List<string> notes, AnalysisBudget budget)
     {
         // name:type:value
-        var settings = text.Split('\n').Select(line => line.Trim().Split(':', 3)).Where(parts => parts.Length == 3)
-            .GroupBy(parts => parts[0], StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last()[2].Trim(), StringComparer.OrdinalIgnoreCase);
+        var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var parts in text.Split('\n').Select(line => line.Trim().Split(':', 3)).Where(parts => parts.Length == 3))
+        {
+            settings[parts[0]] = parts[2].Trim();
+        }
+
         var computers = new[] { "full address", "alternate full address" }.Select(name => settings.GetValueOrDefault(name, string.Empty)).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (computers.Count == 0)
         {
             return $"The file does not name the computer it connects to, so what it opens {AnalysisGap.Marker}.";
         }
 
-        notes.Add($"The file connects to the computer '{ArchiveInspector.Printable(string.Join("' or '", computers))}'.");
+        notes.Add($"The file connects to the computer '{Shorten(string.Join("' or '", computers))}'.");
         var sharesDrives = settings.GetValueOrDefault("drivestoredirect", string.Empty).Length > 0 || settings.GetValueOrDefault("redirectdrives") == "1";
-        foreach (var computer in computers.Where(c => sharesDrives && NetworkShare.IsExternal($@"\\{(c.Count(ch => ch == ':') == 1 ? c.Split(':')[0] : c)}\")))
+        foreach (var computer in computers.Where(c => sharesDrives && NetworkShare.IsExternal($@"\\{(c.Count(ch => ch == ':') == 1 ? c.Split(':')[0] : c)}\", budget.OwnDomains)))
         {
             listing.Append("remote desktop gets the drives: ").Append(ArchiveInspector.Printable(computer)).Append('\n');
         }
@@ -89,29 +91,38 @@ internal static partial class WindowsFile
         return $"What the other computer shows {AnalysisGap.Marker}.";
     }
 
-    private static string? ReadRegistry(string text, StringBuilder listing, List<string> notes)
+    private static string? ReadRegistry(string text, StringBuilder listing, List<string> notes, AnalysisBudget budget)
     {
+        const int maxKey = 1000;
         var key = string.Empty;
+        var startsPrograms = false;
         var count = 0;
         var listed = 0;
         foreach (var line in text.Split('\n').Select(l => l.Trim()))
         {
             if (line.StartsWith('['))
             {
-                key = line;
+                // No key of Windows is that long
+                key = line[..Math.Min(line.Length, maxKey)];
+                startsPrograms = StartsPrograms().IsMatch(key);
                 continue;
             }
 
-            if (line.IndexOf('=', StringComparison.Ordinal) is var equals && (equals <= 0 || line[0] is not ('"' or '@')))
+            if (line.Length == 0 || line[0] is not ('"' or '@') || line.IndexOf('=', StringComparison.Ordinal) is var equals && equals <= 0)
             {
                 continue;
             }
 
             count++;
-            if (listed < MaxListed && !line.EndsWith("=-", StringComparison.Ordinal) && (StartsPrograms().IsMatch(key) || StartsPrograms().IsMatch(line) || ShortcutFile.Interpreter().IsMatch(line[equals..])))
+            if (listed < MaxListed && !line.EndsWith("=-", StringComparison.Ordinal) && (startsPrograms || StartsProgram().IsMatch(line) || WindowsProgram.IsStartedBy(line[equals..])))
             {
                 listed++;
-                listing.Append("registry command: ").Append(ArchiveInspector.Printable($"{key} {line}")).Append('\n');
+                listing.Append("registry command: ").Append(ArchiveInspector.Printable($"{key} {line[..Math.Min(line.Length, MaxShown)]}")).Append('\n');
+            }
+
+            if (budget.IsOutOfTime)
+            {
+                break;
             }
         }
 
@@ -130,73 +141,99 @@ internal static partial class WindowsFile
     }
 
     /// <summary>One cell or setting on each line. Macros of Excel 4.0 work in this format, too, without a warning in old versions.</summary>
-    private static string? ReadSylk(string text, StringBuilder listing)
+    private static string? ReadSylk(string text, StringBuilder listing, AnalysisBudget budget)
     {
         foreach (var line in text.Split('\n').Select(l => l.Trim()))
         {
-            if (line.StartsWith("O;", StringComparison.Ordinal) && line.Contains(";E", StringComparison.Ordinal) || line.StartsWith("O;E", StringComparison.Ordinal))
+            if (line.StartsWith("O;", StringComparison.Ordinal) && line.Contains(";E", StringComparison.Ordinal))
             {
                 listing.Append(LegacyOffice.MacroSheet).Append('\n');
             }
-            else if (line.StartsWith("C;", StringComparison.Ordinal) && line.IndexOf(";E", StringComparison.Ordinal) is var formula and > 0 && OfficeText.DdeFormula().IsMatch(line[(formula + 2)..]))
+            else if (line.StartsWith("C;", StringComparison.Ordinal) && line.IndexOf(";E", StringComparison.Ordinal) is var formula and > 0)
             {
-                OfficeText.AddField(new StringBuilder("DDE ").Append(line, formula + 2, line.Length - formula - 2), listing, new StringBuilder());
+                OfficeText.AddFormula(line[(formula + 2)..], listing);
+            }
+
+            if (budget.IsOutOfTime)
+            {
+                break;
             }
         }
 
-        return null;
+        // Excel shows a table after all when the rest is not in this format
+        return ReadCells(text, listing);
     }
 
     /// <summary>Excel calculates the cells of a text file that begin like a formula.</summary>
-    private static string? ReadCells(string fileName, string text, StringBuilder listing)
+    private static string? ReadCells(string text, StringBuilder listing)
     {
-        if (Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() is ".csv" or ".tsv")
+        foreach (Match cell in CalculatedCell().Matches(text).Where(c => c.Value.Contains('|', StringComparison.Ordinal) || c.Value.Contains("DDE", StringComparison.OrdinalIgnoreCase)).Take(MaxListed))
         {
-            foreach (Match cell in ConnectedCell().Matches(text).Take(MaxListed))
-            {
-                OfficeText.AddField(new StringBuilder("DDE ").Append(cell.Groups[1].Value), listing, new StringBuilder());
-            }
+            OfficeText.AddFormula(cell.Value, listing);
         }
 
         return null;
     }
 
-    private static string? ReadSettings(string fileName, string text, StringBuilder listing, List<string> notes)
+    private static string? ReadSettings(string extension, string text, StringBuilder listing, List<string> notes, AnalysisBudget budget)
     {
-        var gap = AddShares(NetworkShare.InText().Matches(text).Select(m => m.Value), listing);
-        foreach (Match command in SettingsCommand().Matches(text).Take(MaxListed))
+        // In XML, any sign can be written as a number
+        var values = OfficeText.IsMarkup(Encoding.UTF8.GetBytes(text[..Math.Min(text.Length, 100)])) ? XmlText.Values(XmlText.Read(Encoding.UTF8.GetBytes(WithoutDeclaration().Replace(text, string.Empty))).Text) : null;
+        var isDamaged = values is null && text.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal);
+        values ??= SettingName().Replace(text, "\n");
+
+        var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(values).Select(m => m.Value), budget.OwnDomains, listing);
+        var web = WebAddress().Matches(values).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.Contains(uri.SafeHost())).Take(MaxListed).ToList();
+        if (extension is ".library-ms" or ".searchconnector-ms" or ".search-ms")
         {
-            if (command.Groups[1].Value is var value && (ShortcutFile.Interpreter().IsMatch(value) || ScriptAddress().IsMatch(value)))
+            // Explorer shows the files of the attacker as if they were in a folder of this computer
+            foreach (var address in web.Where(a => !WellKnownDomains.IsWithin(new Uri(a).SafeHost(), budget.OwnDomains)))
             {
-                listing.Append(Command).Append(ArchiveInspector.Printable(value.Trim())).Append('\n');
+                listing.Append(NetworkShare.Listed).Append(ArchiveInspector.Printable(address)).Append('\n');
             }
         }
 
-        if (Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() is ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" &&
-            WebAddress().Matches(text).Select(m => m.Value).FirstOrDefault(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.IsInfrastructure(uri.SafeHost())) is { } source)
+        var commands = values.Split('\n').Select(v => v.Trim()).Where(v => v.Length > 3).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var command in commands.Where(v => WindowsProgram.IsStartedBy(v) || ScriptAddress().IsMatch(v)).Take(MaxListed))
         {
-            notes.Add($"The file installs a program from '{ArchiveInspector.Printable(source)}'.");
-            gap ??= $"The program is not part of the file, so what it does {AnalysisGap.Marker}.";
+            listing.Append(Command).Append(Shorten(command)).Append('\n');
         }
 
-        return gap;
+        var isInstaller = extension is ".application" or ".appref-ms" or ".appinstaller" or ".jnlp";
+        if (isInstaller && web.Count > 0)
+        {
+            notes.Add($"The file installs a program from '{Shorten(web[0])}'.");
+        }
+
+        return isInstaller || commands.Any(WindowsProgram.IsNamedIn) ? $"The file starts a program that is not part of it, so what that does {AnalysisGap.Marker}."
+            : opensShare || (web.Count > 0 && extension is ".library-ms" or ".searchconnector-ms" or ".search-ms") ? OnAnotherComputer
+            : isDamaged ? $"The file is damaged, so something in it {AnalysisGap.Marker}."
+            : null;
     }
 
-    /// <summary>Settings that name a program to start, or that switch off a protection.</summary>
-    [GeneratedRegex(@"\\shell\\[^\\\]]{1,60}\\command\b|\\CurrentVersion\\(?:Policies\\Explorer\\)?Run(?:Once|Services)?(?:Ex)?\b|\\Image File Execution Options\\|\\Winlogon\b|""AppInit_DLLs""|\\InprocServer32\b|\\Windows Defender\b|""EnableLUA""=dword:0+\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static string Shorten(string value) => ArchiveInspector.Printable(value.Length > MaxShown ? $"{value[..(MaxShown - 1)]}…" : value);
+
+    /// <summary>Keys with programs that are started, and settings that switch off a protection.</summary>
+    [GeneratedRegex(@"\\shell\\[^\\\]]{1,60}\\command\b|\\CurrentVersion\\(?:Policies\\Explorer\\)?Run(?:Once|Services)?(?:Ex)?\b|\\Image File Execution Options\\|\\Winlogon\b|\\InprocServer32\b|\\LocalServer32\b|\\Windows Defender\b|\\Active Setup\\Installed Components\\|\\AppCertDlls\b|\\ShellServiceObjects\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StartsPrograms();
+
+    /// <summary>The same for single settings, in keys with many others.</summary>
+    [GeneratedRegex(@"^""(?:AppInit_DLLs|UserInitMprLogonScript|AutoRun|Load|Run|ImagePath|BootExecute|SCRNSAVE\.EXE)""=(?!""""$)|^""EnableLUA""=dword:0+$|^""(?:VBAWarnings|AccessVBOM)""=dword:0*1$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StartsProgram();
 
     [GeneratedRegex(@"https?://[^\s""'<>]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WebAddress();
 
-    /// <summary>The value of an element or attribute, one after the other.</summary>
-    [GeneratedRegex(@"(?:>|=\s*[""']|=)([^<>""'\r\n]{4,2000})", RegexOptions.CultureInvariant)]
-    private static partial Regex SettingsCommand();
+    [GeneratedRegex(@"^[^=\n]{1,100}=", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex SettingName();
+
+    [GeneratedRegex(@"^\s*<\?xml[^>]{0,200}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WithoutDeclaration();
 
     [GeneratedRegex(@"\b(?:java|vb)script:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScriptAddress();
 
-    /// <summary>A program, a bar and a topic in a cell: "=cmd|'/c calc'!A0", also behind other calculations.</summary>
-    [GeneratedRegex(@"(?:^|[,;\t""])[ ]*([=+\-@][^\r\n|,;\t]{0,200}\|[^\r\n]{0,400}?!)", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
-    private static partial Regex ConnectedCell();
+    /// <summary>The rest of a line behind the beginning of a formula. Which sign ends the cell depends on the computer.</summary>
+    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""?[=+\-@][^\n]{1,4000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex CalculatedCell();
 }

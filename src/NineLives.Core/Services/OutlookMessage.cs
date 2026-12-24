@@ -39,6 +39,12 @@ internal static class OutlookMessage
     /// <param name="reminderSound">The property with the sound for a reminder, or null when the list of names is damaged.</param>
     private static ParsedEmail ReadMessage(CompoundFile.Storage message, string? reminderSound, int depth, AnalysisBudget budget)
     {
+        if (budget.IsUsedUp)
+        {
+            // Messages in a message can all share one large text
+            return new ParsedEmail([], string.Empty, string.Empty, [], IsIncomplete: true);
+        }
+
         var headers = EmailParser.ReadHeaderText(Text(message, TransportHeaders));
         void AddMissing(string name, string value)
         {
@@ -61,6 +67,7 @@ internal static class OutlookMessage
         {
             // Outlook decides which body it shows, and nothing makes the sender write the same into each of them
             var source = RtfText.Decompress(compressed);
+            budget.Take(source.Length);
             var (body, isHtml) = RtfText.Read(source);
             rich = RtfDocument.Read(Encoding.Latin1.GetBytes(source), budget);
             attachments.AddRange(rich.Files.Select(f => new EmailAttachment(f.Name, ReadAll(f.Open))));

@@ -31,11 +31,12 @@ internal static partial class OneNoteFile
 
         // The names are somewhere else. When there are as many as files that need one, they are in the same order.
         var names = FindNames(file);
+        const int maxFiles = 2000;
         var files = new List<(int Start, int Length)>();
         for (var at = 0; file.AsSpan(at).IndexOf(FileMark) is var next and >= 0;)
         {
             var start = at + next + headerLength;
-            if (start > file.Length || BinaryPrimitives.ReadUInt64LittleEndian(file.AsSpan(start - headerLength + lengthOffset)) is var length && length > (ulong)(file.Length - start))
+            if (files.Count == maxFiles || start > file.Length || BinaryPrimitives.ReadUInt64LittleEndian(file.AsSpan(start - headerLength + lengthOffset)) is var length && length > (ulong)(file.Length - start))
             {
                 throw new InvalidDataException("An embedded file is cut off.");
             }
@@ -47,6 +48,12 @@ internal static partial class OneNoteFile
         static bool IsPicture(ReadOnlySpan<byte> data) => StaticArtifactAnalyzer.IsPicture(data[..Math.Min(data.Length, 64)]);
         var others = files.Count(f => !IsPicture(file.AsSpan(f.Start, f.Length)));
         var index = 0;
+        if (others > 0 && names.Count != others)
+        {
+            // One of the names can be that of a script, which nothing in the file itself says
+            yield return ("file whose name is not clear", () => throw new InvalidDataException("The names of the files are not clear."));
+        }
+
         foreach (var (start, length) in files)
         {
             var name = IsPicture(file.AsSpan(start, length)) ? "picture"
@@ -56,26 +63,65 @@ internal static partial class OneNoteFile
         }
     }
 
-    /// <summary>Finds texts that are the name of a file, for the rules about names.</summary>
-    public static IReadOnlyList<string> FindNames(ReadOnlySpan<byte> file)
+    /// <summary>The names and links in a form that the detection rules can match.</summary>
+    public static string List(ReadOnlySpan<byte> file, AnalysisBudget budget)
+    {
+        var listing = new StringBuilder(string.Concat(FindNames(file).Select(ArchiveInspector.Entry)));
+        foreach (var text in Texts(file))
+        {
+            NetworkShare.Add(LinkTarget().Matches(text).Select(m => m.Groups[1].Value).Append(text), budget.OwnDomains, listing);
+        }
+
+        return listing.ToString();
+    }
+
+    /// <summary>Finds texts that are the name of a file. Windows allows nearly every character in one.</summary>
+    private static List<string> FindNames(ReadOnlySpan<byte> file)
     {
         var names = new List<string>();
-        for (var offset = 0; offset < 2; offset++)
+        foreach (var text in Texts(file))
         {
-            foreach (Match name in FileName().Matches(Encoding.Unicode.GetString(file[Math.Min(offset, file.Length)..(offset + ((file.Length - offset) / 2 * 2))])))
+            if (names.Count < MaxNames && FileName().IsMatch(text) && !PictureName().IsMatch(text) && !names.Contains(text, StringComparer.OrdinalIgnoreCase))
             {
-                if (names.Count < MaxNames && !names.Contains(name.Groups[1].Value, StringComparer.OrdinalIgnoreCase) && !PictureName().IsMatch(name.Groups[1].Value))
-                {
-                    names.Add(name.Groups[1].Value);
-                }
+                names.Add(text);
             }
         }
 
         return names;
     }
 
-    [GeneratedRegex(@"(?<![ -~\u00A0-\u024F])([\w(\[][\w .,()\[\]&+\-]{0,120}\.[A-Za-z][A-Za-z0-9]{0,9})\0", RegexOptions.CultureInvariant)]
+    /// <summary>Every text has two bytes for a letter and ends with a zero.</summary>
+    private static List<string> Texts(ReadOnlySpan<byte> file)
+    {
+        const int minLength = 3;
+        const int maxLength = 2000;
+        const int maxTexts = 20_000;
+        var texts = new List<string>();
+        for (var offset = 0; offset < 2 && offset < file.Length; offset++)
+        {
+            var letters = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(file[offset..]);
+            for (var at = 0; at < letters.Length && texts.Count < maxTexts;)
+            {
+                var length = letters[at..].IndexOf('\0');
+                length = length < 0 ? letters.Length - at : length;
+                var text = letters.Slice(at, length);
+                if (length is >= minLength and <= maxLength && !text.ContainsAnyInRange('\u0001', '\u001F') && text.ContainsAnyInRange('!', '~'))
+                {
+                    texts.Add(text.ToString());
+                }
+
+                at += length + 1;
+            }
+        }
+
+        return texts;
+    }
+
+    [GeneratedRegex(@"^[^\\/:*?""<>|]{1,200}\.[A-Za-z][\w\-]{0,19}$", RegexOptions.CultureInvariant)]
     private static partial Regex FileName();
+
+    [GeneratedRegex(@"HYPERLINK\s+""([^""]{3,500})""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LinkTarget();
 
     [GeneratedRegex(@"\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|one|onetoc2)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PictureName();

@@ -16,6 +16,9 @@ internal sealed class LzmaDecoder
     private const int AlignmentBits = 4;
     private const int ShortestMatch = 2;
 
+    // LZMA2 has blocks of up to 64 KB. Each can start afresh, which costs more than reading a small one.
+    private const int MaxBlocks = 20_000;
+
     private readonly byte[] _input;
     private readonly int _inputEnd;
     private readonly int _limit;
@@ -98,8 +101,13 @@ internal sealed class LzmaDecoder
         const int plain = 2;
         const int newDictionary = 3;
         var decoder = new LzmaDecoder(input, limit);
-        while (decoder._length < limit)
+        for (var blocks = 0; decoder._length < limit; blocks++)
         {
+            if (blocks == MaxBlocks)
+            {
+                throw new InvalidDataException("There are too many blocks.");
+            }
+
             var control = decoder.NextByte();
             if (control == endOfBlocks)
             {
@@ -125,7 +133,8 @@ internal sealed class LzmaDecoder
             decoder._dictionaryStart = reset == newDictionary ? decoder._length : decoder._dictionaryStart;
             if (reset >= 2)
             {
-                decoder.SetProperties(decoder.NextByte());
+                const int maxBits = 4;
+                decoder.SetProperties(decoder.NextByte(), maxBits);
             }
 
             if (reset >= 1)
@@ -142,7 +151,7 @@ internal sealed class LzmaDecoder
         return decoder._output[..decoder._length];
     }
 
-    private void SetProperties(byte value)
+    private void SetProperties(byte value, int maxLiteralBits = 12)
     {
         const int maxValue = 9 * 5 * 5;
         if (value >= maxValue)
@@ -154,7 +163,13 @@ internal sealed class LzmaDecoder
         var literalPositionBits = value / 9 % 5;
         _literalPositionMask = (1 << literalPositionBits) - 1;
         _positionMask = (1 << (value / 45)) - 1;
-        _literals = new ushort[0x300 << (_literalContextBits + literalPositionBits)];
+        if (_literalContextBits + literalPositionBits > maxLiteralBits)
+        {
+            throw new InvalidDataException("The settings of the compression are damaged.");
+        }
+
+        var length = 0x300 << (_literalContextBits + literalPositionBits);
+        _literals = _literals.Length == length ? _literals : new ushort[length];
     }
 
     private void ResetState()

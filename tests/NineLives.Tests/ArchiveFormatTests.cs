@@ -37,6 +37,117 @@ public sealed class ArchiveFormatTests
         Assert.DoesNotContain(result.Findings, AnalysisGap.IsIn);
     }
 
+    /// <summary>Compressed data can start afresh in the middle, and then nothing refers to what is in front of it.</summary>
+    [Fact]
+    public void JoinedStreams_AreUnpacked()
+    {
+        var result = Analyzer.Analyze("a.7z", Sample("archive-joined.7z"));
+
+        Assert.Equal(["5bd82ab11c7df7e373dd55cea4e76732b4b02f14023b3c4405ddf376795c39e7", "60c1489972a3f3fa83c0db555e00e914ea400cb493ebec28a37281b2fc52a0b4", "f80af43fc4c802deeda55125f85099ded05184d70ce1617c02af58c73b641b05"], result.Attachments!.Select(a => a.Sha256).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Other programs find an archive behind something else, and read more of a damaged one.</summary>
+    [Fact]
+    public void ArchiveBehindAnotherFile_IsOpened()
+    {
+        byte[] picture = [0xFF, 0xD8, 0xFF, 0xE0, .. new byte[500]];
+        Assert.All(["archive-lzma2.7z", "archive-4.rar", "archive-5.rar"], sample =>
+        {
+            var result = Analyzer.Analyze("photo.jpg", [.. picture, .. Sample(sample)]);
+            Assert.Contains(result.Attachments!, a => a is { FileName: "tiny.txt", Sha256: Tiny });
+            Assert.Contains(result.Findings, f => f.Contains("at the same time"));
+        });
+
+        var withoutHeader = Sample("archive-lzma2.7z");
+        Array.Clear(withoutHeader, 8, 24);
+        Assert.Equal(ThreatVerdict.Unknown, Analyzer.Analyze("a.7z", withoutHeader).Verdict);
+        Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze("a.7z", withoutHeader.AsSpan(0, 32)).Verdict);
+    }
+
+    /// <summary>Windows shows the long name, and an old program the short one.</summary>
+    [Fact]
+    public void LongNameInARarFile_IsTheOneThatCounts()
+    {
+        static string Name(byte[] encoded, string shortName = "note.txt")
+        {
+            var archive = OldRar([.. Encoding.ASCII.GetBytes(shortName), 0, .. encoded], 0x30, 0x200);
+            return Assert.Single(RarFile.Read(archive)).Name;
+        }
+
+        Assert.Equal("run.js", Name([0, 0, .. "run."u8, 0, .. "js"u8]));
+        Assert.Equal("\u0440un.js", Name([4, 0x40, 0x40, .. "un."u8, 0, .. "js"u8]));
+        Assert.Equal("\u4E2Dun.js", Name([4, 0x80, 0x2D, 0x4E, .. "un."u8, 0, .. "js"u8]));
+        Assert.Equal("note.js", Name([4, 0xC0, 3, .. "js"u8]));
+        Assert.Equal("note.txt", Name([]));
+    }
+
+    /// <summary>What belongs to a file but is not its content: data under another name, and a link instead of the file.</summary>
+    [Fact]
+    public void HiddenPartsOfARarFile_AreReported()
+    {
+        static StaticArtifactAnalysisResult With(params byte[] block) => Analyzer.Analyze("a.rar", [.. NewRar("a.txt", 0, 0)[..^8], .. block, 0, 0, 0, 0, 3, 5, 0, 0]);
+        byte[] Service(string name) => [0, 0, 0, 0, (byte)(9 + name.Length), 3, 2, 5, 0, 5, 0, 0, 1, (byte)name.Length, .. Encoding.ASCII.GetBytes(name), .. "hello"u8];
+
+        Assert.Equal(ThreatVerdict.Benign, With().Verdict);
+        Assert.Equal(ThreatVerdict.Benign, With(Service("CMT")).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, With(Service("STM")).Verdict);
+
+        // A link that leads to another computer
+        byte[] extra = [9, 5, 2, 0, 5, .. "\\\\a\\b"u8];
+        byte[] link = [2, 1, (byte)extra.Length, 0, 0, 0, 0, 1, 5, .. "b.txt"u8, .. extra];
+        Assert.Equal(ThreatVerdict.Unknown, With([0, 0, 0, 0, (byte)link.Length, .. link]).Verdict);
+
+        // The size of a file counts even when the mark that says so is missing
+        var archive = OldRar("a.txt", 0x30, 0);
+        archive[7 + 13 + 4] = 0;
+        Assert.Equal("a.txt", Assert.Single(RarFile.Read(archive)).Name);
+    }
+
+    /// <summary>The names of the cabinets around this one are in front of the list, and a file can go on in the next one.</summary>
+    [Fact]
+    public void CabinetOfASeries_IsReadAsFarAsItGoes()
+    {
+        byte[] Cabinet(byte flags, byte folder, params byte[] names)
+        {
+            byte start = (byte)(36 + names.Length), files = (byte)(start + 8), data = (byte)(files + 22);
+            return [.. "MSCF"u8, .. new byte[12], files, 0, 0, 0, .. new byte[4], 3, 1, 1, 0, 1, 0, flags, 0, .. new byte[4], .. names,
+                data, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, folder, folder == 0 ? (byte)0 : (byte)0xFF, .. new byte[4], 0x20, 0, .. "a.txt\0"u8, 0, 0, 0, 0, 5, 0, 5, 0, .. "hello"u8];
+        }
+
+        Assert.Equal(Tiny, Assert.Single(Analyzer.Analyze("a.cab", Cabinet(0, 0)).Attachments!).Sha256);
+        Assert.Equal(Tiny, Assert.Single(Analyzer.Analyze("a.cab", Cabinet(3, 0, [.. "p\0q\0n\0m\0"u8])).Attachments!).Sha256);
+        Assert.Equal(ThreatVerdict.Unknown, Analyzer.Analyze("a.cab", Cabinet(0, 0xFE)).Verdict);
+    }
+
+    /// <summary>Numbers in the list of files that nothing in the rest of it can live up to.</summary>
+    [Fact]
+    public void HugeCountsInA7ZipFile_ReserveNothing()
+    {
+        // 1,000 streams with 100,000 files each
+        byte[] number = [0xC1, 0xA0, 0x86];
+        byte[] list = [1, 4, 7, 0x0B, 0x83, 0xE8, 0, .. Enumerable.Repeat<byte[]>([1, 1, 0], 1000).SelectMany(b => b), 0x0C, .. new byte[1000], 0, 8, 0x0D, .. Enumerable.Repeat(number, 1000).SelectMany(b => b), 0x0A, 1, 0, 0, 0];
+        byte[] archive = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4, .. new byte[12], .. BitConverter.GetBytes((long)list.Length), 0, 0, 0, 0, .. list];
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal(ThreatVerdict.Unknown, Analyzer.Analyze("a.7z", archive).Verdict);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 50_000_000);
+    }
+
+    /// <summary>Each block of eight bytes can ask for a table of megabytes.</summary>
+    [Fact]
+    public void ManySmallBlocks_TakeLittleTime()
+    {
+        byte[] Blocks(byte settings) => [.. Enumerable.Repeat<byte[]>([0xE0, 0, 0, 0, 4, settings, 0, 0, 0, 0, 0], 50_000).SelectMany(b => b), 0];
+        var clock = Stopwatch.StartNew();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Throws<InvalidDataException>(() => LzmaDecoder.DecodeBlocks(Blocks((((4 * 5) + 4) * 9) + 8), 1_000_000));
+        Assert.Throws<InvalidDataException>(() => LzmaDecoder.DecodeBlocks(Blocks(93), 1_000_000));
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 20_000_000);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
+    }
+
     /// <summary>The names say what is in an archive that cannot be unpacked.</summary>
     [Theory]
     [InlineData(5, 0x180, 0, "could not be read completely")]
@@ -125,10 +236,12 @@ public sealed class ArchiveFormatTests
         return [.. "Rar!\u001A\u0007\u0001\0"u8, .. Block([1, 0, 0], []), .. Block(file, "hello"u8.ToArray()), .. Block([5, 0, 0], [])];
     }
 
-    private static byte[] OldRar(string name, byte method, ushort flags)
+    private static byte[] OldRar(string name, byte method, ushort flags) => OldRar(Encoding.ASCII.GetBytes(name), method, flags);
+
+    private static byte[] OldRar(byte[] name, byte method, ushort flags)
     {
         static byte[] Block(byte kind, int flags, byte[] body, byte[] data) => [0, 0, kind, (byte)flags, (byte)(flags >> 8), (byte)(body.Length + 7), 0, .. body, .. data];
-        byte[] file = [5, 0, 0, 0, 5, 0, 0, 0, 2, .. new byte[8], 29, method, (byte)name.Length, 0, .. new byte[4], .. Encoding.UTF8.GetBytes(name)];
+        byte[] file = [5, 0, 0, 0, 5, 0, 0, 0, 2, .. new byte[8], 29, method, (byte)name.Length, 0, .. new byte[4], .. name];
         return [.. "Rar!\u001A\u0007\0"u8, .. Block(0x73, 0, new byte[6], []), .. Block(0x74, 0x8000 | flags, file, "hello"u8.ToArray()), .. Block(0x7B, 0, [], [])];
     }
 }

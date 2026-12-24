@@ -13,26 +13,38 @@ internal static class OfficeXml
 {
     private const int MaxFiles = 500;
     private const int MaxDepth = 1000;
-    private const int MaxLength = 16 * 1024 * 1024;
 
     /// <summary>The first element decides, as it does for Office. Its namespace can be mentioned anywhere else as well.</summary>
-    public static bool IsOfficeXml(byte[] file) => OfficeText.IsMarkup(file) && OfficeText.ReadRoot(new MemoryStream(file, writable: false)) is
-        ("wordDocument", "http://schemas.microsoft.com/office/word/2003/wordml") or
-        ("package", "http://schemas.microsoft.com/office/2006/xmlPackage") or
-        ("Workbook", "urn:schemas-microsoft-com:office:spreadsheet");
+    public static bool IsOfficeXml(string xml)
+    {
+        var root = (Name: string.Empty, Namespace: string.Empty);
+        XmlText.ForEach(xml, reader =>
+        {
+            root = reader.NodeType == XmlNodeType.Element ? (reader.LocalName, reader.NamespaceURI) : root;
+            return root.Name.Length > 0;
+        });
+        return root is
+            ("wordDocument", "http://schemas.microsoft.com/office/word/2003/wordml") or
+            ("package", "http://schemas.microsoft.com/office/2006/xmlPackage") or
+            ("Workbook", "urn:schemas-microsoft-com:office:spreadsheet");
+    }
 
-    public static OfficeContents Read(byte[] content, AnalysisBudget budget)
+    public static OfficeContents Read(XmlContents xml, AnalysisBudget budget)
     {
         var listing = new StringBuilder();
         var targets = new StringBuilder();
         var text = new StringBuilder();
         var files = new List<(string, Func<Stream>?)>();
-        var length = Math.Min(content.Length, MaxLength);
-        var isComplete = length == content.Length & OfficeText.Read(new MemoryStream(content, 0, length, writable: false), listing, targets, text);
+        bool isComplete;
+        using (var reader = XmlText.Open(xml.Text))
+        {
+            isComplete = OfficeText.Read(reader, listing, targets, text, budget) && xml.IsComplete;
+        }
+
         var holdsPage = false;
         try
         {
-            using var reader = XmlReader.Create(new MemoryStream(content, 0, length, writable: false), OfficeText.Settings);
+            using var reader = XmlText.Open(xml.Text);
             var name = string.Empty;
 
             // Reading the Base64 text of an element ends on the node behind it
@@ -96,7 +108,7 @@ internal static class OfficeXml
             Listing = listing.ToString(),
             Files = files,
             HoldsPage = holdsPage,
-            Gap = isComplete ? null : $"Parts of the document are damaged or beyond the limit of {MaxLength >> 20} MB, so something in it {AnalysisGap.Marker}."
+            Gap = isComplete ? null : $"Parts of the document are damaged or beyond the limit of {XmlText.MaxLength >> 20} MB, so something in it {AnalysisGap.Marker}."
         };
     }
 

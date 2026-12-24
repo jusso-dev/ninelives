@@ -36,6 +36,7 @@ internal static class ArchiveFiles
     public const string OfficeDocument = "Office Open XML Document (OOXML)";
 
     private const int MaxListed = 2000;
+    private const int MaxParts = 10_000;
     private const int MaxJoinedZips = 10;
     private const int ZipEnd = 22;
     private const int TarBlock = 512;
@@ -44,7 +45,7 @@ internal static class ArchiveFiles
     public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or OfficeDocument;
 
     public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget) =>
-        Read(Open(type, archiveName, archive), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
+        Read(Open(type, archiveName, archive, budget), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
 
     /// <param name="alternative">Another way to open a file that is damaged.</param>
     public static IEnumerable<ArchivedFile> Read(IEnumerable<(string Name, Func<Stream>? Open)> source, AnalysisBudget budget, Func<Stream>? alternative = null)
@@ -110,6 +111,10 @@ internal static class ArchiveFiles
     /// </summary>
     public static bool EndsLikeAZip(ReadOnlySpan<byte> content) =>
         IndexOfZipEnd(content) is var end and >= 0 && content.Slice(end + 10, 2) is not [0, 0];
+
+    /// <summary>True when nothing follows the ZIP file, which says itself how long the comment at its end is.</summary>
+    public static bool IsZipToTheEnd(ReadOnlySpan<byte> content) =>
+        IndexOfZipEnd(content) is var end and >= 0 && end + ZipEnd + BinaryPrimitives.ReadUInt16LittleEndian(content[(end + 20)..]) >= content.Length;
 
     /// <summary>
     /// Opens the ZIP files in a file, the last one first. When several are joined, programs disagree about which one they
@@ -188,7 +193,7 @@ internal static class ArchiveFiles
         exception is InvalidDataException or IOException or NotSupportedException or ArgumentException or FormatException or InvalidOperationException or OverflowException or IndexOutOfRangeException;
 
     /// <returns>The files, with null instead of a way to open those that are protected with a password.</returns>
-    private static IEnumerable<(string Name, Func<Stream>? Open)> Open(string type, string archiveName, byte[] archive)
+    private static IEnumerable<(string Name, Func<Stream>? Open)> Open(string type, string archiveName, byte[] archive, AnalysisBudget budget)
     {
         switch (type)
         {
@@ -196,8 +201,15 @@ internal static class ArchiveFiles
                 foreach (var zip in OpenZips(archive))
                 {
                     var isDocument = OfficeText.IsDocument(zip);
+                    var parts = 0;
                     foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0))
                     {
+                        // Each part is opened to see what it is, and a list can name the same one again and again
+                        if (isDocument && (++parts > MaxParts || budget.IsOutOfTime))
+                        {
+                            throw new InvalidDataException("The document has too many parts.");
+                        }
+
                         // The parts of a document are read as a whole elsewhere. Anything else in it is a file of its own.
                         if (entry.IsEncrypted || !isDocument || !IsDocumentPart(entry))
                         {
@@ -288,7 +300,8 @@ internal static class ArchiveFiles
             var content = new ArraySegment<byte>(archive, (int)start, (int)size);
             switch ((char)header.Span[156])
             {
-                case '\0' or '0' or '7':
+                // Programs that do not know a kind take it for a file. These are links, folders, devices and what is said about others.
+                case not ('1' or '2' or '3' or '4' or '5' or '6' or 'g' or 'x' or 'L' or 'K' or 'V'):
                     yield return (Path.GetFileName(longName ?? Text(header.Span[..100])), () => new MemoryStream(content.Array!, content.Offset, content.Count, writable: false));
                     longName = null;
                     isEmpty = false;

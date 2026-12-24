@@ -203,16 +203,20 @@ internal static partial class RtfDocument
                 if (ended is { IsStart: true, Target: Target.Field })
                 {
                     group.LinkTarget = Hyperlink().Match(ended.Field!.ToString()) is { Success: true } link ? link.Groups[1].Value : null;
-                    AddPiece(Target.Field, ended.Field, commands, listing);
+                    AddPiece(Target.Field, ended.Field, commands, listing, budget);
                 }
                 else if (ended.IsStart && pieces.TryGetValue(ended.Target, out var piece))
                 {
-                    AddPiece(ended.Target, piece, commands, listing);
+                    AddPiece(ended.Target, piece, commands, listing, budget);
                 }
 
-                if (ended.LinkStart >= 0 && links.Count < MaxLinks)
+                if (ended.LinkTarget is null)
                 {
-                    links.Add(new HtmlLink(ended.LinkTarget!, text.ToString(ended.LinkStart, Math.Min(MaxLinkText, text.Length - ended.LinkStart)).Trim()));
+                    // Another field has begun in the text of the link
+                }
+                else if (ended.LinkStart >= 0 && links.Count < MaxLinks)
+                {
+                    links.Add(new HtmlLink(ended.LinkTarget, text.ToString(ended.LinkStart, Math.Min(MaxLinkText, text.Length - ended.LinkStart)).Trim()));
                 }
                 else if (ended.LinkStart >= 0)
                 {
@@ -357,22 +361,22 @@ internal static partial class RtfDocument
         // What is still open at the end counts as well
         foreach (var open in groups.Prepend(group).Where(g => g is { IsStart: true, Target: Target.Field }))
         {
-            AddPiece(Target.Field, open.Field!, commands, listing);
+            AddPiece(Target.Field, open.Field!, commands, listing, budget);
         }
 
         foreach (var (target, piece) in pieces)
         {
-            AddPiece(target, piece, commands, listing);
+            AddPiece(target, piece, commands, listing, budget);
         }
 
         var files = new List<(string, Func<Stream>?)>();
         var isUnreadable = false;
         foreach (var embedded in objects)
         {
-            var found = ReadObjects(CollectionsMarshal.AsSpan(embedded.Certain.Bytes), listing);
+            var found = ReadObjects(CollectionsMarshal.AsSpan(embedded.Certain.Bytes), listing, budget);
             if (embedded.All is not null)
             {
-                found.AddRange(ReadObjects(CollectionsMarshal.AsSpan(embedded.All.Bytes), listing));
+                found.AddRange(ReadObjects(CollectionsMarshal.AsSpan(embedded.All.Bytes), listing, budget));
             }
 
             isUnreadable |= found.Count == 0;
@@ -397,7 +401,7 @@ internal static partial class RtfDocument
         };
     }
 
-    private static void AddPiece(Target target, StringBuilder piece, StringBuilder commands, StringBuilder listing)
+    private static void AddPiece(Target target, StringBuilder piece, StringBuilder commands, StringBuilder listing, AnalysisBudget budget)
     {
         var value = piece.ToString().Trim();
         if (value.Length > 0)
@@ -413,22 +417,23 @@ internal static partial class RtfDocument
         {
             listing.Append("object class: ").Append(ArchiveInspector.Printable(value)).Append('\n');
         }
-        else if (target == Target.Template && IsRemote(value))
+        else if (target == Target.Template && value.Length > 0)
         {
-            listing.Append("external attachedTemplate: ").Append(ArchiveInspector.Printable(value)).Append('\n');
+            OfficeText.AddTarget("attachedTemplate", value, listing, budget);
         }
 
         piece.Clear();
     }
 
-    /// <summary>True for an address on another computer. Windows takes either slash.</summary>
-    public static bool IsRemote(string address) => RemoteAddress().IsMatch(address);
+    /// <summary>True for an address on the web or on another computer.</summary>
+    public static bool IsRemote(string address) =>
+        (WebAddress().Match(address) is { Success: true } web && !web.Groups[1].Value.Equals("file", StringComparison.OrdinalIgnoreCase)) || NetworkShare.IsShare(address);
 
     /// <summary>
     /// Reads the containers for objects from before OLE 2: a version, whether it is a link, three names and the data.
     /// Attackers damage them, because Word hardly looks at them, so a compound file is found without one, too.
     /// </summary>
-    private static List<(string Name, byte[] Content)> ReadObjects(ReadOnlySpan<byte> data, StringBuilder listing)
+    private static List<(string Name, byte[] Content)> ReadObjects(ReadOnlySpan<byte> data, StringBuilder listing, AnalysisBudget budget)
     {
         const string unnamed = "embedded object";
         const int linked = 1;
@@ -447,7 +452,7 @@ internal static partial class RtfDocument
             listing.Append("object class: ").Append(ArchiveInspector.Printable(className)).Append('\n');
             if (IsRemote(topic))
             {
-                listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(topic)).Append('\n');
+                OfficeText.AddTarget("oleObject", topic, listing, budget);
             }
 
             var name = className.Length > 0 ? className : unnamed;
@@ -456,7 +461,7 @@ internal static partial class RtfDocument
                 // The share that a letter for a drive stands for
                 if (ReadName(data, ref at) is { } network && IsRemote(network))
                 {
-                    listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(network)).Append('\n');
+                    OfficeText.AddTarget("oleObject", network, listing, budget);
                 }
 
                 const int updateOptions = 8;
@@ -517,6 +522,6 @@ internal static partial class RtfDocument
     [GeneratedRegex(@"^\s*HYPERLINK(?>\s+\\(?:[lot]\s+(?:""[^""]*""|[^""\s]+)|[a-km-np-su-z]))*\s+""?([^""\s\\][^""\s]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Hyperlink();
 
-    [GeneratedRegex(@"\w\w:[\\/]{2}|^\s*[\\/]{2}[^\\/?.]", RegexOptions.CultureInvariant)]
-    private static partial Regex RemoteAddress();
+    [GeneratedRegex(@"\b(\w{2,20}):[\\/]{2}", RegexOptions.CultureInvariant)]
+    private static partial Regex WebAddress();
 }

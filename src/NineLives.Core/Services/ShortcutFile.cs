@@ -26,12 +26,13 @@ internal static partial class ShortcutFile
         Unicode = 0x80
     }
 
-    public static OfficeContents Read(byte[] file)
+    public static OfficeContents Read(byte[] file, AnalysisBudget budget)
     {
         var targets = new List<string>();
         var icons = new List<string>();
         var arguments = string.Empty;
         var machine = string.Empty;
+        var hasUnknown = false;
         var rest = 0;
         string? gap = null;
         try
@@ -41,7 +42,7 @@ internal static partial class ShortcutFile
             if (flags.HasFlag(Has.TargetItems))
             {
                 var length = Short(file, at);
-                targets.Add(ReadItems(file.AsSpan(at + 2, length)));
+                ReadItems(file.AsSpan(at + 2, length), targets, ref hasUnknown);
                 at += 2 + length;
             }
 
@@ -71,7 +72,7 @@ internal static partial class ShortcutFile
                 }
             }
 
-            rest = ReadBlocks(file, at, targets, icons, ref machine);
+            rest = ReadBlocks(file, at, targets, icons, ref machine, ref hasUnknown);
         }
         catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
         {
@@ -79,17 +80,17 @@ internal static partial class ShortcutFile
         }
 
         targets = [.. targets.Select(t => t.Trim(' ', '\0')).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
-        var starts = targets.FirstOrDefault(t => Interpreter().IsMatch(t)) ?? targets.FirstOrDefault(t => FullPath().IsMatch(t)) ?? targets.FirstOrDefault() ?? string.Empty;
+        var starts = targets.FirstOrDefault(WindowsProgram.IsInterpreter) ?? targets.FirstOrDefault(t => FullPath().IsMatch(t)) ?? targets.FirstOrDefault() ?? string.Empty;
 
         // The command line ignores this sign, which breaks up every word that a scanner looks for
         var command = $"{starts} {arguments}".Trim().Replace("^", string.Empty, StringComparison.Ordinal);
         var listing = new StringBuilder();
-        if (arguments.Length > 0 && (Interpreter().IsMatch(starts) || Interpreter().IsMatch(command[Math.Min(starts.Length, command.Length)..])))
+        if (arguments.Length > 0 && (WindowsProgram.IsInterpreter(starts) || WindowsProgram.IsStartedBy(arguments.Replace("^", string.Empty, StringComparison.Ordinal))))
         {
             listing.Append(WindowsFile.Command).Append(ArchiveInspector.Printable(Shorten(command))).Append('\n');
         }
 
-        var opensShare = WindowsFile.AddShares(targets.Concat(icons), listing);
+        var opensShare = NetworkShare.Add(targets.Concat(icons), budget.OwnDomains, listing);
 
         var notes = new List<string>();
         if (command.Length > 0)
@@ -103,8 +104,10 @@ internal static partial class ShortcutFile
         }
 
         gap ??= command.Length == 0 ? $"The shortcut does not name a file, so what it opens {AnalysisGap.Marker}."
-            : arguments.Length > 0 || targets.Any(t => t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || StaticArtifactAnalyzer.IsProgramName(t)) ? $"The shortcut starts a program that is not part of it, so what that does {AnalysisGap.Marker}."
-            : opensShare;
+            : arguments.Length > 0 || targets.Any(t => ScriptName().IsMatch(t) || StaticArtifactAnalyzer.IsProgramName(t)) ? $"The shortcut starts a program that is not part of it, so what that does {AnalysisGap.Marker}."
+            : opensShare ? $"The shortcut opens something on another computer, so what that is {AnalysisGap.Marker}."
+            : hasUnknown ? $"A part of the shortcut is in a form that is not known, so what it opens {AnalysisGap.Marker}."
+            : null;
         return OfficeContents.None with
         {
             Texts = [Encoding.UTF8.GetBytes(string.Join('\n', [command, .. targets, .. icons]))],
@@ -118,7 +121,7 @@ internal static partial class ShortcutFile
     }
 
     /// <summary>The folders and the file as Explorer knows them, one item each.</summary>
-    private static string ReadItems(ReadOnlySpan<byte> items)
+    private static void ReadItems(ReadOnlySpan<byte> items, List<string> targets, ref bool hasUnknown)
     {
         const int kindOffset = 2;
         const int shortNameOffset = 14;
@@ -129,6 +132,9 @@ internal static partial class ShortcutFile
             at += length;
             switch (item[kindOffset] & 0x70)
             {
+                case 0x10 when item[kindOffset] == 0x1F:
+                    // The desktop, or another folder that only Explorer has
+                    break;
                 case 0x20:
                     path.Add(Text(item[(kindOffset + 1)..]).TrimEnd('\\'));
                     break;
@@ -139,10 +145,17 @@ internal static partial class ShortcutFile
                 case 0x40:
                     path.Add(Text(item[Math.Min(item.Length, 5)..]));
                     break;
+                default:
+                    // Addresses, control panels and what other programs add. Whatever can be read of them counts.
+                    hasUnknown = true;
+                    targets.AddRange(ReadableText().Matches(Encoding.Latin1.GetString(item)).Select(m => m.Value));
+                    targets.AddRange(ReadableText().Matches(Encoding.Unicode.GetString(item[..(item.Length / 2 * 2)])).Select(m => m.Value));
+                    targets.AddRange(ReadableText().Matches(Encoding.Unicode.GetString(item[1..(1 + ((item.Length - 1) / 2 * 2))])).Select(m => m.Value));
+                    break;
             }
         }
 
-        return string.Join('\\', path.Where(p => p.Length > 0));
+        targets.Add(string.Join('\\', path.Where(p => p.Length > 0)));
     }
 
     /// <summary>The long name is in an extension behind the short one. Newer versions of Windows put more in front of it.</summary>
@@ -188,7 +201,7 @@ internal static partial class ShortcutFile
         {
             var share = info[(int)Number(info, 20)..];
             var path = $"{At(share, 8, false)}\\{ends[^1]}";
-            if ((kind & local) == 0 || NetworkShare.IsExternal(path))
+            if ((kind & local) == 0 || NetworkShare.IsExternal(path, []))
             {
                 targets.Add(path);
             }
@@ -198,12 +211,15 @@ internal static partial class ShortcutFile
     }
 
     /// <summary>Reads the additional data, and returns how much is behind it.</summary>
-    private static int ReadBlocks(byte[] file, int at, List<string> targets, List<string> icons, ref string machine)
+    private static int ReadBlocks(byte[] file, int at, List<string> targets, List<string> icons, ref string machine, ref bool hasUnknown)
     {
         const int minimum = 8;
         const uint environment = 0xA0000001;
         const uint iconEnvironment = 0xA0000007;
         const uint tracker = 0xA0000003;
+        const uint otherItems = 0xA000000C;
+        const uint firstKnown = 0xA0000001;
+        const uint lastKnown = 0xA000000C;
         const int ansiLength = 260;
         while (at + 4 <= file.Length && Number(file, at) is >= minimum and var length)
         {
@@ -220,6 +236,13 @@ internal static partial class ShortcutFile
                 machine = Text(block.Slice(16, 16));
             }
 
+            else if (signature == otherItems)
+            {
+                // Newer versions of Windows go by these
+                ReadItems(block[minimum..], targets, ref hasUnknown);
+            }
+
+            hasUnknown |= signature is < firstKnown or > lastKnown;
             at += (int)length;
         }
 
@@ -246,9 +269,11 @@ internal static partial class ShortcutFile
         return text.IndexOf('\0', StringComparison.Ordinal) is var end and >= 0 ? text[..end] : text;
     }
 
-    /// <summary>Programs that run what they are told, or fetch and start something.</summary>
-    [GeneratedRegex(@"\b(?:cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|bitsadmin|curl|conhost|forfiles|ftp|wmic|hh|msbuild|installutil|schtasks|bash|wsl|ssh|scp|python\w?|node|pcalua|cmstp|regasm|regsvcs|odbcconf|msdt|finger|tar|expand|control|scriptrunner|syncappvpublishingserver)(?:\.exe)?(?![\w.\\\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    public static partial Regex Interpreter();
+    [GeneratedRegex(@"[ -~\u00A0-\u024F]{4,}", RegexOptions.CultureInvariant)]
+    private static partial Regex ReadableText();
+
+    [GeneratedRegex(@"\.(?:exe|py|pyw|pyz|jar|msc|cpl|dll)[ .]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptName();
 
     /// <summary>Room for a few options. Whoever writes more blanks than that wants the rest to be out of sight.</summary>
     [GeneratedRegex(@"\s{60}", RegexOptions.CultureInvariant)]

@@ -159,7 +159,7 @@ builder.Services.AddSingleton<IPhishingInspector, PhishingInspector>();
 builder.Services.AddSingleton<IStaticArtifactAnalyzer>(services =>
 {
     var logger = services.GetRequiredService<ILogger<StaticArtifactAnalyzer>>();
-    return new StaticArtifactAnalyzer(services.GetRequiredService<IIocExtractor>(), ex => SecurityLogMessages.FileAnalysisFailed(logger, ex));
+    return new StaticArtifactAnalyzer(services.GetRequiredService<IIocExtractor>(), ex => SecurityLogMessages.FileAnalysisFailed(logger, ex), services.GetRequiredService<IOptions<DefenderOptions>>().Value.ProtectedDomains);
 });
 builder.Services.AddSingleton<IAuditHashChain, AuditHashChain>();
 

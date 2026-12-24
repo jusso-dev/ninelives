@@ -11,7 +11,7 @@ namespace NineLives.Core.Services;
 internal static class CabinetFile
 {
     private const int MaxUnpacked = 32 * 1024 * 1024;
-    private const long MaxWork = 3L * MaxUnpacked;
+    private const long MaxWork = 6L * MaxUnpacked;
 
     [Flags]
     private enum Has
@@ -46,7 +46,7 @@ internal static class CabinetFile
         var folderCount = Short(cabinet, 26);
         var workLeft = MaxWork;
         var opened = -1;
-        var unpacked = Array.Empty<byte>();
+        byte[]? unpacked = [];
         at = (int)Math.Min(cabinet.Length, Number(cabinet, 16));
         for (var files = Short(cabinet, 28); files > 0; files--)
         {
@@ -63,18 +63,19 @@ internal static class CabinetFile
 
                 if (opened != folder)
                 {
+                    // A damaged stream is not tried again for each file in it
                     var entry = folders + (folder * (8 + folderReserve));
-                    (unpacked, opened) = (Unpack(cabinet, (int)Math.Min(cabinet.Length, Number(cabinet, entry)), Short(cabinet, entry + 4), Short(cabinet, entry + 6) & 0x0F, blockReserve, (int)Math.Min(MaxUnpacked, workLeft)), folder);
-                    workLeft -= unpacked.Length;
+                    (unpacked, opened) = (null, folder);
+                    unpacked = Unpack(cabinet, (int)Math.Min(cabinet.Length, Number(cabinet, entry)), Short(cabinet, entry + 4), Short(cabinet, entry + 6) & 0x0F, blockReserve, ref workLeft);
                 }
 
-                return start + (long)length <= unpacked.Length ? new MemoryStream(unpacked, (int)start, (int)length, writable: false) : throw new InvalidDataException("The file is damaged, or behind too many others.");
+                return unpacked is not null && start + (long)length <= unpacked.Length ? new MemoryStream(unpacked, (int)start, (int)length, writable: false) : throw new InvalidDataException("The file is damaged, or behind too many others.");
             }
             );
         }
     }
 
-    private static byte[] Unpack(byte[] cabinet, int at, int blocks, int method, int reserve, int limit)
+    private static byte[] Unpack(byte[] cabinet, int at, int blocks, int method, int reserve, ref long workLeft)
     {
         const int stored = 0;
         const int likeZip = 1;
@@ -85,9 +86,12 @@ internal static class CabinetFile
         }
 
         using var output = new MemoryStream();
-        for (; blocks > 0 && output.Length < limit; blocks--)
+        for (; blocks > 0 && output.Length < MaxUnpacked && workLeft > 0; blocks--)
         {
+            // Blocks without any output cost something as well
+            const int costOfABlock = 32 * 1024;
             var (packed, unpacked) = (Short(cabinet, at + 4), Short(cabinet, at + 6));
+            workLeft -= costOfABlock + packed;
             at += headerLength + reserve;
             if (at + packed > cabinet.Length)
             {

@@ -14,11 +14,23 @@ internal static partial class OfficeText
     // Real documents stay below 100. The reader needs memory for every open element.
     private const int MaxDepth = 1000;
 
+    /// <summary>The rules need one line of a kind. A document can have millions of them.</summary>
+    public const int MaxListing = 1024 * 1024;
+
+    /// <summary>In front of something that is loaded from outside the organisation, which a rule looks for.</summary>
+    public const string External = "external ";
+
+    /// <summary>The same from a server of the organisation, which is only not part of the document.</summary>
+    public const string Internal = "internal ";
+
+    /// <summary>The line for the address in a field that shows a link, a picture or another document.</summary>
+    public const string FieldTarget = "address in a field: ";
+
     /// <summary>The line for an ActiveX control. Its settings are in a form that only the control itself understands.</summary>
     public const string Control = "object class: control ";
 
     /// <summary>A document type is ignored like Office ignores it. Entities it defines are an error further down.</summary>
-    public static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, CheckCharacters = false };
+    private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, CheckCharacters = false };
 
     /// <summary>True for Microsoft Office and OpenDocument files. Names of parts are not case-sensitive.</summary>
     public static bool IsDocument(ZipArchive archive) =>
@@ -67,7 +79,21 @@ internal static partial class OfficeText
     /// <param name="targets">Receives the addresses of external parts.</param>
     /// <param name="text">Receives everything that contains an address, one field or paragraph per line.</param>
     /// <returns>Whether the part could be read to its end, and nothing else has to read it.</returns>
-    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text)
+    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, AnalysisBudget budget)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(part, Settings);
+            return Read(reader, listing, targets, text, budget);
+        }
+        catch (Exception ex) when (ex is XmlException or InvalidDataException or IOException or NotSupportedException)
+        {
+            // Not even its beginning can be read
+            return false;
+        }
+    }
+
+    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, AnalysisBudget budget)
     {
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
@@ -75,7 +101,6 @@ internal static partial class OfficeText
         var isComplete = true;
         try
         {
-            using var reader = XmlReader.Create(part, Settings);
             while (reader.Read())
             {
                 if (reader.Depth > MaxDepth)
@@ -108,11 +133,11 @@ internal static partial class OfficeText
                                 listing.Append(Control).Append(ArchiveInspector.Printable(reader.GetAttribute("classid", reader.NamespaceURI) ?? string.Empty)).Append('\n');
                                 break;
                             case "Relationship":
-                                AddRelationship(reader, listing, targets);
+                                AddRelationship(reader, listing, targets, budget);
                                 break;
                             case "attachedTemplate" or "sourceFileName" when reader.GetAttribute("val", reader.NamespaceURI) is { } address && RtfDocument.IsRemote(address):
                                 // Without a relationship in the format of Word 2003
-                                listing.Append(element == "attachedTemplate" ? "external attachedTemplate: " : "external frame: ").Append(ArchiveInspector.Printable(address)).Append('\n');
+                                AddTarget(element == "attachedTemplate" ? element : "frame", address, listing, budget);
                                 break;
                         }
 
@@ -145,12 +170,29 @@ internal static partial class OfficeText
         return isComplete;
     }
 
-    private static void AddRelationship(XmlReader reader, StringBuilder listing, StringBuilder targets)
+    /// <summary>
+    /// Lists what a document loads. Word also notes where a template on this computer is, and organisations keep theirs on
+    /// their own servers, neither of which is unusual.
+    /// </summary>
+    public static void AddTarget(string kind, string target, StringBuilder listing, AnalysisBudget budget)
+    {
+        if (listing.Length > MaxListing)
+        {
+            return;
+        }
+
+        var place = NetworkShare.IsShare(target) ? NetworkShare.IsExternal(target, budget.OwnDomains) ? External : Internal
+            : RtfDocument.IsRemote(target) ? External
+            : "local ";
+        listing.Append(place).Append(ArchiveInspector.Printable(kind)).Append(": ").Append(ArchiveInspector.Printable(target)).Append('\n');
+    }
+
+    private static void AddRelationship(XmlReader reader, StringBuilder listing, StringBuilder targets, AnalysisBudget budget)
     {
         if (string.Equals(reader.GetAttribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase) && reader.GetAttribute("Target") is { Length: > 0 } target)
         {
             var type = reader.GetAttribute("Type") ?? string.Empty;
-            listing.Append("external ").Append(ArchiveInspector.Printable(type[(type.LastIndexOf('/') + 1)..])).Append(": ").Append(ArchiveInspector.Printable(target)).Append('\n');
+            AddTarget(type[(type.LastIndexOf('/') + 1)..], target, listing, budget);
             targets.Append(target).Append('\n');
         }
     }
@@ -163,9 +205,9 @@ internal static partial class OfficeText
             {
                 AddField(new StringBuilder(reader.Value), listing, text);
             }
-            else if (reader.LocalName.Equals("formula", StringComparison.OrdinalIgnoreCase) && DdeFormula().IsMatch(reader.Value))
+            else if (reader.LocalName.Equals("formula", StringComparison.OrdinalIgnoreCase))
             {
-                AddField(new StringBuilder("DDE ").Append(reader.Value), listing, text);
+                AddFormula(reader.Value, listing);
             }
             else if (reader.Prefix != "xmlns" && reader.Name != "xmlns" && reader.Value.Contains("://", StringComparison.Ordinal))
             {
@@ -176,6 +218,15 @@ internal static partial class OfficeText
         reader.MoveToElement();
     }
 
+    /// <summary>Lists a formula that gets its value from another program, which Excel starts when it is not running.</summary>
+    public static void AddFormula(string formula, StringBuilder listing)
+    {
+        if (listing.Length <= MaxListing && DdeFormula().IsMatch(formula))
+        {
+            listing.Append("office field: DDE ").Append(ArchiveInspector.Printable(formula.Trim())).Append('\n');
+        }
+    }
+
     public static void AddField(StringBuilder field, StringBuilder listing, StringBuilder text)
     {
         if (field.Length == 0)
@@ -184,7 +235,13 @@ internal static partial class OfficeText
         }
 
         var instruction = field.ToString();
-        if (DdeField().IsMatch(instruction))
+        if (listing.Length <= MaxListing && LoadingField().Match(instruction) is { Success: true } loading)
+        {
+            // A backslash is written twice in the command of a field
+            listing.Append(FieldTarget).Append(ArchiveInspector.Printable(loading.Groups[1].Value.Replace(@"\\", @"\", StringComparison.Ordinal))).Append('\n');
+        }
+
+        if (listing.Length <= MaxListing && DdeField().IsMatch(instruction))
         {
             listing.Append("office field: ").Append(ArchiveInspector.Printable(instruction.Trim())).Append('\n');
         }
@@ -207,9 +264,15 @@ internal static partial class OfficeText
         }
     }
 
-    /// <summary>A program, a bar and a topic in Excel ("=cmd|'/c calc'!A0"), or the function for it in LibreOffice.</summary>
-    [GeneratedRegex(@"^[\s=+\-@]*(?:\w{1,20}:=)?\s*(?:'?[\w.:\\ \-]{1,200}\||DDE\()", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    public static partial Regex DdeFormula();
+    /// <summary>
+    /// A program, a bar, a topic and an exclamation mark ("=cmd|'/c calc'!A0"), anywhere in a formula, or the function for
+    /// it in LibreOffice.
+    /// </summary>
+    [GeneratedRegex(@"(?<![\w.|])[A-Za-z_][\w.\\:]{0,60}'?\|(?:'[^'\n]{0,1000}'|[^\s'|,;!""]{1,200})!|\bDDE\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DdeFormula();
+
+    [GeneratedRegex(@"^\s*(?:INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|HYPERLINK|LINK|RD)\b[^""]{0,200}""?([^""\n]{3,1000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LoadingField();
 
     [GeneratedRegex(@"^\W*DDE(?:AUTO)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DdeField();

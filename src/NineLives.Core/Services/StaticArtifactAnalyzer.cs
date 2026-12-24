@@ -27,6 +27,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string OfficeXmlType = "Office XML Document";
     private const string ShortcutType = "Internet Shortcut";
     private const string LnkType = "Windows Shortcut (LNK)";
+    private const string UnknownType = "Unknown Binary";
     private const string CalendarType = "Calendar Invitation";
     private const string WebArchiveType = "Web Archive (MHTML)";
     private const string HtmlType = "HTML / Script Document";
@@ -40,12 +41,15 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private readonly string[] _indicators;
     private readonly SearchValues<string> _indicatorSearch;
     private readonly Action<Exception>? _onError;
+    private readonly IReadOnlyCollection<string> _ownDomains = [];
 
     /// <param name="onError">Learns about files that made the analysis fail. The result only says that it did.</param>
-    public StaticArtifactAnalyzer(IIocExtractor iocExtractor, Action<Exception>? onError = null)
+    /// <param name="ownDomains">The domains of the organisation, whose servers are nothing unusual in a file.</param>
+    public StaticArtifactAnalyzer(IIocExtractor iocExtractor, Action<Exception>? onError = null, IReadOnlyCollection<string>? ownDomains = null)
         : this(iocExtractor, BuiltInRules)
     {
         _onError = onError;
+        _ownDomains = ownDomains ?? [];
     }
 
     internal StaticArtifactAnalyzer(IIocExtractor iocExtractor, IReadOnlyList<StaticYaraRule> rules)
@@ -65,7 +69,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         await Slots.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return Analyze(fileName, content, depth: 0, new AnalysisBudget());
+            return Analyze(fileName, content, depth: 0, new AnalysisBudget { OwnDomains = _ownDomains });
         }
         finally
         {
@@ -73,7 +77,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
     }
 
-    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content.ToArray(), depth: 0, new AnalysisBudget());
+    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) =>
+        Analyze(fileName, content.ToArray(), depth: 0, new AnalysisBudget { OwnDomains = _ownDomains });
 
     /// <summary>
     /// One file that nobody thought of must not take the results of all others with it, and no server error either: then
@@ -109,6 +114,32 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     internal const string StoppedFinding = "The analysis of this file stopped with an error";
 
+    /// <summary>
+    /// Runs the steps of an analysis one by one. An error in one of them must not cost what the others have found, because
+    /// then a crafted part would hide the rest.
+    /// </summary>
+    private sealed class Steps(Action<Exception>? onError)
+    {
+        private string? _error;
+
+        public IEnumerable<string> Findings => _error is null ? [] : [$"{StoppedFinding} ({_error}), so something in it {AnalysisGap.Marker}."];
+
+        public T Run<T>(Func<T> step, T otherwise)
+        {
+            try
+            {
+                return step();
+            }
+            catch (Exception ex)
+            {
+                // What the step needed in memory is free again here
+                onError?.Invoke(ex);
+                _error ??= ex.GetType().Name;
+                return otherwise;
+            }
+        }
+    }
+
     /// <param name="embedded">An object that is spread over the container it is in, so there is no file and no hash.</param>
     private StaticArtifactAnalysisResult AnalyzeFile(string fileName, byte[] file, int depth, AnalysisBudget budget, CompoundFile.Storage? embedded)
     {
@@ -120,11 +151,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var sha1 = embedded is null ? Convert.ToHexStringLower(SHA1.HashData(file)) : string.Empty;
         var md5 = embedded is null ? Convert.ToHexStringLower(MD5.HashData(file)) : string.Empty;
 
+        var steps = new Steps(_onError);
+
         // Browsers, mail clients and script hosts read UTF-16 like any other text
-        var content = OfficeXml.IsWrapped(file) ? OfficeXml.Unwrap(file, budget) ?? file
+        var content = steps.Run(() => OfficeXml.IsWrapped(file) ? OfficeXml.Unwrap(file, budget) ?? file
             : ReadUtf16(file) is { } text ? Encoding.UTF8.GetBytes(text)
-            : file;
-        var types = embedded is null ? DetectFileTypes(safeFileName, content, file) : [OleType];
+            : file, file);
+        var (types, xml) = embedded is null ? steps.Run(() => DetectFileTypes(safeFileName, content, file), ([UnknownType], null)) : ([OleType], null);
         var detectedType = types[0];
         var entropy = Math.Round(ComputeShannonEntropy(file), 4);
         var isHighEntropy = entropy >= HighEntropyThreshold;
@@ -134,32 +167,35 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return AnalyzeEmail(safeFileName, detectedType, file.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
         }
 
-        var compound = types.Contains(OleType) ? CompoundFile.Open(content) : null;
-        if (compound is not null && detectedType == OleType && OutlookMessage.Read(compound, budget) is { } outlookMessage)
+        var compound = types.Contains(OleType) ? steps.Run(() => CompoundFile.Open(content), null) : null;
+        if (compound is not null && detectedType == OleType && steps.Run(() => OutlookMessage.Read(compound, budget), null) is { } outlookMessage)
         {
             return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
 
         var carvedText = CarvePrintableStrings(content);
-        string? archivedPage = null;
-        var isInstaller = detectedType == OleType && IsInstaller(content, safeFileName);
-        var rawText = carvedText;
-        var office = embedded is not null ? LegacyOffice.Read(embedded, budget)
-            : types.Contains(RtfType) ? RtfDocument.Read(content, budget)
-            : detectedType == OfficeXmlType ? OfficeXml.Read(file, budget)
-            : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
-            : detectedType == LnkType ? ShortcutFile.Read(content)
-            : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
-            : detectedType is "Plain Text" or WindowsFile.RemoteDesktop or WindowsFile.Registry or WindowsFile.Query or WindowsFile.Sylk or WindowsFile.Settings ? WindowsFile.Read(detectedType, safeFileName, carvedText)
-            : detectedType is ShortcutType or CalendarType ? ReadAddresses(carvedText)
-            : detectedType == ArchiveFiles.OneNote ? OfficeContents.None with { Listing = string.Concat(OneNoteFile.FindNames(content).Select(ArchiveInspector.Entry)) }
-            : OfficeContents.None;
+        var extension = ExtensionOf(safeFileName);
         if (detectedType == CalendarType)
         {
             // Long lines are folded, which cuts addresses in two
-            carvedText = FoldedLine().Replace(carvedText, string.Empty);
+            carvedText = steps.Run(() => FoldedLine().Replace(carvedText, string.Empty), carvedText);
         }
-        else if (office.Text is not null)
+
+        string? archivedPage = null;
+        var isInstaller = detectedType == OleType && IsInstaller(content, safeFileName);
+        var rawText = carvedText;
+        var office = steps.Run(() => embedded is not null ? LegacyOffice.Read(embedded, budget)
+            : types.Contains(RtfType) ? RtfDocument.Read(content, budget)
+            : detectedType == OfficeXmlType ? OfficeXml.Read(xml!, budget)
+            : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
+            : types.Contains(LnkType) ? ShortcutFile.Read(content, budget)
+            : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
+            : WindowsFile.Is(detectedType) ? WindowsFile.Read(detectedType, extension, DecodeText(content), budget)
+            : detectedType is ShortcutType or CalendarType ? ReadAddresses(rawText, budget)
+            : detectedType == ArchiveFiles.OneNote ? OfficeContents.None with { Listing = OneNoteFile.List(content, budget) }
+            : detectedType == WebArchiveType ? ReadWebArchive(content, out archivedPage)
+            : OfficeContents.None, OfficeContents.None);
+        if (office.Text is not null)
         {
             carvedText = office.Text;
         }
@@ -167,65 +203,60 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             carvedText = $"{carvedText}\n{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t, isWhole: true)))}";
         }
-        else if (detectedType == WebArchiveType && EmailParser.ParseWebArchive(content) is var webArchive)
+        else if (archivedPage is not null)
         {
-            // The page itself is encoded for transport, which hides nothing
-            archivedPage = webArchive.Html.Length > 0 ? webArchive.Html : null;
             carvedText = $"{carvedText}\n{archivedPage}";
-            office = office with
-            {
-                Files = [.. webArchive.Attachments.Select(a => (a.Name, (Func<Stream>?)ArchiveFiles.InMemory(a.Content)))],
-                Gap = webArchive.IsIncomplete ? $"The web archive has more parts than are read, so something in it {AnalysisGap.Marker}." : null
-            };
         }
 
         var pageText = archivedPage ?? carvedText;
-        if (detectedType is HtmlType or SvgType or OfficeXmlType && pageText.Contains("xmlns", StringComparison.Ordinal))
+        var areEntitiesReplaced = true;
+        if (detectedType is HtmlType or SvgType or OfficeXmlType && extension is not (".html" or ".htm" or ".shtml" or ".hta") && PlainXmlPart().IsMatch(pageText))
         {
-            // In XML, the elements of a page can have any prefix, and the file can define abbreviations for them
-            pageText = PrefixedTag().Replace(pageText, "<$1");
-            if (pageText.Contains("<!ENTITY", StringComparison.Ordinal))
-            {
-                var expanded = PageXml.Expand(file);
-                pageText = $"{pageText}\n{expanded}";
-                carvedText = $"{carvedText}\n{expanded}";
-            }
+            // In XML, the elements of a page can have any prefix, letters in a script can be numbers, and the file can
+            // define abbreviations. When it is not well-formed, a browser may read it as an ordinary page after all.
+            xml ??= steps.Run(() => XmlText.Read(file), null);
+            var (plainPage, isWhole) = xml is null ? (string.Empty, false) : steps.Run(() => PageXml.Plain(xml.Text), (string.Empty, false));
+            areEntitiesReplaced = xml?.IsComplete != false;
+            pageText = isWhole ? plainPage : $"{steps.Run(() => PrefixedTag().Replace(pageText, "<$1"), pageText)}\n{plainPage}";
+            carvedText = $"{carvedText}\n{plainPage}";
         }
 
         var hidesZip = !types.Contains(ArchiveFiles.OfficeDocument) && detectedType != ArchiveFiles.Zip && types.Contains(ArchiveFiles.Zip);
-        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
+        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? steps.Run(() => ArchiveInspector.Inspect(content, budget), ArchiveContents.None) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType || office.HoldsPage;
-        var pageContents = isPage ? HtmlReader.Read(pageText) : null;
+        var pageContents = isPage ? steps.Run(() => HtmlReader.Read(pageText), null) : null;
         var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
-        if (pageContents is { Shares.Count: > 0 })
-        {
-            // A link to the own file server is no more unusual than one to another page
-            var shares = new StringBuilder(office.Listing);
-            WindowsFile.AddShares(pageContents.Shares, shares);
-            office = office with { Listing = shares.ToString() };
-        }
+        var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
-        var pdf = types.Contains(PdfType) ? PdfText.Read(content, budget) : PdfContents.None;
+        // Whoever opens the file signs in to these computers. A link to the own file server is nothing unusual, though.
+        var shares = new StringBuilder();
+        steps.Run(() => NetworkShare.Add((pageContents?.Shares ?? []).Concat(StyleSheet().Matches(pageText).Select(m => m.Groups[1].Value)), budget.OwnDomains, shares, isPage: true) |
+            NetworkShare.Add($"{archive.ExternalTargets}\n{string.Join('\n', office.Links.Select(l => l.Target))}".Split('\n')
+                .Concat($"{archive.Listing}\n{office.Listing}".Split('\n').Where(l => l.StartsWith(OfficeText.FieldTarget, StringComparison.Ordinal)).Select(l => l[OfficeText.FieldTarget.Length..])).Concat(NetworkShare.InText().Matches(pdf.Text).Select(m => m.Value)), budget.OwnDomains, shares), false);
+
         var containedFiles = types.Where(ArchiveFiles.IsArchive).Aggregate(
             ArchiveFiles.Read(office.Files, budget), (files, type) => files.Concat(ArchiveFiles.Read(type, safeFileName, content, budget)));
 
-        var contained = AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget);
+        var contained = steps.Run(() => AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget), ([], [], string.Empty));
         var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
-        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : pageText;
-        var plainCode = isCode || script.Length > 0 || detectedType is BatchType or LnkType ? ScriptText.Plain(code, isBatch: detectedType is BatchType or LnkType, isPowerShell: detectedType == PowerShellType) : string.Empty;
-        var hidden = EncodedText.Decode(plainCode.Length > 0 ? plainCode : code);
-        var hiddenIocs = _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList();
-        var carvedIocs = _iocExtractor.Extract(carvedText, isCode)
+        var isScript = detectedType is JavaScriptType or PowerShellType or VbScriptType or BatchType;
+        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : isScript ? DecodeText(content) : pageText;
+        var plainCode = isCode || isScript || script.Length > 0 || types.Contains(LnkType)
+            ? steps.Run(() => ScriptText.Read(code, isBatch: detectedType == BatchType || types.Contains(LnkType), isPowerShell: detectedType == PowerShellType), PlainScript.None with { IsComplete = false }) : PlainScript.None;
+        var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code), new HiddenText(string.Empty, true));
+        var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
+        List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
+        var carvedIocs = Extract(carvedText, isCode || isScript)
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
-            .Concat(_iocExtractor.Extract($"{archive.ExternalTargets}\n{links}"))
-            .Concat(_iocExtractor.Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
+            .Concat(Extract($"{archive.ExternalTargets}\n{links}"))
+            .Concat(Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
-            .Concat(_iocExtractor.Extract(pdf.Text).Concat(_iocExtractor.Extract(script, isProgramCode: true))
+            .Concat(Extract(pdf.Text).Concat(Extract(script, isProgramCode: true))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
-            .Concat(plainCode.Length > 0 ? _iocExtractor.Extract(plainCode, isProgramCode: true) : [])
+            .Concat(Extract(plainCode.Text, isProgramCode: true))
             .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
@@ -239,13 +270,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        string[] searchable = [carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, pdf.Text, script, hidden.Text];
+        string[] searchable = [carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, shares.ToString(), links, pdf.Text, script, plainCode.Tidy, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
         var riskScore = 0;
 
-        foreach (var match in EvaluateRules(types, safeFileName, searchable).Concat(CheckLinks(office.Links)))
+        foreach (var match in steps.Run(() => EvaluateRules(types, safeFileName, searchable).Concat(CheckLinks(office.Links)).ToList(), []))
         {
             matchedRules.Add(match);
             riskScore += ScoreOf(match.Severity);
@@ -255,7 +286,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         findings.AddRange(office.Notes);
 
         // What is only there when the words are put together again was meant to stay unnoticed
-        var disguised = plainCode.Length == 0 ? [] : EvaluateRules(types, safeFileName, plainCode)
+        var disguised = plainCode.Text.Length == 0 ? [] : steps.Run(() => EvaluateRules(types, safeFileName, plainCode.Text).ToList(), [])
             .Where(m => matchedRules.All(known => known.RuleId != m.RuleId) || m.MatchedIndicators.Any(i => !searchable.Any(text => text.Contains(i, StringComparison.OrdinalIgnoreCase)))).ToList();
         if (disguised.Count > 0)
         {
@@ -277,8 +308,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"High Shannon entropy ({entropy:F2} bits/byte >= {HighEntropyThreshold:F1}) indicates packed, compressed, or encrypted content.");
         }
 
-        // Old documents end with an archive when there is one in them. Nothing else is two things by accident.
-        if (types.Count > 1 && (detectedType is ImageType or MediaType or FontType or PdfType or "Plain Text" || types.Any(t => t != detectedType && t != ArchiveFiles.Zip)))
+        // Old documents end with an archive when there is one in them, and a PDF can have one as an attachment, with more
+        // of the PDF behind it. Nothing else is two things by accident.
+        var isAttached = detectedType == PdfType && types is [_, ArchiveFiles.Zip] && !ArchiveFiles.IsZipToTheEnd(content);
+        if (types.Count > 1 && !isAttached && (detectedType is ImageType or MediaType or FontType or PdfType or "Plain Text" || types.Any(t => t != detectedType && t != ArchiveFiles.Zip)))
         {
             riskScore += 25;
             findings.Add($"The file is {string.Join(" and ", types.Skip(1).Select(t => $"of the type '{t}'"))} at the same time as it is of the type '{detectedType}', so programs disagree about what it contains.");
@@ -297,9 +330,31 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
-        if ((pdf.Gap ?? archive.Gap) is { } gap)
+        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap }.OfType<string>());
+        if (InternalTarget().IsMatch($"{archive.Listing}\n{office.Listing}"))
         {
-            findings.Add(gap);
+            findings.Add($"The document loads a template or an object from a server of the organisation, so what is in that {AnalysisGap.Marker}.");
+        }
+
+        if (!areEntitiesReplaced)
+        {
+            findings.Add($"The file defines more abbreviations (entities) than are replaced, so something in it {AnalysisGap.Marker}.");
+        }
+
+        if (!plainCode.IsComplete)
+        {
+            findings.Add($"The script breaks up more words than are put together, so something in it {AnalysisGap.Marker}.");
+        }
+
+        if (isScript && !IsPredominantlyText(content))
+        {
+            findings.Add($"The script contains data that is not text, so what it does {AnalysisGap.Marker}.");
+        }
+
+        if (isScript && code.Contains("#@~^", StringComparison.Ordinal))
+        {
+            riskScore += 25;
+            findings.Add($"The script is encoded, so that only Windows can read it, and what it does {AnalysisGap.Marker}.");
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
@@ -311,11 +366,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if ((isInstaller ? ProgramsAreNotRun : WhyNotUnderstood(detectedType, safeFileName.TrimEnd(' ', '.'), content)) is { } reason)
         {
             findings.Add($"{reason} {AnalysisGap.Marker}.");
-        }
-
-        if (office.Gap is { } unread)
-        {
-            findings.Add(unread);
         }
 
         if (!hidden.IsComplete && !isPage)
@@ -337,7 +387,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
         if (isPage)
         {
-            var page = PageInspector.Inspect(pageText, new Uri("file:///"));
+            var page = steps.Run(() => PageInspector.Inspect(pageText, new Uri("file:///")), new PageEvidence(0, [], null));
             riskScore += page.Score;
             findings.AddRange(page.Findings);
             findings.AddRange(page.NoteIfLast is { } note ? [note] : []);
@@ -351,6 +401,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"Carved {networkIocCount} embedded network indicator(s) (URL/IP) from artifact strings.");
         }
 
+        findings.AddRange(steps.Findings);
         findings.AddRange(contained.Findings);
         riskScore = Math.Clamp(contained.Results.Select(c => c.RiskScore).Append(riskScore).Max(), 0, 100);
 
@@ -373,12 +424,34 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     }
 
     /// <summary>Internet shortcuts and invitations, whose icons, sounds and attachments are loaded without a click.</summary>
-    private static OfficeContents ReadAddresses(string text)
+    private static OfficeContents ReadAddresses(string text, AnalysisBudget budget)
     {
         var listing = new StringBuilder();
-        var gap = WindowsFile.AddShares(NetworkShare.InText().Matches(text).Select(m => m.Value), listing);
-        return OfficeContents.None with { Listing = listing.ToString(), Gap = gap };
+        var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(text).Select(m => m.Value).Concat(ShortcutTarget().Matches(text).Select(m => m.Groups[1].Value)), budget.OwnDomains, listing);
+        return OfficeContents.None with { Listing = listing.ToString(), Gap = opensShare ? $"The file opens something on another computer, so what that is {AnalysisGap.Marker}." : null };
     }
+
+    /// <summary>The page itself is encoded for transport, which hides nothing. Its other parts are files of their own.</summary>
+    private static OfficeContents ReadWebArchive(byte[] content, out string? page)
+    {
+        var archive = EmailParser.ParseWebArchive(content);
+        page = archive.Html.Length > 0 ? archive.Html : null;
+        return OfficeContents.None with
+        {
+            Files = [.. archive.Attachments.Select(a => (a.Name, (Func<Stream>?)ArchiveFiles.InMemory(a.Content)))],
+            Gap = archive.IsIncomplete ? $"The web archive has more parts than are read, so something in it {AnalysisGap.Marker}." : null
+        };
+    }
+
+    /// <summary>The whole text, with letters outside of ASCII. Like everything else, long ones are read at both ends.</summary>
+    private static string DecodeText(ReadOnlySpan<byte> content)
+    {
+        static string Decode(ReadOnlySpan<byte> part) => Encoding.UTF8.GetString(part) is var text && text.Contains('\uFFFD', StringComparison.Ordinal) ? Encoding.Latin1.GetString(part) : text;
+        return content.Length <= MaxBytesToCarve ? Decode(content) : $"{Decode(content[..MaxHeadBytesToCarve])}\n{Decode(content[^MaxTailBytesToCarve..])}";
+    }
+
+    /// <summary>The extension that Windows goes by, in lower case. It drops dots and blanks at the end of a name.</summary>
+    private static string ExtensionOf(string fileName) => Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant();
 
     /// <summary>Analyses what is inside an archive like the attachments of an email. The riskiest come first.</summary>
     private (IReadOnlyList<StaticArtifactAnalysisResult> Results, IReadOnlyList<string> Findings, string Listing) AnalyzeContents(
@@ -423,7 +496,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     }
 
     /// <summary>Returns null for anything that is not text in UTF-16. Without a mark, every second byte has to be zero.</summary>
-    private static string? ReadUtf16(ReadOnlySpan<byte> file)
+    internal static string? ReadUtf16(ReadOnlySpan<byte> file)
     {
         const int probeLength = 512;
         if (file.Length < 4)
@@ -589,19 +662,21 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// </summary>
     /// <param name="content">The text of the file in UTF-8, or the file as it is.</param>
     /// <param name="file">The file, which says in what encoding its XML is.</param>
-    private static List<string> DetectFileTypes(string fileName, byte[] content, byte[] file)
+    private static (List<string> Types, XmlContents? Xml) DetectFileTypes(string fileName, byte[] content, byte[] file)
     {
         var type = DetectFileType(fileName, content);
         if (type == EmailType)
         {
-            return [type];
+            return ([type], null);
         }
 
         // Programs that go by the name do not care about the first element
+        XmlContents? xml = null;
         if (OfficeText.IsMarkup(content) && !IsProgramName(fileName) && DetectPage(fileName, content) is null)
         {
-            type = OfficeXml.IsOfficeXml(file) ? OfficeXmlType
-                : type is not (HtmlType or SvgType or ShortcutType) && PageXml.IsIn(file) ? HtmlType
+            xml = XmlText.Read(content.Length == file.Length ? file : content);
+            type = OfficeXml.IsOfficeXml(xml.Text) ? OfficeXmlType
+                : type is not (HtmlType or SvgType or ShortcutType) && !WindowsFile.Is(type) && PageXml.IsIn(xml.Text) ? HtmlType
                 : type;
         }
 
@@ -621,11 +696,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         Add(PdfType, !isArchive && type != OleType && FindPdf(content) >= 0);
         Add(RtfType, RtfDocument.IsRtf(content) && !IsProgramName(fileName));
         Add(OleType, IsCompound(content));
+        Add(LnkType, IsShortcut(content));
         Add(ArchiveFiles.Iso, IsoImage.IsIso(content));
         Add(ArchiveFiles.Tar, ArchiveFiles.IsTar(content));
         Add(ArchiveFiles.Zip, type != ArchiveFiles.OfficeDocument && (!isArchive || IsZipName(fileName)) && ArchiveFiles.EndsLikeAZip(content));
-        return types;
+
+        // These programs look for the beginning of an archive further in, because it can be behind a program that unpacks it
+        var isOther = !isArchive && type != OleType && !type.Contains("Executable", StringComparison.Ordinal);
+        Add(ArchiveFiles.Rar, isOther && RarFile.Find(content) > 0);
+        Add(ArchiveFiles.SevenZip, isOther && SevenZipFile.Find(content) > 0);
+        return (types, xml);
     }
+
+    private static bool IsShortcut(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[0x4C, 0, 0, 0, 1, 0x14, 2, 0]);
 
     /// <summary>Returns where a PDF begins, or -1. Readers accept something else in front of it.</summary>
     private static int FindPdf(ReadOnlySpan<byte> content)
@@ -638,7 +721,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private static bool IsCompound(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]);
 
     private static bool IsZipName(string fileName) =>
-        Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() is ".zip" or ".jar" or ".docx" or ".docm" or ".xlsx" or ".xlsm" or ".pptx" or ".pptm" or ".odt" or ".ods" or ".apk" or ".vsix" or ".nupkg";
+        ExtensionOf(fileName) is ".zip" or ".jar" or ".docx" or ".docm" or ".xlsx" or ".xlsm" or ".pptx" or ".pptm" or ".odt" or ".ods" or ".apk" or ".vsix" or ".nupkg";
 
     private static string DetectFileType(string fileName, ReadOnlySpan<byte> content)
     {
@@ -654,7 +737,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // One zero byte in it does not keep a mail client from showing an email
-        if (fileName.TrimEnd(' ', '.').EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
+        var extension = ExtensionOf(fileName);
+        if (extension == ".eml")
         {
             return EmailType;
         }
@@ -665,13 +749,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return page;
         }
 
+        // Windows runs these by their name, too
+        if (ScriptTypeOf(extension) is { } script)
+        {
+            return script;
+        }
+
         // The beginning of a disk image is unused, so anything can be there
         if (IsoImage.IsIso(content))
         {
             return ArchiveFiles.Iso;
         }
 
-        if (FindPdf(content) is var pdf && (pdf == 0 || (pdf > 0 && fileName.TrimEnd(' ', '.').EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))))
+        if (FindPdf(content) is var pdf && (pdf == 0 || (pdf > 0 && extension == ".pdf")))
         {
             return PdfType;
         }
@@ -753,10 +843,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "macOS Mach-O Executable";
         }
 
-        // Windows Shortcut LNK (4C 00 00 00 01 14 02 00)
-        if (content.Length >= 8 &&
-            content[0] == 0x4C && content[1] == 0x00 && content[2] == 0x00 && content[3] == 0x00 &&
-            content[4] == 0x01 && content[5] == 0x14 && content[6] == 0x02 && content[7] == 0x00)
+        if (IsShortcut(content))
         {
             return LnkType;
         }
@@ -814,14 +901,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             var sampleLen = Math.Min(content.Length, TypeProbeLength);
             var text = Encoding.UTF8.GetString(content[..sampleLen]);
-            var ext = Path.GetExtension(fileName);
-
-            if (ext.Equals(".mht", StringComparison.OrdinalIgnoreCase) || ext.Equals(".mhtml", StringComparison.OrdinalIgnoreCase))
+            if (extension is ".mht" or ".mhtml")
             {
                 return WebArchiveType;
             }
 
-            if (EmailParser.LooksLikeEmail(text))
+            var beginning = text.AsSpan().TrimStart("\uFEFF \t\r\n");
+            if (WindowsFile.Detect(fileName, extension, beginning) is { } windowsFile)
+            {
+                return windowsFile;
+            }
+
+            // Windows does not care about what is in front when it opens these
+            if (!IsProgramName(fileName) && EmailParser.LooksLikeEmail(text))
             {
                 return EmailType;
             }
@@ -832,18 +924,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return WebArchiveType;
             }
 
-            var beginning = text.AsSpan().TrimStart("\uFEFF \t\r\n");
-            if (WindowsFile.Detect(fileName, beginning) is { } windowsFile)
-            {
-                return windowsFile;
-            }
-
             if (beginning.StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
             {
                 return CalendarType;
             }
 
-            if (beginning.StartsWith("[InternetShortcut", StringComparison.OrdinalIgnoreCase) || ext.Equals(".url", StringComparison.OrdinalIgnoreCase))
+            if (beginning.StartsWith("[InternetShortcut", StringComparison.OrdinalIgnoreCase) || extension == ".url")
             {
                 return ShortcutType;
             }
@@ -856,39 +942,23 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             if (text.Contains("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("<html", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("<script", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".html", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".htm", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".hta", StringComparison.OrdinalIgnoreCase))
+                extension is ".html" or ".htm" or ".hta")
             {
                 return HtmlType;
             }
 
-            if (ext.Equals(".js", StringComparison.OrdinalIgnoreCase) || ext.Equals(".jse", StringComparison.OrdinalIgnoreCase))
-            {
-                return JavaScriptType;
-            }
-
-            if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".psm1", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("Invoke-Expression", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("-EncodedCommand", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("New-Object", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("powershell", StringComparison.OrdinalIgnoreCase))
+            if (LooksLikePowerShell(text, isNote: extension is ".txt" or ".md" or ".log" or ".json" or ".yml" or ".yaml" or ".ini" or ".cfg" or ".conf" or ".rst" or ".xml"))
             {
                 return PowerShellType;
             }
 
-            if (ext.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("@echo off", StringComparison.OrdinalIgnoreCase) ||
+            if (text.Contains("@echo off", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("setlocal", StringComparison.OrdinalIgnoreCase))
             {
                 return BatchType;
             }
 
-            if (ext.Equals(".vbs", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".vbe", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("WScript.Shell", StringComparison.OrdinalIgnoreCase) ||
+            if (text.Contains("WScript.Shell", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("CreateObject(", StringComparison.OrdinalIgnoreCase))
             {
                 return VbScriptType;
@@ -904,7 +974,24 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return pdf > 0 ? PdfType : "Plain Text";
         }
 
-        return pdf > 0 ? PdfType : "Unknown Binary";
+        return pdf > 0 ? PdfType : UnknownType;
+    }
+
+    private static string? ScriptTypeOf(string extension) => extension switch
+    {
+        ".js" or ".jse" => JavaScriptType,
+        ".ps1" or ".psm1" or ".psd1" => PowerShellType,
+        ".bat" or ".cmd" => BatchType,
+        ".vbs" or ".vbe" => VbScriptType,
+        _ => null
+    };
+
+    /// <summary>Notes and logs mention the name and commands of PowerShell without being a script.</summary>
+    private static bool LooksLikePowerShell(string text, bool isNote)
+    {
+        string[] signs = ["Invoke-Expression", "-EncodedCommand", "New-Object", "powershell", "Invoke-WebRequest", "FromBase64String", "Start-Process", "$env:", "[System.", "Set-ExecutionPolicy"];
+        var found = signs.Count(sign => text.Contains(sign, StringComparison.OrdinalIgnoreCase));
+        return isNote ? found >= 3 : signs.Take(4).Any(sign => text.Contains(sign, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -918,7 +1005,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <summary>Returns null for anything but a page.</summary>
     private static string? DetectPage(string fileName, ReadOnlySpan<byte> content)
     {
-        var extension = Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant();
+        var extension = ExtensionOf(fileName);
         if (extension is not (".html" or ".htm" or ".xhtml" or ".xht" or ".shtml" or ".hta" or ".svg"))
         {
             return null;
@@ -971,7 +1058,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     private static bool IsExtensionMasquerading(string fileName, string detectedType)
     {
-        var ext = Path.GetExtension(fileName);
+        var ext = ExtensionOf(fileName);
         if (string.IsNullOrEmpty(ext))
         {
             return false;
@@ -1392,14 +1479,29 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^registry command: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex RegistryCommandRegex();
 
-    [GeneratedRegex(@"(?:[""'=(]\s*|external \w+: |URI:)(?:search-ms|ms-msdt|ms-officecmd|ms-appinstaller):[^\s""'<>]{3,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[""'=(]\s*|external \w+: |URI:)(?:search-ms|ms-msdt|ms-officecmd|ms-appinstaller):[^\s""'<>]{3,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ToolLinkRegex();
+
+    [GeneratedRegex(@"^internal (?:attachedTemplate|oleObject|frame): ", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex InternalTarget();
 
     [GeneratedRegex(@"^shortcut to a file share: [^\r\n]{0,200}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutTargetRegex();
 
     [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
     private static partial Regex FoldedLine();
+
+    /// <summary>A browser loads the style of an XML file as soon as it opens it.</summary>
+    [GeneratedRegex(@"<\?xml-stylesheet\b[^>]{0,500}?\bhref\s*=\s*[""']([^""']{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StyleSheet();
+
+    /// <summary>What only XML has: other prefixes, letters as numbers, abbreviations and text that is taken as it is.</summary>
+    [GeneratedRegex(@"\bxmlns:|&#|<!ENTITY|<!\[CDATA\[", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainXmlPart();
+
+    /// <summary>Paths in an Internet shortcut can have forward slashes as well.</summary>
+    [GeneratedRegex(@"^(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*([^\r\n]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ShortcutTarget();
 
     [GeneratedRegex(@"<(/?)[A-Za-z_][\w.\-]{0,40}:", RegexOptions.CultureInvariant)]
     private static partial Regex PrefixedTag();

@@ -29,7 +29,8 @@ public sealed partial class StaticArtifactAnalyzer
         int depth,
         AnalysisBudget budget)
     {
-        var html = HtmlReader.Read(email.Html);
+        var steps = new Steps(_onError);
+        var html = steps.Run(() => HtmlReader.Read(email.Html), HtmlReader.Read(string.Empty));
         var links = html.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }).ToList();
         var sender = ReadAddress(email.Header("From"));
         var replyTo = ReadAddress(email.Header("Reply-To"));
@@ -41,12 +42,18 @@ public sealed partial class StaticArtifactAnalyzer
         // Outlook can show a text that behaves like a document, with fields and objects in it
         var rich = email.RichText ?? OfficeContents.None;
         links.AddRange(rich.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }));
-        var matches = EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing)
-            .Concat(CheckSender(sender, replyTo, authentication))
-            .Concat(CheckLinks(links))
+
+        // Anyone can write a recipient into an email, so a file on a server of theirs is only something that was not read
+        var recipients = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}").Select(m => PhishingInspector.GetRegistrableDomain(DomainOf(m.Value))).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAttachments).ToList();
+        var shares = html.Shares.Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))
+            .Concat(rich.Links.Select(l => l.Target).Concat(rich.Listing.Split('\n').Where(l => l.StartsWith(OfficeText.FieldTarget, StringComparison.Ordinal)).Select(l => l[OfficeText.FieldTarget.Length..])).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
+        var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
+            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication).ToList(), []))
+            .Concat(steps.Run(() => CheckLinks(links).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
-            .Concat(CheckShares(html.Shares.Concat(rich.Links.Select(l => l.Target))))
+            .Concat(CheckShares(shares[true]))
             .ToList();
         var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
@@ -72,6 +79,11 @@ public sealed partial class StaticArtifactAnalyzer
         {
             riskScore += 25;
             findings.Add(evasion);
+        }
+
+        if (shares[false].FirstOrDefault() is { } ownShare)
+        {
+            findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
         }
 
         if (rich.Gap is { } richGap)
@@ -130,7 +142,7 @@ public sealed partial class StaticArtifactAnalyzer
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var iocs = IndicatorLimits.Merge([
-            _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{rich.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))),
+            steps.Run(() => _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{rich.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -139,6 +151,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email contains more links or indicators than are kept, so some {AnalysisGap.Marker}.");
         }
 
+        findings.AddRange(steps.Findings);
         budget.IndicatorsLeft -= iocs.Count;
         riskScore = Math.Clamp(riskScore, 0, 100);
         return new StaticArtifactAnalysisResult(
@@ -245,7 +258,7 @@ public sealed partial class StaticArtifactAnalyzer
 
     private static IEnumerable<YaraRuleMatch> CheckShares(IEnumerable<string> addresses)
     {
-        if (addresses.Where(NetworkShare.IsExternal).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).Select(ArchiveInspector.Printable).ToList() is { Count: > 0 } shares)
+        if (addresses.Take(5).Select(ArchiveInspector.Printable).ToList() is { Count: > 0 } shares)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-009", "Email_Links_To_A_File_On_A_Server", "High",

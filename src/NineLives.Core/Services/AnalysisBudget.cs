@@ -17,6 +17,10 @@ internal sealed class AnalysisBudget
 
     public int FilesLeft { get; set; } = MaxFiles;
     public int BytesLeft { get; private set; } = MaxBytes;
+
+    /// <summary>The domains of the organisation. Its own servers are nothing unusual in a file.</summary>
+    public IReadOnlyCollection<string> OwnDomains { get; init; } = [];
+
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
     public int HashRoundsLeft { get; set; } = 1_000_000;
 

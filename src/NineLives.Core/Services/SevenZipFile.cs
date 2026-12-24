@@ -60,9 +60,13 @@ internal static class SevenZipFile
 
     public static bool Is(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]);
 
+    /// <summary>Returns where an archive begins, also behind something else, or -1. The version follows its mark.</summary>
+    public static int Find(ReadOnlySpan<byte> content) => content.IndexOf((ReadOnlySpan<byte>)[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0]);
+
     /// <returns>The files, with null instead of a way to open those that are protected with a password.</returns>
     public static IEnumerable<(string Name, Func<Stream>? Open)> Read(byte[] archive)
     {
+        archive = Is(archive) ? archive : archive[Math.Max(0, Find(archive))..];
         if (archive.Length < HeaderLength)
         {
             throw new InvalidDataException("The archive is cut off.");
@@ -72,7 +76,13 @@ internal static class SevenZipFile
         var length = (long)BinaryPrimitives.ReadUInt64LittleEndian(archive.AsSpan(20));
         if (length == 0)
         {
-            yield break;
+            // An empty archive ends here. In a longer one, 7-Zip looks for the list of files itself.
+            if (archive.Length == HeaderLength)
+            {
+                yield break;
+            }
+
+            throw new InvalidDataException("The archive does not say where its list of files is.");
         }
 
         var workLeft = MaxWork;
@@ -102,10 +112,13 @@ internal static class SevenZipFile
         var fileInFolder = 0;
         var offset = 0L;
         byte[]? unpacked = null;
+        var damaged = -1;
         foreach (var (name, hasContent) in files)
         {
+            var fileName = Path.GetFileName(name.Replace('\\', '/'));
             if (!hasContent)
             {
+                yield return (fileName, () => Stream.Null);
                 continue;
             }
 
@@ -122,14 +135,31 @@ internal static class SevenZipFile
             var (index, from, size) = (folder, offset, main.Folders[folder].FileLengths[fileInFolder]);
             offset += size;
             fileInFolder++;
-            yield return (Path.GetFileName(name.Replace('\\', '/')), IsEncrypted(main.Folders[index]) ? null : () =>
+            yield return (fileName, IsEncrypted(main.Folders[index]) ? null : () =>
             {
+                // The others in a damaged stream are lost as well, and trying again costs as much as the first time
+                if (damaged == index)
+                {
+                    throw new InvalidDataException("The compressed data is damaged.");
+                }
+
+                damaged = unpacked is null ? index : damaged;
                 unpacked ??= Unpack(archive, main, index, MaxUnpacked, ref workLeft);
+                damaged = -1;
                 return from + size <= unpacked.Length ? new MemoryStream(unpacked, (int)from, (int)size, writable: false) : throw new InvalidDataException("The file is damaged, or behind too many others.");
             }
             );
         }
+
+        if (HasMore(main, folder, fileInFolder))
+        {
+            throw new InvalidDataException("There are more files than names.");
+        }
     }
+
+    /// <summary>Content without a name is there for nobody but a program that reads the archive in another way.</summary>
+    private static bool HasMore(Streams streams, int folder, int fileInFolder) =>
+        streams.Folders.Skip(folder + 1).Any(f => f.FileLengths.Length > 0) || (folder < streams.Folders.Count && fileInFolder < streams.Folders[folder].FileLengths.Length);
 
     private static bool IsEncrypted(Folder folder)
     {
@@ -295,6 +325,7 @@ internal static class SevenZipFile
         var streams = Streams.None;
         var names = new List<string>();
         var hasNoContent = Array.Empty<bool>();
+        var isEmptyFile = Array.Empty<bool>();
         for (var id = (Id)reader.Next(); id != Id.End; id = (Id)reader.Next())
         {
             switch (id)
@@ -321,6 +352,11 @@ internal static class SevenZipFile
                         {
                             hasNoContent = part.Flags(count);
                         }
+                        else if (property == (byte)Id.EmptyFiles)
+                        {
+                            // The others are folders
+                            isEmptyFile = part.Flags(hasNoContent.Count(f => f));
+                        }
                         else if (property == (byte)Id.Names && part.Next() == 0)
                         {
                             names.AddRange(part.Text().Split('\0').Take(count));
@@ -334,7 +370,18 @@ internal static class SevenZipFile
             }
         }
 
-        return (names.Select((name, i) => (name, i >= hasNoContent.Length || !hasNoContent[i])).ToList(), streams);
+        var files = new List<(string, bool)>();
+        var empty = 0;
+        for (var i = 0; i < names.Count; i++)
+        {
+            var hasContent = i >= hasNoContent.Length || !hasNoContent[i];
+            if (hasContent || (empty++ is var index && index < isEmptyFile.Length && isEmptyFile[index]))
+            {
+                files.Add((names[i], hasContent));
+            }
+        }
+
+        return (files, streams);
     }
 
     private static Streams ReadStreams(Reader reader)
@@ -470,7 +517,7 @@ internal static class SevenZipFile
 
                     break;
                 case Id.Checksum:
-                    reader.Checksums(folders.Select((f, i) => counts[i] == 1 && f.HasChecksum ? 0 : counts[i]).Sum());
+                    reader.Checksums(folders.Select((f, i) => counts[i] == 1 && f.HasChecksum ? 0L : counts[i]).Sum());
                     break;
                 default:
                     throw new InvalidDataException("The list of lengths is damaged.");
@@ -522,7 +569,7 @@ internal static class SevenZipFile
 
         public long Below(int limit) => Number() is var value && value < limit ? value : throw new InvalidDataException("A number in the list of files is damaged.");
 
-        /// <summary>Everything that is counted needs at least one bit further on.</summary>
+        /// <summary>Nothing is reserved for a number that is larger than what can follow.</summary>
         public int Count() => Number() is var value && value <= Math.Min(MaxCount, data.Count * 8L) ? (int)value : throw new InvalidDataException("A number in the list of files is damaged.");
 
         public long[] Numbers(int count)
@@ -557,9 +604,11 @@ internal static class SevenZipFile
         }
 
         /// <summary>Checksums are not compared, because a wrong one does not keep other programs from unpacking the file.</summary>
-        public bool[] Checksums(int count)
+        public bool[] Checksums(long total)
         {
-            var defined = Next() != 0 ? Enumerable.Repeat(true, count).ToArray() : Flags(count);
+            var isAll = Next() != 0;
+            var count = total <= Math.Min(MaxCount, isAll ? Left / 4 : Left * 8L) ? (int)total : throw new InvalidDataException("A number in the list of files is damaged.");
+            var defined = isAll ? Enumerable.Repeat(true, count).ToArray() : Flags(count);
             Skip(defined.Count(d => d) * 4L);
             return defined;
         }

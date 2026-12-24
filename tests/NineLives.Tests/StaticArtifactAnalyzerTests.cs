@@ -171,6 +171,12 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(["Invoice.pdf.cmd", "picture"], result.Attachments!.Select(a => a.FileName));
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(script)), result.Attachments![0].Sha256);
 
+        // Windows allows nearly every character in a name
+        Assert.All(["Invoice #12.js", "Ana's notes.hta", "\u8BF7\u6C42.library-ms", "a%1.scr"], name =>
+            Assert.Contains(Analyze("a.one", Section($"\0{name}\0", Embedded(script))).MatchedRules, r => r.RuleId == "NL-YARA-017"));
+        Assert.Contains(Analyze("a.one", Section("\0HYPERLINK \"file://files.sign-in.cfd/a\"\0")).MatchedRules, r => r.RuleId == "NL-YARA-022");
+        Assert.Contains(Analyze("a.one", Section("\0no name\0", Embedded("hello"u8.ToArray()))).Findings, AnalysisGap.IsIn);
+
         // It is not known which of the names belongs to which file when there are more of them
         Assert.Contains(Analyze("a.one", Section("\0a.txt\0b.cmd\0", Embedded(script))).Attachments!, a => a.FileName == "embedded file");
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.one", Section("\0Our garden opens in March.\0", Embedded(picture))).Verdict);
@@ -205,6 +211,30 @@ public sealed class StaticArtifactAnalyzerTests
 
         // The end of an archive with nothing in it
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.txt", [.. Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("Our garden opens in March. ", 200))), .. "PK\u0005\u0006"u8, .. new byte[18]]).Verdict);
+    }
+
+    /// <summary>A document in a PDF is attached to it, and more of the PDF follows.</summary>
+    [Fact]
+    public void ArchiveAttachedToAPdf_IsNoTrick()
+    {
+        byte[] start = [.. "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"u8, .. Zip(("notes.txt", "hello"u8.ToArray()))];
+
+        Assert.DoesNotContain(Analyze("a.pdf", [.. start, .. "\nendstream\nendobj\n%%EOF"u8]).Findings, f => f.Contains("at the same time"));
+        Assert.Contains(Analyze("a.pdf", start).Findings, f => f.Contains("at the same time"));
+    }
+
+    /// <summary>Programs that do not know a kind of entry unpack it like a file.</summary>
+    [Fact]
+    public void UnknownEntryInATarFile_IsAFile()
+    {
+        var tar = Tar("a", "x"u8.ToArray());
+        var file = tar[^2048..];
+        Encoding.ASCII.GetBytes("run.js").CopyTo(file, 0);
+        file[156] = (byte)'Z';
+        "        "u8.CopyTo(file.AsSpan(148));
+        Encoding.ASCII.GetBytes(Convert.ToString(file.Take(512).Sum(b => b), 8).PadLeft(6, '0') + "\0 ").CopyTo(file, 148);
+
+        Assert.Contains(Analyze("a.tar", file).MatchedRules, r => r.RuleId == "NL-YARA-017");
     }
 
     /// <summary>What is stored as it is at the beginning of an archive is a file in it, and not what the archive is.</summary>

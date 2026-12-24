@@ -50,7 +50,7 @@ internal static class ArchiveInspector
                             continue;
                         }
 
-                        var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text);
+                        var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text, budget);
                         bytesLeft -= read;
                         budget.Take(read);
                         gap ??= isComplete ? null
@@ -77,18 +77,19 @@ internal static class ArchiveInspector
     /// <summary>The line for one file, which the rules about names look for. Windows drops dots and spaces at the end of a name.</summary>
     public static string Entry(string name) => $"archive entry: {Printable(name).TrimEnd(' ', '.')}\n";
 
-    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text)
+    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text, AnalysisBudget budget)
     {
         try
         {
             using var part = new LimitedStream(entry.Open(), limit);
-            var isComplete = OfficeText.Read(part, listing, targets, text);
+            var isComplete = OfficeText.Read(part, listing, targets, text, budget);
 
             // Pages and drawings need not be well-formed. They are analysed as files of their own.
             return (part.Count, (isComplete || ArchiveFiles.IsPage(entry)) && !part.IsCutOff);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or System.Text.RegularExpressions.RegexMatchTimeoutException)
         {
+            // What the other parts say still counts
             return (0, false);
         }
     }

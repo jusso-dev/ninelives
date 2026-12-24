@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
@@ -17,11 +18,11 @@ internal sealed record HtmlContents(
     string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, bool HasMoreLinks = false);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
-internal static class HtmlReader
+internal static partial class HtmlReader
 {
     private const int MaxLinks = 2000;
     private const int MaxLinkText = 500;
-    private const int MaxShares = 20;
+    private const int MaxShares = 2000;
 
     // It becomes a part of every link, so a long one would multiply the size of the page
     private const int MaxBaseAddress = 2048;
@@ -99,7 +100,7 @@ internal static class HtmlReader
             }
 
             var tag = Tag.Read(html, tagStart + 1, out position);
-            shares.AddRange(tag.Attributes.Where(a => a.Key is "href" or "src" or "background" && shares.Count < MaxShares && NetworkShare.IsShare(a.Value)).Select(a => a.Value));
+            shares.AddRange(tag.Attributes.Where(a => a.Key is "href" or "src" or "background" or "xlink:href" or "data" or "poster" && shares.Count < MaxShares && NetworkShare.IsShare(a.Value, isPage: true)).Select(a => a.Value));
             switch (tag.Name)
             {
                 case "a" or "area":
@@ -152,9 +153,13 @@ internal static class HtmlReader
             }
         }
 
+        shares.AddRange(StyleAddress().Matches(html).Select(m => m.Groups[1].Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
         CloseLink();
         return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, hasMoreLinks);
     }
+
+    [GeneratedRegex(@"\burl\(\s*[""']?([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StyleAddress();
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>
@@ -168,7 +173,7 @@ internal static class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
 
@@ -249,7 +254,7 @@ internal static class HtmlReader
                     valueEnd = position;
                 }
 
-                if (name.Length <= 10 && name.ToString() is var key && Wanted.Contains(key))
+                if (name.Length <= 12 && name.ToString() is var key && Wanted.Contains(key))
                 {
                     attributes.TryAdd(key, Decode(html[valueStart..valueEnd]));
                 }

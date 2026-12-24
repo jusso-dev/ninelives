@@ -94,7 +94,7 @@ internal static partial class LegacyOffice
                 {
                     case "WORKBOOK" or "BOOK":
                         isUnderstood = true;
-                        (var isEncrypted, decrypted) = ReadWorkbook(content, listing);
+                        (var isEncrypted, decrypted) = ReadWorkbook(content, listing, budget);
                         isLocked |= isEncrypted && decrypted is null;
                         break;
                     case "_VBA_PROJECT":
@@ -141,7 +141,7 @@ internal static partial class LegacyOffice
                         hasUnknownObject = true;
                         break;
                     case "\u0001OLE" when FindAddress(content) is { } address:
-                        listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(address)).Append('\n');
+                        OfficeText.AddTarget("oleObject", address, listing, budget);
                         break;
                 }
 
@@ -236,7 +236,7 @@ internal static partial class LegacyOffice
     {
         const byte fieldBegins = 0x13;
         const int maxLength = 500;
-        for (var rest = document; rest.IndexOf(fieldBegins) is var at and >= 0;)
+        for (var rest = document; listing.Length <= OfficeText.MaxListing && rest.IndexOf(fieldBegins) is var at and >= 0;)
         {
             rest = rest[(at + 1)..];
             var width = !rest.IsEmpty && rest[0] == 0 ? 2 : 1;
@@ -259,7 +259,7 @@ internal static partial class LegacyOffice
         }
     }
 
-    private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing)
+    private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing, AnalysisBudget budget)
     {
         var password = Records(workbook).TakeWhile(r => r.Type != EndOfFile).FirstOrDefault(r => r.Type == FilePassword);
         var content = password.Type == 0 ? workbook
@@ -275,7 +275,7 @@ internal static partial class LegacyOffice
 
             foreach (var (_, start, length) in Records(content).Where(r => r.Type == LinkedWorkbook))
             {
-                AddConnection(content.AsSpan(start, length), listing);
+                AddConnection(content.AsSpan(start, length), listing, budget);
             }
         }
 
@@ -286,7 +286,7 @@ internal static partial class LegacyOffice
     /// Another program that a workbook gets data from (DDE) is stored like the name of another workbook: the program, a
     /// special character and the topic. Attackers name the command line.
     /// </summary>
-    private static void AddConnection(ReadOnlySpan<byte> record, StringBuilder listing)
+    private static void AddConnection(ReadOnlySpan<byte> record, StringBuilder listing, AnalysisBudget budget)
     {
         const int header = 5;
         if (record.Length <= header)
@@ -307,7 +307,7 @@ internal static partial class LegacyOffice
         }
         else if (RtfDocument.IsRemote(topic))
         {
-            listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(topic)).Append('\n');
+            OfficeText.AddTarget("oleObject", topic, listing, budget);
         }
     }
 
