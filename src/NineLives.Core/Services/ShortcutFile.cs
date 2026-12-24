@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -13,8 +12,6 @@ internal static partial class ShortcutFile
 {
     private const int HeaderLength = 76;
     private const int MaxShown = 300;
-
-    private static readonly SsrfGuard Addresses = new();
 
     [Flags]
     private enum Has
@@ -89,14 +86,10 @@ internal static partial class ShortcutFile
         var listing = new StringBuilder();
         if (arguments.Length > 0 && (Interpreter().IsMatch(starts) || Interpreter().IsMatch(command[Math.Min(starts.Length, command.Length)..])))
         {
-            listing.Append("shortcut command: ").Append(ArchiveInspector.Printable(Shorten(command))).Append('\n');
+            listing.Append(WindowsFile.Command).Append(ArchiveInspector.Printable(Shorten(command))).Append('\n');
         }
 
-        var remote = targets.Concat(icons).Where(RtfDocument.IsRemote).ToList();
-        foreach (var address in remote.Where(a => !IsInternal(a)))
-        {
-            listing.Append("shortcut to a file share: ").Append(ArchiveInspector.Printable(address)).Append('\n');
-        }
+        var opensShare = WindowsFile.AddShares(targets.Concat(icons), listing);
 
         var notes = new List<string>();
         if (command.Length > 0)
@@ -111,8 +104,7 @@ internal static partial class ShortcutFile
 
         gap ??= command.Length == 0 ? $"The shortcut does not name a file, so what it opens {AnalysisGap.Marker}."
             : arguments.Length > 0 || targets.Any(t => t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || StaticArtifactAnalyzer.IsProgramName(t)) ? $"The shortcut starts a program that is not part of it, so what that does {AnalysisGap.Marker}."
-            : remote.Count > 0 ? $"The shortcut opens something on another computer, so what that is {AnalysisGap.Marker}."
-            : null;
+            : opensShare;
         return OfficeContents.None with
         {
             Texts = [Encoding.UTF8.GetBytes(string.Join('\n', [command, .. targets, .. icons]))],
@@ -196,7 +188,7 @@ internal static partial class ShortcutFile
         {
             var share = info[(int)Number(info, 20)..];
             var path = $"{At(share, 8, false)}\\{ends[^1]}";
-            if ((kind & local) == 0 || !IsInternal(path))
+            if ((kind & local) == 0 || NetworkShare.IsExternal(path))
             {
                 targets.Add(path);
             }
@@ -254,17 +246,9 @@ internal static partial class ShortcutFile
         return text.IndexOf('\0', StringComparison.Ordinal) is var end and >= 0 ? text[..end] : text;
     }
 
-    /// <summary>
-    /// True for a computer that is only found in the network of an organisation: a name without a dot, or a private
-    /// address. Shortcuts to those are ordinary, and Windows also notes the share that a local folder is part of.
-    /// </summary>
-    private static bool IsInternal(string address) =>
-        Server().Match(address).Groups[1].Value is var server && !server.Contains('@', StringComparison.Ordinal) &&
-        (IPAddress.TryParse(server, out var ip) ? Addresses.IsBlockedIpAddress(ip) : server.Length > 0 && !server.Contains('.', StringComparison.Ordinal));
-
     /// <summary>Programs that run what they are told, or fetch and start something.</summary>
     [GeneratedRegex(@"\b(?:cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|bitsadmin|curl|conhost|forfiles|ftp|wmic|hh|msbuild|installutil|schtasks|bash|wsl|ssh|scp|python\w?|node|pcalua|cmstp|regasm|regsvcs|odbcconf|msdt|finger|tar|expand|control|scriptrunner|syncappvpublishingserver)(?:\.exe)?(?![\w.\\\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Interpreter();
+    public static partial Regex Interpreter();
 
     /// <summary>Room for a few options. Whoever writes more blanks than that wants the rest to be out of sight.</summary>
     [GeneratedRegex(@"\s{60}", RegexOptions.CultureInvariant)]
@@ -272,9 +256,6 @@ internal static partial class ShortcutFile
 
     [GeneratedRegex(@"^(?:[A-Za-z]:|%|\\\\)", RegexOptions.CultureInvariant)]
     private static partial Regex FullPath();
-
-    [GeneratedRegex(@"^\s*(?:\w+:)?[\\/]{2,}([^\\/]*)", RegexOptions.CultureInvariant)]
-    private static partial Regex Server();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Whitespace();

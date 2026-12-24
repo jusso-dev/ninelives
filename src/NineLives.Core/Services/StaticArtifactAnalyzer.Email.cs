@@ -46,6 +46,7 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(CheckLinks(links))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
+            .Concat(CheckShares(html.Shares.Concat(rich.Links.Select(l => l.Target))))
             .ToList();
         var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
@@ -239,6 +240,16 @@ public sealed partial class StaticArtifactAnalyzer
             yield return new YaraRuleMatch(
                 "NL-MAIL-006", "Email_Attaches_Program", "Medium",
                 "The email delivers a program, installer or disk image.", programs);
+        }
+    }
+
+    private static IEnumerable<YaraRuleMatch> CheckShares(IEnumerable<string> addresses)
+    {
+        if (addresses.Where(NetworkShare.IsExternal).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).Select(ArchiveInspector.Printable).ToList() is { Count: > 0 } shares)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-009", "Email_Links_To_A_File_On_A_Server", "High",
+                "A link or picture opens a file on a computer outside the organisation instead of a page. That sends the user's password hash there.", shares);
         }
     }
 

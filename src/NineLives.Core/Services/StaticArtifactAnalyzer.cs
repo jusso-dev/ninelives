@@ -149,6 +149,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
             : detectedType == LnkType ? ShortcutFile.Read(content)
             : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
+            : detectedType is "Plain Text" or WindowsFile.RemoteDesktop or WindowsFile.Registry or WindowsFile.Query or WindowsFile.Sylk or WindowsFile.Settings ? WindowsFile.Read(detectedType, safeFileName, carvedText)
+            : detectedType is ShortcutType or CalendarType ? ReadAddresses(carvedText)
             : OfficeContents.None;
         if (detectedType == CalendarType)
         {
@@ -191,7 +193,16 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var hidesZip = !types.Contains(ArchiveFiles.OfficeDocument) && detectedType != ArchiveFiles.Zip && types.Contains(ArchiveFiles.Zip);
         var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType || office.HoldsPage;
-        var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target).Distinct(StringComparer.Ordinal)) : string.Empty;
+        var pageContents = isPage ? HtmlReader.Read(pageText) : null;
+        var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
+        if (pageContents is { Shares.Count: > 0 })
+        {
+            // A link to the own file server is no more unusual than one to another page
+            var shares = new StringBuilder(office.Listing);
+            WindowsFile.AddShares(pageContents.Shares, shares);
+            office = office with { Listing = shares.ToString() };
+        }
+
         var pdf = types.Contains(PdfType) ? PdfText.Read(content, budget) : PdfContents.None;
         var containedFiles = types.Where(ArchiveFiles.IsArchive).Aggregate(
             ArchiveFiles.Read(office.Files, budget), (files, type) => files.Concat(ArchiveFiles.Read(type, safeFileName, content, budget)));
@@ -338,6 +349,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Verdict: VerdictOf(riskScore, findings, contained.Results),
             AnalyzedAtUtc: analyzedAt,
             Attachments: contained.Results.Count > 0 ? [.. contained.Results.Take(MaxListedContents)] : null);
+    }
+
+    /// <summary>Internet shortcuts and invitations, whose icons, sounds and attachments are loaded without a click.</summary>
+    private static OfficeContents ReadAddresses(string text)
+    {
+        var listing = new StringBuilder();
+        var gap = WindowsFile.AddShares(NetworkShare.InText().Matches(text).Select(m => m.Value), listing);
+        return OfficeContents.None with { Listing = listing.ToString(), Gap = gap };
     }
 
     /// <summary>Analyses what is inside an archive like the attachments of an email. The riskiest come first.</summary>
@@ -800,6 +819,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             }
 
             var beginning = text.AsSpan().TrimStart("\uFEFF \t\r\n");
+            if (WindowsFile.Detect(fileName, beginning) is { } windowsFile)
+            {
+                return windowsFile;
+            }
+
             if (beginning.StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
             {
                 return CalendarType;
@@ -1237,15 +1261,15 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-016",
             "Office_Remote_Template_Or_Object",
             "High",
-            "The Office document loads a template, object or frame from another server when it is opened.",
-            ["external attachedTemplate:", "external oleObject:", "external frame:"],
+            "The Office document loads a template, object, frame or data from another server when it is opened.",
+            ["external attachedTemplate:", "external oleObject:", "external frame:", "external query:"],
             MinimumMatches: 1),
 
         new StaticYaraRule(
             "NL-YARA-017",
             "Archive_Contains_Script_Or_Shortcut",
             "High",
-            "The archive delivers a script, shortcut or HTML application, which opens with a double click.",
+            "The archive delivers a script, shortcut or another file that makes Windows do something with a double click.",
             [],
             MinimumMatches: 1,
             RegexPattern: ArchivedScriptRegex()),
@@ -1290,21 +1314,47 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-022",
             "Shortcut_To_File_Share",
             "High",
-            "The shortcut opens a file from another computer. Windows also sends that computer the user's password hash.",
+            "The file loads something from a computer outside the organisation. Windows also sends that computer the user's password hash.",
             [],
             MinimumMatches: 1,
-            RegexPattern: ShortcutTargetRegex(),
-            OnlyForTypes: [ShortcutType, LnkType]),
+            RegexPattern: ShortcutTargetRegex()),
 
         new StaticYaraRule(
             "NL-YARA-023",
             "Shortcut_Starts_A_Command",
             "High",
-            "The shortcut tells a program of Windows to run a command, while it looks like a document or a folder.",
+            "The file tells a program of Windows to run a command, while it looks like a document or a folder.",
             [],
             MinimumMatches: 1,
-            RegexPattern: ShortcutCommandRegex(),
-            OnlyForTypes: [LnkType])
+            RegexPattern: ShortcutCommandRegex()),
+
+        new StaticYaraRule(
+            "NL-YARA-024",
+            "Remote_Desktop_Gets_The_Drives",
+            "High",
+            "The file connects to a computer on the internet and gives it access to the files on this one.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: RemoteDesktopRegex()),
+
+        new StaticYaraRule(
+            "NL-YARA-025",
+            "Registry_File_Starts_A_Program",
+            "High",
+            "The file changes settings of Windows so that a program is started or a protection is off.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: RegistryCommandRegex(),
+            OnlyForTypes: [WindowsFile.Registry]),
+
+        new StaticYaraRule(
+            "NL-YARA-026",
+            "Link_Starts_A_Tool_Of_Windows",
+            "High",
+            "A link does not open a page but a tool of Windows, which can show files of the attacker or install a program.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ToolLinkRegex())
     ];
 
     /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>
@@ -1320,7 +1370,16 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^shortcut command: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutCommandRegex();
 
-    [GeneratedRegex(@"^(?:(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*(?:file:(?!/{0,3}(?:localhost/)?[A-Za-z][:|])|\\\\)|shortcut to a file share: )[^\r\n]{0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^remote desktop gets the drives: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex RemoteDesktopRegex();
+
+    [GeneratedRegex(@"^registry command: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex RegistryCommandRegex();
+
+    [GeneratedRegex(@"(?:[""'=(]\s*|external \w+: |URI:)(?:search-ms|ms-msdt|ms-officecmd|ms-appinstaller):[^\s""'<>]{3,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ToolLinkRegex();
+
+    [GeneratedRegex(@"^shortcut to a file share: [^\r\n]{0,200}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutTargetRegex();
 
     [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
@@ -1332,7 +1391,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^office field: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex OfficeDdeRegex();
 
-    [GeneratedRegex(@"^archive entry: .*\.(?:js|jse|vbs|vbe|wsf|wsh|hta|lnk|ps1|bat|cmd|scr|pif|com|chm|url)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^archive entry: .*\.(?:js|jse|vbs|vbe|ws|wsf|wsh|wsc|sct|hta|lnk|ps1|bat|cmd|scr|pif|com|cpl|chm|url|website|scf|msc|reg|rdp|iqy|slk|pyw|jnlp|diagcab|library-ms|search-ms|searchconnector-ms|settingcontent-ms|appref-ms|application|appinstaller)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ArchivedScriptRegex();
 
     [GeneratedRegex(@"^archive entry: .*\.(?:exe|dll|msi|msix|appx|jar|iso|img|vhdx?|xll|one)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]

@@ -11,15 +11,17 @@ internal sealed record HtmlLink(string Target, string Text);
 
 /// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
 /// <param name="HasMoreLinks">There are more links than are read, or it is not known where they lead.</param>
+/// <param name="Shares">Files on other computers that the page links to or loads.</param>
 /// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
 internal sealed record HtmlContents(
-    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, bool HasMoreLinks = false);
+    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, bool HasMoreLinks = false);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
 internal static class HtmlReader
 {
     private const int MaxLinks = 2000;
     private const int MaxLinkText = 500;
+    private const int MaxShares = 20;
 
     // It becomes a part of every link, so a long one would multiply the size of the page
     private const int MaxBaseAddress = 2048;
@@ -31,6 +33,7 @@ internal static class HtmlReader
         var links = new List<HtmlLink>();
         var title = new StringBuilder();
         var formTargets = new List<string>();
+        var shares = new List<string>();
         var inTitle = false;
         var asksForPassword = false;
         var inNoScript = false;
@@ -96,6 +99,7 @@ internal static class HtmlReader
             }
 
             var tag = Tag.Read(html, tagStart + 1, out position);
+            shares.AddRange(tag.Attributes.Where(a => a.Key is "href" or "src" or "background" && shares.Count < MaxShares && NetworkShare.IsShare(a.Value)).Select(a => a.Value));
             switch (tag.Name)
             {
                 case "a" or "area":
@@ -149,7 +153,7 @@ internal static class HtmlReader
         }
 
         CloseLink();
-        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, hasMoreLinks);
+        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, hasMoreLinks);
     }
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
@@ -164,7 +168,7 @@ internal static class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
 

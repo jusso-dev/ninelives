@@ -33,7 +33,7 @@ features:
     link: /actions/workspace-quarantine
     linkText: Workspace Quarantine Guide
   - title: Phishing, Artefact & Cyberbro CTI Triage
-    details: SSRF-guarded URL redirect & TLS inspection, 25 MiB in-memory static malware analysis (23 YARA rules + Shannon entropy), reported email triage, and an air-gapped RBAC-gated Cyberbro workbench.
+    details: SSRF-guarded URL redirect & TLS inspection, 25 MiB in-memory static malware analysis (26 YARA rules + Shannon entropy), reported email triage, and an air-gapped RBAC-gated Cyberbro workbench.
     link: /actions/phishing-triage
     linkText: Triage & Analysis Workflows
   - title: Microsoft Sentinel Bidirectional SOAR

@@ -33,13 +33,17 @@ public static class AttackTechniqueMapper
         ["NL-YARA-021"] = [("T1027.017", "SVG Smuggling")],
         ["NL-YARA-022"] = [("T1187", "Forced Authentication"), ("T1204.002", "Malicious File")],
         ["NL-YARA-023"] = [("T1204.002", "Malicious File"), ("T1059", "Command and Scripting Interpreter")],
+        ["NL-YARA-024"] = [("T1204.002", "Malicious File"), ("T1021.001", "Remote Desktop Protocol")],
+        ["NL-YARA-025"] = [("T1112", "Modify Registry"), ("T1204.002", "Malicious File")],
+        ["NL-YARA-026"] = [("T1204.001", "Malicious Link")],
         ["NL-MAIL-001"] = [("T1684.002", "Email Spoofing")],
         ["NL-MAIL-002"] = [("T1684.001", "Impersonation")],
         ["NL-MAIL-003"] = [("T1566.002", "Spearphishing Link")],
         ["NL-MAIL-005"] = [("T1566.001", "Spearphishing Attachment"), ("T1204.002", "Malicious File")],
         ["NL-MAIL-006"] = [("T1566.001", "Spearphishing Attachment"), ("T1204.002", "Malicious File")],
         ["NL-MAIL-007"] = [("T1566.002", "Spearphishing Link")],
-        ["NL-MAIL-008"] = [("T1187", "Forced Authentication")]
+        ["NL-MAIL-008"] = [("T1187", "Forced Authentication")],
+        ["NL-MAIL-009"] = [("T1187", "Forced Authentication"), ("T1566.002", "Spearphishing Link")]
     };
 
     public static IReadOnlyList<AttackTechnique> Map(

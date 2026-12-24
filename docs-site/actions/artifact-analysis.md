@@ -43,6 +43,7 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-006` | `Email_Attaches_Program` | **Medium** | +15 | An attachment is a program, installer or disk image |
 | `NL-MAIL-007` | `Email_Asks_To_Scan_A_Code` | **Medium** | +15 | The text asks to scan a QR code, and the email contains a picture |
 | `NL-MAIL-008` | `Email_Reminder_Loads_A_Sound_From_A_Server` | **High** | +25 | An Outlook message or appointment names a sound on another computer for its reminder, which gives that computer the user's password hash (CVE-2023-23397) |
+| `NL-MAIL-009` | `Email_Links_To_A_File_On_A_Server` | **High** | +25 | A link or picture opens a file on a computer outside your organisation (`file:`, `\\server\share`), which also gives that computer the password hash |
 
 The text of an Outlook message without HTML is a rich text document, so fields, templates and objects in it count like those of a Word document. An attachment that is only a reference, to a file share or to the cloud, is listed as **Not Checked**, whatever else is stored with it.
 
@@ -79,13 +80,13 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Keeps up to 2,000 indicators of each type and 10,000 for one upload. The case says so when there were more.
    - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
-5. **23 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
+5. **26 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
 
 ::: info Benign means that everything was read
 A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. It also applies to files that are not opened, such as RAR and 7-Zip archives, disk images in the UDF format and OneNote documents, to file types that are not known, and to programs, which are only searched for known patterns. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.
 :::
 
-## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-023`)
+## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-026`)
 
 | Rule ID | Rule Name | Severity | Weight | Detection Scope |
 | :--- | :--- | :---: | :---: | :--- |
@@ -104,14 +105,17 @@ A file that could only be read in part is **Unknown**, not Benign, unless what w
 | `NL-YARA-013` | `PDF_Active_Content` | **Medium** | +15 | PDF files with `/JavaScript`, `/JS (`, `/Launch` or `/EmbeddedFile` |
 | `NL-YARA-014` | `Office_Macro_Project` | **High** | +25 | VBA projects in current and legacy Office files, and Excel 4.0 macro sheets |
 | `NL-YARA-015` | `Office_Equation_Editor_Object` | **High** | +25 | Equation Editor objects (CVE-2017-11882, CVE-2018-0802) |
-| `NL-YARA-016` | `Office_Remote_Template_Or_Object` | **High** | +25 | Office files that load a template, object or frame from another server |
-| `NL-YARA-017` | `Archive_Contains_Script_Or_Shortcut` | **High** | +25 | ZIP files with `.js`, `.vbs`, `.wsf`, `.hta`, `.lnk`, `.ps1`, `.bat`, `.scr`, `.chm` and similar |
+| `NL-YARA-016` | `Office_Remote_Template_Or_Object` | **High** | +25 | Office files that load a template, object or frame from another server, and Excel queries (`.iqy`) |
+| `NL-YARA-017` | `Archive_Contains_Script_Or_Shortcut` | **High** | +25 | ZIP files with `.js`, `.vbs`, `.wsf`, `.hta`, `.lnk`, `.ps1`, `.bat`, `.scr`, `.chm`, `.rdp`, `.reg`, `.msc`, `.library-ms` and similar |
 | `NL-YARA-018` | `Archive_Contains_Program` | **Medium** | +15 | ZIP files with `.exe`, `.dll`, `.msi`, `.jar`, `.iso`, `.vhd`, `.xll`, `.one` and similar |
 | `NL-YARA-019` | `Archive_Password_Protected` | **Medium** | +15 | ZIP files with encrypted entries |
-| `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields, formulas and links that start another program (`DDE`, `DDEAUTO`), in current and old documents |
+| `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields, formulas and links that start another program (`DDE`, `DDEAUTO`), in current and old documents and in text files for Excel (`.csv`, `.slk`) |
 | `NL-YARA-021` | `SVG_Active_Content` | **High** | +25 | SVG pictures with a script, an event handler or a `javascript:` address |
-| `NL-YARA-022` | `Shortcut_To_File_Share` | **High** | +25 | `.url` files whose target or icon is on another computer (`file:`, `\\server\share`), and `.lnk` files that lead to one outside your own network |
-| `NL-YARA-023` | `Shortcut_Starts_A_Command` | **High** | +25 | `.lnk` files that tell a program of Windows, such as `cmd.exe`, `powershell.exe` or `mshta.exe`, what to do |
+| `NL-YARA-022` | `Shortcut_To_File_Share` | **High** | +25 | Shortcuts, web pages, invitations and settings (`.url`, `.lnk`, `.html`, `.ics`, `.library-ms`, `.scf`, `.theme`) that lead to a file on a computer outside your organisation (`file:`, `\\server\share`). A name without a dot, a private address and names such as `nas.local` belong to your organisation. |
+| `NL-YARA-023` | `Shortcut_Starts_A_Command` | **High** | +25 | `.lnk` files that tell a program of Windows, such as `cmd.exe`, `powershell.exe` or `mshta.exe`, what to do, and Windows settings files with such a command |
+| `NL-YARA-024` | `Remote_Desktop_Gets_The_Drives` | **High** | +25 | `.rdp` files that connect to a computer outside your organisation and share the drives with it |
+| `NL-YARA-025` | `Registry_File_Starts_A_Program` | **High** | +25 | `.reg` files that start a program, for example after a restart, or switch off a protection |
+| `NL-YARA-026` | `Link_Starts_A_Tool_Of_Windows` | **High** | +25 | Links with `search-ms:`, `ms-msdt:`, `ms-officecmd:` or `ms-appinstaller:` |
 
 ## Verdict Thresholds
 
