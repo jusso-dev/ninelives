@@ -19,6 +19,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string MediaType = "Audio or Video";
     private const string OleType = "OLE2 Compound Document / MSI";
     private const string PdfType = "PDF Document";
+    private const string SvgType = "SVG Image";
+    private const string ShortcutType = "Internet Shortcut";
+    private const string CalendarType = "Calendar Invitation";
+    private const string WebArchiveType = "Web Archive (MHTML)";
     private const string HtmlType = "HTML / Script Document";
     private const string JavaScriptType = "JavaScript File";
     private const string PowerShellType = "PowerShell Script";
@@ -65,11 +69,24 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         var carvedText = CarvePrintableStrings(content);
+        if (detectedType == CalendarType)
+        {
+            // Long lines are folded, which cuts addresses in two
+            carvedText = FoldedLine().Replace(carvedText, string.Empty);
+        }
+        else if (detectedType == WebArchiveType && EmailParser.Parse(content).Html is { Length: > 0 } archivedPage)
+        {
+            carvedText = archivedPage;
+        }
+
         var archive = detectedType is "ZIP Archive" or "Office Open XML Document (OOXML)" ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
-        var links = detectedType == HtmlType ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
+        var isPage = detectedType is HtmlType or SvgType or WebArchiveType;
+        var links = isPage ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
         var pdf = detectedType == PdfType ? PdfText.Read(content) : PdfContents.None;
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
-        var isCode = detectedType is HtmlType or JavaScriptType or PowerShellType or VbScriptType;
+        var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
+        var hidden = IsCompressedFormat(detectedType) ? EncodedText.Decode(pdf.Script) : EncodedText.Decode(carvedText);
+        var hiddenIocs = _iocExtractor.Extract(hidden, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList();
         var carvedIocs = _iocExtractor.Extract(carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
@@ -78,10 +95,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             // Every PDF has an ID that looks like a hash
             .Concat(_iocExtractor.Extract(pdf.Text).Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(_iocExtractor.Extract(pdf.Script, isProgramCode: true))
+            .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
-        var searchableText = $"{carvedText}{archive.Listing}{pdf.Text}{pdf.Script}";
+        var searchableText = $"{carvedText}{archive.Listing}{pdf.Text}{pdf.Script}{hidden}";
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -113,8 +131,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add(gap);
         }
 
+        if ((isPage || detectedType is JavaScriptType or PdfType) && (EncodedText.HoldsPage(hidden) || hiddenIocs.Any(ioc => ioc.Type == IocType.Url)))
+        {
+            riskScore += 20;
+            findings.Add("The file hides a web page or an address in encoded text, which keeps it from filters.");
+        }
+
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
-        if (detectedType == HtmlType)
+        if (isPage)
         {
             var page = PageInspector.Inspect(carvedText, new Uri("file:///"));
             riskScore += page.Score;
@@ -150,7 +174,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text) =>
         from rule in _rules
-        where rule.OnlyForType is null || rule.OnlyForType == detectedType
+        where rule.OnlyForTypes is null || rule.OnlyForTypes.Contains(detectedType)
         let indicators = EvaluateRule(rule, fileName, text)
         where indicators.Count > 0
         select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
@@ -367,9 +391,31 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             var text = Encoding.UTF8.GetString(content[..sampleLen]);
             var ext = Path.GetExtension(fileName);
 
+            if (ext.Equals(".mht", StringComparison.OrdinalIgnoreCase) || ext.Equals(".mhtml", StringComparison.OrdinalIgnoreCase) || text.Contains("Snapshot-Content-Location:", StringComparison.OrdinalIgnoreCase))
+            {
+                return WebArchiveType;
+            }
+
             if (ext.Equals(".eml", StringComparison.OrdinalIgnoreCase) || EmailParser.LooksLikeEmail(text))
             {
                 return EmailType;
+            }
+
+            var beginning = text.AsSpan().TrimStart("\uFEFF \t\r\n");
+            if (beginning.StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
+            {
+                return CalendarType;
+            }
+
+            if (beginning.StartsWith("[InternetShortcut", StringComparison.OrdinalIgnoreCase) || ext.Equals(".url", StringComparison.OrdinalIgnoreCase))
+            {
+                return ShortcutType;
+            }
+
+            if (text.Contains("<svg", StringComparison.OrdinalIgnoreCase) &&
+                (ext.Equals(".svg", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)))
+            {
+                return SvgType;
             }
 
             if (text.Contains("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
@@ -588,7 +634,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         int MinimumMatches = 1,
         Regex? RegexPattern = null,
         bool MatchAgainstFileNameOnly = false,
-        string? OnlyForType = null);
+        string[]? OnlyForTypes = null);
 
     private static readonly IReadOnlyList<StaticYaraRule> BuiltInRules =
     [
@@ -670,7 +716,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             [
                 "atob(", "Blob(", "createObjectURL", "msSaveOrOpenBlob", "Uint8Array"
             ],
-            MinimumMatches: 2),
+            MinimumMatches: 2,
+            OnlyForTypes: [HtmlType, SvgType, WebArchiveType]),
 
         new StaticYaraRule(
             "NL-YARA-008",
@@ -733,7 +780,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "The PDF runs a script, starts a program or carries another file.",
             ["/JavaScript", "/JS (", "/JS(", "/Launch", "/EmbeddedFile"],
             MinimumMatches: 1,
-            OnlyForType: PdfType),
+            OnlyForTypes: [PdfType]),
 
         new StaticYaraRule(
             "NL-YARA-014",
@@ -792,8 +839,37 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "The document starts another program when its fields are updated (DDE).",
             [],
             MinimumMatches: 1,
-            RegexPattern: OfficeDdeRegex())
+            RegexPattern: OfficeDdeRegex()),
+
+        new StaticYaraRule(
+            "NL-YARA-021",
+            "SVG_Active_Content",
+            "High",
+            "The picture contains a script, which runs when it is opened in a browser.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: SvgScriptRegex(),
+            OnlyForTypes: [SvgType]),
+
+        new StaticYaraRule(
+            "NL-YARA-022",
+            "Shortcut_To_File_Share",
+            "High",
+            "The shortcut opens a file from another computer. Windows also sends that computer the user's password hash.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ShortcutTargetRegex(),
+            OnlyForTypes: [ShortcutType])
     ];
+
+    [GeneratedRegex(@"<script\b|\bon(?:load|error|click|begin|mouse\w{2,5}|focus\w{0,2})\s*=|javascript:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SvgScriptRegex();
+
+    [GeneratedRegex(@"^(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*(?:file:|\\\\)[^\r\n]{0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ShortcutTargetRegex();
+
+    [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
+    private static partial Regex FoldedLine();
 
     [GeneratedRegex(@"^office field: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex OfficeDdeRegex();

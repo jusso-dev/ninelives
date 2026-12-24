@@ -61,6 +61,7 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads. Formats that are compressed by design, such as PDF, ZIP, images and video, are exempt.
 4. **Printable String & IoC Carving**:
    - Scans the first 3 MiB and the last 1 MiB of a file (all of it up to 4 MiB) for ASCII and UTF-16 strings and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
+   - Decodes text that scripts hide in Base64, escapes or character codes, up to four layers deep, without running anything. A web page, SVG picture or script that hides a page or an address this way gets **+20 risk points**, and what was hidden is analysed like the rest.
    - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
 5. **19 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
@@ -75,7 +76,7 @@ Every upload passes through five deterministic in-memory analysis stages:
 | `NL-YARA-004` | `Credential_Stealer_LSASS_Mimikatz` | **Critical** | +35 | `mimikatz`, `sekurlsa`, `logonpasswords`, `lsass.exe`, `comsvcs.dll`, `MiniDump`, `ntds.dit`, `procdump` |
 | `NL-YARA-005` | `C2_Framework_CobaltStrike_Meterpreter` | **Critical** | +35 | `ReflectiveLoader`, `beacon.dll`, `beacon.x64.dll`, `meterpreter`, `metasploit`, `metsrv`, `spawnto_x64` |
 | `NL-YARA-006` | `Ransomware_Recovery_Inhibition` | **Critical** | +35 | `vssadmin delete shadows`, `wbadmin delete catalog`, `wmic shadowcopy delete`, `bcdedit /set`, `recoveryenabled no` |
-| `NL-YARA-007` | `HTML_Smuggling_Dropper` | **High** | +25 | ≥2 matches of `atob(`, `Blob(`, `createObjectURL`, `msSaveOrOpenBlob`, `Uint8Array` |
+| `NL-YARA-007` | `HTML_Smuggling_Dropper` | **High** | +25 | Web pages and SVG pictures with ≥2 matches of `atob(`, `Blob(`, `createObjectURL`, `msSaveOrOpenBlob`, `Uint8Array` |
 | `NL-YARA-008` | `PE_Process_Injection_APIs` | **High** | +25 | ≥2 matches of `VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`, `NtUnmapViewOfSection`, `QueueUserAPC`, `SetThreadContext` |
 | `NL-YARA-009` | `Reverse_Shell_Payload` | **Critical** | +35 | `/dev/tcp/`, `nc -e `, `ncat -e `, `bash -i >&`, `mkfifo /tmp/`, `System.Net.Sockets.TCPClient`, `socat exec:` |
 | `NL-YARA-010` | `Double_Extension_Lure_Filename` | **High** | +25 | Filename regex matching deceptive double extensions (e.g., `.pdf.exe`, `.docx.lnk`, `.jpg.scr`, `.xlsx.hta`, `.txt.ps1`, `.png.iso`) |
@@ -89,6 +90,8 @@ Every upload passes through five deterministic in-memory analysis stages:
 | `NL-YARA-018` | `Archive_Contains_Program` | **Medium** | +15 | ZIP files with `.exe`, `.dll`, `.msi`, `.jar`, `.iso`, `.vhd`, `.xll`, `.one` and similar |
 | `NL-YARA-019` | `Archive_Password_Protected` | **Medium** | +15 | ZIP files with encrypted entries |
 | `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields and links that start another program (`DDE`, `DDEAUTO`) |
+| `NL-YARA-021` | `SVG_Active_Content` | **High** | +25 | SVG pictures with a script, an event handler or a `javascript:` address |
+| `NL-YARA-022` | `Shortcut_To_File_Share` | **High** | +25 | `.url` files whose target or icon is on another computer (`file:`, `\\server\share`) |
 
 ## Verdict Thresholds
 

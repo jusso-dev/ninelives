@@ -80,6 +80,7 @@ NineLives judges the address, the certificate and the page itself. It opens the 
 | The page copies a command and tells the visitor to run it with Win+R (ClickFix) | +60 |
 | The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
 | The page sends the password to another site | +25 |
+| The page hides its password form in encoded text (Base64, escapes or character codes) | +30 |
 | The page asks for a password and its title only mentions such a brand | +20 |
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
 | The target or a redirect is refused by the SSRF guard | +40 |
@@ -95,4 +96,4 @@ NineLives judges the address, the certificate and the page itself. It opens the 
 
 60 or more is `Malicious` and 25 or more is `Suspicious`. A site that never answered is `Unknown` rather than `Benign`, because nothing was seen of it.
 
-Redirects are followed whether the server sends them or the page contains them (`meta refresh`). The request looks like an ordinary browser, because phishing kits show scanners a harmless page. It still comes from your egress address, and some kits only show themselves to certain countries or once per visitor. When a page looks harmless but the email does not, open it in a [detonation chamber](/actions/detonation-chambers).
+Redirects are followed whether the server sends them or the page contains them (`meta refresh`, or a script on a page that shows next to nothing else). The request looks like an ordinary browser, because phishing kits show scanners a harmless page. It still comes from your egress address, and some kits only show themselves to certain countries or once per visitor. When a page looks harmless but the email does not, open it in a [detonation chamber](/actions/detonation-chambers).

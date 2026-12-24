@@ -13,11 +13,35 @@ internal static partial class PageInspector
     public const string ClickFix = "ClickFix";
     private const int MaxTitleLength = 150;
 
+    // A page that only exists to send its visitor on. In a real application, such a line can belong to any button.
+    private const int MaxRedirectPageLength = 16 * 1024;
+    private const int MaxRedirectPageText = 200;
+
     public static PageEvidence Inspect(string html, Uri address)
     {
         var page = HtmlReader.Read(html);
         var findings = new List<string>();
         var score = 0;
+        var hidden = EncodedText.Decode(html);
+        var refresh = page.Refresh ?? FindScriptRedirect(html, hidden, page.Text);
+        if (EncodedText.HoldsPage(hidden))
+        {
+            var revealed = HtmlReader.Read(hidden);
+            if (revealed.AsksForPassword && !page.AsksForPassword)
+            {
+                score += 30;
+                findings.Add("The page hides its password form in encoded text, which keeps it from filters.");
+            }
+
+            page = page with
+            {
+                Title = page.Title.Length > 0 ? page.Title : revealed.Title,
+                AsksForPassword = page.AsksForPassword || revealed.AsksForPassword,
+                FormTargets = [.. page.FormTargets, .. revealed.FormTargets]
+            };
+            html = $"{html}\n{hidden}";
+        }
+
         var site = PhishingInspector.GetRegistrableDomain(address.SafeHost());
         // A file on the visitor's own computer belongs to nobody
         var owner = site.Length > 0 ? $"'{site}'" : "the file";
@@ -66,8 +90,35 @@ internal static partial class PageInspector
             findings.Add($"The page copies a command and tells the visitor to run it with Win+R, a trick known as {ClickFix}.");
         }
 
-        return new PageEvidence(score, findings, page.Refresh);
+        return new PageEvidence(score, findings, refresh);
     }
+
+    private static string? FindScriptRedirect(string html, string hidden, string visibleText)
+    {
+        if (html.Length > MaxRedirectPageLength || visibleText.Trim().Length > MaxRedirectPageText)
+        {
+            return null;
+        }
+
+        foreach (var script in new[] { html, hidden })
+        {
+            if (ScriptRedirect().Match(script) is { Success: true } redirect)
+            {
+                return redirect.Groups[1].Value;
+            }
+        }
+
+        // The address is in a variable, so it can only be the one that was hidden
+        return VariableRedirect().IsMatch(html)
+            ? hidden.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => Uri.TryCreate(line, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+            : null;
+    }
+
+    [GeneratedRegex(@"\blocation(?:(?:\.href)?\s*=\s*|\.(?:replace|assign)\(\s*)[""']([^""'\s]{4,2000})[""']", RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptRedirect();
+
+    [GeneratedRegex(@"\blocation(?:\.href)?\s*=\s*[\w$]|\blocation\.(?:replace|assign)\(\s*[\w$]", RegexOptions.CultureInvariant)]
+    private static partial Regex VariableRedirect();
 
     [GeneratedRegex(@"\b(?:sign[ \-]?(?:in|on)|log[ \-]?(?:in|on)|verif(?:y|ication)|password|account|security|webmail)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SignInWords();
