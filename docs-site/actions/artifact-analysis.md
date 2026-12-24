@@ -66,6 +66,7 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Opens workbooks that are encrypted with the password that is built into Excel. Excel opens them without asking, so malware uses this to hide from scanners, and it makes the file **Suspicious**. A document that asks for a password is **Unknown**.
    - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. A PDF that is encrypted but opens without a password, such as one that may not be printed, is decrypted first. One that asks for a password cannot be read, and the case says so under **Not Checked**.
    - Opens the wrapper that Office puts around macros and objects in web archives and XML files, and reads the parts of a web archive (`.mht`, or a `.doc` that is one) like attachments. In presentations (`.ppt`), it reads the macros and objects that PowerPoint compresses.
+   - Reads Windows shortcuts (`.lnk`): the program in every place where it can be, what it is told to do, the icon, and the name of the computer on which the shortcut was made. A shortcut that hides its command behind blanks, or carries more data behind its end, is **Suspicious**. One that starts a program is at least **Unknown**, because the program is not part of it.
    - Reads a file as everything that it is. One can be a rich text document and a PDF, or a picture and a ZIP file, and then the program that opens it decides what happens. That makes it **Suspicious**.
    - Reads web pages in any XML file, with any prefix and with the abbreviations (entities) that the file defines, as a browser does.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
@@ -78,13 +79,13 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Keeps up to 2,000 indicators of each type and 10,000 for one upload. The case says so when there were more.
    - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
-5. **22 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
+5. **23 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
 
 ::: info Benign means that everything was read
 A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. It also applies to files that are not opened, such as RAR and 7-Zip archives, disk images in the UDF format and OneNote documents, to file types that are not known, and to programs, which are only searched for known patterns. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.
 :::
 
-## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-022`)
+## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-023`)
 
 | Rule ID | Rule Name | Severity | Weight | Detection Scope |
 | :--- | :--- | :---: | :---: | :--- |
@@ -109,7 +110,8 @@ A file that could only be read in part is **Unknown**, not Benign, unless what w
 | `NL-YARA-019` | `Archive_Password_Protected` | **Medium** | +15 | ZIP files with encrypted entries |
 | `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields, formulas and links that start another program (`DDE`, `DDEAUTO`), in current and old documents |
 | `NL-YARA-021` | `SVG_Active_Content` | **High** | +25 | SVG pictures with a script, an event handler or a `javascript:` address |
-| `NL-YARA-022` | `Shortcut_To_File_Share` | **High** | +25 | `.url` files whose target or icon is on another computer (`file:`, `\\server\share`) |
+| `NL-YARA-022` | `Shortcut_To_File_Share` | **High** | +25 | `.url` files whose target or icon is on another computer (`file:`, `\\server\share`), and `.lnk` files that lead to one outside your own network |
+| `NL-YARA-023` | `Shortcut_Starts_A_Command` | **High** | +25 | `.lnk` files that tell a program of Windows, such as `cmd.exe`, `powershell.exe` or `mshta.exe`, what to do |
 
 ## Verdict Thresholds
 

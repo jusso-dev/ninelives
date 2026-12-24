@@ -18,6 +18,9 @@ internal sealed record OfficeContents(
     /// <summary>Links with the text that a reader sees.</summary>
     public IReadOnlyList<HtmlLink> Links { get; init; } = [];
 
+    /// <summary>What an analyst wants to know about it, although it says nothing about the risk.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+
     /// <summary>There are elements of a web page in it, which a browser shows and runs.</summary>
     public bool HoldsPage { get; init; }
 

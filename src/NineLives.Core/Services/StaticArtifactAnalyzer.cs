@@ -26,6 +26,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string RtfType = "Rich Text Document (RTF)";
     private const string OfficeXmlType = "Office XML Document";
     private const string ShortcutType = "Internet Shortcut";
+    private const string LnkType = "Windows Shortcut (LNK)";
     private const string CalendarType = "Calendar Invitation";
     private const string WebArchiveType = "Web Archive (MHTML)";
     private const string HtmlType = "HTML / Script Document";
@@ -146,6 +147,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : types.Contains(RtfType) ? RtfDocument.Read(content, budget)
             : detectedType == OfficeXmlType ? OfficeXml.Read(file, budget)
             : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
+            : detectedType == LnkType ? ShortcutFile.Read(content)
             : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
             : OfficeContents.None;
         if (detectedType == CalendarType)
@@ -233,6 +235,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             riskScore += ScoreOf(match.Severity);
             findings.Add(Describe(match));
         }
+
+        findings.AddRange(office.Notes);
 
         // High entropy finding (packed, obfuscated, or encrypted payload)
         if (isHighEntropy && !IsCompressedFormat(detectedType))
@@ -715,7 +719,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             content[0] == 0x4C && content[1] == 0x00 && content[2] == 0x00 && content[3] == 0x00 &&
             content[4] == 0x01 && content[5] == 0x14 && content[6] == 0x02 && content[7] == 0x00)
         {
-            return "Windows Shortcut (LNK)";
+            return LnkType;
         }
 
         // OLE2 Compound Document / MSI (D0 CF 11 E0)
@@ -1290,7 +1294,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             [],
             MinimumMatches: 1,
             RegexPattern: ShortcutTargetRegex(),
-            OnlyForTypes: [ShortcutType])
+            OnlyForTypes: [ShortcutType, LnkType]),
+
+        new StaticYaraRule(
+            "NL-YARA-023",
+            "Shortcut_Starts_A_Command",
+            "High",
+            "The shortcut tells a program of Windows to run a command, while it looks like a document or a folder.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ShortcutCommandRegex(),
+            OnlyForTypes: [LnkType])
     ];
 
     /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>
@@ -1303,7 +1317,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"<script\b|\bon(?:load|error|click|begin|mouse\w{2,5}|focus\w{0,2})\s*=|javascript:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SvgScriptRegex();
 
-    [GeneratedRegex(@"^(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*(?:file:(?!/{0,3}(?:localhost/)?[A-Za-z][:|])|\\\\)[^\r\n]{0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^shortcut command: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ShortcutCommandRegex();
+
+    [GeneratedRegex(@"^(?:(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*(?:file:(?!/{0,3}(?:localhost/)?[A-Za-z][:|])|\\\\)|shortcut to a file share: )[^\r\n]{0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutTargetRegex();
 
     [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
