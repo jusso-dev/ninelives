@@ -747,14 +747,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         _writeBackLocks.Dispose();
     }
 
-    public async Task<StaticArtifactAnalysisResult> AnalyzeSampleForCaseAsync(
-        AnalyzeSampleRequest request,
-        AuthenticatedPrincipal principal,
-        string sourceIp,
-        CancellationToken ct = default)
+    public AnalyzedSample AnalyzeSample(AnalyzeSampleRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(principal);
 
         if (string.IsNullOrWhiteSpace(request.FileName))
         {
@@ -766,9 +761,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException("ContentBase64 is required for sample analysis.", nameof(request));
         }
 
-        var maxBytes = _securityOptions.MaxSampleSizeBytes > 0
-            ? _securityOptions.MaxSampleSizeBytes
-            : 25L * 1024 * 1024;
+        var maxBytes = _securityOptions.EffectiveMaxSampleSizeBytes;
 
         // Pre-flight size check before decoding to avoid unbounded memory allocation.
         var trimmedBase64 = request.ContentBase64.Trim();
@@ -800,9 +793,24 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 $"Sample size ({sampleBytes.Length} bytes) exceeds maximum allowed size of {maxBytes} bytes.");
         }
 
-        var safeFileName = Path.GetFileName(request.FileName.Trim());
-        var analysisResult = _staticArtifactAnalyzer.Analyze(safeFileName, sampleBytes);
+        return new AnalyzedSample(
+            _staticArtifactAnalyzer.Analyze(Path.GetFileName(request.FileName.Trim()), sampleBytes),
+            request.CaseId,
+            request.RunCyberbroHashLookup,
+            request.RunPhishingInspection);
+    }
 
+    public async Task<StaticArtifactAnalysisResult> RecordSampleAsync(
+        AnalyzedSample sample,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(sample);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        var analysisResult = sample.Result;
+        var safeFileName = analysisResult.FileName;
         var artifacts = analysisResult.WithAttachments().ToList();
         var sampleIocs = artifacts.Select(BuildSampleIocs).Aggregate(MergeIocs);
 
@@ -810,8 +818,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var lookup = analysisResult.Email is null
             ? analysisResult.Sha256
             : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Where(h => h.Length > 0).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
-        var lookingUp = request.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
-        var inspections = request.RunPhishingInspection && analysisResult.Email is not null
+        var lookingUp = sample.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
+        var inspections = sample.RunPhishingInspection && analysisResult.Email is not null
             ? await InspectUrlsAsync(CollectDistinctUrls(null, sampleIocs), ct).ConfigureAwait(false)
             : [];
         var cyberbroReport = lookingUp is null ? null : await lookingUp.ConfigureAwait(false);
@@ -820,10 +828,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var actor = ResolveActor(principal);
         string targetCaseId;
 
-        if (!string.IsNullOrWhiteSpace(request.CaseId))
+        if (!string.IsNullOrWhiteSpace(sample.CaseId))
         {
             var updatedCase = await _store.UpdateCaseAsync(
-                request.CaseId,
+                sample.CaseId,
                 c =>
                 {
                     IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. c.ArtifactAnalyses, .. artifacts];
@@ -843,7 +851,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     }).WithActivity(actor, $"Analysed {safeFileName}: {analysisResult.Verdict}");
                 },
                 ct).ConfigureAwait(false)
-                ?? throw new KeyNotFoundException($"Investigation case '{request.CaseId}' was not found.");
+                ?? throw new KeyNotFoundException($"Investigation case '{sample.CaseId}' was not found.");
             targetCaseId = updatedCase.CaseId;
         }
         else
@@ -891,7 +899,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 ["verdict"] = analysisResult.Verdict.ToString(),
                 ["riskScore"] = analysisResult.RiskScore.ToString(CultureInfo.InvariantCulture),
                 ["yaraMatchCount"] = analysisResult.MatchedRules.Count.ToString(CultureInfo.InvariantCulture),
-                ["cyberbroHashLookup"] = request.RunCyberbroHashLookup.ToString()
+                ["cyberbroHashLookup"] = sample.RunCyberbroHashLookup.ToString()
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
 

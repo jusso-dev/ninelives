@@ -40,7 +40,7 @@ var builder = WebApplication.CreateSlimBuilder(args);
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
-    kestrel.Limits.MaxRequestBodySize = 35 * 1024 * 1024; // Accommodates 25 MiB Base64 sample payloads
+    kestrel.Limits.MaxRequestBodySize = RequestBodyLimitMiddleware.AnonymousLimit; // Raised for each kind of caller
     kestrel.Limits.MaxRequestHeadersTotalSize = 32 * 1024;
     kestrel.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
 });
@@ -213,6 +213,7 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseMiddleware<NineLivesAuthMiddleware>();
 app.UseMiddleware<CsrfOriginValidationMiddleware>();
 app.UseMiddleware<SlidingWindowRateLimiterMiddleware>();
+app.UseMiddleware<RequestBodyLimitMiddleware>();
 
 // Serve embedded SOC Analyst Command Console static files
 app.UseDefaultFiles();

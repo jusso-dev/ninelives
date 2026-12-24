@@ -115,6 +115,12 @@ public static partial class SecurityLogMessages
         Level = LogLevel.Critical,
         Message = "Refusing to start with an unsafe production configuration: {Finding}")]
     public static partial void UnsafeConfiguration(ILogger logger, string finding);
+
+    [LoggerMessage(
+        EventId = 1020,
+        Level = LogLevel.Warning,
+        Message = "Refused {Method} {Path} from {ClientIp}: unfinished requests already hold the memory set aside for request bodies.")]
+    public static partial void RequestBodyBudgetExhausted(ILogger logger, string method, string path, string clientIp);
 }
 
 /// <summary>

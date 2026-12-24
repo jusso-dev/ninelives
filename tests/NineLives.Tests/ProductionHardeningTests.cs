@@ -29,7 +29,7 @@ namespace NineLives.Tests;
 
 public sealed class ProductionHardeningTests : IClassFixture<ProductionHardeningTests.ApiFactory>
 {
-    private const string SoarApiKey = "nl_hardening_soar_api_key_0123456789";
+    internal const string SoarApiKey = "nl_hardening_soar_api_key_0123456789";
     private const string Operator = "operator@corp.local";
 
     private readonly ApiFactory _factory;

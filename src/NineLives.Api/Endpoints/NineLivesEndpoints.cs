@@ -3,7 +3,9 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
@@ -571,10 +573,10 @@ public static partial class NineLivesEndpoints
             return Results.Ok(report);
         });
 
-        app.MapPost("/api/v1/artifacts/analyze", async (
+        app.MapPost(RequestBodyLimitMiddleware.SampleUploadPath, async (
             HttpContext http,
-            AnalyzeSampleRequest request,
             IDetonationWorkflowService workflow,
+            IOptions<JsonOptions> json,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ArtifactsAnalyze))
@@ -584,7 +586,9 @@ public static partial class NineLivesEndpoints
 
             try
             {
-                var result = await workflow.AnalyzeSampleForCaseAsync(request, principal!, http.GetClientIp(), ct);
+                var sample = await ReadAndAnalyzeSampleAsync(http, workflow, json.Value, ct);
+                RequestBodyLimitMiddleware.Release(http); // Lookups can take a minute and no longer need the content
+                var result = await workflow.RecordSampleAsync(sample, principal!, http.GetClientIp(), ct);
                 return Results.Ok(result);
             }
             catch (KeyNotFoundException ex)
@@ -600,6 +604,30 @@ public static partial class NineLivesEndpoints
                 return Results.Json(new ErrorResponse("PolicyViolation", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
         });
+    }
+
+    /// <summary>Keeps the upload in a method of its own, so that its content can be collected when it returns.</summary>
+    private static async Task<AnalyzedSample> ReadAndAnalyzeSampleAsync(
+        HttpContext http,
+        IDetonationWorkflowService workflow,
+        JsonOptions json,
+        CancellationToken ct)
+    {
+        if (!http.Request.HasJsonContentType())
+        {
+            throw new BadHttpRequestException("The sample must be sent as JSON.", StatusCodes.Status415UnsupportedMediaType);
+        }
+
+        try
+        {
+            var type = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
+            var request = await http.Request.ReadFromJsonAsync(type, ct) ?? throw new BadHttpRequestException("The request body is empty.");
+            return workflow.AnalyzeSample(request);
+        }
+        catch (JsonException ex)
+        {
+            throw new BadHttpRequestException("The request body is not valid JSON.", ex);
+        }
     }
 
     private static void MapDetonationChambers(WebApplication app)

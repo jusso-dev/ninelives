@@ -20,7 +20,7 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |
 | `RateLimitRequestsPerMinute` | `120` | Per-client-IP API rate limit window. |
-| `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. |
+| `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. To raise it, also raise `max_size` in the Caddyfile to at least one and a half times this size, and give the container at least 60 times this size as memory. All other requests are limited to 8 MB, or 1 MB without credentials. |
 | `AllowedCorsOrigins` | `[]` | Explicit CORS origin allowlist (empty by default for same-origin portal). |
 
 ## `Saml2` (`Saml2Options`)

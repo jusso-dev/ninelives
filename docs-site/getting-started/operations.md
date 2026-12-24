@@ -19,7 +19,7 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - The database holds cases, chambers and the ledger. NineLives never deletes any of them; `STORAGE_RETENTION_DAYS` is advisory.
 - `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger. After a crash or a full disk, NineLives adds the entries the file lacks. You can rotate the file by moving it away: a new one starts with the next entry.
 - Container logs are limited to 250 MB per service. Squid's own logs in the `squid_logs` volume rotate at 50 MB and stay below about 1 GB.
-- Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when many analysts upload large samples at the same time.
+- Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Large uploads wait for their turn so that they stay within it. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when analysts wait too long.
 - `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only, and you can delete the volume at any time.
 
 ## Monitoring

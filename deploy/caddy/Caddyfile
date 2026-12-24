@@ -49,9 +49,10 @@
 		-X-Powered-By
 	}
 
-	# Limit request body size to match Security__MaxSampleSizeBytes (+ base64 overhead)
+	# One and a half times Security__MaxSampleSizeBytes, because samples arrive as Base64. NineLives itself allows
+	# much less for everything that is not an upload by a signed-in analyst.
 	request_body {
-		max_size 36MB
+		max_size 40MB
 	}
 
 	# Health probe endpoint (used by external load balancers / uptime monitors since

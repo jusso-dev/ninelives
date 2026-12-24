@@ -53,6 +53,12 @@ public sealed record AnalyzeSampleRequest(
     bool RunCyberbroHashLookup = true,
     bool RunPhishingInspection = true);
 
+public sealed record AnalyzedSample(
+    StaticArtifactAnalysisResult Result,
+    string? CaseId,
+    bool RunCyberbroHashLookup,
+    bool RunPhishingInspection);
+
 public sealed record SentinelEntityDto(
     string Kind,
     string Value,

@@ -28,7 +28,13 @@ public sealed class NineLivesSecurityOptions
     public List<ScopedApiKeyConfig> ApiKeys { get; set; } = [];
 
     public int RateLimitRequestsPerMinute { get; set; } = 120;
-    public long MaxSampleSizeBytes { get; set; } = 25 * 1024 * 1024; // 25 MiB
+
+    private const long DefaultMaxSampleSizeBytes = 25 * 1024 * 1024;
+
+    public long MaxSampleSizeBytes { get; set; } = DefaultMaxSampleSizeBytes;
+
+    public long EffectiveMaxSampleSizeBytes => MaxSampleSizeBytes > 0 ? MaxSampleSizeBytes : DefaultMaxSampleSizeBytes;
+
     public List<string> AllowedCorsOrigins { get; set; } = [];
 }
 
