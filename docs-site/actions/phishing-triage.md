@@ -72,8 +72,15 @@ Once **Run Triage** (`#runTriageBtn`) completes:
 
 ## How a URL Is Scored
 
+NineLives judges the address, the certificate and the page itself. It opens the page once, without running scripts, and reads up to 1 MiB of it.
+
 | Signal | Points |
 | :--- | ---: |
+| The page asks for a password and copies Microsoft's sign-in page | +60 |
+| The page copies a command and tells the visitor to run it with Win+R (ClickFix) | +60 |
+| The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
+| The page sends the password to another site | +25 |
+| The page asks for a password and its title only mentions such a brand | +20 |
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
 | The target or a redirect is refused by the SSRF guard | +40 |
 | The host uses the name of a brand that does not own it, such as `microsoft-login.sbs` | +30 |
@@ -87,3 +94,5 @@ Once **Run Triage** (`#runTriageBtn`) completes:
 | The path mentions a brand that does not own the site | +10 |
 
 60 or more is `Malicious` and 25 or more is `Suspicious`. A site that never answered is `Unknown` rather than `Benign`, because nothing was seen of it.
+
+Redirects are followed whether the server sends them or the page contains them (`meta refresh`). The request looks like an ordinary browser, because phishing kits show scanners a harmless page. It still comes from your egress address, and some kits only show themselves to certain countries or once per visitor. When a page looks harmless but the email does not, open it in a [detonation chamber](/actions/detonation-chambers).

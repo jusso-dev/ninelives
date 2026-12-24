@@ -13,7 +13,13 @@ namespace NineLives.Core.Services;
 public sealed class PhishingInspector : IPhishingInspector
 {
     private const int MaxRedirects = 8;
+    private const int MaxPageBytes = 1024 * 1024;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
+
+    // An ordinary browser. A name of our own would tell the attacker who is looking, and phishing kits show scanners a
+    // harmless page.
+    private const string UserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
 
     // Cheap or free registrations that phishing campaigns favour
     private static readonly FrozenSet<string> SuspiciousTlds = FrozenSet.ToFrozenSet(
@@ -130,7 +136,10 @@ public sealed class PhishingInspector : IPhishingInspector
         {
             Timeout = RequestTimeout
         };
-        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-PhishingInspector/1.0");
+        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+        httpClient.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,*/*;q=0.8");
+        httpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        PageEvidence? page = null;
 
         var visitedUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -201,8 +210,10 @@ public sealed class PhishingInspector : IPhishingInspector
             using (response)
             {
                 httpStatusCode = (int)response.StatusCode;
+                var isRedirect = IsRedirectStatus(response.StatusCode) && response.Headers.Location is not null;
+                page = isRedirect ? null : await ReadPageAsync(response, new Uri(currentUrl), timeoutCts.Token, ct).ConfigureAwait(false);
 
-                if (IsRedirectStatus(response.StatusCode) && response.Headers.Location is not null)
+                if (isRedirect || page?.RefreshTarget is not null)
                 {
                     if (hop >= MaxRedirects)
                     {
@@ -211,7 +222,9 @@ public sealed class PhishingInspector : IPhishingInspector
                     }
 
                     if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var baseUri) ||
-                        !Uri.TryCreate(baseUri, response.Headers.Location, out var nextUri))
+                        !(isRedirect
+                            ? Uri.TryCreate(baseUri, response.Headers.Location, out var nextUri)
+                            : Uri.TryCreate(baseUri, page!.RefreshTarget, out nextUri)))
                     {
                         findings.Add("Malformed redirect Location header encountered.");
                         break;
@@ -220,6 +233,12 @@ public sealed class PhishingInspector : IPhishingInspector
                     var nextUrl = nextUri.AbsoluteUri;
                     if (visitedUrls.Contains(nextUrl))
                     {
+                        if (!isRedirect)
+                        {
+                            // A page that reloads itself, as status pages and waiting rooms do
+                            break;
+                        }
+
                         findings.Add($"Redirect loop detected targeting '{nextUrl}'.");
                         break;
                     }
@@ -255,7 +274,8 @@ public sealed class PhishingInspector : IPhishingInspector
             tlsState,
             inspectedAt,
             findings,
-            isBlocked: blockedReason is not null);
+            isBlocked: blockedReason is not null,
+            page);
 
         return new PhishingInspectionResult(
             OriginalUrl: url,
@@ -273,6 +293,34 @@ public sealed class PhishingInspector : IPhishingInspector
             Verdict: httpStatusCode == 0 ? WithoutResponse(heuristics.Verdict) : heuristics.Verdict,
             InspectedAtUtc: inspectedAt,
             BlockedReason: blockedReason);
+    }
+
+    /// <summary>Reads the start of an HTML page. A page that is slow or breaks off is judged by what arrived.</summary>
+    private static async Task<PageEvidence?> ReadPageAsync(HttpResponseMessage response, Uri address, CancellationToken timeout, CancellationToken caller)
+    {
+        var type = response.Content.Headers.ContentType;
+        if (type?.MediaType is not (null or "text/html" or "application/xhtml+xml"))
+        {
+            return null;
+        }
+
+        var buffer = new byte[MaxPageBytes];
+        var length = 0;
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout).ConfigureAwait(false);
+            int read;
+            while (length < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(length), timeout).ConfigureAwait(false)) > 0)
+            {
+                length += read;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException && !caller.IsCancellationRequested)
+        {
+            // Judged below
+        }
+
+        return length == 0 ? null : PageInspector.Inspect(EmailParser.EncodingOf(type?.CharSet?.Trim('"')).GetString(buffer, 0, length), address);
     }
 
     /// <summary>The address alone can be suspicious, but a site that never answered was not seen to be harmless.</summary>
@@ -384,7 +432,8 @@ public sealed class PhishingInspector : IPhishingInspector
         TlsCaptureState tlsState,
         DateTimeOffset nowUtc,
         List<string> findings,
-        bool isBlocked)
+        bool isBlocked,
+        PageEvidence? page = null)
     {
         var score = 0;
         var isPunycode = false;
@@ -566,6 +615,13 @@ public sealed class PhishingInspector : IPhishingInspector
             {
                 findings.Add("Cross-domain redirect detected between initial and final URL.");
             }
+        }
+
+        // 9. What the page itself does (up to +145)
+        if (page is not null)
+        {
+            score += page.Score;
+            findings.AddRange(page.Findings);
         }
 
         // SSRF-blocked destinations indicate potential internal pivoting or metadata abuse

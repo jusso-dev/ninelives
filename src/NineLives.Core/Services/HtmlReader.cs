@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Net;
 using System.Text;
 
@@ -9,19 +10,27 @@ namespace NineLives.Core.Services;
 internal sealed record HtmlLink(string Target, string Text);
 
 /// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
-internal sealed record HtmlContents(string Text, IReadOnlyList<HtmlLink> Links);
+/// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
+internal sealed record HtmlContents(
+    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
 internal static class HtmlReader
 {
     private const int MaxLinks = 2000;
     private const int MaxLinkText = 500;
+    private const int MaxRefreshSeconds = 30;
 
     public static HtmlContents Read(string html)
     {
         var text = new StringBuilder();
         var linkText = new StringBuilder();
         var links = new List<HtmlLink>();
+        var title = new StringBuilder();
+        var formTargets = new List<string>();
+        var inTitle = false;
+        var asksForPassword = false;
+        string? refresh = null;
         Uri? baseAddress = null;
         string? openLink = null;
 
@@ -50,7 +59,7 @@ internal static class HtmlReader
                 address = resolved.AbsoluteUri;
             }
 
-            links.Add(new HtmlLink(address, string.Join(' ', shown.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
+            links.Add(new HtmlLink(address, Words(shown)));
         }
 
         for (var position = 0; position < html.Length;)
@@ -60,7 +69,11 @@ internal static class HtmlReader
             if (runEnd > position)
             {
                 var run = Decode(html[position..runEnd]);
-                if (openLink is null)
+                if (inTitle && title.Length < MaxLinkText)
+                {
+                    title.Append(run);
+                }
+                else if (openLink is null)
                 {
                     text.Append(run);
                 }
@@ -88,14 +101,33 @@ internal static class HtmlReader
                 case "base" when Uri.TryCreate(tag["href"], UriKind.Absolute, out var address):
                     baseAddress ??= address;
                     break;
+                case "title" or "/title":
+                    // Only the first one is the title of the page. Drawings inside the page have titles as well.
+                    inTitle = tag.Name == "title" && title.Length == 0;
+                    break;
+                case "input":
+                    asksForPassword |= string.Equals(tag["type"]?.Trim(), "password", StringComparison.OrdinalIgnoreCase);
+                    break;
                 case "form":
                     Add(tag["action"] ?? string.Empty, string.Empty);
+                    if (tag["action"] is { Length: > 0 } action && formTargets.Count < MaxLinks)
+                    {
+                        formTargets.Add(action.Trim());
+                    }
+
                     break;
                 case "iframe" or "script" or "frame":
                     Add(tag["src"] ?? string.Empty, string.Empty);
                     break;
                 case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
-                    Add(content[(url + 4)..].Trim('\'', '"', ' '), string.Empty);
+                    var destination = content[(url + 4)..].Trim('\'', '"', ' ');
+                    Add(destination, string.Empty);
+                    if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) &&
+                        (!double.TryParse(content.Split(';', ',')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= MaxRefreshSeconds))
+                    {
+                        refresh ??= destination;
+                    }
+
                     break;
                 case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
                     (openLink is null ? text : linkText).Append('\n');
@@ -104,8 +136,12 @@ internal static class HtmlReader
         }
 
         CloseLink();
-        return new HtmlContents(text.ToString(), links);
+        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh);
     }
+
+    /// <summary>The words of a text on one line, without characters that do not show.</summary>
+    private static string Words(string text) =>
+        string.Join(' ', string.Concat(text.Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Also decodes the names that HTML 5 added for characters of an address, which .NET does not know.</summary>
     private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(value
@@ -115,7 +151,7 @@ internal static class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "action", "content"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
 
@@ -196,7 +232,7 @@ internal static class HtmlReader
                     valueEnd = position;
                 }
 
-                if (name.Length <= 7 && name.ToString() is var key && Wanted.Contains(key))
+                if (name.Length <= 10 && name.ToString() is var key && Wanted.Contains(key))
                 {
                     attributes.TryAdd(key, Decode(html[valueStart..valueEnd]));
                 }

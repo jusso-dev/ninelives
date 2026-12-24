@@ -59,6 +59,11 @@ public static class AttackTechniqueMapper
             {
                 Add("T1566.002", "Spearphishing Link", $"{inspection.Verdict} URL (risk {inspection.RiskScore}/100)");
             }
+
+            if (inspection.Findings.Any(f => f.Contains(PageInspector.ClickFix, StringComparison.Ordinal)))
+            {
+                Add("T1204.004", "Malicious Copy and Paste", inspection.FinalUrl ?? inspection.OriginalUrl);
+            }
         }
 
         foreach (var artifact in artifacts)

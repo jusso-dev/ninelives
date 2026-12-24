@@ -303,7 +303,7 @@ internal static partial class EmailParser
         });
     }
 
-    private static Encoding EncodingOf(string? charset)
+    internal static Encoding EncodingOf(string? charset)
     {
         var name = charset?.Trim() ?? string.Empty;
         if (name.Length == 0 || name.Equals("us-ascii", StringComparison.OrdinalIgnoreCase))
