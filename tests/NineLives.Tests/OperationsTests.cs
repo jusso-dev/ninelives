@@ -311,6 +311,15 @@ public sealed class OperationsTests : IDisposable
         using var fourth = await client.GetAsync($"/api/v1/audit/export/cef?afterSequenceId={last}");
         Assert.Equal((1, 0), (await LinesAsync(third), await LinesAsync(fourth)));
         Assert.Equal(2, (await store.GetAuditEntriesAsync(5000, 0)).Count(e => e.Action == "audit.export"));
+
+        // The file for auditors holds everything in order, and ends with the entry for its own export
+        using var file = await client.GetAsync("/api/v1/audit/export/cef?complete=true");
+        var lines = (await file.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var all = await store.GetAuditEntriesAsync(5000, 0);
+        Assert.Equal(all.Count, lines.Length);
+        Assert.All(lines.Zip(all), pair => Assert.Contains(pair.Second.EntryHash, pair.First));
+        Assert.Equal("audit.export", all[^1].Action);
+        Assert.StartsWith("ninelives-audit-", file.Content.Headers.ContentDisposition!.FileName);
     }
 
     [Fact]

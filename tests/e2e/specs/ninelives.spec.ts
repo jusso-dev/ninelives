@@ -451,6 +451,10 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const cefText = await cefResp.text();
     expect(cefText).toContain('CEF:0|NineLives|CyberSOAR|1.0|');
 
+    // The button saves the whole ledger as a file
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-cef-btn').click()]);
+    expect(file.suggestedFilename()).toMatch(/^ninelives-audit-\d{8}-\d{6}\.cef$/);
+
     // Sign Out must immediately lock out the UI and invalidate API access
     await page.getByTestId('logout-btn').click();
     await expect(page.getByTestId('soc-workspace')).not.toBeVisible();

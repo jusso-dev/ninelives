@@ -1123,11 +1123,17 @@ public static partial class NineLivesEndpoints
             IAuditHashChain hashChain,
             int? limit,
             long? afterSequenceId,
+            bool? complete,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AuditExport))
             {
                 return errorResult!;
+            }
+
+            if (complete == true)
+            {
+                return await ExportWholeLedgerAsync(http, store, hashChain, principal!, ct);
             }
 
             var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 500, 1, 5000), afterSequenceId, ct);
@@ -1181,6 +1187,47 @@ public static partial class NineLivesEndpoints
                 ["entryCount"] = result.Shipped.ToString(CultureInfo.InvariantCulture)
             });
         });
+    }
+
+    /// <summary>A file with every entry up to now, oldest first, which is written while it is read.</summary>
+    private static async Task<IResult> ExportWholeLedgerAsync(
+        HttpContext http,
+        IAuditAndCaseStore store,
+        IAuditHashChain hashChain,
+        AuthenticatedPrincipal principal,
+        CancellationToken ct)
+    {
+        // Its own entry is the last one in the file, which shows where the file was meant to end
+        var end = await store.AppendAuditAsync(
+            actor: principal.Email,
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: http.GetClientIp(),
+            action: "audit.export",
+            resourceType: "AuditLedger",
+            resourceId: "cef",
+            outcome: "Success",
+            detailsJson: SerializeDetails("entries", "all"),
+            ct: ct);
+
+        return Results.Stream(
+            async output =>
+            {
+                await using var writer = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
+                for (long after = 0; after < end.SequenceId;)
+                {
+                    var entries = await store.GetAuditEntriesAsync(1000, after, ct);
+                    foreach (var entry in entries.Where(e => e.SequenceId <= end.SequenceId))
+                    {
+                        await writer.WriteLineAsync(hashChain.FormatAsCef(entry));
+                    }
+
+                    await writer.FlushAsync(ct);
+                    after = entries.Count > 0 ? entries[^1].SequenceId : end.SequenceId;
+                }
+            },
+            "text/plain; charset=utf-8",
+            $"ninelives-audit-{end.TimestampUtc:yyyyMMdd-HHmmss}.cef");
     }
 
     private static bool RequirePermission(
