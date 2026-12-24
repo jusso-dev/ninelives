@@ -12,6 +12,7 @@ using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Orchestrator.Export;
+using NineLives.Security.Auth;
 using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 
@@ -275,17 +276,20 @@ public static partial class NineLivesEndpoints
             var principal = http.GetPrincipal();
             await EndSessionAsync(http, principal, securityOptions.Value, revocations, ct);
 
-            await store.AppendAuditAsync(
-                actor: principal?.Email ?? "anonymous",
-                actorRole: principal?.PrimaryRole ?? "None",
-                authMethod: principal?.AuthMethod ?? "None",
-                sourceIp: http.GetClientIp(),
-                action: "auth.logout",
-                resourceType: "Session",
-                resourceId: principal?.SessionId ?? "none",
-                outcome: "Success",
-                detailsJson: "{}",
-                ct: ct);
+            if (principal is not null)
+            {
+                await store.AppendAuditAsync(
+                    actor: principal.Email,
+                    actorRole: principal.PrimaryRole,
+                    authMethod: principal.AuthMethod,
+                    sourceIp: http.GetClientIp(),
+                    action: "auth.logout",
+                    resourceType: "Session",
+                    resourceId: principal.SessionId,
+                    outcome: "Success",
+                    detailsJson: "{}",
+                    ct: ct);
+            }
 
             return Results.Ok(new Dictionary<string, string> { ["status"] = "signed_out" });
         });
@@ -999,17 +1003,9 @@ public static partial class NineLivesEndpoints
 
             if (!hmacValid && !hasSoarPermission)
             {
-                await store.AppendAuditAsync(
-                    actor: principal?.Email ?? "unauthenticated",
-                    actorRole: principal?.PrimaryRole ?? "None",
-                    authMethod: principal?.AuthMethod ?? "SentinelWebhook",
-                    sourceIp: http.GetClientIp(),
-                    action: "sentinel.ingest.rejected",
-                    resourceType: "SentinelIncident",
-                    resourceId: "unknown",
-                    outcome: "Denied",
-                    detailsJson: SerializeDetails("reason", "Invalid HMAC signature and missing sentinel:ingest permission"),
-                    ct: ct);
+                await AuditOpenEndpointAsync(
+                    http, store, "sentinel.ingest.rejected", "SentinelWebhook", "SentinelIncident", "unknown",
+                    "Invalid HMAC signature and missing sentinel:ingest permission");
 
                 if (principal is not null)
                 {
@@ -1306,18 +1302,9 @@ public static partial class NineLivesEndpoints
 
         if (chamber.Status == ChamberStatus.Quarantined)
         {
-            var actor = http.GetPrincipal()?.Email ?? "anonymous";
-            await store.AppendAuditAsync(
-                actor: actor,
-                actorRole: http.GetPrincipal()?.PrimaryRole ?? "None",
-                authMethod: http.GetPrincipal()?.AuthMethod ?? "ChamberToken",
-                sourceIp: http.GetClientIp(),
-                action: "chamber.authorize.denied",
-                resourceType: "DetonationChamber",
-                resourceId: chamber.ChamberId,
-                outcome: "Denied",
-                detailsJson: SerializeDetails("reason", "Workspace is quarantined by an administrator."),
-                ct: ct);
+            await AuditOpenEndpointAsync(
+                http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
+                "Workspace is quarantined by an administrator.");
 
             return Results.Json(
                 new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator."),
@@ -1400,17 +1387,9 @@ public static partial class NineLivesEndpoints
                 });
             }
 
-            await store.AppendAuditAsync(
-                actor: principal.Email,
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: http.GetClientIp(),
-                action: "chamber.authorize.denied",
-                resourceType: "DetonationChamber",
-                resourceId: chamber.ChamberId,
-                outcome: "Denied",
-                detailsJson: SerializeDetails("reason", $"Insufficient role '{principal.PrimaryRole}' for detonation chamber access."),
-                ct: ct);
+            await AuditOpenEndpointAsync(
+                http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
+                $"Insufficient role '{principal.PrimaryRole}' for detonation chamber access.");
 
             return Results.Json(
                 new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. DetonationOperator or PlatformAdmin required."),
@@ -1418,17 +1397,9 @@ public static partial class NineLivesEndpoints
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
-        await store.AppendAuditAsync(
-            actor: "anonymous",
-            actorRole: "None",
-            authMethod: "ChamberToken",
-            sourceIp: http.GetClientIp(),
-            action: "chamber.authorize.denied",
-            resourceType: "DetonationChamber",
-            resourceId: chamber.ChamberId,
-            outcome: "Denied",
-            detailsJson: SerializeDetails("reason", "Valid chamber access token or DetonationOperator session required."),
-            ct: ct);
+        await AuditOpenEndpointAsync(
+            http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
+            "Valid chamber access token or DetonationOperator session required.");
 
         return Results.Json(
             new ErrorResponse("Unauthorized", "Valid chamber access token or DetonationOperator session required."),
@@ -1517,6 +1488,36 @@ public static partial class NineLivesEndpoints
     private static bool SignInIsTiedToBrowser(Saml2Options saml, NineLivesSecurityOptions security) =>
         saml.RequireSameBrowser && security.RequireHttpsCookies;
 
+    /// <summary>Records what anyone can cause without signing in. A flood of the same thing is recorded in part.</summary>
+    private static async Task AuditOpenEndpointAsync(
+        HttpContext http,
+        IAuditAndCaseStore store,
+        string action,
+        string authMethod,
+        string resourceType,
+        string resourceId,
+        string reason,
+        string outcome = "Denied")
+    {
+        var principal = http.GetPrincipal();
+        var source = principal is null ? http.GetClientIp() : $"{principal.Email} {resourceId}";
+        if (!http.RequestServices.GetRequiredService<AuditFloodGuard>().ShouldRecord(action, source, out var attempt))
+        {
+            return;
+        }
+
+        await store.AppendAuditAsync(
+            actor: principal?.Email ?? "anonymous",
+            actorRole: principal?.PrimaryRole ?? "None",
+            authMethod: principal?.AuthMethod ?? authMethod,
+            sourceIp: http.GetClientIp(),
+            action: action,
+            resourceType: resourceType,
+            resourceId: resourceId,
+            outcome: outcome,
+            detailsJson: SerializeDetails("reason", AuditFloodGuard.Describe(reason, attempt)));
+    }
+
     /// <summary>The sign-ins this browser has started. More than one, because several tabs can sign in at once.</summary>
     private static string[] StartedSignIns(HttpContext http) =>
         http.Request.Cookies[SamlRequestCookieName]?.Split('.', StringSplitOptions.RemoveEmptyEntries) ?? [];
@@ -1558,17 +1559,9 @@ public static partial class NineLivesEndpoints
             StoreStartedSignIns(http, [.. StartedSignIns(http), authnRequest.RequestId], TimeSpan.FromMinutes(Math.Max(1, opts.AuthnRequestTtlMinutes)));
         }
 
-        await store.AppendAuditAsync(
-            actor: "anonymous",
-            actorRole: "None",
-            authMethod: "SAML2",
-            sourceIp: http.GetClientIp(),
-            action: "saml.authn_request.issued",
-            resourceType: "SamlAuthnRequest",
-            resourceId: authnRequest.RequestId,
-            outcome: "Success",
-            detailsJson: "{}",
-            ct: ct);
+        await AuditOpenEndpointAsync(
+            http, store, "saml.authn_request.issued", "SAML2", "SamlAuthnRequest", authnRequest.RequestId,
+            "A sign-in was started.", outcome: "Success");
 
         return Results.Redirect(authnRequest.RedirectUrl, permanent: false);
     }
@@ -1611,17 +1604,8 @@ public static partial class NineLivesEndpoints
         if (!validation.IsValid || string.IsNullOrWhiteSpace(validation.NameId))
         {
             var safeReason = Redactor.Sanitize(validation.Error ?? "SAML assertion validation failed");
-            await store.AppendAuditAsync(
-                actor: "anonymous",
-                actorRole: "None",
-                authMethod: "SAML2",
-                sourceIp: http.GetClientIp(),
-                action: "saml.acs.rejected",
-                resourceType: "SamlAssertion",
-                resourceId: validation.AssertionId ?? "unknown",
-                outcome: "Denied",
-                detailsJson: SerializeDetails("reason", safeReason),
-                ct: ct);
+            await AuditOpenEndpointAsync(
+                http, store, "saml.acs.rejected", "SAML2", "SamlAssertion", validation.AssertionId ?? "unknown", safeReason);
 
             return SignInRefused(http, safeReason);
         }
@@ -1704,17 +1688,20 @@ public static partial class NineLivesEndpoints
         var principal = http.GetPrincipal();
         await EndSessionAsync(http, principal, securityOptions.Value, revocations, ct);
 
-        await store.AppendAuditAsync(
-            actor: principal?.Email ?? "anonymous",
-            actorRole: principal?.PrimaryRole ?? "None",
-            authMethod: principal?.AuthMethod ?? "SAML2",
-            sourceIp: http.GetClientIp(),
-            action: "saml.slo.completed",
-            resourceType: "Session",
-            resourceId: principal?.SessionId ?? "none",
-            outcome: "Success",
-            detailsJson: "{}",
-            ct: ct);
+        if (principal is not null)
+        {
+            await store.AppendAuditAsync(
+                actor: principal.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "saml.slo.completed",
+                resourceType: "Session",
+                resourceId: principal.SessionId,
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+        }
 
         return Results.Redirect("/", permanent: false);
     }

@@ -159,6 +159,7 @@ builder.Services.AddSingleton<IAuditHashChain, AuditHashChain>();
 // Enterprise security & Native AOT SAML 2.0 services
 builder.Services.AddSingleton<ISaml2ServiceProvider, Saml2ServiceProvider>();
 builder.Services.AddSingleton<ISessionTokenService, SessionTokenService>();
+builder.Services.AddSingleton(_ => new AuditFloodGuard());
 builder.Services.AddSingleton<ISentinelHmacValidator, SentinelHmacValidator>();
 
 // Orchestrator, persistence & SOAR services (Kasm Workspaces CE primary backend; legacy Docker/Neko optional)

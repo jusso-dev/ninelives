@@ -47,7 +47,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Auth / SAML** | `saml.authn_request.issued` | `Success` | `GET /saml/login` issued an SP-initiated `AuthnRequest`. |
 | **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. |
 | **Auth / SAML** | `saml.acs.rejected` | `Denied` | Invalid XMLDSig, replay, XSW attempt, or fail-closed unmapped user. |
-| **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout completed. |
+| **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout ended a session. |
 | **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
 | **Cases & Triage** | `case.create` | `Success` | New `InvestigationCase` created manually or via Sentinel ingest. |
@@ -67,6 +67,8 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
 | **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
 | **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
+
+Some actions can be caused by anyone who reaches the server: `saml.authn_request.issued`, `saml.acs.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. The ledger is never emptied, so a flood of them is recorded in part. The first 20 of a kind from one network in an hour are recorded, then number 100, 1,000 and so on, and the entry names its number. The access log of the reverse proxy has every request.
 
 ## Continuous Shipping to Microsoft Sentinel
 
