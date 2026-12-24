@@ -41,6 +41,9 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-004` | `Email_Replies_Go_Elsewhere` | **Low** | +5 | Replies go to another domain |
 | `NL-MAIL-005` | `Email_Attaches_Script_Or_Shortcut` | **High** | +25 | An attachment is a script, shortcut or HTML application |
 | `NL-MAIL-006` | `Email_Attaches_Program` | **Medium** | +15 | An attachment is a program, installer or disk image |
+| `NL-MAIL-007` | `Email_Asks_To_Scan_A_Code` | **Medium** | +15 | The text asks to scan a QR code, and the email contains a picture |
+
+NineLives does not read pictures or QR codes. An email that asks to scan a code, or that is little more than a picture, is **Unknown** at best, and so is a PDF that consists of pictures only. Look at it in the original.
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 

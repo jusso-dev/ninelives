@@ -57,6 +57,9 @@ public sealed class PdfAnalysisTests
 
         Assert.Contains(result.CarvedIocs, i => i.Value == Link);
         Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("target.name", StringComparison.Ordinal));
+
+        var history = _analyzer.Analyze("a.pdf", Pdf(Stream("/Type /Metadata /Filter /FlateDecode", Deflate("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"> http://ns.adobe.com/xap/1.0/ xmp.did:5D3185B2262368118083C36307ADE51B </x:xmpmeta>"))));
+        Assert.Empty(history.CarvedIocs);
     }
 
     /// <summary>Legal ways to write a stream that a simple search for it does not expect.</summary>
@@ -100,6 +103,7 @@ public sealed class PdfAnalysisTests
         Assert.StartsWith("The PDF is encrypted", GapOf(Pdf("trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n")));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf(Stream("/Type /ObjStm /Filter /LZWDecode", [1, 2, 3, 4]))));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf(Stream("/Type /ObjStm /Filter /FlateDecode", [1, 2, 3, 4]))));
+        Assert.StartsWith("The PDF consists of pictures", GapOf(Pdf(Stream("/Type /XObject /Subtype /Image /Filter /DCTDecode", [1, 2, 3, 4]))));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf("7 0 obj\nstrea#6d data\nendstream\nendobj\n")));
     }
 

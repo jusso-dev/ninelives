@@ -151,6 +151,26 @@ public sealed class EmailAnalysisTests
         "From: a@b.example\nTo: c@d.example\nSubject: x\nContent-Type: multipart/mixed; boundary=b\n\n" +
         string.Concat(attachments.Select(a => $"--b\nContent-Disposition: attachment; filename=\"{a.Name}\"\n\n{a.Content}\n")) + "--b--\n";
 
+    [Theory]
+    [InlineData("<p>Your access expires today. Scan the code below with your phone camera to keep it, and do not forward this message to anyone else.</p><img src=cid:a>", true)]
+    [InlineData("<p>Use the QR-Code to confirm your identity. This takes a minute, and you will keep access to all your files and messages.</p><img src=cid:a>", true)]
+    [InlineData("<p>Hi Ana</p><img src=cid:a>", false)]
+    public void EmailThatRestsOnAPicture_IsNotCalledBenign(string html, bool asksToScan)
+    {
+        var result = Analyze("a.eml", $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{html}");
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, f => f.Contains("QR code") && AnalysisGap.IsIn(f));
+        Assert.Equal(asksToScan, result.MatchedRules.Any(r => r.RuleId == "NL-MAIL-007"));
+    }
+
+    [Theory]
+    [InlineData("<p>Hi Ana, the scan of the contract is ready. I put it into the usual folder, and Ben has already signed his part of it. See you on Monday, and have a good weekend.</p><img src=cid:logo>")]
+    [InlineData("<p>See you at ten.</p>")]
+    [InlineData("<p>The QR code did not work, so I sent the text instead.</p>")]
+    public void OrdinaryMessage_IsBenign(string html) =>
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.eml", $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{html}").Verdict);
+
     [Fact]
     public void OrdinaryNewsletter_IsBenign()
     {

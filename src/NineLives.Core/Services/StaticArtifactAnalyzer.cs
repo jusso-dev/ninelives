@@ -124,9 +124,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
             .Concat(_iocExtractor.Extract($"{archive.ExternalTargets}\n{links}"))
             .Concat(_iocExtractor.Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
-            // Every PDF has an ID that looks like a hash
-            .Concat(_iocExtractor.Extract(pdf.Text).Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
-            .Concat(_iocExtractor.Extract(pdf.Script, isProgramCode: true))
+            // Every PDF has an ID that looks like a hash, and the description of its history has dozens
+            .Concat(_iocExtractor.Extract(pdf.Text).Concat(_iocExtractor.Extract(pdf.Script, isProgramCode: true))
+                .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))

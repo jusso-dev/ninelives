@@ -11,6 +11,9 @@ public sealed partial class StaticArtifactAnalyzer
     private const int MaxAttachments = 50;
     private const int MaxNesting = 3;
 
+    // Room for a greeting. Phishing puts its whole text into the picture, where filters do not read it.
+    private const int MaxTextOfPictureEmail = 100;
+
     private StaticArtifactAnalysisResult AnalyzeEmail(
         string fileName,
         string detectedType,
@@ -36,6 +39,16 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(CheckLinks(links))
             .Concat(CheckAttachmentNames(email.Attachments))
             .ToList();
+        var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
+        var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
+        var asksToScan = hasPicture ? ScanRequest().Match($"{email.Header("Subject")}\n{shown}") : Match.Empty;
+        if (asksToScan.Success)
+        {
+            matches.Add(new YaraRuleMatch(
+                "NL-MAIL-007", "Email_Asks_To_Scan_A_Code", "Medium",
+                "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
+        }
+
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
         var riskScore = matches.Sum(match => ScoreOf(match.Severity));
@@ -76,6 +89,11 @@ public sealed partial class StaticArtifactAnalyzer
             // Padding an email until the analysis gives up must not make it look harmless
             riskScore = Math.Max(riskScore, ScoreOf("High"));
             findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.");
+        }
+
+        if (asksToScan.Success || (hasPicture && links.Count == 0 && shown.Count(ch => !char.IsWhiteSpace(ch)) < MaxTextOfPictureEmail))
+        {
+            findings.Add($"The email relies on a picture, and pictures are not read, so text or the address in a QR code {AnalysisGap.Marker}.");
         }
 
         // Recipients and the organisation's own mail servers are in the headers too. They are not indicators, and neither is
@@ -203,6 +221,9 @@ public sealed partial class StaticArtifactAnalyzer
 
     [GeneratedRegex(@"\.(?:png|jpe?g|gif|bmp|tiff?|webp|ico)$|^[^.]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PictureName();
+
+    [GeneratedRegex(@"\bQR\b(?:[ \-]?code)?|\bscan(?:ning)?\b[^.\n]{0,60}\b(?:code|phone|smartphone|mobile|camera)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScanRequest();
 
     [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AuthenticationResult();
