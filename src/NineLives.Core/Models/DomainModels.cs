@@ -415,7 +415,8 @@ public sealed record DetonationChamber(
     DateTimeOffset? QuarantinedAtUtc = null,
     string? QuarantinedBy = null,
     string? QuarantineReason = null,
-    bool UpstreamTerminated = false)
+    bool UpstreamTerminated = false,
+    string? QuarantineWarning = null)
 {
     /// <summary>
     /// Removes the live session URL. In Kasm mode it embeds a bearer session token, so it may only leave the API

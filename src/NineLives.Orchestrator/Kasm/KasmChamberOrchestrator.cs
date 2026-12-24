@@ -375,6 +375,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         var upstreamTerminated = terminateUpstreamSession;
         string? rotatedAccessUrl = null;
+        string? warning = null;
         if (!isSimulated)
         {
             upstreamTerminated = terminateUpstreamSession &&
@@ -382,6 +383,9 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             if (!upstreamTerminated)
             {
                 rotatedAccessUrl = await TryRotateAccessUrlAsync(chamber).ConfigureAwait(false);
+                warning = rotatedAccessUrl is null
+                    ? "Kasm did not confirm the hold, so a session that is already open may still work. Burn the chamber to end it."
+                    : terminateUpstreamSession ? "Kasm did not end the session, but its earlier link no longer works." : null;
             }
         }
 
@@ -392,7 +396,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
             QuarantinedBy = chamber.QuarantinedBy ?? actor.Name,
             QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
-            UpstreamTerminated = upstreamTerminated
+            UpstreamTerminated = upstreamTerminated,
+            QuarantineWarning = warning
         };
 
         await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
@@ -408,6 +413,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
                 ["upstreamTerminated"] = quarantinedChamber.UpstreamTerminated ? "true" : "false",
                 ["accessLinkRotated"] = rotatedAccessUrl is not null ? "true" : "false",
+                ["warning"] = warning ?? string.Empty,
                 ["dryRun"] = isSimulated ? "true" : "false"
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
@@ -420,7 +426,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             action: "chamber.quarantine",
             resourceType: "DetonationChamber",
             resourceId: quarantinedChamber.ChamberId,
-            outcome: "Success",
+            outcome: warning is null ? "Success" : "Degraded",
             detailsJson: detailsJson,
             ct: ct).ConfigureAwait(false);
 
@@ -476,7 +482,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             Status = ChamberStatus.Running,
             QuarantinedAtUtc = null,
             QuarantinedBy = null,
-            QuarantineReason = null
+            QuarantineReason = null,
+            QuarantineWarning = null
         };
 
         await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);

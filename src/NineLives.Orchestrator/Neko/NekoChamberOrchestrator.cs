@@ -343,13 +343,16 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
         var upstreamTerminated = terminateUpstreamSession;
+        string? warning = null;
         if (!isSimulated)
         {
             upstreamTerminated = terminateUpstreamSession &&
                                  await TryRemoveDockerContainerAsync(chamber.ContainerId).ConfigureAwait(false);
             if (!upstreamTerminated)
             {
-                await TryToggleDockerPauseAsync(chamber.ContainerId, pause: true, ct).ConfigureAwait(false);
+                warning = !await TryToggleDockerPauseAsync(chamber.ContainerId, pause: true).ConfigureAwait(false)
+                    ? "Docker did not pause the container, so it is still running. Burn the chamber to stop it."
+                    : terminateUpstreamSession ? "Docker did not remove the container, but it is paused." : null;
             }
         }
 
@@ -361,7 +364,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
             QuarantinedBy = chamber.QuarantinedBy ?? actor.Name,
             QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
-            UpstreamTerminated = upstreamTerminated
+            UpstreamTerminated = upstreamTerminated,
+            QuarantineWarning = warning
         };
 
         await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
@@ -375,6 +379,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 ["reason"] = effectiveReason,
                 ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
                 ["upstreamTerminated"] = quarantinedChamber.UpstreamTerminated ? "true" : "false",
+                ["warning"] = warning ?? string.Empty,
                 ["dryRun"] = isSimulated ? "true" : "false"
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
@@ -387,7 +392,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             action: "chamber.quarantine",
             resourceType: "DetonationChamber",
             resourceId: quarantinedChamber.ChamberId,
-            outcome: "Success",
+            outcome: warning is null ? "Success" : "Degraded",
             detailsJson: detailsJson,
             ct: ct).ConfigureAwait(false);
 
@@ -434,9 +439,9 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         var isSimulated = _options.DryRunMode ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
-        if (!isSimulated)
+        if (!isSimulated && !await TryToggleDockerPauseAsync(chamber.ContainerId, pause: false).ConfigureAwait(false))
         {
-            await TryToggleDockerPauseAsync(chamber.ContainerId, pause: false, ct).ConfigureAwait(false);
+            throw new UpstreamServiceException($"Docker did not resume the container of chamber '{chamberId}', so it stays quarantined. Try again or burn it.");
         }
 
         var releasedChamber = chamber with
@@ -444,7 +449,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             Status = ChamberStatus.Running,
             QuarantinedAtUtc = null,
             QuarantinedBy = null,
-            QuarantineReason = null
+            QuarantineReason = null,
+            QuarantineWarning = null
         };
 
         await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);
@@ -751,21 +757,35 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         return $"http://{containerName}:8080";
     }
 
-    private async Task TryToggleDockerPauseAsync(string containerId, bool pause, CancellationToken ct)
+    /// <summary>Returns true only when the container is in the wanted state.</summary>
+    private async Task<bool> TryToggleDockerPauseAsync(string containerId, bool pause)
     {
+        var action = pause ? "pause" : "unpause";
         try
         {
-            var client = CreateDockerHttpClient();
-            var escapedId = Uri.EscapeDataString(containerId);
-            var action = pause ? "pause" : "unpause";
-            using var resp = await client.PostAsync(
-                $"{DockerApiVersionPrefix}/containers/{escapedId}/{action}",
+            using var response = await CreateDockerHttpClient().PostAsync(
+                $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}/{action}",
                 content: null,
-                ct).ConfigureAwait(false);
+                CancellationToken.None).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            // Docker reports an error when there is nothing to change
+            var body = await response.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
+            if (body.Contains(pause ? "is already paused" : "is not paused", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            _logger.LogError("Docker {Action} for container {ContainerId} returned HTTP {StatusCode}: {Body}", action, containerId, (int)response.StatusCode, body);
+            return false;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Best-effort Docker {Action} failed for container {ContainerId}.", pause ? "pause" : "unpause", containerId);
+            _logger.LogError(ex, "Docker {Action} failed for container {ContainerId}.", action, containerId);
+            return false;
         }
     }
 

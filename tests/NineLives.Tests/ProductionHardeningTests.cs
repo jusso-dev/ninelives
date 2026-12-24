@@ -240,6 +240,39 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     }
 
     [Fact]
+    public async Task Quarantine_SaysWhenTheContainerKeepsRunning()
+    {
+        await using var store = await CreateStoreAsync();
+        var docker = (Status: HttpStatusCode.InternalServerError, Body: "cgroup error");
+        using var orchestrator = new NekoChamberOrchestrator(
+            new FakeHttpClientFactory(request => request.RequestUri!.AbsolutePath switch
+            {
+                var path when path.EndsWith("/pause", StringComparison.Ordinal) || path.EndsWith("/unpause", StringComparison.Ordinal) =>
+                    new HttpResponseMessage(docker.Status) { Content = new StringContent(docker.Body) },
+                var path when path.EndsWith("/create", StringComparison.Ordinal) => Json("""{"Id":"container-1"}"""),
+                _ => Json("{}")
+            }),
+            Options.Create(new NekoOptions { DockerApiBaseUrl = "http://docker.local" }),
+            store,
+            new SsrfGuard(),
+            NullLogger<NekoChamberOrchestrator>.Instance);
+        var admin = TestActor.Named("admin@corp.local");
+        var chamber = await orchestrator.LaunchChamberAsync("CASE-1", null, null, NekoBrowserProfile.Firefox, 10, admin);
+
+        var held = await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", admin);
+
+        Assert.Equal(ChamberStatus.Quarantined, held!.Status);
+        Assert.Contains("still running", held.QuarantineWarning);
+        Assert.Equal("Degraded", (await store.GetAuditEntriesAsync(1))[0].Outcome);
+
+        // A container that does not resume stays on hold, and one that was never paused can be released
+        await Assert.ThrowsAsync<UpstreamServiceException>(() => orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", admin));
+        Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
+        docker.Body = "Container container-1 is not paused";
+        Assert.Null((await orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", admin))!.QuarantineWarning);
+    }
+
+    [Fact]
     public async Task ConcurrentBurnAndQuarantine_NeverResurrectABurnedChamber()
     {
         await using var store = await CreateStoreAsync();

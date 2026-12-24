@@ -2046,6 +2046,12 @@
         qNote.className = "quarantine-note";
         qNote.textContent = `Quarantined: ${ch.quarantineReason}${ch.quarantinedBy ? ` (${ch.quarantinedBy})` : ""}`;
         targetTd.appendChild(qNote);
+        if (ch.quarantineWarning) {
+          const warning = document.createElement("span");
+          warning.className = "quarantine-note quarantine-warning";
+          warning.textContent = ch.quarantineWarning;
+          targetTd.appendChild(warning);
+        }
       }
 
       const statusTd = document.createElement("td");
@@ -2115,11 +2121,11 @@
               quarantineBtn.textContent = "Quarantining...";
               const reason = (el("quarantineReasonInput")?.value || "").trim() || "Administrator quarantined workspace from SOC Console";
               try {
-                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/quarantine`, {
+                const held = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/quarantine`, {
                   method: "POST",
                   body: JSON.stringify({ reason, terminateUpstreamSession: false })
                 });
-                showToast(`Workspace ${ch.chamberId} quarantined. Analyst access is locked.`, "warn");
+                showToast(`Workspace ${ch.chamberId} quarantined. ${held.quarantineWarning || "Analyst access is locked."}`, held.quarantineWarning ? "danger" : "warn");
                 await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
               } catch (err) {
                 showToast(`Failed to quarantine workspace: ${err.message}`, "danger");
@@ -3060,7 +3066,8 @@
     const reason = (el("quarantineReasonInput")?.value || "").trim() || "Bulk administrator quarantine from SOC Console";
     if (btn) btn.disabled = true;
     try {
-      await Promise.all(
+      // One that fails, for example because it has just expired, must not hide what happened to the others.
+      const results = await Promise.allSettled(
         running.map((ch) =>
           apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/quarantine`, {
             method: "POST",
@@ -3068,10 +3075,14 @@
           })
         )
       );
-      showToast(`Quarantined ${running.length} active workspace${running.length === 1 ? "" : "s"}.`, "warn");
+      const held = results.filter((r) => r.status === "fulfilled");
+      const failed = running.filter((_, i) => results[i].status === "rejected").map((ch) => ch.chamberId);
+      const warned = held.filter((r) => r.value.quarantineWarning).length;
+      let message = `Quarantined ${held.length} of ${running.length} active workspace${running.length === 1 ? "" : "s"}.`;
+      if (failed.length) message += ` Not quarantined: ${failed.join(", ")}.`;
+      if (warned) message += ` ${warned} may still be running, see the table.`;
+      showToast(message, failed.length || warned ? "danger" : "warn");
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
-    } catch (err) {
-      showToast(`Bulk quarantine failed: ${err.message}`, "danger");
     } finally {
       if (btn) btn.disabled = false;
       updateKpiStrip();

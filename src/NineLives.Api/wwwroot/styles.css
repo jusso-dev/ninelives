@@ -1606,6 +1606,10 @@ input.containment-reason-input {
   font-weight: 500;
 }
 
+.quarantine-warning {
+  color: var(--color-danger);
+}
+
 .pill-quarantine {
   background-color: var(--color-warn-soft);
   border-color: var(--color-warn-border);
