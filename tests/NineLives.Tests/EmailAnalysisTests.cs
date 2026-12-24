@@ -262,10 +262,14 @@ public sealed class EmailAnalysisTests
         using var response = await client.PostAsJsonAsync(
             "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("report.eml", B64(Phish)), NineLivesJsonContext.Default.AnalyzeSampleRequest);
         response.EnsureSuccessStatusCode();
-        var opened = Assert.Single((await client.GetFromJsonAsync("/api/v1/cases/queue", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases);
+        var listed = Assert.Single((await client.GetFromJsonAsync("/api/v1/cases/queue", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases);
+        var opened = (await client.GetFromJsonAsync($"/api/v1/cases/{listed.CaseId}", NineLivesJsonContext.Default.InvestigationCase))!;
 
         Assert.Equal("Reported email: Your account is limited", opened.Title.Trim());
         Assert.Equal(ThreatVerdict.Malicious, opened.Verdict);
+        Assert.Equal(
+            (opened.Title, opened.Source, opened.Verdict, opened.RiskScore, opened.ExtractedIocs.Count, opened.CreatedAtUtc, opened.CreatedBy, opened.Status),
+            (listed.Title, listed.Source, listed.Verdict, listed.RiskScore, listed.IndicatorCount, listed.CreatedAtUtc, listed.CreatedBy, listed.Status));
         Assert.Equal(["report.eml", "invoice.pdf.js"], opened.ArtifactAnalyses.Select(a => a.FileName));
         Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://paypal-login.invalid/verify");
         Assert.Contains(opened.ExtractedIocs, i => i.Type == IocType.Sha256 && i.Value == opened.ArtifactAnalyses[1].Sha256);

@@ -385,7 +385,7 @@ public static partial class NineLivesEndpoints
                     statusCode: StatusCodes.Status400BadRequest);
             }
 
-            var response = await store.QueryCasesAsync(
+            return Results.Ok(await store.QueryCasesAsync(
                 new CaseQuery(
                     Statuses: statuses,
                     AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal!.Email : assignedTo,
@@ -396,8 +396,7 @@ public static partial class NineLivesEndpoints
                     MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase),
                     Limit: limit ?? 50,
                     Offset: offset ?? 0),
-                ct);
-            return Results.Ok(response with { Cases = response.Cases.Select(c => c.WithoutChamberAccessUrls()).ToList() });
+                ct));
         });
 
         app.MapPatch("/api/v1/cases/{caseId}", async (

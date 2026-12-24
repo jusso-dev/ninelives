@@ -65,11 +65,28 @@ public sealed record CaseQuery(
     int Limit = 50,
     int Offset = 0);
 
+/// <summary>What the queue shows of a case. The whole case can hold megabytes of input, indicators and evidence.</summary>
+public sealed record CaseSummary(
+    string CaseId,
+    string Title,
+    string Source,
+    string? SentinelIncidentId,
+    int? SentinelIncidentNumber,
+    string Severity,
+    CaseStatus Status,
+    string? AssignedTo,
+    string CreatedBy,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc,
+    ThreatVerdict Verdict,
+    int RiskScore,
+    int IndicatorCount);
+
 /// <param name="Cases">One page.</param>
 /// <param name="Total">Matches across all pages.</param>
 /// <param name="VerdictCounts">Matches per verdict, ignoring the verdict filter so the other choices stay visible.</param>
 public sealed record CaseQueueResponse(
-    IReadOnlyList<InvestigationCase> Cases,
+    IReadOnlyList<CaseSummary> Cases,
     long Total,
     IReadOnlyDictionary<string, long> VerdictCounts);
 

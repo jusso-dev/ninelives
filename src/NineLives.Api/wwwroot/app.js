@@ -532,11 +532,24 @@
     return ENGINE_LABELS[name] || String(name || "").replace(/_/g, " ");
   }
 
-  /** What threat intelligence and the link inspection said about one indicator, strongest opinion first. */
-  function describeChecks(caseData, ioc) {
-    const same = (value) => String(value || "").toLowerCase() === String(ioc.value || "").toLowerCase();
-    const inspection = (caseData.phishingInspections || []).find((i) => same(i.originalUrl));
-    const answers = (caseData.cyberbroReport?.engineResults || []).filter((r) => same(r.indicator) && r.status !== "no_answer");
+  const INDICATORS_SHOWN = 100;
+  let allIndicatorsShownFor = null;
+
+  /** Finds what threat intelligence and the link inspections said about each indicator, strongest opinion first. */
+  function indexChecks(caseData) {
+    const key = (value) => String(value || "").toLowerCase();
+    const answers = new Map();
+    for (const result of caseData.cyberbroReport?.engineResults || []) {
+      if (result.status === "no_answer") continue;
+      const known = answers.get(key(result.indicator));
+      if (known) known.push(result);
+      else answers.set(key(result.indicator), [result]);
+    }
+    const inspections = new Map((caseData.phishingInspections || []).map((i) => [key(i.originalUrl), i]));
+    return (ioc) => describeChecks(answers.get(key(ioc.value)) || [], inspections.get(key(ioc.value)));
+  }
+
+  function describeChecks(answers, inspection) {
     const order = ["Malicious", "Suspicious", "Benign"];
     const opinions = answers.filter((r) => order.includes(r.verdict)).sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict));
     const parts = opinions.slice(0, 3).map((r) => `${engineLabel(r.engineName)}: ${r.summary || r.verdict}`);
@@ -579,7 +592,10 @@
     const list = document.createElement("div");
     list.className = "ioc-list";
     const canUpdate = hasPerm("cases:update");
-    for (const [index, ioc] of iocs.entries()) {
+    const checksOf = indexChecks(caseData);
+    // A proxy log can contain thousands, which would take the browser seconds to lay out on every change
+    const shown = allIndicatorsShownFor === caseData.caseId ? iocs : iocs.slice(0, INDICATORS_SHOWN);
+    for (const [index, ioc] of shown.entries()) {
       const row = document.createElement("div");
       row.className = "ioc-row";
       row.dataset.testid = "ioc-row";
@@ -598,7 +614,7 @@
       val.textContent = ioc.defangedValue || ioc.value;
       const text = document.createElement("div");
       text.appendChild(val);
-      const checks = describeChecks(caseData, ioc);
+      const checks = checksOf(ioc);
       if (checks.text) {
         text.appendChild(createParagraph(checks.text, "cell-sub"));
       }
@@ -607,6 +623,7 @@
 
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
+      copyBtn.id = `copyIoc-${index}`;
       copyBtn.className = "btn btn-ghost btn-xs";
       copyBtn.textContent = "Copy";
       copyBtn.addEventListener("click", () => copyToClipboard(ioc.defangedValue || ioc.value, "Indicator"));
@@ -631,6 +648,17 @@
 
       row.append(left, rowActions);
       list.appendChild(row);
+    }
+    if (shown.length < iocs.length) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-secondary btn-sm";
+      button.textContent = `Show All ${iocs.length} Indicators`;
+      button.addEventListener("click", () => {
+        allIndicatorsShownFor = caseData.caseId;
+        showUpdatedCase(caseData, `copyIoc-${shown.length}`);
+      });
+      list.appendChild(button);
     }
     return list;
   }
@@ -1161,8 +1189,6 @@
 
   /** Re-renders the open case. `focusId` names the result to move keyboard and screen-reader focus to. */
   function showUpdatedCase(updated, focusId) {
-    const index = cachedCases.findIndex((c) => c.caseId === updated.caseId);
-    if (index >= 0) cachedCases[index] = updated;
     if (!activeDrawerCase || activeDrawerCase.caseId !== updated.caseId) return;
     const scrolled = el("caseDrawerBody").scrollTop;
     renderCaseDrawerContent(updated);
@@ -1809,23 +1835,14 @@
     showCaseInAddressBar(caseId);
     openDialog("caseDetailDrawer", "caseDrawerBackdrop", "caseDetailDrawer");
 
-    const cached = cachedCases.find((c) => c.caseId === caseId);
-    if (cached) {
-      renderCaseDrawerContent(cached);
-    } else {
-      setText("caseDrawerTitle", caseId);
-      setText("caseDrawerMeta", "Loading case details...");
-      el("caseDrawerVerdict")?.replaceChildren();
-      el("caseDrawerTabs")?.replaceChildren();
-      const body = el("caseDrawerBody");
-      if (body) {
-        body.replaceChildren();
-        const loading = document.createElement("p");
-        loading.className = "muted";
-        loading.textContent = "Fetching complete investigation telemetry...";
-        body.appendChild(loading);
-      }
-    }
+    // The queue only knows the outline of a case
+    const outline = cachedCases.find((c) => c.caseId === caseId);
+    activeDrawerCase = { caseId };
+    setText("caseDrawerMeta", outline ? `${caseId} · ${outline.source}` : caseId);
+    setText("caseDrawerTitle", outline?.title || caseId);
+    el("caseDrawerVerdict")?.replaceChildren(...(outline ? [renderVerdictBadge(outline.verdict), renderRiskMeter(outline.riskScore)] : []));
+    el("caseDrawerTabs")?.replaceChildren();
+    el("caseDrawerBody")?.replaceChildren(createParagraph("Loading the case…"));
 
     try {
       const fresh = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}`);
@@ -1834,7 +1851,7 @@
         renderCaseDrawerContent(fresh);
       }
     } catch (err) {
-      if (!cached && request === drawerRequest) {
+      if (currentPrincipal && request === drawerRequest) {
         showToast(`Failed to load case ${caseId}: ${err.message}`, "danger");
         closeCaseDrawer();
       }
@@ -2584,7 +2601,7 @@
 
       const iocTd = document.createElement("td");
       iocTd.className = "mono";
-      iocTd.textContent = String((c.extractedIocs || []).length);
+      iocTd.textContent = String(c.indicatorCount);
 
       const timeTd = document.createElement("td");
       timeTd.className = "mono col-time";

@@ -887,7 +887,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             where += $"{(filters.Count > 0 ? " AND" : "WHERE")} verdict = {Bind(verdict.ToString())}";
         }
 
-        var cases = new List<InvestigationCase>();
+        var cases = new List<CaseSummary>();
         await using (var select = connection.CreateCommand())
         {
             // The case ID settles ties, so a page boundary never repeats or skips a case.
@@ -899,7 +899,21 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                   """
                 : "updated_at_utc DESC, case_id";
             select.CommandText = $"""
-                SELECT payload_json FROM cases {where}
+                SELECT case_id,
+                       json_extract(payload_json, '$.title'),
+                       json_extract(payload_json, '$.source'),
+                       sentinel_incident_id,
+                       json_extract(payload_json, '$.sentinelIncidentNumber'),
+                       json_extract(payload_json, '$.severity'),
+                       json_extract(payload_json, '$.status'),
+                       json_extract(payload_json, '$.assignedTo'),
+                       json_extract(payload_json, '$.createdBy'),
+                       created_at_utc,
+                       updated_at_utc,
+                       verdict,
+                       risk_score,
+                       json_array_length(payload_json, '$.extractedIocs')
+                FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
                 """;
@@ -907,10 +921,21 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                if (JsonSerializer.Deserialize(reader.GetString(0), NineLivesJsonContext.Default.InvestigationCase) is { } item)
-                {
-                    cases.Add(item);
-                }
+                cases.Add(new CaseSummary(
+                    CaseId: reader.GetString(0),
+                    Title: reader.GetString(1),
+                    Source: reader.GetString(2),
+                    SentinelIncidentId: reader.IsDBNull(3) ? null : reader.GetString(3),
+                    SentinelIncidentNumber: reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    Severity: reader.GetString(5),
+                    Status: Enum.Parse<CaseStatus>(reader.GetString(6)),
+                    AssignedTo: reader.IsDBNull(7) ? null : reader.GetString(7),
+                    CreatedBy: reader.GetString(8),
+                    CreatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(9), "O", CultureInfo.InvariantCulture),
+                    UpdatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(10), "O", CultureInfo.InvariantCulture),
+                    Verdict: Enum.Parse<ThreatVerdict>(reader.GetString(11)),
+                    RiskScore: reader.GetInt32(12),
+                    IndicatorCount: reader.GetInt32(13)));
             }
         }
 
