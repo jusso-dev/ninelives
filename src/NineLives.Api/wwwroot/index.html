@@ -9,7 +9,7 @@
 </head>
 <body>
   <!-- GLOBAL ENTERPRISE NAVIGATION HEADER (SERVICENOW / ATLASSIAN CHROME) -->
-  <header class="topbar" role="banner">
+  <header class="topbar" id="topbar" role="banner">
     <div class="topbar-left">
       <button
         class="icon-btn hidden"
@@ -38,7 +38,7 @@
         id="cmdPaletteBtn"
         data-testid="cmd-palette-btn"
         type="button"
-        aria-label="Open global command palette">
+        aria-label="Search cases, chambers, or jump... ⌘K">
         <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m16.5 16.5-3.4-3.4"/></svg>
         <span class="cmd-trigger-text">Search cases, chambers, or jump...</span>
         <kbd class="kbd">⌘K</kbd>
@@ -470,7 +470,7 @@
                 <span class="output-label">Case Telemetry (JSON)</span>
                 <button class="btn btn-ghost btn-xs" type="button" id="copyTriageJsonBtn">Copy JSON</button>
               </div>
-              <pre class="output hidden" id="triageOutput"></pre>
+              <pre class="output hidden" id="triageOutput" tabindex="0" role="region" aria-label="Case telemetry"></pre>
             </div>
           </section>
 
@@ -503,7 +503,7 @@
                 <span class="output-label">Artefact Analysis Result (JSON)</span>
                 <button class="btn btn-ghost btn-xs" type="button" id="copySampleJsonBtn">Copy JSON</button>
               </div>
-              <pre class="output hidden" id="sampleOutput"></pre>
+              <pre class="output hidden" id="sampleOutput" tabindex="0" role="region" aria-label="Artefact analysis result"></pre>
             </div>
           </section>
         </div>
@@ -631,7 +631,7 @@
             </form>
           </div>
 
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Detonation chambers">
             <table>
               <thead>
                 <tr>
@@ -682,7 +682,7 @@
             </div>
           </div>
 
-          <div class="facet-bar" id="caseFacetBar" role="tablist" aria-label="Quick verdict filter">
+          <div class="facet-bar" id="caseFacetBar" role="group" aria-label="Quick verdict filter">
             <button class="facet-chip is-active" type="button" data-verdict-facet="all">All <span class="facet-count" id="facetAllCount">0</span></button>
             <button class="facet-chip" type="button" data-verdict-facet="Malicious">Malicious <span class="facet-count" id="facetMaliciousCount">0</span></button>
             <button class="facet-chip" type="button" data-verdict-facet="Suspicious">Suspicious <span class="facet-count" id="facetSuspiciousCount">0</span></button>
@@ -692,7 +692,7 @@
 
           <p class="response-notice response-notice-warn hidden" id="casesNotice" role="alert"></p>
 
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Investigation cases">
             <table class="queue-table">
               <thead>
                 <tr>
@@ -740,7 +740,7 @@
             </div>
           </div>
 
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Audit entries">
             <table>
               <thead>
                 <tr>
@@ -776,7 +776,7 @@
             </div>
           </div>
 
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Roles and permissions">
             <table>
               <thead>
                 <tr>
@@ -802,11 +802,12 @@
 
   <!-- TABBED CASE INSPECTOR SLIDE-OVER DRAWER (SERVICENOW / SENTINEL BLADE) -->
   <div class="drawer-backdrop hidden" id="caseDrawerBackdrop" aria-hidden="true"></div>
-  <aside
+  <div
     class="detail-drawer hidden"
     id="caseDetailDrawer"
     data-testid="case-detail-drawer"
     role="dialog"
+    tabindex="-1"
     aria-modal="true"
     aria-labelledby="caseDrawerTitle">
     <div class="drawer-header">
@@ -820,7 +821,7 @@
     </div>
     <div class="drawer-tabs" id="caseDrawerTabs" role="tablist" aria-label="Case inspector sections"></div>
     <div class="drawer-body" id="caseDrawerBody"></div>
-  </aside>
+  </div>
 
   <!-- GLOBAL COMMAND PALETTE (JIRA / ATLASSIAN ⌘K) -->
   <div class="modal-backdrop hidden" id="cmdBackdrop" aria-hidden="true"></div>
@@ -836,12 +837,17 @@
       <input
         type="search"
         id="cmdInput"
+        role="combobox"
+        aria-label="Search commands, cases and chambers"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        aria-controls="cmdResults"
         data-testid="cmd-palette-input"
         placeholder="Jump to section, search cases or chambers, or run an action..."
         autocomplete="off">
       <kbd class="kbd">ESC</kbd>
     </div>
-    <div class="cmd-results" id="cmdResults" role="listbox"></div>
+    <div class="cmd-results" id="cmdResults" role="listbox" aria-label="Results"></div>
   </div>
 
   <!-- ACCESSIBLE TOAST NOTIFICATIONS -->

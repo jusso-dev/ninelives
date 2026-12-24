@@ -424,9 +424,43 @@
   // =========================================================================
   // TABBED CASE INSPECTOR SLIDE-OVER DRAWER (SERVICENOW / SENTINEL BLADE)
   // =========================================================================
+  // Topmost first. While one is open, everything behind it is out of reach for the keyboard and screen readers too.
+  const DIALOGS = [["cmdModal", "cmdBackdrop"], ["caseDetailDrawer", "caseDrawerBackdrop"]];
+  const dialogOpeners = new Map();
+  const isOpen = (id) => !el(id)?.classList.contains("hidden");
+
+  function limitFocusToDialog() {
+    const open = DIALOGS.find(([id]) => isOpen(id))?.[0];
+    for (const id of ["topbar", "authGate", "socWorkspace", ...DIALOGS.map(([dialog]) => dialog)]) {
+      const node = el(id);
+      if (node) node.inert = Boolean(open) && id !== open;
+    }
+  }
+
+  function openDialog(id, backdropId, focusId) {
+    if (!isOpen(id)) dialogOpeners.set(id, document.activeElement);
+    setVisible(backdropId, true);
+    setVisible(id, true);
+    limitFocusToDialog();
+    el(focusId)?.focus();
+  }
+
+  /** Returns the keyboard to where it was, or to the fallback when that has been drawn anew in the meantime. */
+  function closeDialog(id, backdropId, fallback) {
+    if (!isOpen(id)) return;
+    setVisible(backdropId, false);
+    setVisible(id, false);
+    limitFocusToDialog();
+    const opener = dialogOpeners.get(id);
+    dialogOpeners.delete(id);
+    const target = opener?.isConnected && opener !== document.body ? opener : fallback?.();
+    target?.focus({ preventScroll: true });
+  }
+
   function closeCaseDrawer() {
-    setVisible("caseDrawerBackdrop", false);
-    setVisible("caseDetailDrawer", false);
+    const caseId = activeDrawerCase?.caseId;
+    closeDialog("caseDetailDrawer", "caseDrawerBackdrop", () =>
+      [...document.querySelectorAll("#casesBody [data-case-id]")].find((btn) => btn.dataset.caseId === caseId));
     activeDrawerCase = null;
     drawerRequest++;
     showCaseInAddressBar(null);
@@ -1569,6 +1603,9 @@
 
       const pre = document.createElement("pre");
       pre.className = "output output-tall";
+      pre.tabIndex = 0;
+      pre.setAttribute("role", "region");
+      pre.setAttribute("aria-label", "Raw case record");
       pre.textContent = JSON.stringify(caseData, null, 2);
       rawSection.appendChild(pre);
       body.appendChild(rawSection);
@@ -1580,8 +1617,7 @@
     const request = ++drawerRequest;
     activeDrawerTab = "overview";
     showCaseInAddressBar(caseId);
-    setVisible("caseDrawerBackdrop", true);
-    setVisible("caseDetailDrawer", true);
+    openDialog("caseDetailDrawer", "caseDrawerBackdrop", "caseDetailDrawer");
 
     const cached = cachedCases.find((c) => c.caseId === caseId);
     if (cached) {
@@ -1640,29 +1676,35 @@
       { label: "Run Guided Demo Walkthrough", sub: "Action", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("quickStartHub"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
     ].filter((a) => a.allowed);
 
-    const caseItems = cachedCases.slice(0, 12).map((c) => ({
+    const caseItems = cachedCases.map((c) => ({
       label: `${c.caseId}: ${c.title}`,
       sub: `${c.verdict} · ${c.riskScore}/100`,
       run: () => openCaseDrawer(c.caseId)
     }));
 
-    const chamberItems = cachedChambers.slice(0, 8).map((ch) => ({
+    const chamberItems = cachedChambers.map((ch) => ({
       label: `${ch.chamberId} (${ch.browserProfile})`,
       sub: ch.status,
       run: () => scrollToSection("chambersCard")
     }));
 
-    const addGroup = (title, items) => {
+    const addGroup = (title, items, limit = Infinity, always = []) => {
       const matched = q
         ? items.filter((it) => `${it.label} ${it.sub}`.toLowerCase().includes(q))
         : items;
-      if (matched.length) groups.push({ title, items: matched });
+      const shown = [...matched.slice(0, limit), ...always];
+      if (shown.length) groups.push({ title, items: shown });
     };
+
+    // Only the cases in the current view are at hand here, so the full search is always one step away
+    const searchAllCases = q && hasPerm("cases:read")
+      ? [{ label: `Search all cases for "${query.trim()}"`, sub: "Search", run: () => searchCases(query.trim()) }]
+      : [];
 
     addGroup("Navigation", navActions);
     addGroup("Quick Actions", quickActions);
-    addGroup("Investigation Cases", caseItems);
-    addGroup("Detonation Chambers", chamberItems);
+    addGroup("Investigation Cases", caseItems, 12, searchAllCases);
+    addGroup("Detonation Chambers", chamberItems, 8);
     return groups;
   }
 
@@ -1695,7 +1737,10 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = idx === cmdSelectedIndex ? "cmd-item is-selected" : "cmd-item";
+        btn.id = `cmdItem${idx}`;
+        btn.tabIndex = -1;
         btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(idx === cmdSelectedIndex));
 
         const titleSpan = document.createElement("span");
         titleSpan.textContent = item.label;
@@ -1712,25 +1757,26 @@
         container.appendChild(btn);
       }
     }
+
+    // The keyboard stays in the input, so this is how a screen reader learns which result is selected
+    el("cmdInput")?.setAttribute("aria-activedescendant", `cmdItem${cmdSelectedIndex}`);
+    el(`cmdItem${cmdSelectedIndex}`)?.scrollIntoView({ block: "nearest" });
   }
 
   function openCommandPalette() {
     if (!currentPrincipal) return;
     closeAccountPopover();
     cmdSelectedIndex = 0;
-    setVisible("cmdBackdrop", true);
-    setVisible("cmdModal", true);
+    openDialog("cmdModal", "cmdBackdrop", "cmdInput");
     const input = el("cmdInput");
     if (input) {
       input.value = "";
       renderCommandPalette("");
-      input.focus();
     }
   }
 
   function closeCommandPalette() {
-    setVisible("cmdBackdrop", false);
-    setVisible("cmdModal", false);
+    closeDialog("cmdModal", "cmdBackdrop");
   }
 
   // =========================================================================
@@ -2282,6 +2328,7 @@
 
   function syncVerdictFacetUi(value) {
     document.querySelectorAll(".facet-chip[data-verdict-facet]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.getAttribute("data-verdict-facet") === value));
       if (btn.getAttribute("data-verdict-facet") === value) {
         btn.classList.add("is-active");
       } else {
@@ -2359,6 +2406,8 @@
       inspectBtn.type = "button";
       inspectBtn.className = "btn btn-secondary btn-xs";
       inspectBtn.dataset.testid = "inspect-case-btn";
+      inspectBtn.dataset.caseId = c.caseId;
+      inspectBtn.setAttribute("aria-label", `Inspect ${c.caseId}`);
       inspectBtn.textContent = "Inspect";
       inspectBtn.addEventListener("click", (evt) => {
         evt.stopPropagation();
@@ -2428,6 +2477,17 @@
   function applyCaseFilters() {
     casePageSize = CASE_PAGE_SIZE;
     return loadCases();
+  }
+
+  /** Looks through every case, whatever the filters were set to. */
+  function searchCases(text) {
+    for (const [id, value] of [["caseFilter", text], ["caseStatusFilter", "all"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", "all"]]) {
+      const control = el(id);
+      if (control) control.value = value;
+    }
+    scrollToSection("casesCard");
+    el("caseFilter")?.focus({ preventScroll: true });
+    return applyCaseFilters();
   }
 
   // =========================================================================
@@ -2714,21 +2774,21 @@
     if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "k") {
       if (currentPrincipal) {
         evt.preventDefault();
-        const isOpen = !el("cmdModal")?.classList.contains("hidden");
-        if (isOpen) closeCommandPalette();
+        if (isOpen("cmdModal")) closeCommandPalette();
         else openCommandPalette();
       }
       return;
     }
 
     if (evt.key === "Escape") {
-      closeCommandPalette();
-      closeCaseDrawer();
+      // One layer at a time
+      if (isOpen("cmdModal")) closeCommandPalette();
+      else closeCaseDrawer();
       closeAccountPopover();
       return;
     }
 
-    if (!el("cmdModal")?.classList.contains("hidden") && cmdItems.length > 0) {
+    if (isOpen("cmdModal") && cmdItems.length > 0) {
       if (evt.key === "ArrowDown") {
         evt.preventDefault();
         cmdSelectedIndex = (cmdSelectedIndex + 1) % cmdItems.length;

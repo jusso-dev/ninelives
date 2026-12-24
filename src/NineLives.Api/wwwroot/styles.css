@@ -1317,6 +1317,8 @@ textarea:hover:not(:disabled) {
   border-color: var(--color-ink-secondary);
 }
 
+.table-wrap:focus-visible,
+.output:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {

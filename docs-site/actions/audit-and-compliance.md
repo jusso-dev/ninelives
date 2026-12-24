@@ -33,7 +33,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | Control | Element ID | Permission | Action |
 | :--- | :--- | :--- | :--- |
 | **Search the Whole Ledger** | `#auditFilter` | `audit:read` | Searches every entry, not only the ones shown, by actor, role, address, action, resource, outcome and details, for example a case ID. The line under the table says how many match, and **Load More** shows up to 1,000. |
-| **Outcome Filter** | `#auditOutcomeFilter` | `audit:read` | Filter by `All outcomes`, `Success`, `Denied`, `Degraded`, or `Failed`. |
+| **Outcome Filter** | `#auditOutcomeFilter` | `audit:read` | Filter by `All outcomes`, `Success`, `Denied`, `Partial`, `Degraded`, or `Failed`. |
 | **Verify Chain** | `#verifyAuditBtn` | `audit:read` | Re-fetches `/api/v1/audit` and runs cryptographic SHA-256 verification across every ledger entry; shows confirmation or tamper-alert toast. *(Also available via `⌘K → Verify Audit Hash Chain`.)* |
 | **Export CEF** | `#exportCefBtn` | `audit:export` | Opens `GET /api/v1/audit/export/cef` (hidden for `SocViewer` & `SoarAutomation`) returning ArcSight / Microsoft Sentinel Common Event Format v0 (`CEF:0|NineLives|CyberSOAR|1.0|...`). |
 | **Click Any Row** | `tbody#auditBody tr` | `audit:read` | Expands/collapses the forensic detail panel displaying `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, `Entry Hash (SHA-256)`, and `Event Metadata`. |

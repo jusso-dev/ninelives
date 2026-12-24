@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as crypto from 'node:crypto';
 import { expect, request as playwrightRequest, test, type Route } from '@playwright/test';
 import {
@@ -1059,5 +1060,71 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer).toContainText('www.paypal.com opens paypal-login.invalid');
     await expect(drawer).toContainText('invoice.pdf.js (attached to report.eml)');
     await expect(drawer).toContainText('https://paypal-login.invalid/verify');
+  });
+
+  test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'keyboard.analyst@contoso.com',
+      displayName: 'Keyboard Analyst',
+      entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
+    });
+    const audit = async (view: string) => {
+      await page.evaluate(readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8'));
+      const problems = await page.evaluate(async () => {
+        const { axe } = window as unknown as { axe: { run(options: object): Promise<{ violations: { id: string; nodes: { target: string[] }[] }[] }> } };
+        const result = await axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] });
+        return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+      });
+      expect(problems, `accessibility problems in ${view}`).toEqual([]);
+    };
+    const title = 'Case for the keyboard';
+    await page.fill('#caseTitle', title);
+    await page.fill('#rawInput', 'Beacon to 198.51.100.44');
+    await page.uncheck('#runPhishing');
+    await page.uncheck('#runCyberbro');
+    await page.click('#caseForm button[type="submit"]');
+    const inspect = page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn');
+    await expect(inspect).toBeVisible();
+    await audit('the console');
+
+    // The keyboard moves into the open case, stays there, and returns to the same case afterwards
+    const drawer = page.getByTestId('case-detail-drawer');
+    const focusIsInDrawer = () => page.evaluate(() => document.getElementById('caseDetailDrawer')!.contains(document.activeElement));
+    await inspect.focus();
+    await page.keyboard.press('Enter');
+    await expect(drawer).toBeFocused();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab');
+      expect(await focusIsInDrawer() || (await page.evaluate(() => document.activeElement === document.body)), 'focus left the open case').toBe(true);
+    }
+    for (const tab of ['overview', 'activity', 'indicators', 'evidence', 'response', 'raw']) {
+      await drawer.getByTestId(`drawer-tab-${tab}`).click();
+      await audit(`the ${tab} tab of a case`);
+    }
+
+    // The palette opens above the case, says which result is selected, and closes on its own
+    await page.keyboard.press('ControlOrMeta+k');
+    const input = page.getByTestId('cmd-palette-input');
+    await expect(input).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    const selected = page.locator(`#${await input.getAttribute('aria-activedescendant')}`);
+    await expect(selected).toHaveAttribute('aria-selected', 'true');
+    await expect(selected).toBeInViewport();
+    await audit('the command palette');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeVisible();
+    expect(await focusIsInDrawer()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(inspect).toBeFocused();
+
+    // Searching from the palette covers every case, not only the ones in view
+    await page.selectOption('#caseStatusFilter', 'Closed');
+    await expect(inspect).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+k');
+    await input.fill('for the keyboard');
+    await page.keyboard.press('Enter');
+    await expect(inspect).toBeVisible();
+    await expect(page.locator('#caseFilter')).toBeFocused();
   });
 });
