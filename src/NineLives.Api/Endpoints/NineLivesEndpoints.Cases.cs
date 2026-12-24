@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http.Json;
@@ -14,6 +15,19 @@ namespace NineLives.Api.Endpoints;
 /// <summary>Investigation cases, and the checks that feed them.</summary>
 public static partial class NineLivesEndpoints
 {
+    /// <summary>Complete cases can hold megabytes, so only one at a time is in memory while the answer is written.</summary>
+    private static async IAsyncEnumerable<InvestigationCase> ReadCasesAsync(
+        IReadOnlyList<CaseSummary> cases, IAuditAndCaseStore store, [EnumeratorCancellation] CancellationToken ct)
+    {
+        foreach (var summary in cases)
+        {
+            if (await store.GetCaseAsync(summary.CaseId, ct) is { } found)
+            {
+                yield return found.WithoutChamberAccessUrls();
+            }
+        }
+    }
+
     private static void MapCasesAndAnalysis(WebApplication app)
     {
         // Sentinel comments link here. The console reads the case ID from the address after sign-in.
@@ -31,8 +45,8 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var cases = await store.ListCasesAsync(Math.Clamp(limit ?? 50, 1, 200), ct);
-            return Results.Ok(cases.Select(c => c.WithoutChamberAccessUrls()).ToList());
+            var newest = await store.QueryCasesAsync(new CaseQuery(Limit: Math.Clamp(limit ?? 50, 1, 200)), ct);
+            return Results.Ok(ReadCasesAsync(newest.Cases, store, ct));
         });
 
         app.MapGet("/api/v1/cases/queue", async (
@@ -320,8 +334,12 @@ public static partial class NineLivesEndpoints
         try
         {
             var type = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
-            var request = await http.Request.ReadFromJsonAsync(type, ct) ?? throw new BadHttpRequestException("The request body is empty.");
+            var request = JsonSerializer.Deserialize(await ReadBodyAsync(http, ct), type) ?? throw new BadHttpRequestException("The request body is empty.");
             return await workflow.AnalyzeSampleAsync(request, ct);
+        }
+        catch (JsonException ex) when (ex.Path == "$.contentBase64")
+        {
+            throw new ArgumentException("ContentBase64 is not valid Base64.", ex);
         }
         catch (JsonException ex)
         {

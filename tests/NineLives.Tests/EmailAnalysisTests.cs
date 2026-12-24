@@ -280,7 +280,7 @@ public sealed class EmailAnalysisTests
         using var client = await SignInAsync(factory);
 
         using var response = await client.PostAsJsonAsync(
-            "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("report.eml", B64(Phish)), NineLivesJsonContext.Default.AnalyzeSampleRequest);
+            "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("report.eml", Encoding.UTF8.GetBytes(Phish)), NineLivesJsonContext.Default.AnalyzeSampleRequest);
         response.EnsureSuccessStatusCode();
         var listed = Assert.Single((await client.GetFromJsonAsync("/api/v1/cases/queue", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases);
         var opened = (await client.GetFromJsonAsync($"/api/v1/cases/{listed.CaseId}", NineLivesJsonContext.Default.InvestigationCase))!;

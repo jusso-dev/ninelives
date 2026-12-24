@@ -838,37 +838,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException("FileName is required for sample analysis.", nameof(request));
         }
 
-        if (string.IsNullOrWhiteSpace(request.ContentBase64))
+        if (request.Content is not { Length: > 0 } sampleBytes)
         {
             throw new ArgumentException("ContentBase64 is required for sample analysis.", nameof(request));
         }
 
         var maxBytes = _securityOptions.EffectiveMaxSampleSizeBytes;
-
-        // Pre-flight size check before decoding to avoid unbounded memory allocation.
-        var trimmedBase64 = request.ContentBase64.Trim();
-        var estimatedBytes = (trimmedBase64.Length * 3L) / 4L;
-        if (estimatedBytes > maxBytes + 4)
-        {
-            throw new InvalidOperationException(
-                $"Sample payload exceeds maximum allowed size of {maxBytes} bytes.");
-        }
-
-        byte[] sampleBytes;
-        try
-        {
-            sampleBytes = Convert.FromBase64String(trimmedBase64);
-        }
-        catch (FormatException ex)
-        {
-            throw new ArgumentException("ContentBase64 is not valid Base64.", nameof(request), ex);
-        }
-
-        if (sampleBytes.Length == 0)
-        {
-            throw new ArgumentException("Decoded sample content is empty.", nameof(request));
-        }
-
         if (sampleBytes.Length > maxBytes)
         {
             throw new InvalidOperationException(
@@ -1134,7 +1109,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     /// <summary>The email and its attachments when the text is the source of an email, otherwise nothing.</summary>
     private async Task<List<StaticArtifactAnalysisResult>> AnalyzePastedEmailAsync(string? rawInput, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(rawInput))
+        // Ordinary text, which is nearly everything that is pasted, does not have to wait for the analysis of large files
+        if (string.IsNullOrWhiteSpace(rawInput) || !StaticArtifactAnalyzer.LooksLikeEmail(rawInput.TrimStart()))
         {
             return [];
         }

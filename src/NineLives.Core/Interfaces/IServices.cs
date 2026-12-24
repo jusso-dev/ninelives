@@ -124,7 +124,6 @@ public interface IAuditAndCaseStore
         DateTimeOffset sinceUtc,
         CancellationToken ct = default);
 
-    Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default);
     Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);

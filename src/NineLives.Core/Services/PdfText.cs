@@ -33,9 +33,9 @@ internal static partial class PdfText
 
     private static readonly string[] ScriptHints = ["app.", "getURL", "launchURL", "submitForm", "eval(", "function", "exportDataObject", "://"];
 
-    public static PdfContents Read(ReadOnlySpan<byte> content, AnalysisBudget budget)
+    public static PdfContents Read(byte[] content, AnalysisBudget budget)
     {
-        var reader = new Reader(content.ToArray(), budget);
+        var reader = new Reader(content, budget);
         reader.Run();
         return reader.Result();
     }

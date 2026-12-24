@@ -49,7 +49,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     }
 
     // A file of a few kilobytes can expand to the limits of the analysis, so what counts is how many are analysed at once
-    private const long MemoryPerAnalysis = 384L * 1024 * 1024;
+    private const long MemoryPerAnalysis = 640L * 1024 * 1024;
     private static readonly SemaphoreSlim Slots = new(Math.Clamp((int)(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / MemoryPerAnalysis), 1, Environment.ProcessorCount));
 
     public async Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default)
@@ -57,7 +57,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         await Slots.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return Analyze(fileName, content);
+            return Analyze(fileName, content, depth: 0, new AnalysisBudget());
         }
         finally
         {
@@ -65,9 +65,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
     }
 
-    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0, new AnalysisBudget());
+    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content.ToArray(), depth: 0, new AnalysisBudget());
 
-    private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> file, int depth, AnalysisBudget budget)
+    private StaticArtifactAnalysisResult Analyze(string fileName, byte[] file, int depth, AnalysisBudget budget)
     {
         // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
         var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
@@ -78,7 +78,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var md5 = Convert.ToHexStringLower(MD5.HashData(file));
 
         // Browsers, mail clients and script hosts read UTF-16 like any other text
-        ReadOnlySpan<byte> content = ReadUtf16(file) is { } text ? Encoding.UTF8.GetBytes(text) : file;
+        var content = ReadUtf16(file) is { } text ? Encoding.UTF8.GetBytes(text) : file;
         var detectedType = DetectFileType(safeFileName, content);
         var entropy = Math.Round(ComputeShannonEntropy(file), 4);
         var isHighEntropy = entropy >= HighEntropyThreshold;
@@ -113,7 +113,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target)) : string.Empty;
         var pdf = detectedType == PdfType ? PdfText.Read(content, budget) : PdfContents.None;
         var contained = ArchiveFiles.IsArchive(detectedType)
-            ? AnalyzeContents(detectedType, safeFileName, content.ToArray(), depth, budget)
+            ? AnalyzeContents(detectedType, safeFileName, content, depth, budget)
             : (Results: [], Findings: [], Listing: string.Empty);
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
@@ -140,13 +140,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        var searchableText = $"{carvedText}\n{(archive.Listing.Length > 0 ? archive.Listing : contained.Listing)}{pdf.Text}{pdf.Script}{hidden.Text}";
+        string[] searchable = [carvedText, archive.Listing.Length > 0 ? archive.Listing : contained.Listing, pdf.Text, pdf.Script, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
         var riskScore = 0;
 
-        foreach (var match in EvaluateRules(detectedType, safeFileName, searchableText))
+        foreach (var match in EvaluateRules(detectedType, safeFileName, searchable))
         {
             matchedRules.Add(match);
             riskScore += ScoreOf(match.Severity);
@@ -306,12 +306,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : null;
     }
 
-    private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text)
+    private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, params string[] texts)
     {
-        var present = FindIndicators(text);
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var text in texts)
+        {
+            FindIndicators(text, present);
+        }
+
         return from rule in _rules
                where rule.OnlyForTypes is null || rule.OnlyForTypes.Contains(detectedType)
-               let indicators = EvaluateRule(rule, fileName, text, present)
+               let indicators = EvaluateRule(rule, fileName, texts, present)
                where indicators.Count > 0
                select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
     }
@@ -320,11 +325,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// Finds which of all rules' indicators occur, in one pass. Searching for each of them took most of the time that the
     /// analysis of a file needs.
     /// </summary>
-    private HashSet<string> FindIndicators(string text)
+    private void FindIndicators(string text, HashSet<string> present)
     {
         // Where they are frequent, looking at every occurrence takes longer than a search for the few that are left
         const int maxOccurrences = 5000;
-        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rest = text.AsSpan();
         for (var occurrences = 0; rest.IndexOfAny(_indicatorSearch) is var at and >= 0; occurrences++)
         {
@@ -345,8 +349,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
             rest = rest[1..];
         }
-
-        return present;
     }
 
     private static int ScoreOf(string severity) => severity switch
@@ -577,7 +579,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // Text / HTML / Script heuristics
         if (IsPredominantlyText(content))
         {
-            var sampleLen = Math.Min(content.Length, 8192);
+            var sampleLen = Math.Min(content.Length, TypeProbeLength);
             var text = Encoding.UTF8.GetString(content[..sampleLen]);
             var ext = Path.GetExtension(fileName);
 
@@ -800,7 +802,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
     }
 
-    private static List<string> EvaluateRule(StaticYaraRule rule, string fileName, string carvedText, HashSet<string> present)
+    private static List<string> EvaluateRule(StaticYaraRule rule, string fileName, string[] texts, HashSet<string> present)
     {
         var matches = new List<string>();
 
@@ -820,8 +822,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         if (rule.RegexPattern is not null)
         {
-            var regexMatch = rule.RegexPattern.Match(carvedText);
-            if (regexMatch.Success)
+            var regexMatch = texts.Select(text => rule.RegexPattern.Match(text)).FirstOrDefault(match => match.Success);
+            if (regexMatch is not null)
             {
                 matches.Add(regexMatch.Value);
             }

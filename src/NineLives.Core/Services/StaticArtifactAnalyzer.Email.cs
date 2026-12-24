@@ -10,9 +10,13 @@ public sealed partial class StaticArtifactAnalyzer
     private const string OutlookEmailType = "Outlook Email Message";
     private const int MaxAttachments = 50;
     private const int MaxNesting = 3;
+    private const int TypeProbeLength = 8192;
 
     // Room for a greeting. Phishing puts its whole text into the picture, where filters do not read it.
     private const int MaxTextOfPictureEmail = 100;
+
+    /// <summary>True for the source of an email, judging by its first lines.</summary>
+    public static bool LooksLikeEmail(string text) => EmailParser.LooksLikeEmail(text.Length > TypeProbeLength ? text[..TypeProbeLength] : text);
 
     private StaticArtifactAnalysisResult AnalyzeEmail(
         string fileName,

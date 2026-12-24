@@ -560,7 +560,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
 
         using var resp = await client.PostAsJsonAsync(
             "/api/v1/artifacts/analyze",
-            new AnalyzeSampleRequest("a.txt", Convert.ToBase64String("hello"u8), CaseId: "CASE-MISSING", RunCyberbroHashLookup: false),
+            new AnalyzeSampleRequest("a.txt", "hello"u8.ToArray(), CaseId: "CASE-MISSING", RunCyberbroHashLookup: false),
             NineLivesJsonContext.Default.AnalyzeSampleRequest);
 
         Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);

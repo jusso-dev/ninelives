@@ -106,7 +106,7 @@ public sealed class CaseLifecycleTests : IDisposable
         var id = await SeedAsync("Looks harmless", ThreatVerdict.Benign);
         await client.PostAsJsonAsync(
             "/api/v1/artifacts/analyze",
-            new AnalyzeSampleRequest("dropper.ps1", Convert.ToBase64String("vssadmin delete shadows /all /quiet"u8), id, RunCyberbroHashLookup: false),
+            new AnalyzeSampleRequest("dropper.ps1", "vssadmin delete shadows /all /quiet"u8.ToArray(), id, RunCyberbroHashLookup: false),
             NineLivesJsonContext.Default.AnalyzeSampleRequest);
 
         using var close = await client.PatchAsync($"/api/v1/cases/{id}", JsonContent.Create(

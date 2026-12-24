@@ -23,6 +23,7 @@ namespace NineLives.Core.Serialization;
 [JsonSerializable(typeof(List<DetonationChamber>))]
 [JsonSerializable(typeof(IReadOnlyList<DetonationChamber>))]
 [JsonSerializable(typeof(InvestigationCase))]
+[JsonSerializable(typeof(IAsyncEnumerable<InvestigationCase>))]
 [JsonSerializable(typeof(List<InvestigationCase>))]
 [JsonSerializable(typeof(IReadOnlyList<InvestigationCase>))]
 [JsonSerializable(typeof(AuditEntry))]

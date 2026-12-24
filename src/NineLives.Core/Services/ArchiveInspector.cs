@@ -22,7 +22,7 @@ internal static class ArchiveInspector
     private const int MaxNameLength = 300;
     private const long MaxDocumentBytes = 16 * 1024 * 1024;
 
-    public static ArchiveContents Inspect(ReadOnlySpan<byte> content, AnalysisBudget budget)
+    public static ArchiveContents Inspect(byte[] content, AnalysisBudget budget)
     {
         var listing = new StringBuilder();
         var targets = new StringBuilder();
@@ -31,7 +31,7 @@ internal static class ArchiveInspector
         string? gap = null;
         try
         {
-            using var archive = new ZipArchive(new MemoryStream(content.ToArray(), writable: false), ZipArchiveMode.Read);
+            using var archive = new ZipArchive(new MemoryStream(content, writable: false), ZipArchiveMode.Read);
 
             // Microsoft Office and OpenDocument
             var isDocument = archive.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");

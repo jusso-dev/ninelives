@@ -785,37 +785,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             : null;
     }
 
-    public async Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default)
-    {
-        await EnsureInitializedAsync(ct).ConfigureAwait(false);
-
-        var clampedLimit = Math.Clamp(limit, 1, 500);
-        var cases = new List<InvestigationCase>();
-
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            SELECT payload_json
-            FROM cases
-            ORDER BY updated_at_utc DESC
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$limit", clampedLimit);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var payloadJson = reader.GetString(0);
-            var item = JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase);
-            if (item is not null)
-            {
-                cases.Add(item);
-            }
-        }
-
-        return cases;
-    }
-
     public async Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(query);

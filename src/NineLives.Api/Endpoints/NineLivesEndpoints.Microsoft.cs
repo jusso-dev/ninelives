@@ -181,8 +181,9 @@ public static partial class NineLivesEndpoints
 
     private static async Task<byte[]> ReadBodyAsync(HttpContext http, CancellationToken ct)
     {
-        using var buffer = new MemoryStream();
+        // The size is within the limit for this caller, so memory for exactly that much can be reserved
+        using var buffer = new MemoryStream((int)(http.Request.ContentLength ?? 0));
         await http.Request.Body.CopyToAsync(buffer, ct);
-        return buffer.ToArray();
+        return buffer.Length == buffer.Capacity ? buffer.GetBuffer() : buffer.ToArray();
     }
 }

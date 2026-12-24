@@ -50,7 +50,7 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
 
         using var response = await client.PostAsJsonAsync(
             RequestBodyLimitMiddleware.SampleUploadPath,
-            new AnalyzeSampleRequest("large.bin", Convert.ToBase64String(new byte[25 * Megabyte]), RunCyberbroHashLookup: false),
+            new AnalyzeSampleRequest("large.bin", new byte[25 * Megabyte], RunCyberbroHashLookup: false),
             NineLivesJsonContext.Default.AnalyzeSampleRequest);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -60,6 +60,7 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
     [Theory]
     [InlineData("application/json", "{\"fileName\":", HttpStatusCode.BadRequest)]
     [InlineData("application/json", "null", HttpStatusCode.BadRequest)]
+    [InlineData("application/json", "{\"fileName\":\"a\",\"contentBase64\":7}", HttpStatusCode.BadRequest)]
     [InlineData("application/json", "", HttpStatusCode.BadRequest)]
     [InlineData("text/plain", "hello", HttpStatusCode.UnsupportedMediaType)]
     public async Task Upload_ThatIsNotAJsonSample_SaysSo(string type, string body, HttpStatusCode expected)
@@ -70,7 +71,30 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
         using var response = await client.PostAsync(RequestBodyLimitMiddleware.SampleUploadPath, new StringContent(body, Encoding.UTF8, type));
 
         Assert.Equal(expected, response.StatusCode);
-        Assert.Equal("InvalidRequest", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Error);
+        Assert.Equal(body.Contains("contentBase64") ? "ValidationError" : "InvalidRequest", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Error);
+    }
+
+    [Theory]
+    [InlineData("aGVs\\r\\nbG8=", HttpStatusCode.OK)]
+    [InlineData("aGVsbG8\\u003d", HttpStatusCode.OK)]
+    [InlineData("this is not base64!", HttpStatusCode.BadRequest)]
+    [InlineData("", HttpStatusCode.BadRequest)]
+    public async Task Upload_AcceptsBase64InEveryUsualForm(string content, HttpStatusCode expected)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(NineLivesAuthKeys.ApiKeyHeaderName, ProductionHardeningTests.SoarApiKey);
+
+        using var response = await client.PostAsync(RequestBodyLimitMiddleware.SampleUploadPath, new StringContent($"{{\"fileName\":\"a.txt\",\"contentBase64\":\"{content}\",\"runCyberbroHashLookup\":false}}", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.OK)
+        {
+            Assert.Equal(5, (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!.SizeBytes);
+        }
+        else
+        {
+            Assert.Equal("ValidationError", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Error);
+        }
     }
 
     [Fact]
