@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http.Json;
@@ -319,6 +320,17 @@ public static partial class NineLivesEndpoints
         });
     }
 
+    /// <summary>Some clients put a mark in front, such as Windows PowerShell, or send another character set.</summary>
+    private static ReadOnlyMemory<byte> ToUtf8(byte[] body, string? contentType)
+    {
+        if (RequestBodyLimitMiddleware.TryGetCharset(contentType, out var charset) && charset is not null && charset.CodePage != Encoding.UTF8.CodePage)
+        {
+            body = Encoding.Convert(charset, Encoding.UTF8, body);
+        }
+
+        return body.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? body.AsMemory(Encoding.UTF8.Preamble.Length) : body;
+    }
+
     /// <summary>Keeps the upload in a method of its own, so that its content can be collected when it returns.</summary>
     private static async Task<AnalyzedSample> ReadAndAnalyzeSampleAsync(
         HttpContext http,
@@ -334,7 +346,7 @@ public static partial class NineLivesEndpoints
         try
         {
             var type = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
-            var request = JsonSerializer.Deserialize(await ReadBodyAsync(http, ct), type) ?? throw new BadHttpRequestException("The request body is empty.");
+            var request = JsonSerializer.Deserialize(ToUtf8(await ReadBodyAsync(http, ct), http.Request.ContentType).Span, type) ?? throw new BadHttpRequestException("The request body is empty.");
             return await workflow.AnalyzeSampleAsync(request, ct);
         }
         catch (JsonException ex) when (ex.Path == "$.contentBase64")

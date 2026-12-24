@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
@@ -99,6 +101,12 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
             throw new BadHttpRequestException("Request body is too large.", StatusCodes.Status413PayloadTooLarge);
         }
 
+        // The framework would answer this with a server error, and before the endpoint checks permissions
+        if (length > 0 && !TryGetCharset(context.Request.ContentType, out _))
+        {
+            throw new BadHttpRequestException("The character set of the body is not known.", StatusCodes.Status415UnsupportedMediaType);
+        }
+
         // Ordinary requests of an analyst never wait for uploads: ending a chamber cannot be put off
         if (length == 0 || (principal is not null && limit <= StandardLimit))
         {
@@ -122,6 +130,26 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
 
         context.Items[LeaseKey] = lease;
         await _next(context);
+    }
+
+    /// <summary>Returns false when the character set of a body is not known, and null as the character set when none is named.</summary>
+    public static bool TryGetCharset(string? contentType, out Encoding? charset)
+    {
+        charset = null;
+        if (!MediaTypeHeaderValue.TryParse(contentType, out var type) || HeaderUtilities.RemoveQuotes(type.Charset) is not { Length: > 0 } name)
+        {
+            return true;
+        }
+
+        try
+        {
+            charset = Encoding.GetEncoding(name.ToString());
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Lets the next upload start once this one no longer needs its content.</summary>

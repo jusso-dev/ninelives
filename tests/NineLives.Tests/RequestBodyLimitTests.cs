@@ -97,6 +97,44 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
         }
     }
 
+    [Theory]
+    [InlineData("utf-8", true)]
+    [InlineData("utf-16", false)]
+    [InlineData("utf-16", true)]
+    [InlineData("\"utf-16\"", false)]
+    public async Task Upload_IsReadInOtherCharacterSets(string charset, bool isMarked)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(NineLivesAuthKeys.ApiKeyHeaderName, ProductionHardeningTests.SoarApiKey);
+        var encoding = Encoding.GetEncoding(charset.Trim('"'));
+        using var content = new ByteArrayContent([.. isMarked ? encoding.GetPreamble() : [], .. encoding.GetBytes("{\"fileName\":\"a.txt\",\"contentBase64\":\"aGVsbG8=\",\"runCyberbroHashLookup\":false}")]);
+        content.Headers.ContentType = new("application/json") { CharSet = charset };
+
+        using var response = await client.PostAsync(RequestBodyLimitMiddleware.SampleUploadPath, content);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(RequestBodyLimitMiddleware.SampleUploadPath, "utf-7")]
+    [InlineData(RequestBodyLimitMiddleware.SampleUploadPath, "no-such-thing")]
+    [InlineData(RequestBodyLimitMiddleware.SampleUploadPath, "utf-32")]
+    [InlineData("/api/v1/cases", "utf-7")]
+    [InlineData("/api/v1/cases", "no-such-thing")]
+    [InlineData("/api/v1/inspect/url", "no-such-thing")]
+    [InlineData("/saml/acs", "utf-7")]
+    public async Task Body_InAnUnusableCharacterSet_IsNoServerError(string path, string charset)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(NineLivesAuthKeys.ApiKeyHeaderName, ProductionHardeningTests.SoarApiKey);
+        using var content = new ByteArrayContent("{\"fileName\":"u8.ToArray());
+        content.Headers.TryAddWithoutValidation("Content-Type", $"application/json; charset={charset}");
+
+        using var response = await client.PostAsync(path, content);
+
+        Assert.Equal(charset == "utf-32" ? HttpStatusCode.BadRequest : HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
+
     [Fact]
     public async Task AnonymousBodies_BeyondTheirShareOfMemory_AreRefusedWithoutAffectingAnalysts()
     {
