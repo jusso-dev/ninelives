@@ -23,6 +23,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const int MaxListedContents = 10;
     private const string PdfType = "PDF Document";
     private const string SvgType = "SVG Image";
+    private const string RtfType = "Rich Text Document (RTF)";
     private const string ShortcutType = "Internet Shortcut";
     private const string CalendarType = "Calendar Invitation";
     private const string WebArchiveType = "Web Archive (MHTML)";
@@ -135,11 +136,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var carvedText = CarvePrintableStrings(content);
         string? archivedPage = null;
         var isInstaller = detectedType == OleType && IsInstaller(content, safeFileName);
-        var office = detectedType == OleType && !isInstaller ? LegacyOffice.Read(compound, isInPieces, budget) : LegacyOfficeContents.None;
+        var office = detectedType == RtfType ? RtfDocument.Read(content, budget)
+            : detectedType == OleType && !isInstaller ? LegacyOffice.Read(compound, isInPieces, budget)
+            : OfficeContents.None;
         if (detectedType == CalendarType)
         {
             // Long lines are folded, which cuts addresses in two
             carvedText = FoldedLine().Replace(carvedText, string.Empty);
+        }
+        else if (office.Text is not null)
+        {
+            carvedText = office.Text;
         }
         else if (office.Texts.Count > 0)
         {
@@ -237,7 +244,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
-        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && (isPage || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
+        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && detectedType != RtfType && (isPage || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
         {
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
         }
@@ -537,6 +544,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (DetectPage(fileName, content) is { } page)
         {
             return page;
+        }
+
+        if (RtfDocument.IsRtf(content))
+        {
+            return RtfType;
         }
 
         // The beginning of a disk image is unused, so anything can be there

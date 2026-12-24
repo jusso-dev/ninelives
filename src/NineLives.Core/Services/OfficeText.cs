@@ -127,7 +127,7 @@ internal static partial class OfficeText
         reader.MoveToElement();
     }
 
-    private static void AddField(StringBuilder field, StringBuilder listing, StringBuilder text)
+    public static void AddField(StringBuilder field, StringBuilder listing, StringBuilder text)
     {
         if (field.Length == 0)
         {

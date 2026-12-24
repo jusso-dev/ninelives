@@ -3,16 +3,17 @@ using System.Text;
 
 namespace NineLives.Core.Services;
 
+/// <param name="Text">What the document says, when the file itself is not readable text. Null when it is not needed.</param>
 /// <param name="Script">The source code of macros, which is compressed in the file.</param>
 /// <param name="Listing">Facts in a form the detection rules can match.</param>
 /// <param name="Texts">Content that cannot be found in the file as it is, because it was encrypted or is in pieces.</param>
 /// <param name="Files">Files that are packed into the document, or the document that was encrypted.</param>
 /// <param name="OpensWithBuiltInPassword">The document is encrypted, but nobody is asked for a password.</param>
 /// <param name="Gap">Why something may have been missed, or null.</param>
-internal sealed record LegacyOfficeContents(
-    string Script, string Listing, IReadOnlyList<byte[]> Texts, IReadOnlyList<(string Name, Func<Stream>? Open)> Files, bool OpensWithBuiltInPassword, string? Gap)
+internal sealed record OfficeContents(
+    string? Text, string Script, string Listing, IReadOnlyList<byte[]> Texts, IReadOnlyList<(string Name, Func<Stream>? Open)> Files, bool OpensWithBuiltInPassword, string? Gap)
 {
-    public static readonly LegacyOfficeContents None = new(string.Empty, string.Empty, [], [], false, null);
+    public static readonly OfficeContents None = new(null, string.Empty, string.Empty, [], [], false, null);
 }
 
 /// <summary>
@@ -38,11 +39,11 @@ internal static class LegacyOffice
     private static readonly string[] KnownStreams =
         ["Workbook", "Book", "WordDocument", "PowerPoint Document", "EncryptedPackage", "PROJECT", "Package", "CONTENTS", "Equation Native", "\u0001Ole10Native"];
 
-    public static LegacyOfficeContents Read(CompoundFile.Storage? root, bool isInPieces, AnalysisBudget budget)
+    public static OfficeContents Read(CompoundFile.Storage? root, bool isInPieces, AnalysisBudget budget)
     {
         if (root is null)
         {
-            return LegacyOfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." };
+            return OfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." };
         }
 
         var script = new StringBuilder();
@@ -80,7 +81,7 @@ internal static class LegacyOffice
                         Add("decrypted document", package);
                         break;
                     case "\u0001Ole10Native":
-                        var (packedName, packed) = ReadPackedFile(content);
+                        var (packedName, packed) = ReadPackedFile(content, 6);
                         Add(packedName, packed);
                         break;
                     case "Package" or "CONTENTS" when StaticArtifactAnalyzer.StartsLikeAFile(content):
@@ -114,7 +115,7 @@ internal static class LegacyOffice
             : script.Length >= MaxScript || work <= 0 || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
             : !isUnderstood ? $"The type of the document is not known, so what it contains {AnalysisGap.Marker}."
             : null;
-        return new LegacyOfficeContents(script.ToString(), listing.ToString(), texts, files, hasOpened, gap);
+        return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened, gap);
     }
 
     private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing)
@@ -148,10 +149,10 @@ internal static class LegacyOffice
     }
 
     /// <summary>Reads what the "Object Packager" has embedded: a file of any type, which a double click opens.</summary>
-    private static (string Name, byte[]? Content) ReadPackedFile(byte[] stream)
+    /// <param name="at">Where its name begins, behind a type and sometimes its size.</param>
+    public static (string Name, byte[]? Content) ReadPackedFile(byte[] stream, int at)
     {
-        // Its size and a type, then the name and the path it had, two numbers, the path again and the file
-        var at = 6;
+        // The name and the path it had, two numbers, the path again and the file
         var name = ReadText();
         ReadText();
         at += 8;
