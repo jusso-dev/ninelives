@@ -146,6 +146,18 @@ public sealed class SentinelIntegrationTests
     }
 
     [Fact]
+    public async Task Ingest_WithAnEmptyEntity_KeepsTheOthers()
+    {
+        await using var factory = new ApiFactory(new FakeSentinel(), failing: new FailingChecks());
+        var (_, workflow) = Services(factory);
+
+        var response = await workflow.HandleSentinelIncidentAsync(
+            Incident("evil-c2.sbs") with { Entities = [null, new SentinelEntityDto("Ip", "198.51.100.77")] }, Playbook, "203.0.113.9");
+
+        Assert.Contains(response.Case.ExtractedIocs, i => i.Value == "198.51.100.77");
+    }
+
+    [Fact]
     public async Task Ingest_WhileAnAnalystAddsAFinding_KeepsIt()
     {
         ApiFactory? running = null;

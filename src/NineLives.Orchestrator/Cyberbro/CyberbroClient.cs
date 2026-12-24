@@ -74,7 +74,7 @@ public sealed class CyberbroClient : ICyberbroClient
         }
 
         var selectedEngines = engines is { Count: > 0 }
-            ? new List<string>(engines)
+            ? engines.Where(engine => !string.IsNullOrWhiteSpace(engine)).ToList()
             : new List<string>(_options.DefaultEngines);
 
         // Never the text itself. It is written by attackers, stored by Cyberbro and shown on its pages, and Cyberbro

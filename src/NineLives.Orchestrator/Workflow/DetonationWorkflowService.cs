@@ -1117,7 +1117,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             foreach (var entity in payload.Entities)
             {
-                if (string.IsNullOrWhiteSpace(entity.Value))
+                // A Logic Apps expression without a match leaves a null in the list
+                if (string.IsNullOrWhiteSpace(entity?.Value))
                 {
                     continue;
                 }

@@ -73,7 +73,7 @@ public sealed record SentinelIncidentWebhookPayload(
     string? SubscriptionId,
     string? ResourceGroupName,
     string? WorkspaceName,
-    IReadOnlyList<SentinelEntityDto>? Entities,
+    IReadOnlyList<SentinelEntityDto?>? Entities,
     bool AutoLaunchDetonation = false,
     NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
     bool WriteBackToSentinel = true);
