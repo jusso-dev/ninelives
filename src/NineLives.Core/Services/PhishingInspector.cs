@@ -148,8 +148,9 @@ public sealed class PhishingInspector : IPhishingInspector
         httpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
         httpClient.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip, deflate, br");
         PageEvidence? page = null;
+        var hasSeenTheEnd = false;
 
-        var visitedUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visitedUrls = new HashSet<string>(StringComparer.Ordinal);
 
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
@@ -245,6 +246,8 @@ public sealed class PhishingInspector : IPhishingInspector
                         if (!isRedirect)
                         {
                             // A page that reloads itself, as status pages and waiting rooms do
+                            hasSeenTheEnd = true;
+                            findings.AddRange(current!.NoteIfLast is { } reloadNote ? [reloadNote] : []);
                             break;
                         }
 
@@ -256,6 +259,8 @@ public sealed class PhishingInspector : IPhishingInspector
                     continue;
                 }
 
+                hasSeenTheEnd = true;
+                findings.AddRange(current?.NoteIfLast is { } note ? [note] : []);
                 break;
             }
         }
@@ -299,7 +304,7 @@ public sealed class PhishingInspector : IPhishingInspector
             HttpStatusCode: httpStatusCode,
             Findings: findings,
             RiskScore: heuristics.RiskScore,
-            Verdict: httpStatusCode == 0 || findings.Any(AnalysisGap.IsIn) ? WithoutResponse(heuristics.Verdict) : heuristics.Verdict,
+            Verdict: !hasSeenTheEnd || findings.Any(AnalysisGap.IsIn) ? WithoutResponse(heuristics.Verdict) : heuristics.Verdict,
             InspectedAtUtc: inspectedAt,
             BlockedReason: blockedReason,
             Download: page?.Download);

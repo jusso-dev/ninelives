@@ -103,7 +103,7 @@ public sealed class PdfAnalysisTests
         Assert.StartsWith("The PDF is encrypted", GapOf(Pdf("trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n")));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf(Stream("/Type /ObjStm /Filter /LZWDecode", [1, 2, 3, 4]))));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf(Stream("/Type /ObjStm /Filter /FlateDecode", [1, 2, 3, 4]))));
-        Assert.StartsWith("The PDF consists of pictures", GapOf(Pdf(Stream("/Type /XObject /Subtype /Image /Filter /DCTDecode", [1, 2, 3, 4]))));
+        Assert.StartsWith("The PDF consists of pictures", GapOf(Pdf([.. "%/Font\n"u8, .. Stream("/Type /XObject /Subtype /Image /Filter /DCTDecode", [1, 2, 3, 4])])));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf("7 0 obj\nstrea#6d data\nendstream\nendobj\n")));
     }
 

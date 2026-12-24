@@ -77,7 +77,7 @@ NineLives judges the address, the certificate and the page itself. It opens the 
 A link can also lead to a **file**. NineLives downloads up to 10 MB of it into memory, analyses it like an [uploaded file](/actions/artifact-analysis), and keeps it with the case as evidence with its own verdict and hashes.
 
 ::: info When a link is Unknown
-A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked**. Open such a link in a detonation chamber.
+A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, when the redirects lead nowhere or are too many, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked** and stays Unknown itself unless something else in it is suspicious. Open such a link in a detonation chamber.
 :::
 
 | Signal | Points |

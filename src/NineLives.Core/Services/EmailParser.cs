@@ -133,14 +133,17 @@ internal static partial class EmailParser
     /// <summary>Files from before MIME. Outlook takes them out of the text and shows them as attachments.</summary>
     private static IEnumerable<EmailAttachment> ReadUuencoded(string text)
     {
-        for (var begin = UuencodedFile().Match(text); begin.Success; begin = begin.NextMatch())
+        const int maxFiles = 50;
+        var files = 0;
+        var line = 0;
+        for (var begin = UuencodedFile().Match(text); begin.Success && files++ < maxFiles; begin = UuencodedFile().Match(text, line))
         {
             var bytes = new List<byte>();
-            for (var line = begin.Index + begin.Length; line < text.Length;)
+            for (line = begin.Index + begin.Length; line < text.Length;)
             {
                 var end = text.IndexOf('\n', line) is var newline and >= 0 ? newline : text.Length;
                 var row = text.AsSpan(line, end - line).TrimEnd('\r');
-                line = end + 1;
+                line = Math.Min(end + 1, text.Length);
                 var length = row.IsEmpty ? 0 : (row[0] - ' ') & 63;
                 if (length == 0 || row.StartsWith("end"))
                 {

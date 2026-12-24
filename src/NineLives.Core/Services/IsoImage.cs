@@ -14,58 +14,73 @@ internal static class IsoImage
     private const int MaxDescriptors = 32;
     private const int MaxDirectories = 500;
 
+    // Directories can overlap, so their number alone does not limit the work
+    private const long MaxDirectoryBytes = 4 * 1024 * 1024;
+
     public static bool IsIso(ReadOnlySpan<byte> content) =>
         content.Length > (FirstDescriptor + 1) * Sector && content.Slice(FirstDescriptor * Sector + 1, 5).SequenceEqual("CD001"u8);
 
+    /// <summary>An image can have several lists of its files, which do not have to agree. All of them are read.</summary>
     public static IEnumerable<(string Name, Func<Stream>? Open)> Read(byte[] image)
     {
-        var (root, isJoliet) = FindRoot(image);
-        var directories = new Queue<(uint Extent, uint Length)>([root]);
-        var seen = new HashSet<uint> { root.Extent };
+        var (roots, hasUdf) = FindRoots(image);
+        var directories = new Queue<(uint Extent, uint Length, bool IsJoliet)>(roots);
+        var seenDirectories = roots.Select(root => root.Extent).ToHashSet();
+        var seenFiles = new HashSet<(uint, uint)>();
+        var bytesLeft = MaxDirectoryBytes;
         while (directories.TryDequeue(out var directory))
         {
-            foreach (var (name, extent, length, isDirectory) in ReadDirectory(image, directory.Extent, directory.Length, isJoliet))
+            bytesLeft -= directory.Length;
+            if (bytesLeft < 0 || seenDirectories.Count > MaxDirectories)
             {
-                if (!isDirectory)
+                throw new InvalidDataException("The image has too many directories.");
+            }
+
+            foreach (var (name, extent, length, isDirectory) in ReadDirectory(image, directory.Extent, directory.Length, directory.IsJoliet))
+            {
+                if (isDirectory && seenDirectories.Add(extent))
+                {
+                    directories.Enqueue((extent, length, directory.IsJoliet));
+                }
+                else if (!isDirectory && seenFiles.Add((extent, length)))
                 {
                     yield return (name, () => Open(image, extent, length));
                 }
-                else if (seen.Add(extent) && seen.Count <= MaxDirectories)
-                {
-                    directories.Enqueue((extent, length));
-                }
             }
         }
 
-        if (seen.Count > MaxDirectories)
+        if (hasUdf)
         {
-            throw new InvalidDataException("The image has too many directories.");
+            // Windows shows this list when there is one, and it can name files that the others leave out
+            throw new InvalidDataException("The image has a UDF directory, which is not read.");
         }
     }
 
-    private static ((uint Extent, uint Length) Root, bool IsJoliet) FindRoot(byte[] image)
+    private static (IReadOnlyList<(uint Extent, uint Length, bool IsJoliet)> Roots, bool HasUdf) FindRoots(byte[] image)
     {
         const int rootRecord = 156;
-        (uint, uint)? primary = null;
+        var roots = new List<(uint, uint, bool)>();
         for (var i = FirstDescriptor; i < FirstDescriptor + MaxDescriptors && (i + 1) * Sector <= image.Length; i++)
         {
             var descriptor = image.AsSpan(i * Sector, Sector);
-            if (!descriptor.Slice(1, 5).SequenceEqual("CD001"u8) || descriptor[0] == 0xFF)
+            if (descriptor.Slice(1, 4).SequenceEqual("NSR0"u8))
             {
-                break;
+                return (roots, true);
+            }
+
+            if (!descriptor.Slice(1, 5).SequenceEqual("CD001"u8) || descriptor[0] is not (1 or 2))
+            {
+                continue;
             }
 
             var root = (BinaryPrimitives.ReadUInt32LittleEndian(descriptor[(rootRecord + 2)..]), BinaryPrimitives.ReadUInt32LittleEndian(descriptor[(rootRecord + 10)..]));
-            if (descriptor[0] == 2 && descriptor[88] == '%' && descriptor[89] == '/')
-            {
-                // The long names, which are the ones that Windows shows
-                return (root, true);
-            }
+            var isJoliet = descriptor[0] == 2 && descriptor[88] == '%' && descriptor[89] == '/' && descriptor[90] is (byte)'@' or (byte)'C' or (byte)'E';
 
-            primary = descriptor[0] == 1 ? root : primary;
+            // Joliet first, because its long names are the ones that Windows shows
+            roots.Insert(isJoliet ? 0 : roots.Count, (root.Item1, root.Item2, isJoliet));
         }
 
-        return (primary ?? throw new InvalidDataException("The image has no directory."), false);
+        return (roots.Count > 0 ? roots : throw new InvalidDataException("The image has no directory."), false);
     }
 
     private static List<(string Name, uint Extent, uint Length, bool IsDirectory)> ReadDirectory(byte[] image, uint extent, uint length, bool isJoliet)

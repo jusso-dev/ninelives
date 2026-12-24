@@ -176,6 +176,23 @@ public sealed class EmailAnalysisTests
     }
 
     [Fact]
+    public void ThousandsOfFilesOrLinksInOneEmail_StayWithinTheLimits()
+    {
+        static string Mail(string type, string body) => $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: {type}\r\n\r\n{body}";
+        var rows = string.Concat(Enumerable.Repeat($"M{new string('A', 60)}\r\n", 20));
+        var unfinished = Analyze("a.eml", Mail("text/plain", string.Concat(Enumerable.Repeat($"begin 644 a\r\n{rows}", 3000))));
+        Assert.InRange(unfinished.Attachments!.Count, 1, 50);
+
+        var links = string.Concat(Enumerable.Range(0, 3000).Select(i => $"<a href=\"https://h{i}.example/\">x</a>"));
+        var padded = Analyze("a.eml", Mail("text/html", $"{links}<a href=\"https://hidden.sbs/a\">y</a>"));
+        Assert.Equal(ThreatVerdict.Unknown, padded.Verdict);
+        Assert.Contains(padded.Findings, f => f.Contains("more links or indicators than are kept"));
+
+        var nested = Analyze("a.eml", WithAttachments([.. Enumerable.Range(0, 40).Select(n => ($"{n}.eml", Mail("text/html", links.Replace("https://h", $"https://m{n}x"))))]));
+        Assert.InRange(nested.WithAttachments().Skip(1).Sum(a => a.CarvedIocs.Count), 1, IndicatorLimits.MaxPerUpload);
+    }
+
+    [Fact]
     public void FileWrittenIntoTheText_IsAnAttachment()
     {
         // "vssadmin delete shadows /all /quiet", as uuencode writes it
@@ -192,6 +209,7 @@ public sealed class EmailAnalysisTests
     [InlineData("<p>Your access expires today. Scan the code below with your phone camera to keep it, and do not forward this message to anyone else.</p><img src=cid:a>", true)]
     [InlineData("<p>Use the QR-Code to confirm your identity. This takes a minute, and you will keep access to all your files and messages.</p><img src=cid:a>", true)]
     [InlineData("<p>Hi Ana</p><img src=cid:a>", false)]
+    [InlineData("<p>Hi Ana</p><img src=cid:a><a href=\"https://www.microsoft.com/\">Microsoft</a>", false)]
     public void EmailThatRestsOnAPicture_IsNotCalledBenign(string html, bool asksToScan)
     {
         var result = Analyze("a.eml", $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{html}");

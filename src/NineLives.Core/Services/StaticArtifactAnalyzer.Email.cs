@@ -95,7 +95,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.");
         }
 
-        if (asksToScan.Success || (hasPicture && links.Count == 0 && shown.Count(ch => !char.IsWhiteSpace(ch)) < MaxTextOfPictureEmail))
+        if (asksToScan.Success || (hasPicture && links.All(l => IsToKnownSite(l.Target)) && shown.Count(ch => !char.IsWhiteSpace(ch)) < MaxTextOfPictureEmail))
         {
             findings.Add($"The email relies on a picture, and pictures are not read, so text or the address in a QR code {AnalysisGap.Marker}.");
         }
@@ -111,6 +111,13 @@ public sealed partial class StaticArtifactAnalyzer
             _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{string.Join('\n', links.Select(l => l.Target))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))),
             .. attachments.Select(a => a.CarvedIocs)]);
 
+        if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
+        {
+            iocs = iocs.GetRange(0, Math.Min(iocs.Count, budget.IndicatorsLeft));
+            findings.Add($"The email contains more links or indicators than are kept, so some {AnalysisGap.Marker}.");
+        }
+
+        budget.IndicatorsLeft -= iocs.Count;
         riskScore = Math.Clamp(riskScore, 0, 100);
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
@@ -118,6 +125,8 @@ public sealed partial class StaticArtifactAnalyzer
             new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication),
             Attachments: attachments);
     }
+
+    private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
         (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication)

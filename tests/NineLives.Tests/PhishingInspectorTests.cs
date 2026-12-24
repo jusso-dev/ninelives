@@ -248,6 +248,124 @@ public sealed class PhishingInspectorTests
         Assert.Equal((ThreatVerdict.Benign, null), (picture.Verdict, picture.Download));
     }
 
+    [Fact]
+    public async Task HostileHeaders_CannotStopTheInspection()
+    {
+        var layers = await InspectAsync("https://a.example.org/", _ =>
+        {
+            var response = Html("x");
+            response.Content.Headers.TryAddWithoutValidation("Content-Encoding", string.Join(",", Enumerable.Repeat("br", 7000)));
+            return response;
+        });
+        var broken = await InspectAsync("https://a.example.org/", _ =>
+        {
+            var response = Html("this is not brotli, whatever the header says about it");
+            response.Content.Headers.ContentEncoding.Add("br");
+            return response;
+        });
+
+        Assert.All([layers, broken], r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("/start?2")]
+    [InlineData("chain")]
+    public async Task EndOfTheRedirectsThatWasNotSeen_IsNotCalledBenign(string target)
+    {
+        var hop = 0;
+        var result = await InspectAsync("https://a.example.org/start", request => request.RequestUri!.AbsolutePath == "/start" && target != "chain" && request.RequestUri.Query.Length == 0
+            ? Redirect(target == "timeout" ? "/gone" : target)
+            : target == "chain" ? Redirect($"/{hop++}") : throw new HttpRequestException("connection refused"));
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+    }
+
+    [Fact]
+    public async Task AddressesThatDifferInCase_AreDifferentPages()
+    {
+        var result = await InspectAsync("https://a.example.org/x", request => request.RequestUri!.AbsolutePath == "/x"
+            ? Redirect("/X")
+            : Html("<title>PayPal login</title><form action='https://harvest.example.net/p'><input type=password></form>"));
+
+        Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
+    }
+
+    [Theory]
+    [InlineData("<title>App</title><script src=a.js></script><noscript><meta http-equiv=refresh content='0;url=https://www.google.com/'></noscript>")]
+    [InlineData("<title>App</title><script src=a.js></script><meta http-equiv=refresh content='5'>")]
+    [InlineData("<title>App</title><script src=a.js></script><meta http-equiv=refresh content='5;url=https://a.example.org/'>")]
+    public async Task RefreshTag_DoesNotMakeUpForAPageThatNeedsItsScripts(string html)
+    {
+        var result = await InspectAsync("https://a.example.org/", _ => Html(html));
+
+        Assert.Equal((ThreatVerdict.Unknown, "https://a.example.org/"), (result.Verdict, result.FinalUrl));
+        Assert.Contains(result.Findings, f => f.Contains("without its scripts"));
+    }
+
+    [Fact]
+    public async Task MissingPartOfAnEarlierPage_IsStillMissingBehindARedirect()
+    {
+        var padded = await InspectAsync("https://a.example.org/", request => request.RequestUri!.AbsolutePath == "/"
+            ? Html($"<meta http-equiv=refresh content='9;url=/next'>{new string(' ', 5_000_000)}<input type=password>")
+            : Html("<p>Our garden opens in March.</p>"));
+        var refused = await InspectAsync("https://a.example.org/", request => request.RequestUri!.AbsolutePath == "/"
+            ? Html("<title>PayPal</title><input type=password><meta http-equiv=refresh content='9;url=/next'>")
+            : new HttpResponseMessage(HttpStatusCode.Forbidden));
+
+        Assert.Equal(ThreatVerdict.Unknown, padded.Verdict);
+        Assert.All([padded, refused], r => Assert.Contains(r.Findings, AnalysisGap.IsIn));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("not a type", null)]
+    [InlineData("text/plain", null)]
+    [InlineData("image/x-foo", null)]
+    [InlineData("text/plain", "attachment; filename=my file.exe")]
+    public async Task Program_StaysAProgramWhateverTheSiteCallsIt(string? type, string? disposition)
+    {
+        var program = new byte[2000];
+        "MZ"u8.CopyTo(program);
+        program[60] = 0x80;
+        "PE\0\0"u8.CopyTo(program.AsSpan(0x80));
+
+        var result = await InspectAsync("https://files.example.org/a", _ =>
+        {
+            var response = new HttpResponseMessage { Content = new ByteArrayContent(program) };
+            if (type is not null)
+            {
+                response.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+            }
+
+            if (disposition is not null)
+            {
+                response.Content.Headers.TryAddWithoutValidation("Content-Disposition", disposition);
+            }
+
+            return response;
+        });
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Equal((disposition is null ? "a" : "my file.exe", "Windows PE Executable (MZ/PE)"), (result.Download!.FileName, result.Download.DetectedFileType));
+    }
+
+    [Fact]
+    public async Task PageInUtf16AndRefreshInAHeader_AreReadLikeABrowserReadsThem()
+    {
+        const string kit = "<title>PayPal login</title><form action='https://harvest.example.net/p'><input type=password></form>";
+        var marked = await InspectAsync("https://a.example.org/", _ => new HttpResponseMessage { Content = new ByteArrayContent([0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes(kit)]) { Headers = { ContentType = new("text/html") { CharSet = "utf-8" } } } });
+        var sentOn = await InspectAsync("https://a.example.org/", request =>
+        {
+            var response = Html(request.RequestUri!.AbsolutePath == "/" ? "<p>One moment</p>" : kit);
+            response.Headers.TryAddWithoutValidation("Refresh", request.RequestUri.AbsolutePath == "/" ? "0; url=/kit" : "3600; url=/later");
+            return response;
+        });
+
+        Assert.All([marked, sentOn], r => Assert.Equal(ThreatVerdict.Malicious, r.Verdict));
+        Assert.Equal("https://a.example.org/kit", sentOn.FinalUrl);
+    }
+
     private static HttpResponseMessage Compressed(string encodings, string html)
     {
         var content = System.Text.Encoding.UTF8.GetBytes(html);

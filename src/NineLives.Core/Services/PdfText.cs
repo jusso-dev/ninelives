@@ -49,6 +49,7 @@ internal static partial class PdfText
         private int _workLeft = MaxWork;
         private int _unfinishedStrings;
         private int _rejectedStreams;
+        private bool _hasFont;
         private bool _isUnreadable;
 
         public void Run()
@@ -102,7 +103,7 @@ internal static partial class PdfText
             budget.Take(text.Length + _scripts.Length);
             return new PdfContents(text, _scripts.ToString(),
                 Encryption().IsMatch(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
-                : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !text.Contains("/Font", StringComparison.Ordinal) ? $"The PDF consists of pictures, which are not read, so text or the address in a QR code {AnalysisGap.Marker}."
+                : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !_hasFont ? $"The PDF consists of pictures, which are not read, so text or the address in a QR code {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
                 : null);
         }
@@ -329,7 +330,9 @@ internal static partial class PdfText
                         end++;
                     }
 
-                    _text.Append(DecodeNames(Encoding.Latin1.GetString(source[i..end])));
+                    var name = DecodeNames(Encoding.Latin1.GetString(source[i..end]));
+                    _hasFont |= name == "/Font";
+                    _text.Append(name);
                     i = end;
                 }
                 else

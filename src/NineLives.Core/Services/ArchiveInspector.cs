@@ -31,35 +31,38 @@ internal static class ArchiveInspector
         string? gap = null;
         try
         {
-            using var archive = new ZipArchive(new MemoryStream(content, writable: false), ZipArchiveMode.Read);
-
-            // Microsoft Office and OpenDocument
-            var isDocument = archive.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
-            foreach (var entry in archive.Entries.Take(MaxEntries))
+            var entriesLeft = MaxEntries;
+            foreach (var archive in ArchiveFiles.OpenZips(content))
             {
-                listing.Append(Entry(entry.FullName));
-                if (entry.IsEncrypted)
+                // Microsoft Office and OpenDocument
+                var isDocument = archive.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
+                foreach (var entry in archive.Entries.Take(entriesLeft))
                 {
-                    listing.Append("archive entry is encrypted\n");
-                }
-                else if (isDocument && OfficeText.IsDocumentPart(entry.FullName))
-                {
-                    if (bytesLeft <= 0 || budget.IsOutOfTime)
+                    listing.Append(Entry(entry.FullName));
+                    if (entry.IsEncrypted)
                     {
-                        gap = $"The document is too long to be read completely, so links in it {AnalysisGap.Marker}.";
-                        continue;
+                        listing.Append("archive entry is encrypted\n");
                     }
+                    else if (isDocument && OfficeText.IsDocumentPart(entry.FullName))
+                    {
+                        if (bytesLeft <= 0 || budget.IsOutOfTime)
+                        {
+                            gap = $"The document is too long to be read completely, so links in it {AnalysisGap.Marker}.";
+                            continue;
+                        }
 
-                    var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text);
-                    bytesLeft -= read;
-                    budget.Take(read);
-                    gap ??= isComplete ? null
-                        : bytesLeft <= 0 ? $"The document is too long to be read completely, so links in it {AnalysisGap.Marker}."
-                        : $"Parts of the document are damaged, so links in it {AnalysisGap.Marker}.";
+                        var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text);
+                        bytesLeft -= read;
+                        budget.Take(read);
+                        gap ??= isComplete ? null
+                            : bytesLeft <= 0 ? $"The document is too long to be read completely, so links in it {AnalysisGap.Marker}."
+                            : $"Parts of the document are damaged, so links in it {AnalysisGap.Marker}.";
+                    }
                 }
-            }
 
-            gap ??= archive.Entries.Count > MaxEntries ? $"The archive has more files than are listed, so some {AnalysisGap.Marker}." : null;
+                gap ??= archive.Entries.Count > entriesLeft ? $"The archive has more files than are listed, so some {AnalysisGap.Marker}." : null;
+                entriesLeft = Math.Max(0, entriesLeft - archive.Entries.Count);
+            }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException)
         {

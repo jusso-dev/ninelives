@@ -83,6 +83,80 @@ public sealed class StaticArtifactAnalyzerTests
     }
 
     [Fact]
+    public void DiskImage_CannotHideFilesBehindASecondList()
+    {
+        var image = Iso(("setup.exe", Noise(3000)));
+
+        // Something else in the unused beginning, a list that only claims to have long names, and one that is not read
+        "ID3"u8.CopyTo(image);
+        Assert.Equal("ISO Disk Image", Analyze("a.mp3", image).DetectedFileType);
+
+        var false2 = (byte[])image.Clone();
+        false2[(16 * 2048) + 90] = (byte)'Z';
+        Assert.NotEmpty(Analyze("a.iso", false2).Attachments!);
+
+        var udf = (byte[])image.Clone();
+        "\0NSR02"u8.CopyTo(udf.AsSpan(17 * 2048));
+        var result = Analyze("a.iso", udf);
+        Assert.Contains(result.Attachments!, a => a.FileName == "setup.exe");
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+    }
+
+    /// <summary>The directory of a ZIP file is at its end, so it can have any beginning.</summary>
+    [Theory]
+    [InlineData("a.gif", "GIF89a\0\0\0\0", "Image")]
+    [InlineData("a.mp3", "ID3\0\0\0\0", "Audio or Video")]
+    [InlineData("a.txt", "Meeting at ten in the main room. ", "Plain Text")]
+    public void ArchiveBehindAnotherFile_IsOpened(string name, string start, string type)
+    {
+        var beginning = string.Concat(Enumerable.Repeat(start, 5000 / start.Length));
+
+        var result = Analyze(name, [.. Encoding.Latin1.GetBytes(beginning), .. Zip(("run.js", "new ActiveXObject('WScript.Shell')"u8.ToArray()))]);
+
+        Assert.Equal(type, result.DetectedFileType);
+        Assert.NotEqual(ThreatVerdict.Benign, result.Verdict);
+        Assert.Contains(result.Attachments!, a => a.FileName == "run.js");
+        Assert.Contains(result.Findings, f => f.StartsWith("The file is a ZIP archive at the same time"));
+    }
+
+    /// <summary>Programs disagree about which of several joined archives they show, so each of them counts.</summary>
+    [Fact]
+    public void JoinedArchives_AreAllOpened()
+    {
+        var harmless = Zip(("notes.txt", "Meeting at ten"u8.ToArray()));
+        var script = Zip(("run.js", "new ActiveXObject('WScript.Shell')"u8.ToArray()));
+        byte[] empty = [.. "PK\u0005\u0006"u8, .. new byte[18]];
+
+        Assert.All([[.. script, .. harmless], [.. harmless, .. script], [.. script, .. empty], [.. script, .. new byte[9], .. empty]], (byte[] joined) =>
+        {
+            var result = Analyze("a.zip", joined);
+            Assert.NotEqual(ThreatVerdict.Benign, result.Verdict);
+            Assert.Contains(result.Attachments!, a => a.FileName == "run.js");
+        });
+
+        // A program that reads from the beginning finds the script, but the directory of it is out of reach here
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.zip", [.. Zip(("run.txt", "x"u8.ToArray())), .. new byte[70_000], .. empty]).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.zip", [.. Enumerable.Repeat(harmless, 30).SelectMany(z => z)]).Verdict);
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.zip", harmless).Verdict);
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.zip", empty).Verdict);
+    }
+
+    [Fact]
+    public void Program_WithTheHeaderOfAnotherFormat_StaysAProgram()
+    {
+        var program = Tar("a.png", new byte[2000]);
+        "MZ"u8.CopyTo(program);
+        BitConverter.GetBytes(0x400).CopyTo(program, 60);
+        "PE\0\0"u8.CopyTo(program.AsSpan(0x400));
+
+        Assert.Equal("Windows PE Executable (MZ/PE)", Analyze("a.tar", program).DetectedFileType);
+        Assert.Equal("PDF Document", Analyze("a.ttf", [0, 1, 0, 0, 0, .. "%PDF-1.7 1 0 obj endobj"u8]).DetectedFileType);
+
+        byte[] installer = [0xD0, 0xCF, 0x11, 0xE0, .. new byte[600], 0x84, 0x10, 0x0C, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46, .. new byte[50]];
+        Assert.All(["installer", "s.msi.", "s.dat"], name => Assert.Equal(ThreatVerdict.Unknown, Analyze(name, installer).Verdict));
+    }
+
+    [Fact]
     public void WinmailDat_IsOpenedLikeOutlookOpensIt()
     {
         static byte[] Attribute(uint id, byte[] value) => [2, .. BitConverter.GetBytes(id), .. BitConverter.GetBytes(value.Length), .. value, 0, 0];
@@ -98,6 +172,11 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://body.sign-in.cfd/x");
         Assert.Contains(Analyze("winmail.dat", file[..^4]).Findings, AnalysisGap.IsIn);
+
+        // An attached message has a name but no content of its own, and a text in front of the real one is a decoy
+        byte[] decoy = [.. "LZFu decoy "u8, .. new byte[40]];
+        byte[] message = [0x78, 0x9F, 0x3E, 0x22, 1, 0, .. Attribute(0x00069003, decoy), .. Attribute(0x00069002, new byte[14]), .. Attribute(0x00018010, "Offer.msg\0"u8.ToArray())];
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("winmail.dat", message).Verdict);
     }
 
     public static TheoryData<string, byte[], string> Tricks => new()

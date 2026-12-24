@@ -71,7 +71,8 @@ public sealed class HiddenContentTests
         Assert.Contains(page.Findings, f => f.Contains("can send its visitor on to 'https://www.paypal.com/'"));
 
         var genuine = new PageEvidence(0, ["The page asks for a password."], null);
-        Assert.Equal((page.Score, page.Findings), (PageEvidence.Stronger(page, genuine)!.Score, PageEvidence.Stronger(page, genuine)!.Findings));
+        Assert.Equal(page.Score, PageEvidence.Stronger(page, genuine)!.Score);
+        Assert.Equal(page.Findings, PageEvidence.Stronger(page, genuine)!.Findings);
         Assert.Equal(page.Score, PageEvidence.Stronger(genuine, page)!.Score);
     }
 
@@ -153,9 +154,12 @@ public sealed class HiddenContentTests
 
         // Only the beginning and the end of a very long file are read
         var filler = new string(' ', 3_500_000);
-        result = Analyze("a.html", $"<html>{filler}{Form}{filler}</html>");
-        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
-        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+        Assert.All(["", "\0"], start =>
+        {
+            var padded = Analyze("a.html", $"<html>{start}{filler}{Form}{filler}</html>");
+            Assert.Equal(ThreatVerdict.Unknown, padded.Verdict);
+            Assert.Contains(padded.Findings, AnalysisGap.IsIn);
+        });
     }
 
     [Fact]

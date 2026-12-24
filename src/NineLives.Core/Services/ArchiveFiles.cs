@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -30,6 +31,8 @@ internal static class ArchiveFiles
     public const string OfficeDocument = "Office Open XML Document (OOXML)";
 
     private const int MaxListed = 2000;
+    private const int MaxJoinedZips = 10;
+    private const int ZipEnd = 22;
     private const int TarBlock = 512;
     private const int MaxTarNameLength = 64 * 1024;
 
@@ -89,6 +92,86 @@ internal static class ArchiveFiles
         return ReadNumber(content.Slice(checksumOffset, checksumLength)) == sum;
     }
 
+    /// <summary>
+    /// True when a ZIP file ends here, whatever is in front of it. Its directory is at the end, so a picture or a text can
+    /// be an archive or a Java program at the same time.
+    /// </summary>
+    public static bool EndsLikeAZip(ReadOnlySpan<byte> content) =>
+        IndexOfZipEnd(content) is var end and >= 0 && content.Slice(end + 10, 2) is not [0, 0];
+
+    /// <summary>
+    /// Opens the ZIP files in a file, the last one first. When several are joined, programs disagree about which one they
+    /// show. The caller must be done with one before it asks for the next.
+    /// </summary>
+    public static IEnumerable<ZipArchive> OpenZips(byte[] content)
+    {
+        var length = content.Length;
+        for (var count = 0; count == 0 || EndsLikeAZip(content.AsSpan(0, length)); count++)
+        {
+            if (count == MaxJoinedZips)
+            {
+                throw new InvalidDataException("Too many archives are joined.");
+            }
+
+            var (start, firstFile) = LocateZip(content.AsSpan(0, length));
+            using var zip = new ZipArchive(new MemoryStream(content, start, length - start, writable: false), ZipArchiveMode.Read);
+            yield return zip;
+            length = firstFile;
+        }
+
+        if (content.AsSpan(0, length).StartsWith("PK\u0003\u0004"u8))
+        {
+            throw new InvalidDataException("The archive begins with files that its directory does not list.");
+        }
+    }
+
+    private static int IndexOfZipEnd(ReadOnlySpan<byte> content)
+    {
+        var tail = Math.Max(0, content.Length - ZipEnd - ushort.MaxValue);
+        return content[tail..].LastIndexOf("PK\u0005\u0006"u8) is var end and >= 0 && content.Length - tail - end >= ZipEnd ? tail + end : -1;
+    }
+
+    /// <summary>
+    /// Finds where the last ZIP file begins, and the first file in it. Positions in it count from its own beginning, which
+    /// .NET takes for the beginning of everything, while other programs allow for what is in front.
+    /// </summary>
+    private static (int Start, int FirstFile) LocateZip(ReadOnlySpan<byte> content)
+    {
+        const int entryLength = 46;
+        var end = IndexOfZipEnd(content);
+        if (end < 0)
+        {
+            return (0, 0);
+        }
+
+        var offset = BinaryPrimitives.ReadUInt32LittleEndian(content[(end + 16)..]);
+        var directory = end - (long)BinaryPrimitives.ReadUInt32LittleEndian(content[(end + 12)..]);
+        var start = directory - offset;
+        if (directory == end)
+        {
+            // It lists nothing, so everything else is in front of it
+            return (end, end);
+        }
+
+        if (start <= 0 || !IsZipEntry(content, directory))
+        {
+            (start, directory) = (0, offset);
+        }
+
+        var firstFile = directory;
+        for (var entry = directory; entry + entryLength <= end && IsZipEntry(content, entry);)
+        {
+            var header = content.Slice((int)entry, entryLength);
+            firstFile = Math.Min(firstFile, start + BinaryPrimitives.ReadUInt32LittleEndian(header[42..]));
+            entry += entryLength + BinaryPrimitives.ReadUInt16LittleEndian(header[28..]) + BinaryPrimitives.ReadUInt16LittleEndian(header[30..]) + BinaryPrimitives.ReadUInt16LittleEndian(header[32..]);
+        }
+
+        return ((int)start, firstFile < end ? (int)firstFile : 0);
+    }
+
+    private static bool IsZipEntry(ReadOnlySpan<byte> content, long position) =>
+        position >= 0 && position < content.Length && content[(int)position..].StartsWith("PK\u0001\u0002"u8);
+
     private static bool IsDamage(Exception exception) =>
         exception is InvalidDataException or IOException or NotSupportedException or ArgumentException or FormatException or InvalidOperationException;
 
@@ -98,7 +181,7 @@ internal static class ArchiveFiles
         switch (type)
         {
             case Zip or OfficeDocument:
-                using (var zip = new ZipArchive(new MemoryStream(archive, writable: false), ZipArchiveMode.Read))
+                foreach (var zip in OpenZips(archive))
                 {
                     var isDocument = zip.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
                     foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0))

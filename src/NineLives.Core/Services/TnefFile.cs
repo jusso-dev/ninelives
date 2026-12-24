@@ -22,6 +22,7 @@ internal static class TnefFile
     {
         var name = string.Empty;
         ArraySegment<byte>? data = null;
+        var hasBegun = false;
         for (long at = HeaderLength; at + AttributeHeaderLength <= file.Length;)
         {
             var id = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan((int)at + 1));
@@ -36,12 +37,12 @@ internal static class TnefFile
             switch (id)
             {
                 case AttachmentBegins:
-                    if (data is { } previous)
+                    if (hasBegun)
                     {
-                        yield return Attachment(name, previous);
+                        yield return Attachment(name, data);
                     }
 
-                    (name, data) = (string.Empty, null);
+                    (name, data, hasBegun) = (string.Empty, null, true);
                     break;
                 case AttachmentTitle:
                     name = Encoding.Latin1.GetString(value).TrimEnd('\0');
@@ -54,9 +55,9 @@ internal static class TnefFile
             at = start + length + ChecksumLength;
         }
 
-        if (data is { } last)
+        if (hasBegun || data is not null)
         {
-            yield return Attachment(name, last);
+            yield return Attachment(name, data);
         }
     }
 
@@ -64,10 +65,25 @@ internal static class TnefFile
     public static string ReadBody(ReadOnlySpan<byte> file)
     {
         const int sizesInFront = 8;
-        var signature = file.IndexOf("LZFu"u8);
-        return signature < sizesInFront ? string.Empty : RtfText.Read(RtfText.Decompress(file[(signature - sizesInFront)..])).Text;
+        const int maxTexts = 20;
+        var text = new StringBuilder();
+        for (var (at, texts) = (0, 0); texts < maxTexts && file[at..].IndexOf("LZFu"u8) is var next and >= 0; texts++)
+        {
+            // Only one of them is the text, and which one is not checked
+            if (at + next >= sizesInFront)
+            {
+                text.Append(RtfText.Read(RtfText.Decompress(file[(at + next - sizesInFront)..])).Text).Append('\n');
+            }
+
+            at += next + 1;
+        }
+
+        return text.ToString();
     }
 
-    private static (string Name, Func<Stream>? Open) Attachment(string name, ArraySegment<byte> data) =>
-        (name.Length > 0 ? name : "unnamed-attachment", () => new MemoryStream(data.Array!, data.Offset, data.Count, writable: false));
+    /// <summary>An attached message is kept in another form, which is not read, so there is a name without content.</summary>
+    private static (string Name, Func<Stream>? Open) Attachment(string name, ArraySegment<byte>? data) =>
+        (name.Length > 0 ? name : "unnamed-attachment", () => data is { } content
+            ? new MemoryStream(content.Array!, content.Offset, content.Count, writable: false)
+            : throw new InvalidDataException("The attachment is stored in a form that is not read."));
 }

@@ -1,11 +1,14 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using NineLives.Core.Models;
 
 namespace NineLives.Core.Services;
 
 /// <param name="RefreshTarget">Where the page sends the visitor by itself, if anywhere.</param>
+/// <param name="NoteIfLast">What is missing when the visitor stays on this page instead of being sent on.</param>
 /// <param name="Download">The file that was sent instead of a page.</param>
-internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, string? RefreshTarget, StaticArtifactAnalysisResult? Download = null)
+internal sealed record PageEvidence(
+    int Score, IReadOnlyList<string> Findings, string? RefreshTarget, string? NoteIfLast = null, StaticArtifactAnalysisResult? Download = null)
 {
     /// <summary>
     /// Phishing pages send their victim on to the genuine site afterwards. The page behind a redirect must not make up
@@ -13,8 +16,8 @@ internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, s
     /// </summary>
     public static PageEvidence? Stronger(PageEvidence? earlier, PageEvidence? later) =>
         earlier is null || later is null ? earlier ?? later
-        : later.Score >= earlier.Score ? later with { Findings = [.. earlier.Findings.Where(_ => earlier.Score > 0), .. later.Findings] }
-        : earlier with { Download = later.Download };
+        : later.Score >= earlier.Score ? later with { Findings = [.. earlier.Findings.Where(f => earlier.Score > 0 || AnalysisGap.IsIn(f)), .. later.Findings] }
+        : earlier with { Findings = [.. earlier.Findings, .. later.Findings.Where(AnalysisGap.IsIn)], Download = later.Download };
 }
 
 /// <summary>
@@ -119,13 +122,21 @@ internal static partial class PageInspector
         }
 
         // Applications draw themselves with scripts, and so do phishing kits and the checks in front of them
-        if (visible <= MaxEmptyPageText && !page.AsksForPassword && (page.Refresh ?? redirect) is null && score == 0 &&
-            html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.Contains(address.SafeHost()))
-        {
-            findings.Add($"The page shows next to nothing without its scripts, which were not run, so what a visitor sees {AnalysisGap.Marker}.");
-        }
+        var needsScripts = visible <= MaxEmptyPageText && !page.AsksForPassword && score == 0 &&
+            html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.Contains(address.SafeHost());
+        return new PageEvidence(score, findings, page.Refresh ?? redirect, needsScripts
+            ? $"The page shows next to nothing without its scripts, which were not run, so what a visitor sees {AnalysisGap.Marker}."
+            : null);
+    }
 
-        return new PageEvidence(score, findings, page.Refresh ?? redirect);
+    /// <summary>Reads "5; url=https://...". Returns null when a visitor would have time to read the page first.</summary>
+    public static string? ReadRefresh(string content)
+    {
+        const int maxSeconds = 30;
+        var url = content.IndexOf("url=", StringComparison.OrdinalIgnoreCase);
+        return url >= 0 && (!double.TryParse(content.Split(';', ',')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= maxSeconds)
+            ? content[(url + 4)..].Trim('\'', '"', ' ')
+            : null;
     }
 
     /// <summary>Counts what a visitor sees, without the markup, the code and the comments.</summary>

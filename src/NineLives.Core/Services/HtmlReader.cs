@@ -10,16 +10,16 @@ namespace NineLives.Core.Services;
 internal sealed record HtmlLink(string Target, string Text);
 
 /// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
+/// <param name="HasMoreLinks">There are more links than are read.</param>
 /// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
 internal sealed record HtmlContents(
-    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh);
+    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, bool HasMoreLinks = false);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
 internal static class HtmlReader
 {
     private const int MaxLinks = 2000;
     private const int MaxLinkText = 500;
-    private const int MaxRefreshSeconds = 30;
 
     public static HtmlContents Read(string html)
     {
@@ -30,6 +30,8 @@ internal static class HtmlReader
         var formTargets = new List<string>();
         var inTitle = false;
         var asksForPassword = false;
+        var inNoScript = false;
+        var hasMoreLinks = false;
         string? refresh = null;
         Uri? baseAddress = null;
         string? openLink = null;
@@ -49,6 +51,7 @@ internal static class HtmlReader
         {
             // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
             var address = string.Concat(target.Where(ch => !char.IsControl(ch))).Trim();
+            hasMoreLinks |= address.Length > 0 && links.Count >= MaxLinks;
             if (address.Length == 0 || links.Count >= MaxLinks)
             {
                 return;
@@ -122,12 +125,15 @@ internal static class HtmlReader
                 case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
                     var destination = content[(url + 4)..].Trim('\'', '"', ' ');
                     Add(destination, string.Empty);
-                    if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) &&
-                        (!double.TryParse(content.Split(';', ',')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= MaxRefreshSeconds))
+                    if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) && !inNoScript)
                     {
-                        refresh ??= destination;
+                        refresh ??= PageInspector.ReadRefresh(content);
                     }
 
+                    break;
+                case "noscript" or "/noscript":
+                    // Only for browsers without scripts, which nobody uses
+                    inNoScript = tag.Name == "noscript";
                     break;
                 case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
                     (openLink is null ? text : linkText).Append('\n');
@@ -136,7 +142,7 @@ internal static class HtmlReader
         }
 
         CloseLink();
-        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh);
+        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, hasMoreLinks);
     }
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>

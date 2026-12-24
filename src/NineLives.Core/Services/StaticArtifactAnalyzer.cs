@@ -113,12 +113,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         var pageText = archivedPage ?? carvedText;
-        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
+        var hidesZip = !ArchiveFiles.IsArchive(detectedType) && ArchiveFiles.EndsLikeAZip(content);
+        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType;
         var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target)) : string.Empty;
         var pdf = detectedType == PdfType ? PdfText.Read(content, budget) : PdfContents.None;
-        var contained = ArchiveFiles.IsArchive(detectedType)
-            ? AnalyzeContents(detectedType, safeFileName, content, depth, budget)
+        var contained = ArchiveFiles.IsArchive(detectedType) || hidesZip
+            ? AnalyzeContents(hidesZip ? ArchiveFiles.Zip : detectedType, safeFileName, content, depth, budget)
             : (Results: [], Findings: [], Listing: string.Empty);
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
@@ -165,6 +166,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"High Shannon entropy ({entropy:F2} bits/byte >= {HighEntropyThreshold:F1}) indicates packed, compressed, or encrypted content.");
         }
 
+        if (hidesZip && detectedType is ImageType or MediaType or FontType or PdfType or "Plain Text")
+        {
+            riskScore += 25;
+            findings.Add($"The file is a ZIP archive at the same time as it is of the type '{detectedType}'.");
+        }
+
         // File extension vs magic-byte masquerading detection
         if (IsExtensionMasquerading(safeFileName, detectedType))
         {
@@ -178,12 +185,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
-        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && !IsCompressedFormat(detectedType) && IsPredominantlyText(content))
+        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && (isPage || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
         {
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
         }
 
-        if (WhyNotUnderstood(detectedType, safeFileName, carvedText) is { } reason)
+        if (WhyNotUnderstood(detectedType, safeFileName.TrimEnd(' ', '.'), content, carvedText) is { } reason)
         {
             findings.Add($"{reason} {AnalysisGap.Marker}.");
         }
@@ -210,6 +217,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             var page = PageInspector.Inspect(pageText, new Uri("file:///"));
             riskScore += page.Score;
             findings.AddRange(page.Findings);
+            findings.AddRange(page.NoteIfLast is { } note ? [note] : []);
         }
 
         // Carved network IOCs (URLs or IP addresses embedded in artifacts)
@@ -385,17 +393,22 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// Returns null for files that are read as what they are. For the others, that no pattern was found means little: a
     /// program without a known text in it is still a program.
     /// </summary>
-    private static string? WhyNotUnderstood(string detectedType, string fileName, string carvedText) => detectedType switch
+    private static string? WhyNotUnderstood(string detectedType, string fileName, ReadOnlySpan<byte> content, string carvedText) => detectedType switch
     {
         "7-Zip Archive" or "RAR Archive" or "Cabinet Archive" => $"Files of this type ({detectedType}) are not opened, so what is in it",
         "OneNote Document" => "Files embedded in OneNote documents are not opened, so what is in them",
         OleType when carvedText.Contains("EncryptedPackage", StringComparison.Ordinal) => "The document is protected with a password, so its content",
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
-        OleType when fileName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".msp", StringComparison.OrdinalIgnoreCase) => ProgramsAreNotRun,
+        OleType when IsInstaller(content) || fileName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".msp", StringComparison.OrdinalIgnoreCase) => ProgramsAreNotRun,
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
         _ => null
     };
+
+    /// <summary>The class IDs of installation packages (000C1084) and patches (000C1086) in the directory of the file.</summary>
+    private static bool IsInstaller(ReadOnlySpan<byte> content) =>
+        content.IndexOf((ReadOnlySpan<byte>)[0x84, 0x10, 0x0C, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]) >= 0 ||
+        content.IndexOf((ReadOnlySpan<byte>)[0x86, 0x10, 0x0C, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]) >= 0;
 
     private const string ProgramsAreNotRun = "Programs are only searched for known patterns and not run, so what it does";
 
@@ -448,8 +461,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "Empty";
         }
 
+        // The header of a program leaves room for that of another format
+        if (IsProgram(content))
+        {
+            return "Windows PE Executable (MZ/PE)";
+        }
+
         // One zero byte in it does not keep a mail client from showing an email
-        if (fileName.TrimEnd(' ', '.').EndsWith(".eml", StringComparison.OrdinalIgnoreCase) && !IsProgram(content))
+        if (fileName.TrimEnd(' ', '.').EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
         {
             return EmailType;
         }
@@ -458,6 +477,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (DetectPage(fileName, content) is { } page)
         {
             return page;
+        }
+
+        // The beginning of a disk image is unused, so anything can be there
+        if (IsoImage.IsIso(content))
+        {
+            return ArchiveFiles.Iso;
+        }
+
+        // Readers accept something else in front of a PDF
+        const int maxPdfOffset = 1024;
+        if (content[..Math.Min(content.Length, maxPdfOffset)].IndexOf("%PDF-"u8) is var pdfOffset and >= 0 && (pdfOffset == 0 || content.IndexOf("endobj"u8) >= 0))
+        {
+            return PdfType;
         }
 
         // Before anything that is recognised by its first bytes, because those are the name of the first file
@@ -469,17 +501,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // Windows PE / MZ (4D 5A)
         if (content.Length >= 2 && content[0] == 0x4D && content[1] == 0x5A)
         {
-            if (content.Length >= 64)
-            {
-                var peOffset = BitConverter.ToInt32(content[60..64]);
-                if (peOffset > 0 && peOffset <= content.Length - 4 &&
-                    content[peOffset] == 0x50 && content[peOffset + 1] == 0x45 &&
-                    content[peOffset + 2] == 0x00 && content[peOffset + 3] == 0x00)
-                {
-                    return "Windows PE Executable (MZ/PE)";
-                }
-            }
-
             return "Windows MZ Executable";
         }
 
@@ -534,11 +555,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "Cabinet Archive";
         }
 
-        if (IsoImage.IsIso(content))
-        {
-            return ArchiveFiles.Iso;
-        }
-
         if (TnefFile.IsTnef(content))
         {
             return ArchiveFiles.Tnef;
@@ -551,12 +567,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
              (content[0] == 0xCA && content[1] == 0xFE && content[2] == 0xBA && content[3] == 0xBE)))
         {
             return "macOS Mach-O Executable";
-        }
-
-        // PDF (%PDF)
-        if (content.StartsWith("%PDF"u8))
-        {
-            return PdfType;
         }
 
         // Windows Shortcut LNK (4C 00 00 00 01 14 02 00)
@@ -614,13 +624,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             content[3] == 0xAF && content[4] == 0x27 && content[5] == 0x1C)
         {
             return "7-Zip Archive";
-        }
-
-        // Readers accept something else in front of a PDF
-        const int maxPdfOffset = 1024;
-        if (content[..Math.Min(content.Length, maxPdfOffset)].IndexOf("%PDF-"u8) >= 0 && content.IndexOf("endobj"u8) >= 0)
-        {
-            return PdfType;
         }
 
         // Text / HTML / Script heuristics
@@ -710,11 +713,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         return "Unknown Binary";
     }
 
-    /// <summary>Returns null for anything but a page, including a program that was given the name of one.</summary>
+    /// <summary>
+    /// True for the beginning of something that a browser saves. Text, pictures and pages can be named like that, too, but
+    /// a program or an archive that is called a text is not one.
+    /// </summary>
+    internal static bool StartsLikeAFile(ReadOnlySpan<byte> beginning) => !beginning.IsEmpty && DetectFileType(string.Empty, beginning)
+        is not ("Unknown Binary" or "Plain Text" or "Windows Batch Script" or "POSIX Shell Script" or ImageType or MediaType or FontType or HtmlType or SvgType
+            or JavaScriptType or PowerShellType or VbScriptType or EmailType or CalendarType or ShortcutType or WebArchiveType);
+
+    /// <summary>Returns null for anything but a page.</summary>
     private static string? DetectPage(string fileName, ReadOnlySpan<byte> content)
     {
         var extension = Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant();
-        if (extension is not (".html" or ".htm" or ".xhtml" or ".xht" or ".shtml" or ".hta" or ".svg") || IsProgram(content))
+        if (extension is not (".html" or ".htm" or ".xhtml" or ".xht" or ".shtml" or ".hta" or ".svg"))
         {
             return null;
         }

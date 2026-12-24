@@ -752,7 +752,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     {
         // The same link can be opened again and still download the same file
         var downloads = inspections.Select(i => i.Download).OfType<StaticArtifactAnalysisResult>().SelectMany(d => d.WithAttachments())
-            .Where(d => investigationCase.ArtifactAnalyses.All(a => (a.Sha256, a.ContainedIn) != (d.Sha256, d.ContainedIn))).ToList();
+            .Where(d => investigationCase.ArtifactAnalyses.All(a => (a.Sha256, a.ContainedIn) != (d.Sha256, d.ContainedIn))).DistinctBy(d => (d.Sha256, d.ContainedIn)).ToList();
         inspections = [.. inspections.Select(i => i with { Download = null })];
         IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. investigationCase.ArtifactAnalyses, .. artifacts, .. downloads];
 
@@ -967,11 +967,13 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var hasMalicious = false;
         var hasSuspicious = false;
         var hasAnySignal = false;
+        var isIncomplete = false;
 
         foreach (var phishing in phishingInspections)
         {
-            // A URL that could not be assessed is no evidence that a case is benign.
+            // A URL that could not be assessed is no evidence that a case is benign. It can be the one that matters.
             hasAnySignal |= phishing.Verdict != ThreatVerdict.Unknown;
+            isIncomplete |= phishing.Verdict == ThreatVerdict.Unknown;
             if (phishing.RiskScore > score)
             {
                 score = phishing.RiskScore;
@@ -987,7 +989,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             }
         }
 
-        var isIncomplete = false;
         foreach (var artifact in artifactAnalyses)
         {
             // A file that could only be read in part keeps the case from being called benign
