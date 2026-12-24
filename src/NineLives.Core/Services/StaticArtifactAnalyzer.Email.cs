@@ -1,0 +1,176 @@
+using System.Text.RegularExpressions;
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Services;
+
+/// <summary>Emails: who sent it, where its links really go, and what is attached.</summary>
+public sealed partial class StaticArtifactAnalyzer
+{
+    private const string EmailType = "Email Message";
+    private const int MaxAttachments = 20;
+    private const int MaxNesting = 3;
+
+    private StaticArtifactAnalysisResult AnalyzeEmail(
+        string fileName,
+        ReadOnlySpan<byte> content,
+        (string Sha256, string Sha1, string Md5) hashes,
+        double entropy,
+        DateTimeOffset analyzedAt,
+        int depth)
+    {
+        var email = EmailParser.Parse(content);
+        var html = HtmlReader.Read(email.Html);
+        var links = html.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }).ToList();
+        var sender = ReadAddress(email.Header("From"));
+        var replyTo = ReadAddress(email.Header("Reply-To"));
+
+        // Only the topmost result was written by the receiving server. The sender may have added others below it.
+        var authentication = string.Join(' ', AuthenticationResult().Matches(email.Header("Authentication-Results"))
+            .Select(m => m.Value.ToLowerInvariant()).Distinct(StringComparer.Ordinal));
+
+        var matches = EvaluateRules(EmailType, fileName, $"{email.PlainText}\n{email.Html}")
+            .Concat(CheckSender(sender, replyTo, authentication))
+            .Concat(CheckLinks(links))
+            .ToList();
+        var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
+        findings.AddRange(matches.Select(Describe));
+        var riskScore = matches.Sum(match => ScoreOf(match.Severity));
+        if (matches.Count(match => match.RuleId.StartsWith("NL-MAIL-", StringComparison.Ordinal) && match.Severity == "High") > 1)
+        {
+            // Each has an innocent explanation on its own, such as a mailing list or a click counter. Two together do not.
+            riskScore += 15;
+            findings.Add("Several strong signs of phishing occur together.");
+        }
+
+        var attachments = new List<StaticArtifactAnalysisResult>();
+        foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
+        {
+            var result = Analyze(attachment.Name, attachment.Content, depth + 1);
+            if (result is { DetectedFileType: "Image", Verdict: ThreatVerdict.Benign })
+            {
+                continue;
+            }
+
+            attachments.Add(result with { ContainedIn = fileName });
+            findings.Add($"Attachment {result.FileName} ({result.DetectedFileType}): {result.Verdict}, risk {result.RiskScore}/100.");
+            riskScore = Math.Max(riskScore, result.RiskScore);
+        }
+
+        if (attachments.Count < email.Attachments.Count && (depth >= MaxNesting || email.Attachments.Count > MaxAttachments))
+        {
+            findings.Add($"Only the first {(depth >= MaxNesting ? 0 : MaxAttachments)} of {email.Attachments.Count} attachments were analysed.");
+        }
+
+        // Recipients and the organisation's own mail servers are in the headers too. They are not indicators, and neither is
+        // a forged address: its domain belongs to another victim.
+        var results = authentication.Split(' ');
+        var isForged = results.Contains("dmarc=fail") || results.Contains("compauth=fail") || results.Contains("spf=fail");
+        var origin = string.Join('\n', isForged ? string.Empty : $"{sender.Address}\n{ReadAddress(email.Header("Return-Path")).Address}", replyTo.Address,
+            string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
+                .Select(m => m.Groups["ip"].Value)));
+        var iocs = _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{string.Join('\n', links.Select(l => l.Target))}\n{origin}")
+            .Concat(attachments.SelectMany(a => a.CarvedIocs))
+            .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
+            .DistinctBy(ioc => (ioc.Type, ioc.Value))
+            .ToList();
+
+        riskScore = Math.Clamp(riskScore, 0, 100);
+        return new StaticArtifactAnalysisResult(
+            fileName, content.Length, hashes.Sha256, hashes.Sha1, hashes.Md5, EmailType, entropy, IsHighEntropy: false,
+            matches, iocs, findings, riskScore, VerdictOf(riskScore), analyzedAt,
+            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication),
+            Attachments: attachments);
+    }
+
+    private static IEnumerable<YaraRuleMatch> CheckSender(
+        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication)
+    {
+        var domain = DomainOf(sender.Address);
+        if (domain.Length == 0)
+        {
+            yield break;
+        }
+
+        var results = authentication.Split(' ');
+        if (results.Contains("dmarc=fail") || results.Contains("compauth=fail"))
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-001", "Email_Sender_Forged", "High",
+                "The receiving server found that the message does not come from the domain it names.", [domain, .. results.Where(r => r.EndsWith("=fail", StringComparison.Ordinal))]);
+        }
+        else if (!results.Contains("dkim=pass") && !results.Contains("dmarc=pass") && (results.Contains("spf=fail") || results.Contains("spf=softfail")))
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-001", "Email_Sender_Not_Confirmed", "Medium",
+                "The message was sent by a server that the domain does not list.", [domain, .. results.Where(r => r.StartsWith("spf=", StringComparison.Ordinal))]);
+        }
+
+        var root = PhishingInspector.GetRegistrableDomain(domain);
+        var namedAddress = EmailAddress().Match(sender.Name).Value;
+        var imitated = BrandImpersonation.FindInDisplayName(sender.Name, root)
+            ?? (BrandImpersonation.Find(domain, root, string.Empty) is { Match: >= BrandMatch.Host } match ? match.Brand : null)
+            ?? (namedAddress.Length > 0 && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
+        if (imitated is not null)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-002", "Email_Sender_Imitates_Someone", "High",
+                "The sender's name or domain names a brand or an address that the message does not come from.", [$"{imitated} from {domain}"]);
+        }
+
+        var replyDomain = DomainOf(replyTo.Address);
+        if (replyDomain.Length > 0 && PhishingInspector.GetRegistrableDomain(replyDomain) != root)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-004", "Email_Replies_Go_Elsewhere", "Low",
+                "Replies go to another domain than the sender's. Newsletters do this too.", [$"{domain} to {replyDomain}"]);
+        }
+    }
+
+    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links)
+    {
+        var deceptive = new List<string>();
+        var namesKnownSite = false;
+        foreach (var link in links)
+        {
+            // A single word that is an address. "Read more at contoso.com" is not a promise about where the link goes.
+            if (link.Text.Length is 0 or > 300 || link.Text.Contains(' ') || link.Text.Contains('@') ||
+                !Uri.TryCreate(link.Target, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") ||
+                _iocExtractor.Extract(link.Text).FirstOrDefault(i => i.Type == IocType.Domain) is not { } shown ||
+                PhishingInspector.GetRegistrableDomain(shown.Value) == PhishingInspector.GetRegistrableDomain(target.IdnHost))
+            {
+                continue;
+            }
+
+            deceptive.Add($"{shown.Value} opens {target.IdnHost}");
+            namesKnownSite |= WellKnownDomains.Contains(shown.Value);
+        }
+
+        if (deceptive.Count > 0)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-003", "Email_Link_Shows_Another_Site", namesKnownSite ? "High" : "Medium",
+                "The text of a link names one site and the link opens another. Newsletters do this to count clicks.",
+                deceptive.Distinct(StringComparer.Ordinal).Take(5).ToList());
+        }
+    }
+
+    /// <summary>Splits <c>"Name" &lt;address&gt;</c>.</summary>
+    private static (string Name, string Address) ReadAddress(string header)
+    {
+        var open = header.LastIndexOf('<');
+        return open < 0
+            ? (string.Empty, EmailAddress().Match(header).Value)
+            : (header[..open].Trim(' ', '"'), EmailAddress().Match(header, open).Value);
+    }
+
+    private static string DomainOf(string address) => address[(address.LastIndexOf('@') + 1)..].ToLowerInvariant();
+
+    [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AuthenticationResult();
+
+    [GeneratedRegex(@"(?:sender IP is |client-ip=|\bCIP:)(?<ip>[0-9a-f.:]{3,45})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SenderIpAddress();
+
+    [GeneratedRegex(@"(?<![\w.+\-])[\w.+\-]{1,64}@[\w.\-]{1,253}", RegexOptions.CultureInvariant)]
+    private static partial Regex EmailAddress();
+}

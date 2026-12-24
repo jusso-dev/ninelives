@@ -18,9 +18,31 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 ## How to Analyse a Suspicious File
 
 1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
-2. Optionally toggle **Lookup file hash in threat intelligence** (`#sampleCyberbro`, enabled by default) to enrich the file's computed SHA-256 hash against Cyberbro CTI engines.
+2. Optionally toggle **Look up file hashes and email links in threat intelligence** (`#sampleCyberbro`, enabled by default). For a file this looks up its SHA-256 hash, for an email its links and the hashes of its attachments.
 3. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
 4. Review the **Verdict Summary Card** (`#sampleSummaryCard`), inspect or **Copy JSON** (`#copySampleJsonBtn`), and open the automatically created or linked case in **Investigation Cases** (`Source: SampleUpload`).
+
+## Reported Emails
+
+Upload a reported email as an **`.eml`** file, the format that new Outlook, Outlook on the web, Gmail and Apple Mail save. When a user forwarded the original as an attachment, upload the forwarded email: NineLives analyses the original inside it.
+
+NineLives reads the email the way its recipient sees it:
+
+- **Text and links** are decoded first, so a Base64 or quoted-printable body hides nothing. Links rewritten by Microsoft Safe Links, Proofpoint or Barracuda are turned back into the original address.
+- **Links are inspected** like those of a [phishing triage](/actions/phishing-triage), up to 10 per email. Links to different, little-known sites come first.
+- **Attachments** are analysed as files of their own, up to 20 per email, and listed in the case with their hashes. That includes emails attached to the email.
+- **Indicators** leave out the recipients, your own mail servers, and the sender's address when it was forged, because a forged address belongs to another victim.
+
+| Rule ID | Rule Name | Severity | Weight | What It Means |
+| :--- | :--- | :---: | :---: | :--- |
+| `NL-MAIL-001` | `Email_Sender_Forged` | **High** | +25 | DMARC or Microsoft's composite authentication failed. A failed SPF check without the others is `Email_Sender_Not_Confirmed` (**Medium**, +15). |
+| `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** | +25 | The display name or domain names a brand, or shows another address, that the message does not come from |
+| `NL-MAIL-003` | `Email_Link_Shows_Another_Site` | **High** / **Medium** | +25 / +15 | The text of a link names one site and the link opens another. High when the named site is a well-known platform. |
+| `NL-MAIL-004` | `Email_Replies_Go_Elsewhere` | **Low** | +5 | Replies go to another domain |
+
+Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
+
+Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. Outlook's own `.msg` format is not decoded yet, so save the email as `.eml`.
 
 ## What `StaticArtifactAnalyzer` Computes
 

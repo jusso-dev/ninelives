@@ -96,7 +96,7 @@ Requires the **.NET 11 SDK** and **Node.js 22+**.
 dotnet restore NineLives.slnx
 dotnet test NineLives.slnx --configuration Release
 
-# 2. Run all 11 Playwright Chromium E2E enterprise journeys
+# 2. Run all Playwright Chromium E2E enterprise journeys
 #    (Zero-Leak Gate, SAML 2.0 XMLDSig, SocViewer, SocAnalyst, DetonationOperator,
 #     PlatformAdmin, Sentinel HMAC + Replay TM-05, CSRF TM-04, Responsive, Guided Demo,
 #     Case Inspector Drawer, and Admin Workspace Quarantine)

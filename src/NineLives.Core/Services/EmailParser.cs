@@ -1,0 +1,333 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace NineLives.Core.Services;
+
+internal sealed record EmailAttachment(string Name, byte[] Content);
+
+/// <param name="Headers">In order. A server adds its headers above those that the sender wrote.</param>
+/// <param name="PlainText">Decoded text parts.</param>
+/// <param name="Html">Decoded HTML parts.</param>
+internal sealed record ParsedEmail(
+    IReadOnlyList<(string Name, string Value)> Headers,
+    string PlainText,
+    string Html,
+    IReadOnlyList<EmailAttachment> Attachments)
+{
+    public string Header(string name) =>
+        Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
+}
+
+/// <summary>
+/// Reads an email in the Internet Message Format, as saved by mail clients (.eml). Attackers write these files, so every
+/// step is linear in the size of the file, limits bound the nesting, and a malformed part is read as text, not dropped.
+/// </summary>
+internal static partial class EmailParser
+{
+    private const int MaxDepth = 8;
+    private const int MaxParts = 200;
+    private const int MaxHeaders = 500;
+    private const int MaxHeaderLength = 8192;
+
+    /// <summary>True for text that starts with a header block that only an email has.</summary>
+    public static bool LooksLikeEmail(string start)
+    {
+        var headers = ReadHeaders(start, 0, start.Length, out _);
+        bool Has(string name) => headers.Any(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return Has("From") && (Has("Received") || Has("Message-ID") || Has("MIME-Version") || (Has("Subject") && Has("To")));
+    }
+
+    public static ParsedEmail Parse(ReadOnlySpan<byte> content)
+    {
+        // Latin-1 keeps every byte as one character, so the structure can be read before any character set is known.
+        var raw = Encoding.Latin1.GetString(content);
+        var parts = new Parts();
+        var headers = ReadPart(raw, 0, raw.Length, depth: 0, parts);
+        return new ParsedEmail(
+            // Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name
+            headers.Select(h => (h.Name, string.Concat(DecodeWords(h.Value).Select(ch => IsVisible(ch) ? ch : ' ')))).ToList(),
+            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments);
+    }
+
+    internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;
+
+    private sealed class Parts
+    {
+        public StringBuilder PlainText { get; } = new();
+        public StringBuilder Html { get; } = new();
+        public List<EmailAttachment> Attachments { get; } = [];
+        public int Count { get; set; }
+    }
+
+    private static List<(string Name, string Value)> ReadPart(string raw, int start, int end, int depth, Parts parts)
+    {
+        var headers = ReadHeaders(raw, start, end, out var bodyStart);
+        parts.Count++;
+
+        string Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
+        var contentType = Value("Content-Type");
+        var mediaType = contentType.Split(';')[0].Trim().ToLowerInvariant();
+        var disposition = Value("Content-Disposition");
+
+        if (mediaType.StartsWith("multipart/", StringComparison.Ordinal) && depth < MaxDepth &&
+            Parameter(contentType, "boundary") is { Length: > 0 } boundary &&
+            ReadMultipart(raw, bodyStart, end, boundary, depth, parts))
+        {
+            return headers;
+        }
+
+        var content = Decode(raw.AsSpan(bodyStart, end - bodyStart), Value("Content-Transfer-Encoding").Trim());
+        var name = DecodeWords(Parameter(disposition, "filename") ?? Parameter(contentType, "name") ?? string.Empty);
+        var isAttachment = disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase) || name.Length > 0;
+
+        if (mediaType == "message/rfc822")
+        {
+            // How people report phishing: the original is forwarded as an attachment
+            parts.Attachments.Add(new EmailAttachment(name.Length > 0 ? name : "forwarded-message.eml", content));
+        }
+        else if (!isAttachment && (mediaType.Length == 0 || mediaType.StartsWith("text/", StringComparison.Ordinal) || mediaType.StartsWith("multipart/", StringComparison.Ordinal)))
+        {
+            var text = EncodingOf(Parameter(contentType, "charset")).GetString(content);
+            (mediaType == "text/html" ? parts.Html : parts.PlainText).Append(text).Append('\n');
+        }
+        else if (content.Length > 0)
+        {
+            parts.Attachments.Add(new EmailAttachment(name.Length > 0 ? name : "unnamed-attachment", content));
+        }
+
+        return headers;
+    }
+
+    private static bool ReadMultipart(string raw, int start, int end, string boundary, int depth, Parts parts)
+    {
+        var delimiter = "--" + boundary;
+        var partStart = -1;
+        for (var line = start; line < end;)
+        {
+            var found = raw.IndexOf(delimiter, line, end - line, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                break;
+            }
+
+            var next = found + delimiter.Length;
+            line = next;
+            if ((found > start && raw[found - 1] != '\n') || (next < end && raw[next] is not ('\r' or '\n' or '-' or ' ' or '\t')))
+            {
+                continue;
+            }
+
+            if (partStart >= 0 && parts.Count < MaxParts)
+            {
+                // The line break before the boundary belongs to the boundary. Keeping it would change the attachment's hash.
+                var partEnd = found - (found > partStart ? 1 : 0);
+                partEnd -= partEnd > partStart && raw[partEnd - 1] == '\r' ? 1 : 0;
+                ReadPart(raw, partStart, partEnd, depth + 1, parts);
+            }
+
+            if (next + 1 < end && raw[next] == '-' && raw[next + 1] == '-')
+            {
+                return true;
+            }
+
+            var newline = raw.IndexOf('\n', next, end - next);
+            partStart = newline < 0 ? end : newline + 1;
+            line = partStart;
+        }
+
+        // The closing line is missing when a message was cut off. What is there still counts.
+        if (partStart >= 0 && partStart < end && parts.Count < MaxParts)
+        {
+            ReadPart(raw, partStart, end, depth + 1, parts);
+        }
+
+        return partStart >= 0;
+    }
+
+    private static List<(string Name, string Value)> ReadHeaders(string raw, int start, int end, out int bodyStart)
+    {
+        var headers = new List<(string Name, string Value)>();
+        var position = start;
+        while (position < end)
+        {
+            var newline = raw.IndexOf('\n', position, end - position);
+            var lineEnd = newline < 0 ? end : newline;
+            var line = raw.AsSpan(position, lineEnd - position).TrimEnd('\r');
+            var next = newline < 0 ? end : newline + 1;
+            if (line.IsEmpty)
+            {
+                bodyStart = next;
+                return headers;
+            }
+
+            var colon = line.IndexOf(':');
+            if (line[0] is ' ' or '\t')
+            {
+                if (headers.Count > 0 && headers[^1].Value.Length + line.Length < MaxHeaderLength)
+                {
+                    headers[^1] = (headers[^1].Name, headers[^1].Value + " " + line.Trim().ToString());
+                }
+            }
+            else if (colon > 0 && !line[..colon].Contains(' '))
+            {
+                if (headers.Count < MaxHeaders)
+                {
+                    headers.Add((line[..colon].ToString(), line[(colon + 1)..Math.Min(line.Length, MaxHeaderLength)].Trim().ToString()));
+                }
+            }
+            else if (position > start || !line.StartsWith("From "))
+            {
+                // Not a header, so this part has none. A mailbox file starts with a "From " line, which is skipped.
+                bodyStart = position;
+                return headers;
+            }
+
+            position = next;
+        }
+
+        bodyStart = end;
+        return headers;
+    }
+
+    /// <summary>Reads <c>name=value</c> from a header, including quoted, encoded and split values (RFC 2231).</summary>
+    internal static string? Parameter(string header, string name)
+    {
+        var plain = new SortedDictionary<int, string>();
+        foreach (Match match in HeaderParameter().Matches(header))
+        {
+            var key = match.Groups["name"].Value;
+            if (!key.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var value = match.Groups["quoted"].Success
+                ? match.Groups["quoted"].Value.Replace("\\\"", "\"").Replace("\\\\", "\\")
+                : match.Groups["bare"].Value;
+            var suffix = key[name.Length..];
+            if (suffix.EndsWith('*'))
+            {
+                var encoded = value.LastIndexOf('\'') is var quote and >= 0 ? value[(quote + 1)..] : value;
+                value = Uri.UnescapeDataString(encoded);
+                suffix = suffix[..^1];
+            }
+
+            if (suffix.Length == 0)
+            {
+                plain[0] = value;
+            }
+            else if (suffix[0] == '*' && int.TryParse(suffix.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+            {
+                plain[index] = value;
+            }
+        }
+
+        return plain.Count > 0 ? string.Concat(plain.Values) : null;
+    }
+
+    private static byte[] Decode(ReadOnlySpan<char> body, string transferEncoding)
+    {
+        if (transferEncoding.Equals("base64", StringComparison.OrdinalIgnoreCase))
+        {
+            return DecodeBase64(body);
+        }
+
+        return transferEncoding.Equals("quoted-printable", StringComparison.OrdinalIgnoreCase)
+            ? DecodeQuotedPrintable(body, underscoreIsSpace: false)
+            : Encoding.Latin1.GetBytes(body.ToArray());
+    }
+
+    /// <summary>Ignores everything that is not Base64, as mail clients do. A strict decoder would miss what they show.</summary>
+    private static byte[] DecodeBase64(ReadOnlySpan<char> body)
+    {
+        var digits = new char[body.Length + 3];
+        var length = 0;
+        foreach (var ch in body)
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '+' or '/')
+            {
+                digits[length++] = ch;
+            }
+        }
+
+        // Digits left over at the end of a message that was cut off. Filled up with zeros, which are removed again.
+        var missing = (4 - (length % 4)) % 4;
+        for (var i = 0; i < missing; i++)
+        {
+            digits[length++] = 'A';
+        }
+
+        return Convert.FromBase64CharArray(digits, 0, length)[..^missing];
+    }
+
+    private static byte[] DecodeQuotedPrintable(ReadOnlySpan<char> body, bool underscoreIsSpace)
+    {
+        var bytes = new byte[body.Length];
+        var length = 0;
+        for (var i = 0; i < body.Length; i++)
+        {
+            if (body[i] == '=' && i + 2 < body.Length && char.IsAsciiHexDigit(body[i + 1]) && char.IsAsciiHexDigit(body[i + 2]))
+            {
+                bytes[length++] = byte.Parse(body.Slice(i + 1, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+                i += 2;
+            }
+            else if (body[i] == '=' && i + 1 < body.Length && body[i + 1] is '\r' or '\n')
+            {
+                // A line that was only broken to keep it short
+                i += body[i + 1] == '\r' && i + 2 < body.Length && body[i + 2] == '\n' ? 2 : 1;
+            }
+            else
+            {
+                bytes[length++] = underscoreIsSpace && body[i] == '_' ? (byte)' ' : (byte)body[i];
+            }
+        }
+
+        return bytes[..length];
+    }
+
+    /// <summary>Decodes words such as <c>=?utf-8?B?...?=</c> in a header (RFC 2047).</summary>
+    internal static string DecodeWords(string header)
+    {
+        if (!header.Contains("=?", StringComparison.Ordinal))
+        {
+            // Modern servers send UTF-8 in headers as it is
+            return header.Any(ch => ch > 0x7F) ? Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(header)) : header;
+        }
+
+        return EncodedWord().Replace(BetweenEncodedWords().Replace(header, "$1"), match =>
+        {
+            var text = match.Groups["text"].ValueSpan;
+            var bytes = match.Groups["kind"].Value is "B" or "b" ? DecodeBase64(text) : DecodeQuotedPrintable(text, underscoreIsSpace: true);
+            return EncodingOf(match.Groups["charset"].Value.Split('*')[0]).GetString(bytes);
+        });
+    }
+
+    private static Encoding EncodingOf(string? charset)
+    {
+        var name = charset?.Trim() ?? string.Empty;
+        if (name.Length == 0 || name.Equals("us-ascii", StringComparison.OrdinalIgnoreCase))
+        {
+            return Encoding.UTF8;
+        }
+
+        try
+        {
+            return CodePagesEncodingProvider.Instance.GetEncoding(name) ?? Encoding.GetEncoding(name);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return Encoding.Latin1;
+        }
+    }
+
+    [GeneratedRegex(@"(?:^|;)\s*(?<name>[A-Za-z][A-Za-z0-9*\-]*)\s*=\s*(?:""(?<quoted>(?:[^""\\]|\\.)*)""?|(?<bare>[^;""\s]*))", RegexOptions.CultureInvariant)]
+    private static partial Regex HeaderParameter();
+
+    [GeneratedRegex(@"=\?(?<charset>[^?\s]+)\?(?<kind>[bBqQ])\?(?<text>[^?]*)\?=", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedWord();
+
+    // White space between two encoded words is not part of the text
+    [GeneratedRegex(@"(\?=)\s+(?==\?)", RegexOptions.CultureInvariant)]
+    private static partial Regex BetweenEncodedWords();
+}

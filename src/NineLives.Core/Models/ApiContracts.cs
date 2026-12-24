@@ -50,7 +50,8 @@ public sealed record AnalyzeSampleRequest(
     string FileName,
     string ContentBase64,
     string? CaseId = null,
-    bool RunCyberbroHashLookup = true);
+    bool RunCyberbroHashLookup = true,
+    bool RunPhishingInspection = true);
 
 public sealed record SentinelEntityDto(
     string Kind,

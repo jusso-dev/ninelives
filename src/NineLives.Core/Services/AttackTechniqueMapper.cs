@@ -28,7 +28,10 @@ public static class AttackTechniqueMapper
         ["NL-YARA-016"] = [("T1221", "Template Injection")],
         ["NL-YARA-017"] = [("T1204.002", "Malicious File")],
         ["NL-YARA-018"] = [("T1204.002", "Malicious File")],
-        ["NL-YARA-019"] = [("T1027.013", "Encrypted/Encoded File")]
+        ["NL-YARA-019"] = [("T1027.013", "Encrypted/Encoded File")],
+        ["NL-MAIL-001"] = [("T1684.002", "Email Spoofing")],
+        ["NL-MAIL-002"] = [("T1684.001", "Impersonation")],
+        ["NL-MAIL-003"] = [("T1566.002", "Spearphishing Link")]
     };
 
     public static IReadOnlyList<AttackTechnique> Map(
@@ -66,6 +69,11 @@ public static class AttackTechniqueMapper
                 {
                     Add(id, name, $"{artifact.FileName}: {rule.RuleName}");
                 }
+            }
+
+            if (artifact is { ContainedIn: not null, Email: null, Verdict: ThreatVerdict.Malicious or ThreatVerdict.Suspicious })
+            {
+                Add("T1566.001", "Spearphishing Attachment", $"{artifact.FileName} in {artifact.ContainedIn}");
             }
 
             if (artifact.Findings.Any(f => f.StartsWith("File extension masquerading", StringComparison.Ordinal)))

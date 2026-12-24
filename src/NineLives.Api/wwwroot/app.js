@@ -1486,8 +1486,16 @@
         for (const art of artifacts) {
           const subGrid = document.createElement("div");
           subGrid.className = "meta-grid";
+          if (art.email) {
+            subGrid.append(
+              createMetaItem("From", art.email.from || "—"),
+              createMetaItem("Subject", art.email.subject || "—"),
+              createMetaItem("Replies Go To", art.email.replyTo || "The sender"),
+              createMetaItem("Sender Checks", art.email.authentication || "None recorded")
+            );
+          }
           subGrid.append(
-            createMetaItem("Filename", art.fileName),
+            createMetaItem("Filename", art.containedIn ? `${art.fileName} (attached to ${art.containedIn})` : art.fileName),
             createMetaItem("File Type & Size", `${art.detectedFileType} (${formatBytes(art.sizeBytes)})`),
             createMetaItem("SHA-256", art.sha256, true),
             createMetaItem("Shannon Entropy", `${Number(art.shannonEntropy || 0).toFixed(2)}${art.isHighEntropy ? " (High)" : ""}`, true)
@@ -1500,7 +1508,7 @@
             ul.className = "finding-list";
             for (const rule of rules) {
               const li = document.createElement("li");
-              li.textContent = `[${rule.ruleId}] ${rule.ruleName} (${rule.severity}): ${rule.description}`;
+              li.textContent = `[${rule.ruleId}] ${rule.ruleName} (${rule.severity}): ${rule.description} Matched: ${(rule.matchedIndicators || []).join(", ")}`;
               ul.appendChild(li);
             }
             artSection.appendChild(ul);
@@ -3039,7 +3047,9 @@
         verdict: result.verdict,
         riskScore: result.riskScore,
         iocCount: (result.carvedIocs || []).length,
-        extraText: `${result.detectedFileType} · Entropy ${Number(result.shannonEntropy || 0).toFixed(2)} · ${(result.matchedRules || []).length} rule match(es)`
+        extraText: result.email
+          ? `${result.email.subject || "No subject"} · ${(result.attachments || []).length} attachment(s) · ${(result.matchedRules || []).length} rule match(es)`
+          : `${result.detectedFileType} · Entropy ${Number(result.shannonEntropy || 0).toFixed(2)} · ${(result.matchedRules || []).length} rule match(es)`
       });
 
       out.textContent = JSON.stringify(result, null, 2);

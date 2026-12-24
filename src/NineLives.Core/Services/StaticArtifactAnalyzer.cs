@@ -15,6 +15,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const int MaxTailBytesToCarve = 1024 * 1024;
 
 
+    private const string HtmlType = "HTML / Script Document";
+
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
 
@@ -29,9 +31,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         _rules = rules ?? throw new ArgumentNullException(nameof(rules));
     }
 
-    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content)
+    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0);
+
+    private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content, int depth)
     {
-        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : fileName.Trim();
+        // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
+        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
         var analyzedAt = DateTimeOffset.UtcNow;
 
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
@@ -41,10 +46,16 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var detectedType = DetectFileType(safeFileName, content);
         var entropy = Math.Round(ComputeShannonEntropy(content), 4);
         var isHighEntropy = entropy >= HighEntropyThreshold;
+        var hashes = (Sha256: sha256, Sha1: sha1, Md5: md5);
+        if (detectedType == EmailType)
+        {
+            return AnalyzeEmail(safeFileName, content, hashes, entropy, analyzedAt, depth);
+        }
 
         var carvedText = CarvePrintableStrings(content);
         var archive = detectedType is "ZIP Archive" or "Office Open XML Document (OOXML)" ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
-        var carvedIocs = _iocExtractor.Extract(carvedText + archive.ExternalTargets)
+        var links = detectedType == HtmlType ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
+        var carvedIocs = _iocExtractor.Extract($"{carvedText}{archive.ExternalTargets}\n{links}")
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
         var searchableText = carvedText + archive.Listing;
@@ -53,29 +64,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var findings = new List<string>();
         var riskScore = 0;
 
-        // Evaluate built-in YARA-style rule pack
-        foreach (var rule in _rules.Where(r => r.OnlyForType is null || r.OnlyForType == detectedType))
+        foreach (var match in EvaluateRules(detectedType, safeFileName, searchableText))
         {
-            var matchedIndicators = EvaluateRule(rule, safeFileName, searchableText);
-            if (matchedIndicators.Count > 0)
-            {
-                matchedRules.Add(new YaraRuleMatch(
-                    rule.RuleId,
-                    rule.RuleName,
-                    rule.Severity,
-                    rule.Description,
-                    matchedIndicators));
-
-                riskScore += rule.Severity switch
-                {
-                    "Critical" => 35,
-                    "High" => 25,
-                    "Medium" => 15,
-                    _ => 5
-                };
-
-                findings.Add($"[{rule.Severity}] Rule {rule.RuleId} ({rule.RuleName}) matched: {string.Join(", ", matchedIndicators)}.");
-            }
+            matchedRules.Add(match);
+            riskScore += ScoreOf(match.Severity);
+            findings.Add(Describe(match));
         }
 
         // High entropy finding (packed, obfuscated, or encrypted payload)
@@ -101,12 +94,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         riskScore = Math.Clamp(riskScore, 0, 100);
-        var verdict = riskScore switch
-        {
-            >= 60 => ThreatVerdict.Malicious,
-            >= 25 => ThreatVerdict.Suspicious,
-            _ => ThreatVerdict.Benign
-        };
 
         return new StaticArtifactAnalysisResult(
             FileName: safeFileName,
@@ -121,9 +108,34 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             CarvedIocs: carvedIocs,
             Findings: findings,
             RiskScore: riskScore,
-            Verdict: verdict,
+            Verdict: VerdictOf(riskScore),
             AnalyzedAtUtc: analyzedAt);
     }
+
+    private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text) =>
+        from rule in _rules
+        where rule.OnlyForType is null || rule.OnlyForType == detectedType
+        let indicators = EvaluateRule(rule, fileName, text)
+        where indicators.Count > 0
+        select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
+
+    private static int ScoreOf(string severity) => severity switch
+    {
+        "Critical" => 35,
+        "High" => 25,
+        "Medium" => 15,
+        _ => 5
+    };
+
+    private static ThreatVerdict VerdictOf(int riskScore) => riskScore switch
+    {
+        >= 60 => ThreatVerdict.Malicious,
+        >= 25 => ThreatVerdict.Suspicious,
+        _ => ThreatVerdict.Benign
+    };
+
+    private static string Describe(YaraRuleMatch match) =>
+        $"[{match.Severity}] Rule {match.RuleId} ({match.RuleName}) matched: {string.Join(", ", match.MatchedIndicators)}.";
 
     /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
     private static bool IsCompressedFormat(string detectedType) =>
@@ -310,6 +322,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             var text = Encoding.UTF8.GetString(content[..sampleLen]);
             var ext = Path.GetExtension(fileName);
 
+            if (ext.Equals(".eml", StringComparison.OrdinalIgnoreCase) || EmailParser.LooksLikeEmail(text))
+            {
+                return EmailType;
+            }
+
             if (text.Contains("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("<html", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("<script", StringComparison.OrdinalIgnoreCase) ||
@@ -317,7 +334,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 ext.Equals(".htm", StringComparison.OrdinalIgnoreCase) ||
                 ext.Equals(".hta", StringComparison.OrdinalIgnoreCase))
             {
-                return "HTML / Script Document";
+                return HtmlType;
             }
 
             if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
@@ -724,6 +741,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^archive entry: .*\.(?:exe|dll|msi|msix|appx|jar|iso|img|vhdx?|xll|one)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ArchivedProgramRegex();
 
-    [GeneratedRegex(@"\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)|\uFFFD[^.]*)\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DoubleExtensionRegex();
 }

@@ -315,7 +315,18 @@ public sealed record StaticArtifactAnalysisResult(
     IReadOnlyList<string> Findings,
     int RiskScore,
     ThreatVerdict Verdict,
-    DateTimeOffset AnalyzedAtUtc);
+    DateTimeOffset AnalyzedAtUtc,
+    EmailSummary? Email = null,
+    string? ContainedIn = null,
+    IReadOnlyList<StaticArtifactAnalysisResult>? Attachments = null)
+{
+    /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
+    public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
+        (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });
+}
+
+/// <param name="Authentication">What the receiving server found out about the sender, for example "spf=fail dmarc=fail".</param>
+public sealed record EmailSummary(string From, string? ReplyTo, string Subject, string Authentication);
 
 public sealed record CyberbroEngineResult(
     string EngineName,

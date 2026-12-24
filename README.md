@@ -111,7 +111,7 @@ docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 dotnet restore NineLives.slnx
 dotnet test NineLives.slnx --configuration Release
 
-# Run full Playwright Chromium E2E suite (12 enterprise journeys: SSO, RBAC, Detonation, Quarantine, Sentinel HMAC, Drawer, Responsive)
+# Run full Playwright Chromium E2E suite (enterprise journeys: SSO, RBAC, detonation, quarantine, Sentinel HMAC, case handling, reported emails, responsive layout)
 cd tests/e2e
 npm ci
 npm run typecheck

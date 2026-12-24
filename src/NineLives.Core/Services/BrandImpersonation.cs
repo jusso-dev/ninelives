@@ -17,7 +17,8 @@ internal enum BrandMatch
 /// <summary>Finds brand names in host names and paths of sites that the brand does not own.</summary>
 internal static class BrandImpersonation
 {
-    private sealed record Brand(string Name, string[] OwnDomains, bool MatchInsideWords = false);
+    /// <param name="IsOrdinaryWord">Also a surname or an everyday word, so it says nothing in the name of a person.</param>
+    private sealed record Brand(string Name, string[] OwnDomains, bool MatchInsideWords = false, bool IsOrdinaryWord = false);
 
     // Short names such as "chase" or "entra" occur inside ordinary words ("purchase", "central"), so they only count
     // as a whole word. Long, invented names also count inside one, as in "securemicrosoftlogin".
@@ -27,12 +28,12 @@ internal static class BrandImpersonation
         new("office365", ["microsoft.com", "office365.com", "office.com"], MatchInsideWords: true),
         new("sharepoint", ["sharepoint.com", "microsoft.com"], MatchInsideWords: true),
         new("onedrive", ["onedrive.com", "live.com", "microsoft.com"], MatchInsideWords: true),
-        new("outlook", ["outlook.com", "live.com", "microsoft.com", "office.com", "office365.com"]),
-        new("entra", ["microsoft.com", "microsoftonline.com"]),
+        new("outlook", ["outlook.com", "live.com", "microsoft.com", "office.com", "office365.com"], IsOrdinaryWord: true),
+        new("entra", ["microsoft.com", "microsoftonline.com"], IsOrdinaryWord: true),
         new("okta", ["okta.com"]),
         new("google", ["google.com", "googleapis.com", "googleusercontent.com"]),
         new("gmail", ["google.com", "gmail.com"]),
-        new("apple", ["apple.com", "icloud.com"]),
+        new("apple", ["apple.com", "icloud.com"], IsOrdinaryWord: true),
         new("icloud", ["icloud.com", "apple.com"]),
         new("amazon", ["amazon.com", "amazonaws.com", "amazon.co.uk", "amazon.de", "amazon.com.au", "amazon.co.jp"]),
         new("paypal", ["paypal.com", "paypalobjects.com"], MatchInsideWords: true),
@@ -42,12 +43,23 @@ internal static class BrandImpersonation
         new("citrix", ["citrix.com"]),
         new("linkedin", ["linkedin.com"], MatchInsideWords: true),
         new("netflix", ["netflix.com"], MatchInsideWords: true),
-        new("chase", ["chase.com"]),
+        new("chase", ["chase.com"], IsOrdinaryWord: true),
         new("wellsfargo", ["wellsfargo.com"], MatchInsideWords: true),
         new("dhl", ["dhl.com", "dhl.de"]),
         new("fedex", ["fedex.com"]),
         new("usps", ["usps.com"])
     ];
+
+    /// <summary>Finds a brand in the display name of a sender whose address does not belong to it.</summary>
+    public static string? FindInDisplayName(string displayName, string registrableDomain)
+    {
+        var name = displayName.ToLowerInvariant();
+        var plain = ToAsciiLookalike(name);
+        return Brands.FirstOrDefault(brand =>
+            !brand.IsOrdinaryWord &&
+            !brand.OwnDomains.Contains(registrableDomain, StringComparer.OrdinalIgnoreCase) &&
+            (Mentions(brand, name, Words(name)) || Mentions(brand, plain, Words(plain))))?.Name;
+    }
 
     public static (BrandMatch Match, string Brand) Find(string unicodeHost, string registrableDomain, string path)
     {

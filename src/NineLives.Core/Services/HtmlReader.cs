@@ -1,0 +1,206 @@
+using System.Collections.Frozen;
+using System.Net;
+using System.Text;
+
+namespace NineLives.Core.Services;
+
+/// <param name="Target">Where the link goes, resolved against the base address of the page.</param>
+/// <param name="Text">What the reader sees.</param>
+internal sealed record HtmlLink(string Target, string Text);
+
+/// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
+internal sealed record HtmlContents(string Text, IReadOnlyList<HtmlLink> Links);
+
+/// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
+internal static class HtmlReader
+{
+    private const int MaxLinks = 2000;
+    private const int MaxLinkText = 500;
+
+    public static HtmlContents Read(string html)
+    {
+        var text = new StringBuilder();
+        var linkText = new StringBuilder();
+        var links = new List<HtmlLink>();
+        Uri? baseAddress = null;
+        string? openLink = null;
+
+        void CloseLink()
+        {
+            if (openLink is not null)
+            {
+                Add(openLink, linkText.ToString());
+                openLink = null;
+            }
+
+            linkText.Clear();
+        }
+
+        void Add(string target, string shown)
+        {
+            // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
+            var address = string.Concat(target.Where(ch => !char.IsControl(ch))).Trim();
+            if (address.Length == 0 || links.Count >= MaxLinks)
+            {
+                return;
+            }
+
+            if (baseAddress is not null && Uri.TryCreate(baseAddress, address, out var resolved))
+            {
+                address = resolved.AbsoluteUri;
+            }
+
+            links.Add(new HtmlLink(address, string.Join(' ', shown.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
+        }
+
+        for (var position = 0; position < html.Length;)
+        {
+            var tagStart = html.IndexOf('<', position);
+            var runEnd = tagStart < 0 ? html.Length : tagStart;
+            if (runEnd > position)
+            {
+                var run = Decode(html[position..runEnd]);
+                if (openLink is null)
+                {
+                    text.Append(run);
+                }
+                else if (linkText.Length < MaxLinkText)
+                {
+                    linkText.Append(run);
+                }
+            }
+
+            if (tagStart < 0)
+            {
+                break;
+            }
+
+            var tag = Tag.Read(html, tagStart + 1, out position);
+            switch (tag.Name)
+            {
+                case "a" or "area":
+                    CloseLink();
+                    openLink = tag["href"];
+                    break;
+                case "/a":
+                    CloseLink();
+                    break;
+                case "base" when Uri.TryCreate(tag["href"], UriKind.Absolute, out var address):
+                    baseAddress ??= address;
+                    break;
+                case "form":
+                    Add(tag["action"] ?? string.Empty, string.Empty);
+                    break;
+                case "iframe" or "script" or "frame":
+                    Add(tag["src"] ?? string.Empty, string.Empty);
+                    break;
+                case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
+                    Add(content[(url + 4)..].Trim('\'', '"', ' '), string.Empty);
+                    break;
+                case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
+                    (openLink is null ? text : linkText).Append('\n');
+                    break;
+            }
+        }
+
+        CloseLink();
+        return new HtmlContents(text.ToString(), links);
+    }
+
+    /// <summary>Also decodes the names that HTML 5 added for characters of an address, which .NET does not know.</summary>
+    private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(value
+        .Replace("&colon;", ":").Replace("&sol;", "/").Replace("&period;", ".").Replace("&quest;", "?").Replace("&equals;", "=")
+        .Replace("&commat;", "@").Replace("&percnt;", "%").Replace("&num;", "#").Replace("&Tab;", "").Replace("&NewLine;", ""));
+
+    /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
+    private sealed record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
+    {
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "action", "content"], StringComparer.OrdinalIgnoreCase);
+
+        public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
+
+        /// <summary>Reads a tag by the rules of the HTML standard, because attackers rely on filters that read it differently.</summary>
+        public static Tag Read(string html, int start, out int next)
+        {
+            var attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.CompareOrdinal(html, start, "!--", 0, 3) == 0)
+            {
+                // Outlook shows what is in some comments, so their content is read like the rest
+                next = start + 3;
+                return new Tag("!--", attributes);
+            }
+
+            var position = start;
+            bool At(params ReadOnlySpan<char> characters) => position < html.Length && characters.Contains(html[position]);
+            bool AtSpace() => position < html.Length && char.IsWhiteSpace(html[position]);
+            void SkipSpace()
+            {
+                while (AtSpace())
+                {
+                    position++;
+                }
+            }
+
+            position += At('/') ? 1 : 0;
+            while (position < html.Length && !AtSpace() && !At('/', '>'))
+            {
+                position++;
+            }
+
+            var tagName = html[start..position].ToLowerInvariant();
+            while (true)
+            {
+                while (AtSpace() || At('/'))
+                {
+                    position++;
+                }
+
+                if (position >= html.Length || At('>'))
+                {
+                    next = Math.Min(position + 1, html.Length);
+                    return new Tag(tagName, attributes);
+                }
+
+                // An equals sign without a name in front of it is the first character of a name
+                var nameStart = position++;
+                while (position < html.Length && !AtSpace() && !At('/', '>', '='))
+                {
+                    position++;
+                }
+
+                var name = html.AsSpan(nameStart, position - nameStart);
+                SkipSpace();
+                if (!At('='))
+                {
+                    continue;
+                }
+
+                position++;
+                SkipSpace();
+                int valueStart, valueEnd;
+                if (At('"', '\''))
+                {
+                    valueStart = position + 1;
+                    valueEnd = html.IndexOf(html[position], valueStart);
+                    valueEnd = valueEnd < 0 ? html.Length : valueEnd;
+                    position = Math.Min(valueEnd + 1, html.Length);
+                }
+                else
+                {
+                    valueStart = position;
+                    while (position < html.Length && !AtSpace() && !At('>'))
+                    {
+                        position++;
+                    }
+
+                    valueEnd = position;
+                }
+
+                if (name.Length <= 7 && name.ToString() is var key && Wanted.Contains(key))
+                {
+                    attributes.TryAdd(key, Decode(html[valueStart..valueEnd]));
+                }
+            }
+        }
+    }
+}

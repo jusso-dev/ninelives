@@ -1003,4 +1003,47 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await drawer.getByTestId('drawer-tab-activity').click();
     await expect(drawer.getByTestId('case-note-form').getByLabel('Note')).toHaveValue('Unsaved thought');
   });
+
+  test('Journey 15 — A Reported Phishing Email Becomes a Case With Its Links and Attachments', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'mail.analyst@contoso.com',
+      displayName: 'Mail Analyst',
+      entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const base64 = (text: string) => Buffer.from(text).toString('base64');
+    const email = [
+      'Authentication-Results: spf=fail (sender IP is 203.0.113.9) smtp.mailfrom=paypal.com; dmarc=fail',
+      'From: "PayPal Support" <support@paypal.com>',
+      'To: mail.analyst@contoso.com',
+      'Subject: Your account is limited',
+      'Content-Type: multipart/mixed; boundary="b1"',
+      '',
+      '--b1',
+      'Content-Type: text/html',
+      'Content-Transfer-Encoding: base64',
+      '',
+      base64('<a href="https://paypal-login.invalid/verify">https://www.paypal.com/</a>'),
+      '--b1',
+      'Content-Disposition: attachment; filename="invoice.pdf.js"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      base64("shell.Run('powershell -enc AAAA')"),
+      '--b1--'
+    ].join('\r\n');
+
+    await page.locator('#sampleFile').setInputFiles({ name: 'report.eml', mimeType: 'message/rfc822', buffer: Buffer.from(email) });
+    await page.uncheck('#sampleCyberbro');
+    await page.click('#analyzeArtifactBtn');
+    await expect(page.locator('#sampleSummaryCard')).toContainText('Your account is limited · 1 attachment(s)');
+    await expect(page.locator('#sampleSummaryCard')).toContainText('Malicious');
+
+    const row = page.getByTestId('cases-body').locator('tr', { hasText: 'Reported email: Your account is limited' });
+    await row.getByTestId('inspect-case-btn').click();
+    const drawer = page.getByTestId('case-detail-drawer');
+    await drawer.getByTestId('drawer-tab-evidence').click();
+    await expect(drawer).toContainText('"PayPal Support" <support@paypal.com>');
+    await expect(drawer).toContainText('www.paypal.com opens paypal-login.invalid');
+    await expect(drawer).toContainText('invoice.pdf.js (attached to report.eml)');
+    await expect(drawer).toContainText('https://paypal-login.invalid/verify');
+  });
 });

@@ -6,13 +6,14 @@ using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Workflow;
 
 public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
 {
-    private const int MaxUrlsToInspect = 5;
+    private const int MaxUrlsToInspect = 10;
     private const int MaxTitleLength = 500;
     private const int MaxInputLength = 1024 * 1024;
     private const int MaxCommentLength = 4000;
@@ -86,7 +87,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var extractedIocs = _iocExtractor.Extract(combinedInput);
 
         var phishingInspections = request.RunPhishingInspection
-            ? await InspectUrlsAsync(CollectDistinctUrls(request.TargetUrl, extractedIocs, MaxUrlsToInspect), ct).ConfigureAwait(false)
+            ? await InspectUrlsAsync(CollectDistinctUrls(request.TargetUrl, extractedIocs), ct).ConfigureAwait(false)
             : [];
         ct.ThrowIfCancellationRequested();
 
@@ -340,7 +341,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         string actor)
     {
         using var limit = new CancellationTokenSource(_triageTimeLimit);
-        var inspecting = InspectUrlsAsync(CollectDistinctUrls(primaryTargetUrl, investigationCase.ExtractedIocs, MaxUrlsToInspect), limit.Token);
+        var inspecting = InspectUrlsAsync(CollectDistinctUrls(primaryTargetUrl, investigationCase.ExtractedIocs), limit.Token);
         var enriching = EnrichIncidentAsync(investigationCase, limit.Token);
         // Read-only, and done before write-back so the incident comment states who is already affected.
         var hunting = HuntIncidentAsync(investigationCase, actor, limit.Token);
@@ -785,14 +786,20 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var safeFileName = Path.GetFileName(request.FileName.Trim());
         var analysisResult = _staticArtifactAnalyzer.Analyze(safeFileName, sampleBytes);
 
-        CyberbroAnalysisReport? hashCyberbroReport = null;
-        if (request.RunCyberbroHashLookup)
-        {
-            hashCyberbroReport = await _cyberbroClient.AnalyzeAsync(analysisResult.Sha256, null, ct)
-                .ConfigureAwait(false);
-        }
+        var artifacts = analysisResult.WithAttachments().ToList();
+        var sampleIocs = artifacts.Select(BuildSampleIocs).Aggregate(MergeIocs);
 
-        var sampleIocs = BuildSampleIocs(analysisResult);
+        // An email is about its links and attachments. Nobody else has seen the hash of the message itself.
+        var lookup = analysisResult.Email is null
+            ? analysisResult.Sha256
+            : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
+        var lookingUp = request.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
+        var inspections = request.RunPhishingInspection && analysisResult.Email is not null
+            ? await InspectUrlsAsync(CollectDistinctUrls(null, sampleIocs), ct).ConfigureAwait(false)
+            : [];
+        var cyberbroReport = lookingUp is null ? null : await lookingUp.ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
         var actor = ResolveActor(principal);
         string targetCaseId;
 
@@ -802,13 +809,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 request.CaseId,
                 c =>
                 {
-                    IReadOnlyList<StaticArtifactAnalysisResult> artifacts = [.. c.ArtifactAnalyses, analysisResult];
-                    var cyberbro = CyberbroAnalysisReport.Merge(c.CyberbroReport, hashCyberbroReport);
-                    var (riskScore, verdict) = ComputeCompositeRisk(c.PhishingInspections, cyberbro, artifacts);
+                    IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. c.ArtifactAnalyses, .. artifacts];
+                    IReadOnlyList<PhishingInspectionResult> allInspections =
+                        [.. c.PhishingInspections.Where(i => inspections.All(n => n.OriginalUrl != i.OriginalUrl)), .. inspections];
+                    var cyberbro = CyberbroAnalysisReport.Merge(c.CyberbroReport, cyberbroReport);
+                    var (riskScore, verdict) = ComputeCompositeRisk(allInspections, cyberbro, allArtifacts);
                     // Recorded as activity so that nobody closes the case without having seen the new evidence.
                     return (c with
                     {
-                        ArtifactAnalyses = artifacts,
+                        ArtifactAnalyses = allArtifacts,
+                        PhishingInspections = allInspections,
                         ExtractedIocs = MergeIocs(c.ExtractedIocs, sampleIocs),
                         CyberbroReport = cyberbro,
                         RiskScore = riskScore,
@@ -823,11 +833,13 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             var now = DateTimeOffset.UtcNow;
             targetCaseId = GenerateCaseId(now);
-            var (riskScore, verdict) = ComputeCompositeRisk([], hashCyberbroReport, [analysisResult]);
+            var (riskScore, verdict) = ComputeCompositeRisk(inspections, cyberbroReport, artifacts);
 
             var malwareCase = new InvestigationCase(
                 CaseId: targetCaseId,
-                Title: $"Malware Artifact Triage: {safeFileName}",
+                Title: analysisResult.Email is { } email
+                    ? $"Reported email: {(email.Subject.Length is 0 or > MaxTitleLength - 20 ? safeFileName : email.Subject)}"
+                    : $"Malware Artifact Triage: {safeFileName}",
                 Source: "SampleUpload",
                 SentinelIncidentId: null,
                 SentinelIncidentNumber: null,
@@ -843,9 +855,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 Verdict: verdict,
                 RawInput: $"file:{safeFileName} sha256:{analysisResult.Sha256}",
                 ExtractedIocs: sampleIocs,
-                PhishingInspections: [],
-                ArtifactAnalyses: [analysisResult],
-                CyberbroReport: hashCyberbroReport,
+                PhishingInspections: inspections,
+                ArtifactAnalyses: artifacts,
+                CyberbroReport: cyberbroReport,
                 Chambers: []);
 
             await _store.SaveCaseAsync(malwareCase, ct).ConfigureAwait(false);
@@ -1063,37 +1075,28 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return merged;
     }
 
-    private List<string> CollectDistinctUrls(
-        string? explicitTargetUrl,
-        IReadOnlyList<ExtractedIoc> extractedIocs,
-        int maxCount)
+    /// <summary>
+    /// Chooses the links to inspect. Links to well-known platforms come last, and so do further links to the same host, so
+    /// that a few innocent links at the top of an email do not use up the limit before the one that matters.
+    /// </summary>
+    private List<string> CollectDistinctUrls(string? explicitTargetUrl, IReadOnlyList<ExtractedIoc> extractedIocs)
     {
-        var urls = new List<string>(maxCount);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        if (!string.IsNullOrWhiteSpace(explicitTargetUrl))
-        {
-            var refanged = _iocExtractor.Refang(explicitTargetUrl.Trim());
-            if (seen.Add(refanged))
+        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var links = extractedIocs
+            .Where(ioc => ioc.Type == IocType.Url && !string.IsNullOrWhiteSpace(ioc.Value))
+            .Select(ioc =>
             {
-                urls.Add(refanged);
-            }
-        }
+                var host = Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) ? uri.IdnHost : string.Empty;
+                return (ioc.Value, Rank: (hosts.Add(host) ? 0 : 1) + (WellKnownDomains.Contains(host) ? 2 : 0));
+            })
+            .ToList();
 
-        foreach (var ioc in extractedIocs)
-        {
-            if (urls.Count >= maxCount)
-            {
-                break;
-            }
-
-            if (ioc.Type == IocType.Url && !string.IsNullOrWhiteSpace(ioc.Value) && seen.Add(ioc.Value))
-            {
-                urls.Add(ioc.Value);
-            }
-        }
-
-        return urls;
+        var explicitTarget = string.IsNullOrWhiteSpace(explicitTargetUrl) ? [] : new[] { _iocExtractor.Refang(explicitTargetUrl.Trim()) };
+        return explicitTarget
+            .Concat(links.OrderBy(l => l.Rank).Select(l => l.Value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxUrlsToInspect)
+            .ToList();
     }
 
     private string? ResolvePrimaryUrl(string? explicitTargetUrl, IReadOnlyList<ExtractedIoc> extractedIocs)

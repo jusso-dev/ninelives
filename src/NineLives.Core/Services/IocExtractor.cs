@@ -144,6 +144,12 @@ public sealed partial class IocExtractor : IIocExtractor
         var maskedForBareDomains = UrlRegex().Replace(refanged, match =>
         {
             var cleaned = TrimTrailingUrlPunctuation(match.Value);
+            if (LinkWrappers.Unwrap(cleaned) is var original && original != cleaned)
+            {
+                // The original address was encoded, so it has not been held to the rules for an address in text yet
+                cleaned = TrimTrailingUrlPunctuation(UrlRegex().Match(original).Value);
+            }
+
             if (Uri.TryCreate(cleaned, UriKind.Absolute, out var uri) &&
                 (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
                  uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&

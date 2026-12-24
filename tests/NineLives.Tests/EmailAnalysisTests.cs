@@ -1,0 +1,253 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using Xunit;
+
+namespace NineLives.Tests;
+
+public sealed class EmailAnalysisTests
+{
+    private const string Dropper = "var s = new ActiveXObject('WScript.Shell'); s.Run('powershell -enc AAAA'); // https://payload.invalid/x";
+
+    private static readonly string Phish = $"""
+        Received: from mail.attacker.example ([203.0.113.9]) by mx.contoso.com
+        Authentication-Results: spf=fail (sender IP is 203.0.113.9) smtp.mailfrom=paypal.com;
+         dkim=none (message not signed) header.d=none;dmarc=fail action=oreject header.from=paypal.com
+        Authentication-Results: forged.example; dmarc=pass
+        From: "PayPal Support" <support@paypal.com>
+        Reply-To: help@secure-refund.invalid.sbs
+        To: ana@contoso.com
+        Subject: =?utf-8?B?{B64("Your account")}?= =?utf-8?Q?_is_limited=E2=80=AE?=
+        MIME-Version: 1.0
+        Content-Type: multipart/mixed; boundary="b1"
+
+        --b1
+        Content-Type: text/html; charset=utf-8
+        Content-Transfer-Encoding: base64
+
+        {B64("<html><a href=\"https://paypal-login.invalid/verify\">https://www.paypal.com/</a></html>")}
+        --b1
+        Content-Type: text/plain; charset=utf-8
+        Content-Transfer-Encoding: quoted-printable
+
+        Or open https://second-stage.invalid/some/long/path/that/wraps/over/the/l=
+        ine/end?id=3D42 now
+        --b1
+        Content-Type: application/javascript; name="invoice.pdf.js"
+        Content-Disposition: attachment; filename="invoice.pdf.js"
+        Content-Transfer-Encoding: base64
+
+        {B64(Dropper)}
+        --b1--
+        """;
+
+    private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
+
+    [Fact]
+    public void PhishingEmail_IsReadTheWayItsRecipientSeesIt()
+    {
+        var result = Analyze("report.eml", Phish);
+
+        Assert.Equal((ThreatVerdict.Malicious, "Email Message"), (result.Verdict, result.DetectedFileType));
+        Assert.Equal("Your account is limited", result.Email!.Subject.Trim());
+        Assert.Equal("spf=fail dkim=none dmarc=fail", result.Email.Authentication);
+        Assert.Equal(["NL-MAIL-001", "NL-MAIL-004", "NL-MAIL-003"], result.MatchedRules.Select(r => r.RuleId));
+        Assert.Contains("www.paypal.com opens paypal-login.invalid", result.MatchedRules[^1].MatchedIndicators);
+
+        var values = result.CarvedIocs.Select(i => i.Value).ToList();
+        Assert.Contains("https://paypal-login.invalid/verify", values);
+        Assert.Contains("https://second-stage.invalid/some/long/path/that/wraps/over/the/line/end?id=42", values);
+        Assert.Contains("https://payload.invalid/x", values);
+        Assert.Contains("203.0.113.9", values);
+        // Neither the recipient, the brand that was imitated, nor the site that the link only pretends to open
+        Assert.DoesNotContain(values, v => v.Contains("contoso.com") || v.Contains("paypal.com"));
+
+        var attachment = Assert.Single(result.Attachments!);
+        Assert.Equal(("invoice.pdf.js", "report.eml", ThreatVerdict.Malicious), (attachment.FileName, attachment.ContainedIn, attachment.Verdict));
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Dropper))), attachment.Sha256);
+    }
+
+    [Fact]
+    public void ForwardedAsAttachment_TheOriginalIsWhatCounts()
+    {
+        var report = $"""
+            From: Ana <ana@contoso.com>
+            To: phishing@contoso.com
+            Subject: Is this real?
+            Content-Type: multipart/mixed; boundary=outer
+
+            --outer
+            Content-Type: text/plain
+
+            Please check.
+            --outer
+            Content-Type: message/rfc822
+
+            {Phish}
+            --outer--
+            """;
+
+        var result = Analyze("ticket.eml", report);
+
+        Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
+        Assert.Empty(result.MatchedRules);
+        Assert.Equal(["ticket.eml", "forwarded-message.eml", "invoice.pdf.js"], result.WithAttachments().Select(a => a.FileName));
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://paypal-login.invalid/verify");
+        Assert.Equal(
+            ["T1566.001", "T1684.002"],
+            AttackTechniqueMapper.Map([], [.. result.WithAttachments()]).Select(t => t.Id).Where(id => id is "T1566.001" or "T1684.002"));
+    }
+
+    [Fact]
+    public void OrdinaryNewsletter_IsBenign()
+    {
+        var result = Analyze("news.eml", """
+            Authentication-Results: spf=pass smtp.mailfrom=bounce.mailer.example; dkim=pass header.d=shop.example; dmarc=pass
+            From: "John Chase, Shop Example" <news@shop.example>
+            Reply-To: reply@mailer.example.org
+            Subject: Offers of the week
+            Content-Type: text/html; charset="iso-8859-1"
+            Content-Transfer-Encoding: quoted-printable
+
+            <p>Sch=F6ne Gr=FC=DFe</p><a href=3D"https://click.mailer.example.org/a?b=3D1">www.shop-example.com</a>
+            <a href=3D"https://click.mailer.example.org/unsubscribe">Unsubscribe</a>
+            """);
+
+        Assert.Equal(ThreatVerdict.Benign, result.Verdict);
+        Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("shop-example.com"));
+    }
+
+    [Theory]
+    [InlineData("\"Microsoft Security\" <alert@contoso-mail.example.com>", true)]
+    [InlineData("\"ceo@contoso.com\" <ceo.contoso@freemail.example>", true)]
+    [InlineData("it@paypa1.example.com", true)]
+    [InlineData("\"Microsoft\" <no-reply@microsoft.com>", false)]
+    [InlineData("\"Apple Chase\" <a.chase@contoso.com>", false)]
+    public void SenderThatImitatesSomeone_IsReported(string from, bool expected) =>
+        Assert.Equal(expected, Analyze("a.eml", $"From: {from}\nSubject: Hi\nTo: b@contoso.com\n\nHello").MatchedRules.Any(r => r.RuleId == "NL-MAIL-002"));
+
+    [Theory]
+    [InlineData("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.sbs%2Flogin%3Fa%3D1&data=05%7C02&reserved=0", "https://evil.sbs/login?a=1")]
+    [InlineData("https://urldefense.proofpoint.com/v2/url?u=https-3A__evil.sbs_log-2Din&d=DwMF&c=x", "https://evil.sbs/log-in")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/login__;!!AbC!x$", "https://evil.sbs/login")]
+    [InlineData("https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fevil.sbs%2flogin&c=E,1", "https://evil.sbs/login")]
+    [InlineData("https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Furldefense.com%2Fv3%2F__https%3A%2F%2Fevil.sbs%2Flogin__%3B!!x&data=1", "https://evil.sbs/login")]
+    // What was encoded is held to the same rules as text, so no markup comes out of it
+    [InlineData("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.sbs%2F%3Cimg%20src%3Dx%3E", "https://evil.sbs/")]
+    [InlineData("https://eur01.safelinks.protection.outlook.com/?url=javascript%3Aalert(1", "https://eur01.safelinks.protection.outlook.com/?url=javascript%3Aalert(1")]
+    public void LinkRewrittenByMailSecurity_IsUnwrapped(string link, string expected) =>
+        Assert.Equal(expected, new IocExtractor().Extract($"See {link} now").First(i => i.Type == IocType.Url).Value);
+
+    [Theory]
+    [InlineData("<a href='https://evil.sbs/a'>x</a>", "https://evil.sbs/a")]
+    [InlineData("<A title=\">\" HREF = https://evil.sbs/a >x</A>", "https://evil.sbs/a")]
+    [InlineData("<a/href=\"ht\ntps&colon;&sol;/evil&period;sbs/a\">x", "https://evil.sbs/a")]
+    [InlineData("<base href=\"https://evil.sbs/\"><a href=\"/a\">x</a>", "https://evil.sbs/a")]
+    [InlineData("<form method=post action=\"https://evil.sbs/a\">", "https://evil.sbs/a")]
+    [InlineData("<meta http-equiv=refresh content=\"0; URL='https://evil.sbs/a'\">", "https://evil.sbs/a")]
+    [InlineData("<a =\" href=\"https://evil.sbs/a", "https://evil.sbs/a")]
+    public void Link_IsFoundHoweverItIsWritten(string html, string expected) =>
+        Assert.Equal(expected, Assert.Single(HtmlReader.Read(html).Links).Target);
+
+    [Theory]
+    [InlineData("attachment; filename=\"a \\\"b\\\"; c.exe\"", "a \"b\"; c.exe")]
+    [InlineData("attachment; filename*=utf-8''R%C3%A9sum%C3%A9.exe", "Résumé.exe")]
+    [InlineData("attachment; filename*0*=utf-8''long%20; filename*1=name.exe", "long name.exe")]
+    [InlineData("attachment; size=3; filename=plain.exe", "plain.exe")]
+    public void AttachmentName_IsReadInEveryForm(string header, string expected) =>
+        Assert.Equal(expected, EmailParser.Parameter(header, "filename"));
+
+    [Fact]
+    public void HiddenDirectionMark_CannotDisguiseAProgram()
+    {
+        var result = Analyzer.Analyze("invoice\u202Efdp.exe", "MZ"u8);
+
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-010");
+        Assert.DoesNotContain('\u202E', result.FileName);
+    }
+
+    [Fact]
+    public void HostileAndDamagedInput_IsReadQuicklyAndWithoutFailing()
+    {
+        string Repeat(string text, int bytes) => string.Concat(Enumerable.Repeat(text, bytes / text.Length));
+        const int size = 500_000;
+        var header = "From: a@b.example\nSubject: x\nTo: c@d.example\n";
+        var nested = string.Concat(Enumerable.Range(0, 200).Select(i => $"Content-Type: multipart/mixed; boundary=b{i}\n\n--b{i}\n"));
+        var clock = Stopwatch.StartNew();
+        foreach (var mail in new[]
+        {
+            header + nested + Repeat("--b1\n", size),
+            header + "Content-Type: multipart/mixed; boundary=b\n\n" + Repeat("--b\n", size),
+            header + "Content-Type: multipart/mixed; boundary=\"\"\n\n--\n",
+            header + "Content-Type: text/html\n\n" + Repeat("<", size),
+            header + "Content-Type: text/html\n\n" + Repeat("<a href=\"", size),
+            header + "Content-Type: text/html\n\n<a " + Repeat("\" ", size),
+            header + "Content-Type: text/html\n\n" + Repeat("<a href=x>", size),
+            header + "Content-Type: text/html\n\n" + Repeat("&", size),
+            header + Repeat(" folded\n", size),
+            header + "X: " + Repeat("=?utf-8?Q?a?= ", size),
+            "Subject: " + Repeat("=?", size),
+            Repeat("a:\n", size)
+        })
+        {
+            Analyze("a.eml", mail);
+        }
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        for (var length = 0; length < Phish.Length; length += 7)
+        {
+            Analyze("cut.eml", Phish[..length]);
+        }
+    }
+
+    [Fact]
+    public async Task UploadedEmail_OpensACaseWithItsLinksInspectedAndAttachmentsListed()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var signIn = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login", new DevLoginRequest("ana@contoso.com", null, [NineLivesRoles.SocAnalyst]), NineLivesJsonContext.Default.DevLoginRequest);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", (await signIn.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("report.eml", B64(Phish)), NineLivesJsonContext.Default.AnalyzeSampleRequest);
+        response.EnsureSuccessStatusCode();
+        var opened = Assert.Single((await client.GetFromJsonAsync("/api/v1/cases/queue", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases);
+
+        Assert.Equal("Reported email: Your account is limited", opened.Title.Trim());
+        Assert.Equal(ThreatVerdict.Malicious, opened.Verdict);
+        Assert.Equal(["report.eml", "invoice.pdf.js"], opened.ArtifactAnalyses.Select(a => a.FileName));
+        Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://paypal-login.invalid/verify");
+        Assert.Contains(opened.ExtractedIocs, i => i.Type == IocType.Sha256 && i.Value == opened.ArtifactAnalyses[1].Sha256);
+    }
+
+    private static string B64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+
+    private static StaticArtifactAnalysisResult Analyze(string name, string email) =>
+        Analyzer.Analyze(name, Encoding.UTF8.GetBytes(email.ReplaceLineEndings("\r\n")));
+
+    private sealed class ApiFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:EnableDevBootstrapAuth"] = "true"
+            }));
+        }
+    }
+}
