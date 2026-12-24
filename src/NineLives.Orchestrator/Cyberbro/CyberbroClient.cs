@@ -19,16 +19,22 @@ public sealed class CyberbroClient : ICyberbroClient
         "extension"
     };
 
+    /// <summary>Cyberbro starts one thread per indicator, and every lookup uses up the API quota of each engine.</summary>
+    public const int MaxIndicators = 50;
+
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IIocExtractor _iocExtractor;
     private readonly CyberbroOptions _options;
     private readonly ILogger<CyberbroClient> _logger;
 
     public CyberbroClient(
         IHttpClientFactory httpClientFactory,
+        IIocExtractor iocExtractor,
         IOptions<CyberbroOptions> options,
         ILogger<CyberbroClient> logger)
     {
         _httpClientFactory = httpClientFactory;
+        _iocExtractor = iocExtractor;
         _options = options.Value;
         _logger = logger;
     }
@@ -68,6 +74,14 @@ public sealed class CyberbroClient : ICyberbroClient
             ? new List<string>(engines)
             : new List<string>(_options.DefaultEngines);
 
+        // Never the text itself. It is written by attackers, stored by Cyberbro and shown on its pages, and Cyberbro
+        // accepts markup inside a URL. An email is also none of a sidecar's business.
+        var indicators = _iocExtractor.Extract(rawText).Where(i => i.Type != IocType.Cve).Select(i => i.Value).ToList();
+        if (indicators.Count == 0)
+        {
+            return FailedReport(string.Empty, "The text contains no indicators that can be looked up.");
+        }
+
         var client = CreateCyberbroHttpClient();
 
         try
@@ -75,7 +89,7 @@ public sealed class CyberbroClient : ICyberbroClient
             // Step 1: Submit analysis job
             var analyzeRequest = new CyberbroAnalyzeRequest
             {
-                Text = rawText,
+                Text = string.Join('\n', indicators.Take(MaxIndicators)),
                 Engines = selectedEngines
             };
 
@@ -159,7 +173,7 @@ public sealed class CyberbroClient : ICyberbroClient
             await using var stream = await resultsResponse.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
 
-            return ParseResultsDocument(analysisId, document.RootElement);
+            return ParseResultsDocument(analysisId, document.RootElement) with { SkippedIndicatorCount = Math.Max(0, indicators.Count - MaxIndicators) };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

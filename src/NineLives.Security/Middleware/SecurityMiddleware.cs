@@ -45,20 +45,8 @@ public sealed class SecurityHeadersMiddleware
         "form-action 'self'; " +
         "object-src 'none'";
 
-    private const string CyberbroPreviewCspValue =
-        "default-src 'self'; " +
-        "script-src 'self' 'unsafe-inline' https://code.jquery.com https://cdn.datatables.net https://cdnjs.cloudflare.com; " +
-        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.datatables.net; " +
-        "img-src 'self' data: https://img.icons8.com https://upload.wikimedia.org https://cdnjs.cloudflare.com; " +
-        "font-src 'self' data: https://cdnjs.cloudflare.com; " +
-        "connect-src 'self'; " +
-        "frame-ancestors 'self'; " +
-        "base-uri 'self'; " +
-        "form-action 'self'; " +
-        "object-src 'none'";
-
     private const string PermissionsPolicyValue =
-        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()";
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 
     private readonly RequestDelegate _next;
 
@@ -79,7 +67,7 @@ public sealed class SecurityHeadersMiddleware
         headers["Permissions-Policy"] = PermissionsPolicyValue;
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
-        headers["Content-Security-Policy"] = isCyberbroPreview ? CyberbroPreviewCspValue : ContentSecurityPolicyValue;
+        headers["Content-Security-Policy"] = isCyberbroPreview ? PreviewContentPolicy.Default : ContentSecurityPolicyValue;
 
         context.Response.OnStarting(static state =>
         {

@@ -332,7 +332,8 @@ public sealed record CyberbroAnalysisReport(
     int MaliciousEngineCount,
     int SuspiciousEngineCount,
     DateTimeOffset RetrievedAtUtc,
-    string? ErrorMessage = null)
+    string? ErrorMessage = null,
+    int SkippedIndicatorCount = 0)
 {
     /// <summary>Status of an engine that was asked and returned nothing, for example because it has no API key.</summary>
     public const string NoAnswer = "no_answer";
@@ -385,7 +386,10 @@ public sealed record CyberbroAnalysisReport(
             .DistinctBy(r => (r.EngineName, r.Indicator.ToUpperInvariant()))
             .ToList();
         var indicators = existing.SubmittedIndicators.Union(incoming.SubmittedIndicators, StringComparer.OrdinalIgnoreCase).ToList();
-        return FromResults(incoming.AnalysisId, indicators, results, incoming.RetrievedAtUtc);
+        return FromResults(incoming.AnalysisId, indicators, results, incoming.RetrievedAtUtc) with
+        {
+            SkippedIndicatorCount = Math.Max(existing.SkippedIndicatorCount, incoming.SkippedIndicatorCount)
+        };
     }
 }
 

@@ -2866,14 +2866,16 @@
       });
 
       lastAnalysisId = report.analysisId || null;
-      const unanswered = report.unansweredEngines || [];
+      const outcome = [`${report.maliciousEngineCount} malicious`, `${report.suspiciousEngineCount} suspicious`];
+      if (report.unansweredEngines?.length) outcome.push(`no answer from ${report.unansweredEngines.join(", ")}`);
+      if (report.skippedIndicatorCount) outcome.push(`${report.skippedIndicatorCount} not looked up`);
 
       renderSummaryCard("quickIntelSummary", {
         verdict: report.verdict,
         iocCount: (report.submittedIndicators || []).length,
         analysisId: report.analysisId || null,
         extraText: report.completed
-          ? `${report.maliciousEngineCount} malicious · ${report.suspiciousEngineCount} suspicious${unanswered.length ? ` · no answer from ${unanswered.join(", ")}` : ""}`
+          ? outcome.join(" · ")
           : (report.errorMessage || "Live preview ready")
       });
 

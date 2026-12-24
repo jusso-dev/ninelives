@@ -492,6 +492,7 @@ public sealed class OrchestratorTests
     public async Task CyberbroClient_SubmitsPollsAndParsesEngineVerdictsAccurately()
     {
         var pollCount = 0;
+        var submitted = string.Empty;
         var seenRequests = new List<string>();
 
         var factory = new StubHttpClientFactory(req =>
@@ -501,6 +502,7 @@ public sealed class OrchestratorTests
 
             if (req.Method == HttpMethod.Post && path == "/api/analyze")
             {
+                submitted = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
                 return JsonResponse("""{"analysis_id":"cb-analysis-42","link":"/results/cb-analysis-42"}""");
             }
 
@@ -537,6 +539,7 @@ public sealed class OrchestratorTests
 
         var client = new CyberbroClient(
             factory,
+            new IocExtractor(),
             Options.Create(new CyberbroOptions
             {
                 Enabled = true,
@@ -546,7 +549,9 @@ public sealed class OrchestratorTests
             }),
             NullLogger<CyberbroClient>.Instance);
 
-        var report = await client.AnalyzeAsync("198.51.100.77", ["virustotal", "threatfox", "abuseipdb", "rdap_whois"]);
+        var report = await client.AnalyzeAsync(
+            $"Dear Ana, see 198.51.100.77 https://a<img/src/onerror=alert(1)// {string.Join(' ', Enumerable.Range(0, 60).Select(i => $"bad{i}.example.com"))}",
+            ["virustotal", "threatfox", "abuseipdb", "rdap_whois"]);
 
         Assert.True(report.Completed, report.ErrorMessage);
         Assert.Equal("cb-analysis-42", report.AnalysisId);
@@ -555,6 +560,12 @@ public sealed class OrchestratorTests
         Assert.Equal(1, report.SuspiciousEngineCount);
         Assert.Equal(5, report.EngineResults.Count);
         Assert.Equal(["google_safe_browsing"], report.UnansweredEngines);
+
+        // Only indicators leave NineLives: no text of the message, no markup, and not more than the limit
+        Assert.StartsWith("""{"text":"https://a\n198.51.100.77\nbad0.example.com\n""", submitted);
+        Assert.DoesNotContain("Ana", submitted);
+        Assert.DoesNotContain("img", submitted);
+        Assert.Equal(12, report.SkippedIndicatorCount);
         Assert.Contains("198.51.100.77", report.SubmittedIndicators);
         Assert.Contains(report.EngineResults, e => e.EngineName == "virustotal" && e.Verdict == ThreatVerdict.Malicious);
         Assert.Contains(report.EngineResults, e => e.EngineName == "threatfox" && e.Verdict == ThreatVerdict.Malicious);

@@ -48,6 +48,8 @@ Configured under `Cyberbro:DefaultEngines` (customisable per deployment or per A
 | `google_safe_browsing` | Google Safe Browsing phishing/malware list |
 | `mde` | Microsoft Defender for Endpoint threat intelligence |
 
+NineLives sends only the indicators it finds in the text, never the text itself, and at most 50 per lookup. The strip says how many were left out.
+
 ## Verdict Calculation & Summary Strip
 
 After `POST /api/v1/enrich/cyberbro` completes, the portal renders `#quickIntelSummary`:
@@ -90,5 +92,6 @@ NineLives proxies only an explicit allowlist of Cyberbro routes—all requiring 
 Security safeguards enforced by `ProxyToCyberbroAsync`:
 - Path traversal sequences (`..`, `\`) are rejected with `400 Bad Request`.
 - Absolute internal upstream redirects (`Location` headers pointing to `http://cyberbro:5000/...`) are rewritten to safe relative paths.
+- Pages run only the script that Cyberbro's server rendered. Script that arrives through an indicator or an engine's answer is blocked by the Content Security Policy.
 - When `Cyberbro:Enabled=false` (e.g., offline CI/test environments), `/cyberbro` serves a clean dry-run placeholder page instead of failing with `502`.
 - Upstream errors are sanitised via `Redactor.Sanitize(...)` so internal credentials or host details never leak.
