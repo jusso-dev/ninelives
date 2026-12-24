@@ -747,6 +747,60 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         _writeBackLocks.Dispose();
     }
 
+    /// <summary>Callers record this as activity, so that nobody closes the case without having seen the new evidence.</summary>
+    private static InvestigationCase WithEvidence(
+        InvestigationCase investigationCase,
+        IReadOnlyList<StaticArtifactAnalysisResult> artifacts,
+        IReadOnlyList<PhishingInspectionResult> inspections,
+        CyberbroAnalysisReport? lookup)
+    {
+        IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. investigationCase.ArtifactAnalyses, .. artifacts];
+        IReadOnlyList<PhishingInspectionResult> allInspections =
+            [.. investigationCase.PhishingInspections.Where(i => inspections.All(n => n.OriginalUrl != i.OriginalUrl)), .. inspections];
+        var report = CyberbroAnalysisReport.Merge(investigationCase.CyberbroReport, lookup);
+        var (riskScore, verdict) = ComputeCompositeRisk(allInspections, report, allArtifacts);
+        return investigationCase with
+        {
+            ArtifactAnalyses = allArtifacts,
+            PhishingInspections = allInspections,
+            CyberbroReport = report,
+            RiskScore = riskScore,
+            Verdict = verdict
+        };
+    }
+
+    public Task<InvestigationCase?> AddCheckToCaseAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        CyberbroAnalysisReport? lookup = null,
+        PhishingInspectionResult? inspection = null)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+
+        List<string> activity = [];
+        if (lookup is not null)
+        {
+            var subject = lookup.SubmittedIndicators switch
+            {
+                [] => "indicators",
+                [var only] => _iocExtractor.Defang(only),
+                [var first, ..] => $"{_iocExtractor.Defang(first)} and {lookup.SubmittedIndicators.Count - 1} more"
+            };
+            activity.Add($"Looked up {subject}: {(lookup.Completed ? lookup.Verdict : "the lookup did not finish")}");
+        }
+
+        if (inspection is not null)
+        {
+            activity.Add($"Inspected {_iocExtractor.Defang(inspection.OriginalUrl)}: {inspection.Verdict}");
+        }
+
+        // The check has already run, so a caller who has stopped waiting must not cost the case its result
+        return _store.UpdateCaseAsync(
+            caseId,
+            c => WithEvidence(c, [], inspection is null ? [] : [inspection], lookup).WithActivity(ResolveActor(principal), string.Join(". ", activity)),
+            CancellationToken.None);
+    }
+
     public AnalyzedSample AnalyzeSample(AnalyzeSampleRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -832,24 +886,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             var updatedCase = await _store.UpdateCaseAsync(
                 sample.CaseId,
-                c =>
-                {
-                    IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. c.ArtifactAnalyses, .. artifacts];
-                    IReadOnlyList<PhishingInspectionResult> allInspections =
-                        [.. c.PhishingInspections.Where(i => inspections.All(n => n.OriginalUrl != i.OriginalUrl)), .. inspections];
-                    var cyberbro = CyberbroAnalysisReport.Merge(c.CyberbroReport, cyberbroReport);
-                    var (riskScore, verdict) = ComputeCompositeRisk(allInspections, cyberbro, allArtifacts);
-                    // Recorded as activity so that nobody closes the case without having seen the new evidence.
-                    return (c with
-                    {
-                        ArtifactAnalyses = allArtifacts,
-                        PhishingInspections = allInspections,
-                        ExtractedIocs = MergeIocs(c.ExtractedIocs, sampleIocs),
-                        CyberbroReport = cyberbro,
-                        RiskScore = riskScore,
-                        Verdict = verdict
-                    }).WithActivity(actor, $"Analysed {safeFileName}: {analysisResult.Verdict}");
-                },
+                c => WithEvidence(c with { ExtractedIocs = MergeIocs(c.ExtractedIocs, sampleIocs) }, artifacts, inspections, cyberbroReport)
+                    .WithActivity(actor, $"Analysed {safeFileName}: {analysisResult.Verdict}"),
                 ct).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException($"Investigation case '{sample.CaseId}' was not found.");
             targetCaseId = updatedCase.CaseId;

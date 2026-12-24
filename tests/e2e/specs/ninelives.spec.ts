@@ -1134,4 +1134,39 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(inspect).toBeVisible();
     await expect(page.locator('#caseFilter')).toBeFocused();
   });
+
+  test('Journey 17 — Checking One Indicator Keeps the Analyst in the Case and the Result With the Case', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'indicator.analyst@contoso.com',
+      displayName: 'Indicator Analyst',
+      entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const title = 'Case with an unchecked link';
+    await page.fill('#caseTitle', title);
+    await page.fill('#rawInput', 'Reported hxxp://127[.]0[.]0[.]1/admin and CVE-2026-1337');
+    await page.uncheck('#runPhishing');
+    await page.uncheck('#runCyberbro');
+    await page.click('#caseForm button[type="submit"]');
+    await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
+    const drawer = page.locator('#caseDetailDrawer');
+    await expect(drawer).toContainText('1 of 1 link not opened.');
+    await page.getByTestId('drawer-tab-indicators').click();
+
+    const link = drawer.getByTestId('ioc-row').filter({ hasText: 'hxxp://127' });
+    const inspect = link.getByRole('button', { name: 'Inspect' });
+    await inspect.click();
+    await expect(link).toContainText('Link: ');
+    await expect(inspect).toBeFocused();
+    await expect(drawer.getByTestId('ioc-row').filter({ hasText: 'CVE-2026-1337' }).getByRole('button')).toHaveText(['Copy']);
+
+    // Threat intelligence is turned off in this environment, and the case says so instead of looking clean
+    await link.getByRole('button', { name: 'Enrich' }).click();
+    await expect(page.locator('#toastRegion')).toContainText('Cyberbro CTI integration is disabled.');
+    await page.getByTestId('drawer-tab-overview').click();
+    await expect(drawer).toContainText('Threat intelligence: Cyberbro CTI integration is disabled.');
+    await expect(drawer).not.toContainText('link not opened');
+    await page.getByTestId('drawer-tab-activity').click();
+    await expect(drawer).toContainText('Inspected hxxp://127[.]0[.]0[.]1/admin');
+    await expect(drawer).toContainText('the lookup did not finish');
+  });
 });

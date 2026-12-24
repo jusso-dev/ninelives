@@ -118,6 +118,70 @@ public sealed class CaseLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task LookupForACase_AddsTheAnswerToTheCase()
+    {
+        var lookups = new FakeLookups();
+        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<ICyberbroClient>(lookups)));
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst, factory);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var id = await SeedAsync("Beacon", ThreatVerdict.Unknown, store: store);
+
+        Assert.Equal(HttpStatusCode.OK, await LookUpAsync(client, id));
+        lookups.Completed = false;
+        Assert.Equal(HttpStatusCode.OK, await LookUpAsync(client, id));
+
+        var updated = (await store.GetCaseAsync(id))!;
+        Assert.Equal(ThreatVerdict.Malicious, updated.Verdict);
+        Assert.Equal("VirusTotal", Assert.Single(updated.CyberbroReport!.EngineResults).EngineName);
+        Assert.Equal(
+            ["Looked up 198[.]51[.]100[.]7: Malicious", "Looked up indicators: the lookup did not finish"],
+            updated.Activity!.Select(a => a.Summary));
+        Assert.All(updated.Activity!, a => Assert.Equal("ana@corp.local", a.Actor));
+
+        Assert.Equal(HttpStatusCode.NotFound, await LookUpAsync(client, "CASE-MISSING"));
+        Assert.Equal(2, lookups.Count);
+    }
+
+    [Fact]
+    public async Task LinkInspectionForACase_AddsTheResultToTheCase()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Link");
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var response = await client.PostAsJsonAsync(
+                "/api/v1/inspect/url", new InspectUrlRequest("http://127.0.0.1/admin", id), NineLivesJsonContext.Default.InspectUrlRequest);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        var updated = (await Store.GetCaseAsync(id))!;
+        Assert.Equal("http://127.0.0.1/admin", Assert.Single(updated.PhishingInspections).OriginalUrl);
+        Assert.StartsWith("Inspected hxxp://127[.]0[.]0[.]1/admin: ", updated.Activity![^1].Summary);
+    }
+
+    private static async Task<HttpStatusCode> LookUpAsync(HttpClient client, string caseId)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/enrich/cyberbro", new EnrichIocsRequest("198.51.100.7", caseId), NineLivesJsonContext.Default.EnrichIocsRequest);
+        return response.StatusCode;
+    }
+
+    private sealed class FakeLookups : ICyberbroClient
+    {
+        public bool Completed { get; set; } = true;
+        public int Count { get; private set; }
+
+        public Task<CyberbroAnalysisReport> AnalyzeAsync(string rawText, IReadOnlyList<string>? engines = null, CancellationToken ct = default)
+        {
+            Count++;
+            return Task.FromResult(Completed
+                ? CyberbroAnalysisReport.FromResults("a1", [rawText], [new("VirusTotal", rawText, "completed", ThreatVerdict.Malicious, "9/90")], DateTimeOffset.UtcNow)
+                : new CyberbroAnalysisReport(string.Empty, Completed: false, [], [], 0, 0, DateTimeOffset.UtcNow, "timeout"));
+        }
+    }
+
+    [Fact]
     public async Task Search_FindsTitlesInAnyLanguage()
     {
         var id = await SeedAsync("ÜBERWEISUNG prüfen");
@@ -255,10 +319,11 @@ public sealed class CaseLifecycleTests : IDisposable
         ThreatVerdict verdict = ThreatVerdict.Suspicious,
         string ioc = "seed.example",
         int? incidentNumber = null,
-        int risk = 90)
+        int risk = 90,
+        IAuditAndCaseStore? store = null)
     {
         var id = $"CASE-{Guid.NewGuid().ToString("N")[..12]}";
-        await Store.SaveCaseAsync(NewCase(id, title, verdict, ioc, incidentNumber) with { RiskScore = risk });
+        await (store ?? Store).SaveCaseAsync(NewCase(id, title, verdict, ioc, incidentNumber) with { RiskScore = risk });
         return id;
     }
 
@@ -274,9 +339,9 @@ public sealed class CaseLifecycleTests : IDisposable
         return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
     }
 
-    private async Task<HttpClient> SignInAsync(string email, string role)
+    private async Task<HttpClient> SignInAsync(string email, string role, WebApplicationFactory<Program>? factory = null)
     {
-        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var client = (factory ?? _factory).CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         using var response = await client.PostAsJsonAsync(
             "/api/v1/auth/dev-login", new DevLoginRequest(email, null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
         var body = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString);

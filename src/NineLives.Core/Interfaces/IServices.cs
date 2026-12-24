@@ -272,6 +272,13 @@ public interface IDetonationWorkflowService
         string sourceIp,
         CancellationToken ct = default);
 
+    /// <summary>Adds a single lookup or link inspection to a case. Returns null when the case does not exist.</summary>
+    Task<InvestigationCase?> AddCheckToCaseAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        CyberbroAnalysisReport? lookup = null,
+        PhishingInspectionResult? inspection = null);
+
     /// <summary>Checks and analyses an uploaded file. Nothing is stored, and the result does not hold the content.</summary>
     AnalyzedSample AnalyzeSample(AnalyzeSampleRequest request);
 

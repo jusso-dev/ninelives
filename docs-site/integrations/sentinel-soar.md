@@ -95,7 +95,7 @@ Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-S
 - `X-NineLives-Timestamp`: Unix epoch seconds or ISO-8601 UTC timestamp (`yyyy-MM-ddTHH:mm:ss.fffffffZ`) validated within a ±5-minute skew window. Required unless `Sentinel__RequireWebhookTimestamp=false`.
 - `X-NineLives-Signature`: `sha256=<64-char-lowercase-hex>` computed over `{timestamp}.{rawRequestBody}` using `Sentinel__WebhookHmacSecret`. A legacy client allowed to omit the timestamp signs the raw body alone.
 
-`SentinelHmacValidator` performs constant-time comparison (`CryptographicOperations.FixedTimeEquals`) and enforces a **bounded single-use replay cache** rejecting any replayed signature within the validity window (`401 Unauthorized`).
+`SentinelHmacValidator` performs constant-time comparison (`CryptographicOperations.FixedTimeEquals`) and enforces a **bounded single-use replay cache** rejecting any replayed signature within the validity window (`401 Unauthorized`). A client that retries must therefore sign again with a new timestamp, not repeat the request as it was.
 
 ### Retries
 

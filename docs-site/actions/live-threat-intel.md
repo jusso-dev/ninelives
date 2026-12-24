@@ -73,12 +73,9 @@ The number of AbuseIPDB reports does not count, because public resolvers have hu
 
 The summary strip displays the verdict pill, the number of indicators, how many engines found something, and a quick button to **Open Report in Live Preview**. It also names the engines that gave **no answer**. An engine without an API key never answers, so check `CYBERBRO_*_API_KEY` in `.env` when the same names keep appearing.
 
-## Pivoting From Investigation Cases
+## Lookups From Investigation Cases
 
-Every extracted indicator inside the **[Case Inspector Drawer](/actions/investigation-cases)** includes an **Enrich** button (for roles holding `enrich:cyberbro`). Clicking **Enrich**:
-1. Closes the drawer.
-2. Populates `#quickIntelInput` with that indicator.
-3. Scrolls to `#cyberbroCard` and automatically submits the lookup.
+Every indicator that engines can look up has an **Enrich** button in the **[Case Inspector Drawer](/actions/investigation-cases)**. It needs `enrich:cyberbro` and `cases:update`. The answers appear next to the indicator, stay with the case, and count towards its verdict. A lookup in the Live Threat Intel bar is not saved with any case.
 
 ## RBAC-Gated Live Proxy Routes & Security Controls
 

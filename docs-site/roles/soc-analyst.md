@@ -42,7 +42,7 @@ In addition to every [`SocViewer`](/roles/soc-viewer) read-only action, `SocAnal
 2. **Live Threat Intel (Cyberbro Workbench)**
    - Use the **Launch Live Threat Intel** quick tile, click **Load Live Preview**, **History**, or **Open Fullscreen** (`/cyberbro`).
    - Paste raw observables (IPs, domains, URLs, SHA-256 hashes, CVEs) or click sample chips (`1.1.1.1`, `8.8.8.8`, `hxxps://example[.]com/oauth`, `CVE-2026-1337`) and submit **Analyse & Preview**.
-   - Pivot directly from any extracted indicator inside the **Case Inspector Drawer** by clicking **Enrich** or **Open Live Threat Intel Report**.
+   - In the **Case Inspector Drawer**, click **Enrich** next to an indicator to add the answers to the case, or **Open Live Threat Intel Report** to see the full report.
 3. **Phishing & IoC Triage**
    - Enter Case Title, optional Target URL, and Raw Threat Text / Defanged IoCs / Email Headers.
    - Toggle **Inspect URL** and **Threat Intel Enrichment** (`Launch Detonation Chamber` is hidden and blocked server-side).

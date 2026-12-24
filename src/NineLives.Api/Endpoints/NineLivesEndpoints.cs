@@ -516,10 +516,12 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             InspectUrlRequest request,
             IPhishingInspector inspector,
+            IDetonationWorkflowService workflow,
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl)
+                || !string.IsNullOrWhiteSpace(request.CaseId) && RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
             {
                 return errorResult!;
             }
@@ -529,7 +531,17 @@ public static partial class NineLivesEndpoints
                 return Results.Json(new ErrorResponse("ValidationError", "Url is required."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
 
+            if (!string.IsNullOrWhiteSpace(request.CaseId) && await store.GetCaseAsync(request.CaseId, ct) is null)
+            {
+                return CaseNotFound(request.CaseId);
+            }
+
             var result = await inspector.InspectAsync(request.Url, ct);
+            if (!string.IsNullOrWhiteSpace(request.CaseId))
+            {
+                await workflow.AddCheckToCaseAsync(request.CaseId, principal!, inspection: result);
+            }
+
             await store.AppendAuditAsync(
                 actor: principal!.Email,
                 actorRole: principal.PrimaryRole,
@@ -549,15 +561,27 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             EnrichIocsRequest request,
             ICyberbroClient cyberbro,
+            IDetonationWorkflowService workflow,
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.EnrichCyberbro))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.EnrichCyberbro)
+                || !string.IsNullOrWhiteSpace(request.CaseId) && RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
             {
                 return errorResult!;
             }
 
+            if (!string.IsNullOrWhiteSpace(request.CaseId) && await store.GetCaseAsync(request.CaseId, ct) is null)
+            {
+                return CaseNotFound(request.CaseId);
+            }
+
             var report = await cyberbro.AnalyzeAsync(request.RawText, request.Engines, ct);
+            if (!string.IsNullOrWhiteSpace(request.CaseId))
+            {
+                await workflow.AddCheckToCaseAsync(request.CaseId, principal!, lookup: report);
+            }
+
             await store.AppendAuditAsync(
                 actor: principal!.Email,
                 actorRole: principal.PrimaryRole,
@@ -567,7 +591,7 @@ public static partial class NineLivesEndpoints
                 resourceType: "ThreatIntel",
                 resourceId: string.IsNullOrWhiteSpace(report.AnalysisId) ? "none" : report.AnalysisId,
                 outcome: report.Completed ? "Success" : "Degraded",
-                detailsJson: SerializeDetails("malicious", report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture)),
+                detailsJson: SerializeDetails("malicious", report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture), "caseId", request.CaseId ?? "standalone"),
                 ct: ct);
 
             return Results.Ok(report);

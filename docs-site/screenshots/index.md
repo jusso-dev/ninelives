@@ -151,15 +151,15 @@ Compare how the control plane dynamically adapts its navigation, forms, and acti
   <ScreenshotFigure
     src="/screenshots/04-case-inspector-drawer.png"
     alt="Case Inspector Drawer Overview tab"
-    title="04 · Case Inspector Drawer — Overview & Indicators"
-    caption="Slide-over blade showing Verdict, Risk Score, Severity/Status, Copy Case JSON, and defanged indicators with one-click Copy and Enrich pivot buttons."
+    title="04 · Case Inspector Drawer — Overview"
+    caption="The verdict stays above the tabs. Below it: take the case, why it is malicious in plain words, and what was not checked."
     :roles="['All Authenticated']"
   />
   <ScreenshotFigure
     src="/screenshots/18-case-inspector-evidence-tab.png"
     alt="Case Inspector Drawer Evidence & Sandboxes tab"
     title="18 · Case Inspector Drawer — Evidence & Sandboxes"
-    caption="Surfaces static artefact SHA-256, Shannon entropy, matched NL-YARA rules, phishing telemetry, and linked Running / Quarantined Kasm CE chambers."
+    caption="A reported email: why it is malicious, who it claims to be from, and the attached script as evidence of its own."
     :roles="['All Authenticated']"
   />
 </div>

@@ -519,7 +519,56 @@
     return item;
   }
 
-  function buildIocListElement(iocs) {
+  const INDICATOR_LABELS = { Cve: "CVE", IpAddress: "IP address", Md5: "MD5", Sha1: "SHA-1", Sha256: "SHA-256", Url: "URL" };
+
+  const ENGINE_LABELS = {
+    abuseipdb: "AbuseIPDB", alienvault: "AlienVault OTX", bad_asn: "Bad ASN", criminalip: "Criminal IP", crowdstrike: "CrowdStrike",
+    google_safe_browsing: "Google Safe Browsing", ipquery: "IPQuery", mde: "Microsoft Defender", misp: "MISP", opencti: "OpenCTI",
+    phishtank: "PhishTank", rdap_whois: "WHOIS", reverse_dns: "Reverse DNS", rl_analyze: "ReversingLabs", shodan: "Shodan",
+    threatfox: "ThreatFox", urlscan: "urlscan.io", virustotal: "VirusTotal"
+  };
+
+  function engineLabel(name) {
+    return ENGINE_LABELS[name] || String(name || "").replace(/_/g, " ");
+  }
+
+  /** What threat intelligence and the link inspection said about one indicator, strongest opinion first. */
+  function describeChecks(caseData, ioc) {
+    const same = (value) => String(value || "").toLowerCase() === String(ioc.value || "").toLowerCase();
+    const inspection = (caseData.phishingInspections || []).find((i) => same(i.originalUrl));
+    const answers = (caseData.cyberbroReport?.engineResults || []).filter((r) => same(r.indicator) && r.status !== "no_answer");
+    const order = ["Malicious", "Suspicious", "Benign"];
+    const opinions = answers.filter((r) => order.includes(r.verdict)).sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict));
+    const parts = opinions.slice(0, 3).map((r) => `${engineLabel(r.engineName)}: ${r.summary || r.verdict}`);
+    if (opinions.length > 3) parts.push(`${opinions.length - 3} more`);
+    if (answers.length && !opinions.length) parts.push(`No opinion from ${pluralise(answers.length, "engine")}`);
+    if (inspection) parts.unshift(`Link: ${inspection.verdict === "Unknown" ? "not assessed" : inspection.verdict}`);
+    const verdict = order.find((v) => inspection?.verdict === v || opinions[0]?.verdict === v);
+    return { verdict, text: parts.join(" · ") };
+  }
+
+  /** Runs one more check for the open case, which keeps the result, and stays where the analyst is working. */
+  async function runCaseCheck(caseData, button, path, request) {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Checking…";
+    try {
+      const result = await apiFetch(path, { method: "POST", body: JSON.stringify({ ...request, caseId: caseData.caseId }) });
+      const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}`);
+      const focused = document.activeElement;
+      showUpdatedCase(updated, el("caseDrawerBody").contains(focused) ? focused.id : focused === document.body ? button.id : "");
+      if (result.completed === false) showToast(result.errorMessage || "The lookup did not finish.", "warn");
+      else showToast(`${defang(request.rawText || request.url)}: ${result.verdict === "Unknown" ? "no opinion" : result.verdict}`, "ok");
+      await loadCases();
+    } catch (err) {
+      showToast(`The check failed: ${err.message}`, "danger");
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+
+  function buildIocListElement(caseData, iocs) {
     if (!iocs.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
@@ -529,23 +578,32 @@
 
     const list = document.createElement("div");
     list.className = "ioc-list";
-    for (const ioc of iocs) {
+    const canUpdate = hasPerm("cases:update");
+    for (const [index, ioc] of iocs.entries()) {
       const row = document.createElement("div");
       row.className = "ioc-row";
+      row.dataset.testid = "ioc-row";
+
+      const rowActions = document.createElement("div");
+      rowActions.className = "btn-group";
 
       const left = document.createElement("div");
       left.className = "ioc-row-left";
       const typeBadge = document.createElement("span");
       typeBadge.className = "badge badge-info";
-      typeBadge.textContent = ioc.type || "IoC";
+      typeBadge.textContent = INDICATOR_LABELS[ioc.type] || ioc.type;
 
       const val = document.createElement("span");
       val.className = "ioc-value";
       val.textContent = ioc.defangedValue || ioc.value;
-      left.append(typeBadge, val);
-
-      const rowActions = document.createElement("div");
-      rowActions.className = "btn-group";
+      const text = document.createElement("div");
+      text.appendChild(val);
+      const checks = describeChecks(caseData, ioc);
+      if (checks.text) {
+        text.appendChild(createParagraph(checks.text, "cell-sub"));
+      }
+      left.append(typeBadge, text);
+      if (checks.verdict) rowActions.appendChild(renderVerdictBadge(checks.verdict));
 
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
@@ -554,21 +612,21 @@
       copyBtn.addEventListener("click", () => copyToClipboard(ioc.defangedValue || ioc.value, "Indicator"));
       rowActions.appendChild(copyBtn);
 
-      if (hasPerm("enrich:cyberbro")) {
-        const pivotBtn = document.createElement("button");
-        pivotBtn.type = "button";
-        pivotBtn.className = "btn btn-secondary btn-xs";
-        pivotBtn.textContent = "Enrich";
-        pivotBtn.addEventListener("click", () => {
-          closeCaseDrawer();
-          const input = el("quickIntelInput");
-          if (input) {
-            input.value = ioc.value || ioc.defangedValue || "";
-            scrollToSection("cyberbroCard");
-            el("quickIntelForm")?.requestSubmit();
-          }
-        });
-        rowActions.appendChild(pivotBtn);
+      const addCheck = (id, label, title, path, request) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.id = `${id}-${index}`;
+        button.className = "btn btn-secondary btn-xs";
+        button.textContent = label;
+        button.title = title;
+        button.addEventListener("click", () => runCaseCheck(caseData, button, path, request));
+        rowActions.appendChild(button);
+      };
+      if (ioc.type === "Url" && canUpdate && hasPerm("inspect:url")) {
+        addCheck("inspectIoc", "Inspect", "Follow the link from the server and add the result to this case", "/api/v1/inspect/url", { url: ioc.value });
+      }
+      if (ioc.type !== "Cve" && canUpdate && hasPerm("enrich:cyberbro")) {
+        addCheck("enrichIoc", "Enrich", "Ask the threat intelligence engines and add the answers to this case", "/api/v1/enrich/cyberbro", { rawText: ioc.value });
       }
 
       row.append(left, rowActions);
@@ -933,7 +991,7 @@
       if (result.verdict !== "Malicious" && result.verdict !== "Suspicious") continue;
       reasons.push({
         severity: result.verdict === "Malicious" ? "High" : "Medium",
-        text: `${result.engineName} calls ${defang(result.indicator)} ${result.verdict.toLowerCase()}`,
+        text: `${engineLabel(result.engineName)} calls ${defang(result.indicator)} ${result.verdict.toLowerCase()}`,
         detail: result.summary
       });
     }
@@ -948,7 +1006,7 @@
     if (!report) gaps.push("Threat intelligence was not asked.");
     else if (!report.completed) gaps.push(`Threat intelligence: ${report.errorMessage || "the lookup did not finish."}`);
     else {
-      if (report.unansweredEngines?.length) gaps.push(`Threat intelligence: no answer from ${report.unansweredEngines.join(", ")}.`);
+      if (report.unansweredEngines?.length) gaps.push(`Threat intelligence: no answer from ${report.unansweredEngines.map(engineLabel).join(", ")}.`);
       if (report.skippedIndicatorCount) gaps.push(`Threat intelligence: ${pluralise(report.skippedIndicatorCount, "indicator")} not looked up.`);
     }
     const inspections = caseData.phishingInspections || [];
@@ -1665,7 +1723,7 @@
       const iocHeading = document.createElement("h3");
       iocHeading.className = "drawer-section-title";
       iocHeading.textContent = `Extracted Indicators (${iocs.length})`;
-      iocSection.append(iocHeading, buildIocListElement(iocs));
+      iocSection.append(iocHeading, buildIocListElement(caseData, iocs));
       body.appendChild(iocSection);
     } else if (activeDrawerTab === "indicators") {
       const iocSection = document.createElement("section");
@@ -1673,7 +1731,7 @@
       const iocHeading = document.createElement("h3");
       iocHeading.className = "drawer-section-title";
       iocHeading.textContent = `Extracted Indicators (${iocs.length})`;
-      iocSection.append(iocHeading, buildIocListElement(iocs));
+      iocSection.append(iocHeading, buildIocListElement(caseData, iocs));
       body.appendChild(iocSection);
     } else if (activeDrawerTab === "evidence") {
       if (artifacts.length > 0) {
@@ -3112,7 +3170,7 @@
 
       lastAnalysisId = report.analysisId || null;
       const outcome = [`${report.maliciousEngineCount} malicious`, `${report.suspiciousEngineCount} suspicious`];
-      if (report.unansweredEngines?.length) outcome.push(`no answer from ${report.unansweredEngines.join(", ")}`);
+      if (report.unansweredEngines?.length) outcome.push(`no answer from ${report.unansweredEngines.map(engineLabel).join(", ")}`);
       if (report.skippedIndicatorCount) outcome.push(`${report.skippedIndicatorCount} not looked up`);
 
       renderSummaryCard("quickIntelSummary", {
