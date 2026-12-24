@@ -262,6 +262,24 @@ public sealed class StaticArtifactAnalyzerTests
     }
 
     [Fact]
+    public void ThousandsOfIndicators_AreLimited_WithoutLosingTheAddress()
+    {
+        static string Hashes(int file) => string.Join('\n', Enumerable.Range(0, 5000).Select(i => $"{file:x8}{i:x56}"));
+        var files = Enumerable.Range(0, 12).Select(i => ($"{i}.txt", Encoding.ASCII.GetBytes($"{Hashes(i)}\nhttps://real{i}.sign-in.cfd/p"))).ToArray();
+
+        var single = Analyze("a.txt", files[0].Item2);
+        Assert.Equal(IndicatorLimits.MaxPerType, single.CarvedIocs.Count(i => i.Type == IocType.Sha256));
+        Assert.Contains(single.CarvedIocs, i => i.Value == "https://real0.sign-in.cfd/p");
+        Assert.Equal(ThreatVerdict.Unknown, single.Verdict);
+        Assert.Contains(single.Findings, f => f.Contains("more indicators than are kept"));
+
+        var archive = Analyze("a.zip", Zip(files));
+        Assert.Equal(IndicatorLimits.MaxPerType, archive.CarvedIocs.Count(i => i.Type == IocType.Sha256));
+        Assert.InRange(archive.WithAttachments().Skip(1).Sum(a => a.CarvedIocs.Count), 1, IndicatorLimits.MaxPerUpload);
+        Assert.Contains(archive.CarvedIocs, i => i.Value == "https://real0.sign-in.cfd/p");
+    }
+
+    [Fact]
     public void HostileArchives_AreHandledQuickly()
     {
         // 200 MB of zeros in a relationship file, a file that ends early, and an XML entity bomb

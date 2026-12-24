@@ -109,6 +109,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
+        var hasMoreIndicators = IndicatorLimits.IsReached(carvedIocs) || carvedIocs.Count > budget.IndicatorsLeft;
+        if (carvedIocs.Count > budget.IndicatorsLeft)
+        {
+            carvedIocs = carvedIocs.GetRange(0, budget.IndicatorsLeft);
+        }
+
+        budget.IndicatorsLeft -= carvedIocs.Count;
+
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
         var searchableText = $"{carvedText}\n{(archive.Listing.Length > 0 ? archive.Listing : contained.Listing)}{pdf.Text}{pdf.Script}{hidden.Text}";
 
@@ -153,9 +161,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"The file contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
         }
 
-        if (carvedIocs.CountBy(ioc => ioc.Type).Any(type => type.Value >= IocExtractor.MaxPerType))
+        if (hasMoreIndicators)
         {
-            findings.Add($"The file contains more than {IocExtractor.MaxPerType:N0} indicators of one type, so some {AnalysisGap.Marker}.");
+            findings.Add($"The file contains more indicators than are kept (at most {IndicatorLimits.MaxPerType:N0} of each type and {IndicatorLimits.MaxPerUpload:N0} for each upload), so some {AnalysisGap.Marker}.");
         }
 
         if ((isPage || detectedType is JavaScriptType or PdfType) && (hidden.HoldsPage || hiddenIocs.Any(ioc => ioc.Type == IocType.Url)))
@@ -193,7 +201,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             ShannonEntropy: entropy,
             IsHighEntropy: isHighEntropy,
             MatchedRules: matchedRules,
-            CarvedIocs: [.. carvedIocs.Concat(contained.Results.SelectMany(c => c.CarvedIocs)).DistinctBy(ioc => (ioc.Type, ioc.Value))],
+            CarvedIocs: IndicatorLimits.Merge([carvedIocs, .. contained.Results.Select(c => c.CarvedIocs)]),
             Findings: findings,
             RiskScore: riskScore,
             Verdict: VerdictOf(riskScore, findings, contained.Results),

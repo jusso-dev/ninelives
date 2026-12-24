@@ -9,9 +9,6 @@ namespace NineLives.Core.Services;
 
 public sealed partial class IocExtractor : IIocExtractor
 {
-    /// <summary>For each type, so that thousands of invented hashes cannot push out an address.</summary>
-    public const int MaxPerType = 5000;
-
     private static readonly FrozenSet<string> ValidTlds = FrozenSet.ToFrozenSet(
     [
         // Generic & infrastructure TLDs
@@ -125,7 +122,7 @@ public sealed partial class IocExtractor : IIocExtractor
                 return;
             }
 
-            if (counts.GetValueOrDefault(type) < MaxPerType && seen.Add((type, normalizedValue)))
+            if (counts.GetValueOrDefault(type) < IndicatorLimits.MaxPerType && seen.Add((type, normalizedValue)))
             {
                 counts[type] = counts.GetValueOrDefault(type) + 1;
                 results.Add(new ExtractedIoc(type, normalizedValue, Defang(normalizedValue)));

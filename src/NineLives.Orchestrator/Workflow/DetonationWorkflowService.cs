@@ -92,7 +92,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var pastedEmail = await AnalyzePastedEmailAsync(request.RawInput, ct).ConfigureAwait(false);
         var extractedIocs = pastedEmail.Count == 0
             ? _iocExtractor.Extract(combinedInput)
-            : MergeIocs(_iocExtractor.Extract(request.TargetUrl), MergeIocs(pastedEmail[0].CarvedIocs, pastedEmail.Skip(1).Select(BuildSampleIocs).Aggregate(new List<ExtractedIoc>(), MergeIocs)));
+            // The pasted text is not the file that arrived, so its own hash means nothing
+            : IndicatorLimits.Merge([_iocExtractor.Extract(request.TargetUrl), pastedEmail[0].CarvedIocs, CollectIndicators([.. pastedEmail.Skip(1)])]);
 
         var phishingInspections = request.RunPhishingInspection
             ? await InspectUrlsAsync(CollectDistinctUrls(request.TargetUrl, extractedIocs), ct).ConfigureAwait(false)
@@ -908,7 +909,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var analysisResult = sample.Result;
         var safeFileName = analysisResult.FileName;
         var artifacts = analysisResult.WithAttachments().ToList();
-        var sampleIocs = artifacts.Select(BuildSampleIocs).Aggregate(MergeIocs);
+        var sampleIocs = CollectIndicators(artifacts);
 
         // An email is about its links and attachments. Nobody else has seen the hash of the message itself.
         var lookup = analysisResult.Email is null
@@ -928,7 +929,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             var updatedCase = await _store.UpdateCaseAsync(
                 sample.CaseId,
-                c => WithEvidence(c with { ExtractedIocs = MergeIocs(c.ExtractedIocs, sampleIocs) }, artifacts, inspections, cyberbroReport)
+                c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]) }, artifacts, inspections, cyberbroReport)
                     .WithActivity(actor, $"Analysed {safeFileName}: {analysisResult.Verdict}"),
                 ct).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException($"Investigation case '{sample.CaseId}' was not found.");
@@ -1158,49 +1159,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return analysis.Email is null ? [] : [.. analysis.WithAttachments()];
     }
 
-    private List<ExtractedIoc> BuildSampleIocs(StaticArtifactAnalysisResult analysis)
-    {
-        if (analysis.Sha256.Length == 0)
+    /// <summary>The hashes of all files first, because they identify the evidence, then what was found inside.</summary>
+    private List<ExtractedIoc> CollectIndicators(IReadOnlyList<StaticArtifactAnalysisResult> artifacts) => IndicatorLimits.Merge(
+        // A message inside an Outlook message is not a file and has no hashes
+        [artifacts.Where(a => a.Sha256.Length > 0).SelectMany(a => new ExtractedIoc[]
         {
-            // A message inside an Outlook message, which is not a file
-            return [.. analysis.CarvedIocs];
-        }
-
-        var list = new List<ExtractedIoc>
-        {
-            new(IocType.Sha256, analysis.Sha256, _iocExtractor.Defang(analysis.Sha256)),
-            new(IocType.Sha1, analysis.Sha1, _iocExtractor.Defang(analysis.Sha1)),
-            new(IocType.Md5, analysis.Md5, _iocExtractor.Defang(analysis.Md5))
-        };
-
-        return MergeIocs(list, analysis.CarvedIocs);
-    }
-
-    private static List<ExtractedIoc> MergeIocs(
-        IReadOnlyList<ExtractedIoc> existing,
-        IReadOnlyList<ExtractedIoc> incoming)
-    {
-        var merged = new List<ExtractedIoc>(existing.Count + incoming.Count);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var ioc in existing)
-        {
-            if (seen.Add($"{ioc.Type}:{ioc.Value}"))
-            {
-                merged.Add(ioc);
-            }
-        }
-
-        foreach (var ioc in incoming)
-        {
-            if (seen.Add($"{ioc.Type}:{ioc.Value}"))
-            {
-                merged.Add(ioc);
-            }
-        }
-
-        return merged;
-    }
+            new(IocType.Sha256, a.Sha256, _iocExtractor.Defang(a.Sha256)),
+            new(IocType.Sha1, a.Sha1, _iocExtractor.Defang(a.Sha1)),
+            new(IocType.Md5, a.Md5, _iocExtractor.Defang(a.Md5))
+        }), .. artifacts.Select(a => a.CarvedIocs)]);
 
     /// <summary>
     /// Chooses the links to inspect. Links to well-known platforms come last, and so do further links to the same host, so

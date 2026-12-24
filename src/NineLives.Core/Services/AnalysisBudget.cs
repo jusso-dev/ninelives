@@ -17,6 +17,7 @@ internal sealed class AnalysisBudget
 
     public int FilesLeft { get; set; } = MaxFiles;
     public int BytesLeft { get; private set; } = MaxBytes;
+    public int IndicatorsLeft { get; set; } = IndicatorLimits.MaxPerUpload;
 
     /// <summary>A safety net. The other limits are meant to be reached first.</summary>
     public bool IsOutOfTime => Stopwatch.GetElapsedTime(_started) > MaxDuration;

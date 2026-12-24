@@ -533,6 +533,7 @@
   }
 
   const INDICATORS_SHOWN = 100;
+  const MAX_INDICATORS_PER_TYPE = 2000;
   let allIndicatorsShownFor = null;
 
   /** Finds what threat intelligence and the link inspections said about each indicator, strongest opinion first. */
@@ -1062,6 +1063,10 @@
     }
     const inspections = caseData.phishingInspections || [];
     const links = (caseData.extractedIocs || []).filter((ioc) => ioc.type === "Url").length;
+    const perType = Object.groupBy(caseData.extractedIocs || [], (ioc) => ioc.type);
+    for (const [type, iocs] of Object.entries(perType)) {
+      if (iocs.length >= MAX_INDICATORS_PER_TYPE) gaps.push(`Only the first ${iocs.length} indicators of the type ${INDICATOR_LABELS[type] || type} are kept.`);
+    }
     if (links > inspections.length) gaps.push(`${links - inspections.length} of ${pluralise(links, "link")} not opened.`);
     const unreachable = inspections.filter((inspection) => !inspection.httpStatusCode).length;
     if (unreachable) gaps.push(`${pluralise(unreachable, "link")} did not answer, so the page itself was not seen.`);

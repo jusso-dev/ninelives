@@ -85,11 +85,9 @@ public sealed partial class StaticArtifactAnalyzer
         var origin = string.Join('\n', isForged ? string.Empty : $"{sender.Address}\n{ReadAddress(email.Header("Return-Path")).Address}", replyTo.Address,
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
-        var iocs = _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{string.Join('\n', links.Select(l => l.Target))}\n{origin}")
-            .Concat(attachments.SelectMany(a => a.CarvedIocs))
-            .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
-            .DistinctBy(ioc => (ioc.Type, ioc.Value))
-            .ToList();
+        var iocs = IndicatorLimits.Merge([
+            _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{string.Join('\n', links.Select(l => l.Target))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))),
+            .. attachments.Select(a => a.CarvedIocs)]);
 
         riskScore = Math.Clamp(riskScore, 0, 100);
         return new StaticArtifactAnalysisResult(
