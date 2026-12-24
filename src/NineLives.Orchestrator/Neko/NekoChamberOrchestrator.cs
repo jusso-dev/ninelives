@@ -229,8 +229,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         AuditActor actor,
         CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
-
         using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
@@ -311,8 +309,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         bool terminateUpstreamSession = false,
         CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
-
         using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)
@@ -405,8 +401,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         AuditActor actor,
         CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
-
         using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         if (chamber is null)

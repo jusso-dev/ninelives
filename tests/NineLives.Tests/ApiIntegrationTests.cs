@@ -49,6 +49,28 @@ public sealed class ApiIntegrationTests : IClassFixture<ApiIntegrationTests.Nine
         Assert.Contains("max-age=", GetSingleHeader(response, "Strict-Transport-Security"));
     }
 
+    [Theory]
+    [InlineData("burn")]
+    [InlineData("quarantine")]
+    [InlineData("release")]
+    [InlineData("token")]
+    public async Task ChamberThatCannotExist_IsNotFoundInsteadOfAServerError(string action)
+    {
+        using var client = CreateIsolatedClient();
+        using var signIn = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login", new DevLoginRequest("admin@corp.local", null, [NineLivesRoles.PlatformAdmin]), NineLivesJsonContext.Default.DevLoginRequest);
+        var token = (await signIn.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"];
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/chambers/%20/{action}")
+        {
+            Headers = { Authorization = new("Bearer", token) },
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        };
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     [Fact]
     public async Task SamlMetadataEndpoint_ReturnsValidSpMetadataXml()
     {
