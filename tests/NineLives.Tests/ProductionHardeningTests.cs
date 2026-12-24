@@ -524,6 +524,9 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     [InlineData("203.0.113.7", "198.51.100.1", "203.0.113.7")] // proxy-appended value wins over a forwarded client header
     [InlineData("not-an-ip", "203.0.113.7", "203.0.113.7")]
     [InlineData("not-an-ip", null, "10.219.1.4")]
+    [InlineData("198.51.100.1, 203.0.113.7:51044, 10.219.1.2:443", null, "203.0.113.7")] // Azure Application Gateway adds ports
+    [InlineData("2001:db8::7", null, "2001:db8::7")]
+    [InlineData("[2001:db8::7]:51044", null, "2001:db8::7")]
     public void ClientIp_UsesTheHopReportedByTheTrustedProxy(string forwardedFor, string? realIp, string expected)
     {
         var context = new DefaultHttpContext();
@@ -535,6 +538,33 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         }
 
         Assert.Equal(expected, NineLivesAuthMiddleware.ResolveClientIp(context, ["10.219.1.0/28"]));
+    }
+
+    [Theory]
+    [InlineData("soar.contoso.example", "https://soar.contoso.example", true)]
+    [InlineData("soar.contoso.example:8443", "https://soar.contoso.example:8443", true)]
+    [InlineData("soar.contoso.example", "https://soar.contoso.example:8443", false)] // another service on the same machine
+    [InlineData("soar.contoso.example:8443", "https://soar.contoso.example", false)]
+    [InlineData("soar.contoso.example", "https://soar.contoso.example.evil.example", false)]
+    [InlineData("soar.contoso.example", "null", false)]
+    public async Task ChangeSentByABrowser_MustComeFromThisSiteIncludingItsPort(string host, string origin, bool allowed)
+    {
+        var passed = false;
+        var middleware = new CsrfOriginValidationMiddleware(
+            _ => { passed = true; return Task.CompletedTask; },
+            Options.Create(new NineLivesSecurityOptions { SessionCookieName = "session" }),
+            NullLogger<CsrfOriginValidationMiddleware>.Instance);
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/v1/cases";
+        context.Request.Host = new HostString(host);
+        context.Request.Headers.Cookie = "session=x";
+        context.Request.Headers.Origin = origin;
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(allowed, passed);
+        Assert.Equal(allowed ? 200 : 403, context.Response.StatusCode);
     }
 
     [Theory]

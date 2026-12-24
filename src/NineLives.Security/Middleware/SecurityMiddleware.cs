@@ -576,11 +576,13 @@ public sealed class NineLivesAuthMiddleware
 
         for (var i = hops.Length - 1; i >= 0; i--)
         {
-            if (!IPAddress.TryParse(hops[i], out var hop))
+            // Some proxies, such as Azure Application Gateway, append the client's port
+            if (!IPEndPoint.TryParse(hops[i], out var endpoint))
             {
                 break;
             }
 
+            var hop = endpoint.Address;
             furthestTrustedHop = Normalize(hop).ToString();
             if (!IsTrustedProxy(hop, trustedProxyCidrs))
             {
@@ -735,12 +737,11 @@ public sealed class CsrfOriginValidationMiddleware
                 context.Request.Host.HasValue)
             {
                 var requestHost = context.Request.Host;
-                if (string.Equals(originUri.Host, requestHost.Host, StringComparison.OrdinalIgnoreCase))
+                // Another port is another site, but the browser sends it the same cookies
+                if (string.Equals(originUri.Host, requestHost.Host, StringComparison.OrdinalIgnoreCase) &&
+                    (requestHost.Port is { } port ? originUri.Port == port : originUri.IsDefaultPort))
                 {
-                    if (!requestHost.Port.HasValue || originUri.Port == requestHost.Port.Value)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
         }
