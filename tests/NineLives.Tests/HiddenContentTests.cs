@@ -42,6 +42,30 @@ public sealed class HiddenContentTests
     public void PageThatOnlyRedirectsWithAScript_IsFollowed(string html) =>
         Assert.Equal(Address, PageInspector.Inspect(html, new Uri("https://hacked.example/")).RefreshTarget);
 
+    /// <summary>One element in front decides where all addresses without a site lead.</summary>
+    [Fact]
+    public void FormBehindABaseAddress_GoesToThatSite()
+    {
+        const string form = "<!doctype html><title>x</title><base href='https://collect.phish-test.sbs/'>";
+        var links = string.Concat(Enumerable.Repeat("<a href='x'>y</a>", 3000));
+
+        Assert.All([form, form + links], start =>
+            Assert.Contains(Analyze("a.html", $"{start}<form action='p.php'><input type='password'></form>").Findings, f => f.Contains("to another site, 'collect.phish-test.sbs'")));
+    }
+
+    /// <summary>It is a part of every link, so a megabyte of it would become gigabytes.</summary>
+    [Fact]
+    public void LongBaseAddress_IsNotMultiplied()
+    {
+        var page = $"<base href='https://a.example/{new string('a', 1_000_000)}/'>{string.Concat(Enumerable.Repeat("<a href='x'>y</a>", 1900))}";
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.html", $"<!doctype html>{page}").Verdict);
+        Assert.Contains(Analyze("a.eml", $"From: a@b.example\nTo: c@d.example\nSubject: x\nContent-Type: text/html\n\n{page}").Findings, f => f.Contains("more links") && AnalysisGap.IsIn(f));
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 300_000_000);
+    }
+
     [Fact]
     public void ScriptOnAnOrdinaryPage_IsNotTakenForARedirect()
     {

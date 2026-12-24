@@ -10,7 +10,7 @@ namespace NineLives.Core.Services;
 internal sealed record HtmlLink(string Target, string Text);
 
 /// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
-/// <param name="HasMoreLinks">There are more links than are read.</param>
+/// <param name="HasMoreLinks">There are more links than are read, or it is not known where they lead.</param>
 /// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
 internal sealed record HtmlContents(
     string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, bool HasMoreLinks = false);
@@ -20,6 +20,9 @@ internal static class HtmlReader
 {
     private const int MaxLinks = 2000;
     private const int MaxLinkText = 500;
+
+    // It becomes a part of every link, so a long one would multiply the size of the page
+    private const int MaxBaseAddress = 2048;
 
     public static HtmlContents Read(string html)
     {
@@ -47,22 +50,23 @@ internal static class HtmlReader
             linkText.Clear();
         }
 
+        // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
+        string Resolve(string target)
+        {
+            var address = string.Concat(target.Where(ch => !char.IsControl(ch))).Trim();
+            return address.Length > 0 && baseAddress is not null && Uri.TryCreate(baseAddress, address, out var resolved) ? resolved.AbsoluteUri : address;
+        }
+
         void Add(string target, string shown)
         {
-            // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
-            var address = string.Concat(target.Where(ch => !char.IsControl(ch))).Trim();
-            hasMoreLinks |= address.Length > 0 && links.Count >= MaxLinks;
-            if (address.Length == 0 || links.Count >= MaxLinks)
+            if (links.Count >= MaxLinks)
             {
-                return;
+                hasMoreLinks |= !string.IsNullOrWhiteSpace(target);
             }
-
-            if (baseAddress is not null && Uri.TryCreate(baseAddress, address, out var resolved))
+            else if (Resolve(target) is { Length: > 0 } address)
             {
-                address = resolved.AbsoluteUri;
+                links.Add(new HtmlLink(address, Words(shown)));
             }
-
-            links.Add(new HtmlLink(address, Words(shown)));
         }
 
         for (var position = 0; position < html.Length;)
@@ -101,6 +105,9 @@ internal static class HtmlReader
                 case "/a":
                     CloseLink();
                     break;
+                case "base" when tag["href"] is { Length: > MaxBaseAddress }:
+                    hasMoreLinks = true;
+                    break;
                 case "base" when Uri.TryCreate(tag["href"], UriKind.Absolute, out var address):
                     baseAddress ??= address;
                     break;
@@ -115,7 +122,7 @@ internal static class HtmlReader
                     Add(tag["action"] ?? string.Empty, string.Empty);
                     if (tag["action"] is { Length: > 0 } action && formTargets.Count < MaxLinks)
                     {
-                        formTargets.Add(action.Trim());
+                        formTargets.Add(Resolve(action));
                     }
 
                     break;
