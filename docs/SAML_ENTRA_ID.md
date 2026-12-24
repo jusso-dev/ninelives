@@ -104,7 +104,7 @@ SAML2_APP_ROLE_PREFIX=NineLives.
 SAML2_DEFAULT_ROLE=SocViewer
 ```
 
-4. Map Entra ID Security Group Object IDs to NineLives RBAC roles via environment variables (in `docker-compose.override.yml` or `.env`):
+4. Map Entra ID Security Group Object IDs to NineLives RBAC roles in `docker-compose.override.yml`, because `.env` cannot set variables whose name contains the group ID. Compose loads this file by itself only when you pass no `-f` option. Otherwise add `-f docker-compose.override.yml` after the other files:
 
 ```yaml
 services:
@@ -123,14 +123,15 @@ services:
 `Saml2Options.IdpSigningCertificatesPem` accepts a **list** of pinned X.509 certificates. To rotate an expiring Entra ID SAML signing certificate without analyst downtime:
 
 1. In Entra ID, create the **new** SAML signing certificate (keep it inactive until deployed to NineLives).
-2. Add the new Base64 PEM certificate as index `1` alongside the active certificate at index `0`:
-   ```yaml
-   Saml2__IdpSigningCertificatesPem__0: "${OLD_CERT_PEM}"
-   Saml2__IdpSigningCertificatesPem__1: "${NEW_CERT_PEM}"
+2. Add the new PEM certificate alongside the active one in `.env`:
+   ```dotenv
+   SAML2_IDP_SIGNING_CERT_PEM=<current certificate>
+   SAML2_IDP_SIGNING_CERT_PEM_NEXT=<new certificate>
    ```
+   In `docker-compose.homelab.yml` the variables are `SAML2_IDP_CERT_PEM` and `SAML2_IDP_CERT_PEM_NEXT`.
 3. Restart `ninelives-api` so both certificates are trusted simultaneously.
 4. Activate the new signing certificate in Entra ID and test SSO login.
-5. Remove the old certificate (`__0`), shift the new certificate to `__0`, and restart `ninelives-api`.
+5. Move the new certificate to `SAML2_IDP_SIGNING_CERT_PEM`, clear `SAML2_IDP_SIGNING_CERT_PEM_NEXT`, and restart `ninelives-api`.
 
 ## 5. Local Development Testing with `test-saml-idp`
 

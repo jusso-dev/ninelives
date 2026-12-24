@@ -38,7 +38,7 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `ClockSkewSeconds` | `120` | Allowed clock skew when validating `NotBefore` / `NotOnOrAfter`. |
 | `AuthnRequestTtlMinutes` | `10` | Expiry window for pending SP-initiated `InResponseTo` request IDs. |
 | `AllowIdpInitiated` | `false` | Keep `false` in production to enforce SP-initiated `InResponseTo` correlation. |
-| `RequireMappedRole` | `false` *(code default)* / `true` *(production)* | Fail closed (`401`) if a SAML user matches zero `GroupToRoleMap`, `AppRolePrefix`, or direct role claims. |
+| `RequireMappedRole` | `false` *(code default)* / `true` *(production Compose)* | Fail closed (`401`) if a SAML user matches zero `GroupToRoleMap`, `AppRolePrefix`, or direct role claims. |
 | `AppRolePrefix` | `NineLives.` | Prefix stripped from Entra ID App Role claims (e.g., `NineLives.DetonationOperator`). |
 | `DefaultRole` | `SocViewer` | Fallback role used only when `RequireMappedRole=false`. |
 | `GroupToRoleMap__<GUID>` | `{}` | Maps Entra ID Security Group Object GUIDs or group names to NineLives RBAC roles. |

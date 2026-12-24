@@ -4,11 +4,18 @@
 
 name: ninelives
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
 services:
   caddy:
     image: caddy:2-alpine
     container_name: ninelives-caddy
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "4445:4445"
     volumes:
@@ -37,6 +44,7 @@ services:
     image: ninelives-api:homelab
     container_name: ninelives-api
     restart: unless-stopped
+    logging: *default-logging
     read_only: true
     cap_drop:
       - ALL
@@ -65,6 +73,7 @@ services:
       Saml2__IdpSsoUrl: "${SAML2_IDP_SSO_URL:-https://homelab.tail073805.ts.net:8444/application/saml/msak/sso/binding/redirect/}"
       Saml2__IdpSloUrl: "${SAML2_IDP_SLO_URL:-https://homelab.tail073805.ts.net:8444/application/saml/msak/}"
       Saml2__IdpSigningCertificatesPem__0: "${SAML2_IDP_CERT_PEM:?Set BlakID public X.509 cert PEM in .env}"
+      Saml2__IdpSigningCertificatesPem__1: "${SAML2_IDP_CERT_PEM_NEXT:-}"
       Saml2__DefaultRole: "${SAML2_DEFAULT_ROLE:-PlatformAdmin}"
       Saml2__GroupToRoleMap__admins: "PlatformAdmin"
       Saml2__GroupToRoleMap__soc_operators: "DetonationOperator"
@@ -110,17 +119,22 @@ services:
       Storage__SqliteConnectionString: "Data Source=/data/ninelives.db;Cache=Shared"
       Storage__AuditLogExportPath: "/data/audit.jsonl"
     depends_on:
-      - docker-proxy
-      - cyberbro
+      cyberbro:
+        condition: service_started
+      docker-proxy:
+        condition: service_started
+        required: false
     networks:
       - frontend_net
       - internal_net
+      - docker_api_net
       - kasm_default_network
 
   cyberbro:
     image: ghcr.io/stanfrbd/cyberbro:latest
     container_name: ninelives-cyberbro
     restart: unless-stopped
+    logging: *default-logging
     environment:
       FLASK_HOST: "0.0.0.0"
       FLASK_PORT: "5000"
@@ -137,10 +151,13 @@ services:
       - internal_net
       - cti_egress_net
 
+  # Only for the legacy Neko backend (KASM_ENABLED=false): `--profile neko`
   docker-proxy:
+    profiles: [neko]
     image: tecnativa/docker-socket-proxy:latest
     container_name: ninelives-docker-proxy
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -169,12 +186,13 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - internal_net
+      - docker_api_net
 
   egress-proxy:
     image: ubuntu/squid:latest
     container_name: ninelives-egress-proxy
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - ninelives_egress_logs:/var/log/squid
@@ -207,6 +225,13 @@ networks:
     ipam:
       config:
         - subnet: 10.219.2.0/28
+  # Container creation is root-equivalent on the host, so only the API and the socket proxy join this network
+  docker_api_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.219.5.0/28
   detonation_net:
     name: ninelives_detonation_net
     driver: bridge
