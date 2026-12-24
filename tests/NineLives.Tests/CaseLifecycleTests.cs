@@ -177,6 +177,14 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal((ThreatVerdict.Malicious, 90), (updated!.Verdict, Assert.Single(updated.PhishingInspections).RiskScore));
         Assert.EndsWith(": Unknown", updated.Activity![^1].Summary);
 
+        // One harmless link out of two
+        id = await SeedAsync("Two links", ThreatVerdict.Unknown);
+        await Store.UpdateCaseAsync(id, c => c with { ExtractedIocs = [new(IocType.Url, "https://phish.example/", ""), new(IocType.Url, "https://other.example/", "")] });
+        updated = await workflow.AddCheckToCaseAsync(id, analyst, inspection: Inspection(ThreatVerdict.Benign, 0, 200));
+        Assert.Equal(ThreatVerdict.Unknown, updated!.Verdict);
+        updated = await workflow.AddCheckToCaseAsync(id, analyst, inspection: Inspection(ThreatVerdict.Benign, 0, 200) with { OriginalUrl = "https://other.example/" });
+        Assert.Equal(ThreatVerdict.Benign, updated!.Verdict);
+
         // One harmless indicator out of two
         id = await SeedAsync("Two indicators");
         await Store.UpdateCaseAsync(id, c => c with { ExtractedIocs = [.. c.ExtractedIocs, new(IocType.Domain, "cdn.example", "cdn[.]example"), new(IocType.Cve, "CVE-2026-1", "CVE-2026-1")] });

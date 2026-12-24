@@ -807,10 +807,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             c =>
             {
                 var answered = lookup is { Completed: true } ? lookup with { SkippedIndicatorCount = CountNotLookedUp(c, lookup) } : lookup;
-                return WithEvidence(c, [], inspection is null ? [] : [inspection], answered).WithActivity(ResolveActor(principal), string.Join(". ", activity));
+                var checkedCase = WithEvidence(c, [], inspection is null ? [] : [inspection], answered);
+                if (c.Verdict == ThreatVerdict.Unknown && checkedCase.Verdict == ThreatVerdict.Benign && HasUnopenedLinks(checkedCase))
+                {
+                    checkedCase = checkedCase with { Verdict = ThreatVerdict.Unknown };
+                }
+
+                return checkedCase.WithActivity(ResolveActor(principal), string.Join(". ", activity));
             },
             CancellationToken.None);
     }
+
+    private static bool HasUnopenedLinks(InvestigationCase investigationCase) =>
+        investigationCase.ExtractedIocs.Any(i => i.Type == IocType.Url && investigationCase.PhishingInspections.All(p => !string.Equals(p.OriginalUrl, i.Value, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>One indicator that is known to be harmless must not make the case look as if all had been checked.</summary>
     private static int CountNotLookedUp(InvestigationCase investigationCase, CyberbroAnalysisReport lookup)
