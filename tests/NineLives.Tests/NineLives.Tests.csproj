@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Samples\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\NineLives.Core\NineLives.Core.csproj" />
     <ProjectReference Include="..\..\src\NineLives.Security\NineLives.Security.csproj" />
     <ProjectReference Include="..\..\src\NineLives.Orchestrator\NineLives.Orchestrator.csproj" />

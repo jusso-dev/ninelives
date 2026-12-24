@@ -107,6 +107,68 @@ public sealed class PdfAnalysisTests
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf("7 0 obj\nstrea#6d data\nendstream\nendobj\n")));
     }
 
+    /// <summary>
+    /// The samples come from qpdf: one document with a link and a script, encrypted in each way there is with an owner
+    /// password only ("--encrypt '' owner 128 --use-aes=y --"). Such a file opens without asking for anything.
+    /// </summary>
+    [Theory]
+    [InlineData("rc4-40")]
+    [InlineData("rc4-128")]
+    [InlineData("rc4-v4")]
+    [InlineData("aes-128")]
+    [InlineData("aes-meta")]
+    [InlineData("aes-r5")]
+    [InlineData("aes-256")]
+    [InlineData("objstm-128")]
+    [InlineData("objstm-256")]
+    public void EncryptedFile_ThatOpensWithoutAPassword_IsReadLikeAnyOther(string sample)
+    {
+        var result = _analyzer.Analyze("a.pdf", Sample(sample));
+
+        Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
+        Assert.Contains(result.CarvedIocs, i => i.Value == Link);
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://script.phish-test.sbs/a");
+        Assert.DoesNotContain(result.Findings, AnalysisGap.IsIn);
+    }
+
+    /// <summary>Readers can disagree about settings that are there twice, so nothing is certain then.</summary>
+    [Fact]
+    public void EncryptedFile_WithAPasswordOrUnclearSettings_IsNotCalledRead()
+    {
+        var sample = Encoding.Latin1.GetString(Sample("aes-128"));
+        string[] files =
+        [
+            Encoding.Latin1.GetString(Sample("locked")),
+            $"{sample}trailer << /Root 1 0 R /Encrypt 9 0 R >>\n",
+            $"{sample}trailer << /Root 1 0 R /#45ncrypt 9 0 R >>\n",
+            $"{sample}8 0 obj\n<< /Filter /Standard >>\nendobj\n",
+            $"{sample}8  0  obj\n<< /Filter /Standard >>\nendobj\n",
+            sample.Replace("/StmF /StdCF", "/StmF /Identity /Stm#46 /StdCF", StringComparison.Ordinal),
+            sample.Replace("/CFM /AESV2", "/CFM /Other", StringComparison.Ordinal),
+            sample.Replace("/StrF /StdCF", "/StrF /StdCF /EFF /Other", StringComparison.Ordinal),
+            sample.Replace("/P -4", "/P -8", StringComparison.Ordinal),
+            sample.Replace("/ID [<", "/ID [<00", StringComparison.Ordinal)
+        ];
+
+        Assert.All(files, file => Assert.Contains(_analyzer.Analyze("a.pdf", Encoding.Latin1.GetBytes(file)).Findings, f => f.StartsWith("The PDF is encrypted", StringComparison.Ordinal)));
+
+        // Settings in a comment are none
+        Assert.DoesNotContain(_analyzer.Analyze("a.pdf", Encoding.Latin1.GetBytes(sample.Replace("/StmF /StdCF", "%/StmF /Identity\n/StmF /StdCF", StringComparison.Ordinal))).Findings, AnalysisGap.IsIn);
+    }
+
+    [Fact]
+    public void StreamLeftOutOfTheEncryption_IsReadAsItIs()
+    {
+        var script = Encoding.ASCII.GetBytes($"app.launchURL('{Link}', true);");
+        var left = _analyzer.Analyze("a.pdf", Pdf(Stream("/Filter [/Crypt] /DecodeParms [<< /Name /Identity >>]", script)));
+        Assert.Contains(left.CarvedIocs, i => i.Value == Link);
+        Assert.DoesNotContain(left.Findings, AnalysisGap.IsIn);
+
+        // Another filter, or something that is no text although it claims not to be encrypted
+        Assert.Contains(_analyzer.Analyze("a.pdf", Pdf(Stream("/Filter /Crypt /DecodeParms << /Name /StdCF >>", script))).Findings, AnalysisGap.IsIn);
+        Assert.Contains(_analyzer.Analyze("a.pdf", Pdf(Stream("/Filter /Crypt", [.. Enumerable.Range(0, 200).Select(i => (byte)(i * 7))]))).Findings, AnalysisGap.IsIn);
+    }
+
     [Fact]
     public void HostileFiles_TakeLittleTimeAndHideNothing()
     {
@@ -122,6 +184,7 @@ public sealed class PdfAnalysisTests
             Pdf(link + string.Concat(Enumerable.Repeat("obj ", 700_000)) + "stream\n"),
             Pdf([.. Encoding.ASCII.GetBytes(link), .. Enumerable.Repeat(Stream("/Filter [/FlateDecode /ASCIIHexDecode /ASCII85Decode]", Deflate(new string('~', 4_000_000))), 500).SelectMany(s => s)]),
             Pdf([.. Encoding.ASCII.GetBytes(link), .. streams]),
+            [.. Sample("rc4-128"), .. Encoding.ASCII.GetBytes($"9 0 obj\n[{string.Concat(Enumerable.Repeat("(A)", 3_000_000))}]\nendobj\n")],
             Pdf([.. Encoding.ASCII.GetBytes(link), .. Enumerable.Repeat(Encoding.ASCII.GetBytes("<</Type/ObjStm/Filter/Fl>>stream\n"), 3000).SelectMany(s => s), .. emptyBlocks])
         ];
 
@@ -133,6 +196,8 @@ public sealed class PdfAnalysisTests
             Assert.Contains(result.CarvedIocs, i => i.Value == Link);
         }
     }
+
+    private static byte[] Sample(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", $"encrypted-{name}.pdf"));
 
     private static byte[] Pdf(string body) => Pdf(Encoding.Latin1.GetBytes(body));
 

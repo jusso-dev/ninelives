@@ -25,6 +25,9 @@ internal static partial class PdfText
 
     // For what the filters read and write along the way. One can produce megabytes that the next one drops.
     private const int MaxWork = 64 * 1024 * 1024;
+
+    // Preparing the decryption takes longer than most strings
+    private const int StringWork = 64;
     private const int MaxDictionaryLength = 64 * 1024;
     private const int MaxStringLength = 64 * 1024;
 
@@ -44,7 +47,10 @@ internal static partial class PdfText
     {
         private readonly StringBuilder _text = new();
         private readonly StringBuilder _scripts = new();
-        private readonly List<(int Start, string Dictionary)> _media = [];
+        private readonly List<(int Start, string Dictionary, (int, int)? Source)> _media = [];
+        private readonly PdfDecryption? _decryption = PdfDecryption.Find(file);
+        private (int Number, int Generation)? _object;
+        private int _settings;
         private int _outputLeft = Math.Min(MaxTotalBytes, Math.Max(0, budget.BytesLeft));
         private int _workLeft = MaxWork;
         private int _unfinishedStrings;
@@ -60,7 +66,7 @@ internal static partial class PdfText
             {
                 var (start, dictionary) = NextStream(position);
                 var objects = file.AsSpan(position, (start < 0 ? file.Length : start) - position);
-                AppendObjects(objects);
+                AppendObjects(objects, isInFile: true);
 
                 // Behind the end of the stream before, there is no other end without a stream that was not recognised
                 _isUnreadable |= objects[Math.Min(position, 1)..].IndexOf("endstream"u8) >= 0;
@@ -71,7 +77,7 @@ internal static partial class PdfText
 
                 if (IsMedia(dictionary))
                 {
-                    _media.Add((start, dictionary));
+                    _media.Add((start, dictionary, _object));
                 }
                 else if (++streams > MaxStreams)
                 {
@@ -79,7 +85,7 @@ internal static partial class PdfText
                 }
                 else
                 {
-                    ReadStream(start, dictionary);
+                    ReadStream(start, dictionary, _object);
                 }
 
                 var end = file.AsSpan(start).IndexOf("endstream"u8);
@@ -89,9 +95,9 @@ internal static partial class PdfText
             // A picture has no text, but nothing keeps a script from using a stream that calls itself a picture. What is
             // left of the budget goes to them, without a note when it is not enough: ordinary files are full of pictures.
             var wasUnreadable = _isUnreadable;
-            foreach (var (start, dictionary) in _media)
+            foreach (var (start, dictionary, source) in _media)
             {
-                ReadStream(start, dictionary);
+                ReadStream(start, dictionary, source);
             }
 
             _isUnreadable = wasUnreadable;
@@ -102,10 +108,20 @@ internal static partial class PdfText
             var text = _text.ToString();
             budget.Take(text.Length + _scripts.Length);
             return new PdfContents(text, _scripts.ToString(),
-                Encryption().IsMatch(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
+                IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !_hasFont ? $"The PDF consists of pictures, which are not read, so text or the address in a QR code {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
                 : null);
+        }
+
+        /// <summary>
+        /// True unless everything was decrypted. Readers go by the last settings, or by those that a table points to, so
+        /// with two of them there is no telling which ones count.
+        /// </summary>
+        private bool IsLocked(string text)
+        {
+            var entries = Encryption().Matches(text);
+            return entries.Count > 0 && (_decryption is null || _settings != 1 || entries.Any(e => e.Value != _decryption.Reference));
         }
 
         /// <summary>Finds the data of the next stream, and the dictionary in front of it with its names decoded.</summary>
@@ -174,17 +190,17 @@ internal static partial class PdfText
 
         private static bool IsMedia(string dictionary) => MediaStream().IsMatch(dictionary);
 
-        private void ReadStream(int start, string dictionary)
+        private void ReadStream(int start, string dictionary, (int, int)? source)
         {
             var isObjectStream = dictionary.Contains("/ObjStm", StringComparison.Ordinal);
             var isComplete = false;
             byte[] decoded = _outputLeft > 0 && _workLeft > 0 && !budget.IsOutOfTime
-                ? Decode(start, dictionary, Math.Min(_outputLeft, MaxStreamBytes), out isComplete)
+                ? Decode(start, dictionary, source, Math.Min(_outputLeft, MaxStreamBytes), out isComplete)
                 : [];
             _isUnreadable |= !isComplete;
             if (isObjectStream)
             {
-                AppendObjects(decoded);
+                AppendObjects(decoded, isInFile: false);
             }
             else if (Encoding.Latin1.GetString(decoded) is var script && !script.Contains("begincmap", StringComparison.Ordinal) && LooksLikeText(decoded) &&
                      ScriptHints.Any(hint => script.Contains(hint, StringComparison.Ordinal)))
@@ -194,9 +210,14 @@ internal static partial class PdfText
             }
         }
 
-        private static bool LooksLikeText(byte[] data)
+        private static bool LooksLikeText(ReadOnlySpan<byte> data)
         {
-            var strange = data.Count(b => b < 0x20 && b is not ((byte)'\r' or (byte)'\n' or (byte)'\t'));
+            var strange = 0;
+            foreach (var value in data)
+            {
+                strange += value < 0x20 && value is not ((byte)'\r' or (byte)'\n' or (byte)'\t') ? 1 : 0;
+            }
+
             return strange <= data.Length / 50;
         }
 
@@ -204,22 +225,46 @@ internal static partial class PdfText
         /// Undoes the filters. Compressed data runs to wherever the compression ends, not to the word "endstream", which
         /// an attacker can place inside it.
         /// </summary>
-        private byte[] Decode(int start, string dictionary, int limit, out bool isComplete)
+        private byte[] Decode(int start, string dictionary, (int, int)? source, int limit, out bool isComplete)
         {
             var data = new ArraySegment<byte>(file, start, file.Length - start);
             var declared = FilterEntry().Match(dictionary);
             var filters = declared.Success ? FilterName().Matches(declared.Value).Select(m => m.Groups[1].Value).ToList() : [];
+
+            // A stream can be left out of the encryption, as the description of a file often is
+            var isLeftOut = _decryption is { HasPlainMetadata: true } && MetadataStream().IsMatch(dictionary);
+            if (filters is ["Crypt", ..] && CryptFilterName().Matches(dictionary).All(m => m.Groups[1].Value == "Identity"))
+            {
+                isLeftOut = true;
+                filters.RemoveAt(0);
+            }
+
+            var isDecrypted = _decryption is not null && !isLeftOut;
+            if (isDecrypted)
+            {
+                var encrypted = UpToEnd(data);
+                _workLeft -= encrypted.Count;
+                if (source is null || _workLeft < 0 || _decryption!.Decrypt(encrypted, source.Value, isString: false) is not { } plain)
+                {
+                    isComplete = false;
+                    return [];
+                }
+
+                data = plain;
+            }
+
             if (filters.Count == 0)
             {
-                var plain = UpToEnd(data);
+                var plain = isDecrypted ? data : UpToEnd(data);
 
                 // The filter can be named somewhere else in the file
-                if (dictionary.Contains("/Filter", StringComparison.Ordinal) || (plain.Count > 1 && plain[0] == 0x78 && (plain[0] << 8 | plain[1]) % 31 == 0))
+                if (!isLeftOut && dictionary.Contains("/Filter", StringComparison.Ordinal) || (plain.Count > 1 && plain[0] == 0x78 && (plain[0] << 8 | plain[1]) % 31 == 0))
                 {
                     return Inflate(data, limit, out isComplete);
                 }
 
-                isComplete = plain.Count <= limit;
+                // Not every reader agrees about what is left out, and to the others this is encrypted
+                isComplete = plain.Count <= limit && (!isLeftOut || LooksLikeText(plain));
                 return plain[..Math.Min(plain.Count, limit)].ToArray();
             }
 
@@ -232,10 +277,10 @@ internal static partial class PdfText
                         data = Inflate(data, limit, out isComplete);
                         break;
                     case "ASCIIHexDecode" or "AHx":
-                        data = DecodeHex(UpToEnd(data));
+                        data = DecodeHex(isDecrypted ? data : UpToEnd(data));
                         break;
                     case "ASCII85Decode" or "A85":
-                        data = DecodeAscii85(UpToEnd(data));
+                        data = DecodeAscii85(isDecrypted ? data : UpToEnd(data));
                         break;
                     default:
                         isComplete = false;
@@ -281,8 +326,10 @@ internal static partial class PdfText
         }
 
         /// <summary>Copies PDF syntax with names and strings decoded. Everything else stays as it is.</summary>
-        private void AppendObjects(ReadOnlySpan<byte> source)
+        /// <param name="isInFile">False for objects from a stream, which are encrypted only as a part of it.</param>
+        private void AppendObjects(ReadOnlySpan<byte> source, bool isInFile)
         {
+            var name = string.Empty;
             source = source[..Math.Min(source.Length, Math.Max(0, _outputLeft))];
             _outputLeft -= source.Length;
             for (var i = 0; i < source.Length;)
@@ -300,8 +347,18 @@ internal static partial class PdfText
 
                 if (current == '(' && _unfinishedStrings < MaxUnfinishedStrings)
                 {
-                    var end = AppendString(source, i + 1);
-                    _unfinishedStrings += end == i + 1 ? 1 : 0;
+                    var value = new List<byte>();
+                    var end = ReadString(source, i + 1, value);
+                    if (end < 0)
+                    {
+                        // Not a string after all, or one that never ends: go on right behind the parenthesis, so it cannot hide the rest
+                        _unfinishedStrings++;
+                        _text.Append('(');
+                        i++;
+                        continue;
+                    }
+
+                    AppendLine(_text, isInFile ? DecryptString([.. value], name) : [.. value]);
                     i = end;
                 }
                 else if (current == '<' && i + 1 < source.Length && source[i + 1] != '<' && _unfinishedStrings < MaxUnfinishedStrings)
@@ -314,7 +371,8 @@ internal static partial class PdfText
                         continue;
                     }
 
-                    AppendLine(_text, DecodeHex(source.Slice(i + 1, end)));
+                    var value = DecodeHex(source.Slice(i + 1, end));
+                    AppendLine(_text, isInFile ? DecryptString(value, name) : value);
                     i += end + 1;
                 }
                 else if (current == '<')
@@ -330,13 +388,19 @@ internal static partial class PdfText
                         end++;
                     }
 
-                    var name = DecodeNames(Encoding.Latin1.GetString(source[i..end]));
+                    name = DecodeNames(Encoding.Latin1.GetString(source[i..end]));
                     _hasFont |= name == "/Font";
                     _text.Append(name);
                     i = end;
                 }
                 else
                 {
+                    if (isInFile && current == 'o' && _decryption is not null && source[i..].StartsWith("obj"u8))
+                    {
+                        _object = ReadObjectNumber(source[..i]);
+                        _settings += _object?.Number == _decryption.ObjectNumber ? 1 : 0;
+                    }
+
                     _text.Append(current);
                     i++;
                 }
@@ -345,68 +409,98 @@ internal static partial class PdfText
             _text.Append('\n');
         }
 
-        private int AppendString(ReadOnlySpan<byte> source, int start)
+        /// <summary>The ID of the file and the settings of the encryption are never encrypted, and neither are signatures.</summary>
+        private byte[] DecryptString(byte[] value, string name)
         {
-            var bytes = new List<byte>();
-            var depth = 1;
-            var i = start;
-            for (; i < source.Length && bytes.Count < MaxStringLength; i++)
+            if (_decryption is null || _object is null || _object.Value.Number == _decryption.ObjectNumber || name == "/ID")
             {
-                var value = source[i];
-                if (value == ')' && --depth == 0)
-                {
-                    AppendLine(_text, [.. bytes]);
-                    return i + 1;
-                }
-
-                if (value == '(')
-                {
-                    depth++;
-                }
-
-                if (value != '\\')
-                {
-                    bytes.Add(value);
-                    continue;
-                }
-
-                if (++i >= source.Length)
-                {
-                    break;
-                }
-
-                switch (source[i])
-                {
-                    case (byte)'n' or (byte)'r' or (byte)'t' or (byte)'b' or (byte)'f':
-                        bytes.Add((byte)' ');
-                        break;
-                    case (byte)'\r':
-                        // A backslash at the end of a line joins it with the next one
-                        i += i + 1 < source.Length && source[i + 1] == '\n' ? 1 : 0;
-                        break;
-                    case (byte)'\n':
-                        break;
-                    case >= (byte)'0' and <= (byte)'7':
-                        var code = 0;
-                        var digits = 0;
-                        for (; digits < 3 && i + digits < source.Length && source[i + digits] is >= (byte)'0' and <= (byte)'7'; digits++)
-                        {
-                            code = code * 8 + source[i + digits] - '0';
-                        }
-
-                        bytes.Add((byte)code);
-                        i += digits - 1;
-                        break;
-                    default:
-                        bytes.Add(source[i]);
-                        break;
-                }
+                return value;
             }
 
-            // Not a string after all, or one that never ends: go on right behind the parenthesis, so it cannot hide the rest
-            _text.Append('(');
-            return start;
+            _workLeft -= StringWork;
+            var plain = _workLeft < 0 ? null : _decryption.Decrypt(value, _object.Value, isString: true);
+            _isUnreadable |= plain is null && name != "/Contents";
+            return plain ?? value;
         }
+
+        /// <summary>Reads the numbers in front of "obj". Returns null behind the end of an object.</summary>
+        private static (int, int)? ReadObjectNumber(ReadOnlySpan<byte> before)
+        {
+            var words = Encoding.Latin1.GetString(before[Math.Max(0, before.Length - 40)..]).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return words.Length >= 2 && int.TryParse(words[^1], NumberStyles.None, CultureInfo.InvariantCulture, out var generation) &&
+                   int.TryParse(words[^2][(words[^2].AsSpan().LastIndexOfAnyExceptInRange('0', '9') + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? (number, generation) : null;
+        }
+    }
+
+    /// <summary>Reads what is behind an opening parenthesis. Returns where the string ends, or -1 when it does not.</summary>
+    internal static int ReadString(ReadOnlySpan<byte> source, int start, List<byte> bytes)
+    {
+        var depth = 1;
+        for (var i = start; i < source.Length && bytes.Count < MaxStringLength; i++)
+        {
+            var value = source[i];
+            if (value == ')' && --depth == 0)
+            {
+                return i + 1;
+            }
+
+            if (value == '(')
+            {
+                depth++;
+            }
+
+            if (value != '\\')
+            {
+                bytes.Add(value);
+                continue;
+            }
+
+            if (++i >= source.Length)
+            {
+                break;
+            }
+
+            switch (source[i])
+            {
+                case (byte)'n':
+                    bytes.Add((byte)'\n');
+                    break;
+                case (byte)'r':
+                    bytes.Add((byte)'\r');
+                    break;
+                case (byte)'t':
+                    bytes.Add((byte)'\t');
+                    break;
+                case (byte)'b':
+                    bytes.Add((byte)'\b');
+                    break;
+                case (byte)'f':
+                    bytes.Add((byte)'\f');
+                    break;
+                case (byte)'\r':
+                    // A backslash at the end of a line joins it with the next one
+                    i += i + 1 < source.Length && source[i + 1] == '\n' ? 1 : 0;
+                    break;
+                case (byte)'\n':
+                    break;
+                case >= (byte)'0' and <= (byte)'7':
+                    var code = 0;
+                    var digits = 0;
+                    for (; digits < 3 && i + digits < source.Length && source[i + digits] is >= (byte)'0' and <= (byte)'7'; digits++)
+                    {
+                        code = code * 8 + source[i + digits] - '0';
+                    }
+
+                    bytes.Add((byte)code);
+                    i += digits - 1;
+                    break;
+                default:
+                    bytes.Add(source[i]);
+                    break;
+            }
+        }
+
+        return -1;
     }
 
     private static ArraySegment<byte> UpToEnd(ArraySegment<byte> data)
@@ -415,7 +509,7 @@ internal static partial class PdfText
         return end < 0 ? data : data[..end];
     }
 
-    private static byte[] DecodeHex(ReadOnlySpan<byte> data)
+    internal static byte[] DecodeHex(ReadOnlySpan<byte> data)
     {
         var output = new List<byte>();
         var high = -1;
@@ -502,7 +596,7 @@ internal static partial class PdfText
         text.Append("(\n").Append(string.Concat(decoded.Select(ch => char.IsControl(ch) ? ' ' : ch))).Append("\n)");
     }
 
-    private static string DecodeNames(string value) => !value.Contains('#')
+    internal static string DecodeNames(string value) => !value.Contains('#')
         ? value
         : EscapedNameCharacter().Replace(value, m => ((char)int.Parse(m.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
 
@@ -521,6 +615,15 @@ internal static partial class PdfText
 
     [GeneratedRegex(@"/Encrypt\s*(?:\d+\s+\d+\s+R|<<)", RegexOptions.CultureInvariant)]
     private static partial Regex Encryption();
+
+    [GeneratedRegex(@"/Encrypt\s*(\d{1,9})\s+(\d{1,5})\s+R", RegexOptions.CultureInvariant)]
+    internal static partial Regex EncryptionEntry();
+
+    [GeneratedRegex(@"/Type\s*/Metadata\b", RegexOptions.CultureInvariant)]
+    private static partial Regex MetadataStream();
+
+    [GeneratedRegex(@"/Name\s*/(\w+)", RegexOptions.CultureInvariant)]
+    private static partial Regex CryptFilterName();
 
     [GeneratedRegex(@"/Predictor\s+(?:[2-9]|1\d)", RegexOptions.CultureInvariant)]
     private static partial Regex Predictor();
