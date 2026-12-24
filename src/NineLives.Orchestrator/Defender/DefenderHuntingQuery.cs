@@ -150,9 +150,9 @@ internal static class DefenderHuntingQuery
             return null;
         }
 
-        if (!WellKnownDomains.Contains(uri.IdnHost))
+        if (!WellKnownDomains.Contains(uri.SafeHost()))
         {
-            return uri.IdnHost;
+            return uri.SafeHost();
         }
 
         return uri.AbsolutePath.Length > 1 ? uri.GetLeftPart(UriPartial.Path) : null;

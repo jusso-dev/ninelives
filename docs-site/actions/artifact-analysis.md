@@ -24,7 +24,7 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 
 ## Reported Emails
 
-Upload a reported email as an **`.eml`** file, the format that new Outlook, Outlook on the web, Gmail and Apple Mail save. When a user forwarded the original as an attachment, upload the forwarded email: NineLives analyses the original inside it.
+Upload a reported email as an **`.eml`** file, which new Outlook, Outlook on the web, Gmail and Apple Mail save, or as an **`.msg`** file from classic Outlook. When a user forwarded the original as an attachment, upload the forwarded email: NineLives analyses the original inside it.
 
 NineLives reads the email the way its recipient sees it:
 
@@ -42,7 +42,7 @@ NineLives reads the email the way its recipient sees it:
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 
-Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. Outlook's own `.msg` format is not decoded yet, so save the email as `.eml`.
+Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. Messages sent inside your organisation have no such header, and neither do messages that a user copied into a new one.
 
 ## What `StaticArtifactAnalyzer` Computes
 
@@ -50,12 +50,12 @@ Every upload passes through five deterministic in-memory analysis stages:
 
 1. **Cryptographic Fingerprints**: Computes lowercase `SHA-256`, `SHA-1`, and `MD5` digests.
 2. **Magic-Byte File Type & Masquerading Detection**:
-   - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
+   - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, audio and video, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
    - Lists ZIP files and Office documents without extracting them, including password-protected ones, and reads the external links, templates and objects of Office documents.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:
    - Calculates byte-frequency Shannon entropy (`0.0` to `8.0` bits/byte).
-   - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads. Formats that are compressed by design, such as PDF, ZIP and images, are exempt.
+   - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads. Formats that are compressed by design, such as PDF, ZIP, images and video, are exempt.
 4. **Printable String & IoC Carving**:
    - Scans the first 3 MiB and the last 1 MiB of a file (all of it up to 4 MiB) for ASCII and UTF-16 strings and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.

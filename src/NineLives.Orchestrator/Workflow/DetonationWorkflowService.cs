@@ -797,7 +797,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         // An email is about its links and attachments. Nobody else has seen the hash of the message itself.
         var lookup = analysisResult.Email is null
             ? analysisResult.Sha256
-            : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
+            : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Where(h => h.Length > 0).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
         var lookingUp = request.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
         var inspections = request.RunPhishingInspection && analysisResult.Email is not null
             ? await InspectUrlsAsync(CollectDistinctUrls(null, sampleIocs), ct).ConfigureAwait(false)
@@ -1056,6 +1056,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     private List<ExtractedIoc> BuildSampleIocs(StaticArtifactAnalysisResult analysis)
     {
+        if (analysis.Sha256.Length == 0)
+        {
+            // A message inside an Outlook message, which is not a file
+            return [.. analysis.CarvedIocs];
+        }
+
         var list = new List<ExtractedIoc>
         {
             new(IocType.Sha256, analysis.Sha256, _iocExtractor.Defang(analysis.Sha256)),
@@ -1103,7 +1109,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             .Where(ioc => ioc.Type == IocType.Url && !string.IsNullOrWhiteSpace(ioc.Value))
             .Select(ioc =>
             {
-                var host = Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) ? uri.IdnHost : string.Empty;
+                var host = Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) ? uri.SafeHost() : string.Empty;
                 return (ioc.Value, Rank: (hosts.Add(host) ? 0 : 1) + (WellKnownDomains.Contains(host) ? 2 : 0));
             })
             .ToList();

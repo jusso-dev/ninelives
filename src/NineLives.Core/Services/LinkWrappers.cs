@@ -29,7 +29,7 @@ internal static partial class LinkWrappers
 
     private static string? Original(Uri uri, string url)
     {
-        var host = uri.IdnHost;
+        var host = uri.SafeHost();
         if (WellKnownDomains.IsWithin(host, ["safelinks.protection.outlook.com", "safelinks.protection.office365.us"]))
         {
             return Query(uri, "url");

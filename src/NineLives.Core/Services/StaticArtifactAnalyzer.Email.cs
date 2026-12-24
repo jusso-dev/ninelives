@@ -7,18 +7,20 @@ namespace NineLives.Core.Services;
 public sealed partial class StaticArtifactAnalyzer
 {
     private const string EmailType = "Email Message";
+    private const string OutlookEmailType = "Outlook Email Message";
     private const int MaxAttachments = 20;
     private const int MaxNesting = 3;
 
     private StaticArtifactAnalysisResult AnalyzeEmail(
         string fileName,
-        ReadOnlySpan<byte> content,
+        string detectedType,
+        long size,
+        ParsedEmail email,
         (string Sha256, string Sha1, string Md5) hashes,
         double entropy,
         DateTimeOffset analyzedAt,
         int depth)
     {
-        var email = EmailParser.Parse(content);
         var html = HtmlReader.Read(email.Html);
         var links = html.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }).ToList();
         var sender = ReadAddress(email.Header("From"));
@@ -45,8 +47,10 @@ public sealed partial class StaticArtifactAnalyzer
         var attachments = new List<StaticArtifactAnalysisResult>();
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
-            var result = Analyze(attachment.Name, attachment.Content, depth + 1);
-            if (result is { DetectedFileType: "Image", Verdict: ThreatVerdict.Benign })
+            var result = attachment.Message is null
+                ? Analyze(attachment.Name, attachment.Content, depth + 1)
+                : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1);
+            if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign })
             {
                 continue;
             }
@@ -76,7 +80,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         riskScore = Math.Clamp(riskScore, 0, 100);
         return new StaticArtifactAnalysisResult(
-            fileName, content.Length, hashes.Sha256, hashes.Sha1, hashes.Md5, EmailType, entropy, IsHighEntropy: false,
+            fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore), analyzedAt,
             new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication),
             Attachments: attachments);
@@ -136,12 +140,12 @@ public sealed partial class StaticArtifactAnalyzer
             if (link.Text.Length is 0 or > 300 || link.Text.Contains(' ') || link.Text.Contains('@') ||
                 !Uri.TryCreate(link.Target, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") ||
                 _iocExtractor.Extract(link.Text).FirstOrDefault(i => i.Type == IocType.Domain) is not { } shown ||
-                PhishingInspector.GetRegistrableDomain(shown.Value) == PhishingInspector.GetRegistrableDomain(target.IdnHost))
+                PhishingInspector.GetRegistrableDomain(shown.Value) == PhishingInspector.GetRegistrableDomain(target.SafeHost()))
             {
                 continue;
             }
 
-            deceptive.Add($"{shown.Value} opens {target.IdnHost}");
+            deceptive.Add($"{shown.Value} opens {target.SafeHost()}");
             namesKnownSite |= WellKnownDomains.Contains(shown.Value);
         }
 

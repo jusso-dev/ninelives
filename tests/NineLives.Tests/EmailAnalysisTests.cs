@@ -6,9 +6,12 @@ using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
+using NineLives.Orchestrator.Defender;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -240,6 +243,29 @@ public sealed class EmailAnalysisTests
         Assert.Equal(["pasted-email", "invoice.pdf.js"], opened.ArtifactAnalyses.Select(a => a.FileName));
         Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://paypal-login.invalid/verify");
         Assert.DoesNotContain(opened.ExtractedIocs, i => i.Value.Contains("contoso.com"));
+    }
+
+    /// <summary>.NET accepts these as addresses but throws when asked for the host.</summary>
+    [Theory]
+    [InlineData("https://bad\uFFFDhost.example/login")]
+    [InlineData("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fbad%EF%BF%BDhost.example%2F")]
+    public async Task LinkWithAnImpossibleHost_DoesNotStopTriage(string link)
+    {
+        await using var factory = new ApiFactory();
+        using var client = await SignInAsync(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/cases", new CreateCaseRequest("Odd link", $"See {link} and https://other.invalid/x", null, null, RunCyberbro: false), NineLivesJsonContext.Default.CreateCaseRequest);
+        var opened = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+
+        Assert.Contains(opened.ExtractedIocs, i => i.Value.StartsWith("https://bad", StringComparison.Ordinal));
+        Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://other.invalid/x");
+        // The steps that follow later: hunting, choosing what to block or publish, and reading intelligence results
+        Assert.NotNull(DefenderHuntingQuery.Build(opened.ExtractedIocs, new SsrfGuard()));
+        var policy = factory.Services.GetRequiredService<IIndicatorPolicy>();
+        Assert.All(opened.ExtractedIocs, ioc => Assert.NotEqual(string.Empty, policy.GetRefusal(ioc)));
+        Assert.NotNull(policy.SelectPublishable(opened with { Verdict = ThreatVerdict.Malicious }));
+        Assert.Equal("text/html", (await client.GetAsync($"/cases/{opened.CaseId}")).Content.Headers.ContentType!.MediaType);
     }
 
     private static async Task<HttpClient> SignInAsync(ApiFactory factory)

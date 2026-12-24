@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
-internal sealed record EmailAttachment(string Name, byte[] Content);
+/// <param name="Message">Set for a message inside an Outlook message, which is not stored as a file of its own.</param>
+internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail? Message = null);
 
 /// <param name="Headers">In order. A server adds its headers above those that the sender wrote.</param>
 /// <param name="PlainText">Decoded text parts.</param>
@@ -45,10 +46,18 @@ internal static partial class EmailParser
         var parts = new Parts();
         var headers = ReadPart(raw, 0, raw.Length, depth: 0, parts);
         return new ParsedEmail(
-            // Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name
-            headers.Select(h => (h.Name, string.Concat(DecodeWords(h.Value).Select(ch => IsVisible(ch) ? ch : ' ')))).ToList(),
+            headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value)))).ToList(),
             parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments);
     }
+
+    /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
+    internal static List<(string Name, string Value)> ReadHeaderText(string text) =>
+        ReadHeaders(text, 0, text.Length, out _)
+            .Select(h => (h.Name, OnOneLine(h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value) : h.Value)))
+            .ToList();
+
+    /// <summary>Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name.</summary>
+    private static string OnOneLine(string value) => string.Concat(value.Select(ch => IsVisible(ch) ? ch : ' '));
 
     internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;
 

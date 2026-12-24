@@ -1497,7 +1497,7 @@
           subGrid.append(
             createMetaItem("Filename", art.containedIn ? `${art.fileName} (attached to ${art.containedIn})` : art.fileName),
             createMetaItem("File Type & Size", `${art.detectedFileType} (${formatBytes(art.sizeBytes)})`),
-            createMetaItem("SHA-256", art.sha256, true),
+            createMetaItem("SHA-256", art.sha256 || "—", true),
             createMetaItem("Shannon Entropy", `${Number(art.shannonEntropy || 0).toFixed(2)}${art.isHighEntropy ? " (High)" : ""}`, true)
           );
           artSection.appendChild(subGrid);

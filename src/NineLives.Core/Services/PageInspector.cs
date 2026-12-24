@@ -18,7 +18,7 @@ internal static partial class PageInspector
         var page = HtmlReader.Read(html);
         var findings = new List<string>();
         var score = 0;
-        var site = PhishingInspector.GetRegistrableDomain(address.IdnHost);
+        var site = PhishingInspector.GetRegistrableDomain(address.SafeHost());
         var title = page.Title.Length > MaxTitleLength ? page.Title[..MaxTitleLength] : page.Title;
         if (title.Length > 0)
         {
@@ -28,7 +28,7 @@ internal static partial class PageInspector
         if (page.AsksForPassword)
         {
             var brand = BrandImpersonation.FindInDisplayName(title, site);
-            var copiesMicrosoft = !WellKnownDomains.Contains(address.IdnHost) &&
+            var copiesMicrosoft = !WellKnownDomains.Contains(address.SafeHost()) &&
                 (html.Contains("aadcdn.ms", StringComparison.OrdinalIgnoreCase) ||
                  (title.Equals("Sign in to your account", StringComparison.OrdinalIgnoreCase) && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase)));
             if (copiesMicrosoft)
@@ -49,7 +49,7 @@ internal static partial class PageInspector
             }
 
             var recipient = page.FormTargets
-                .Select(target => Uri.TryCreate(address, target, out var uri) && uri.Scheme is "http" or "https" ? uri.IdnHost : string.Empty)
+                .Select(target => Uri.TryCreate(address, target, out var uri) && uri.Scheme is "http" or "https" ? uri.SafeHost() : string.Empty)
                 .FirstOrDefault(host => host.Length > 0 && PhishingInspector.GetRegistrableDomain(host) != site);
             if (recipient is not null && !WellKnownDomains.Contains(recipient))
             {

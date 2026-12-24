@@ -44,8 +44,8 @@ public sealed class IndicatorPolicy(
 
             case IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri):
                 // A specific page on a shared platform is precise enough to act on; its root is not.
-                return IsProtectedHost(uri.IdnHost) ? ownDomain
-                    : WellKnownDomains.Contains(uri.IdnHost) && uri.AbsolutePath.Length <= 1 ? sharedPlatform
+                return IsProtectedHost(uri.SafeHost()) ? ownDomain
+                    : WellKnownDomains.Contains(uri.SafeHost()) && uri.AbsolutePath.Length <= 1 ? sharedPlatform
                     : null;
 
             case IocType.Email:
@@ -64,7 +64,7 @@ public sealed class IndicatorPolicy(
         }
 
         static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
-        static string? HostOf(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.IdnHost : null;
+        static string? HostOf(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : null;
 
         var evidence = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         evidence.UnionWith(investigationCase.PhishingInspections.Where(i => IsBad(i.Verdict)).Select(i => i.OriginalUrl));
@@ -88,7 +88,7 @@ public sealed class IndicatorPolicy(
 
     private bool IsProtectedHost(string host)
     {
-        var portalHost = Uri.TryCreate(sentinelOptions.Value.PublicPortalBaseUrl, UriKind.Absolute, out var portal) ? portal.IdnHost : string.Empty;
+        var portalHost = Uri.TryCreate(sentinelOptions.Value.PublicPortalBaseUrl, UriKind.Absolute, out var portal) ? portal.SafeHost() : string.Empty;
         return WellKnownDomains.IsWithin(host, defenderOptions.Value.ProtectedDomains.Append(portalHost));
     }
 }

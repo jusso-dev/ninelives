@@ -15,6 +15,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const int MaxTailBytesToCarve = 1024 * 1024;
 
 
+    private const string ImageType = "Image";
+    private const string MediaType = "Audio or Video";
+    private const string OleType = "OLE2 Compound Document / MSI";
     private const string HtmlType = "HTML / Script Document";
 
     private readonly IIocExtractor _iocExtractor;
@@ -49,7 +52,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var hashes = (Sha256: sha256, Sha1: sha1, Md5: md5);
         if (detectedType == EmailType)
         {
-            return AnalyzeEmail(safeFileName, content, hashes, entropy, analyzedAt, depth);
+            return AnalyzeEmail(safeFileName, detectedType, content.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth);
+        }
+
+        if (detectedType == OleType && OutlookMessage.Read(content) is { } outlookMessage)
+        {
+            return AnalyzeEmail(safeFileName, OutlookEmailType, content.Length, outlookMessage, hashes, entropy, analyzedAt, depth);
         }
 
         var carvedText = CarvePrintableStrings(content);
@@ -57,6 +65,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var links = detectedType == HtmlType ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
         var carvedIocs = _iocExtractor.Extract($"{carvedText}{archive.ExternalTargets}\n{links}")
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
+            // Random bytes of a picture often look like a short domain or address
+            .Where(ioc => detectedType is not (ImageType or MediaType) || ioc.Type == IocType.Url)
             .ToList();
         var searchableText = carvedText + archive.Listing;
 
@@ -140,12 +150,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
     private static bool IsCompressedFormat(string detectedType) =>
         detectedType.EndsWith("Archive", StringComparison.Ordinal) ||
-        detectedType is "Image" or "PDF Document" or "Office Open XML Document (OOXML)";
+        detectedType is ImageType or MediaType or "PDF Document" or "Office Open XML Document (OOXML)";
 
     private static string HostOf(ExtractedIoc ioc) => ioc.Type switch
     {
         IocType.Domain => ioc.Value,
-        IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) => uri.IdnHost,
+        IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) => uri.SafeHost(),
         _ => string.Empty
     };
 
@@ -220,9 +230,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // Images
         if (content.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ||
             content.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ||
-            content.StartsWith("GIF87a"u8) || content.StartsWith("GIF89a"u8))
+            content.StartsWith("GIF87a"u8) || content.StartsWith("GIF89a"u8) ||
+            content.StartsWith("II*\0"u8) || content.StartsWith("MM\0*"u8) ||
+            (content.StartsWith("RIFF"u8) && content.Length >= 12 && content.Slice(8, 4).SequenceEqual("WEBP"u8)))
         {
-            return "Image";
+            return ImageType;
+        }
+
+        if (content.StartsWith("ID3"u8) || content.StartsWith("OggS"u8) || content.StartsWith("RIFF"u8) ||
+            (content.Length >= 12 && content.Slice(4, 4).SequenceEqual("ftyp"u8)))
+        {
+            return MediaType;
         }
 
         // Containers that hide a payload from mail filters
@@ -270,7 +288,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (content.Length >= 4 &&
             content[0] == 0xD0 && content[1] == 0xCF && content[2] == 0x11 && content[3] == 0xE0)
         {
-            return "OLE2 Compound Document / MSI";
+            return OleType;
         }
 
         // ZIP / Office Open XML (PK..)
