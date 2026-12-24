@@ -11,6 +11,7 @@ ID="nlsmoke-$$"
 API_KEY="$(openssl rand -hex 32)"
 SESSION_KEY="$(openssl rand -base64 32)"
 CADDY_IMAGE="$(awk '$1 == "image:" && $2 ~ /^caddy:/ { print $2 }' "$ROOT/docker-compose.yml")"
+SQUID_IMAGE="$(awk '$1 == "image:" && $2 ~ /^ubuntu\/squid:/ { print $2 }' "$ROOT/docker-compose.yml")"
 
 cleanup() {
   local status=$?
@@ -18,8 +19,9 @@ cleanup() {
     echo "--- container logs ---"
     docker logs --tail 40 "$ID-api" 2>&1 || true
     docker logs --tail 20 "$ID-caddy" 2>&1 || true
+    docker logs --tail 20 "$ID-squid" 2>&1 || true
   fi
-  docker rm -f "$ID-api" "$ID-caddy" "$ID-bad" "$ID-restored" >/dev/null 2>&1 || true
+  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" >/dev/null 2>&1 || true
   docker volume rm "$ID-data" "$ID-restored" >/dev/null 2>&1 || true
   docker network rm "$ID-net" >/dev/null 2>&1 || true
 }
@@ -130,9 +132,11 @@ docker rm -f "$ID-restored" >/dev/null
 pass "backs up while running and restores into an empty volume"
 
 # --- Production Caddyfile -------------------------------------------------------------------------------------
-docker run -d --name "$ID-caddy" --network "$ID-net" -p 127.0.0.1::80 \
-  -e NINELIVES_DOMAIN=http://localhost -e CADDY_TLS_DIRECTIVE= \
-  -v "$ROOT/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" >/dev/null
+# Copied rather than mounted, because the Docker context may be another machine.
+docker create --name "$ID-caddy" --network "$ID-net" -p 127.0.0.1::80 \
+  -e NINELIVES_DOMAIN=http://localhost -e CADDY_TLS_DIRECTIVE= "$CADDY_IMAGE" >/dev/null
+docker cp -q "$ROOT/deploy/caddy/Caddyfile" "$ID-caddy:/etc/caddy/Caddyfile"
+docker start "$ID-caddy" >/dev/null
 PORT="$(docker port "$ID-caddy" 80/tcp | head -1 | sed 's/.*://')"
 for _ in $(seq 1 20); do curl -s -o /dev/null "http://localhost:$PORT/healthz" -H "Host: localhost" && break; sleep 0.5; done
 
@@ -145,5 +149,34 @@ grep -q "script-src 'self';" <<<"$CSP" || fail "Caddy weakened the script policy
 grep -qi "SAMEORIGIN" <<<"$(header /cyberbro X-Frame-Options)" || fail "Caddy blocks the embedded threat intel preview"
 [ -z "$(header / Server)" ] || fail "Server header is exposed"
 pass "Caddy keeps the application's security headers"
+
+for path in "/chambers/chm-smoke?token=smoke-secret" "/chambers/chm-smoke/?token=smoke-secret&x=1"; do
+  curl -s -o /dev/null -H "Host: localhost" "http://localhost:$PORT$path"
+done
+sleep 1
+LOG="$(docker logs "$ID-caddy" 2>&1)"
+grep -q "token=REDACTED" <<<"$LOG" || fail "Caddy did not log the chamber requests"
+if grep -q "smoke-secret" <<<"$LOG"; then fail "Caddy logs chamber access tokens"; fi
+pass "Caddy keeps chamber access tokens out of its log"
+
+# --- Production egress proxy ----------------------------------------------------------------------------------
+docker create --name "$ID-squid" --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \
+  --security-opt no-new-privileges:true -p 127.0.0.1::3128 "$SQUID_IMAGE" >/dev/null
+docker cp -q "$ROOT/deploy/squid/squid.conf" "$ID-squid:/etc/squid/squid.conf"
+docker start "$ID-squid" >/dev/null
+EGRESS="http://$(docker port "$ID-squid" 3128/tcp | head -1)"
+
+via_proxy() { curl -s -g --noproxy '' -o /dev/null -w '%{http_code}' --max-time 10 --proxy "$EGRESS" "$1" || true; }
+for _ in $(seq 1 40); do [ "$(via_proxy http://127.0.0.1/)" = 403 ] && break; sleep 0.5; done
+for target in http://127.0.0.1/ http://10.0.0.5/ http://169.254.169.254/latest/meta-data/ http://168.63.129.16/ \
+  "http://[::1]/" "http://[fd00::1]/" "http://[2002:a00:1::]/" "http://[64:ff9b::a9fe:a9fe]/" \
+  http://metadata.google.internal/ http://ninelives-api:8080/ http://1.1.1.1:22/; do
+  code="$(via_proxy "$target")"
+  [ "$code" = 403 ] || fail "the egress proxy answered $code for $target"
+done
+pass "the egress proxy refuses internal addresses, metadata services and other ports"
+code="$(via_proxy http://1.1.1.1/)"
+[ "$code" != 403 ] && [ "$code" != 000 ] || fail "the egress proxy answered $code for a public site"
+pass "the egress proxy lets ordinary web traffic through"
 
 echo "All container smoke checks passed."

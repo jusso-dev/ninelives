@@ -21,7 +21,19 @@
 	# Structured JSON access logs to stdout for SIEM collection
 	log {
 		output stdout
-		format json
+		# A chamber opens with its access token in the address. Whoever reads the log could use it until the chamber expires.
+		format filter {
+			wrap json
+			request>uri query {
+				replace token REDACTED
+			}
+			request>headers>Referer query {
+				replace token REDACTED
+			}
+			resp_headers>Location query {
+				replace token REDACTED
+			}
+		}
 	}
 
 	# Defense-in-depth security headers for responses that do not set their own (chambers, proxy errors).
