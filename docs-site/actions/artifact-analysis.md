@@ -77,6 +77,7 @@ Every upload passes through five deterministic in-memory analysis stages:
 4. **Printable String & IoC Carving**:
    - Scans the first 3 MiB and the last 1 MiB of a file (all of it up to 4 MiB) for ASCII and UTF-16 strings and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
    - Decodes text that scripts hide in Base64, escapes or character codes, up to four layers deep, without running anything. A web page, SVG picture or script that hides a page or an address this way gets **+20 risk points**, and what was hidden is analysed like the rest.
+   - Puts words together that scripts and macros break up: carets and variables in batch files, backticks, joined texts and character codes in PowerShell and VBScript. A rule that only matches afterwards adds **+15 risk points**, because the word was meant to stay unnoticed.
    - Keeps up to 2,000 indicators of each type and 10,000 for one upload. The case says so when there were more.
    - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.

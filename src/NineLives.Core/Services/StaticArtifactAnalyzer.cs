@@ -33,6 +33,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string JavaScriptType = "JavaScript File";
     private const string PowerShellType = "PowerShell Script";
     private const string VbScriptType = "VBScript";
+    private const string BatchType = "Windows Batch Script";
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
@@ -212,7 +213,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
-        var hidden = EncodedText.Decode(IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : pageText);
+        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : pageText;
+        var plainCode = isCode || script.Length > 0 || detectedType is BatchType or LnkType ? ScriptText.Plain(code, isBatch: detectedType is BatchType or LnkType, isPowerShell: detectedType == PowerShellType) : string.Empty;
+        var hidden = EncodedText.Decode(plainCode.Length > 0 ? plainCode : code);
         var hiddenIocs = _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList();
         var carvedIocs = _iocExtractor.Extract(carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
@@ -222,6 +225,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
             .Concat(_iocExtractor.Extract(pdf.Text).Concat(_iocExtractor.Extract(script, isProgramCode: true))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
+            .Concat(plainCode.Length > 0 ? _iocExtractor.Extract(plainCode, isProgramCode: true) : [])
             .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
@@ -249,6 +253,22 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         findings.AddRange(office.Notes);
+
+        // What is only there when the words are put together again was meant to stay unnoticed
+        var disguised = plainCode.Length == 0 ? [] : EvaluateRules(types, safeFileName, plainCode)
+            .Where(m => matchedRules.All(known => known.RuleId != m.RuleId) || m.MatchedIndicators.Any(i => !searchable.Any(text => text.Contains(i, StringComparison.OrdinalIgnoreCase)))).ToList();
+        if (disguised.Count > 0)
+        {
+            foreach (var match in disguised.Where(m => matchedRules.All(known => known.RuleId != m.RuleId)))
+            {
+                matchedRules.Add(match);
+                riskScore += ScoreOf(match.Severity);
+                findings.Add(Describe(match));
+            }
+
+            riskScore += 15;
+            findings.Add($"The script breaks up words such as '{ArchiveInspector.Printable(disguised[0].MatchedIndicators[0])}', which keeps them from filters.");
+        }
 
         // High entropy finding (packed, obfuscated, or encrypted payload)
         if (isHighEntropy && !IsCompressedFormat(detectedType))
@@ -870,7 +890,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 text.Contains("@echo off", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("setlocal", StringComparison.OrdinalIgnoreCase))
             {
-                return "Windows Batch Script";
+                return BatchType;
             }
 
             if (ext.Equals(".vbs", StringComparison.OrdinalIgnoreCase) ||
@@ -899,7 +919,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// a program or an archive that is called a text is not one.
     /// </summary>
     internal static bool StartsLikeAFile(ReadOnlySpan<byte> beginning) => !beginning.IsEmpty && DetectFileType(string.Empty, beginning)
-        is not ("Unknown Binary" or "Plain Text" or "Windows Batch Script" or "POSIX Shell Script" or ImageType or MediaType or FontType or HtmlType or SvgType
+        is not ("Unknown Binary" or "Plain Text" or BatchType or "POSIX Shell Script" or ImageType or MediaType or FontType or HtmlType or SvgType
             or JavaScriptType or PowerShellType or VbScriptType or EmailType or CalendarType or ShortcutType or WebArchiveType);
 
     /// <summary>Returns null for anything but a page.</summary>
