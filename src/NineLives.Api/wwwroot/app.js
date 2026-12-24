@@ -308,8 +308,8 @@
     setText(
       "kpiActiveChambersSub",
       quarantinedCount > 0
-        ? `${quarantinedCount} quarantined · ${cachedChambers.length} total provisioned`
-        : `${cachedChambers.length} total provisioned`
+        ? `${quarantinedCount} quarantined · ${chamberTotal()} total provisioned`
+        : `${chamberTotal()} total provisioned`
     );
 
     const quarantineAllBtn = el("quarantineAllBtn");
@@ -2269,6 +2269,82 @@
     }
   }
 
+  // Chambers are kept for the record. Active ones come first, so the limit only hides old ones.
+  const CHAMBERS_SHOWN = 200;
+
+  function chamberTotal() {
+    return `${cachedChambers.length}${cachedChambers.length === CHAMBERS_SHOWN ? "+" : ""}`;
+  }
+
+  /** A button that calls the API for one chamber and reports how it went. */
+  function chamberButton(ch, { action, label, busy, style, testId, body, done, failed }) {
+    const button = document.createElement("button");
+    button.className = `btn ${style} btn-sm`;
+    button.type = "button";
+    button.dataset.testid = testId;
+    button.textContent = label;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      button.textContent = busy;
+      try {
+        const result = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/${action}`, {
+          method: "POST",
+          ...(body ? { body: JSON.stringify(body()) } : {})
+        });
+        showToast(...done(result));
+        await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+      } catch (err) {
+        showToast(`${failed}: ${err.message}`, "danger");
+      } finally {
+        button.textContent = label;
+        button.disabled = false;
+      }
+    });
+    return button;
+  }
+
+  function buildChamberActions(ch) {
+    const buttons = [];
+    if (ch.status === "Running" && hasPerm("chambers:access")) {
+      buttons.push(chamberButton(ch, {
+        action: "token", label: "Open Chamber", busy: "Authorising...", style: "btn-primary", testId: "open-chamber-btn",
+        done: (token) => {
+          window.open(token.accessUrl, "_blank", "noopener,noreferrer");
+          return [`Ephemeral session token issued for ${ch.chamberId}.`, "ok"];
+        },
+        failed: "Unable to authorise chamber"
+      }));
+    }
+    if (ch.status === "Running" && hasPerm("chambers:quarantine")) {
+      buttons.push(chamberButton(ch, {
+        action: "quarantine", label: "Quarantine", busy: "Quarantining...", style: "btn-warn", testId: "quarantine-chamber-btn",
+        body: () => ({
+          reason: (el("quarantineReasonInput")?.value || "").trim() || "Administrator quarantined workspace from SOC Console",
+          terminateUpstreamSession: false
+        }),
+        done: (held) => [`Workspace ${ch.chamberId} quarantined. ${held.quarantineWarning || "Analyst access is locked."}`, held.quarantineWarning ? "danger" : "warn"],
+        failed: "Failed to quarantine workspace"
+      }));
+    }
+    if (ch.status === "Quarantined" && hasPerm("chambers:quarantine")) {
+      buttons.push(chamberButton(ch, {
+        action: "release", label: "Release", busy: "Releasing...", style: "btn-secondary", testId: "release-chamber-btn",
+        body: () => ({ reason: "Administrator released workspace from SOC Console" }),
+        done: () => [`Workspace ${ch.chamberId} released back to Running.`, "ok"],
+        failed: "Failed to release workspace"
+      }));
+    }
+    if (["Provisioning", "Running", "Quarantined"].includes(ch.status) && hasPerm("chambers:burn")) {
+      buttons.push(chamberButton(ch, {
+        action: "burn", label: "Burn Life", busy: "Burning...", style: "btn-danger", testId: "burn-chamber-btn",
+        body: () => ({ reason: ch.status === "Quarantined" ? "Administrator burned quarantined workspace" : "Analyst burned life from SOC Console" }),
+        done: () => [`Chamber ${ch.chamberId} burned and disposed.`, "ok"],
+        failed: "Failed to burn chamber"
+      }));
+    }
+    return buttons;
+  }
+
   function renderChambersTable() {
     const tbody = el("chambersBody");
     if (!tbody) return;
@@ -2291,10 +2367,6 @@
       tbody.appendChild(tr);
       return;
     }
-
-    const canAccess = hasPerm("chambers:access");
-    const canBurn = hasPerm("chambers:burn");
-    const canQuarantine = hasPerm("chambers:quarantine");
 
     for (const ch of visible) {
       const tr = document.createElement("tr");
@@ -2345,161 +2417,20 @@
       }
 
       const actionTd = document.createElement("td");
-      if (ch.status === "Running") {
-        if (canAccess || canQuarantine || canBurn) {
-          const btnWrap = document.createElement("div");
-          btnWrap.className = "btn-group";
-
-          if (canAccess) {
-            const openBtn = document.createElement("button");
-            openBtn.className = "btn btn-primary btn-sm";
-            openBtn.type = "button";
-            openBtn.dataset.testid = "open-chamber-btn";
-            openBtn.textContent = "Open Chamber";
-            openBtn.addEventListener("click", async () => {
-              openBtn.disabled = true;
-              const prevLabel = openBtn.textContent;
-              openBtn.textContent = "Authorising...";
-              try {
-                const tok = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/token`, {
-                  method: "POST"
-                });
-                window.open(tok.accessUrl, "_blank", "noopener,noreferrer");
-                showToast(`Ephemeral session token issued for ${ch.chamberId}.`, "ok");
-                await loadAudit();
-              } catch (err) {
-                showToast(`Unable to authorise chamber: ${err.message}`, "danger");
-              } finally {
-                openBtn.textContent = prevLabel;
-                openBtn.disabled = false;
-              }
-            });
-            btnWrap.appendChild(openBtn);
-          }
-
-          if (canQuarantine) {
-            const quarantineBtn = document.createElement("button");
-            quarantineBtn.className = "btn btn-warn btn-sm";
-            quarantineBtn.type = "button";
-            quarantineBtn.dataset.testid = "quarantine-chamber-btn";
-            quarantineBtn.textContent = "Quarantine";
-            quarantineBtn.addEventListener("click", async () => {
-              quarantineBtn.disabled = true;
-              const prevLabel = quarantineBtn.textContent;
-              quarantineBtn.textContent = "Quarantining...";
-              const reason = (el("quarantineReasonInput")?.value || "").trim() || "Administrator quarantined workspace from SOC Console";
-              try {
-                const held = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/quarantine`, {
-                  method: "POST",
-                  body: JSON.stringify({ reason, terminateUpstreamSession: false })
-                });
-                showToast(`Workspace ${ch.chamberId} quarantined. ${held.quarantineWarning || "Analyst access is locked."}`, held.quarantineWarning ? "danger" : "warn");
-                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
-              } catch (err) {
-                showToast(`Failed to quarantine workspace: ${err.message}`, "danger");
-                quarantineBtn.textContent = prevLabel;
-                quarantineBtn.disabled = false;
-              }
-            });
-            btnWrap.appendChild(quarantineBtn);
-          }
-
-          if (canBurn) {
-            const burnBtn = document.createElement("button");
-            burnBtn.className = "btn btn-danger btn-sm";
-            burnBtn.type = "button";
-            burnBtn.dataset.testid = "burn-chamber-btn";
-            burnBtn.textContent = "Burn Life";
-            burnBtn.addEventListener("click", async () => {
-              burnBtn.disabled = true;
-              const prevLabel = burnBtn.textContent;
-              burnBtn.textContent = "Burning...";
-              try {
-                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/burn`, {
-                  method: "POST",
-                  body: JSON.stringify({ reason: "Analyst burned life from SOC Console" })
-                });
-                showToast(`Chamber ${ch.chamberId} burned and disposed.`, "ok");
-                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
-              } catch (err) {
-                showToast(`Failed to burn chamber: ${err.message}`, "danger");
-                burnBtn.textContent = prevLabel;
-                burnBtn.disabled = false;
-              }
-            });
-            btnWrap.appendChild(burnBtn);
-          }
-
-          actionTd.appendChild(btnWrap);
-        } else {
-          actionTd.className = "muted";
-          actionTd.textContent = "Read-only";
-        }
-      } else if (ch.status === "Quarantined") {
-        if (canQuarantine || canBurn) {
-          const btnWrap = document.createElement("div");
-          btnWrap.className = "btn-group";
-
-          if (canQuarantine) {
-            const releaseBtn = document.createElement("button");
-            releaseBtn.className = "btn btn-secondary btn-sm";
-            releaseBtn.type = "button";
-            releaseBtn.dataset.testid = "release-chamber-btn";
-            releaseBtn.textContent = "Release";
-            releaseBtn.addEventListener("click", async () => {
-              releaseBtn.disabled = true;
-              const prevLabel = releaseBtn.textContent;
-              releaseBtn.textContent = "Releasing...";
-              try {
-                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/release`, {
-                  method: "POST",
-                  body: JSON.stringify({ reason: "Administrator released workspace from SOC Console" })
-                });
-                showToast(`Workspace ${ch.chamberId} released back to Running.`, "ok");
-                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
-              } catch (err) {
-                showToast(`Failed to release workspace: ${err.message}`, "danger");
-                releaseBtn.textContent = prevLabel;
-                releaseBtn.disabled = false;
-              }
-            });
-            btnWrap.appendChild(releaseBtn);
-          }
-
-          if (canBurn) {
-            const burnBtn = document.createElement("button");
-            burnBtn.className = "btn btn-danger btn-sm";
-            burnBtn.type = "button";
-            burnBtn.dataset.testid = "burn-chamber-btn";
-            burnBtn.textContent = "Burn Life";
-            burnBtn.addEventListener("click", async () => {
-              burnBtn.disabled = true;
-              const prevLabel = burnBtn.textContent;
-              burnBtn.textContent = "Burning...";
-              try {
-                await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/burn`, {
-                  method: "POST",
-                  body: JSON.stringify({ reason: "Administrator burned quarantined workspace" })
-                });
-                showToast(`Quarantined workspace ${ch.chamberId} burned and disposed.`, "ok");
-                await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
-              } catch (err) {
-                showToast(`Failed to burn chamber: ${err.message}`, "danger");
-                burnBtn.textContent = prevLabel;
-                burnBtn.disabled = false;
-              }
-            });
-            btnWrap.appendChild(burnBtn);
-          }
-
-          actionTd.appendChild(btnWrap);
-        } else {
-          actionTd.className = "muted";
-          actionTd.textContent = "Quarantined (Admin Hold)";
-        }
+      const actions = buildChamberActions(ch);
+      if (actions.length) {
+        const group = document.createElement("div");
+        group.className = "btn-group";
+        group.append(...actions);
+        actionTd.appendChild(group);
       } else {
         actionTd.className = "muted";
-        actionTd.textContent = ch.burnReason || "Burned";
+        actionTd.textContent = {
+          Provisioning: "Starting…",
+          Running: "Read-only",
+          Quarantined: "Quarantined (Admin Hold)",
+          Terminating: "Ending the session…"
+        }[ch.status] || ch.burnReason || "Burned";
       }
 
       tr.append(idTd, profileTd, targetTd, statusTd, udpTd, expTd, actionTd);
@@ -2509,8 +2440,8 @@
 
   async function loadChambers() {
     try {
-      cachedChambers = await apiFetch("/api/v1/chambers");
-      setText("navChambersCount", String(cachedChambers.length));
+      cachedChambers = await apiFetch(`/api/v1/chambers?limit=${CHAMBERS_SHOWN}`);
+      setText("navChambersCount", chamberTotal());
       renderChambersTable();
       updateKpiStrip();
     } catch {

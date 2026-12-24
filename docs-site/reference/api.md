@@ -64,7 +64,7 @@ Return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`.
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET /api/v1/chambers?activeOnly=false` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403` | Lists active (`Running`/`Quarantined`) or all historical detonation chambers. |
+| `GET /api/v1/chambers?activeOnly=false&limit=200` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403` | Lists chambers, active ones first, then the newest. Without `limit`, returns every chamber ever launched. |
 | `GET /api/v1/chambers/{chamberId}` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns full `DetonationChamber` record including quarantine metadata. |
 | `POST /api/v1/chambers/launch` | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `201 Created`, `400`, `401`, `403` | Provisions a Kasm CE (or legacy Neko) browser session (`{ caseId, targetUrl?, sampleSha256?, browserProfile, ttlMinutes? }`). |
 | `POST /api/v1/chambers/{chamberId}/token` | `chambers:access` | `DetonationOperator`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404`, **`423 Locked`** | Mints short-lived AES-256-GCM ephemeral chamber token (max 5m or TTL), sets chamber cookie, preserves Kasm `#/connect/kasm/...` fragment. Returns **`423 Locked`** when quarantined. |

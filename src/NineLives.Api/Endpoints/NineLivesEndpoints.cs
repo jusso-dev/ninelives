@@ -663,6 +663,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             IAuditAndCaseStore store,
             bool? activeOnly,
+            int? limit,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.ChambersRead))
@@ -670,7 +671,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var chambers = await store.ListChambersAsync(activeOnly ?? false, ct);
+            var chambers = await store.ListChambersAsync(activeOnly ?? false, ct, limit);
             return Results.Ok(chambers.Select(c => c.WithoutAccessUrl()).ToList());
         });
 

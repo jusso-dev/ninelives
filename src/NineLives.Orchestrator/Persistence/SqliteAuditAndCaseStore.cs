@@ -1004,7 +1004,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public async Task<IReadOnlyList<DetonationChamber>> ListChambersAsync(
         bool activeOnly = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? limit = null)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
@@ -1013,23 +1014,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
 
-        if (activeOnly)
-        {
-            cmd.CommandText = $"""
-                SELECT payload_json
-                FROM chambers
-                WHERE status IN ({ActiveStatusSql})
-                ORDER BY created_at_utc DESC;
-                """;
-        }
-        else
-        {
-            cmd.CommandText = """
-                SELECT payload_json
-                FROM chambers
-                ORDER BY created_at_utc DESC;
-                """;
-        }
+        cmd.CommandText = $"""
+            SELECT payload_json
+            FROM chambers
+            {(activeOnly ? $"WHERE status IN ({ActiveStatusSql})" : string.Empty)}
+            ORDER BY status IN ({ActiveStatusSql}) DESC, created_at_utc DESC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", limit is { } most ? Math.Max(1, most) : -1);
 
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))

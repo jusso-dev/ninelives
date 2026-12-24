@@ -178,7 +178,70 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => LaunchAsync(orchestrator, disconnect.Token));
 
         Assert.Equal(1, kasm.DestroyCalls);
-        Assert.Empty(await store.ListChambersAsync());
+        Assert.Equal(ChamberStatus.Failed, Assert.Single(await store.ListChambersAsync()).Status);
+        Assert.Empty(await store.ListChambersAsync(activeOnly: true));
+        Assert.Equal(("chamber.launch", "Failed"), (await store.GetAuditEntriesAsync(1)).Select(e => (e.Action, e.Outcome)).Single());
+    }
+
+    [Fact]
+    public async Task KasmLaunch_FailsAndKasmDoesNotEndTheSession_KeepsRetrying()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm { Status = "failed", DestroyResponse = () => Json("{}", HttpStatusCode.BadGateway) };
+        using var orchestrator = CreateKasm(store, kasm);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LaunchAsync(orchestrator));
+        Assert.Equal(ChamberStatus.Terminating, Assert.Single(await store.ListChambersAsync()).Status);
+
+        kasm.DestroyResponse = () => Json("{}");
+        Assert.Equal(1, await orchestrator.ReapExpiredChambersAsync());
+        Assert.Empty(await store.ListChambersAsync(activeOnly: true));
+    }
+
+    [Fact]
+    public async Task KasmLaunch_InterruptedByARestart_IsEndedByTheReaper()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm();
+        using var orchestrator = CreateKasm(store, kasm);
+        var now = DateTimeOffset.UtcNow;
+        await store.SaveChamberAsync(NewChamber("chm-left", "kasm-left") with { Status = ChamberStatus.Provisioning, CreatedAtUtc = now.AddMinutes(-6), ExpiresAtUtc = now.AddHours(1) });
+        await store.SaveChamberAsync(NewChamber("chm-starting", "kasm-starting") with { Status = ChamberStatus.Provisioning, CreatedAtUtc = now, ExpiresAtUtc = now.AddHours(1) });
+
+        Assert.Equal(1, await orchestrator.ReapExpiredChambersAsync());
+
+        Assert.Equal(1, kasm.DestroyCalls);
+        Assert.Equal(["chm-starting"], (await store.ListChambersAsync(limit: 1)).Select(c => c.ChamberId));
+        Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync("chm-left"))!.Status);
+        Assert.Equal(ChamberStatus.Provisioning, (await store.GetChamberAsync("chm-starting"))!.Status);
+    }
+
+    [Fact]
+    public async Task KasmLaunch_WhileAnotherSessionStarts_DoesNotWait_AndABurnedOneStaysBurned()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm { Status = "starting" };
+        using var orchestrator = CreateKasm(store, kasm);
+
+        var first = LaunchAsync(orchestrator);
+        var second = LaunchAsync(orchestrator);
+        IReadOnlyList<DetonationChamber> starting;
+        do
+        {
+            await Task.Delay(5);
+            starting = await store.ListChambersAsync(activeOnly: true);
+        }
+        while (starting.Count < 2);
+        Assert.All(starting, c => Assert.Equal(ChamberStatus.Provisioning, c.Status));
+
+        await orchestrator.BurnChamberAsync(starting[0].ChamberId, "changed my mind", TestActor.Named(Operator));
+        await orchestrator.QuarantineChamberAsync(starting[1].ChamberId, "hold", TestActor.Named(Operator));
+        kasm.Status = "running";
+
+        var outcomes = await Task.WhenAll(Record.ExceptionAsync(() => first), Record.ExceptionAsync(() => second));
+        Assert.Equal("The chamber was burned while it was starting.", Assert.Single(outcomes, e => e is not null)!.Message);
+        Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(starting[0].ChamberId))!.Status);
+        Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(starting[1].ChamberId))!.Status);
     }
 
     [Fact]
@@ -767,7 +830,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         private int _destroyCalls;
 
         public int DestroyCalls => _destroyCalls;
-        public string Status { get; init; } = "running";
+        public string Status { get; set; } = "running";
         public Action? OnStatus { get; init; }
         public Func<HttpResponseMessage> DestroyResponse { get; set; } = () => Json("{}");
 

@@ -23,6 +23,9 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 {
     private static readonly TimeSpan ImageCacheTtl = TimeSpan.FromMinutes(5);
 
+    // A status call that began just before the deadline can still be running
+    private static readonly TimeSpan LaunchGrace = TimeSpan.FromMinutes(2);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly KasmOptions _options;
     private readonly NekoOptions _legacyOptions;
@@ -50,6 +53,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         _ssrfGuard = ssrfGuard;
         _logger = logger;
     }
+
+    private TimeSpan PollReadyTimeout => TimeSpan.FromSeconds(Math.Clamp(_options.PollReadyTimeoutSeconds, 1, 180));
 
     private bool IsDryRun =>
         _options.DryRunMode ||
@@ -172,20 +177,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                     ? session.UserId!
                     : _options.DefaultUserId.Trim();
 
-                string? currentKasmUrl;
-                try
-                {
-                    currentKasmUrl = await WaitUntilRunningAsync(kasmSessionId, kasmUserId, ct).ConfigureAwait(false);
-                }
-                catch
-                {
-                    await TryDestroyKasmSessionAsync(kasmSessionId, kasmUserId).ConfigureAwait(false);
-                    throw;
-                }
-
-                // Every status call issues a new session token, so the link from request_kasm is stale after polling.
-                var relativeOrFullUrl = currentKasmUrl ?? session.KasmUrl ?? $"/#/connect/kasm/{kasmSessionId}/{kasmUserId}/{session.SessionToken}";
-                accessUrl = BuildFullAccessUrl(relativeOrFullUrl);
+                accessUrl = BuildFullAccessUrl(session.KasmUrl ?? $"/#/connect/kasm/{kasmSessionId}/{kasmUserId}/{session.SessionToken}");
                 internalEndpoint = $"{_options.BaseUrl.TrimEnd('/')}/api/public/get_kasm_status";
                 sessionTokenHash = ComputeSha256Hex(session.SessionToken ?? kasmSessionId);
             }
@@ -203,11 +195,12 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 InternalEndpoint: internalEndpoint,
                 AccessUrl: accessUrl,
                 RoomPasswordHash: sessionTokenHash,
-                Status: ChamberStatus.Running,
+                Status: IsDryRun ? ChamberStatus.Running : ChamberStatus.Provisioning,
                 CreatedBy: actor.Name,
                 CreatedAtUtc: createdAtUtc,
                 ExpiresAtUtc: expiresAtUtc);
 
+            // Stored before the session is ready, so that it is still tracked and ended if NineLives stops meanwhile
             try
             {
                 await _store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
@@ -222,6 +215,11 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         finally
         {
             _allocationLock.Release();
+        }
+
+        if (chamber.Status == ChamberStatus.Provisioning)
+        {
+            chamber = await FinishLaunchAsync(chamber, actor, ct).ConfigureAwait(false);
         }
 
         await ChamberCaseLink.SyncAsync(_store, chamber, _logger).ConfigureAwait(false);
@@ -251,6 +249,73 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             ct: ct).ConfigureAwait(false);
 
         return chamber;
+    }
+
+    /// <summary>Waits until the session is ready. Others may burn or quarantine the chamber in the meantime.</summary>
+    private async Task<DetonationChamber> FinishLaunchAsync(DetonationChamber chamber, AuditActor actor, CancellationToken ct)
+    {
+        string? currentKasmUrl;
+        try
+        {
+            currentKasmUrl = await WaitUntilRunningAsync(chamber.ContainerId, chamber.ContainerName, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await AbandonLaunchAsync(chamber, actor, ex is OperationCanceledException ? "The caller stopped waiting." : ex.Message).ConfigureAwait(false);
+            throw;
+        }
+
+        using var transition = await _transitions.AcquireAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
+        var current = await _store.GetChamberAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false) ?? chamber;
+        if (current.Status is not (ChamberStatus.Provisioning or ChamberStatus.Quarantined))
+        {
+            throw new InvalidOperationException("The chamber was burned while it was starting.");
+        }
+
+        var ready = current with
+        {
+            Status = current.Status == ChamberStatus.Provisioning ? ChamberStatus.Running : current.Status,
+
+            // Every status call issues a new session token, so the link from request_kasm is stale after polling.
+            AccessUrl = currentKasmUrl is null ? current.AccessUrl : BuildFullAccessUrl(currentKasmUrl)
+        };
+        await _store.SaveChamberAsync(ready, CancellationToken.None).ConfigureAwait(false);
+        return ready;
+    }
+
+    private async Task AbandonLaunchAsync(DetonationChamber chamber, AuditActor actor, string reason)
+    {
+        using var transition = await _transitions.AcquireAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
+        var current = await _store.GetChamberAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
+        if (current?.Status != ChamberStatus.Provisioning)
+        {
+            return;
+        }
+
+        DetonationChamber ended;
+        if (await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName).ConfigureAwait(false))
+        {
+            ended = current with { Status = ChamberStatus.Failed, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = reason };
+            await _store.SaveChamberAsync(ended, CancellationToken.None).ConfigureAwait(false);
+        }
+        else
+        {
+            ended = await ChamberTeardown.RecordFailureAsync(_store, current, "KasmCE", reason, actor).ConfigureAwait(false);
+        }
+
+        await ChamberCaseLink.SyncAsync(_store, ended, _logger).ConfigureAwait(false);
+        await _store.AppendAuditAsync(
+            actor: actor.Name,
+            actorRole: actor.Role,
+            authMethod: actor.AuthMethod,
+            sourceIp: actor.SourceIp,
+            action: "chamber.launch",
+            resourceType: "DetonationChamber",
+            resourceId: chamber.ChamberId,
+            outcome: "Failed",
+            detailsJson: JsonSerializer.Serialize(
+                new Dictionary<string, string> { ["provider"] = "KasmCE", ["caseId"] = chamber.CaseId, ["kasmId"] = chamber.ContainerId, ["reason"] = reason },
+                OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
     }
 
     public async Task<DetonationChamber?> BurnChamberAsync(
@@ -522,8 +587,12 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         foreach (var chamber in activeChambers)
         {
+            // Nothing waits for this session any more, for example because NineLives was restarted.
+            var launchInterrupted = chamber.Status == ChamberStatus.Provisioning &&
+                                    now - chamber.CreatedAtUtc > PollReadyTimeout + LaunchGrace;
+
             // Terminating chambers are burns whose upstream teardown failed; keep retrying regardless of TTL.
-            if (chamber.ExpiresAtUtc > now && chamber.Status != ChamberStatus.Terminating)
+            if (chamber.ExpiresAtUtc > now && chamber.Status != ChamberStatus.Terminating && !launchInterrupted)
             {
                 continue;
             }
@@ -534,7 +603,9 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                     chamber.ChamberId,
                     chamber.Status == ChamberStatus.Terminating && chamber.BurnReason is not null
                         ? chamber.BurnReason
-                        : "TTL expired: Kasm session burned automatically",
+                        : launchInterrupted
+                            ? "The launch was interrupted before the session was ready"
+                            : "TTL expired: Kasm session burned automatically",
                     AuditActor.System("chamber-reaper"),
                     ct).ConfigureAwait(false);
                 reapedCount++;
@@ -682,9 +753,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     /// <summary>Polls until the session is running and returns the most recent link Kasm issued, if any.</summary>
     private async Task<string?> WaitUntilRunningAsync(string kasmId, string? userId, CancellationToken ct)
     {
-        var timeoutSec = Math.Clamp(_options.PollReadyTimeoutSeconds, 1, 180);
         var pollDelayMs = Math.Clamp(_options.PollIntervalMs, 100, 5000);
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(timeoutSec);
+        var deadline = DateTimeOffset.UtcNow + PollReadyTimeout;
         string? latestKasmUrl = null;
 
         while (DateTimeOffset.UtcNow < deadline)
@@ -718,7 +788,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         _logger.LogWarning(
             "Timed out waiting {TimeoutSeconds}s for Kasm session {KasmId} to report running; returning session handle.",
-            timeoutSec,
+            PollReadyTimeout.TotalSeconds,
             kasmId);
         return latestKasmUrl;
     }

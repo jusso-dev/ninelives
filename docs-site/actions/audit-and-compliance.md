@@ -57,7 +57,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro CTI sidecar. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened RBAC-gated `/cyberbro` live workbench. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
-| **Chambers** | `chamber.launch` | `Success` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned. |
+| **Chambers** | `chamber.launch` | `Success` / `Failed` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned, or Kasm accepted the session and it did not start. |
 | **Chambers** | `chamber.access_token.issued` | `Success` | Short-lived AES-256-GCM chamber token minted (`Open Chamber`). |
 | **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
 | **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |

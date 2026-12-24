@@ -49,16 +49,16 @@ Need to bind a chamber to a specific `CaseId`, pre-load a `TargetUrl`, or set a 
 
 ## 3. Filtering, Live TTLs & Chamber Lifecycle States
 
-Use the status dropdown (`#chamberStatusFilter`) to filter by `All statuses`, `Running`, `Quarantined`, `Burned`, or `Failed`, and click **Refresh** (`#refreshChambersBtn`) at any time.
+Use the status dropdown (`#chamberStatusFilter`) to filter by `All statuses`, `Provisioning`, `Running`, `Quarantined`, `Burned`, or `Failed`, and click **Refresh** (`#refreshChambersBtn`) at any time.
 
 | Chamber Status | Meaning & Behaviour |
 | :--- | :--- |
-| **`Provisioning`** | Kasm CE container is starting and polling for readiness. |
+| **`Provisioning`** | Kasm CE container is starting and polling for readiness. Counts against the quota and can be burned. If NineLives restarts meanwhile, the session is ended automatically. |
 | **`Running`** | Active sandbox counting against concurrency quota; live remaining countdown (`Xm Ys remaining`) displayed; **Open Chamber**, **Quarantine** (`PlatformAdmin`), and **Burn Life** available. |
 | **`Quarantined`** | Frozen by `PlatformAdmin`; displays `Access locked · Xm Ys remaining` plus admin reason & actor; **Open Chamber** removed (`423 Locked` / `403 Forbidden`); **Release** (`PlatformAdmin`) and **Burn Life** available. |
-| **`Terminating`** | Destruction in progress. |
+| **`Terminating`** | Kasm has not confirmed yet that the session ended. Access is blocked, and NineLives retries every 30 seconds. |
 | **`Burned`** | Destroyed via **Burn Life** or automatic TTL reaper (`ChamberReaperService`); zero persistent container state; action column records the burn reason. |
-| **`Failed`** | Provisioning failed (e.g., upstream Kasm API error or image missing). |
+| **`Failed`** | Kasm accepted the session, but it did not start. |
 
 ## 4. Opening a Live Kasm Workspaces CE Browser Session (`Open Chamber`)
 

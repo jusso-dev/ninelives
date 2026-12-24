@@ -126,7 +126,8 @@ public interface IAuditAndCaseStore
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);
-    Task<IReadOnlyList<DetonationChamber>> ListChambersAsync(bool activeOnly = false, CancellationToken ct = default);
+    /// <summary>Lists active chambers first, then the newest. Without a limit, returns every chamber ever launched.</summary>
+    Task<IReadOnlyList<DetonationChamber>> ListChambersAsync(bool activeOnly = false, CancellationToken ct = default, int? limit = null);
 }
 
 /// <summary>
