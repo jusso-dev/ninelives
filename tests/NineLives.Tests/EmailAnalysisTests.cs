@@ -212,11 +212,7 @@ public sealed class EmailAnalysisTests
     public async Task UploadedEmail_OpensACaseWithItsLinksInspectedAndAttachmentsListed()
     {
         await using var factory = new ApiFactory();
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
-        using var signIn = await client.PostAsJsonAsync(
-            "/api/v1/auth/dev-login", new DevLoginRequest("ana@contoso.com", null, [NineLivesRoles.SocAnalyst]), NineLivesJsonContext.Default.DevLoginRequest);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", (await signIn.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
+        using var client = await SignInAsync(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("report.eml", B64(Phish)), NineLivesJsonContext.Default.AnalyzeSampleRequest);
@@ -228,6 +224,32 @@ public sealed class EmailAnalysisTests
         Assert.Equal(["report.eml", "invoice.pdf.js"], opened.ArtifactAnalyses.Select(a => a.FileName));
         Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://paypal-login.invalid/verify");
         Assert.Contains(opened.ExtractedIocs, i => i.Type == IocType.Sha256 && i.Value == opened.ArtifactAnalyses[1].Sha256);
+    }
+
+    [Fact]
+    public async Task PastedEmailSource_IsReadLikeAnUploadedEmail()
+    {
+        await using var factory = new ApiFactory();
+        using var client = await SignInAsync(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/cases", new CreateCaseRequest("Pasted", "\n" + Phish, null, null, RunCyberbro: false), NineLivesJsonContext.Default.CreateCaseRequest);
+        var opened = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+
+        Assert.Equal(ThreatVerdict.Malicious, opened.Verdict);
+        Assert.Equal(["pasted-email", "invoice.pdf.js"], opened.ArtifactAnalyses.Select(a => a.FileName));
+        Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://paypal-login.invalid/verify");
+        Assert.DoesNotContain(opened.ExtractedIocs, i => i.Value.Contains("contoso.com"));
+    }
+
+    private static async Task<HttpClient> SignInAsync(ApiFactory factory)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var signIn = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login", new DevLoginRequest("ana@contoso.com", null, [NineLivesRoles.SocAnalyst]), NineLivesJsonContext.Default.DevLoginRequest);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", (await signIn.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
+        return client;
     }
 
     private static string B64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));

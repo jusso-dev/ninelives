@@ -34,7 +34,7 @@ Submitting `POST /api/v1/cases` with `launchDetonationChamber: false` requires *
 
 ## Automatic IoC Extraction & Defanging (`IocExtractor`)
 
-NineLives automatically parses `Raw Input` and `Target URL`, refanging common analyst notations (`hxxp://`, `hxxps://`, `[.]`, `(.)`, `[@]`) unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
+NineLives automatically parses `Raw Input` and `Target URL`, refanging common analyst notations (`hxxp://`, `hxxps://`, `[.]`, `(.)`, `[@]`), unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
 
 - `Url` (`hxxps://example[.]com/login`)
 - `Domain` (`example[.]com`)

@@ -84,7 +84,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException($"The input must be at most {MaxInputLength:N0} characters. Upload larger content as a file.");
         }
 
-        var extractedIocs = _iocExtractor.Extract(combinedInput);
+        // The source of an email is encoded, so searching it as text would miss its links and attachments
+        var pastedEmail = AnalyzePastedEmail(request.RawInput);
+        var extractedIocs = pastedEmail.Count == 0
+            ? _iocExtractor.Extract(combinedInput)
+            : MergeIocs(_iocExtractor.Extract(request.TargetUrl), MergeIocs(pastedEmail[0].CarvedIocs, pastedEmail.Skip(1).Select(BuildSampleIocs).Aggregate(new List<ExtractedIoc>(), MergeIocs)));
 
         var phishingInspections = request.RunPhishingInspection
             ? await InspectUrlsAsync(CollectDistinctUrls(request.TargetUrl, extractedIocs), ct).ConfigureAwait(false)
@@ -94,10 +98,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         CyberbroAnalysisReport? cyberbroReport = null;
         if (request.RunCyberbro && !string.IsNullOrWhiteSpace(combinedInput))
         {
-            cyberbroReport = await _cyberbroClient.AnalyzeAsync(combinedInput, null, ct).ConfigureAwait(false);
+            var lookup = pastedEmail.Count == 0 ? combinedInput : string.Join('\n', extractedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value));
+            cyberbroReport = await _cyberbroClient.AnalyzeAsync(lookup, null, ct).ConfigureAwait(false);
         }
 
-        var (riskScore, verdict) = ComputeCompositeRisk(phishingInspections, cyberbroReport, []);
+        var (riskScore, verdict) = ComputeCompositeRisk(phishingInspections, cyberbroReport, pastedEmail);
 
         var now = DateTimeOffset.UtcNow;
         var caseId = GenerateCaseId(now);
@@ -124,7 +129,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             RawInput: combinedInput,
             ExtractedIocs: extractedIocs,
             PhishingInspections: phishingInspections,
-            ArtifactAnalyses: [],
+            ArtifactAnalyses: pastedEmail,
             CyberbroReport: cyberbroReport,
             Chambers: []);
 
@@ -1035,6 +1040,18 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         // Truncated rather than rejected: an oversized incident still deserves triage.
         var input = sb.ToString().Trim();
         return (input.Length > MaxInputLength ? input[..MaxInputLength] : input, primaryTargetUrl);
+    }
+
+    /// <summary>The email and its attachments when the text is the source of an email, otherwise nothing.</summary>
+    private List<StaticArtifactAnalysisResult> AnalyzePastedEmail(string? rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return [];
+        }
+
+        var analysis = _staticArtifactAnalyzer.Analyze("pasted-email", Encoding.UTF8.GetBytes(rawInput.TrimStart()));
+        return analysis.Email is null ? [] : [.. analysis.WithAttachments()];
     }
 
     private List<ExtractedIoc> BuildSampleIocs(StaticArtifactAnalysisResult analysis)
