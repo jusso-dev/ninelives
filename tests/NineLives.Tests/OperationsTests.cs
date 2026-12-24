@@ -34,7 +34,7 @@ public sealed class OperationsTests : IDisposable
     public async Task Shipping_SendsEveryEntryOnceAndResumesAfterAnOutage()
     {
         var azure = new FakeAzure();
-        await using var factory = new ApiFactory(azure, Database("ship"));
+        await using var factory = new ApiFactory(azure);
         var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
         var shipper = factory.Services.GetRequiredService<IAuditShipper>();
         await AppendAsync(store, 1200);
@@ -62,7 +62,7 @@ public sealed class OperationsTests : IDisposable
     public async Task Shipping_KeepsRequestsBelowTheAzureLimitAndIsNotBlockedByOneHugeEntry()
     {
         var azure = new FakeAzure();
-        await using var factory = new ApiFactory(azure, Database("big"));
+        await using var factory = new ApiFactory(azure);
         var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
         var shipper = factory.Services.GetRequiredService<IAuditShipper>();
         await store.AppendAuditAsync("a", "r", "m", "ip", "huge", "t", new string('i', 2_000_000), "Success", new string('d', 3_000_000));
@@ -108,6 +108,30 @@ public sealed class OperationsTests : IDisposable
 
         Assert.Equal((false, 8L), (result.IsValid, result.FirstBrokenSequenceId));
         Assert.Contains("10 were written", result.FailureReason);
+
+        // Later entries must not close the gap, and must look new to Sentinel
+        await AppendAsync(store, 5);
+        Assert.Equal((false, 11L), ((await store.VerifyAuditChainAsync()).IsValid, (await store.GetAuditEntriesAsync(1, 7))[0].SequenceId));
+    }
+
+    [Fact]
+    public async Task UnreadableTimestamp_IsReportedAsTamperingAndDoesNotStopShipping()
+    {
+        var azure = new FakeAzure();
+        var path = Database("timestamp");
+        await using var factory = new ApiFactory(azure, path);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await AppendAsync(store, 5);
+        await WaitForIdleAsync(factory.Services.GetRequiredService<IAuditShipper>());
+        await AppendAsync(store, 5);
+        var target = (await store.GetAuditEntriesAsync(1))[0].SequenceId - 2;
+        Execute(path, $"UPDATE audit_ledger SET timestamp_utc = 'yesterday' WHERE sequence_id = {target};");
+
+        var result = await store.VerifyAuditChainAsync();
+        await WaitForIdleAsync(factory.Services.GetRequiredService<IAuditShipper>());
+
+        Assert.Equal((false, target), (result.IsValid, result.FirstBrokenSequenceId));
+        Assert.Equal(target + 2, azure.Records.Max(r => r.GetProperty("SequenceId").GetInt64()));
     }
 
     // =========================================================================
@@ -177,6 +201,58 @@ public sealed class OperationsTests : IDisposable
         Assert.True((await untouched.VerifyAuditChainAsync()).IsValid);
     }
 
+    [Fact]
+    public async Task Restore_WhileNineLivesIsRunning_IsRefused()
+    {
+        var live = Database("running");
+        var backup = Database("running-backup");
+        using var running = new SqliteAuditAndCaseStore(
+            Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={live}", AuditLogExportPath = string.Empty }),
+            new AuditHashChain(),
+            NullLogger<SqliteAuditAndCaseStore>.Instance);
+        await running.SaveCaseAsync(NewCase("CASE-1"));
+        using (UseLiveDatabase(live))
+        {
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            await running.SaveCaseAsync(NewCase("CASE-LATER"));
+
+            Assert.Equal(1, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        Assert.NotNull(await running.GetCaseAsync("CASE-LATER"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_ReplacesADamagedDatabaseAndIgnoresLeftovers(bool truncated)
+    {
+        var live = Database("broken");
+        var backup = Database("good");
+        using (UseLiveDatabase(live))
+        {
+            using (var store = OpenStore(live))
+            {
+                await store.SaveCaseAsync(NewCase("CASE-1"));
+                await AppendAsync(store, 20);
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            }
+
+            var content = await File.ReadAllBytesAsync(live);
+            await File.WriteAllBytesAsync(live, truncated ? content[..5000] : [.. new byte[200], .. content[200..]]);
+            await File.WriteAllTextAsync(live + ".restoring", "interrupted earlier");
+            await File.WriteAllTextAsync(live + ".restoring-wal", "interrupted earlier");
+
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        using var restored = OpenStore(live);
+        Assert.NotNull(await restored.GetCaseAsync("CASE-1"));
+        Assert.Equal((true, 20), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Single(_directory.GetFiles("broken.db.before-restore-*"), f => !f.Name.EndsWith("-wal") && !f.Name.EndsWith("-shm"));
+        Assert.Empty(_directory.GetFiles("*.restoring*"));
+    }
+
     // =========================================================================
     // Export and monitoring
     // =========================================================================
@@ -184,7 +260,7 @@ public sealed class OperationsTests : IDisposable
     [Fact]
     public async Task CefExport_PagesThroughTheWholeLedgerAndIsAudited()
     {
-        await using var factory = new ApiFactory(new FakeAzure(), Database("cef"));
+        await using var factory = new ApiFactory(new FakeAzure());
         var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
         using var client = AdminClient(factory);
         await AppendAsync(store, 1300);
@@ -198,6 +274,13 @@ public sealed class OperationsTests : IDisposable
             (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
         Assert.Equal(1100, await LinesAsync(first));
         Assert.Equal(expected + 1 - 1100, await LinesAsync(second)); // plus the entry for the first export
+
+        // Reading until nothing is left comes to an end
+        last = second.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single();
+        using var third = await client.GetAsync($"/api/v1/audit/export/cef?afterSequenceId={last}");
+        last = third.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single();
+        using var fourth = await client.GetAsync($"/api/v1/audit/export/cef?afterSequenceId={last}");
+        Assert.Equal((1, 0), (await LinesAsync(third), await LinesAsync(fourth)));
         Assert.Equal(2, (await store.GetAuditEntriesAsync(5000, 0)).Count(e => e.Action == "audit.export"));
     }
 
@@ -205,7 +288,7 @@ public sealed class OperationsTests : IDisposable
     public async Task Metrics_ReportTheWorkThatIsWaiting()
     {
         var azure = new FakeAzure { Status = HttpStatusCode.ServiceUnavailable };
-        await using var factory = new ApiFactory(azure, Database("metrics"));
+        await using var factory = new ApiFactory(azure);
         var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
         using var client = AdminClient(factory);
         await store.SaveCaseAsync(NewCase("CASE-1"));
@@ -223,7 +306,7 @@ public sealed class OperationsTests : IDisposable
     [Fact]
     public async Task LongReasons_AreShortenedBeforeTheyReachTheLedger()
     {
-        await using var factory = new ApiFactory(new FakeAzure(), Database("reason"));
+        await using var factory = new ApiFactory(new FakeAzure());
         var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
         var chamber = await factory.Services.GetRequiredService<INekoChamberOrchestrator>()
             .LaunchChamberAsync("CASE-X", null, null, NekoBrowserProfile.Firefox, 5, TestActor.Named("op"));
@@ -334,7 +417,7 @@ public sealed class OperationsTests : IDisposable
         }
     }
 
-    private sealed class ApiFactory(FakeAzure azure, string database) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(FakeAzure azure, string? database = null) : WebApplicationFactory<Program>
     {
         public const string ApiKey = "nl_operations_admin_key_0123456789";
 
@@ -343,7 +426,7 @@ public sealed class OperationsTests : IDisposable
             builder.UseEnvironment("Testing");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Storage:SqliteConnectionString"] = $"Data Source={database};Pooling=False",
+                ["Storage:SqliteConnectionString"] = database is null ? "Data Source=:memory:" : $"Data Source={database};Pooling=False",
                 ["Storage:AuditLogExportPath"] = string.Empty,
                 ["Kasm:DryRunMode"] = "true",
                 ["Cyberbro:Enabled"] = "false",

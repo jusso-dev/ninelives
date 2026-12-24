@@ -716,7 +716,11 @@ public sealed class OrchestratorTests
             ],
             PhishingInspections: [],
             ArtifactAnalyses: [],
-            CyberbroReport: null,
+            CyberbroReport: new CyberbroAnalysisReport(
+                "cb-1", true, [],
+                [.. new[] { "https://phish.example.com/login", "93.184.216.34", sha256 }
+                    .Select(i => new CyberbroEngineResult("virustotal", i, "ok", ThreatVerdict.Malicious, "flagged"))],
+                1, 0, now),
             Chambers: []);
     }
 

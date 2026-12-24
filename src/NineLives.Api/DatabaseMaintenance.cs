@@ -47,28 +47,80 @@ internal static class DatabaseMaintenance
             var live = LiveConnectionString();
             var livePath = new SqliteConnectionStringBuilder(live).DataSource;
             var candidate = $"{livePath}.restoring";
-            File.Delete(candidate);
+            DeleteDatabase(candidate);
             File.Copy(source, candidate);
             if (await FindProblemAsync(candidate) is { } problem)
             {
-                File.Delete(candidate);
+                DeleteDatabase(candidate);
                 return Fail($"The backup is not usable, so nothing was changed: {problem}");
             }
 
             if (File.Exists(livePath))
             {
                 var previous = $"{livePath}.before-restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
-                await CopyAsync(live, ConnectionString(previous));
+                if (await SetAsideAsync(live, livePath, previous) is { } refusal)
+                {
+                    DeleteDatabase(candidate);
+                    return Fail(refusal);
+                }
+
                 Console.WriteLine($"The previous database was kept as {previous}.");
             }
 
             await CopyAsync(ConnectionString(candidate), live);
-            File.Delete(candidate);
+            DeleteDatabase(candidate);
             return Succeed($"Restored {source}. Start NineLives to use it.");
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
             return Fail(ex.Message);
+        }
+    }
+
+    /// <summary>Keeps the current database under another name. Returns why that is not possible, or null.</summary>
+    private static async Task<string?> SetAsideAsync(string live, string livePath, string previous)
+    {
+        const int busy = 5, locked = 6;
+        try
+        {
+            await using (var connection = new SqliteConnection(live))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+
+                // Needs exclusive access, so it fails while NineLives has the database open. Without this check the
+                // restore would replace the data under a running service.
+                command.CommandText = "PRAGMA journal_mode=DELETE;";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await CopyAsync(live, ConnectionString(previous));
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is busy or locked)
+        {
+            return "NineLives is still running, so nothing was changed. Stop it and try again.";
+        }
+        catch (SqliteException)
+        {
+            // Damaged, which is a common reason to restore. It cannot be copied, but its files can be kept.
+            DeleteDatabase(previous);
+            foreach (var suffix in FileSuffixes.Where(suffix => File.Exists(livePath + suffix)))
+            {
+                File.Move(livePath + suffix, previous + suffix);
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly string[] FileSuffixes = ["", "-wal", "-shm"];
+
+    /// <summary>A leftover -wal file would be applied to the next database of the same name.</summary>
+    private static void DeleteDatabase(string path)
+    {
+        foreach (var suffix in FileSuffixes)
+        {
+            File.Delete(path + suffix);
         }
     }
 
@@ -125,7 +177,7 @@ internal static class DatabaseMaintenance
     }
 
     private static string ConnectionString(string path) =>
-        new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+        new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 5 }.ToString();
 
     private static int Succeed(string message)
     {

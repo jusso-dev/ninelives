@@ -387,7 +387,8 @@ public sealed record InvestigationCase(
     SentinelSyncState? SentinelSync = null,
     string? AssignedTo = null,
     CaseResolution? Resolution = null,
-    IReadOnlyList<CaseActivity>? Activity = null)
+    IReadOnlyList<CaseActivity>? Activity = null,
+    DateTimeOffset? TriagedAtUtc = null)
 {
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
@@ -420,9 +421,17 @@ public sealed record InvestigationCase(
 }
 
 /// <summary>What Sentinel already has for a case, so a retry completes the write-back instead of repeating it.</summary>
+/// <param name="IndicatorsExpireAtUtc">When the first of the published indicators expires and all may be published again.</param>
 public sealed record SentinelSyncState(
     DateTimeOffset? CommentedAtUtc,
-    IReadOnlyList<string> PublishedIndicators);
+    IReadOnlyList<string> PublishedIndicators,
+    DateTimeOffset? IndicatorsExpireAtUtc = null)
+{
+    public static readonly TimeSpan IndicatorLifetime = TimeSpan.FromDays(30);
+
+    /// <summary>The indicators Sentinel still holds.</summary>
+    public IReadOnlyList<string> CurrentIndicators(DateTimeOffset now) => IndicatorsExpireAtUtc <= now ? [] : PublishedIndicators;
+}
 
 public sealed record AttackTechnique(
     string Id,

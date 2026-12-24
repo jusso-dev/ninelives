@@ -163,6 +163,7 @@ services:
       Sentinel__Enabled: ${SENTINEL_ENABLED:-false}
       Sentinel__WebhookHmacSecret: ${SENTINEL_WEBHOOK_HMAC_SECRET:-}
       Sentinel__RequireWebhookTimestamp: ${SENTINEL_REQUIRE_WEBHOOK_TIMESTAMP:-true}
+      Sentinel__TriageTimeoutSeconds: ${SENTINEL_TRIAGE_TIMEOUT_SECONDS:-75}
       Sentinel__TenantId: ${SENTINEL_TENANT_ID:-}
       Sentinel__ClientId: ${SENTINEL_CLIENT_ID:-}
       Sentinel__ClientSecret: ${SENTINEL_CLIENT_SECRET:-}

@@ -37,16 +37,10 @@ public static class StixBundleBuilder
             json.WriteString("identity_class", "system");
             json.WriteEndObject();
 
-            // Indicators assert malicious activity, so other cases export their report only.
-            if (investigationCase.AssertsMaliciousActivity)
+            foreach (var ioc in indicatorPolicy.SelectPublishable(investigationCase))
             {
-                foreach (var ioc in investigationCase.ExtractedIocs)
+                if (SentinelSoarClient.BuildStixPattern(ioc) is { } pattern)
                 {
-                    if (indicatorPolicy.GetRefusal(ioc) is not null || SentinelSoarClient.BuildStixPattern(ioc) is not { } pattern)
-                    {
-                        continue;
-                    }
-
                     var id = ObjectId("indicator", investigationCase.CaseId + pattern);
                     references.Add(id);
                     StartObject(json, "indicator", id, created, modified);

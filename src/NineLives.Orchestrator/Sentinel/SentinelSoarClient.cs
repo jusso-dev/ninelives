@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -73,6 +74,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         // Declared outside the try block so that a failure part-way still reports what Sentinel already has.
         var commentPosted = false;
         var published = new List<string>();
+        var failed = 0;
 
         try
         {
@@ -119,7 +121,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             }
 
             // 2. Push STIX 2.1 Threat Intelligence Indicators for Malicious or high-confidence Suspicious cases
-            var alreadyPublished = investigationCase.SentinelSync?.PublishedIndicators ?? [];
+            var alreadyPublished = investigationCase.SentinelSync?.CurrentIndicators(DateTimeOffset.UtcNow) ?? [];
             var shouldPushTi = investigationCase.AssertsMaliciousActivity &&
                                (investigationCase.Verdict == ThreatVerdict.Malicious || investigationCase.RiskScore >= 60);
 
@@ -127,17 +129,14 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             {
                 var tiEndpoint = $"{baseWorkspaceUrl}/threatIntelligence/main/createIndicator?api-version={SentinelApiVersion}";
                 var now = DateTimeOffset.UtcNow;
-                var validUntil = now.AddDays(30);
+                var validUntil = now + SentinelSyncState.IndicatorLifetime;
                 var confidence = Math.Clamp(investigationCase.RiskScore, 0, 100);
                 var threatTypes = BuildThreatTypes(investigationCase);
 
-                foreach (var ioc in investigationCase.ExtractedIocs)
+                foreach (var ioc in _indicatorPolicy.SelectPublishable(investigationCase))
                 {
-                    // Sentinel alerts on every published indicator, so the victim's own domains must never become one.
-                    // The API also creates a new indicator on each call, so a repeated write-back would duplicate them.
-                    if (_indicatorPolicy.GetRefusal(ioc) is not null ||
-                        BuildStixPattern(ioc) is not { } stixPattern ||
-                        alreadyPublished.Contains(stixPattern))
+                    // The API creates a new indicator on each call, so a repeated write-back would duplicate them.
+                    if (BuildStixPattern(ioc) is not { } stixPattern || alreadyPublished.Contains(stixPattern))
                     {
                         continue;
                     }
@@ -189,6 +188,12 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                             ioc.Type,
                             (int)tiResponse.StatusCode,
                             errBody);
+                        failed++;
+                        if (tiResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                        {
+                            // The remaining indicators would be refused for the same reason. A later write-back sends them.
+                            break;
+                        }
                     }
                 }
             }
@@ -196,13 +201,18 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             var message = commentPosted
                 ? $"Posted Sentinel incident comment and pushed {published.Count} STIX 2.1 indicator(s)."
                 : $"Failed to post Sentinel incident comment; pushed {published.Count} STIX 2.1 indicator(s).";
+            if (failed > 0)
+            {
+                message += " Sentinel refused other indicators. Check that NineLives has the Microsoft Sentinel Contributor role.";
+            }
 
             return new SentinelWriteBackResult(
                 Succeeded: commentPosted,
                 CommentPosted: commentPosted,
                 ThreatIndicatorsPushed: published.Count,
                 Message: message,
-                PublishedIndicators: published);
+                PublishedIndicators: published,
+                ThreatIndicatorsFailed: failed);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -388,7 +398,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine("#### Extracted Indicators (Defanged)");
             foreach (var ioc in investigationCase.ExtractedIocs.Take(20))
             {
-                sb.AppendLine($"- **{ioc.Type}**: `{ioc.DefangedValue}`");
+                sb.AppendLine($"- **{ioc.Type}**: `{Shorten(ioc.DefangedValue)}`");
             }
 
             if (investigationCase.ExtractedIocs.Count > 20)
@@ -528,11 +538,22 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine();
         }
 
+        // Sentinel refuses comments above 30,000 characters, which long links alone can reach.
+        const int maxLength = 28_000;
+        if (sb.Length > maxLength)
+        {
+            sb.Length = maxLength;
+            sb.Length = sb.ToString().LastIndexOf('\n') + 1;
+            sb.AppendLine().AppendLine("_This summary was shortened. The case has the rest._").AppendLine();
+        }
+
         // Portal link
         sb.AppendLine($"🔗 **NineLives Case:** [{investigationCase.CaseId}]({portalBase}/cases/{Uri.EscapeDataString(investigationCase.CaseId)})");
 
         return sb.ToString();
     }
+
+    private static string Shorten(string value) => value.Length <= 200 ? value : value[..200] + "…";
 
     private static List<string> BuildThreatTypes(InvestigationCase investigationCase)
     {

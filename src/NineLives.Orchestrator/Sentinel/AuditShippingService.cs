@@ -43,7 +43,7 @@ public sealed class AuditShippingService(
                 var accepted = await sentinel.ShipAuditEntriesToDcrAsync(entries, ct).ConfigureAwait(false);
                 if (accepted is { } last)
                 {
-                    shipped += last - position;
+                    shipped += entries.Count(e => e.SequenceId <= last);
                     position = last;
                     await store.SetAuditShippingPositionAsync(position, CancellationToken.None).ConfigureAwait(false);
                 }

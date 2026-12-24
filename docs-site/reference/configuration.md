@@ -83,6 +83,7 @@ Used only when `Kasm__Enabled=false`:
 | `Sentinel__Enabled` | `false` | Enables outbound Sentinel Incident Comments, STIX 2.1 TI upload, and DCR audit shipping. |
 | `Sentinel__WebhookHmacSecret` | `""` | Shared secret for HMAC-SHA256 inbound webhook verification (`TM-05`). |
 | `Sentinel__RequireWebhookTimestamp` | `true` | Rejects signed webhooks without `X-NineLives-Timestamp`, which could otherwise be replayed indefinitely. |
+| `Sentinel__TriageTimeoutSeconds` | `75` | Time limit for the automated checks of one incident (clamped `1–600`). Checks still running are reported as unfinished. Logic Apps stops waiting after two minutes. |
 | `Sentinel__UseManagedIdentity` | `false` | Uses Azure Managed Identity instead of `TenantId`/`ClientId`/`ClientSecret`. |
 | `Sentinel__SubscriptionId`, `ResourceGroupName`, `WorkspaceName` | `""` | Target Microsoft Sentinel workspace coordinates. |
 | `Sentinel__DcrImmutableId`, `DceEndpoint`, `AuditStreamName` | `Custom-NineLivesAudit_CL` | Azure Monitor Logs Ingestion API target. When set, every audit entry is shipped continuously. |

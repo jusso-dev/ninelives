@@ -1079,17 +1079,23 @@ public static class NineLivesEndpoints
                     entries.Max(e => e.SequenceId).ToString(CultureInfo.InvariantCulture);
             }
 
-            await store.AppendAuditAsync(
-                actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: http.GetClientIp(),
-                action: "audit.export",
-                resourceType: "AuditLedger",
-                resourceId: "cef",
-                outcome: "Success",
-                detailsJson: SerializeDetails("entries", entries.Count.ToString(CultureInfo.InvariantCulture)),
-                ct: ct);
+            // A collector that reads until nothing is left would otherwise always find the entry for its previous request.
+            const string exportAction = "audit.export";
+            if (entries.Any(e => e.Action != exportAction || e.Actor != principal!.Email))
+            {
+                await store.AppendAuditAsync(
+                    actor: principal!.Email,
+                    actorRole: principal.PrimaryRole,
+                    authMethod: principal.AuthMethod,
+                    sourceIp: http.GetClientIp(),
+                    action: exportAction,
+                    resourceType: "AuditLedger",
+                    resourceId: "cef",
+                    outcome: "Success",
+                    detailsJson: SerializeDetails("entries", entries.Count.ToString(CultureInfo.InvariantCulture)),
+                    ct: ct);
+            }
+
             var sb = new StringBuilder(entries.Count * 180);
             foreach (var entry in entries)
             {

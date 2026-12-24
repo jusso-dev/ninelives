@@ -66,7 +66,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Chambers** | `chamber.burn` | `Success` | Chamber destroyed via `Burn Life` or automatic TTL reaper. |
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
 | **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
-| **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
+| **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
 
 ## Continuous Shipping to Microsoft Sentinel
 

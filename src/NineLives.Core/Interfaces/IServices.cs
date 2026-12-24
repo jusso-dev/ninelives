@@ -21,6 +21,12 @@ public interface IIndicatorPolicy
     /// Returns why an indicator must not be blocked, published or exported, or null when it is safe to act on.
     /// </summary>
     string? GetRefusal(ExtractedIoc ioc);
+
+    /// <summary>
+    /// The indicators of a case that may be presented to other systems as malicious. Each needs its own evidence: a
+    /// malicious email also contains the genuine links of the brand it imitates.
+    /// </summary>
+    IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase);
 }
 
 public interface IPhishingInspector

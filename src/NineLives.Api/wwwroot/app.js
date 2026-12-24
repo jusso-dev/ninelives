@@ -33,6 +33,7 @@
   let caseRequest = 0;
   let drawnCaseTable = "";
   let casesLoadedAt = null;
+  let drawerRequest = 0;
   let cachedAuditEntries = [];
   let cachedChainHealth = null;
   let cachedRbacMatrix = null;
@@ -422,6 +423,7 @@
     setVisible("caseDrawerBackdrop", false);
     setVisible("caseDetailDrawer", false);
     activeDrawerCase = null;
+    drawerRequest++;
     showCaseInAddressBar(null);
   }
 
@@ -1401,10 +1403,10 @@
               method: "POST"
             });
             showToast(
-              res.succeeded
+              res.succeeded && !res.threatIndicatorsFailed
                 ? `Sentinel write-back completed (${res.threatIndicatorsPushed} indicators pushed).`
                 : (res.message || "Sentinel write-back skipped or unavailable."),
-              res.succeeded ? "ok" : "warn"
+              res.succeeded && !res.threatIndicatorsFailed ? "ok" : "warn"
             );
             await loadAudit();
           } catch (err) {
@@ -1562,6 +1564,7 @@
 
   async function openCaseDrawer(caseId) {
     if (!caseId) return;
+    const request = ++drawerRequest;
     activeDrawerTab = "overview";
     showCaseInAddressBar(caseId);
     setVisible("caseDrawerBackdrop", true);
@@ -1586,11 +1589,12 @@
 
     try {
       const fresh = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}`);
-      if (fresh) {
+      // A slow response must not replace a case opened since, or the buttons would act on the wrong one.
+      if (fresh && request === drawerRequest) {
         renderCaseDrawerContent(fresh);
       }
     } catch (err) {
-      if (!cached) {
+      if (!cached && request === drawerRequest) {
         showToast(`Failed to load case ${caseId}: ${err.message}`, "danger");
         closeCaseDrawer();
       }

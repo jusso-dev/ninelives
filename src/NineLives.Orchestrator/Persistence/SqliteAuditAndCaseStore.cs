@@ -233,6 +233,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 }
             }
 
+            // Never reuses the number of a removed entry. That would close the gap that proves it was removed, and
+            // Sentinel would take the new entry for one it already has.
+            await using (var counterCmd = connection.CreateCommand())
+            {
+                counterCmd.Transaction = transaction;
+                counterCmd.CommandText = "SELECT seq FROM sqlite_sequence WHERE name = 'audit_ledger';";
+                lastSequenceId = Math.Max(lastSequenceId, await counterCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as long? ?? 0);
+            }
+
             var nextSequenceId = lastSequenceId + 1;
             var entryId = $"aud_{Guid.NewGuid():N}";
             var timestampUtc = DateTimeOffset.UtcNow;
@@ -497,8 +506,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 (SELECT COUNT(*) FROM chambers WHERE status IN ({ActiveStatusSql})),
                 (SELECT COUNT(*) FROM chambers WHERE status = '{nameof(ChamberStatus.Quarantined)}'),
                 (SELECT COUNT(*) FROM chambers WHERE status = '{nameof(ChamberStatus.Terminating)}'),
-                (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.status') <> '{nameof(CaseStatus.Closed)}'),
-                (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.status') <> '{nameof(CaseStatus.Closed)}'
+                (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')),
+                (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')
                     AND json_extract(payload_json, '$.assignedTo') IS NULL);
             """;
 
@@ -785,11 +794,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // Matches the case's own fields and its indicators, so "have we seen this domain before?" is one search.
             var term = Bind(query.Search.Trim().ToLowerInvariant());
+
+            // SQLite only lowercases ASCII, so a title such as "Überweisung" also has to match as typed.
+            var typed = Bind(query.Search.Trim());
             filters.Add($"""
                 (instr(lower(case_id), {term})
                  OR instr(lower(coalesce(sentinel_incident_id, '')), {term})
                  OR CAST(json_extract(payload_json, '$.sentinelIncidentNumber') AS TEXT) = {term}
                  OR instr(lower(json_extract(payload_json, '$.title')), {term})
+                 OR instr(json_extract(payload_json, '$.title'), {typed})
                  OR instr(lower(json_extract(payload_json, '$.source')), {term})
                  OR instr(lower(json_extract(payload_json, '$.createdBy')), {term})
                  OR instr(lower(coalesce(json_extract(payload_json, '$.assignedTo'), '')), {term})
@@ -973,10 +986,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     private static AuditEntry ReadAuditEntry(SqliteDataReader reader)
     {
-        var timestampUtc = DateTimeOffset.Parse(
+        // An unreadable time can only come from tampering. It must fail verification, not stop the check or the shipping.
+        _ = DateTimeOffset.TryParse(
             reader.GetString(2),
             CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind);
+            DateTimeStyles.RoundtripKind,
+            out var timestampUtc);
 
         return new AuditEntry(
             SequenceId: reader.GetInt64(0),

@@ -42,7 +42,13 @@ jobs:
           # A pre-release such as 1.2.3-rc.1 must not become what everyone pulls by default
           case "$version" in
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
-            *) tags="$tags,$IMAGE:${version%.*},$IMAGE:latest"; echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              tags="$tags,$IMAGE:${version%.*}"
+              # A fix for an older version must not replace a newer one as latest
+              newest="$(git tag --list 'v*' | grep -Ev -- '-' | sort -V | tail -n 1)"
+              if [ "$newest" = "$GITHUB_REF_NAME" ]; then tags="$tags,$IMAGE:latest"; fi
+              ;;
           esac
           { echo "version=$version"; echo "tags=$tags"; } >> "$GITHUB_OUTPUT"
 
@@ -89,6 +95,7 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ contains(steps.version.outputs.tags, ':latest') }}
           VERSION: ${{ steps.version.outputs.version }}
           DIGEST: ${{ steps.publish.outputs.digest }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
@@ -98,5 +105,6 @@ jobs:
           --verify-tag
           --title "NineLives $VERSION"
           --prerelease="$PRERELEASE"
+          --latest="$LATEST"
           --generate-notes
           --notes "Image: \`$IMAGE:$VERSION@$DIGEST\`"

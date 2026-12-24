@@ -23,6 +23,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private static readonly TimeSpan DuplicateIncidentWindow = TimeSpan.FromMinutes(10);
 
     private readonly KeyedLocks _incidentLocks = new();
+    private readonly KeyedLocks _writeBackLocks = new();
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IPhishingInspector _phishingInspector;
@@ -33,6 +34,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private readonly IDefenderClient _defenderClient;
     private readonly IAuditAndCaseStore _store;
     private readonly NineLivesSecurityOptions _securityOptions;
+    private readonly TimeSpan _triageTimeLimit;
     private readonly ILogger<DetonationWorkflowService> _logger;
 
     public DetonationWorkflowService(
@@ -45,6 +47,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         IDefenderClient defenderClient,
         IAuditAndCaseStore store,
         IOptions<NineLivesSecurityOptions> securityOptions,
+        IOptions<SentinelOptions> sentinelOptions,
         ILogger<DetonationWorkflowService> logger)
     {
         _iocExtractor = iocExtractor;
@@ -56,6 +59,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         _defenderClient = defenderClient;
         _store = store;
         _securityOptions = securityOptions.Value;
+        _triageTimeLimit = TimeSpan.FromSeconds(Math.Clamp(sentinelOptions.Value.TriageTimeoutSeconds, 1, 600));
         _logger = logger;
     }
 
@@ -81,23 +85,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         var extractedIocs = _iocExtractor.Extract(combinedInput);
 
-        var phishingInspections = new List<PhishingInspectionResult>();
-        if (request.RunPhishingInspection)
-        {
-            var urlsToInspect = CollectDistinctUrls(request.TargetUrl, extractedIocs, MaxUrlsToInspect);
-            foreach (var url in urlsToInspect)
-            {
-                try
-                {
-                    var result = await _phishingInspector.InspectAsync(url, ct).ConfigureAwait(false);
-                    phishingInspections.Add(result);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _logger.LogWarning(ex, "Phishing inspection failed for URL {Url}; continuing triage.", url);
-                }
-            }
-        }
+        var phishingInspections = request.RunPhishingInspection
+            ? await InspectUrlsAsync(CollectDistinctUrls(request.TargetUrl, extractedIocs, MaxUrlsToInspect), ct).ConfigureAwait(false)
+            : [];
+        ct.ThrowIfCancellationRequested();
 
         CyberbroAnalysisReport? cyberbroReport = null;
         if (request.RunCyberbro && !string.IsNullOrWhiteSpace(combinedInput))
@@ -228,7 +219,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             normalizedInput,
             DateTimeOffset.UtcNow - DuplicateIncidentWindow,
             ct).ConfigureAwait(false);
-        if (duplicate is not null)
+        if (duplicate?.TriagedAtUtc is not null)
         {
             _logger.LogInformation(
                 "Sentinel incident {IncidentId} was already triaged as {CaseId}; returning the existing case.",
@@ -241,79 +232,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 : new SentinelIngestResponse(duplicate, SentinelWriteBack: null);
         }
 
-        var extractedIocs = _iocExtractor.Extract(normalizedInput);
-        primaryTargetUrl ??= ResolvePrimaryUrl(null, extractedIocs);
-
-        var phishingInspections = new List<PhishingInspectionResult>();
-        var urlsToInspect = CollectDistinctUrls(primaryTargetUrl, extractedIocs, MaxUrlsToInspect);
-        foreach (var url in urlsToInspect)
-        {
-            try
-            {
-                var result = await _phishingInspector.InspectAsync(url, ct).ConfigureAwait(false);
-                phishingInspections.Add(result);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Phishing inspection failed for Sentinel incident {IncidentId} URL {Url}.",
-                    payload.IncidentId,
-                    url);
-            }
-        }
-
-        CyberbroAnalysisReport? cyberbroReport = null;
-        if (!string.IsNullOrWhiteSpace(normalizedInput))
-        {
-            cyberbroReport = await _cyberbroClient.AnalyzeAsync(normalizedInput, null, ct).ConfigureAwait(false);
-        }
-
-        var (riskScore, verdict) = ComputeCompositeRisk(phishingInspections, cyberbroReport, []);
-
-        var now = DateTimeOffset.UtcNow;
-        var caseId = GenerateCaseId(now);
-        var actor = ResolveActor(principal);
-        var severity = NormalizeSeverity(payload.Severity, verdict);
-        var title = string.IsNullOrWhiteSpace(payload.Title)
-            ? $"Sentinel Incident {payload.IncidentId}"
-            : payload.Title.Trim()[..Math.Min(payload.Title.Trim().Length, MaxTitleLength)];
-
-        var investigationCase = new InvestigationCase(
-            CaseId: caseId,
-            Title: title,
-            Source: "MicrosoftSentinel",
-            SentinelIncidentId: payload.IncidentId,
-            SentinelIncidentNumber: payload.IncidentNumber,
-            SentinelSubscriptionId: payload.SubscriptionId,
-            SentinelResourceGroup: payload.ResourceGroupName,
-            SentinelWorkspaceName: payload.WorkspaceName,
-            Severity: severity,
-            Status: CaseStatus.Open,
-            CreatedBy: actor,
-            CreatedAtUtc: now,
-            UpdatedAtUtc: now,
-            RiskScore: riskScore,
-            Verdict: verdict,
-            RawInput: normalizedInput,
-            ExtractedIocs: extractedIocs,
-            PhishingInspections: phishingInspections,
-            ArtifactAnalyses: [],
-            CyberbroReport: cyberbroReport,
-            Chambers: []);
-
-        if (_defenderClient.IsEnabled)
-        {
-            // Read-only, and done before write-back so the incident comment states who is already affected.
-            investigationCase = investigationCase with
-            {
-                Exposure = await _defenderClient.HuntAsync(investigationCase, actor, ct).ConfigureAwait(false)
-            };
-        }
-
-        // From here on, finish even if Logic Apps gives up waiting: its retry finds this case and does not triage again.
+        // Stored before any slow check, so that no incident is lost when one hangs or the caller gives up. From here on
+        // the request's cancellation is ignored. A case left behind by a restart is picked up by the retry.
         ct = CancellationToken.None;
-        await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+        var actor = ResolveActor(principal);
+        var investigationCase = duplicate ?? NewIncidentCase(payload, normalizedInput, actor);
+        if (duplicate is null)
+        {
+            await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+        }
+
+        var caseId = investigationCase.CaseId;
+        primaryTargetUrl ??= ResolvePrimaryUrl(null, investigationCase.ExtractedIocs);
+        investigationCase = await TriageIncidentAsync(investigationCase, payload, primaryTargetUrl, actor).ConfigureAwait(false);
 
         if (payload.AutoLaunchDetonation)
         {
@@ -330,7 +261,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
                 investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 _logger.LogWarning(
                     ex,
@@ -371,6 +302,126 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return payload.WriteBackToSentinel
             ? await WriteBackAsync(investigationCase, principal, sourceIp).ConfigureAwait(false)
             : new SentinelIngestResponse(investigationCase, SentinelWriteBack: null);
+    }
+
+    private InvestigationCase NewIncidentCase(SentinelIncidentWebhookPayload payload, string normalizedInput, string actor)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var title = payload.Title?.Trim();
+        return new InvestigationCase(
+            CaseId: GenerateCaseId(now),
+            Title: string.IsNullOrEmpty(title) ? $"Sentinel Incident {payload.IncidentId}" : title[..Math.Min(title.Length, MaxTitleLength)],
+            Source: "MicrosoftSentinel",
+            SentinelIncidentId: payload.IncidentId,
+            SentinelIncidentNumber: payload.IncidentNumber,
+            SentinelSubscriptionId: payload.SubscriptionId,
+            SentinelResourceGroup: payload.ResourceGroupName,
+            SentinelWorkspaceName: payload.WorkspaceName,
+            Severity: NormalizeSeverity(payload.Severity, ThreatVerdict.Unknown),
+            Status: CaseStatus.Open,
+            CreatedBy: actor,
+            CreatedAtUtc: now,
+            UpdatedAtUtc: now,
+            RiskScore: 0,
+            Verdict: ThreatVerdict.Unknown,
+            RawInput: normalizedInput,
+            ExtractedIocs: _iocExtractor.Extract(normalizedInput),
+            PhishingInspections: [],
+            ArtifactAnalyses: [],
+            CyberbroReport: null,
+            Chambers: []);
+    }
+
+    /// <summary>Runs every automated check at once under one time limit and records what finished.</summary>
+    private async Task<InvestigationCase> TriageIncidentAsync(
+        InvestigationCase investigationCase,
+        SentinelIncidentWebhookPayload payload,
+        string? primaryTargetUrl,
+        string actor)
+    {
+        using var limit = new CancellationTokenSource(_triageTimeLimit);
+        var inspecting = InspectUrlsAsync(CollectDistinctUrls(primaryTargetUrl, investigationCase.ExtractedIocs, MaxUrlsToInspect), limit.Token);
+        var enriching = EnrichIncidentAsync(investigationCase, limit.Token);
+        // Read-only, and done before write-back so the incident comment states who is already affected.
+        var hunting = HuntIncidentAsync(investigationCase, actor, limit.Token);
+        await Task.WhenAll(inspecting, enriching, hunting).ConfigureAwait(false);
+
+        var inspections = await inspecting.ConfigureAwait(false);
+        var report = await enriching.ConfigureAwait(false);
+        var exposure = await hunting.ConfigureAwait(false);
+        return await _store.UpdateCaseAsync(
+            investigationCase.CaseId,
+            c =>
+            {
+                var (riskScore, verdict) = ComputeCompositeRisk(inspections, report, c.ArtifactAnalyses);
+                return (c with
+                {
+                    PhishingInspections = inspections,
+                    CyberbroReport = report,
+                    Exposure = exposure,
+                    RiskScore = riskScore,
+                    Verdict = verdict,
+                    Severity = string.IsNullOrWhiteSpace(payload.Severity) ? NormalizeSeverity(null, verdict) : c.Severity,
+                    TriagedAtUtc = DateTimeOffset.UtcNow
+                }).WithActivity(actor, $"Finished automated triage: {verdict}, risk {riskScore}/100");
+            },
+            CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
+    }
+
+    /// <summary>
+    /// Inspects URLs in parallel. One that fails or runs out of time is reported as not assessed, because leaving it out
+    /// would read as if nothing was wrong with it.
+    /// </summary>
+    private async Task<IReadOnlyList<PhishingInspectionResult>> InspectUrlsAsync(IEnumerable<string> urls, CancellationToken ct) =>
+        await Task.WhenAll(urls.Select(async url =>
+        {
+            try
+            {
+                return await _phishingInspector.InspectAsync(url, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Phishing inspection failed for URL {Url}; continuing triage.", url);
+                return new PhishingInspectionResult(
+                    url, null, [], [], null, null, null, null, IsPunycode: false, HttpStatusCode: 0,
+                    Findings: ["The inspection did not finish, so this URL has not been assessed."],
+                    RiskScore: 0, ThreatVerdict.Unknown, DateTimeOffset.UtcNow);
+            }
+        })).ConfigureAwait(false);
+
+    private async Task<CyberbroAnalysisReport?> EnrichIncidentAsync(InvestigationCase investigationCase, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(investigationCase.RawInput))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await _cyberbroClient.AnalyzeAsync(investigationCase.RawInput, null, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new CyberbroAnalysisReport(
+                string.Empty, Completed: false, [], [], 0, 0, DateTimeOffset.UtcNow, "Enrichment did not finish in time.");
+        }
+    }
+
+    private async Task<DefenderExposure?> HuntIncidentAsync(InvestigationCase investigationCase, string actor, CancellationToken ct)
+    {
+        if (!_defenderClient.IsEnabled)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await _defenderClient.HuntAsync(investigationCase, actor, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new DefenderExposure(DateTimeOffset.UtcNow, actor, 0, 0, 0, Truncated: false, [], "The search did not finish in time.");
+        }
     }
 
     public async Task<InvestigationCase?> UpdateCaseAsync(
@@ -521,17 +572,29 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         AuthenticatedPrincipal principal,
         string sourceIp)
     {
+        // Two write-backs at once would both see the same indicators as unpublished.
+        using var writeBackLock = await _writeBackLocks.AcquireAsync(investigationCase.CaseId, CancellationToken.None).ConfigureAwait(false);
+        investigationCase = await _store.GetCaseAsync(investigationCase.CaseId, CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
+
         var result = await _sentinelClient.WriteCaseSummaryToSentinelAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
         var published = result.PublishedIndicators ?? [];
         if (result.CommentPosted || published.Count > 0)
         {
             investigationCase = await _store.UpdateCaseAsync(
                 investigationCase.CaseId,
-                c => c with
+                c =>
                 {
-                    SentinelSync = new SentinelSyncState(
-                        result.CommentPosted ? DateTimeOffset.UtcNow : c.SentinelSync?.CommentedAtUtc,
-                        [.. (c.SentinelSync?.PublishedIndicators ?? []).Union(published)])
+                    var now = DateTimeOffset.UtcNow;
+                    var current = c.SentinelSync?.CurrentIndicators(now) ?? [];
+                    return c with
+                    {
+                        SentinelSync = new SentinelSyncState(
+                            result.CommentPosted ? now : c.SentinelSync?.CommentedAtUtc,
+                            [.. current.Union(published)],
+                            current.Count > 0 ? c.SentinelSync!.IndicatorsExpireAtUtc
+                                : published.Count > 0 ? now + SentinelSyncState.IndicatorLifetime
+                                : null)
+                    };
                 },
                 CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
         }
@@ -544,7 +607,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             action: "sentinel.writeback",
             resourceType: "InvestigationCase",
             resourceId: investigationCase.CaseId,
-            outcome: result.Succeeded ? "Success" : "Failed",
+            outcome: !result.Succeeded ? "Failed" : result.ThreatIndicatorsFailed > 0 ? "Partial" : "Success",
             detailsJson: JsonSerializer.Serialize(
                 new Dictionary<string, string>
                 {
@@ -576,7 +639,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         var exposure = await _defenderClient.HuntAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
-        var updated = await _store.UpdateCaseAsync(caseId, c => c with { Exposure = exposure }, CancellationToken.None).ConfigureAwait(false);
+        var updated = await _store.UpdateCaseAsync(caseId, c => (c with { Exposure = exposure }).WithActivity(ResolveActor(principal), "Searched Defender XDR"), CancellationToken.None).ConfigureAwait(false);
 
         await AuditDefenderActionAsync(
             "defender.hunt",
@@ -614,7 +677,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         // A new result replaces the earlier one, except that a failed retry does not end a block that is still active.
         var updated = await _store.UpdateCaseAsync(
             caseId,
-            c => c with
+            c => (c with
             {
                 DefenderBlocks = (c.DefenderBlocks ?? [])
                     .Where(existing => !blocks.Any(b =>
@@ -622,7 +685,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                         (b.Succeeded || !existing.Succeeded)))
                     .Concat(blocks)
                     .ToList()
-            },
+            }).WithActivity(ResolveActor(principal), $"Blocked {blocks.Count(b => b.Succeeded)} of {blocks.Count} indicators in Defender", request.Reason.Trim()),
             CancellationToken.None).ConfigureAwait(false);
 
         var succeeded = blocks.Count(b => b.Succeeded);
@@ -660,7 +723,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             outcome: outcome,
             detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString));
 
-    public void Dispose() => _incidentLocks.Dispose();
+    public void Dispose()
+    {
+        _incidentLocks.Dispose();
+        _writeBackLocks.Dispose();
+    }
 
     public async Task<StaticArtifactAnalysisResult> AnalyzeSampleForCaseAsync(
         AnalyzeSampleRequest request,
@@ -738,14 +805,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     IReadOnlyList<StaticArtifactAnalysisResult> artifacts = [.. c.ArtifactAnalyses, analysisResult];
                     var cyberbro = MergeCyberbroReports(c.CyberbroReport, hashCyberbroReport);
                     var (riskScore, verdict) = ComputeCompositeRisk(c.PhishingInspections, cyberbro, artifacts);
-                    return c with
+                    // Recorded as activity so that nobody closes the case without having seen the new evidence.
+                    return (c with
                     {
                         ArtifactAnalyses = artifacts,
                         ExtractedIocs = MergeIocs(c.ExtractedIocs, sampleIocs),
                         CyberbroReport = cyberbro,
                         RiskScore = riskScore,
                         Verdict = verdict
-                    };
+                    }).WithActivity(actor, $"Analysed {safeFileName}: {analysisResult.Verdict}");
                 },
                 ct).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException($"Investigation case '{request.CaseId}' was not found.");
@@ -825,7 +893,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         foreach (var phishing in phishingInspections)
         {
-            hasAnySignal = true;
+            // A URL that could not be assessed is no evidence that a case is benign.
+            hasAnySignal |= phishing.Verdict != ThreatVerdict.Unknown;
             if (phishing.RiskScore > score)
             {
                 score = phishing.RiskScore;

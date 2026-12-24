@@ -48,7 +48,7 @@ Every endpoint exposed by `NineLivesEndpoints.cs` is documented below along with
 | `POST /api/v1/enrich/cyberbro` | `enrich:cyberbro` | `SocAnalyst`+ | `200 OK`, `401`, `403` | Extracts IoCs from `{ rawText, caseId?, engines? }` and queries the air-gapped Cyberbro CTI engine. |
 | `GET /cyberbro` *(+ pass-through routes)* | `enrich:cyberbro` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403`, `502` | RBAC-gated reverse proxy to Cyberbro interactive workbench (`/cyberbro`, `/analyze`, `/results/{id}`, `/graph/{id}`, `/export/{id}`, `/history`, `/stats`). |
 | `POST /api/v1/artifacts/analyze` | `artifacts:analyze` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403` | In-memory static malware analysis up to 25 MiB (`{ fileName, contentBase64, caseId?, runCyberbroHashLookup }`). |
-| `GET /api/v1/cases/{caseId}/export/stix` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Downloads the case as a STIX 2.1 bundle with indicators and ATT&CK techniques. Indicators are included only for `Malicious` and `Suspicious` verdicts, and never your protected domains, private addresses or email addresses. |
+| `GET /api/v1/cases/{caseId}/export/stix` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Downloads the case as a STIX 2.1 bundle with indicators and ATT&CK techniques. Indicators are included only for `Malicious` and `Suspicious` verdicts, and follow the [same rules](/integrations/sentinel-soar#which-indicators-are-published) as threat intelligence. |
 
 ## Microsoft Defender XDR
 
