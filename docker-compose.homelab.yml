@@ -73,6 +73,7 @@ services:
       Saml2__IdpSsoUrl: "${SAML2_IDP_SSO_URL:-https://homelab.tail073805.ts.net:8444/application/saml/msak/sso/binding/redirect/}"
       Saml2__IdpSloUrl: "${SAML2_IDP_SLO_URL:-https://homelab.tail073805.ts.net:8444/application/saml/msak/}"
       Saml2__IdpSigningCertificatesPem__0: "${SAML2_IDP_CERT_PEM:?Set BlakID public X.509 cert PEM in .env}"
+      Saml2__IdpSigningCertificatesPem__1: "${SAML2_IDP_CERT_PEM_NEXT:-}"
       Saml2__DefaultRole: "${SAML2_DEFAULT_ROLE:-PlatformAdmin}"
       Saml2__GroupToRoleMap__admins: "PlatformAdmin"
       Saml2__GroupToRoleMap__soc_operators: "DetonationOperator"

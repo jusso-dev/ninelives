@@ -71,6 +71,16 @@ docker compose up -d --build
 docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 ```
 
+::: warning Upgrading a stack that already runs `docker-proxy`
+Compose does not stop a service that moved into a profile, so the old proxy would keep running on the network it shares with Cyberbro. Remove it once, before `docker compose up`:
+
+```bash
+docker rm -f ninelives-docker-proxy
+```
+
+With the Neko backend, then start the stack with `--profile neko` to create it again on its own network.
+:::
+
 ::: tip Legacy Docker / `m1k1o/neko` Fallback
 If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestrator instead of Kasm Workspaces CE, set `KASM_ENABLED=false` and start the stack with `docker compose --profile neko up -d`. The profile adds `tecnativa/docker-socket-proxy`, which only `ninelives-api` can reach, with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, and `BUILD=0`.
 :::

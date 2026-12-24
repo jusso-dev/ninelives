@@ -84,7 +84,7 @@ SAML2_APP_ROLE_PREFIX=NineLives.
 SAML2_DEFAULT_ROLE=SocViewer
 ```
 
-4. Optionally map Entra ID Security Group GUIDs in `docker-compose.override.yml`, which Compose merges automatically (`.env` cannot set these, because the group ID is part of the variable name):
+4. Optionally map Entra ID Security Group GUIDs in `docker-compose.override.yml`, because `.env` cannot set variables whose name contains the group ID. Compose loads this file by itself only when you pass no `-f` option. Otherwise add `-f docker-compose.override.yml` after the other files:
 
 ```yaml
 services:
@@ -108,6 +108,7 @@ services:
    SAML2_IDP_SIGNING_CERT_PEM=<current certificate>
    SAML2_IDP_SIGNING_CERT_PEM_NEXT=<new certificate>
    ```
+   In `docker-compose.homelab.yml` the variables are `SAML2_IDP_CERT_PEM` and `SAML2_IDP_CERT_PEM_NEXT`.
 3. Restart `ninelives-api` so both certificates are trusted simultaneously.
 4. Activate the new signing certificate in Entra ID and test SSO sign-in.
 5. Move the new certificate to `SAML2_IDP_SIGNING_CERT_PEM`, clear `SAML2_IDP_SIGNING_CERT_PEM_NEXT`, and restart.

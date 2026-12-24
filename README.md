@@ -98,6 +98,7 @@ cp .env.example .env
 #    KASM_PUBLIC_BASE_URL=https://kasm.example.com
 #    KASM_API_KEY=...
 #    KASM_API_KEY_SECRET=...
+# Upgrading an older stack? Remove its Docker socket proxy first: docker rm -f ninelives-docker-proxy
 docker compose up -d --build
 
 # Optional single-host lab/homelab overlay including Kasm CE container (setup wizard on :3000, UI on :8443):
