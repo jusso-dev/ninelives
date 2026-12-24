@@ -23,8 +23,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 {
     private static readonly TimeSpan ImageCacheTtl = TimeSpan.FromMinutes(5);
 
-    // A status call that began just before the deadline can still be running
-    private static readonly TimeSpan LaunchGrace = TimeSpan.FromMinutes(2);
+    // For the calls before and after the wait, each of which has its own time limit
+    private static readonly TimeSpan LaunchGrace = TimeSpan.FromMinutes(3);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly KasmOptions _options;
@@ -169,8 +169,19 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 ct.ThrowIfCancellationRequested();
 
                 // Not cancellable: abandoning the call after Kasm accepts it would leave a session we have no ID for.
-                var session = await RequestKasmSessionAsync(chamberId, caseId, imageId, targetUrl, CancellationToken.None)
-                    .ConfigureAwait(false);
+                KasmRequestSessionResponse session;
+                try
+                {
+                    session = await RequestKasmSessionAsync(chamberId, caseId, imageId, targetUrl, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (UpstreamServiceException ex) when (ex.InnerException is OperationCanceledException or JsonException or HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded })
+                {
+                    // Without an answer there is no ID to end the session with, so all we can do is tell someone
+                    await AuditFailedLaunchAsync(
+                        chamberId, caseId, "unknown", actor,
+                        $"{ex.Message} Kasm may have started the session. Look there for one with NINELIVES_CHAMBER_ID={chamberId} and delete it.").ConfigureAwait(false);
+                    throw;
+                }
 
                 kasmSessionId = session.KasmId!;
                 kasmUserId = !string.IsNullOrWhiteSpace(session.UserId)
@@ -267,7 +278,7 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         using var transition = await _transitions.AcquireAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
         var current = await _store.GetChamberAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false) ?? chamber;
-        if (current.Status is not (ChamberStatus.Provisioning or ChamberStatus.Quarantined))
+        if (HasEnded(current))
         {
             throw new InvalidOperationException("The chamber was burned while it was starting.");
         }
@@ -283,11 +294,15 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         return ready;
     }
 
+    /// <summary>An administrator can also hold a chamber that is still starting, and release it again.</summary>
+    private static bool HasEnded(DetonationChamber chamber) =>
+        chamber.Status is not (ChamberStatus.Provisioning or ChamberStatus.Running or ChamberStatus.Quarantined);
+
     private async Task AbandonLaunchAsync(DetonationChamber chamber, AuditActor actor, string reason)
     {
         using var transition = await _transitions.AcquireAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
         var current = await _store.GetChamberAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
-        if (current?.Status != ChamberStatus.Provisioning)
+        if (current is null || HasEnded(current))
         {
             return;
         }
@@ -304,19 +319,22 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         }
 
         await ChamberCaseLink.SyncAsync(_store, ended, _logger).ConfigureAwait(false);
-        await _store.AppendAuditAsync(
+        await AuditFailedLaunchAsync(chamber.ChamberId, chamber.CaseId, chamber.ContainerId, actor, reason).ConfigureAwait(false);
+    }
+
+    private Task<AuditEntry> AuditFailedLaunchAsync(string chamberId, string caseId, string kasmId, AuditActor actor, string reason) =>
+        _store.AppendAuditAsync(
             actor: actor.Name,
             actorRole: actor.Role,
             authMethod: actor.AuthMethod,
             sourceIp: actor.SourceIp,
             action: "chamber.launch",
             resourceType: "DetonationChamber",
-            resourceId: chamber.ChamberId,
+            resourceId: chamberId,
             outcome: "Failed",
             detailsJson: JsonSerializer.Serialize(
-                new Dictionary<string, string> { ["provider"] = "KasmCE", ["caseId"] = chamber.CaseId, ["kasmId"] = chamber.ContainerId, ["reason"] = reason },
-                OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
-    }
+                new Dictionary<string, string> { ["provider"] = "KasmCE", ["caseId"] = caseId, ["kasmId"] = kasmId, ["reason"] = reason },
+                OrchestratorJsonContext.Default.DictionaryStringString));
 
     public async Task<DetonationChamber?> BurnChamberAsync(
         string chamberId,

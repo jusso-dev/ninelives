@@ -216,6 +216,51 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Equal(ChamberStatus.Provisioning, (await store.GetChamberAsync("chm-starting"))!.Status);
     }
 
+    [Theory]
+    [InlineData("running", ChamberStatus.Running)]
+    [InlineData("failed", ChamberStatus.Failed)]
+    public async Task KasmLaunch_HeldAndReleasedWhileStarting_FinishesNormally(string outcome, ChamberStatus expected)
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm { Status = "starting" };
+        using var orchestrator = CreateKasm(store, kasm);
+        var launch = LaunchAsync(orchestrator);
+        string id;
+        do
+        {
+            await Task.Delay(5);
+            id = (await store.ListChambersAsync()).SingleOrDefault()?.ChamberId ?? string.Empty;
+        }
+        while (id.Length == 0);
+        await orchestrator.QuarantineChamberAsync(id, "hold", TestActor.Named(Operator));
+        await orchestrator.ReleaseChamberAsync(id, "clear", TestActor.Named(Operator));
+
+        kasm.Status = outcome;
+        var error = await Record.ExceptionAsync(() => launch).WaitAsync(TimeSpan.FromSeconds(20));
+
+        var chamber = (await store.GetChamberAsync(id))!;
+        Assert.Equal(expected, chamber.Status);
+        Assert.Equal(expected == ChamberStatus.Failed, error is not null);
+        if (error is null)
+        {
+            Assert.EndsWith($"/token-{kasm.StatusCalls}", chamber.AccessUrl);
+        }
+    }
+
+    [Fact]
+    public async Task KasmLaunch_WithoutAnAnswer_TellsWhichSessionToLookFor()
+    {
+        await using var store = await CreateStoreAsync();
+        using var orchestrator = CreateKasm(store, new FakeHttpClientFactory(request =>
+            request.RequestUri!.Segments[^1] == "request_kasm" ? throw new TaskCanceledException("timeout") : new HttpResponseMessage(HttpStatusCode.NotFound)));
+
+        await Assert.ThrowsAsync<UpstreamServiceException>(() => LaunchAsync(orchestrator));
+
+        var entry = Assert.Single(await store.GetAuditEntriesAsync(1));
+        Assert.Equal(("chamber.launch", "Failed"), (entry.Action, entry.Outcome));
+        Assert.Contains($"NINELIVES_CHAMBER_ID={entry.ResourceId}", entry.DetailsJson);
+    }
+
     [Fact]
     public async Task KasmLaunch_WhileAnotherSessionStarts_DoesNotWait_AndABurnedOneStaysBurned()
     {
@@ -238,7 +283,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         await orchestrator.QuarantineChamberAsync(starting[1].ChamberId, "hold", TestActor.Named(Operator));
         kasm.Status = "running";
 
-        var outcomes = await Task.WhenAll(Record.ExceptionAsync(() => first), Record.ExceptionAsync(() => second));
+        var outcomes = await Task.WhenAll(Record.ExceptionAsync(() => first), Record.ExceptionAsync(() => second)).WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal("The chamber was burned while it was starting.", Assert.Single(outcomes, e => e is not null)!.Message);
         Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(starting[0].ChamberId))!.Status);
         Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(starting[1].ChamberId))!.Status);
@@ -830,6 +875,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         private int _destroyCalls;
 
         public int DestroyCalls => _destroyCalls;
+        public int StatusCalls => _statusCalls;
         public string Status { get; set; } = "running";
         public Action? OnStatus { get; init; }
         public Func<HttpResponseMessage> DestroyResponse { get; set; } = () => Json("{}");
