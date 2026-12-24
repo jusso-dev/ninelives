@@ -72,7 +72,13 @@ Once **Run Triage** (`#runTriageBtn`) completes:
 
 ## How a URL Is Scored
 
-NineLives judges the address, the certificate and the page itself. It opens the page once, without running scripts, and reads up to 1 MiB of it.
+NineLives judges the address, the certificate and the page itself. It opens the page once, without running scripts, and reads up to 4 MB of it.
+
+A link can also lead to a **file**. NineLives downloads up to 10 MB of it into memory, analyses it like an [uploaded file](/actions/artifact-analysis), and keeps it with the case as evidence with its own verdict and hashes.
+
+::: info When a link is Unknown
+A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked**. Open such a link in a detonation chamber.
+:::
 
 | Signal | Points |
 | :--- | ---: |

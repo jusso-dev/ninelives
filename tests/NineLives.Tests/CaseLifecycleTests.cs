@@ -177,6 +177,18 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal((ThreatVerdict.Malicious, 90), (updated!.Verdict, Assert.Single(updated.PhishingInspections).RiskScore));
         Assert.EndsWith(": Unknown", updated.Activity![^1].Summary);
 
+        // A link to a file leaves the file with the case, once
+        id = await SeedAsync("Download");
+        var file = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("run.ps1", "vssadmin delete shadows /all /quiet"u8) with { ContainedIn = "https://phish.example/" };
+        for (var i = 0; i < 2; i++)
+        {
+            updated = await workflow.AddCheckToCaseAsync(id, analyst, inspection: Inspection(ThreatVerdict.Malicious, 60, 200) with { Download = file });
+        }
+
+        Assert.Equal("run.ps1", Assert.Single(updated!.ArtifactAnalyses).FileName);
+        Assert.Null(Assert.Single(updated.PhishingInspections).Download);
+        Assert.Contains(updated.ExtractedIocs, i => i.Value == file.Sha256);
+
         // One harmless link out of two
         id = await SeedAsync("Two links", ThreatVerdict.Unknown);
         await Store.UpdateCaseAsync(id, c => c with { ExtractedIocs = [new(IocType.Url, "https://phish.example/", ""), new(IocType.Url, "https://other.example/", "")] });

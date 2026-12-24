@@ -84,7 +84,8 @@ public static class AttackTechniqueMapper
             // A file in an archive that nobody received by email was not necessarily sent to anyone
             if (artifact is { ContainedIn: not null, Email: null, Verdict: ThreatVerdict.Malicious or ThreatVerdict.Suspicious } && artifacts.Any(a => a.Email is not null))
             {
-                Add("T1566.001", "Spearphishing Attachment", $"{artifact.FileName} in {artifact.ContainedIn}");
+                var isLinked = artifact.ContainedIn.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+                Add(isLinked ? "T1566.002" : "T1566.001", isLinked ? "Spearphishing Link" : "Spearphishing Attachment", $"{artifact.FileName} in {artifact.ContainedIn}");
             }
 
             if (artifact.Findings.Any(f => f.StartsWith("File extension masquerading", StringComparison.Ordinal)))

@@ -1,9 +1,11 @@
 using System.Text.RegularExpressions;
+using NineLives.Core.Models;
 
 namespace NineLives.Core.Services;
 
 /// <param name="RefreshTarget">Where the page sends the visitor by itself, if anywhere.</param>
-internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, string? RefreshTarget)
+/// <param name="Download">The file that was sent instead of a page.</param>
+internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, string? RefreshTarget, StaticArtifactAnalysisResult? Download = null)
 {
     /// <summary>
     /// Phishing pages send their victim on to the genuine site afterwards. The page behind a redirect must not make up
@@ -12,7 +14,7 @@ internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, s
     public static PageEvidence? Stronger(PageEvidence? earlier, PageEvidence? later) =>
         earlier is null || later is null ? earlier ?? later
         : later.Score >= earlier.Score ? later with { Findings = [.. earlier.Findings.Where(_ => earlier.Score > 0), .. later.Findings] }
-        : earlier;
+        : earlier with { Download = later.Download };
 }
 
 /// <summary>
@@ -26,6 +28,9 @@ internal static partial class PageInspector
     // A page that only exists to send its visitor on shows next to nothing. Elsewhere, such a line can belong to any button.
     private const int MaxRedirectPageText = 200;
     private const int MaxRedirectPageCode = 16 * 1024;
+
+    // "Just a moment...", or the name of an application
+    private const int MaxEmptyPageText = 60;
 
     public static PageEvidence Inspect(string html, Uri address)
     {
@@ -113,6 +118,13 @@ internal static partial class PageInspector
             redirect = null;
         }
 
+        // Applications draw themselves with scripts, and so do phishing kits and the checks in front of them
+        if (visible <= MaxEmptyPageText && !page.AsksForPassword && (page.Refresh ?? redirect) is null && score == 0 &&
+            html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.Contains(address.SafeHost()))
+        {
+            findings.Add($"The page shows next to nothing without its scripts, which were not run, so what a visitor sees {AnalysisGap.Marker}.");
+        }
+
         return new PageEvidence(score, findings, page.Refresh ?? redirect);
     }
 
@@ -132,6 +144,7 @@ internal static partial class PageInspector
 
             var (opening, closing) = string.CompareOrdinal(html, i, "<!--", 0, 4) == 0 ? ("<!--", "-->")
                 : string.Compare(html, i, "<script", 0, 7, StringComparison.OrdinalIgnoreCase) == 0 ? ("<script", "</script")
+                : string.Compare(html, i, "<noscript", 0, 9, StringComparison.OrdinalIgnoreCase) == 0 ? ("<noscript", "</noscript")
                 : string.Compare(html, i, "<style", 0, 6, StringComparison.OrdinalIgnoreCase) == 0 ? ("<style", "</style")
                 : ("<", ">");
             var end = html.IndexOf(closing, i + opening.Length, StringComparison.OrdinalIgnoreCase);

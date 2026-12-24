@@ -277,6 +277,7 @@ public sealed record SsrfValidationResult(
     IReadOnlyList<string> ResolvedAddresses,
     bool HostNotFound = false);
 
+/// <param name="Download">The file that the link leads to instead of a page. A case keeps it with its other files.</param>
 public sealed record PhishingInspectionResult(
     string OriginalUrl,
     string? FinalUrl,
@@ -292,7 +293,8 @@ public sealed record PhishingInspectionResult(
     int RiskScore,
     ThreatVerdict Verdict,
     DateTimeOffset InspectedAtUtc,
-    string? BlockedReason = null);
+    string? BlockedReason = null,
+    StaticArtifactAnalysisResult? Download = null);
 
 public sealed record YaraRuleMatch(
     string RuleId,

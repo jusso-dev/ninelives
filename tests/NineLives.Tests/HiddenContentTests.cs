@@ -71,7 +71,7 @@ public sealed class HiddenContentTests
         Assert.Contains(page.Findings, f => f.Contains("can send its visitor on to 'https://www.paypal.com/'"));
 
         var genuine = new PageEvidence(0, ["The page asks for a password."], null);
-        Assert.Same(page, PageEvidence.Stronger(page, genuine));
+        Assert.Equal((page.Score, page.Findings), (PageEvidence.Stronger(page, genuine)!.Score, PageEvidence.Stronger(page, genuine)!.Findings));
         Assert.Equal(page.Score, PageEvidence.Stronger(genuine, page)!.Score);
     }
 
@@ -123,6 +123,17 @@ public sealed class HiddenContentTests
         Assert.Equal(ThreatVerdict.Malicious, Analyze("a.html", $"<script>document.write(atob(\"{wrapped}\"))</script>").Verdict);
     }
 
+    [Theory]
+    [InlineData("<title>Just a moment...</title><noscript>Enable JavaScript and cookies to continue</noscript><script src=\"/challenge.js\"></script>")]
+    [InlineData("<title>Portal</title><div id=root></div><script src=/static/js/main.js></script>")]
+    public void PageThatNeedsItsScripts_IsNotCalledBenign(string html)
+    {
+        var result = Analyze("a.html", $"<html>{html}</html>");
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, f => f.StartsWith("The page shows next to nothing without its scripts"));
+    }
+
     [Fact]
     public void RubbishAroundAHiddenPage_DoesNotHideIt()
     {
@@ -154,7 +165,7 @@ public sealed class HiddenContentTests
         var picture = Convert.ToBase64String(Enumerable.Range(0, 3000).Select(i => (byte)(i * 7919 >> 3)).ToArray());
         var page = $"<html><title>Sign in</title><style>a{{background:url(data:image/svg+xml;base64,{icon})}}</style><img src=\"data:image/png;base64,{picture}\">" +
                    "<script>window.state = \"\\u003cdiv\\u003e\\u003cinput type=password\\u003e\\u003c/div\\u003e\"; // assets/javascripts/application/components/header</script>" +
-                   "<a href=\"/search?q=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82\">x</a></html>";
+                   "<a href=\"/search?q=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82\">Our garden opens in March. Bring gloves, seeds and good shoes, and ask for Ana at the gate.</a></html>";
 
         var result = Analyze("page.html", page);
 
@@ -178,8 +189,8 @@ public sealed class HiddenContentTests
     [Theory]
     [InlineData("logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>Logo</title><path d=\"M0 0\"/></svg>")]
     [InlineData("Notes.url", "[InternetShortcut]\r\nURL=file:///C:/Users/Ana/notes.txt\r\n")]
-    [InlineData("page.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><script src=\"/a.js\"></script><svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg></html>")]
-    [InlineData("page", "<?xml version=\"1.0\"?><html><script>go()</script><svg><path/></svg></html>")]
+    [InlineData("page.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><script src=\"/a.js\"></script><p>Our garden opens in March. Bring gloves, seeds and good shoes, and ask for Ana at the gate.</p><svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg></html>")]
+    [InlineData("page", "<?xml version=\"1.0\"?><html><script>go()</script><p>Our garden opens in March. Bring gloves, seeds and good shoes, and ask for Ana at the gate.</p><svg><path/></svg></html>")]
     [InlineData("Intranet.url", "[InternetShortcut]\r\nURL=https://www.example.org/\r\nIconFile=C:\\Windows\\System32\\url.dll\r\n")]
     public void OrdinaryPicturesAndShortcuts_AreBenign(string name, string content)
     {

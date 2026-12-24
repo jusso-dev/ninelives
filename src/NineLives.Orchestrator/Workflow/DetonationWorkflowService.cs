@@ -107,15 +107,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             cyberbroReport = await _cyberbroClient.AnalyzeAsync(lookup, null, ct).ConfigureAwait(false);
         }
 
-        var (riskScore, verdict) = ComputeCompositeRisk(phishingInspections, cyberbroReport, pastedEmail);
-
         var now = DateTimeOffset.UtcNow;
         var caseId = GenerateCaseId(now);
         var actor = ResolveActor(principal);
-        var severity = NormalizeSeverity(request.Severity, verdict);
         var title = string.IsNullOrWhiteSpace(request.Title) ? "Manual Threat Triage" : request.Title.Trim();
 
-        var investigationCase = new InvestigationCase(
+        var investigationCase = WithEvidence(new InvestigationCase(
             CaseId: caseId,
             Title: title,
             Source: "Manual",
@@ -124,19 +121,20 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             SentinelSubscriptionId: null,
             SentinelResourceGroup: null,
             SentinelWorkspaceName: null,
-            Severity: severity,
+            Severity: string.Empty,
             Status: CaseStatus.Open,
             CreatedBy: actor,
             CreatedAtUtc: now,
             UpdatedAtUtc: now,
-            RiskScore: riskScore,
-            Verdict: verdict,
+            RiskScore: 0,
+            Verdict: ThreatVerdict.Unknown,
             RawInput: combinedInput,
             ExtractedIocs: extractedIocs,
-            PhishingInspections: phishingInspections,
+            PhishingInspections: [],
             ArtifactAnalyses: pastedEmail,
-            CyberbroReport: cyberbroReport,
-            Chambers: []);
+            CyberbroReport: null,
+            Chambers: []), [], phishingInspections, cyberbroReport);
+        investigationCase = investigationCase with { Severity = NormalizeSeverity(request.Severity, investigationCase.Verdict) };
 
         await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
 
@@ -751,13 +749,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     }
 
     /// <summary>Callers record this as activity, so that nobody closes the case without having seen the new evidence.</summary>
-    private static InvestigationCase WithEvidence(
+    private InvestigationCase WithEvidence(
         InvestigationCase investigationCase,
         IReadOnlyList<StaticArtifactAnalysisResult> artifacts,
         IReadOnlyList<PhishingInspectionResult> inspections,
         CyberbroAnalysisReport? lookup)
     {
-        IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. investigationCase.ArtifactAnalyses, .. artifacts];
+        // The same link can be opened again and still download the same file
+        var downloads = inspections.Select(i => i.Download).OfType<StaticArtifactAnalysisResult>().SelectMany(d => d.WithAttachments())
+            .Where(d => investigationCase.ArtifactAnalyses.All(a => (a.Sha256, a.ContainedIn) != (d.Sha256, d.ContainedIn))).ToList();
+        inspections = [.. inspections.Select(i => i with { Download = null })];
+        IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. investigationCase.ArtifactAnalyses, .. artifacts, .. downloads];
 
         // A phishing page that has been taken down since still was one, so a later look never weakens what was found
         IReadOnlyList<PhishingInspectionResult> allInspections =
@@ -767,6 +769,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return investigationCase with
         {
             ArtifactAnalyses = allArtifacts,
+            ExtractedIocs = downloads.Count == 0 ? investigationCase.ExtractedIocs : IndicatorLimits.Merge([investigationCase.ExtractedIocs, CollectIndicators(downloads)]),
             PhishingInspections = allInspections,
             CyberbroReport = report,
             RiskScore = riskScore,
@@ -939,9 +942,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             var now = DateTimeOffset.UtcNow;
             targetCaseId = GenerateCaseId(now);
-            var (riskScore, verdict) = ComputeCompositeRisk(inspections, cyberbroReport, artifacts);
-
-            var malwareCase = new InvestigationCase(
+            var malwareCase = WithEvidence(new InvestigationCase(
                 CaseId: targetCaseId,
                 Title: analysisResult.Email is { } email
                     ? $"Reported email: {(email.Subject.Length is 0 or > MaxTitleLength - 20 ? safeFileName : email.Subject)}"
@@ -952,19 +953,20 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 SentinelSubscriptionId: null,
                 SentinelResourceGroup: null,
                 SentinelWorkspaceName: null,
-                Severity: NormalizeSeverity(null, verdict),
+                Severity: string.Empty,
                 Status: CaseStatus.Open,
                 CreatedBy: actor,
                 CreatedAtUtc: now,
                 UpdatedAtUtc: now,
-                RiskScore: riskScore,
-                Verdict: verdict,
+                RiskScore: 0,
+                Verdict: ThreatVerdict.Unknown,
                 RawInput: $"file:{safeFileName} sha256:{analysisResult.Sha256}",
                 ExtractedIocs: sampleIocs,
-                PhishingInspections: inspections,
-                ArtifactAnalyses: artifacts,
-                CyberbroReport: cyberbroReport,
-                Chambers: []);
+                PhishingInspections: [],
+                ArtifactAnalyses: [],
+                CyberbroReport: null,
+                Chambers: []), artifacts, inspections, cyberbroReport);
+            malwareCase = malwareCase with { Severity = NormalizeSeverity(null, malwareCase.Verdict) };
 
             await _store.SaveCaseAsync(malwareCase, ct).ConfigureAwait(false);
         }

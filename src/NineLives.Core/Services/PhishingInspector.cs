@@ -13,7 +13,6 @@ namespace NineLives.Core.Services;
 public sealed class PhishingInspector : IPhishingInspector
 {
     private const int MaxRedirects = 8;
-    private const int MaxPageBytes = 1024 * 1024;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
     // An ordinary browser. A name of our own would tell the attacker who is looking, and phishing kits show scanners a
@@ -43,12 +42,15 @@ public sealed class PhishingInspector : IPhishingInspector
     ], StringComparer.OrdinalIgnoreCase);
 
     private readonly ISsrfGuard _ssrfGuard;
+    private readonly AnswerReader _answers;
     private readonly Func<TlsCaptureState, List<string>, HttpMessageHandler>? _customHandlerFactory;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolveHost = Dns.GetHostAddressesAsync;
 
-    public PhishingInspector(ISsrfGuard ssrfGuard)
+    /// <param name="analyzer">For files that a link downloads. Without one, they are reported as not analysed.</param>
+    public PhishingInspector(ISsrfGuard ssrfGuard, IStaticArtifactAnalyzer? analyzer = null)
     {
         _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
+        _answers = new AnswerReader(analyzer);
     }
 
     internal PhishingInspector(ISsrfGuard ssrfGuard, Func<string, CancellationToken, Task<IPAddress[]>> resolveHost)
@@ -56,9 +58,10 @@ public sealed class PhishingInspector : IPhishingInspector
 
     internal PhishingInspector(
         ISsrfGuard ssrfGuard,
-        Func<TlsCaptureState, List<string>, HttpMessageHandler> customHandlerFactory)
+        Func<TlsCaptureState, List<string>, HttpMessageHandler> customHandlerFactory,
+        IStaticArtifactAnalyzer? analyzer = null)
+        : this(ssrfGuard, analyzer)
     {
-        _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
         _customHandlerFactory = customHandlerFactory ?? throw new ArgumentNullException(nameof(customHandlerFactory));
     }
 
@@ -143,6 +146,7 @@ public sealed class PhishingInspector : IPhishingInspector
         httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         httpClient.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,*/*;q=0.8");
         httpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        httpClient.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip, deflate, br");
         PageEvidence? page = null;
 
         var visitedUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -215,7 +219,7 @@ public sealed class PhishingInspector : IPhishingInspector
             {
                 httpStatusCode = (int)response.StatusCode;
                 var isRedirect = IsRedirectStatus(response.StatusCode) && response.Headers.Location is not null;
-                var current = isRedirect ? null : await ReadPageAsync(response, new Uri(currentUrl), timeoutCts.Token, ct).ConfigureAwait(false);
+                var current = isRedirect ? null : await _answers.ReadAsync(response, new Uri(currentUrl), timeoutCts.Token, ct).ConfigureAwait(false);
                 page = PageEvidence.Stronger(page, current);
 
                 if (isRedirect || current?.RefreshTarget is not null)
@@ -295,40 +299,13 @@ public sealed class PhishingInspector : IPhishingInspector
             HttpStatusCode: httpStatusCode,
             Findings: findings,
             RiskScore: heuristics.RiskScore,
-            Verdict: httpStatusCode == 0 ? WithoutResponse(heuristics.Verdict) : heuristics.Verdict,
+            Verdict: httpStatusCode == 0 || findings.Any(AnalysisGap.IsIn) ? WithoutResponse(heuristics.Verdict) : heuristics.Verdict,
             InspectedAtUtc: inspectedAt,
-            BlockedReason: blockedReason);
+            BlockedReason: blockedReason,
+            Download: page?.Download);
     }
 
-    /// <summary>Reads the start of an HTML page. A page that is slow or breaks off is judged by what arrived.</summary>
-    private static async Task<PageEvidence?> ReadPageAsync(HttpResponseMessage response, Uri address, CancellationToken timeout, CancellationToken caller)
-    {
-        var type = response.Content.Headers.ContentType;
-        if (type?.MediaType is not (null or "text/html" or "application/xhtml+xml"))
-        {
-            return null;
-        }
-
-        var buffer = new byte[MaxPageBytes];
-        var length = 0;
-        try
-        {
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout).ConfigureAwait(false);
-            int read;
-            while (length < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(length), timeout).ConfigureAwait(false)) > 0)
-            {
-                length += read;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException && !caller.IsCancellationRequested)
-        {
-            // Judged below
-        }
-
-        return length == 0 ? null : PageInspector.Inspect(EmailParser.EncodingOf(type?.CharSet?.Trim('"')).GetString(buffer, 0, length), address);
-    }
-
-    /// <summary>The address alone can be suspicious, but a site that never answered was not seen to be harmless.</summary>
+    /// <summary>The address alone can be suspicious, but a site that was not seen, or not all of it, was not seen to be harmless.</summary>
     private static ThreatVerdict WithoutResponse(ThreatVerdict verdict) =>
         verdict == ThreatVerdict.Benign ? ThreatVerdict.Unknown : verdict;
 

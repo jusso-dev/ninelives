@@ -1074,7 +1074,9 @@
       gaps.push(...(artifact.findings || []).filter((finding) => finding.includes("may have been missed")));
     }
     for (const inspection of inspections) {
-      gaps.push(...(inspection.findings || []).filter((finding) => finding.includes("may have been missed") || finding.endsWith("This was not followed.")));
+      gaps.push(...(inspection.findings || [])
+        .filter((finding) => finding.includes("may have been missed") || finding.endsWith("This was not followed."))
+        .map((finding) => `${defang(inspection.originalUrl)}: ${finding}`));
     }
     if (caseData.exposure?.errorMessage) gaps.push(`Defender: ${caseData.exposure.errorMessage}`);
     return gaps;
@@ -1163,7 +1165,7 @@
     const other = (artifact.findings || []).filter((finding) => !/^\[\w+\] Rule |^Email from |^Attachment /.test(finding));
     const email = artifact.email;
     return buildEvidenceItem(
-      artifact.containedIn ? `${artifact.fileName} (in ${artifact.containedIn})` : artifact.fileName,
+      artifact.containedIn ? `${artifact.fileName} (${/^https?:/i.test(artifact.containedIn) ? `from ${defang(artifact.containedIn)}` : `in ${artifact.containedIn}`})` : artifact.fileName,
       artifact.verdict,
       [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : [])],
       [
