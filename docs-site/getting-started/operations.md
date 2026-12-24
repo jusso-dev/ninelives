@@ -18,7 +18,9 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - Detonation runs on the Kasm host, so size that host for the browsers and this one for the API and Cyberbro.
 - The database holds cases, chambers and the ledger. NineLives never deletes any of them; `STORAGE_RETENTION_DAYS` is advisory.
 - `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger.
-- Container logs are limited to 250 MB per service. The `squid_logs` volume is not rotated; clear it when the legacy Neko backend sees heavy use.
+- Container logs are limited to 250 MB per service. Squid's own logs in the `squid_logs` volume rotate at 50 MB and stay below about 1 GB.
+- Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when many analysts upload large samples at the same time.
+- `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only, and you can delete the volume at any time.
 
 ## Monitoring
 

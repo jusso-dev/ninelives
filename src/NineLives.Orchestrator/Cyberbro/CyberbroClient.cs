@@ -129,9 +129,21 @@ public sealed class CyberbroClient : ICyberbroClient
 
             while (true)
             {
-                if (await IsCompleteAsync(client, analysisId, ct).ConfigureAwait(false))
+                CyberbroAnalysisReport? report = null;
+                try
                 {
-                    var report = await ReadResultsAsync(client, analysisId, ct).ConfigureAwait(false);
+                    report = await IsCompleteAsync(client, analysisId, ct).ConfigureAwait(false)
+                        ? await ReadResultsAsync(client, analysisId, ct).ConfigureAwait(false)
+                        : null;
+                }
+                catch (HttpRequestException ex)
+                {
+                    // The analysis goes on without this connection, so asking again is enough
+                    _logger.LogDebug(ex, "Asking Cyberbro about analysis {AnalysisId} failed; trying again.", analysisId);
+                }
+
+                if (report is not null)
+                {
                     if (report.SubmittedIndicators.Count > 0)
                     {
                         return report with { SkippedIndicatorCount = Math.Max(0, indicators.Count - MaxIndicators) };

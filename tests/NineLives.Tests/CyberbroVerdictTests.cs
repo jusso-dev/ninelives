@@ -119,6 +119,17 @@ public sealed class CyberbroVerdictTests
     }
 
     [Fact]
+    public async Task ConnectionLostWhileWaiting_DoesNotLoseTheLookup()
+    {
+        var polls = 0;
+        var report = await LookUpAsync(path => ++polls is 1 or 3
+            ? throw new HttpRequestException("connection reset")
+            : path.StartsWith("/api/results", StringComparison.Ordinal) ? """[{"observable":"a.example"}]""" : """{"complete":true}""");
+
+        Assert.True(report.Completed, report.ErrorMessage);
+    }
+
+    [Fact]
     public async Task AnalysisThatStaysEmpty_IsReportedAsAFailure()
     {
         var report = await LookUpAsync(path => path.StartsWith("/api/results", StringComparison.Ordinal) ? "[]" : """{"complete":true}""");

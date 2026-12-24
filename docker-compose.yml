@@ -17,6 +17,12 @@
 
 name: ninelives
 
+# Generous limits, so that one runaway container cannot take down the host, and with it the database.
+x-limits: &default-limits
+  mem_limit: 1g
+  memswap_limit: 1g
+  pids_limit: 512
+
 # Docker keeps container logs forever by default, which eventually fills the host disk.
 x-logging: &default-logging
   driver: json-file
@@ -31,6 +37,7 @@ services:
   caddy:
     image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: ninelives-caddy
+    <<: *default-limits
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -73,6 +80,10 @@ services:
       dockerfile: Dockerfile
     image: ghcr.io/jusso-dev/ninelives:${NINELIVES_VERSION:-latest}
     container_name: ninelives-api
+    # Several 25 MiB samples can be analysed at the same time
+    mem_limit: ${NINELIVES_MEMORY_LIMIT:-2g}
+    memswap_limit: ${NINELIVES_MEMORY_LIMIT:-2g}
+    pids_limit: 512
     restart: unless-stopped
     logging: *default-logging
     read_only: true
@@ -209,6 +220,7 @@ services:
   cyberbro:
     image: ghcr.io/stanfrbd/cyberbro:latest@sha256:3a96b7e8bfdffb787d596a29eb6092b9a30eb2f88aaf7069903a16830a723c22
     container_name: ninelives-cyberbro
+    <<: *default-limits
     restart: unless-stopped
     logging: *default-logging
     cap_drop:
@@ -220,8 +232,24 @@ services:
       - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
+    # Third-party code that handles text written by attackers. It must not be able to change itself.
+    read_only: true
     tmpfs:
       - /tmp
+      - /home/cyberbro:uid=1000,gid=1000,mode=0700
+      - /var/log/cyberbro:uid=1000,gid=1000
+    volumes:
+      - cyberbro_data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 5000), 4).close()"
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     environment:
       # Bind on all interfaces so ninelives-api can reach cyberbro:5000 on internal_net
       FLASK_HOST: "0.0.0.0"
@@ -254,6 +282,7 @@ services:
     profiles: [neko]
     image: tecnativa/docker-socket-proxy:latest@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
     container_name: ninelives-docker-proxy
+    <<: *default-limits
     restart: unless-stopped
     logging: *default-logging
     read_only: true
@@ -299,6 +328,7 @@ services:
   egress-proxy:
     image: ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
     container_name: ninelives-egress-proxy
+    <<: *default-limits
     restart: unless-stopped
     logging: *default-logging
     cap_drop:
@@ -312,6 +342,20 @@ services:
     volumes:
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - squid_logs:/var/log/squid
+    # Squid rotates its logs only when it is told to, and the image has no scheduler, so this check does it at 50 MB.
+    # squid.conf keeps ten old files of each log. The signal comes from Squid's own user, because root has no KILL
+    # capability here.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/3128' || exit 1;
+          if [ "$$(stat -c %s /var/log/squid/egress-audit.jsonl 2>/dev/null || echo 0)" -gt 52428800 ]; then
+          setpriv --reuid=proxy --regid=proxy --clear-groups squid -k rotate; fi
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
     networks:
       - detonation_net
       - cti_egress_net
@@ -372,4 +416,5 @@ volumes:
   ninelives_data:
   caddy_data:
   caddy_config:
+  cyberbro_data:
   squid_logs:

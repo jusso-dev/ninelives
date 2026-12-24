@@ -101,6 +101,8 @@ jobs:
             and .networks.docker_api_net.internal
             and .services["ninelives-api"].environment.Saml2__RequireMappedRole == "true"
             and ([.services[].logging.options["max-size"]] | all)
+            and ([.services[] | .mem_limit and .pids_limit and (.cap_drop == ["ALL"])] | all)
+            and .services.cyberbro.read_only
             and .services["ninelives-api"].environment.Security__EnableDevBootstrapAuth == "false"
             and .services["ninelives-api"].read_only
             and (.services["ninelives-api"].cap_drop == ["ALL"])
