@@ -37,11 +37,14 @@ NineLives reads the email the way its recipient sees it:
 | :--- | :--- | :---: | :---: | :--- |
 | `NL-MAIL-001` | `Email_Sender_Forged` | **High** | +25 | DMARC or Microsoft's composite authentication failed. A failed SPF check without the others is `Email_Sender_Not_Confirmed` (**Medium**, +15). |
 | `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** | +25 | The display name or domain names a brand, or shows another address, that the message does not come from |
-| `NL-MAIL-003` | `Email_Link_Shows_Another_Site` | **High** / **Medium** | +25 / +15 | The text of a link names one site and the link opens another. High when the named site is a well-known platform. |
+| `NL-MAIL-003` | `Email_Link_Shows_Another_Site` | **High** / **Medium** | +25 / +15 | The text of a link names one site and the link opens another. High when the named site is a well-known platform. Links in rich text documents are checked, too. |
 | `NL-MAIL-004` | `Email_Replies_Go_Elsewhere` | **Low** | +5 | Replies go to another domain |
 | `NL-MAIL-005` | `Email_Attaches_Script_Or_Shortcut` | **High** | +25 | An attachment is a script, shortcut or HTML application |
 | `NL-MAIL-006` | `Email_Attaches_Program` | **Medium** | +15 | An attachment is a program, installer or disk image |
 | `NL-MAIL-007` | `Email_Asks_To_Scan_A_Code` | **Medium** | +15 | The text asks to scan a QR code, and the email contains a picture |
+| `NL-MAIL-008` | `Email_Reminder_Loads_A_Sound_From_A_Server` | **High** | +25 | An Outlook message or appointment names a sound on another computer for its reminder, which gives that computer the user's password hash (CVE-2023-23397) |
+
+The text of an Outlook message without HTML is a rich text document, so fields, templates and objects in it count like those of a Word document. An attachment that is only a reference, to a file share or to the cloud, is listed as **Not Checked**, whatever else is stored with it.
 
 NineLives does not read pictures or QR codes. An email that asks to scan a code, or that is little more than a picture, is **Unknown** at best, and so is a PDF that consists of pictures only. Look at it in the original.
 
@@ -62,6 +65,9 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Reads RTF documents the way Word does: links, commands and remote templates in any spelling, and embedded objects, which are analysed as files of their own. An object whose data is interrupted by commands makes the document **Suspicious**, because Office never writes one like that. Documents in the XML format of Word 2003 and in one flat XML file are read, too.
    - Opens workbooks that are encrypted with the password that is built into Excel. Excel opens them without asking, so malware uses this to hide from scanners, and it makes the file **Suspicious**. A document that asks for a password is **Unknown**.
    - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. A PDF that is encrypted but opens without a password, such as one that may not be printed, is decrypted first. One that asks for a password cannot be read, and the case says so under **Not Checked**.
+   - Opens the wrapper that Office puts around macros and objects in web archives and XML files, and reads the parts of a web archive (`.mht`, or a `.doc` that is one) like attachments. In presentations (`.ppt`), it reads the macros and objects that PowerPoint compresses.
+   - Reads a file as everything that it is. One can be a rich text document and a PDF, or a picture and a ZIP file, and then the program that opens it decides what happens. That makes it **Suspicious**.
+   - Reads web pages in any XML file, with any prefix and with the abbreviations (entities) that the file defines, as a browser does.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:
    - Calculates byte-frequency Shannon entropy (`0.0` to `8.0` bits/byte).
@@ -101,7 +107,7 @@ A file that could only be read in part is **Unknown**, not Benign, unless what w
 | `NL-YARA-017` | `Archive_Contains_Script_Or_Shortcut` | **High** | +25 | ZIP files with `.js`, `.vbs`, `.wsf`, `.hta`, `.lnk`, `.ps1`, `.bat`, `.scr`, `.chm` and similar |
 | `NL-YARA-018` | `Archive_Contains_Program` | **Medium** | +15 | ZIP files with `.exe`, `.dll`, `.msi`, `.jar`, `.iso`, `.vhd`, `.xll`, `.one` and similar |
 | `NL-YARA-019` | `Archive_Password_Protected` | **Medium** | +15 | ZIP files with encrypted entries |
-| `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields and links that start another program (`DDE`, `DDEAUTO`) |
+| `NL-YARA-020` | `Office_DDE_Command` | **High** | +25 | Office fields, formulas and links that start another program (`DDE`, `DDEAUTO`), in current and old documents |
 | `NL-YARA-021` | `SVG_Active_Content` | **High** | +25 | SVG pictures with a script, an event handler or a `javascript:` address |
 | `NL-YARA-022` | `Shortcut_To_File_Share` | **High** | +25 | `.url` files whose target or icon is on another computer (`file:`, `\\server\share`) |
 

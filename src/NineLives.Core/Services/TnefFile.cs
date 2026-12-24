@@ -61,24 +61,40 @@ internal static class TnefFile
         }
     }
 
-    /// <summary>The formatted text of the message, which replaces the plain one in Outlook. Empty when there is none.</summary>
-    public static string ReadBody(ReadOnlySpan<byte> file)
+    /// <summary>
+    /// The formatted text of the message, which replaces the plain one in Outlook. It is a document with links, fields and
+    /// objects, or the page it was made from.
+    /// </summary>
+    public static IReadOnlyList<(string Name, Func<Stream>? Open)> ReadBodies(ReadOnlySpan<byte> file)
     {
         const int sizesInFront = 8;
         const int maxTexts = 20;
-        var text = new StringBuilder();
-        for (var (at, texts) = (0, 0); texts < maxTexts && file[at..].IndexOf("LZFu"u8) is var next and >= 0; texts++)
+        var bodies = new List<(string, Func<Stream>?)>();
+        for (var (at, texts) = (0, 0); texts < maxTexts && IndexOfText(file[at..]) is var next and >= 0; texts++)
         {
             // Only one of them is the text, and which one is not checked
             if (at + next >= sizesInFront)
             {
-                text.Append(RtfText.Read(RtfText.Decompress(file[(at + next - sizesInFront)..])).Text).Append('\n');
+                var source = RtfText.Decompress(file[(at + next - sizesInFront)..]);
+                var (text, isHtml) = RtfText.Read(source);
+                if (source.Length > 0)
+                {
+                    bodies.Add(isHtml ? ("message.html", ArchiveFiles.InMemory(Encoding.UTF8.GetBytes(text))) : ("message.rtf", ArchiveFiles.InMemory(Encoding.Latin1.GetBytes(source))));
+                }
             }
 
             at += next + 1;
         }
 
-        return text.ToString();
+        return bodies;
+    }
+
+    /// <summary>The marks of compressed text and of text that is not compressed.</summary>
+    private static int IndexOfText(ReadOnlySpan<byte> file)
+    {
+        var compressed = file.IndexOf("LZFu"u8);
+        var plain = (compressed < 0 ? file : file[..compressed]).IndexOf("MELA"u8);
+        return plain < 0 ? compressed : plain;
     }
 
     /// <summary>An attached message is kept in another form, which is not read, so there is a name without content.</summary>

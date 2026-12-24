@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
@@ -16,6 +18,9 @@ internal sealed record OfficeContents(
     /// <summary>Links with the text that a reader sees.</summary>
     public IReadOnlyList<HtmlLink> Links { get; init; } = [];
 
+    /// <summary>There are elements of a web page in it, which a browser shows and runs.</summary>
+    public bool HoldsPage { get; init; }
+
     public static readonly OfficeContents None = new(null, string.Empty, string.Empty, [], [], null, null);
 }
 
@@ -23,7 +28,7 @@ internal sealed record OfficeContents(
 /// Reads the Office formats from before 2007 and what other formats keep in the same container: encrypted documents,
 /// macro projects and embedded objects.
 /// </summary>
-internal static class LegacyOffice
+internal static partial class LegacyOffice
 {
     /// <summary>The lines that the rules for macros and for the Equation Editor look for.</summary>
     public const string MacroSheet = "Excel 4.0 macro sheet";
@@ -40,17 +45,24 @@ internal static class LegacyOffice
     private const int FilePassword = 0x2F;
     private const int InterfaceHeader = 0xE1;
     private const int Sheet = 0x85;
+    private const int LinkedWorkbook = 0x1AE;
 
     private static readonly Guid EquationEditorClass = new("0002CE02-0000-0000-C000-000000000046");
     private static readonly Guid MathTypeClass = new("0002CE03-0000-0000-C000-000000000046");
 
-    public static OfficeContents Read(CompoundFile? file, AnalysisBudget budget)
-    {
-        if (file is null)
-        {
-            return OfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." };
-        }
+    /// <summary>Pictures that no program opens. An object without a class cannot be opened either.</summary>
+    private static readonly HashSet<Guid> PictureClasses =
+        [Guid.Empty, new("00000315-0000-0000-C000-000000000046"), new("00000316-0000-0000-C000-000000000046"), new("00000319-0000-0000-C000-000000000046")];
 
+    public static OfficeContents Read(CompoundFile? file, AnalysisBudget budget) => file is null
+        ? OfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." }
+        : Read(file.Root, file.IsInPieces, file.IsIncomplete, budget);
+
+    /// <summary>Reads an object in a container of another kind, whose content is not searched anywhere else.</summary>
+    public static OfficeContents Read(CompoundFile.Storage embedded, AnalysisBudget budget) => Read(embedded, isInPieces: true, isIncomplete: false, budget);
+
+    private static OfficeContents Read(CompoundFile.Storage root, bool isInPieces, bool isIncomplete, AnalysisBudget budget)
+    {
         var script = new StringBuilder();
         var listing = new StringBuilder();
         var texts = new List<byte[]>();
@@ -79,11 +91,20 @@ internal static class LegacyOffice
                         (var isEncrypted, decrypted) = ReadWorkbook(content, listing);
                         isLocked |= isEncrypted && decrypted is null;
                         break;
-                    case "POWERPOINT DOCUMENT" or "_VBA_PROJECT" or "EQUATION NATIVE":
+                    case "_VBA_PROJECT":
                         isUnderstood = true;
+                        listing.Append(Macros).Append('\n');
+                        break;
+                    case "EQUATION NATIVE":
+                        isUnderstood = true;
+                        break;
+                    case "POWERPOINT DOCUMENT":
+                        isUnderstood = true;
+                        files.AddRange(FindObjects(content));
                         break;
                     case "WORDDOCUMENT":
                         isUnderstood = true;
+                        FindCommands(content, listing);
 
                         // The flag for encryption in the header of the file
                         isLocked |= content.Length > 11 && (content[11] & 1) != 0;
@@ -99,16 +120,19 @@ internal static class LegacyOffice
                         Add("decrypted document", package);
                         break;
                     case "\u0001OLE10NATIVE":
-                        var (packedName, packed) = ReadPackedFile(content, 6);
+                        var (packedName, packed) = ReadPackedFile(content, 6, listing);
                         Add(packedName, packed);
                         hasUnknownObject |= packed is null;
+                        break;
+                    case "CONTENTS" when IsPicture(storage, content):
+                        isUnderstood = true;
                         break;
                     case "PACKAGE" or "CONTENTS" when StaticArtifactAnalyzer.StartsLikeAFile(content):
                         Add(name, content);
                         break;
-                    case "PACKAGE" or "CONTENTS":
+                    case "PACKAGE" or "CONTENTS" or "OCXDATA" or "\u0003OCXDATA" or "CTLS":
                         // Controls keep their settings here, and some of them can be exploited with these
-                        hasUnknownObject |= !IsPicture(content);
+                        hasUnknownObject = true;
                         break;
                     case "\u0001OLE" when FindAddress(content) is { } address:
                         listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(address)).Append('\n');
@@ -116,7 +140,7 @@ internal static class LegacyOffice
                 }
 
                 hasOpened |= decrypted is not null;
-                if ((decrypted is not null || file.IsInPieces) && budget.Take(content.Length))
+                if ((decrypted is not null || isInPieces) && budget.Take(content.Length))
                 {
                     texts.Add(decrypted ?? content);
                 }
@@ -137,36 +161,92 @@ internal static class LegacyOffice
             }
         }
 
-        Visit(file.Root, 0);
+        Visit(root, 0);
         var gap = isLocked ? $"The document is protected with a password, so its content {AnalysisGap.Marker}."
             : script.Length >= MaxScript || work <= 0 || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
-            : file.IsIncomplete ? $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
-            : hasUnknownObject ? $"An object in the document is of a kind that is not known, so what it does {AnalysisGap.Marker}."
             : !isUnderstood ? $"The type of the document is not known, so what it contains {AnalysisGap.Marker}."
+            : isIncomplete ? $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
+            : hasUnknownObject ? $"An object in the document is of a kind that is not known, so what it does {AnalysisGap.Marker}."
             : null;
         return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap);
     }
 
     private const string OpensWithoutAsking = "The document is encrypted with the password that is built into Excel, which opens it without asking. That hides its content from scanners.";
 
-    /// <summary>A picture without the header of a file, as the clipboard has it, or with one.</summary>
-    public static bool IsPicture(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[40, 0, 0, 0]) || content.StartsWith("BM"u8);
+    /// <summary>True for an object that is nothing but a picture from the clipboard, without the header of a file.</summary>
+    public static bool IsPicture(CompoundFile.Storage storage) =>
+        storage["CONTENTS"] is { } content && IsPicture(storage, content) && storage.Storages.Count == 0 && storage.Streams.Keys.All(name => name.Equals("CONTENTS", StringComparison.OrdinalIgnoreCase) || name[0] < ' ');
 
-    /// <summary>Finds the address that a linked object is loaded from.</summary>
-    private static string? FindAddress(byte[] content)
+    private static bool IsPicture(CompoundFile.Storage storage, ReadOnlySpan<byte> content)
     {
-        foreach (var text in new[] { Encoding.Unicode.GetString(content), Encoding.Unicode.GetString(content, Math.Min(1, content.Length), Math.Max(0, content.Length - 1)), Encoding.Latin1.GetString(content) })
+        const int headerLength = 40;
+        const int maxSide = 0xFFFF;
+        return PictureClasses.Contains(storage.ClassId) && (storage.ClassId != Guid.Empty || (content.Length >= headerLength &&
+            BinaryPrimitives.ReadInt32LittleEndian(content) == headerLength &&
+            BinaryPrimitives.ReadInt32LittleEndian(content[4..]) is > 0 and <= maxSide &&
+            BinaryPrimitives.ReadInt32LittleEndian(content[8..]) is >= -maxSide and <= maxSide &&
+            BinaryPrimitives.ReadInt16LittleEndian(content[12..]) == 1 &&
+            BinaryPrimitives.ReadInt16LittleEndian(content[14..]) is 1 or 4 or 8 or 16 or 24 or 32));
+    }
+
+    /// <summary>Finds the address that a linked object is loaded from, or the share it is on.</summary>
+    private static string? FindAddress(byte[] content) =>
+        new[] { Encoding.Unicode.GetString(content), Encoding.Unicode.GetString(content, Math.Min(1, content.Length), Math.Max(0, content.Length - 1)), Encoding.Latin1.GetString(content) }
+            .Select(text => RemoteAddress().Match(text)).FirstOrDefault(match => match.Success)?.Value;
+
+    /// <summary>
+    /// Finds the embedded objects and the macro project of a presentation, which are stored as files in its main stream,
+    /// mostly compressed (MS-PPT 2.10.34). A list says where they are, but anything that looks like one counts.
+    /// </summary>
+    private static IEnumerable<(string Name, Func<Stream>? Open)> FindObjects(byte[] presentation)
+    {
+        const int headerLength = 8;
+        const int sizeLength = 4;
+        for (var at = 0; presentation.AsSpan(at).IndexOf((ReadOnlySpan<byte>)[0, 0x11, 0x10]) is var next and >= 0;)
         {
-            var separator = text.IndexOf("://", StringComparison.Ordinal);
-            if (separator > 0)
+            at += next + 1;
+            var start = at - 2;
+            if (start < 0 || presentation[start] is not (0 or 0x10) || start + headerLength > presentation.Length)
             {
-                var start = text.AsSpan(0, separator).LastIndexOfAnyExceptInRange('A', 'z') + 1;
-                var end = text.AsSpan(separator).IndexOfAnyExceptInRange('!', '~');
-                return text[start..(end < 0 ? text.Length : separator + end)];
+                continue;
+            }
+
+            var isCompressed = presentation[start] == 0x10;
+            var data = start + headerLength + (isCompressed ? sizeLength : 0);
+            var length = (int)Math.Min(presentation.Length - data, BinaryPrimitives.ReadUInt32LittleEndian(presentation.AsSpan(start + 4)) - (isCompressed ? sizeLength : 0L));
+            if (length > 1 && (isCompressed ? presentation[data] == 0x78 : presentation[data] == 0xD0))
+            {
+                yield return ("embedded object", () => new MemoryStream(presentation, data, length, writable: false) is var stored && isCompressed ? new ZLibStream(stored, CompressionMode.Decompress) : stored);
             }
         }
+    }
 
-        return null;
+    /// <summary>Finds the fields in the text of a document that start a program. Its characters have one or two bytes.</summary>
+    private static void FindCommands(ReadOnlySpan<byte> document, StringBuilder listing)
+    {
+        const byte fieldBegins = 0x13;
+        const int maxLength = 500;
+        for (var rest = document; rest.IndexOf(fieldBegins) is var at and >= 0;)
+        {
+            rest = rest[(at + 1)..];
+            var width = !rest.IsEmpty && rest[0] == 0 ? 2 : 1;
+            rest = rest[(width - 1)..];
+            var skipped = 0;
+            while (skipped < maxLength && skipped + width < rest.Length && rest[skipped] == ' ')
+            {
+                skipped += width;
+            }
+
+            if (skipped + (3 * width) > rest.Length || (rest[skipped] | 0x20) != 'd' || (rest[skipped + width] | 0x20) != 'd' || (rest[skipped + (2 * width)] | 0x20) != 'e')
+            {
+                continue;
+            }
+
+            var bytes = rest[skipped..Math.Min(rest.Length, skipped + (maxLength * width))];
+            var text = width == 2 ? Encoding.Unicode.GetString(bytes[..(bytes.Length / 2 * 2)]) : Encoding.Latin1.GetString(bytes);
+            var end = text.AsSpan().IndexOfAnyInRange('\u0013', '\u0015');
+            OfficeText.AddField(new StringBuilder(end < 0 ? text : text[..end]), listing, new StringBuilder());
+        }
     }
 
     private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing)
@@ -182,9 +262,43 @@ internal static class LegacyOffice
             {
                 listing.Append(MacroSheet).Append('\n');
             }
+
+            foreach (var (_, start, length) in Records(content).Where(r => r.Type == LinkedWorkbook))
+            {
+                AddConnection(content.AsSpan(start, length), listing);
+            }
         }
 
         return (password.Type != 0, password.Type == 0 ? null : content);
+    }
+
+    /// <summary>
+    /// Another program that a workbook gets data from (DDE) is stored like the name of another workbook: the program, a
+    /// special character and the topic. Attackers name the command line.
+    /// </summary>
+    private static void AddConnection(ReadOnlySpan<byte> record, StringBuilder listing)
+    {
+        const int header = 5;
+        if (record.Length <= header)
+        {
+            return;
+        }
+
+        var name = (record[4] & 1) != 0 ? Encoding.Unicode.GetString(record[header..(header + ((record.Length - header) / 2 * 2))]) : Encoding.Latin1.GetString(record[header..]);
+        if (name.Split('\u0003', 2) is not [var program, var topic])
+        {
+            return;
+        }
+
+        // A linked object has its class here, such as Word.Document.8
+        if (!program.Contains('.', StringComparison.Ordinal))
+        {
+            OfficeText.AddField(new StringBuilder("DDE ").Append(program).Append(' ').Append(topic), listing, new StringBuilder());
+        }
+        else if (RtfDocument.IsRemote(topic))
+        {
+            listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(topic)).Append('\n');
+        }
     }
 
     private static IEnumerable<(int Type, int Start, int Length)> Records(byte[] workbook)
@@ -201,11 +315,20 @@ internal static class LegacyOffice
 
     /// <summary>Reads what the "Object Packager" has embedded: a file of any type, which a double click opens.</summary>
     /// <param name="at">Where its name begins, behind a type and sometimes its size.</param>
-    public static (string Name, byte[]? Content) ReadPackedFile(byte[] stream, int at)
+    public static (string Name, byte[]? Content) ReadPackedFile(byte[] stream, int at, StringBuilder listing)
     {
         // The name and the path it had, two numbers, the path again and the file
+        const int embeddedFile = 3;
         var label = ReadText();
         var source = ReadText();
+        if (at + 4 <= stream.Length && BinaryPrimitives.ReadUInt16LittleEndian(stream.AsSpan(at + 2)) != embeddedFile)
+        {
+            // Not a file but the name of one, or a command
+            at += 4;
+            listing.Append("packaged command: ").Append(ArchiveInspector.Printable(ReadText())).Append('\n');
+            return (string.Empty, null);
+        }
+
         at += 8;
         var copy = ReadText();
         if (at + 4 > stream.Length)
@@ -227,6 +350,9 @@ internal static class LegacyOffice
             return text;
         }
     }
+
+    [GeneratedRegex(@"[A-Za-z][A-Za-z0-9+.\-]{1,20}://[!-~]*|\\\\[^\\/?.\s\0-\x1F][^\0-\x1F]{0,300}", RegexOptions.CultureInvariant)]
+    private static partial Regex RemoteAddress();
 
     /// <summary>Finds the source code of a macro module. Behind what only Office can read, it always begins with an attribute.</summary>
     private static void ReadMacros(ReadOnlySpan<byte> stream, StringBuilder script, ref int work)

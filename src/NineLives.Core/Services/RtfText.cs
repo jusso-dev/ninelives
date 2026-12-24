@@ -10,7 +10,8 @@ namespace NineLives.Core.Services;
 /// </summary>
 internal static class RtfText
 {
-    private const int MaxOutput = 8 * 1024 * 1024;
+    /// <summary>A text that is this long was cut off.</summary>
+    public const int MaxOutput = 8 * 1024 * 1024;
     private const int DictionarySize = 4096;
     private const uint Compressed = 0x75465A4C;
     private const uint Uncompressed = 0x414C454D;
@@ -90,6 +91,10 @@ internal static class RtfText
         // Between \htmlrtf and \htmlrtf0 is what only a reader of RTF needs
         var onlyForRtf = false;
         var replacementsToSkip = 0;
+
+        // Outlook only looks for the command that says so among the first ones, in the outermost group
+        const int maxCommandsInFront = 10;
+        var commands = 0;
         var isHtml = false;
 
         void Show(string value)
@@ -110,6 +115,7 @@ internal static class RtfText
             if (ch == '{')
             {
                 hiddenGroups.Push(hiddenGroups.Peek());
+                commands++;
             }
             else if (ch == '}')
             {
@@ -135,10 +141,9 @@ internal static class RtfText
                 else if (rtf[i] == '*')
                 {
                     // An optional group is skipped unless it holds HTML
-                    var holdsHtml = string.CompareOrdinal(rtf, i + 1, "\\htmltag", 0, 8) == 0;
+                    var holdsHtml = isHtml && string.CompareOrdinal(rtf, i + 1, "\\htmltag", 0, 8) == 0;
                     hiddenGroups.Pop();
                     hiddenGroups.Push(!holdsHtml);
-                    isHtml |= holdsHtml;
                 }
                 else
                 {
@@ -163,6 +168,7 @@ internal static class RtfText
                 var hasNumber = int.TryParse(rtf.AsSpan(numberStart, i - numberStart), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number);
                 // One space after a command belongs to the command
                 i -= i < rtf.Length && rtf[i] == ' ' ? 0 : 1;
+                commands++;
 
                 switch (word)
                 {
@@ -175,7 +181,7 @@ internal static class RtfText
                     case "htmlrtf":
                         onlyForRtf = !hasNumber || number != 0;
                         break;
-                    case "fromhtml":
+                    case "fromhtml" when number == 1 && commands <= maxCommandsInFront && hiddenGroups.Count == 2:
                         isHtml = true;
                         break;
                     case "u" when hasNumber:

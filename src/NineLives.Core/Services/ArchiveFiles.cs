@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
@@ -336,13 +337,37 @@ internal static class ArchiveFiles
             return false;
         }
 
+        // Word takes in pages, web archives and other documents as well, and a list says what they are, not their name
         return Path.GetExtension(entry.Name).ToLowerInvariant() switch
         {
-            ".xml" or ".rels" or ".vml" => true,
-            ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" or ".rdf" or "" => !OfficeText.IsMarkup(start),
+            ".xml" or ".rels" or ".vml" => !IsPage(entry),
+            ".rdf" => OfficeText.IsMarkup(start) && !IsPage(entry),
+            ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" => !IsText(start),
+            "" => entry.Name == "mimetype" || !IsText(start),
             _ => false
         };
     }
+
+    /// <summary>True for a part that is a page or a drawing, whatever its name is.</summary>
+    public static bool IsPage(ZipArchiveEntry entry)
+    {
+        const int maxFront = 64 * 1024;
+        try
+        {
+            // Illustrator writes the first element with an abbreviation that only a full XML reader understands
+            using var part = new LimitedStream(entry.Open(), maxFront);
+            return OfficeText.IsPage(part) || StaticArtifactAnalyzer.IsPage(Encoding.UTF8.GetString(ReadStart(entry, maxFront) ?? []));
+        }
+        catch (Exception ex) when (IsDamage(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Pictures, fonts and settings of printers are never text, not even their first bytes.</summary>
+    private static bool IsText(ReadOnlySpan<byte> start) => !start.IsEmpty && !start.ContainsAnyExcept(TextBytes);
+
+    private static readonly SearchValues<byte> TextBytes = SearchValues.Create([(byte)'\t', (byte)'\r', (byte)'\n', 0xEF, 0xBB, 0xBF, .. Enumerable.Range(0x20, 0x5F).Select(b => (byte)b)]);
 
     /// <summary>Returns null for a file that cannot be read.</summary>
     public static byte[]? ReadStart(ZipArchiveEntry entry, int length = 16)

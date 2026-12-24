@@ -38,10 +38,14 @@ public sealed partial class StaticArtifactAnalyzer
         var authentication = string.Join(' ', AuthenticationResult().Matches(email.Header("Authentication-Results"))
             .Select(m => m.Value.ToLowerInvariant()).Distinct(StringComparer.Ordinal));
 
-        var matches = EvaluateRules(EmailType, fileName, $"{email.PlainText}\n{email.Html}")
+        // Outlook can show a text that behaves like a document, with fields and objects in it
+        var rich = email.RichText ?? OfficeContents.None;
+        links.AddRange(rich.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }));
+        var matches = EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing)
             .Concat(CheckSender(sender, replyTo, authentication))
             .Concat(CheckLinks(links))
             .Concat(CheckAttachmentNames(email.Attachments))
+            .Concat(CheckReminder(email.ReminderSound))
             .ToList();
         var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
@@ -63,6 +67,17 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add("Several strong signs of phishing occur together.");
         }
 
+        if (rich.Evasion is { } evasion)
+        {
+            riskScore += 25;
+            findings.Add(evasion);
+        }
+
+        if (rich.Gap is { } richGap)
+        {
+            findings.Add(richGap);
+        }
+
         var attachments = new List<StaticArtifactAnalysisResult>();
         var analysed = 0;
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
@@ -75,7 +90,8 @@ public sealed partial class StaticArtifactAnalyzer
             analysed++;
             budget.FilesLeft--;
             var result = attachment.Message is null
-                ? Analyze(attachment.Name, attachment.Content, depth + 1, budget)
+                // An object is no file, so what is in it counts as one level like any attachment
+                ? Analyze(attachment.Name, attachment.Content, attachment.Object is null ? depth + 1 : depth, budget, attachment.Object)
                 : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1, budget);
             if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign } && PictureName().IsMatch(result.FileName))
             {
@@ -113,7 +129,7 @@ public sealed partial class StaticArtifactAnalyzer
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var iocs = IndicatorLimits.Merge([
-            _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{string.Join('\n', links.Select(l => l.Target))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))),
+            _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{rich.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -223,6 +239,17 @@ public sealed partial class StaticArtifactAnalyzer
             yield return new YaraRuleMatch(
                 "NL-MAIL-006", "Email_Attaches_Program", "Medium",
                 "The email delivers a program, installer or disk image.", programs);
+        }
+    }
+
+    private static IEnumerable<YaraRuleMatch> CheckReminder(string? sound)
+    {
+        if (sound is not null && RtfDocument.IsRemote(sound))
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-008", "Email_Reminder_Loads_A_Sound_From_A_Server", "High",
+                "Outlook loads the sound for the reminder from another computer as soon as the message arrives. That sends the user's password hash there (CVE-2023-23397).",
+                [ArchiveInspector.Printable(sound)]);
         }
     }
 

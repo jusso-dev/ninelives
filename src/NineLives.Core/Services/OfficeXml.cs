@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
@@ -5,18 +6,20 @@ using System.Xml;
 namespace NineLives.Core.Services;
 
 /// <summary>
-/// Reads Office documents that are a single XML file: the format of Word 2003, and the flat form of the current one. Their
-/// macros and embedded objects are Base64 text inside.
+/// Reads Office documents that are a single XML file: the formats of Word and Excel 2003, and the flat form of the
+/// current ones. Their macros and embedded objects are Base64 text inside.
 /// </summary>
 internal static class OfficeXml
 {
     private const int MaxFiles = 500;
+    private const int MaxDepth = 1000;
     private const int MaxLength = 16 * 1024 * 1024;
 
-    public static bool IsOfficeXml(string beginning) =>
-        beginning.Contains("<?mso-application", StringComparison.OrdinalIgnoreCase) ||
-        beginning.Contains("schemas.microsoft.com/office/word/2003/wordml", StringComparison.Ordinal) ||
-        beginning.Contains("schemas.microsoft.com/office/2006/xmlPackage", StringComparison.Ordinal);
+    /// <summary>The first element decides, as it does for Office. Its namespace can be mentioned anywhere else as well.</summary>
+    public static bool IsOfficeXml(byte[] file) => OfficeText.IsMarkup(file) && OfficeText.ReadRoot(new MemoryStream(file, writable: false)) is
+        ("wordDocument", "http://schemas.microsoft.com/office/word/2003/wordml") or
+        ("package", "http://schemas.microsoft.com/office/2006/xmlPackage") or
+        ("Workbook", "urn:schemas-microsoft-com:office:spreadsheet");
 
     public static OfficeContents Read(byte[] content, AnalysisBudget budget)
     {
@@ -25,17 +28,29 @@ internal static class OfficeXml
         var text = new StringBuilder();
         var files = new List<(string, Func<Stream>?)>();
         var length = Math.Min(content.Length, MaxLength);
-        var isComplete = OfficeText.Read(new MemoryStream(content, 0, length, writable: false), listing, targets, text).IsComplete;
+        var isComplete = length == content.Length & OfficeText.Read(new MemoryStream(content, 0, length, writable: false), listing, targets, text);
+        var holdsPage = false;
         try
         {
             using var reader = XmlReader.Create(new MemoryStream(content, 0, length, writable: false), OfficeText.Settings);
             var name = string.Empty;
-            while (files.Count < MaxFiles && reader.Read())
+
+            // Reading the Base64 text of an element ends on the node behind it
+            var isOnNext = false;
+            while (files.Count < MaxFiles && (isOnNext ? !reader.EOF : reader.Read()))
             {
+                isOnNext = false;
+                if (reader.Depth > MaxDepth)
+                {
+                    break;
+                }
+
                 if (reader.NodeType != XmlNodeType.Element)
                 {
                     continue;
                 }
+
+                holdsPage |= PageXml.IsPageElement(reader);
 
                 // The name is on the element itself in one format, and on the part around it in the other
                 while (reader.MoveToNextAttribute())
@@ -63,8 +78,8 @@ internal static class OfficeXml
                     data.Write(buffer, 0, read);
                 }
 
-                var file = Unwrap(data.ToArray());
-                files.Add((Path.GetFileName(name.Replace('\\', '/')) is { Length: > 0 } fileName ? fileName : "embedded file", ArchiveFiles.InMemory(file)));
+                isOnNext = true;
+                files.Add((Path.GetFileName(name.Replace('\\', '/')) is { Length: > 0 } fileName ? fileName : "embedded file", ArchiveFiles.InMemory(data.ToArray())));
             }
 
             isComplete &= files.Count < MaxFiles;
@@ -77,43 +92,56 @@ internal static class OfficeXml
         budget.Take(text.Length);
         return OfficeContents.None with
         {
-            Text = $"{targets}\n{text}",
+            Texts = [Encoding.UTF8.GetBytes($"{targets}\n{text}")],
             Listing = listing.ToString(),
             Files = files,
+            HoldsPage = holdsPage,
             Gap = isComplete ? null : $"Parts of the document are damaged or beyond the limit of {MaxLength >> 20} MB, so something in it {AnalysisGap.Marker}."
         };
     }
 
-    /// <summary>Takes the macro project out of the wrapper that Office puts around it outside its binary format.</summary>
-    public static byte[] Unwrap(byte[] content)
+    /// <summary>True for the wrapper that Office puts around a macro project outside its binary formats.</summary>
+    public static bool IsWrapped(ReadOnlySpan<byte> file) => file.StartsWith("ActiveMime"u8);
+
+    /// <summary>
+    /// Takes the macro project out of its wrapper. The header says where the compressed data begins, so other data in
+    /// front of it is a decoy.
+    /// </summary>
+    /// <returns>Null when there is nothing to take out, or more than the upload has left.</returns>
+    public static byte[]? Unwrap(byte[] file, AnalysisBudget budget)
     {
-        const int maxLength = 16 * 1024 * 1024;
-        if (!content.AsSpan().StartsWith("ActiveMime"u8))
-        {
-            return content;
-        }
+        const int pointer = 0x1E;
+        const int pointerBase = 46;
 
-        // Behind a header whose length varies, there is compressed data
-        for (var at = content.AsSpan().IndexOf((byte)0x78); at >= 0 && at < Math.Min(content.Length - 1, 2000); at++)
+        // The two places where versions of Office write it. They are tried when the header is damaged.
+        const int early = 0x32;
+        const int late = 0x22A;
+        int[] places = file.Length > pointer + 2 ? [BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(pointer)) + pointerBase, early, late] : [];
+        foreach (var start in places.Where(p => p < file.Length).Distinct())
         {
-            if (content[at] != 0x78 || (content[at] << 8 | content[at + 1]) % 31 != 0)
-            {
-                continue;
-            }
-
+            using var output = new MemoryStream();
             try
             {
-                using var output = new MemoryStream();
-                using var inflater = new LimitedStream(new ZLibStream(new MemoryStream(content, at, content.Length - at, writable: false), CompressionMode.Decompress), maxLength);
-                inflater.CopyTo(output);
-                return output.Length > 0 ? output.ToArray() : content;
+                using var data = new LimitedStream(new ZLibStream(new MemoryStream(file, start, file.Length - start, writable: false), CompressionMode.Decompress), Math.Max(0, budget.BytesLeft));
+                data.CopyTo(output);
+                budget.Take(output.Length);
+                if (data.IsCutOff)
+                {
+                    return null;
+                }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
             {
-                // Not the beginning after all
+                // A damaged end does not matter, a damaged beginning means that it begins somewhere else
+                budget.Take(output.Length);
+            }
+
+            if (output.Length > 0)
+            {
+                return output.ToArray();
             }
         }
 
-        return content;
+        return null;
     }
 }

@@ -77,14 +77,15 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// One file that nobody thought of must not take the results of all others with it, and no server error either: then
     /// a crafted attachment would keep an email from ever becoming a case.
     /// </summary>
-    private StaticArtifactAnalysisResult Analyze(string fileName, byte[] file, int depth, AnalysisBudget budget)
+    private StaticArtifactAnalysisResult Analyze(string fileName, byte[] file, int depth, AnalysisBudget budget, CompoundFile.Storage? embedded = null)
     {
         try
         {
-            return AnalyzeFile(fileName, file, depth, budget);
+            return AnalyzeFile(fileName, file, depth, budget, embedded);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex)
         {
+            // This includes a lack of memory: what the file needed is free again here
             _onError?.Invoke(ex);
             return new StaticArtifactAnalysisResult(
                 FileName: string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : fileName.Trim(),
@@ -106,19 +107,23 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     internal const string StoppedFinding = "The analysis of this file stopped with an error";
 
-    private StaticArtifactAnalysisResult AnalyzeFile(string fileName, byte[] file, int depth, AnalysisBudget budget)
+    /// <param name="embedded">An object that is spread over the container it is in, so there is no file and no hash.</param>
+    private StaticArtifactAnalysisResult AnalyzeFile(string fileName, byte[] file, int depth, AnalysisBudget budget, CompoundFile.Storage? embedded)
     {
         // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
         var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
         var analyzedAt = DateTimeOffset.UtcNow;
 
-        var sha256 = Convert.ToHexStringLower(SHA256.HashData(file));
-        var sha1 = Convert.ToHexStringLower(SHA1.HashData(file));
-        var md5 = Convert.ToHexStringLower(MD5.HashData(file));
+        var sha256 = embedded is null ? Convert.ToHexStringLower(SHA256.HashData(file)) : string.Empty;
+        var sha1 = embedded is null ? Convert.ToHexStringLower(SHA1.HashData(file)) : string.Empty;
+        var md5 = embedded is null ? Convert.ToHexStringLower(MD5.HashData(file)) : string.Empty;
 
         // Browsers, mail clients and script hosts read UTF-16 like any other text
-        var content = ReadUtf16(file) is { } text ? Encoding.UTF8.GetBytes(text) : file;
-        var detectedType = DetectFileType(safeFileName, content);
+        var content = OfficeXml.IsWrapped(file) ? OfficeXml.Unwrap(file, budget) ?? file
+            : ReadUtf16(file) is { } text ? Encoding.UTF8.GetBytes(text)
+            : file;
+        var types = embedded is null ? DetectFileTypes(safeFileName, content, file) : [OleType];
+        var detectedType = types[0];
         var entropy = Math.Round(ComputeShannonEntropy(file), 4);
         var isHighEntropy = entropy >= HighEntropyThreshold;
         var hashes = (Sha256: sha256, Sha1: sha1, Md5: md5);
@@ -127,8 +132,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return AnalyzeEmail(safeFileName, detectedType, file.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
         }
 
-        var compound = detectedType == OleType ? CompoundFile.Open(content) : null;
-        if (compound is not null && OutlookMessage.Read(compound) is { } outlookMessage)
+        var compound = types.Contains(OleType) ? CompoundFile.Open(content) : null;
+        if (compound is not null && detectedType == OleType && OutlookMessage.Read(compound, budget) is { } outlookMessage)
         {
             return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
@@ -137,9 +142,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         string? archivedPage = null;
         var isInstaller = detectedType == OleType && IsInstaller(content, safeFileName);
         var rawText = carvedText;
-        var office = detectedType == RtfType ? RtfDocument.Read(content, budget)
-            : detectedType == OfficeXmlType ? OfficeXml.Read(content, budget)
-            : detectedType == OleType && !isInstaller ? LegacyOffice.Read(compound, budget)
+        var office = embedded is not null ? LegacyOffice.Read(embedded, budget)
+            : types.Contains(RtfType) ? RtfDocument.Read(content, budget)
+            : detectedType == OfficeXmlType ? OfficeXml.Read(file, budget)
+            : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
+            : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
             : OfficeContents.None;
         if (detectedType == CalendarType)
         {
@@ -154,29 +161,38 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             carvedText = $"{carvedText}\n{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t)))}";
         }
-        else if (detectedType == ArchiveFiles.Tnef)
-        {
-            carvedText = $"{carvedText}\n{TnefFile.ReadBody(content)}";
-        }
-        else if (detectedType == WebArchiveType && EmailParser.Parse(content) is var webArchive)
+        else if (detectedType == WebArchiveType && EmailParser.ParseWebArchive(content) is var webArchive)
         {
             // The page itself is encoded for transport, which hides nothing
             archivedPage = webArchive.Html.Length > 0 ? webArchive.Html : null;
             carvedText = $"{carvedText}\n{archivedPage}";
-            office = office with { Files = [.. webArchive.Attachments.Select(a => (a.Name, (Func<Stream>?)ArchiveFiles.InMemory(OfficeXml.Unwrap(a.Content))))] };
+            office = office with
+            {
+                Files = [.. webArchive.Attachments.Select(a => (a.Name, (Func<Stream>?)ArchiveFiles.InMemory(a.Content)))],
+                Gap = webArchive.IsIncomplete ? $"The web archive has more parts than are read, so something in it {AnalysisGap.Marker}." : null
+            };
         }
 
         var pageText = archivedPage ?? carvedText;
-        var hidesZip = !ArchiveFiles.IsArchive(detectedType) && ArchiveFiles.EndsLikeAZip(content);
-        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
-        var isPage = detectedType is HtmlType or SvgType or WebArchiveType;
-        var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target)) : string.Empty;
-        var pdf = detectedType == PdfType ? PdfText.Read(content, budget) : PdfContents.None;
-        var containedFiles = ArchiveFiles.Read(office.Files, budget);
-        if (ArchiveFiles.IsArchive(detectedType) || hidesZip)
+        if (detectedType is HtmlType or SvgType or OfficeXmlType && pageText.Contains("xmlns", StringComparison.Ordinal))
         {
-            containedFiles = containedFiles.Concat(ArchiveFiles.Read(hidesZip ? ArchiveFiles.Zip : detectedType, safeFileName, content, budget));
+            // In XML, the elements of a page can have any prefix, and the file can define abbreviations for them
+            pageText = PrefixedTag().Replace(pageText, "<$1");
+            if (pageText.Contains("<!ENTITY", StringComparison.Ordinal))
+            {
+                var expanded = PageXml.Expand(file);
+                pageText = $"{pageText}\n{expanded}";
+                carvedText = $"{carvedText}\n{expanded}";
+            }
         }
+
+        var hidesZip = !types.Contains(ArchiveFiles.OfficeDocument) && detectedType != ArchiveFiles.Zip && types.Contains(ArchiveFiles.Zip);
+        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
+        var isPage = detectedType is HtmlType or SvgType or WebArchiveType || office.HoldsPage;
+        var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target).Distinct(StringComparer.Ordinal)) : string.Empty;
+        var pdf = types.Contains(PdfType) ? PdfText.Read(content, budget) : PdfContents.None;
+        var containedFiles = types.Where(ArchiveFiles.IsArchive).Aggregate(
+            ArchiveFiles.Read(office.Files, budget), (files, type) => files.Concat(ArchiveFiles.Read(type, safeFileName, content, budget)));
 
         var contained = AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget);
         var script = $"{pdf.Script}{office.Script}";
@@ -205,13 +221,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        string[] searchable = [carvedText, office.Text is null ? string.Empty : rawText, archive.Listing, contained.Listing, office.Listing, pdf.Text, script, hidden.Text];
+        string[] searchable = [carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, pdf.Text, script, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
         var riskScore = 0;
 
-        foreach (var match in EvaluateRules(detectedType, safeFileName, searchable))
+        foreach (var match in EvaluateRules(types, safeFileName, searchable).Concat(CheckLinks(office.Links)))
         {
             matchedRules.Add(match);
             riskScore += ScoreOf(match.Severity);
@@ -225,10 +241,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"High Shannon entropy ({entropy:F2} bits/byte >= {HighEntropyThreshold:F1}) indicates packed, compressed, or encrypted content.");
         }
 
-        if (hidesZip && detectedType is ImageType or MediaType or FontType or PdfType or "Plain Text")
+        // Old documents end with an archive when there is one in them. Nothing else is two things by accident.
+        if (types.Count > 1 && (detectedType is ImageType or MediaType or FontType or PdfType or "Plain Text" || types.Any(t => t != detectedType && t != ArchiveFiles.Zip)))
         {
             riskScore += 25;
-            findings.Add($"The file is a ZIP archive at the same time as it is of the type '{detectedType}'.");
+            findings.Add($"The file is {string.Join(" and ", types.Skip(1).Select(t => $"of the type '{t}'"))} at the same time as it is of the type '{detectedType}', so programs disagree about what it contains.");
         }
 
         if (office.Evasion is { } evasion)
@@ -343,7 +360,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         var ordered = results
             // Settings and pictures of a document are not worth a line of their own
-            .Where(r => type != ArchiveFiles.OfficeDocument || r.Verdict != ThreatVerdict.Benign || r.DetectedFileType is not (ImageType or MediaType or "Unknown Binary" or "Plain Text" or "Empty"))
+            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType) || r.Verdict != ThreatVerdict.Benign || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
             .OrderByDescending(r => r.RiskScore)
             .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
             .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")
@@ -394,7 +411,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : null;
     }
 
-    private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, params string[] texts)
+    private IEnumerable<YaraRuleMatch> EvaluateRules(IReadOnlyList<string> types, string fileName, params string[] texts)
     {
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var text in texts)
@@ -403,7 +420,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         return from rule in _rules
-               where rule.OnlyForTypes is null || rule.OnlyForTypes.Contains(detectedType)
+               where rule.OnlyForTypes is null || rule.OnlyForTypes.Any(types.Contains)
                let indicators = EvaluateRule(rule, fileName, texts, present)
                where indicators.Count > 0
                select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
@@ -523,6 +540,63 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         return entropy;
     }
 
+    /// <summary>
+    /// Everything that the file is, the most likely first. Programs look for the beginning of some formats in different
+    /// places, so one file can be several things, and the name decides which of them its reader gets to see.
+    /// </summary>
+    /// <param name="content">The text of the file in UTF-8, or the file as it is.</param>
+    /// <param name="file">The file, which says in what encoding its XML is.</param>
+    private static List<string> DetectFileTypes(string fileName, byte[] content, byte[] file)
+    {
+        var type = DetectFileType(fileName, content);
+        if (type == EmailType)
+        {
+            return [type];
+        }
+
+        // Programs that go by the name do not care about the first element
+        if (OfficeText.IsMarkup(content) && !IsProgramName(fileName) && DetectPage(fileName, content) is null)
+        {
+            type = OfficeXml.IsOfficeXml(file) ? OfficeXmlType
+                : type is not (HtmlType or SvgType or ShortcutType) && PageXml.IsIn(file) ? HtmlType
+                : type;
+        }
+
+        // The first bytes of a font or a picture say less than those of a PDF somewhere behind them
+        type = type is FontType or ImageType or MediaType && FindPdf(content) >= 0 ? PdfType : type;
+        var isArchive = ArchiveFiles.IsArchive(type);
+        var types = new List<string> { type };
+        void Add(string other, bool isPresent)
+        {
+            if (isPresent && !types.Contains(other))
+            {
+                types.Add(other);
+            }
+        }
+
+        // What is in an archive or an old document can begin like a PDF or end like a ZIP file, and is read on its own
+        Add(PdfType, !isArchive && type != OleType && FindPdf(content) >= 0);
+        Add(RtfType, RtfDocument.IsRtf(content) && !IsProgramName(fileName));
+        Add(OleType, IsCompound(content));
+        Add(ArchiveFiles.Iso, IsoImage.IsIso(content));
+        Add(ArchiveFiles.Tar, ArchiveFiles.IsTar(content));
+        Add(ArchiveFiles.Zip, type != ArchiveFiles.OfficeDocument && (!isArchive || IsZipName(fileName)) && ArchiveFiles.EndsLikeAZip(content));
+        return types;
+    }
+
+    /// <summary>Returns where a PDF begins, or -1. Readers accept something else in front of it.</summary>
+    private static int FindPdf(ReadOnlySpan<byte> content)
+    {
+        const int maxOffset = 1024;
+        var offset = content[..Math.Min(content.Length, maxOffset)].IndexOf("%PDF-"u8);
+        return offset <= 0 || content.IndexOf("endobj"u8) >= 0 ? offset : -1;
+    }
+
+    private static bool IsCompound(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]);
+
+    private static bool IsZipName(string fileName) =>
+        Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() is ".zip" or ".jar" or ".docx" or ".docm" or ".xlsx" or ".xlsm" or ".pptx" or ".pptm" or ".odt" or ".ods" or ".apk" or ".vsix" or ".nupkg";
+
     private static string DetectFileType(string fileName, ReadOnlySpan<byte> content)
     {
         if (content.IsEmpty)
@@ -554,9 +628,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return ArchiveFiles.Iso;
         }
 
-        // Readers accept something else in front of a PDF
-        const int maxPdfOffset = 1024;
-        if (content[..Math.Min(content.Length, maxPdfOffset)].IndexOf("%PDF-"u8) is var pdfOffset and >= 0 && (pdfOffset == 0 || content.IndexOf("endobj"u8) >= 0))
+        if (FindPdf(content) is var pdf && (pdf == 0 || (pdf > 0 && fileName.TrimEnd(' ', '.').EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))))
         {
             return PdfType;
         }
@@ -595,7 +667,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             content.StartsWith("II*\0"u8) || content.StartsWith("MM\0*"u8) ||
             (content.StartsWith("BM"u8) && content.Length > 26 && content.Slice(6, 4).SequenceEqual((ReadOnlySpan<byte>)[0, 0, 0, 0])) ||
             (content.Length > 22 && content[..2].SequenceEqual((ReadOnlySpan<byte>)[0, 0]) && content[2] is 1 or 2 && content[3] == 0 && content[4] > 0 && content[5] == 0) ||
-            (content.Length > 44 && content.Slice(40, 4).SequenceEqual(" EMF"u8)) || content.StartsWith((ReadOnlySpan<byte>)[0xD7, 0xCD, 0xC6, 0x9A]) ||
+            (content.Length > 44 && content.StartsWith((ReadOnlySpan<byte>)[1, 0, 0, 0]) && content.Slice(40, 4).SequenceEqual(" EMF"u8)) || content.StartsWith((ReadOnlySpan<byte>)[0xD7, 0xCD, 0xC6, 0x9A]) ||
             (content.StartsWith("RIFF"u8) && content.Length >= 12 && content.Slice(8, 4).SequenceEqual("WEBP"u8)))
         {
             return ImageType;
@@ -647,8 +719,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // OLE2 Compound Document / MSI (D0 CF 11 E0)
-        if (content.Length >= 4 &&
-            content[0] == 0xD0 && content[1] == 0xCF && content[2] == 0x11 && content[3] == 0xE0)
+        if (IsCompound(content))
         {
             return OleType;
         }
@@ -718,13 +789,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return EmailType;
             }
 
-            if (OfficeXml.IsOfficeXml(text))
-            {
-                return OfficeXmlType;
-            }
-
             // Word opens a web archive with the name of a document, too
-            if (text.AsSpan().TrimStart().StartsWith("MIME-Version:", StringComparison.OrdinalIgnoreCase) && text.Contains("multipart/related", StringComparison.OrdinalIgnoreCase))
+            if (!IsProgramName(fileName) && EmailParser.LooksLikeWebArchive(content))
             {
                 return WebArchiveType;
             }
@@ -740,7 +806,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return ShortcutType;
             }
 
-            if (SvgRoot().IsMatch(text))
+            if (PageRoot().Match(text).Groups[1].Value.Equals("svg", StringComparison.OrdinalIgnoreCase))
             {
                 return SvgType;
             }
@@ -793,10 +859,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return "POSIX Shell Script";
             }
 
-            return "Plain Text";
+            return pdf > 0 ? PdfType : "Plain Text";
         }
 
-        return "Unknown Binary";
+        return pdf > 0 ? PdfType : "Unknown Binary";
     }
 
     /// <summary>
@@ -819,8 +885,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         return IsPredominantlyText(content) || Markup().IsMatch(Encoding.Latin1.GetString(content)) ? extension == ".svg" ? SvgType : HtmlType : null;
     }
 
-    /// <summary>True when the first element is a drawing.</summary>
-    internal static bool IsDrawing(string beginning) => SvgRoot().IsMatch(beginning);
+    /// <summary>True when the first element is a page or a drawing.</summary>
+    internal static bool IsPage(string beginning) => PageRoot().IsMatch(beginning);
 
     /// <summary>True for names that start a script or a program when someone opens them.</summary>
     internal static bool IsProgramName(string name) => ArchiveInspector.Entry(name).TrimEnd() is var entry && (ArchivedScriptRegex().IsMatch(entry) || ArchivedProgramRegex().IsMatch(entry));
@@ -1152,7 +1218,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "Office_Macro_Project",
             "High",
             "The Office document contains macros.",
-            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/", LegacyOffice.MacroSheet, LegacyOffice.Macros, "macrosPresent=\"yes\"", "editdata.mso"],
+            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/", LegacyOffice.MacroSheet, LegacyOffice.Macros, "macrosPresent=\"yes\""],
             MinimumMatches: 1),
 
         new StaticYaraRule(
@@ -1228,8 +1294,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     ];
 
     /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>
-    [GeneratedRegex(@"\A\uFEFF?(?>\s+|<\?[^>]*>|<!--.*?-->|<![A-Za-z][^>\[]*(?:\[[^\]]*\])?[^>]*>)*<(?:\w+:)?svg\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    private static partial Regex SvgRoot();
+    [GeneratedRegex(@"\A\uFEFF?(?>\s+|<\?[^>]*>|<!--.*?-->|<![A-Za-z](?>[^>\[]*)(?:\[[^\]]*\][^>]*)?>)*<(?:\w+:)?(svg|html)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex PageRoot();
 
     [GeneratedRegex(@"<(?:!doctype|html|head|body|script|form|iframe|meta|a|svg|\w+:svg)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Markup();
@@ -1242,6 +1308,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
     private static partial Regex FoldedLine();
+
+    [GeneratedRegex(@"<(/?)[A-Za-z_][\w.\-]{0,40}:", RegexOptions.CultureInvariant)]
+    private static partial Regex PrefixedTag();
 
     [GeneratedRegex(@"^office field: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex OfficeDdeRegex();

@@ -5,20 +5,25 @@ using System.Text.RegularExpressions;
 namespace NineLives.Core.Services;
 
 /// <param name="Message">Set for a message inside an Outlook message, which is not stored as a file of its own.</param>
-internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail? Message = null);
+/// <param name="Object">Set for an embedded object, which is not stored as a file of its own either.</param>
+internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail? Message = null, CompoundFile.Storage? Object = null);
 
 /// <param name="Headers">In order. A server adds its headers above those that the sender wrote.</param>
 /// <param name="PlainText">Decoded text parts.</param>
 /// <param name="Html">Decoded HTML parts.</param>
 /// <param name="IsIncomplete">The email has more parts or levels than are read.</param>
 /// <param name="Unread">Names of attachments whose content is somewhere else, or in a form that is not known.</param>
+/// <param name="RichText">What the formatted text of an Outlook message does, when it was not made from HTML.</param>
+/// <param name="ReminderSound">The file that Outlook plays when the message arrives.</param>
 internal sealed record ParsedEmail(
     IReadOnlyList<(string Name, string Value)> Headers,
     string PlainText,
     string Html,
     IReadOnlyList<EmailAttachment> Attachments,
     bool IsIncomplete = false,
-    IReadOnlyList<string>? Unread = null)
+    IReadOnlyList<string>? Unread = null,
+    OfficeContents? RichText = null,
+    string? ReminderSound = null)
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
@@ -32,6 +37,9 @@ internal static partial class EmailParser
 {
     private const int MaxDepth = 8;
     private const int MaxParts = 200;
+
+    // A saved page has a part for each of its pictures
+    private const int MaxPartsOfPage = 1000;
     private const int MaxHeaders = 500;
     private const int MaxHeaderLength = 8192;
 
@@ -43,15 +51,33 @@ internal static partial class EmailParser
         return Has("From") && (Has("Received") || Has("Message-ID") || Has("MIME-Version") || (Has("Subject") && Has("To")));
     }
 
-    public static ParsedEmail Parse(ReadOnlySpan<byte> content)
+    /// <summary>
+    /// True for a web page in the form of an email. Word finds one behind other headers or text as well, and what is in
+    /// front of it can be of any length.
+    /// </summary>
+    public static bool LooksLikeWebArchive(ReadOnlySpan<byte> content)
     {
-        // Latin-1 keeps every byte as one character, so the structure can be read before any character set is known.
+        const int maxFront = 256 * 1024;
+        var front = Encoding.Latin1.GetString(content[..Math.Min(content.Length, maxFront)]);
+        return MimeVersion().IsMatch(front) && MultipartType().IsMatch(front);
+    }
+
+    public static ParsedEmail ParseWebArchive(ReadOnlySpan<byte> content)
+    {
         var raw = Encoding.Latin1.GetString(content);
-        var parts = new Parts();
-        var headers = ReadPart(raw, 0, raw.Length, depth: 0, parts);
+        return Parse(raw, MultipartType().Match(raw) is { Success: true } type ? type.Index : 0, MaxPartsOfPage);
+    }
+
+    // Latin-1 keeps every byte as one character, so the structure can be read before any character set is known.
+    public static ParsedEmail Parse(ReadOnlySpan<byte> content) => Parse(Encoding.Latin1.GetString(content), 0, MaxParts);
+
+    private static ParsedEmail Parse(string raw, int start, int maxParts)
+    {
+        var parts = new Parts(maxParts);
+        var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
         return new ParsedEmail(
             headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value)))).ToList(),
-            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= MaxParts || parts.IsTooDeep);
+            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep);
     }
 
     /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
@@ -65,8 +91,9 @@ internal static partial class EmailParser
 
     internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;
 
-    private sealed class Parts
+    private sealed class Parts(int limit)
     {
+        public bool IsFull => Count >= limit;
         public StringBuilder PlainText { get; } = new();
         public StringBuilder Html { get; } = new();
         public List<EmailAttachment> Attachments { get; } = [];
@@ -96,6 +123,10 @@ internal static partial class EmailParser
         var name = DecodeWords(Parameter(disposition, "filename") ?? Parameter(contentType, "name") ?? string.Empty);
         var isAttachment = disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase) || name.Length > 0;
 
+        // The parts of a web archive have an address instead of a name
+        var location = Value("Content-Location").Split('?', '#')[0];
+        location = location[(location.LastIndexOfAny(['/', '\\']) + 1)..];
+
         if (mediaType == "message/rfc822")
         {
             // How people report phishing: the original is forwarded as an attachment
@@ -104,9 +135,15 @@ internal static partial class EmailParser
         else if (!isAttachment && (mediaType.Length == 0 || mediaType.StartsWith("text/", StringComparison.Ordinal) || mediaType.StartsWith("multipart/", StringComparison.Ordinal)))
         {
             AddText(contentType, mediaType, content, parts);
+            if (location.Length > 0 && mediaType != "text/html")
+            {
+                // The page that refers to it decides what it is, whatever its type says
+                parts.Attachments.Add(new EmailAttachment(location, content));
+            }
         }
         else if (content.Length > 0)
         {
+            name = name.Length > 0 ? name : location;
             parts.Attachments.Add(new EmailAttachment(name.Length > 0 ? name : "unnamed-attachment", content));
             if (mediaType is "text/html" or "text/plain" && !disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase))
             {
@@ -193,7 +230,7 @@ internal static partial class EmailParser
                 continue;
             }
 
-            if (partStart >= 0 && parts.Count < MaxParts)
+            if (partStart >= 0 && !parts.IsFull)
             {
                 // The line break before the boundary belongs to the boundary. Keeping it would change the attachment's hash.
                 var partEnd = found - (found > partStart ? 1 : 0);
@@ -212,7 +249,7 @@ internal static partial class EmailParser
         }
 
         // The closing line is missing when a message was cut off. What is there still counts.
-        if (partStart >= 0 && partStart < end && parts.Count < MaxParts)
+        if (partStart >= 0 && partStart < end && !parts.IsFull)
         {
             ReadPart(raw, partStart, end, depth + 1, parts);
         }
@@ -413,6 +450,12 @@ internal static partial class EmailParser
 
     [GeneratedRegex(@"(?:^|;)\s*(?<name>[A-Za-z][A-Za-z0-9*\-]*)\s*=\s*(?:""(?<quoted>(?:[^""\\]|\\.)*)""?|(?<bare>[^;""\s]*))", RegexOptions.CultureInvariant)]
     private static partial Regex HeaderParameter();
+
+    [GeneratedRegex(@"^MIME-Version[ \t]*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex MimeVersion();
+
+    [GeneratedRegex(@"^Content-Type[ \t]*:[ \t]*(?:\r?\n[ \t]+)?multipart/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex MultipartType();
 
     [GeneratedRegex(@"^begin [0-7]{3,4} ([^\r\n]{1,200})\r?\n", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex UuencodedFile();

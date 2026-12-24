@@ -88,9 +88,15 @@ internal sealed class CompoundFile
         var waiting = new Stack<uint>([DirectoryNumber(storage, 76)]);
         while (waiting.TryPop(out var index))
         {
-            if (index >= _directory.Length / EntrySize || seen.Count >= MaxEntries || !seen.Add(index))
+            if (index >= _directory.Length / EntrySize)
             {
-                IsIncomplete |= seen.Count >= MaxEntries;
+                continue;
+            }
+
+            // Two storages can point to the same entry, and only the first one that is read has it
+            if (seen.Count >= MaxEntries || !seen.Add(index))
+            {
+                IsIncomplete = true;
                 continue;
             }
 
@@ -101,13 +107,20 @@ internal sealed class CompoundFile
             var name = Encoding.Unicode.GetString(entry[..(nameLength & ~1)]);
             if (entry[66] == 1)
             {
-                IsIncomplete |= depth >= MaxDepth || !storages.TryAdd(name, ReadStorage(index, seen, depth + 1));
+                // Reading can find out itself that something is missing, so it has to be done before the flag is read
+                var isAdded = depth < MaxDepth && storages.TryAdd(name, ReadStorage(index, seen, depth + 1));
+                IsIncomplete |= !isAdded;
             }
             else if (entry[66] == 2)
             {
                 var size = DirectoryNumber(index, 120);
                 var start = DirectoryNumber(index, 116);
-                IsIncomplete |= !streams.TryAdd(name, size < _miniStreamLimit ? MiniChain(start, size) : Chain(start, size));
+                var isAdded = streams.TryAdd(name, size < _miniStreamLimit ? MiniChain(start, size) : Chain(start, size));
+                IsIncomplete |= !isAdded;
+            }
+            else
+            {
+                IsIncomplete = true;
             }
         }
 

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -16,6 +17,8 @@ internal static partial class RtfDocument
     private const int MaxText = 4 * 1024 * 1024;
     private const int MaxGroups = 10_000;
     private const int MaxObjects = 200;
+    private const int MaxLinks = 2000;
+    private const int MaxLinkText = 500;
 
     /// <summary>Data for Word itself, much of it in hexadecimal: themes, styles and pictures.</summary>
     private static readonly HashSet<string> Data = new(StringComparer.Ordinal)
@@ -40,7 +43,13 @@ internal static partial class RtfDocument
         public bool IsStart;
         public int FallbackLength;
 
-        /// <summary>Where the text of a link begins, or 0.</summary>
+        /// <summary>The command of the field that this group belongs to, which can be inside the command of another one.</summary>
+        public StringBuilder? Field;
+
+        /// <summary>Where the field that was read last in this group leads to. Null when it is not a link.</summary>
+        public string? LinkTarget;
+
+        /// <summary>Where the text of a link begins, or -1.</summary>
         public int LinkStart;
     }
 
@@ -55,7 +64,7 @@ internal static partial class RtfDocument
 
         public void AddDigit(char digit)
         {
-            var value = Convert.ToInt32(digit.ToString(), 16);
+            var value = char.IsAsciiDigit(digit) ? digit - '0' : (digit | 0x20) - 'a' + 10;
             if (_pending >= 0)
             {
                 Bytes.Add((byte)(_pending << 4 | value));
@@ -104,13 +113,16 @@ internal static partial class RtfDocument
     {
         var text = new StringBuilder();
         var listing = new StringBuilder();
-        var pieces = new Dictionary<Target, StringBuilder> { [Target.Field] = new(), [Target.Template] = new(), [Target.ObjectClass] = new() };
+
+        // What the document does, apart from what it shows
+        var commands = new StringBuilder();
+        var pieces = new Dictionary<Target, StringBuilder> { [Target.Template] = new(), [Target.ObjectClass] = new() };
+        var fieldLength = 0;
         var objects = new List<ObjectData>();
         var links = new List<HtmlLink>();
-        var linkTarget = string.Empty;
         var isUnclear = false;
         var groups = new Stack<Group>();
-        var group = new Group { FallbackLength = 1 };
+        var group = new Group { FallbackLength = 1, LinkStart = -1 };
         var toSkip = 0;
         var isCutOff = false;
 
@@ -127,7 +139,11 @@ internal static partial class RtfDocument
                 case Target.Text when text.Length < MaxText:
                     text.Append(value);
                     break;
-                case Target.Field or Target.Template or Target.ObjectClass when pieces[group.Target].Length < MaxText:
+                case Target.Field when fieldLength < MaxText:
+                    fieldLength++;
+                    group.Field!.Append(value);
+                    break;
+                case Target.Template or Target.ObjectClass when pieces[group.Target].Length < MaxText:
                     pieces[group.Target].Append(value);
                     break;
                 case Target.ObjectData or Target.OptionalData when char.IsAsciiHexDigit(value):
@@ -176,24 +192,32 @@ internal static partial class RtfDocument
 
                 groups.Push(group);
                 group.IsStart = false;
-                group.LinkStart = 0;
+                group.LinkStart = -1;
                 Interrupt();
             }
             else if (current == '}')
             {
                 toSkip = 0;
-                if (group.IsStart && pieces.TryGetValue(group.Target, out var piece))
-                {
-                    linkTarget = group.Target == Target.Field && Hyperlink().Match(piece.ToString()) is { Success: true } link ? link.Groups[1].Value : linkTarget;
-                    AddPiece(group.Target, piece, text, listing);
-                }
-
-                if (group.LinkStart > 0)
-                {
-                    links.Add(new HtmlLink(linkTarget, text.ToString(group.LinkStart, Math.Max(0, text.Length - group.LinkStart)).Trim()));
-                }
-
+                var ended = group;
                 group = groups.TryPop(out var outer) ? outer : group;
+                if (ended is { IsStart: true, Target: Target.Field })
+                {
+                    group.LinkTarget = Hyperlink().Match(ended.Field!.ToString()) is { Success: true } link ? link.Groups[1].Value : null;
+                    AddPiece(Target.Field, ended.Field, commands, listing);
+                }
+                else if (ended.IsStart && pieces.TryGetValue(ended.Target, out var piece))
+                {
+                    AddPiece(ended.Target, piece, commands, listing);
+                }
+
+                if (ended.LinkStart >= 0 && links.Count < MaxLinks)
+                {
+                    links.Add(new HtmlLink(ended.LinkTarget!, text.ToString(ended.LinkStart, Math.Min(MaxLinkText, text.Length - ended.LinkStart)).Trim()));
+                }
+                else if (ended.LinkStart >= 0)
+                {
+                    isCutOff = true;
+                }
             }
             else if (current != '\\' || i + 1 >= content.Length)
             {
@@ -281,8 +305,12 @@ internal static partial class RtfDocument
                     case "objclass":
                         Begin(Target.ObjectClass);
                         break;
+                    case "field":
+                        group.LinkTarget = null;
+                        break;
                     case "fldinst":
                         Begin(Target.Field);
+                        group.Field = new StringBuilder();
                         break;
                     case "template":
                         Begin(Target.Template);
@@ -300,8 +328,8 @@ internal static partial class RtfDocument
 
                         i += length;
                         break;
-                    case "fldrslt" when linkTarget.Length > 0:
-                        group.LinkStart = Math.Max(1, text.Length);
+                    case "fldrslt" when group.LinkTarget is not null:
+                        group.LinkStart = text.Length;
                         break;
                     case "uc":
                         group.FallbackLength = Math.Clamp(number, 0, 100);
@@ -326,9 +354,15 @@ internal static partial class RtfDocument
             }
         }
 
+        // What is still open at the end counts as well
+        foreach (var open in groups.Prepend(group).Where(g => g is { IsStart: true, Target: Target.Field }))
+        {
+            AddPiece(Target.Field, open.Field!, commands, listing);
+        }
+
         foreach (var (target, piece) in pieces)
         {
-            AddPiece(target, piece, text, listing);
+            AddPiece(target, piece, commands, listing);
         }
 
         var files = new List<(string, Func<Stream>?)>();
@@ -342,17 +376,17 @@ internal static partial class RtfDocument
             }
 
             isUnreadable |= found.Count == 0;
-            foreach (var (name, data) in found.DistinctBy(f => (f.Name, f.Content.Length)))
+            foreach (var (name, data) in found.DistinctBy(f => (f.Name, Convert.ToHexString(SHA256.HashData(f.Content)))))
             {
                 files.Add((name, ArchiveFiles.InMemory(data)));
             }
         }
 
         isCutOff |= text.Length >= MaxText;
-        budget.Take(text.Length);
+        budget.Take(text.Length + commands.Length);
         return OfficeContents.None with
         {
-            Text = text.ToString(),
+            Text = text.Append('\n').Append(commands).ToString(),
             Listing = listing.ToString(),
             Files = files,
             Links = links,
@@ -363,12 +397,12 @@ internal static partial class RtfDocument
         };
     }
 
-    private static void AddPiece(Target target, StringBuilder piece, StringBuilder text, StringBuilder listing)
+    private static void AddPiece(Target target, StringBuilder piece, StringBuilder commands, StringBuilder listing)
     {
         var value = piece.ToString().Trim();
-        if (text.Length < MaxText)
+        if (value.Length > 0)
         {
-            text.Append('\n').Append(value).Append('\n');
+            commands.Append(value).Append('\n');
         }
 
         if (target == Target.Field)
@@ -387,7 +421,8 @@ internal static partial class RtfDocument
         piece.Clear();
     }
 
-    private static bool IsRemote(string address) => address.Contains("://", StringComparison.Ordinal) || address.StartsWith(@"\\", StringComparison.Ordinal);
+    /// <summary>True for an address on another computer. Windows takes either slash.</summary>
+    public static bool IsRemote(string address) => RemoteAddress().IsMatch(address);
 
     /// <summary>
     /// Reads the containers for objects from before OLE 2: a version, whether it is a link, three names and the data.
@@ -418,6 +453,14 @@ internal static partial class RtfDocument
             var name = className.Length > 0 ? className : unnamed;
             if (kind == linked)
             {
+                // The share that a letter for a drive stands for
+                if (ReadName(data, ref at) is { } network && IsRemote(network))
+                {
+                    listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(network)).Append('\n');
+                }
+
+                const int updateOptions = 8;
+                at += updateOptions;
                 found.Add((name, Encoding.Latin1.GetBytes(topic)));
                 continue;
             }
@@ -430,13 +473,21 @@ internal static partial class RtfDocument
             var length = (int)Math.Min(data.Length - at - 4, BinaryPrimitives.ReadUInt32LittleEndian(data[at..]));
             var content = data.Slice(at + 4, length);
             at += 4 + length;
-            if (className.Equals("Package", StringComparison.OrdinalIgnoreCase) && LegacyOffice.ReadPackedFile(content.ToArray(), 2) is var (packedName, packed) && packed is not null)
+            if (className.Equals("Package", StringComparison.OrdinalIgnoreCase) && LegacyOffice.ReadPackedFile(content.ToArray(), 2, listing) is var (packedName, packed))
             {
-                found.Add((packedName.Length > 0 ? packedName : unnamed, packed));
+                // Without a file in it, it is left out, which counts as unreadable
+                if (packed is not null)
+                {
+                    found.Add((packedName.Length > 0 ? packedName : unnamed, packed));
+                }
             }
             else if (content.Length > 0)
             {
-                found.Add((name, content[Math.Max(0, FindCompoundFile(content))..].ToArray()));
+                found.Add((name, content.ToArray()));
+                if (FindCompoundFile(content) is var inner and > 0)
+                {
+                    found.Add((name, content[inner..].ToArray()));
+                }
             }
         }
 
@@ -462,6 +513,10 @@ internal static partial class RtfDocument
 
     private static int FindCompoundFile(ReadOnlySpan<byte> data) => data.IndexOf((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
 
-    [GeneratedRegex(@"^\s*HYPERLINK\s+(?:\\[a-z]\s+)*""?([^""\s]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>The switches for a tip, a frame and a bookmark have a value of their own.</summary>
+    [GeneratedRegex(@"^\s*HYPERLINK(?>\s+\\(?:[lot]\s+(?:""[^""]*""|[^""\s]+)|[a-km-np-su-z]))*\s+""?([^""\s\\][^""\s]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Hyperlink();
+
+    [GeneratedRegex(@"\w\w:[\\/]{2}|^\s*[\\/]{2}[^\\/?.]", RegexOptions.CultureInvariant)]
+    private static partial Regex RemoteAddress();
 }

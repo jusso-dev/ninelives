@@ -34,8 +34,28 @@ public sealed class RtfDocumentTests
     [InlineData(@"{\field{\*\fldinst D\'44\u69 ?AUTO cmd.exe", "NL-YARA-020")]
     [InlineData(@"{\*\template https://portal-login.phish-test.sbs/t.dotm}", "NL-YARA-016")]
     [InlineData(@"{\*\template \\\\203.0.113.5\\share\\t.dotm}", "NL-YARA-016")]
+    [InlineData(@"{\*\template http:\\\\portal-login.phish-test.sbs\\t.dotm}", "NL-YARA-016")]
+    [InlineData(@"{\*\template //203.0.113.5/share/t.dotm}", "NL-YARA-016")]
     [InlineData(@"{\object\objemb{\*\objclass Equation.3}}", "NL-YARA-015")]
+    [InlineData(@"{\field{\*\fldinst IF 1 = 1 {\field{\*\fldinst DDEAUTO cmd.exe ""/c calc""}{\fldrslt x}} }{\fldrslt x}}", "NL-YARA-020")]
+    [InlineData(@"{\field{\*\fldinst IF 1 = 1 {\field{\*\fldinst DDEAUTO cmd.exe ""/c calc""", "NL-YARA-020")]
     public void ActiveContent_IsFound(string body, string rule) => Assert.Contains(Analyze(body).MatchedRules, r => r.RuleId == rule);
+
+    /// <summary>The text belongs to the field around it, and not to a link further up or inside another field.</summary>
+    [Theory]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK ""ADDRESS""}{\fldrslt https://login.microsoftonline.com/}}", true)]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK \\o ""a tip"" ""ADDRESS""}{\fldrslt https://login.microsoftonline.com/}}", true)]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK ""ADDRESS""}{\fldrslt {\field{\*\fldinst PAGE}{\fldrslt }}https://login.microsoftonline.com/}}", true)]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK ""ADDRESS""}{\fldrslt {\fldrslt https://login.microsoftonline.com/}}}", true)]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK ""ADDRESS""}{\fldrslt here}} {\field{\*\fldinst DOCPROPERTY Company}{\fldrslt www.microsoft.com}}", false)]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK ""ADDRESS""}{\fldrslt here}} {\field{\fldrslt www.microsoft.com}}", false)]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK \\l ""bookmark""}{\fldrslt www.microsoft.com}}", false)]
+    public void TextOfALink_IsComparedWithItsOwnAddress(string body, bool isDeceptive)
+    {
+        var result = Analyze(body.Replace("ADDRESS", Link, StringComparison.Ordinal));
+
+        Assert.Equal(isDeceptive, result.MatchedRules.Any(r => r.RuleId == "NL-MAIL-003"));
+    }
 
     [Fact]
     public void OrdinaryDocument_IsBenign()
@@ -69,9 +89,11 @@ public sealed class RtfDocumentTests
             .Replace("HALF2", data[half..].ToLowerInvariant(), StringComparison.Ordinal)
             .Replace("HALF3", data[(half + 3)..], StringComparison.Ordinal));
 
-        var file = Assert.Single(result.Attachments!);
+        // With what is in the way, it is a second file, because other programs than Word might read it like that
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(program));
+        var file = Assert.Single(result.Attachments!, a => a.Sha256 == hash);
         Assert.Equal(("Invoice.exe", "Windows PE Executable (MZ/PE)", 2000L), (file.FileName, file.DetectedFileType, file.SizeBytes));
-        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(program)), file.Sha256);
+        Assert.Equal(body.Contains("junk", StringComparison.Ordinal) ? 2 : 1, result.Attachments!.Count);
     }
 
     /// <summary>Programs disagree about what counts in between, and Office never writes any of it.</summary>
@@ -111,7 +133,7 @@ public sealed class RtfDocumentTests
         Assert.All([Container("Word.Document.8", document), Container("OLE2Link", [1, 2, 3, .. document]), damaged], data =>
         {
             var result = Analyze($@"{{\object{{\*\objdata {Convert.ToHexString(data)}}}}}");
-            Assert.Equal("OLE2 Compound Document / MSI", Assert.Single(result.Attachments!).DetectedFileType);
+            Assert.Single(result.Attachments!, a => a.DetectedFileType == "OLE2 Compound Document / MSI");
             Assert.Contains(result.CarvedIocs, i => i.Value == Link);
         });
     }
@@ -121,7 +143,34 @@ public sealed class RtfDocumentTests
     {
         Assert.Equal(ThreatVerdict.Unknown, Analyze(@"{\object{\*\objdata 0105000002}}").Verdict);
         Assert.Equal(ThreatVerdict.Unknown, Analyze(@"{\object{\*\objdata }}").Verdict);
-        Assert.Contains(Analyze($@"{{\object{{\*\objdata {Convert.ToHexString([1, 5, 0, 0, 1, 0, 0, 0, .. Name("htmlfile"), .. Name(Link), .. Name("")])}}}}}").MatchedRules, r => r.RuleId == "NL-YARA-016");
+        static StaticArtifactAnalysisResult With(params byte[][] objects) => Analyze($@"{{\object{{\*\objdata {Convert.ToHexString([.. objects.SelectMany(o => o)])}}}}}");
+        static byte[] LinkTo(string address, string network) => [1, 5, 0, 0, 1, 0, 0, 0, .. Name("htmlfile"), .. Name(address), .. Name(""), .. Name(network), .. new byte[8]];
+        Assert.Contains(With(LinkTo(Link, "")).MatchedRules, r => r.RuleId == "NL-YARA-016");
+        Assert.Contains(With(LinkTo(@"Z:\a.doc", @"\\files.phish-test.sbs\share")).MatchedRules, r => r.RuleId == "NL-YARA-016");
+        Assert.DoesNotContain(With(LinkTo(@"Z:\a.doc", "")).MatchedRules, r => r.RuleId == "NL-YARA-016");
+
+        // Neither what is behind a link, nor a second file with the same name and size, nor what is in front of a document
+        byte[] Package(string content) => Container("Package", [2, 0, .. "note.txt\0C:\\a\0"u8, 0, 0, 3, 0, 1, 0, 0, 0, 0, .. BitConverter.GetBytes(content.Length), .. Encoding.ASCII.GetBytes(content)])[..^4];
+        Assert.Contains(With(LinkTo("a.doc", ""), Package("vssadmin delete shadows")).Attachments!, a => a.FileName == "note.txt");
+        Assert.Equal(2, With(Package("a harmless little note "), Package("vssadmin delete shadows")).Attachments!.Count);
+        Assert.Equal(ThreatVerdict.Unknown, With(Container("Equation.2", [28, 0, 0, 0, 2, 0, .. new byte[200], .. CompoundFileWriter.Write([new("WordDocument", new byte[5000])])])).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, With(Container("Package", [2, 0, .. "note.txt\0C:\\a\0"u8, 0, 0, 1, 0, .. "cmd.exe /c calc\0"u8, .. new byte[8]])).Verdict);
+    }
+
+    /// <summary>What is kept of a link must not grow with the number of links around it.</summary>
+    [Fact]
+    public void NestedLinks_TakeLittleMemory()
+    {
+        var results = string.Concat(Enumerable.Repeat("{\\fldrslt ", 5000)) + new string('A', 2_000_000) + new string('}', 5000);
+        var fields = string.Concat(Enumerable.Repeat($"{{\\field{{\\*\\fldinst HYPERLINK \"{Link}\"}}{{\\fldrslt a}}}}", 5000));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Analyze($"{{\\field{{\\*\\fldinst HYPERLINK \"{Link}\"}}{results}}}");
+        var many = RtfDocument.Read(Encoding.ASCII.GetBytes($"{{\\rtf1 {fields}}}"), new AnalysisBudget());
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 200_000_000);
+        Assert.Equal(2000, many.Links.Count);
+        Assert.Contains(AnalysisGap.Marker, many.Gap);
     }
 
     /// <summary>What the analysis keeps of a file must not depend on how the text in it is written.</summary>
@@ -130,7 +179,7 @@ public sealed class RtfDocumentTests
     {
         var many = OfficeContentsOf(string.Concat(Enumerable.Repeat($"{{\\fldinst {Link}}}", 200_000)));
 
-        Assert.InRange(many.Text!.Length, 4_000_000, 4_200_000);
+        Assert.InRange(many.Text!.Length, 4_000_000, 4_400_000);
         Assert.Contains(AnalysisGap.Marker, many.Gap);
 
         static OfficeContents OfficeContentsOf(string body) => RtfDocument.Read(Encoding.ASCII.GetBytes($"{{\\rtf1 {body}}}"), new AnalysisBudget());

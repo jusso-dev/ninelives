@@ -69,22 +69,23 @@ internal static class ArchiveInspector
             gap ??= $"The archive is damaged, so something in it {AnalysisGap.Marker}.";
         }
 
-        return new ArchiveContents(listing.ToString(), targets.ToString(), text.ToString(), gap);
+        var list = listing.ToString();
+        gap ??= list.Contains(OfficeText.Control, StringComparison.Ordinal) ? $"The document contains a control (ActiveX) that starts with it, so what it does {AnalysisGap.Marker}." : null;
+        return new ArchiveContents(list, targets.ToString(), text.ToString(), gap);
     }
 
-    /// <summary>The line for one file, which the rules about names look for.</summary>
-    public static string Entry(string name) => $"archive entry: {Printable(name)}\n";
+    /// <summary>The line for one file, which the rules about names look for. Windows drops dots and spaces at the end of a name.</summary>
+    public static string Entry(string name) => $"archive entry: {Printable(name).TrimEnd(' ', '.')}\n";
 
     private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text)
     {
         try
         {
             using var part = new LimitedStream(entry.Open(), limit);
-            var (isComplete, root) = OfficeText.Read(part, listing, targets, text);
+            var isComplete = OfficeText.Read(part, listing, targets, text);
 
-            // Pages and drawings need not be well-formed, and are analysed as files of their own
-            var isUnderstood = isComplete || root is "svg" or "html" or "HTML" || (root.Length == 0 && StaticArtifactAnalyzer.IsDrawing(Encoding.UTF8.GetString(ArchiveFiles.ReadStart(entry, 16 * 1024) ?? [])));
-            return (part.Count, isUnderstood && !part.IsCutOff);
+            // Pages and drawings need not be well-formed. They are analysed as files of their own.
+            return (part.Count, (isComplete || ArchiveFiles.IsPage(entry)) && !part.IsCutOff);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
         {
