@@ -150,6 +150,40 @@ public sealed class CoreAnalysisTests
         Assert.True(guard.IsBlockedIpAddress(parsed));
     }
 
+    /// <summary>The proxy decides for the detonation browsers, the guard for NineLives itself. Neither may be laxer.</summary>
+    [Fact]
+    public void EgressProxy_BlocksTheSameInternalAddressesAsTheGuard()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "NineLives.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        var blocked = File.ReadLines(Path.Combine(directory.FullName, "deploy", "squid", "squid.conf"))
+            .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Where(words => words is ["acl", "blocked_dst_ipv4" or "blocked_dst_ipv6", "dst", _])
+            .Select(words => IPNetwork.Parse(words[3]))
+            .ToList();
+        var guard = new SsrfGuard();
+
+        Assert.True(blocked.Count > 20);
+        Assert.All(blocked, network => Assert.True(guard.IsBlockedIpAddress(network.BaseAddress), $"The guard allows {network}"));
+        Assert.All(
+            new[]
+            {
+                "0.1.2.3", "10.219.3.4", "100.64.0.1", "127.0.0.1", "169.254.169.254", "168.63.129.16", "172.31.0.1", "192.168.1.1", "224.0.0.1", "255.255.255.255",
+                "::1", "::", "fd00::1", "fe80::1", "fec0::1", "ff02::1", "2001::1", "2002:a00:1::", "64:ff9b:1::1",
+                "64:ff9b::10.0.0.5", "64:ff9b::100.127.0.1", "64:ff9b::127.0.0.1", "64:ff9b::169.254.169.254", "64:ff9b::172.31.0.1", "64:ff9b::192.168.1.1", "64:ff9b::168.63.129.16"
+            }.Select(IPAddress.Parse),
+            address =>
+            {
+                Assert.True(guard.IsBlockedIpAddress(address), $"The guard allows {address}");
+                Assert.True(blocked.Any(network => network.Contains(address)), $"The proxy allows {address}");
+            });
+        Assert.DoesNotContain(blocked, network => network.Contains(IPAddress.Parse("64:ff9b::8.8.8.8")) || network.Contains(IPAddress.Parse("2606:4700::1111")));
+    }
+
     [Theory]
     [InlineData("2001:db8:1:2:3:4:5:6", "2001:db8:1:2:ffff::1", true)]
     [InlineData("2001:db8:1:2::1", "2001:db8:1:3::1", false)]

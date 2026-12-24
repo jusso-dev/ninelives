@@ -166,6 +166,25 @@ public sealed class PhishingInspectorTests
         Assert.All([huge, broken, binary], r => Assert.Equal(200, r.HttpStatusCode));
     }
 
+    [Theory]
+    [InlineData("10.0.0.5")]
+    [InlineData("169.254.169.254")]
+    [InlineData("93.184.216.34", "127.0.0.1")]
+    [InlineData("::ffff:192.168.1.10")]
+    [InlineData]
+    public async Task HostThatMovesToAnInternalAddressAfterTheCheck_IsNotConnectedTo(params string[] secondAnswer)
+    {
+        // The guard gets a public address, and the connection a moment later gets another one
+        var guard = new SsrfGuard((_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        var inspector = new PhishingInspector(guard, (_, _) => Task.FromResult(secondAnswer.Select(IPAddress.Parse).ToArray()));
+
+        var result = await inspector.InspectAsync("https://rebinding.example.org/");
+
+        Assert.Equal((0, null), (result.HttpStatusCode, result.TlsSubject));
+        Assert.Contains(secondAnswer.Length == 0 ? "DNS re-validation" : "DNS rebinding protection", result.BlockedReason);
+        Assert.NotEqual(ThreatVerdict.Benign, result.Verdict);
+    }
+
     private static HttpResponseMessage Html(string html) =>
         new() { Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html") };
 

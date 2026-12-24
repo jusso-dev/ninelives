@@ -44,11 +44,15 @@ public sealed class PhishingInspector : IPhishingInspector
 
     private readonly ISsrfGuard _ssrfGuard;
     private readonly Func<TlsCaptureState, List<string>, HttpMessageHandler>? _customHandlerFactory;
+    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolveHost = Dns.GetHostAddressesAsync;
 
     public PhishingInspector(ISsrfGuard ssrfGuard)
     {
         _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
     }
+
+    internal PhishingInspector(ISsrfGuard ssrfGuard, Func<string, CancellationToken, Task<IPAddress[]>> resolveHost)
+        : this(ssrfGuard) => _resolveHost = resolveHost;
 
     internal PhishingInspector(
         ISsrfGuard ssrfGuard,
@@ -349,7 +353,7 @@ public sealed class PhishingInspector : IPhishingInspector
                 }
                 else
                 {
-                    addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+                    addresses = await _resolveHost(host, ct).ConfigureAwait(false);
                 }
 
                 if (addresses.Length == 0)
