@@ -57,7 +57,7 @@ Every upload passes through five deterministic in-memory analysis stages:
 2. **Magic-Byte File Type & Masquerading Detection**:
    - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, audio and video, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
    - Lists ZIP files and Office documents, including password-protected ones, and reads the external links, templates and objects of Office documents. Links in field codes, formulas and text are read too, also in OpenDocument files, up to 16 MB of content.
-   - Analyses the files inside ZIP, GZIP and TAR archives and those embedded in Office documents like email attachments, in memory and up to three levels deep. One upload may contain up to 500 files and 32 MB of unpacked and decoded content. The ten riskiest become evidence of their own, and the case says how many were left out.
+   - Analyses the files inside ZIP, GZIP and TAR archives, disk images (`.iso`, `.img`), `winmail.dat` and those embedded in Office documents like email attachments, in memory and up to three levels deep. One upload may contain up to 500 files and 32 MB of unpacked and decoded content. The ten riskiest become evidence of their own, and the case says how many were left out.
    - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. An encrypted PDF cannot be read, and the case says so under **Not Checked**.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:
@@ -72,7 +72,7 @@ Every upload passes through five deterministic in-memory analysis stages:
 5. **22 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
 
 ::: info Benign means that everything was read
-A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.
+A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. It also applies to files that are not opened, such as RAR and 7-Zip archives and OneNote documents, to file types that are not known, and to programs, which are only searched for known patterns. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.
 :::
 
 ## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-022`)

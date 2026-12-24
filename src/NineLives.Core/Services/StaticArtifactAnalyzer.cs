@@ -18,6 +18,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     private const string ImageType = "Image";
     private const string MediaType = "Audio or Video";
+    private const string FontType = "Font";
     private const string OleType = "OLE2 Compound Document / MSI";
     private const int MaxListedContents = 10;
     private const string PdfType = "PDF Document";
@@ -100,6 +101,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             // Long lines are folded, which cuts addresses in two
             carvedText = FoldedLine().Replace(carvedText, string.Empty);
         }
+        else if (detectedType == ArchiveFiles.Tnef)
+        {
+            carvedText = $"{carvedText}\n{TnefFile.ReadBody(content)}";
+        }
         else if (detectedType == WebArchiveType && EmailParser.Parse(content).Html is { Length: > 0 } decodedPage)
         {
             // The page itself is encoded for transport, which hides nothing
@@ -176,6 +181,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && !IsCompressedFormat(detectedType) && IsPredominantlyText(content))
         {
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
+        }
+
+        if (WhyNotUnderstood(detectedType, safeFileName, carvedText) is { } reason)
+        {
+            findings.Add($"{reason} {AnalysisGap.Marker}.");
         }
 
         if (!hidden.IsComplete && !isPage)
@@ -371,10 +381,28 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private static string Describe(YaraRuleMatch match) =>
         $"[{match.Severity}] Rule {match.RuleId} ({match.RuleName}) matched: {string.Join(", ", match.MatchedIndicators)}.";
 
+    /// <summary>
+    /// Returns null for files that are read as what they are. For the others, that no pattern was found means little: a
+    /// program without a known text in it is still a program.
+    /// </summary>
+    private static string? WhyNotUnderstood(string detectedType, string fileName, string carvedText) => detectedType switch
+    {
+        "7-Zip Archive" or "RAR Archive" or "Cabinet Archive" => $"Files of this type ({detectedType}) are not opened, so what is in it",
+        "OneNote Document" => "Files embedded in OneNote documents are not opened, so what is in them",
+        OleType when carvedText.Contains("EncryptedPackage", StringComparison.Ordinal) => "The document is protected with a password, so its content",
+        "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
+        OleType when fileName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".msp", StringComparison.OrdinalIgnoreCase) => ProgramsAreNotRun,
+        "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
+        "Unknown Binary" => "The type of the file is not known, so what it contains",
+        _ => null
+    };
+
+    private const string ProgramsAreNotRun = "Programs are only searched for known patterns and not run, so what it does";
+
     /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
     private static bool IsCompressedFormat(string detectedType) =>
-        detectedType.EndsWith("Archive", StringComparison.Ordinal) ||
-        detectedType is ImageType or MediaType or PdfType or ArchiveFiles.OfficeDocument;
+        detectedType.EndsWith("Archive", StringComparison.Ordinal) || detectedType is ArchiveFiles.Iso ||
+        detectedType is ImageType or MediaType or FontType or PdfType or ArchiveFiles.OfficeDocument;
 
     private static string HostOf(ExtractedIoc ioc) => ioc.Type switch
     {
@@ -466,11 +494,20 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // Images
         if (content.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ||
             content.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ||
-            content.StartsWith("GIF87a"u8) || content.StartsWith("GIF89a"u8) ||
+            // "GIF89a = 1" is also the beginning of a script
+            ((content.StartsWith("GIF87a"u8) || content.StartsWith("GIF89a"u8)) && !IsPredominantlyText(content)) ||
             content.StartsWith("II*\0"u8) || content.StartsWith("MM\0*"u8) ||
+            (content.StartsWith("BM"u8) && content.Length > 26 && content.Slice(6, 4).SequenceEqual((ReadOnlySpan<byte>)[0, 0, 0, 0])) ||
+            (content.Length > 22 && content[..2].SequenceEqual((ReadOnlySpan<byte>)[0, 0]) && content[2] is 1 or 2 && content[3] == 0 && content[4] > 0 && content[5] == 0) ||
+            (content.Length > 44 && content.Slice(40, 4).SequenceEqual(" EMF"u8)) || content.StartsWith((ReadOnlySpan<byte>)[0xD7, 0xCD, 0xC6, 0x9A]) ||
             (content.StartsWith("RIFF"u8) && content.Length >= 12 && content.Slice(8, 4).SequenceEqual("WEBP"u8)))
         {
             return ImageType;
+        }
+
+        if (content.StartsWith("OTTO\0"u8) || content.StartsWith("ttcf\0"u8) || content.StartsWith("wOFF"u8) || content.StartsWith("wOF2"u8) || content.StartsWith((ReadOnlySpan<byte>)[0, 1, 0, 0, 0]))
+        {
+            return FontType;
         }
 
         // A script can start with these letters as well, and then it consists of text
@@ -491,10 +528,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "Cabinet Archive";
         }
 
-        const int isoDescriptorOffset = 0x8001;
-        if (content.Length > isoDescriptorOffset + 5 && content.Slice(isoDescriptorOffset, 5).SequenceEqual("CD001"u8))
+        if (IsoImage.IsIso(content))
         {
-            return "ISO Disk Image";
+            return ArchiveFiles.Iso;
+        }
+
+        if (TnefFile.IsTnef(content))
+        {
+            return ArchiveFiles.Tnef;
         }
 
         // macOS Mach-O / Universal Binary

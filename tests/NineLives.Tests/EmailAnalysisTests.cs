@@ -114,7 +114,7 @@ public sealed class EmailAnalysisTests
     [InlineData("scan.lnk", "x", true)]
     [InlineData("setup.iso", "x", false)]
     [InlineData("notes.txt", "Hello", null)]
-    [InlineData("logo.png", "GIF89a", null)]
+    [InlineData("logo.png", "GIF89a\u0001\0\u0001\0", null)]
     public void AttachmentThatRuns_IsReportedByItsName(string name, string content, bool? isScript)
     {
         var result = Analyze("a.eml", WithAttachments((name, content)));
@@ -150,6 +150,31 @@ public sealed class EmailAnalysisTests
     private static string WithAttachments(params (string Name, string Content)[] attachments) =>
         "From: a@b.example\nTo: c@d.example\nSubject: x\nContent-Type: multipart/mixed; boundary=b\n\n" +
         string.Concat(attachments.Select(a => $"--b\nContent-Disposition: attachment; filename=\"{a.Name}\"\n\n{a.Content}\n")) + "--b--\n";
+
+    /// <summary>Forms in which mail clients show something that a stricter reader does not see.</summary>
+    [Theory]
+    [InlineData("Content-Type: text/html; charset=utf-7\r\n\r\n+ADw-a href=+ACI-https://hidden.sbs/a+ACI-+AD4-Open+ADw-/a+AD4-")]
+    [InlineData("Content-Type: text/html; name=\"body\"\r\n\r\n<a href=\"https://hidden.sbs/a\">Open</a>")]
+    [InlineData("Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\nPGEgaA==\r\ncmVmPSI=aHR0cHM6Ly9oaWRkZW4uc2JzL2EiPk9wZW48L2E+")]
+    public void Link_IsFoundInUnusualEncodings(string part)
+    {
+        var result = Analyze("a.eml", $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\n{part}");
+
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://hidden.sbs/a");
+    }
+
+    [Fact]
+    public void FileWrittenIntoTheText_IsAnAttachment()
+    {
+        // "vssadmin delete shadows /all /quiet", as uuencode writes it
+        const string file = "begin 644 run.ps1\r\nC=G-S861M:6X@9&5L971E('-H861O=W,@+V%L;\"`O<75I970\r\n`\r\nend\r\n";
+
+        var result = Analyze("a.eml", $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nSee below.\r\n{file}Bye");
+
+        var attachment = Assert.Single(result.Attachments!);
+        Assert.Equal(("run.ps1", 35, ThreatVerdict.Suspicious), (attachment.FileName, attachment.SizeBytes, attachment.Verdict));
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-MAIL-005");
+    }
 
     [Theory]
     [InlineData("<p>Your access expires today. Scan the code below with your phone camera to keep it, and do not forward this message to anyone else.</p><img src=cid:a>", true)]

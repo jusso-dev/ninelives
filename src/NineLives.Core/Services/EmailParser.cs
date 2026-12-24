@@ -101,16 +101,73 @@ internal static partial class EmailParser
         }
         else if (!isAttachment && (mediaType.Length == 0 || mediaType.StartsWith("text/", StringComparison.Ordinal) || mediaType.StartsWith("multipart/", StringComparison.Ordinal)))
         {
-            var text = EncodingOf(Parameter(contentType, "charset")).GetString(content);
-            (mediaType == "text/html" ? parts.Html : parts.PlainText).Append(text).Append('\n');
+            AddText(contentType, mediaType, content, parts);
         }
         else if (content.Length > 0)
         {
             parts.Attachments.Add(new EmailAttachment(name.Length > 0 ? name : "unnamed-attachment", content));
+            if (mediaType is "text/html" or "text/plain" && !disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase))
+            {
+                // Mail clients show such a part in the message, although it has a name
+                AddText(contentType, mediaType, content, parts);
+            }
         }
 
         return headers;
     }
+
+    private static void AddText(string contentType, string mediaType, byte[] content, Parts parts)
+    {
+        var charset = Parameter(contentType, "charset");
+        var text = charset?.Trim().ToLowerInvariant() is "utf-7" or "unicode-1-1-utf-7" ? DecodeUtf7(Encoding.Latin1.GetString(content)) : EncodingOf(charset).GetString(content);
+        if (mediaType == "text/html")
+        {
+            parts.Html.Append(text).Append('\n');
+            return;
+        }
+
+        parts.PlainText.Append(text).Append('\n');
+        parts.Attachments.AddRange(ReadUuencoded(text));
+    }
+
+    /// <summary>Files from before MIME. Outlook takes them out of the text and shows them as attachments.</summary>
+    private static IEnumerable<EmailAttachment> ReadUuencoded(string text)
+    {
+        for (var begin = UuencodedFile().Match(text); begin.Success; begin = begin.NextMatch())
+        {
+            var bytes = new List<byte>();
+            for (var line = begin.Index + begin.Length; line < text.Length;)
+            {
+                var end = text.IndexOf('\n', line) is var newline and >= 0 ? newline : text.Length;
+                var row = text.AsSpan(line, end - line).TrimEnd('\r');
+                line = end + 1;
+                var length = row.IsEmpty ? 0 : (row[0] - ' ') & 63;
+                if (length == 0 || row.StartsWith("end"))
+                {
+                    break;
+                }
+
+                for (var i = 1; i < row.Length && length > 0; i += 4)
+                {
+                    int Digit(int offset, ReadOnlySpan<char> digits) => i + offset < digits.Length ? (digits[i + offset] - ' ') & 63 : 0;
+                    var group = Digit(0, row) << 18 | Digit(1, row) << 12 | Digit(2, row) << 6 | Digit(3, row);
+                    for (var shift = 16; shift >= 0 && length > 0; shift -= 8, length--)
+                    {
+                        bytes.Add((byte)(group >> shift));
+                    }
+                }
+            }
+
+            if (bytes.Count > 0)
+            {
+                yield return new EmailAttachment(begin.Groups[1].Value.Trim(), [.. bytes]);
+            }
+        }
+    }
+
+    /// <summary>.NET refuses this character set, because text in it looks harmless until it is decoded. That is why it is read here.</summary>
+    private static string DecodeUtf7(string text) => Utf7Run().Replace(text, match =>
+        match.Groups[1].Length == 0 ? "+" : Encoding.BigEndianUnicode.GetString(DecodeBase64(match.Groups[1].Value) is var bytes ? bytes[..(bytes.Length / 2 * 2)] : []));
 
     private static bool ReadMultipart(string raw, int start, int end, string boundary, int depth, Parts parts)
     {
@@ -254,6 +311,21 @@ internal static partial class EmailParser
     /// <summary>Ignores everything that is not Base64, as mail clients do. A strict decoder would miss what they show.</summary>
     private static byte[] DecodeBase64(ReadOnlySpan<char> body)
     {
+        // Padding in the middle ends one piece, and the next one begins anew
+        if (body.IndexOf('=') is var padding and >= 0 && body[padding..].ContainsAnyInRange('A', 'z'))
+        {
+            var rest = body[padding..].TrimStart("=\r\n\t ");
+            var bytes = new List<byte>(DecodeBase64(body[..padding]));
+            while (!rest.IsEmpty)
+            {
+                var end = rest.IndexOf('=') is var next and >= 0 ? next : rest.Length;
+                bytes.AddRange(DecodeBase64(rest[..end]));
+                rest = rest[end..].TrimStart("=\r\n\t ");
+            }
+
+            return [.. bytes];
+        }
+
         var digits = new char[body.Length + 3];
         var length = 0;
         foreach (var ch in body)
@@ -336,6 +408,12 @@ internal static partial class EmailParser
 
     [GeneratedRegex(@"(?:^|;)\s*(?<name>[A-Za-z][A-Za-z0-9*\-]*)\s*=\s*(?:""(?<quoted>(?:[^""\\]|\\.)*)""?|(?<bare>[^;""\s]*))", RegexOptions.CultureInvariant)]
     private static partial Regex HeaderParameter();
+
+    [GeneratedRegex(@"^begin [0-7]{3,4} ([^\r\n]{1,200})\r?\n", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex UuencodedFile();
+
+    [GeneratedRegex(@"\+([A-Za-z0-9+/]*)-?", RegexOptions.CultureInvariant)]
+    private static partial Regex Utf7Run();
 
     [GeneratedRegex(@"=\?(?<charset>[^?\s]+)\?(?<kind>[bBqQ])\?(?<text>[^?]*)\?=", RegexOptions.CultureInvariant)]
     private static partial Regex EncodedWord();
