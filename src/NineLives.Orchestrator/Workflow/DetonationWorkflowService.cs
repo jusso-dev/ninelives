@@ -359,17 +359,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             investigationCase.CaseId,
             c =>
             {
-                var (riskScore, verdict) = ComputeCompositeRisk(inspections, report, c.ArtifactAnalyses);
-                return (c with
+                // An analyst can already have added checks of their own
+                var triaged = WithEvidence(c, [], inspections, report);
+                return (triaged with
                 {
-                    PhishingInspections = inspections,
-                    CyberbroReport = report,
-                    Exposure = exposure,
-                    RiskScore = riskScore,
-                    Verdict = verdict,
-                    Severity = string.IsNullOrWhiteSpace(payload.Severity) ? NormalizeSeverity(null, verdict) : c.Severity,
+                    Exposure = exposure ?? c.Exposure,
+                    Severity = string.IsNullOrWhiteSpace(payload.Severity) ? NormalizeSeverity(null, triaged.Verdict) : c.Severity,
                     TriagedAtUtc = DateTimeOffset.UtcNow
-                }).WithActivity(actor, $"Finished automated triage: {verdict}, risk {riskScore}/100");
+                }).WithActivity(actor, $"Finished automated triage: {triaged.Verdict}, risk {triaged.RiskScore}/100");
             },
             CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
     }
@@ -755,8 +752,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         CyberbroAnalysisReport? lookup)
     {
         IReadOnlyList<StaticArtifactAnalysisResult> allArtifacts = [.. investigationCase.ArtifactAnalyses, .. artifacts];
+
+        // A phishing page that has been taken down since still was one, so a later look never weakens what was found
         IReadOnlyList<PhishingInspectionResult> allInspections =
-            [.. investigationCase.PhishingInspections.Where(i => inspections.All(n => n.OriginalUrl != i.OriginalUrl)), .. inspections];
+            [.. investigationCase.PhishingInspections.Concat(inspections).GroupBy(i => i.OriginalUrl).Select(g => g.Aggregate(KeepStronger))];
         var report = CyberbroAnalysisReport.Merge(investigationCase.CyberbroReport, lookup);
         var (riskScore, verdict) = ComputeCompositeRisk(allInspections, report, allArtifacts);
         return investigationCase with
@@ -768,6 +767,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             Verdict = verdict
         };
     }
+
+    private static PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later) =>
+        later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown) ? earlier : later;
 
     public Task<InvestigationCase?> AddCheckToCaseAsync(
         string caseId,
@@ -797,8 +799,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         // The check has already run, so a caller who has stopped waiting must not cost the case its result
         return _store.UpdateCaseAsync(
             caseId,
-            c => WithEvidence(c, [], inspection is null ? [] : [inspection], lookup).WithActivity(ResolveActor(principal), string.Join(". ", activity)),
+            c =>
+            {
+                var answered = lookup is { Completed: true } ? lookup with { SkippedIndicatorCount = CountNotLookedUp(c, lookup) } : lookup;
+                return WithEvidence(c, [], inspection is null ? [] : [inspection], answered).WithActivity(ResolveActor(principal), string.Join(". ", activity));
+            },
             CancellationToken.None);
+    }
+
+    /// <summary>One indicator that is known to be harmless must not make the case look as if all had been checked.</summary>
+    private static int CountNotLookedUp(InvestigationCase investigationCase, CyberbroAnalysisReport lookup)
+    {
+        var earlier = investigationCase.CyberbroReport is { Completed: true } report ? report : null;
+        var asked = lookup.SubmittedIndicators.Concat(earlier?.SubmittedIndicators ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var remaining = investigationCase.ExtractedIocs.Count(i => i.Type != IocType.Cve && !asked.Contains(i.Value));
+        return earlier is null ? remaining : Math.Min(remaining, earlier.SkippedIndicatorCount);
     }
 
     public AnalyzedSample AnalyzeSample(AnalyzeSampleRequest request)

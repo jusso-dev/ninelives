@@ -568,8 +568,7 @@
     try {
       const result = await apiFetch(path, { method: "POST", body: JSON.stringify({ ...request, caseId: caseData.caseId }) });
       const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}`);
-      const focused = document.activeElement;
-      showUpdatedCase(updated, el("caseDrawerBody").contains(focused) ? focused.id : focused === document.body ? button.id : "");
+      showCheckResult(updated, button.id);
       if (result.completed === false) showToast(result.errorMessage || "The lookup did not finish.", "warn");
       else showToast(`${defang(request.rawText || request.url)}: ${result.verdict === "Unknown" ? "no opinion" : result.verdict}`, "ok");
       await loadCases();
@@ -579,6 +578,27 @@
       button.disabled = false;
       button.textContent = label;
     }
+  }
+
+  /** Replaces only what the check changed, because the analyst may be filling in a form in the same view. */
+  function showCheckResult(updated, buttonId) {
+    if (activeDrawerCase?.caseId !== updated.caseId) return;
+    activeDrawerCase = updated;
+    if (activeDrawerTab === "evidence" || activeDrawerTab === "raw") {
+      showUpdatedCase(updated);
+      return;
+    }
+    renderCaseDrawerVerdict(updated);
+    const focusedTab = document.activeElement?.closest("#caseDrawerTabs button")?.dataset.testid;
+    renderCaseDrawerTabs(updated);
+    if (focusedTab) el("caseDrawerTabs").querySelector(`[data-testid="${focusedTab}"]`)?.focus();
+
+    const body = el("caseDrawerBody");
+    body.querySelector("[data-testid=verdict-reasons]")?.replaceWith(buildVerdictSection(updated));
+    const list = body.querySelector("[data-testid=ioc-list]");
+    const wasInList = list?.contains(document.activeElement) || document.activeElement === document.body;
+    list?.replaceWith(buildIocListElement(updated, updated.extractedIocs || []));
+    if (wasInList) el(buttonId)?.focus();
   }
 
   function buildIocListElement(caseData, iocs) {
@@ -591,6 +611,7 @@
 
     const list = document.createElement("div");
     list.className = "ioc-list";
+    list.dataset.testid = "ioc-list";
     const canUpdate = hasPerm("cases:update");
     const checksOf = indexChecks(caseData);
     // A proxy log can contain thousands, which would take the browser seconds to lay out on every change
@@ -674,7 +695,9 @@
     const caseUrl = `/api/v1/cases/${encodeURIComponent(caseData.caseId)}`;
     // A note only adds to the case, so it cannot conflict with anyone's work.
     const isNote = Object.keys(change).length === 1 && "comment" in change;
-    const body = isNote ? change : { ...change, expectedActivityCount: (caseData.activity || []).length };
+    // The analyst's own checks add activity while the form is open
+    const seen = activeDrawerCase?.caseId === caseData.caseId ? activeDrawerCase : caseData;
+    const body = isNote ? change : { ...change, expectedActivityCount: (seen.activity || []).length };
     try {
       const updated = await apiFetch(caseUrl, { method: "PATCH", body: JSON.stringify(body) });
       clearDrafts(caseData.caseId, ...drafts);
@@ -1622,13 +1645,17 @@
       btn.textContent = tab.label;
       btn.addEventListener("click", () => {
         activeDrawerTab = tab.id;
-        renderCaseDrawerContent(caseData);
+        renderCaseDrawerContent(activeDrawerCase);
         // Rendering replaces the tabs, so return keyboard focus to the one that was activated.
         tabsBar.querySelector(".is-active")?.focus();
       });
       tabsBar.appendChild(btn);
     }
     tabsBar.querySelector(".is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function renderCaseDrawerVerdict(caseData) {
+    el("caseDrawerVerdict")?.replaceChildren(...(caseData ? [renderVerdictBadge(caseData.verdict), renderRiskMeter(caseData.riskScore)] : []));
   }
 
   function renderCaseDrawerContent(caseData) {
@@ -1639,7 +1666,7 @@
 
     setText("caseDrawerMeta", `${caseData.caseId} · ${caseData.source || "Manual"}`);
     setText("caseDrawerTitle", caseData.title || caseData.caseId);
-    el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskMeter(caseData.riskScore));
+    renderCaseDrawerVerdict(caseData);
     renderCaseDrawerTabs(caseData);
 
     const iocs = caseData.extractedIocs || [];
@@ -1840,7 +1867,7 @@
     activeDrawerCase = { caseId };
     setText("caseDrawerMeta", outline ? `${caseId} · ${outline.source}` : caseId);
     setText("caseDrawerTitle", outline?.title || caseId);
-    el("caseDrawerVerdict")?.replaceChildren(...(outline ? [renderVerdictBadge(outline.verdict), renderRiskMeter(outline.riskScore)] : []));
+    renderCaseDrawerVerdict(outline);
     el("caseDrawerTabs")?.replaceChildren();
     el("caseDrawerBody")?.replaceChildren(createParagraph("Loading the case…"));
 

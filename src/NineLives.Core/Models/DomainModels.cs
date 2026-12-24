@@ -350,11 +350,13 @@ public sealed record CyberbroAnalysisReport(
     /// <summary>Status of an engine that was asked and returned nothing, for example because it has no API key.</summary>
     public const string NoAnswer = "no_answer";
 
-    /// <summary>Benign only when an engine that can tell said so. An answer from WHOIS is not an all-clear.</summary>
+    /// <summary>
+    /// Benign only when an engine that can tell said so, and nothing was left out. An answer from WHOIS is not an all-clear.
+    /// </summary>
     public ThreatVerdict Verdict =>
         MaliciousEngineCount > 0 ? ThreatVerdict.Malicious
         : SuspiciousEngineCount > 0 ? ThreatVerdict.Suspicious
-        : EngineResults.Any(r => r.Verdict == ThreatVerdict.Benign) ? ThreatVerdict.Benign
+        : SkippedIndicatorCount == 0 && EngineResults.Any(r => r.Verdict == ThreatVerdict.Benign) ? ThreatVerdict.Benign
         : ThreatVerdict.Unknown;
 
     /// <summary>Engines that answered for none of the indicators, so the analyst knows what was not checked.</summary>
@@ -400,7 +402,7 @@ public sealed record CyberbroAnalysisReport(
         var indicators = existing.SubmittedIndicators.Union(incoming.SubmittedIndicators, StringComparer.OrdinalIgnoreCase).ToList();
         return FromResults(incoming.AnalysisId, indicators, results, incoming.RetrievedAtUtc) with
         {
-            SkippedIndicatorCount = Math.Max(existing.SkippedIndicatorCount, incoming.SkippedIndicatorCount)
+            SkippedIndicatorCount = incoming.SkippedIndicatorCount
         };
     }
 }

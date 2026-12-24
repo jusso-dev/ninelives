@@ -160,6 +160,32 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.StartsWith("Inspected hxxp://127[.]0[.]0[.]1/admin: ", updated.Activity![^1].Summary);
     }
 
+    [Fact]
+    public async Task LaterCheck_NeverMakesACaseLookBetterThanItIs()
+    {
+        var workflow = _factory.Services.GetRequiredService<IDetonationWorkflowService>();
+        var analyst = new AuthenticatedPrincipal("a", "a", "ana@corp.local", [NineLivesRoles.SocAnalyst], "Test", "s", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1));
+        PhishingInspectionResult Inspection(ThreatVerdict verdict, int risk, int http) => new(
+            "https://phish.example/", null, [], [], null, null, null, null, false, http, [], risk, verdict, DateTimeOffset.UtcNow);
+        CyberbroAnalysisReport Lookup(string indicator) => CyberbroAnalysisReport.FromResults(
+            "a", [indicator], [new("virustotal", indicator, "completed", ThreatVerdict.Benign, "0/90")], DateTimeOffset.UtcNow);
+
+        // The phishing page has been taken down since
+        var id = await SeedAsync("Phish");
+        await workflow.AddCheckToCaseAsync(id, analyst, inspection: Inspection(ThreatVerdict.Malicious, 90, 200));
+        var updated = await workflow.AddCheckToCaseAsync(id, analyst, inspection: Inspection(ThreatVerdict.Unknown, 0, 0));
+        Assert.Equal((ThreatVerdict.Malicious, 90), (updated!.Verdict, Assert.Single(updated.PhishingInspections).RiskScore));
+        Assert.EndsWith(": Unknown", updated.Activity![^1].Summary);
+
+        // One harmless indicator out of two
+        id = await SeedAsync("Two indicators");
+        await Store.UpdateCaseAsync(id, c => c with { ExtractedIocs = [.. c.ExtractedIocs, new(IocType.Domain, "cdn.example", "cdn[.]example"), new(IocType.Cve, "CVE-2026-1", "CVE-2026-1")] });
+        updated = await workflow.AddCheckToCaseAsync(id, analyst, lookup: Lookup("cdn.example"));
+        Assert.Equal((ThreatVerdict.Unknown, 1), (updated!.Verdict, updated.CyberbroReport!.SkippedIndicatorCount));
+        updated = await workflow.AddCheckToCaseAsync(id, analyst, lookup: Lookup("seed.example"));
+        Assert.Equal((ThreatVerdict.Benign, 0), (updated!.Verdict, updated.CyberbroReport!.SkippedIndicatorCount));
+    }
+
     private static async Task<HttpStatusCode> LookUpAsync(HttpClient client, string caseId)
     {
         using var response = await client.PostAsJsonAsync(

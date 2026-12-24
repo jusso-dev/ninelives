@@ -1154,6 +1154,14 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
     const drawer = page.locator('#caseDetailDrawer');
     await expect(drawer).toContainText('1 of 1 link not opened.');
+
+    // A check updates the view around a form that is being filled in, and does not get in the way of saving it
+    await drawer.locator('input[name="assignee"]').fill('night.shift@contoso.com');
+    await drawer.getByTestId('ioc-row').getByRole('button', { name: 'Inspect' }).click();
+    await expect(drawer.getByTestId('verdict-reasons')).not.toContainText('link not opened');
+    await expect(drawer.locator('input[name="assignee"]')).toHaveValue('night.shift@contoso.com');
+    await page.getByTestId('case-save-btn').click();
+    await expect(page.locator('#toastRegion')).toContainText('Case updated.');
     await page.getByTestId('drawer-tab-indicators').click();
 
     const link = drawer.getByTestId('ioc-row').filter({ hasText: 'hxxp://127' });

@@ -146,6 +146,36 @@ public sealed class SentinelIntegrationTests
     }
 
     [Fact]
+    public async Task Ingest_WhileAnAnalystAddsAFinding_KeepsIt()
+    {
+        ApiFactory? running = null;
+        var added = 0;
+        await using var factory = running = new ApiFactory(new FakeSentinel(), new HangingInspector(() =>
+        {
+            if (Interlocked.Exchange(ref added, 1) == 0)
+            {
+                AddFindingAsync(running!).GetAwaiter().GetResult();
+            }
+        }));
+        var (store, workflow) = Services(factory);
+
+        var response = await workflow.HandleSentinelIncidentAsync(
+            Incident("evil-c2.sbs") with { Entities = [new SentinelEntityDto("Url", "https://slow-c2.sbs/a")] }, Playbook, "203.0.113.9");
+
+        var stored = (await store.GetCaseAsync(response.Case.CaseId))!;
+        Assert.Equal(1, added);
+        Assert.Contains(stored.PhishingInspections, i => i.OriginalUrl == "https://found-by-hand.sbs/");
+        Assert.Equal(ThreatVerdict.Malicious, stored.Verdict);
+
+        static async Task AddFindingAsync(ApiFactory factory)
+        {
+            var (store, workflow) = Services(factory);
+            var id = Assert.Single((await store.QueryCasesAsync(new CaseQuery())).Cases).CaseId;
+            await workflow.AddCheckToCaseAsync(id, Playbook, inspection: Inspection("https://found-by-hand.sbs/", ThreatVerdict.Malicious));
+        }
+    }
+
+    [Fact]
     public async Task Ingest_WhenEveryOtherCheckFails_StillTriagesAndReportsTheIncident()
     {
         var sentinel = new FakeSentinel();
