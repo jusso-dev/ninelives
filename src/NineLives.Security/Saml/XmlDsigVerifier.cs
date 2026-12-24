@@ -103,7 +103,6 @@ public static class XmlDsigVerifier
 
         // 4. Validate ds:Transforms
         var hasEnvelopedTransform = false;
-        var referenceWithComments = false;
         HashSet<string>? referenceInclusivePrefixes = null;
 
         var transformsElement = reference.Element(DsNamespace + "Transforms");
@@ -116,14 +115,8 @@ public static class XmlDsigVerifier
                 {
                     hasEnvelopedTransform = true;
                 }
-                else if (string.Equals(alg, ExclusiveXmlCanonicalizer.ExcC14NAlgorithm, StringComparison.Ordinal))
+                else if (alg is ExclusiveXmlCanonicalizer.ExcC14NAlgorithm or ExclusiveXmlCanonicalizer.ExcC14NWithCommentsAlgorithm)
                 {
-                    referenceWithComments = false;
-                    referenceInclusivePrefixes = ReadInclusivePrefixes(transform);
-                }
-                else if (string.Equals(alg, ExclusiveXmlCanonicalizer.ExcC14NWithCommentsAlgorithm, StringComparison.Ordinal))
-                {
-                    referenceWithComments = true;
                     referenceInclusivePrefixes = ReadInclusivePrefixes(transform);
                 }
                 else
@@ -156,7 +149,8 @@ public static class XmlDsigVerifier
             targetElement,
             referenceInclusivePrefixes,
             excludedElement: signatureElement,
-            withComments: referenceWithComments);
+            // A reference by ID never includes comments, whatever the transform says (XML Signature, section 4.4.3.3)
+            withComments: false);
 
         var computedDigest = ComputeHash(digestHashName, canonicalTargetBytes);
 

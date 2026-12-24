@@ -37,13 +37,6 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
     private const int MaxBase64InputLength = 700_000;
     private const int MaxCacheEntriesBeforePrune = 2048;
 
-    // Canonicalization runs before any signature is trusted, recurses once per level and does work for every
-    // attribute in scope of every element. Real responses are about 10 levels deep.
-    private const int MaxXmlDepth = 32;
-    private const int MaxXmlElements = 10_000;
-    private const int MaxXmlAttributesPerElement = 64;
-    private const int MaxXmlAttributeLength = 4096;
-
     private static readonly string[] DisplayNameAttributeCandidates =
     [
         "http://schemas.microsoft.com/identity/claims/displayname",
@@ -226,17 +219,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
                 CloseInput = true
             };
 
-            using (var shapeReader = XmlReader.Create(new MemoryStream(xmlBytes, writable: false), readerSettings))
-            {
-                if (!HasOrdinaryShape(shapeReader))
-                {
-                    return Fail("SAMLResponse XML is nested too deeply or has too many elements or attributes.");
-                }
-            }
-
-            using var ms = new MemoryStream(xmlBytes, writable: false);
-            using var xmlReader = XmlReader.Create(ms, readerSettings);
-            doc = XDocument.Load(xmlReader, LoadOptions.PreserveWhitespace);
+            doc = SignedXmlDocument.Load(xmlBytes, readerSettings);
         }
         catch (XmlException ex)
         {
@@ -757,33 +740,6 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         }
 
         return false;
-    }
-
-    private static bool HasOrdinaryShape(XmlReader reader)
-    {
-        var elements = 0;
-        while (reader.Read())
-        {
-            if (reader.NodeType != XmlNodeType.Element)
-            {
-                continue;
-            }
-
-            if (reader.Depth >= MaxXmlDepth || ++elements > MaxXmlElements || reader.AttributeCount > MaxXmlAttributesPerElement)
-            {
-                return false;
-            }
-
-            for (var i = 0; i < reader.AttributeCount; i++)
-            {
-                if (reader.GetAttribute(i).Length > MaxXmlAttributeLength)
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
     }
 
     private static bool TryParseSamlTimestamp(string value, out DateTimeOffset timestamp)

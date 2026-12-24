@@ -149,7 +149,8 @@ public static class ExclusiveXmlCanonicalizer
         var rendered = new Dictionary<string, string>(parentRenderedNamespaces, StringComparer.Ordinal);
 
         // Determine element's own prefix
-        var elementPrefix = ResolveElementPrefix(element, inScope);
+        var written = element.Annotation<WrittenPrefixes>();
+        var elementPrefix = written?.Element ?? ResolveElementPrefix(element, inScope);
         var elementQualifiedName = string.IsNullOrEmpty(elementPrefix)
             ? element.Name.LocalName
             : $"{elementPrefix}:{element.Name.LocalName}";
@@ -162,8 +163,10 @@ public static class ExclusiveXmlCanonicalizer
 
         // Collect regular (non-namespace) attributes and their visibly utilized prefixes
         var regularAttributes = new List<(XAttribute Attribute, string Prefix)>();
+        var attributeIndex = -1;
         foreach (var attr in element.Attributes())
         {
+            attributeIndex++;
             if (attr.IsNamespaceDeclaration)
             {
                 continue;
@@ -179,7 +182,7 @@ public static class ExclusiveXmlCanonicalizer
                 }
                 else
                 {
-                    attrPrefix = ResolveAttributePrefix(element, attrNs, inScope);
+                    attrPrefix = written?.Attributes[attributeIndex] ?? ResolveAttributePrefix(element, attrNs, inScope);
                     utilizedPrefixes.Add(attrPrefix);
                 }
             }

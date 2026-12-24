@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Web;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -57,6 +58,31 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         Assert.Equal(("saml.acs.rejected", "Denied"), (audited.Action, audited.Outcome));
         Assert.Contains("another browser", audited.DetailsJson);
     }
+
+    [Fact]
+    public async Task AssertionThatNamesItsNamespaceTwice_IsVerified()
+    {
+        using var browser = Browser();
+        var requestId = await StartAsync(browser);
+
+        using var response = await PostResponseAsync(browser, requestId, likeKeycloak: true);
+
+        Assert.True(response.StatusCode == HttpStatusCode.Redirect, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>The expected text is the output of <c>xmllint --exc-c14n</c>.</summary>
+    [Theory]
+    [InlineData(
+        """<saml:Assertion xmlns="urn:a" xmlns:saml="urn:a" ID="1"><saml:Issuer>i</saml:Issuer><Subject saml:x="1" b="2"/></saml:Assertion>""",
+        """<saml:Assertion xmlns:saml="urn:a" ID="1"><saml:Issuer>i</saml:Issuer><Subject xmlns="urn:a" b="2" saml:x="1"></Subject></saml:Assertion>""")]
+    [InlineData(
+        """<r xmlns:p="urn:a" xmlns:q="urn:a" b="&lt;&amp;&quot;&#9;&#10;&#13;>'" a="1">x&#13;&gt;&amp;"<![CDATA[<y>]]><q:c p:z="1" q:a="2" xml:lang="en"/></r>""",
+        """<r a="1" b="&lt;&amp;&quot;&#x9;&#xA;&#xD;>'">x&#xD;&gt;&amp;"&lt;y&gt;<q:c xmlns:p="urn:a" xmlns:q="urn:a" xml:lang="en" q:a="2" p:z="1"></q:c></r>""")]
+    [InlineData(
+        """<a xmlns="urn:a"><b xmlns=""><c xmlns="urn:a"/></b><p:d xmlns:p="urn:b" xmlns:unused="urn:c"><p:e/></p:d></a>""",
+        """<a xmlns="urn:a"><b xmlns=""><c xmlns="urn:a"></c></b><p:d xmlns:p="urn:b"><p:e></p:e></p:d></a>""")]
+    public void CanonicalText_IsTheSameAsThatOfLibxml2(string xml, string expected) =>
+        Assert.Equal(expected, ExclusiveXmlCanonicalizer.CanonicalizeToString(SignedXmlDocument.Load(Encoding.UTF8.GetBytes(xml), new XmlReaderSettings()).Root!));
 
     [Fact]
     public async Task SeveralTabs_CanSignInAtOnce_AndAResponseWorksOnlyOnce()
@@ -168,7 +194,8 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         string relayState = "/",
         string method = "urn:oasis:names:tc:SAML:2.0:cm:bearer",
         bool withRecipient = true,
-        bool assertionNamesRequest = true)
+        bool assertionNamesRequest = true,
+        bool likeKeycloak = false)
     {
         var saml = Saml2ServiceProvider.SamlNamespace;
         var samlp = Saml2ServiceProvider.SamlpNamespace;
@@ -216,7 +243,24 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
             new XAttribute("Destination", $"{Portal}/saml/acs"),
             new XElement(samlp + "Status", new XElement(samlp + "StatusCode", new XAttribute("Value", "urn:oasis:names:tc:SAML:2.0:status:Success"))),
             assertion);
-        return browser.PostAsync("/saml/acs", new FormUrlEncodedContent([new("SAMLResponse", Encode(response)), new("RelayState", relayState)]));
+        return browser.PostAsync("/saml/acs", new FormUrlEncodedContent(
+            [new("SAMLResponse", likeKeycloak ? EncodeLikeKeycloak(response) : Encode(response)), new("RelayState", relayState)]));
+    }
+
+    /// <summary>Keycloak names the assertion namespace twice and uses the prefix, which LINQ to XML cannot write.</summary>
+    private string EncodeLikeKeycloak(XElement response)
+    {
+        const string declaration = "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"";
+        response.Descendants(XmlDsigVerifier.DsNamespace + "Signature").Remove();
+        var xml = response.ToString(SaveOptions.DisableFormatting)
+            .Replace($"<saml:Assertion {declaration}", "<saml:Assertion xmlns=\"urn:oasis:names:tc:SAML:2.0:assertion\"")
+            .Replace("<Response ", $"<Response {declaration} ");
+        var assertion = SignedXmlDocument.Load(Encoding.UTF8.GetBytes(xml), new XmlReaderSettings()).Root!.Element(Saml2ServiceProvider.SamlNamespace + "Assertion")!;
+        // This side signs with the same code that verifies, so what gets signed is checked against the standard here
+        Assert.StartsWith($"<saml:Assertion {declaration} ID=", ExclusiveXmlCanonicalizer.CanonicalizeToString(assertion));
+        XmlDsigVerifier.SignElement(assertion, _factory.Certificate);
+        var signature = assertion.Element(XmlDsigVerifier.DsNamespace + "Signature")!.ToString(SaveOptions.DisableFormatting);
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(xml.Insert(xml.IndexOf('>', xml.IndexOf("<saml:Assertion", StringComparison.Ordinal)) + 1, signature)));
     }
 
     private static string Encode(XElement response) =>
