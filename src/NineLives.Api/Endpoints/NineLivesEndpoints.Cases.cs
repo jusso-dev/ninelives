@@ -321,7 +321,7 @@ public static partial class NineLivesEndpoints
         {
             var type = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
             var request = await http.Request.ReadFromJsonAsync(type, ct) ?? throw new BadHttpRequestException("The request body is empty.");
-            return workflow.AnalyzeSample(request);
+            return await workflow.AnalyzeSampleAsync(request, ct);
         }
         catch (JsonException ex)
         {

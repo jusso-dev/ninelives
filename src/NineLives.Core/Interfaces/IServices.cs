@@ -281,7 +281,7 @@ public interface IDetonationWorkflowService
         PhishingInspectionResult? inspection = null);
 
     /// <summary>Checks and analyses an uploaded file. Nothing is stored, and the result does not hold the content.</summary>
-    AnalyzedSample AnalyzeSample(AnalyzeSampleRequest request);
+    Task<AnalyzedSample> AnalyzeSampleAsync(AnalyzeSampleRequest request, CancellationToken ct = default);
 
     /// <summary>Looks up what the analysis found and adds it to the requested case, or to a new one.</summary>
     Task<StaticArtifactAnalysisResult> RecordSampleAsync(
