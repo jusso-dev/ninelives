@@ -354,13 +354,114 @@ public sealed class OperationsTests : IDisposable
     }
 
     // =========================================================================
+    // Audit export
+    // =========================================================================
+
+    [Fact]
+    public async Task AuditExport_LacksEntriesAfterACrash_IsCompletedOnce()
+    {
+        var export = Path.Combine(_directory.FullName, "audit.jsonl");
+        var database = Database("export");
+        using (var store = OpenStore(database, export))
+        {
+            await AppendAsync(store, 3);
+        }
+
+        Assert.Equal([1, 2, 3], ExportedSequence(export));
+        Assert.Equal((byte)'{', (await File.ReadAllBytesAsync(export))[0]);
+
+        // Killed after the commit of two entries, and in the middle of writing the first of them
+        using (var store = OpenStore(database))
+        {
+            await AppendAsync(store, 2);
+        }
+
+        await File.AppendAllTextAsync(export, "{\"sequenceId\":4,\"entryId\":\"aud_");
+        using (var store = OpenStore(database, export))
+        {
+            await store.InitializeAsync();
+            Assert.Equal([1, 2, 3, null, 4, 5], ExportedSequence(export));
+            await AppendAsync(store, 1);
+        }
+
+        using (var store = OpenStore(database, export))
+        {
+            await store.InitializeAsync();
+        }
+
+        Assert.Equal([1, 2, 3, null, 4, 5, 6], ExportedSequence(export));
+    }
+
+    [Fact]
+    public async Task AuditExport_FileWasRotatedAwayOrDatabaseRestored_GetsOnlyNewEntries()
+    {
+        var export = Path.Combine(_directory.FullName, "audit.jsonl");
+        var database = Database("rotated");
+        using (var store = OpenStore(database, export))
+        {
+            await AppendAsync(store, 3);
+            File.Move(export, export + ".1");
+            await AppendAsync(store, 1);
+            Assert.Equal([4], ExportedSequence(export));
+        }
+
+        File.Delete(export);
+        using (var store = OpenStore(database, export))
+        {
+            await store.InitializeAsync();
+            Assert.False(File.Exists(export));
+            await AppendAsync(store, 1);
+            Assert.Equal([5], ExportedSequence(export));
+        }
+
+        // The restored database is older than the file and gives its next entry a number that the file already has
+        using (var store = OpenStore(Database("restored"), export))
+        {
+            await AppendAsync(store, 1);
+        }
+
+        Assert.Equal([5, 1], ExportedSequence(export));
+    }
+
+    [Fact]
+    public async Task AuditExport_CannotBeWrittenForAWhile_CatchesUpWithoutRestart()
+    {
+        var export = Path.Combine(_directory.FullName, "audit.jsonl");
+        using var store = OpenStore(Database("blocked"), export);
+        await AppendAsync(store, 2);
+
+        File.Move(export, export + ".kept");
+        Directory.CreateDirectory(export);
+        await AppendAsync(store, 2);
+
+        Directory.Delete(export);
+        File.Move(export + ".kept", export);
+        await AppendAsync(store, 1);
+
+        Assert.Equal([1, 2, 3, 4, 5], ExportedSequence(export));
+    }
+
+    // =========================================================================
     // Helpers
     // =========================================================================
 
+    /// <summary>The sequence number of each line, or null for a line that is not an entry.</summary>
+    private static List<long?> ExportedSequence(string path) => File.ReadAllLines(path).Select(line =>
+    {
+        try
+        {
+            return JsonDocument.Parse(line).RootElement.GetProperty("sequenceId").GetInt64();
+        }
+        catch (JsonException)
+        {
+            return (long?)null;
+        }
+    }).ToList();
+
     private string Database(string name) => Path.Combine(_directory.FullName, $"{name}.db");
 
-    private static SqliteAuditAndCaseStore OpenStore(string path) => new(
-        Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(path), AuditLogExportPath = string.Empty }),
+    private static SqliteAuditAndCaseStore OpenStore(string path, string exportPath = "") => new(
+        Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(path), AuditLogExportPath = exportPath }),
         new AuditHashChain(),
         NullLogger<SqliteAuditAndCaseStore>.Instance);
 

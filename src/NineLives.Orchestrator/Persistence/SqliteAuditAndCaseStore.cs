@@ -22,6 +22,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     // Tampering with old entries is found within this time; new entries are verified on every check.
     private static readonly TimeSpan FullVerificationInterval = TimeSpan.FromMinutes(15);
     private const int VerificationBatchSize = 1000;
+    private const int ExportBatchSize = 1000;
+    private const int MaxExportTailBytes = 16 * 1024 * 1024;
 
     private readonly StorageOptions _options;
     private readonly IAuditHashChain _hashChain;
@@ -41,6 +43,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     private SqliteConnection? _memoryKeeperConnection;
     private volatile bool _initialized;
+
+    // The last entry the JSONL export holds, valid once the file has been read. Guarded by _auditWriteLock.
+    private long? _exportedThrough;
+    private bool _exportFileRead;
 
     public SqliteAuditAndCaseStore(
         IOptions<StorageOptions> options,
@@ -186,6 +192,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             _initLock.Release();
         }
+
+        await CompleteExportAfterRestartAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<AuditEntry> AppendAuditAsync(
@@ -335,7 +343,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 previousHash,
                 entryHash);
 
-            await TryAppendJsonlExportAsync(entry, ct).ConfigureAwait(false);
+            await TryExportAsync(entry.SequenceId, entry, ct).ConfigureAwait(false);
 
             return entry;
         }
@@ -1056,7 +1064,31 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             EntryHash: reader.GetString(13));
     }
 
-    private async Task TryAppendJsonlExportAsync(AuditEntry entry, CancellationToken ct)
+    /// <summary>A process that is killed between the commit and the export leaves the file one entry short.</summary>
+    private async Task CompleteExportAfterRestartAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_options.AuditLogExportPath))
+        {
+            return;
+        }
+
+        await _auditWriteLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var newest = await GetAuditEntriesAsync(1, ct: ct).ConfigureAwait(false);
+            await TryExportAsync(newest.Count > 0 ? newest[0].SequenceId : 0, added: null, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _auditWriteLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes the entries the export lacks, up to <paramref name="ledgerEnd"/>. Entries that could not be written
+    /// earlier, for example because the disk was full, follow as soon as writing works again.
+    /// </summary>
+    private async Task TryExportAsync(long ledgerEnd, AuditEntry? added, CancellationToken ct)
     {
         var exportPath = _options.AuditLogExportPath;
         if (string.IsNullOrWhiteSpace(exportPath))
@@ -1073,17 +1105,132 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 Directory.CreateDirectory(dir);
             }
 
-            var line = JsonSerializer.Serialize(entry, NineLivesJsonContext.Default.AuditEntry) + Environment.NewLine;
-            await File.AppendAllTextAsync(fullPath, line, Encoding.UTF8, ct).ConfigureAwait(false);
+            var endsMidLine = false;
+            if (!_exportFileRead)
+            {
+                (var lastInFile, endsMidLine) = ReadExportTail(fullPath);
+
+                // Without a file there is nothing to complete: it was rotated away, and a collector that has read it
+                // must not receive the whole ledger again. A file that is ahead was written before a restore.
+                var alreadyInLedger = added is null ? ledgerEnd : ledgerEnd - 1;
+                _exportedThrough = lastInFile <= alreadyInLedger ? lastInFile : _exportedThrough ?? alreadyInLedger;
+            }
+
+            var exportedThrough = _exportedThrough ?? ledgerEnd;
+            if (exportedThrough >= ledgerEnd)
+            {
+                _exportFileRead = !endsMidLine;
+                return;
+            }
+
+            // Until the write has succeeded, nobody knows what the file ends with
+            _exportFileRead = false;
+            await using (var file = new FileStream(fullPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                if (endsMidLine)
+                {
+                    file.WriteByte((byte)'\n');
+                }
+
+                if (exportedThrough < ledgerEnd - 1)
+                {
+                    _logger.LogWarning(
+                        "The audit export {ExportPath} ends at entry {ExportedThrough}. Adding the entries up to {LedgerEnd}.",
+                        exportPath,
+                        exportedThrough,
+                        ledgerEnd);
+                }
+
+                while (exportedThrough < ledgerEnd)
+                {
+                    var batch = added is not null && exportedThrough == ledgerEnd - 1
+                        ? [added]
+                        : await GetAuditEntriesAsync(ExportBatchSize, exportedThrough, ct).ConfigureAwait(false);
+                    if (batch.Count == 0)
+                    {
+                        break;
+                    }
+
+                    using var lines = new MemoryStream();
+                    foreach (var entry in batch)
+                    {
+                        JsonSerializer.Serialize(lines, entry, NineLivesJsonContext.Default.AuditEntry);
+                        lines.WriteByte((byte)'\n');
+                    }
+
+                    // One write for each batch, so that a collector does not read half a line
+                    await file.WriteAsync(lines.GetBuffer().AsMemory(0, (int)lines.Length), ct).ConfigureAwait(false);
+                    await file.FlushAsync(ct).ConfigureAwait(false);
+                    _exportedThrough = exportedThrough = batch[^1].SequenceId;
+                }
+            }
+
+            _exportFileRead = true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or SqliteException)
         {
             _logger.LogWarning(
                 ex,
-                "Failed to append audit entry {EntryId} to JSONL export path {ExportPath}; SQLite ledger remains intact.",
-                entry.EntryId,
-                exportPath);
+                "Could not bring the audit export {ExportPath} up to entry {LedgerEnd}. The SQLite ledger is complete, and the next entry tries again.",
+                exportPath,
+                ledgerEnd);
         }
+    }
+
+    /// <summary>Finds the last entry in the export, and whether the file ends in the middle of a line.</summary>
+    private static (long? LastSequenceId, bool EndsMidLine) ReadExportTail(string path)
+    {
+        if (new FileInfo(path) is not { Exists: true, Length: > 0 })
+        {
+            return (null, false);
+        }
+
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (!file.CanSeek || file.Length == 0)
+        {
+            return (null, false);
+        }
+
+        for (var size = Math.Min(file.Length, 64 * 1024); ; size = Math.Min(file.Length, size * 8))
+        {
+            var tail = new byte[size];
+            file.Seek(-size, SeekOrigin.End);
+            file.ReadExactly(tail);
+            var endsMidLine = tail[^1] != (byte)'\n';
+
+            var rest = tail.AsSpan();
+            while (!rest.IsEmpty)
+            {
+                var lineStart = rest.LastIndexOf((byte)'\n') + 1;
+                if (TryReadSequenceId(rest[lineStart..], out var sequenceId))
+                {
+                    return (sequenceId, endsMidLine);
+                }
+
+                rest = rest[..Math.Max(0, lineStart - 1)];
+            }
+
+            if (size == file.Length || size >= MaxExportTailBytes)
+            {
+                return (null, endsMidLine);
+            }
+        }
+    }
+
+    private static bool TryReadSequenceId(ReadOnlySpan<byte> line, out long sequenceId)
+    {
+        sequenceId = 0;
+        try
+        {
+            var start = line.StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+            sequenceId = JsonSerializer.Deserialize(line[start..], NineLivesJsonContext.Default.AuditEntry)?.SequenceId ?? 0;
+        }
+        catch (JsonException)
+        {
+            // Half a line, or something that is not an entry
+        }
+
+        return sequenceId > 0;
     }
 
     private static void EnsureParentDirectoryExists(string connectionString)
