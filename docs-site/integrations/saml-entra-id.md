@@ -84,7 +84,7 @@ SAML2_APP_ROLE_PREFIX=NineLives.
 SAML2_DEFAULT_ROLE=SocViewer
 ```
 
-4. Optionally map Entra ID Security Group GUIDs via environment variables:
+4. Optionally map Entra ID Security Group GUIDs in `docker-compose.override.yml`, which Compose merges automatically (`.env` cannot set these, because the group ID is part of the variable name):
 
 ```yaml
 services:
@@ -103,14 +103,14 @@ services:
 `Saml2Options.IdpSigningCertificatesPem` accepts a **list** of pinned X.509 certificates so you can rotate expiring certificates with zero analyst downtime:
 
 1. Create the new SAML signing certificate in Entra ID (keep it inactive initially).
-2. Add the new Base64 PEM certificate as index `1` alongside the active certificate at index `0`:
-   ```yaml
-   Saml2__IdpSigningCertificatesPem__0: "${OLD_CERT_PEM}"
-   Saml2__IdpSigningCertificatesPem__1: "${NEW_CERT_PEM}"
+2. Add the new PEM certificate alongside the active one in `.env`:
+   ```dotenv
+   SAML2_IDP_SIGNING_CERT_PEM=<current certificate>
+   SAML2_IDP_SIGNING_CERT_PEM_NEXT=<new certificate>
    ```
 3. Restart `ninelives-api` so both certificates are trusted simultaneously.
 4. Activate the new signing certificate in Entra ID and test SSO sign-in.
-5. Remove the old certificate (`__0`), shift the new certificate to `__0`, and restart.
+5. Move the new certificate to `SAML2_IDP_SIGNING_CERT_PEM`, clear `SAML2_IDP_SIGNING_CERT_PEM_NEXT`, and restart.
 
 ## 5. Local Development Testing with `test-saml-idp`
 

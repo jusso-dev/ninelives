@@ -90,9 +90,17 @@ jobs:
         env:
           SECURITY_SESSION_ENCRYPTION_KEY_BASE64: ci-validation-only
         run: |
-          docker compose -f docker-compose.yml config --format json > /tmp/compose.json
+          docker compose -f docker-compose.yml config --format json > /tmp/compose-default.json
+          jq -e '.services | has("docker-proxy") | not' /tmp/compose-default.json
+
+          docker compose -f docker-compose.yml --profile neko config --format json > /tmp/compose.json
           jq -e '
             (.services["docker-proxy"].environment | .EXEC == "0" and .SECRETS == "0" and .IMAGES == "0" and .VOLUMES == "0")
+            and (.services["docker-proxy"].networks | keys == ["docker_api_net"])
+            and ([.services | to_entries[] | select(.value.networks | has("docker_api_net")) | .key] | sort == ["docker-proxy", "ninelives-api"])
+            and .networks.docker_api_net.internal
+            and .services["ninelives-api"].environment.Saml2__RequireMappedRole == "true"
+            and ([.services[].logging.options["max-size"]] | all)
             and .services["ninelives-api"].environment.Security__EnableDevBootstrapAuth == "false"
             and .services["ninelives-api"].read_only
             and (.services["ninelives-api"].cap_drop == ["ALL"])

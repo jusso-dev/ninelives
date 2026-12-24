@@ -32,9 +32,10 @@ In Docker Compose / Homelab deployments, NineLives enforces strict Layer-3 netwo
 | Network | Subnet | Mode | Attached Services | Security Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `ninelives_frontend_net` | `10.219.1.0/24` | Bridge | `caddy`, `ninelives-api` | TLS 1.3 ingress, `forward_auth` chamber verification, and trusted reverse-proxy headers. |
-| `ninelives_internal_net` | `10.219.2.0/24` | `internal: true` (No Egress) | `ninelives-api`, `docker-proxy` | Air-gapped privileged Docker lifecycle API (`EXEC=0`, `IMAGES=0`, `VOLUMES=0`, `SECRETS=0`) for legacy Neko fallback. |
+| `ninelives_internal_net` | `10.219.2.0/28` | `internal: true` (No Egress) | `ninelives-api`, `cyberbro` | How the API reaches Cyberbro, which has no authentication of its own. |
+| `ninelives_docker_api_net` | `10.219.5.0/28` | `internal: true` (No Egress) | `ninelives-api`, `docker-proxy` | Docker lifecycle API for the legacy Neko backend (`EXEC=0`, `IMAGES=0`, `VOLUMES=0`, `SECRETS=0`). The proxy only runs with `--profile neko`. Creating containers is root-equivalent on the host, so no other service may join. |
 | `ninelives_detonation_net` | `10.219.3.0/24` | Isolated Bridge | `caddy`, `egress-proxy`, `ninelives-chm-*` | Untrusted browser detonation zone. Zero route to `internal_net` or `cti_egress_net`. |
-| `ninelives_cti_egress_net` | `10.219.4.0/28` | Isolated CTI Bridge | `ninelives-api`, `cyberbro`, `egress-proxy` | Dedicated subnet for unauthenticated Cyberbro (`TM-02`), eliminating lateral movement from chambers while permitting audited CTI lookups. |
+| `ninelives_cti_egress_net` | `10.219.4.0/28` | Isolated CTI Bridge | `cyberbro`, `egress-proxy` | Dedicated subnet for unauthenticated Cyberbro (`TM-02`), eliminating lateral movement from chambers while permitting audited CTI lookups. |
 
 ### Production Linux Host Firewall Hardening (`DOCKER-USER`)
 Even with `HTTP_PROXY`/`HTTPS_PROXY` and `Dns=["127.0.0.1"]` sinkhole (`TM-03`), enforce egress containment in `DOCKER-USER` on Linux hosts so malware using raw IP sockets can never reach private ranges, cloud IMDS, or Tailnet:

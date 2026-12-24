@@ -72,7 +72,7 @@ docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 ```
 
 ::: tip Legacy Docker / `m1k1o/neko` Fallback
-If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestrator instead of Kasm Workspaces CE, set `Kasm__Enabled=false`. In legacy mode, `ninelives-api` communicates strictly via `tecnativa/docker-socket-proxy` over `ninelives_internal_net` with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, and `BUILD=0`.
+If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestrator instead of Kasm Workspaces CE, set `KASM_ENABLED=false` and start the stack with `docker compose --profile neko up -d`. The profile adds `tecnativa/docker-socket-proxy`, which only `ninelives-api` can reach, with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, and `BUILD=0`.
 :::
 
 ## Option 3: Local .NET 11 Build, Unit Tests & Playwright E2E Suite

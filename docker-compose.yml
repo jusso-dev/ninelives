@@ -5,7 +5,9 @@
 # Network Segmentation:
 #   - frontend_net:   Caddy TLS Proxy <-> NineLives API
 #   - internal_net:   internal: true (ZERO direct internet egress!)
-#                     NineLives API <-> Cyberbro <-> Docker Socket Proxy
+#                     NineLives API <-> Cyberbro
+#   - docker_api_net: internal: true. NineLives API <-> Docker Socket Proxy only.
+#                     Creating containers is equivalent to root on the host, so nothing else may join.
 #   - detonation_net: Isolated bridge (`ninelives_detonation_net`) where
 #                     ephemeral m1k1o/neko browser chambers run, routing
 #                     outbound HTTP/HTTPS through hardened Squid `egress-proxy`.
@@ -15,6 +17,13 @@
 
 name: ninelives
 
+# Docker keeps container logs forever by default, which eventually fills the host disk.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
 services:
   # ----------------------------------------------------------------------------
   # 1. Caddy Reverse Proxy & TLS Termination
@@ -23,6 +32,7 @@ services:
     image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: ninelives-caddy
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "80:80"
       - "443:443"
@@ -64,6 +74,7 @@ services:
     image: ghcr.io/jusso-dev/ninelives:latest
     container_name: ninelives-api
     restart: unless-stopped
+    logging: *default-logging
     read_only: true
     cap_drop:
       - ALL
@@ -101,9 +112,11 @@ services:
       Saml2__IdpSsoUrl: ${SAML2_IDP_SSO_URL:-}
       Saml2__IdpSloUrl: ${SAML2_IDP_SLO_URL:-}
       Saml2__IdpSigningCertificatesPem__0: ${SAML2_IDP_SIGNING_CERT_PEM:-}
+      # Next certificate, trusted alongside the current one so a rollover does not lock everyone out
+      Saml2__IdpSigningCertificatesPem__1: ${SAML2_IDP_SIGNING_CERT_PEM_NEXT:-}
       Saml2__ClockSkewSeconds: ${SAML2_CLOCK_SKEW_SECONDS:-120}
       Saml2__AllowIdpInitiated: ${SAML2_ALLOW_IDP_INITIATED:-false}
-      Saml2__RequireMappedRole: ${SAML2_REQUIRE_MAPPED_ROLE:-false}
+      Saml2__RequireMappedRole: ${SAML2_REQUIRE_MAPPED_ROLE:-true}
       Saml2__AppRolePrefix: ${SAML2_APP_ROLE_PREFIX:-NineLives.}
       Saml2__DefaultRole: ${SAML2_DEFAULT_ROLE:-SocViewer}
 
@@ -175,10 +188,16 @@ services:
     networks:
       - frontend_net
       - internal_net
+      - docker_api_net
     depends_on:
-      - docker-proxy
-      - cyberbro
-      - egress-proxy
+      cyberbro:
+        condition: service_started
+      egress-proxy:
+        condition: service_started
+      # Runs only with the legacy Neko backend (`--profile neko`)
+      docker-proxy:
+        condition: service_started
+        required: false
 
   # ----------------------------------------------------------------------------
   # 3. Cyberbro CTI Enrichment Engine (Internal-Only — Zero Host Port Exposure)
@@ -189,6 +208,7 @@ services:
     image: ghcr.io/stanfrbd/cyberbro:latest@sha256:3a96b7e8bfdffb787d596a29eb6092b9a30eb2f88aaf7069903a16830a723c22
     container_name: ninelives-cyberbro
     restart: unless-stopped
+    logging: *default-logging
     cap_drop:
       - ALL
     cap_add:
@@ -223,12 +243,15 @@ services:
   # ----------------------------------------------------------------------------
   # 4. Hardened Docker Socket Proxy (Least-Privilege Container Lifecycle Only)
   # ----------------------------------------------------------------------------
+  # Only the legacy Neko backend (KASM_ENABLED=false) needs it: `docker compose --profile neko up -d`.
   # Eliminates direct `/var/run/docker.sock` mounting into the API container.
   # Explicitly denies EXEC, IMAGES, SECRETS, SWARM, SYSTEM, VOLUMES, AUTH, BUILD.
   docker-proxy:
+    profiles: [neko]
     image: tecnativa/docker-socket-proxy:latest@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
     container_name: ninelives-docker-proxy
     restart: unless-stopped
+    logging: *default-logging
     read_only: true
     cap_drop:
       - ALL
@@ -264,7 +287,7 @@ services:
       TASKS: "0"
       VOLUMES: "0"
     networks:
-      - internal_net
+      - docker_api_net
 
   # ----------------------------------------------------------------------------
   # 5. Hardened Squid Egress Proxy (SSRF/RFC1918/IMDS Blocking + JSON Audit Log)
@@ -273,6 +296,7 @@ services:
     image: ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
     container_name: ninelives-egress-proxy
     restart: unless-stopped
+    logging: *default-logging
     cap_drop:
       - ALL
     cap_add:
@@ -310,6 +334,15 @@ networks:
     ipam:
       config:
         - subnet: 10.219.2.0/28
+
+  # Docker API access for the legacy Neko backend. Cyberbro is internet-facing and must never join this network.
+  docker_api_net:
+    name: ninelives_docker_api_net
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.219.5.0/28
 
   # Isolated detonation chamber network (ephemeral m1k1o/neko containers)
   # Outbound HTTP/HTTPS is routed through `egress-proxy:3128` blocking RFC1918/IMDS.
