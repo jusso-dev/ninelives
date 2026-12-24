@@ -30,7 +30,7 @@ NineLives reads the email the way its recipient sees it:
 
 - **Text and links** are decoded first, so a Base64 or quoted-printable body hides nothing. Links rewritten by Microsoft Safe Links, Proofpoint or Barracuda are turned back into the original address.
 - **Links are inspected** like those of a [phishing triage](/actions/phishing-triage), up to 10 per email. Links to different, little-known sites come first.
-- **Attachments** are analysed as files of their own, up to 20 per email, and listed in the case with their hashes. That includes emails attached to the email.
+- **Attachments** are analysed as files of their own, up to 50 per email, and listed in the case with their hashes. That includes emails attached to the email, and web pages that imitate a sign-in form. An email with more than that is at least `Suspicious`, because something may have been missed.
 - **Indicators** leave out the recipients, your own mail servers, and the sender's address when it was forged, because a forged address belongs to another victim.
 
 | Rule ID | Rule Name | Severity | Weight | What It Means |
@@ -39,6 +39,8 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** | +25 | The display name or domain names a brand, or shows another address, that the message does not come from |
 | `NL-MAIL-003` | `Email_Link_Shows_Another_Site` | **High** / **Medium** | +25 / +15 | The text of a link names one site and the link opens another. High when the named site is a well-known platform. |
 | `NL-MAIL-004` | `Email_Replies_Go_Elsewhere` | **Low** | +5 | Replies go to another domain |
+| `NL-MAIL-005` | `Email_Attaches_Script_Or_Shortcut` | **High** | +25 | An attachment is a script, shortcut or HTML application |
+| `NL-MAIL-006` | `Email_Attaches_Program` | **Medium** | +15 | An attachment is a program, installer or disk image |
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 

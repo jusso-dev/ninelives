@@ -8,7 +8,7 @@ public sealed partial class StaticArtifactAnalyzer
 {
     private const string EmailType = "Email Message";
     private const string OutlookEmailType = "Outlook Email Message";
-    private const int MaxAttachments = 20;
+    private const int MaxAttachments = 50;
     private const int MaxNesting = 3;
 
     private StaticArtifactAnalysisResult AnalyzeEmail(
@@ -33,6 +33,7 @@ public sealed partial class StaticArtifactAnalyzer
         var matches = EvaluateRules(EmailType, fileName, $"{email.PlainText}\n{email.Html}")
             .Concat(CheckSender(sender, replyTo, authentication))
             .Concat(CheckLinks(links))
+            .Concat(CheckAttachmentNames(email.Attachments))
             .ToList();
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
@@ -50,8 +51,9 @@ public sealed partial class StaticArtifactAnalyzer
             var result = attachment.Message is null
                 ? Analyze(attachment.Name, attachment.Content, depth + 1)
                 : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1);
-            if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign })
+            if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign } && PictureName().IsMatch(result.FileName))
             {
+                // Logos and signatures. A script can start like a picture, so one with another name is listed.
                 continue;
             }
 
@@ -60,9 +62,11 @@ public sealed partial class StaticArtifactAnalyzer
             riskScore = Math.Max(riskScore, result.RiskScore);
         }
 
-        if (attachments.Count < email.Attachments.Count && (depth >= MaxNesting || email.Attachments.Count > MaxAttachments))
+        if (email.IsIncomplete || email.Attachments.Count > (depth < MaxNesting ? MaxAttachments : 0))
         {
-            findings.Add($"Only the first {(depth >= MaxNesting ? 0 : MaxAttachments)} of {email.Attachments.Count} attachments were analysed.");
+            // Padding an email until the analysis gives up must not make it look harmless
+            riskScore = Math.Max(riskScore, ScoreOf("High"));
+            findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something may have been missed.");
         }
 
         // Recipients and the organisation's own mail servers are in the headers too. They are not indicators, and neither is
@@ -158,6 +162,27 @@ public sealed partial class StaticArtifactAnalyzer
         }
     }
 
+    private static IEnumerable<YaraRuleMatch> CheckAttachmentNames(IReadOnlyList<EmailAttachment> attachments)
+    {
+        // In the form in which the rules for archives read names
+        var listing = string.Join('\n', attachments.Select(a => $"archive entry: {a.Name.TrimEnd(' ', '.')}"));
+        List<string> Named(Regex names) => names.Matches(listing).Select(m => m.Value["archive entry: ".Length..]).Take(5).ToList();
+
+        if (Named(ArchivedScriptRegex()) is { Count: > 0 } scripts)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-005", "Email_Attaches_Script_Or_Shortcut", "High",
+                "The email delivers a script, shortcut or HTML application, which opens with a double click.", scripts);
+        }
+
+        if (Named(ArchivedProgramRegex()) is { Count: > 0 } programs)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-006", "Email_Attaches_Program", "Medium",
+                "The email delivers a program, installer or disk image.", programs);
+        }
+    }
+
     /// <summary>Splits <c>"Name" &lt;address&gt;</c>.</summary>
     private static (string Name, string Address) ReadAddress(string header)
     {
@@ -168,6 +193,9 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     private static string DomainOf(string address) => address[(address.LastIndexOf('@') + 1)..].ToLowerInvariant();
+
+    [GeneratedRegex(@"\.(?:png|jpe?g|gif|bmp|tiff?|webp|ico)$|^[^.]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PictureName();
 
     [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AuthenticationResult();

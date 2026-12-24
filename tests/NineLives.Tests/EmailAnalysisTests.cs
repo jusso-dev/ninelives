@@ -62,8 +62,8 @@ public sealed class EmailAnalysisTests
         Assert.Equal((ThreatVerdict.Malicious, "Email Message"), (result.Verdict, result.DetectedFileType));
         Assert.Equal("Your account is limited", result.Email!.Subject.Trim());
         Assert.Equal("spf=fail dkim=none dmarc=fail", result.Email.Authentication);
-        Assert.Equal(["NL-MAIL-001", "NL-MAIL-004", "NL-MAIL-003"], result.MatchedRules.Select(r => r.RuleId));
-        Assert.Contains("www.paypal.com opens paypal-login.invalid", result.MatchedRules[^1].MatchedIndicators);
+        Assert.Equal(["NL-MAIL-001", "NL-MAIL-004", "NL-MAIL-003", "NL-MAIL-005"], result.MatchedRules.Select(r => r.RuleId));
+        Assert.Contains("www.paypal.com opens paypal-login.invalid", result.MatchedRules[2].MatchedIndicators);
 
         var values = result.CarvedIocs.Select(i => i.Value).ToList();
         Assert.Contains("https://paypal-login.invalid/verify", values);
@@ -108,6 +108,48 @@ public sealed class EmailAnalysisTests
             ["T1566.001", "T1684.002"],
             AttackTechniqueMapper.Map([], [.. result.WithAttachments()]).Select(t => t.Id).Where(id => id is "T1566.001" or "T1684.002"));
     }
+
+    [Theory]
+    [InlineData("invoice.js", "GIF89a=1;run()", true)]
+    [InlineData("scan.lnk", "x", true)]
+    [InlineData("setup.iso", "x", false)]
+    [InlineData("notes.txt", "Hello", null)]
+    [InlineData("logo.png", "GIF89a", null)]
+    public void AttachmentThatRuns_IsReportedByItsName(string name, string content, bool? isScript)
+    {
+        var result = Analyze("a.eml", WithAttachments((name, content)));
+
+        Assert.Equal(isScript, result.MatchedRules.Select(r => (bool?)(r.RuleId == "NL-MAIL-005")).FirstOrDefault());
+        Assert.Equal(name == "logo.png" ? 0 : 1, result.Attachments!.Count);
+    }
+
+    [Fact]
+    public void AttachmentsBeyondTheLimit_DoNotMakeAnEmailLookHarmless()
+    {
+        var harmless = Enumerable.Range(0, 60).Select(i => ($"{i}.txt", "Hello")).ToArray();
+
+        var many = Analyze("a.eml", WithAttachments(harmless));
+        var hidden = Analyze("a.eml", WithAttachments([.. harmless, ("invoice.js", "x")]));
+
+        Assert.Equal(ThreatVerdict.Suspicious, many.Verdict);
+        Assert.Contains(many.Findings, f => f.Contains("something may have been missed"));
+        Assert.Contains(hidden.MatchedRules, r => r.MatchedIndicators.Contains("invoice.js"));
+    }
+
+    [Theory]
+    [InlineData("<title>Sign in to your account</title><img alt=Microsoft><form action='https://collect.invalid/x'><input type=password>", ThreatVerdict.Malicious)]
+    [InlineData("<title>DHL: Sign in to track your parcel</title><input type=password>", ThreatVerdict.Suspicious)]
+    [InlineData("<title>Weekly report</title><table><tr><td>42</td></tr></table>", ThreatVerdict.Benign)]
+    public void AttachedWebPage_IsJudgedLikeALinkedOne(string html, ThreatVerdict expected)
+    {
+        var result = Analyze("a.eml", WithAttachments(("document.html", html)));
+
+        Assert.True(result.Verdict == expected, string.Join(" | ", result.Findings));
+    }
+
+    private static string WithAttachments(params (string Name, string Content)[] attachments) =>
+        "From: a@b.example\nTo: c@d.example\nSubject: x\nContent-Type: multipart/mixed; boundary=b\n\n" +
+        string.Concat(attachments.Select(a => $"--b\nContent-Disposition: attachment; filename=\"{a.Name}\"\n\n{a.Content}\n")) + "--b--\n";
 
     [Fact]
     public void OrdinaryNewsletter_IsBenign()

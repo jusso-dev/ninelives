@@ -10,11 +10,13 @@ internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail?
 /// <param name="Headers">In order. A server adds its headers above those that the sender wrote.</param>
 /// <param name="PlainText">Decoded text parts.</param>
 /// <param name="Html">Decoded HTML parts.</param>
+/// <param name="IsIncomplete">The email has more parts or levels than are read.</param>
 internal sealed record ParsedEmail(
     IReadOnlyList<(string Name, string Value)> Headers,
     string PlainText,
     string Html,
-    IReadOnlyList<EmailAttachment> Attachments)
+    IReadOnlyList<EmailAttachment> Attachments,
+    bool IsIncomplete = false)
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
@@ -47,7 +49,7 @@ internal static partial class EmailParser
         var headers = ReadPart(raw, 0, raw.Length, depth: 0, parts);
         return new ParsedEmail(
             headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value)))).ToList(),
-            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments);
+            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= MaxParts || parts.IsTooDeep);
     }
 
     /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
@@ -67,6 +69,7 @@ internal static partial class EmailParser
         public StringBuilder Html { get; } = new();
         public List<EmailAttachment> Attachments { get; } = [];
         public int Count { get; set; }
+        public bool IsTooDeep { get; set; }
     }
 
     private static List<(string Name, string Value)> ReadPart(string raw, int start, int end, int depth, Parts parts)
@@ -79,6 +82,7 @@ internal static partial class EmailParser
         var mediaType = contentType.Split(';')[0].Trim().ToLowerInvariant();
         var disposition = Value("Content-Disposition");
 
+        parts.IsTooDeep |= depth >= MaxDepth;
         if (mediaType.StartsWith("multipart/", StringComparison.Ordinal) && depth < MaxDepth &&
             Parameter(contentType, "boundary") is { Length: > 0 } boundary &&
             ReadMultipart(raw, bodyStart, end, boundary, depth, parts))

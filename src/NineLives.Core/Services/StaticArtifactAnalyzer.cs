@@ -95,6 +95,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
+        // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
+        if (detectedType == HtmlType)
+        {
+            var page = PageInspector.Inspect(carvedText, new Uri("file:///"));
+            riskScore += page.Score;
+            findings.AddRange(page.Findings);
+        }
+
         // Carved network IOCs (URLs or IP addresses embedded in artifacts)
         var networkIocCount = carvedIocs.Count(i => i.Type is IocType.Url or IocType.IpAddress);
         if (networkIocCount > 0)
@@ -237,8 +245,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return ImageType;
         }
 
-        if (content.StartsWith("ID3"u8) || content.StartsWith("OggS"u8) || content.StartsWith("RIFF"u8) ||
-            (content.Length >= 12 && content.Slice(4, 4).SequenceEqual("ftyp"u8)))
+        // A script can start with these letters as well, and then it consists of text
+        if ((content.StartsWith("ID3"u8) || content.StartsWith("OggS"u8) || content.StartsWith("RIFF"u8) ||
+             (content.Length >= 12 && content.Slice(4, 4).SequenceEqual("ftyp"u8))) && !IsPredominantlyText(content))
         {
             return MediaType;
         }

@@ -19,6 +19,8 @@ internal static partial class PageInspector
         var findings = new List<string>();
         var score = 0;
         var site = PhishingInspector.GetRegistrableDomain(address.SafeHost());
+        // A file on the visitor's own computer belongs to nobody
+        var owner = site.Length > 0 ? $"'{site}'" : "the file";
         var title = page.Title.Length > MaxTitleLength ? page.Title[..MaxTitleLength] : page.Title;
         if (title.Length > 0)
         {
@@ -34,14 +36,14 @@ internal static partial class PageInspector
             if (copiesMicrosoft)
             {
                 score += 60;
-                findings.Add($"The page asks for a password and copies Microsoft's sign-in page, but '{site}' does not belong to Microsoft.");
+                findings.Add($"The page asks for a password and copies Microsoft's sign-in page, but {owner} does not belong to Microsoft.");
             }
             else if (brand is not null)
             {
                 // Forums show a password field on every page, so a brand in the title alone is not enough
                 var isSignIn = SignInWords().IsMatch(title);
                 score += isSignIn ? 50 : 20;
-                findings.Add($"The page asks for a password and names '{brand}' in its title, but '{site}' does not belong to it.");
+                findings.Add($"The page asks for a password and names '{brand}' in its title, but {owner} does not belong to it.");
             }
             else
             {

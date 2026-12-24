@@ -31,7 +31,9 @@ public static class AttackTechniqueMapper
         ["NL-YARA-019"] = [("T1027.013", "Encrypted/Encoded File")],
         ["NL-MAIL-001"] = [("T1684.002", "Email Spoofing")],
         ["NL-MAIL-002"] = [("T1684.001", "Impersonation")],
-        ["NL-MAIL-003"] = [("T1566.002", "Spearphishing Link")]
+        ["NL-MAIL-003"] = [("T1566.002", "Spearphishing Link")],
+        ["NL-MAIL-005"] = [("T1566.001", "Spearphishing Attachment"), ("T1204.002", "Malicious File")],
+        ["NL-MAIL-006"] = [("T1566.001", "Spearphishing Attachment"), ("T1204.002", "Malicious File")]
     };
 
     public static IReadOnlyList<AttackTechnique> Map(
