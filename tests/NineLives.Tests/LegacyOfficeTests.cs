@@ -295,6 +295,17 @@ public sealed class LegacyOfficeTests
         Assert.All([scattered, CompoundFileWriter.Write([new("WordDocument", text)])], file => Assert.Contains(Analyze("a.doc", file).CarvedIocs, i => i.Value == Link));
     }
 
+    /// <summary>Pictures make a document large, and its text is somewhere between them.</summary>
+    [Fact]
+    public void TextInTheMiddleOfALargeDocument_IsFound()
+    {
+        var text = new byte[5_000_000];
+        Encoding.ASCII.GetBytes(Link).CopyTo(text, 3_500_000);
+
+        Assert.Contains(Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", text)])).CarvedIocs, i => i.Value == Link);
+        Assert.Contains(Analyze("a.doc", CompoundFileWriter.Write([new("Data", new byte[3_400_000]), new("WordDocument", text[3_400_000..3_600_000]), new("Pictures", new byte[2_000_000])])).CarvedIocs, i => i.Value == Link);
+    }
+
     [Fact]
     public void DocumentOfAnotherKind_IsNotCalledBenign()
     {

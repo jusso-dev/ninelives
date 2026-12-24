@@ -48,7 +48,7 @@ public sealed class StaticArtifactAnalyzerTests
         { "a.rar", [.. "Rar!"u8, 0x1A, 0x07, 0x01, 0x00, .. Noise(500)], "are not opened" },
         { "a.7z", [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, .. Noise(500)], "are not opened" },
         { "a.cab", [.. "MSCF"u8, .. Noise(500)], "are not opened" },
-        { "a.one", [0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D, .. Noise(500)], "OneNote" },
+        { "a.one", [0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D, .. Noise(500)], "OneNote on the web" },
         { "a.docx", [0xD0, 0xCF, 0x11, 0xE0, .. new byte[600], .. Encoding.Unicode.GetBytes("EncryptedPackage")], "type of the document is not known" },
         { "smime.p7m", [0x30, 0x80, 0x06, 0x09, .. Noise(500)], "encrypted or signed" },
         { "a.dat", Noise(500), "is not known" },
@@ -150,6 +150,30 @@ public sealed class StaticArtifactAnalyzerTests
 
         Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-020");
         Assert.Contains(result.Findings, f => f.Contains("at the same time") && f.Contains($"'{type}'") && f.Contains("Rich Text"));
+    }
+
+    /// <summary>The file is behind a picture of a button, and its name is somewhere else.</summary>
+    [Fact]
+    public void FilesInOneNote_AreAnalysed()
+    {
+        static byte[] Embedded(byte[] content) =>
+            [.. new Guid("BDE316E7-2665-4511-A4C4-8D4D0B7A9EAC").ToByteArray(), .. BitConverter.GetBytes((long)content.Length), .. new byte[12], .. content, .. new Guid("71FBA722-0F79-4A0B-BB13-899256426B24").ToByteArray()];
+        static byte[] Section(string page, params byte[][] files) =>
+            [.. new Guid("7B5C52E4-D88C-4DA7-AEB1-5378D02996D3").ToByteArray(), .. new byte[32], .. new Guid("109ADD3F-911B-49F5-A5D0-1791EDC8AED8").ToByteArray(), .. new byte[960], .. Encoding.Unicode.GetBytes(page), .. files.SelectMany(f => f)];
+        byte[] picture = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. new byte[100]];
+        var script = "vssadmin delete shadows /all"u8.ToArray();
+
+        var section = Section("\0Invoice.pdf.cmd\0See https://files.sign-in.cfd/a\0", Embedded(picture), Embedded(script));
+        var result = Analyze("a.one", section);
+        Assert.Equal(("OneNote Document", ThreatVerdict.Malicious), (result.DetectedFileType, result.Verdict));
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-017");
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://files.sign-in.cfd/a");
+        Assert.Equal(["Invoice.pdf.cmd", "picture"], result.Attachments!.Select(a => a.FileName));
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(script)), result.Attachments![0].Sha256);
+
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.one", Section("\0Our garden opens in March.\0", Embedded(picture))).Verdict);
+        Assert.Contains(Analyze("a.one", section[..^30]).Findings, AnalysisGap.IsIn);
+        Assert.Contains(Analyze("a.one", Section(new string('x', 2_200_000))).Findings, f => f.StartsWith("Only the first 3 MB") && AnalysisGap.IsIn(f));
     }
 
     /// <summary>Four bytes that metafiles have, too, do not make a picture out of a document or an unknown file.</summary>

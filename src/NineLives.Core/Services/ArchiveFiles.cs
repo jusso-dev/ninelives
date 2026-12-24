@@ -29,6 +29,7 @@ internal static class ArchiveFiles
     public const string Tar = "TAR Archive";
     public const string Iso = "ISO Disk Image";
     public const string Tnef = "Outlook Attachment Container (winmail.dat)";
+    public const string OneNote = "OneNote Document";
     public const string OfficeDocument = "Office Open XML Document (OOXML)";
 
     private const int MaxListed = 2000;
@@ -37,7 +38,7 @@ internal static class ArchiveFiles
     private const int TarBlock = 512;
     private const int MaxTarNameLength = 64 * 1024;
 
-    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OfficeDocument;
+    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or OfficeDocument;
 
     public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget) =>
         Read(Open(type, archiveName, archive), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
@@ -213,8 +214,8 @@ internal static class ArchiveFiles
                     () => new GZipStream(new MemoryStream(archive, writable: false), CompressionMode.Decompress));
                 break;
 
-            case Tar or Iso or Tnef:
-                foreach (var file in type switch { Tar => OpenTar(archive), Iso => IsoImage.Read(archive), _ => TnefFile.Read(archive) })
+            case Tar or Iso or Tnef or OneNote:
+                foreach (var file in type switch { Tar => OpenTar(archive), Iso => IsoImage.Read(archive), OneNote => OneNoteFile.Read(archive), _ => TnefFile.Read(archive) })
                 {
                     yield return file;
                 }

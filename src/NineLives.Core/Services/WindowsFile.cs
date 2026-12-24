@@ -28,7 +28,7 @@ internal static partial class WindowsFile
     public static string? Detect(string fileName, ReadOnlySpan<char> beginning) => Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() switch
     {
         ".rdp" => RemoteDesktop,
-        ".reg" => Registry,
+        ".reg" when beginning.StartsWith("Windows Registry Editor", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("REGEDIT4", StringComparison.OrdinalIgnoreCase) => Registry,
         ".iqy" or ".oqy" or ".dqy" or ".rqy" => Query,
         ".library-ms" or ".searchconnector-ms" or ".search-ms" or ".settingcontent-ms" or ".scf" or ".theme" or ".website" or ".msc" or
             ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" => Settings,

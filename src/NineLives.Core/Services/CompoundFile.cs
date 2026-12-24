@@ -61,6 +61,8 @@ internal sealed class CompoundFile
 
     public Storage Root { get; }
 
+    public int Length => _content.Length;
+
     /// <summary>A stream is spread over the file, so that its content is not there in one piece.</summary>
     public bool IsInPieces { get; private set; }
 

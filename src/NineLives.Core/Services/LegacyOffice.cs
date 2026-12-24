@@ -39,6 +39,7 @@ internal static partial class LegacyOffice
     private const string EquationEditor = "object class: Equation.3";
 
     private const int MaxScript = 4 * 1024 * 1024;
+    private const int MaxText = 12 * 1024 * 1024;
 
     // Compressed data can go on for megabytes without producing any output
     private const int MaxMacroWork = 64 * 1024 * 1024;
@@ -59,12 +60,13 @@ internal static partial class LegacyOffice
 
     public static OfficeContents Read(CompoundFile? file, AnalysisBudget budget) => file is null
         ? OfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." }
-        : Read(file.Root, file.IsInPieces, file.IsIncomplete, budget);
+        : Read(file.Root, file.IsInPieces || file.Length > StaticArtifactAnalyzer.MaxBytesToCarve, file.IsIncomplete, budget);
 
     /// <summary>Reads an object in a container of another kind, whose content is not searched anywhere else.</summary>
-    public static OfficeContents Read(CompoundFile.Storage embedded, AnalysisBudget budget) => Read(embedded, isInPieces: true, isIncomplete: false, budget);
+    public static OfficeContents Read(CompoundFile.Storage embedded, AnalysisBudget budget) => Read(embedded, isSearchedHere: true, isIncomplete: false, budget);
 
-    private static OfficeContents Read(CompoundFile.Storage root, bool isInPieces, bool isIncomplete, AnalysisBudget budget)
+    /// <param name="isSearchedHere">The text in the file as it is cannot be found, or is too far from both ends of it.</param>
+    private static OfficeContents Read(CompoundFile.Storage root, bool isSearchedHere, bool isIncomplete, AnalysisBudget budget)
     {
         var script = new StringBuilder();
         var listing = new StringBuilder();
@@ -75,6 +77,7 @@ internal static partial class LegacyOffice
         var isUnderstood = false;
         var hasUnknownObject = false;
         var work = MaxMacroWork;
+        var textLength = 0L;
         void Visit(CompoundFile.Storage storage, int depth)
         {
             // MathType keeps its formulas in the same way, but opens them itself
@@ -143,9 +146,13 @@ internal static partial class LegacyOffice
                 }
 
                 hasOpened |= decrypted is not null;
-                if ((decrypted is not null || isInPieces) && budget.Take(content.Length))
+                if (decrypted is not null || (isSearchedHere && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
                 {
-                    texts.Add(decrypted ?? content);
+                    textLength += content.Length;
+                    if (textLength <= MaxText && budget.Take(content.Length))
+                    {
+                        texts.Add(decrypted ?? content);
+                    }
                 }
             }
 
@@ -166,7 +173,7 @@ internal static partial class LegacyOffice
 
         Visit(root, 0);
         var gap = isLocked ? $"The document is protected with a password, so its content {AnalysisGap.Marker}."
-            : script.Length >= MaxScript || work <= 0 || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
+            : script.Length >= MaxScript || work <= 0 || textLength > MaxText || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
             : !isUnderstood ? $"The type of the document is not known, so what it contains {AnalysisGap.Marker}."
             : isIncomplete ? $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
             : hasUnknownObject ? $"An object in the document is of a kind that is not known, so what it does {AnalysisGap.Marker}."

@@ -14,7 +14,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     // an attacker hide a payload behind padding. Droppers append their payload, and ZIP files keep their index at the end, so the tail is scanned as well.
     private const int MaxHeadBytesToCarve = 3 * 1024 * 1024;
     private const int MaxTailBytesToCarve = 1024 * 1024;
-
+    internal const int MaxBytesToCarve = MaxHeadBytesToCarve + MaxTailBytesToCarve;
 
     private const string ImageType = "Image";
     private const string MediaType = "Audio or Video";
@@ -151,6 +151,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
             : detectedType is "Plain Text" or WindowsFile.RemoteDesktop or WindowsFile.Registry or WindowsFile.Query or WindowsFile.Sylk or WindowsFile.Settings ? WindowsFile.Read(detectedType, safeFileName, carvedText)
             : detectedType is ShortcutType or CalendarType ? ReadAddresses(carvedText)
+            : detectedType == ArchiveFiles.OneNote ? OfficeContents.None with { Listing = string.Concat(OneNoteFile.FindNames(content).Select(ArchiveInspector.Entry)) }
             : OfficeContents.None;
         if (detectedType == CalendarType)
         {
@@ -163,7 +164,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
         else if (office.Texts.Count > 0)
         {
-            carvedText = $"{carvedText}\n{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t)))}";
+            carvedText = $"{carvedText}\n{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t, isWhole: true)))}";
         }
         else if (detectedType == WebArchiveType && EmailParser.ParseWebArchive(content) is var webArchive)
         {
@@ -282,12 +283,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
-        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && detectedType is not (RtfType or OfficeXmlType) && (isPage || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
+        if (content.Length > MaxBytesToCarve && detectedType is not (RtfType or OfficeXmlType) && (isPage || detectedType == ArchiveFiles.OneNote || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
         {
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
         }
 
-        if ((isInstaller ? ProgramsAreNotRun : WhyNotUnderstood(detectedType, safeFileName.TrimEnd(' ', '.'))) is { } reason)
+        if ((isInstaller ? ProgramsAreNotRun : WhyNotUnderstood(detectedType, safeFileName.TrimEnd(' ', '.'), content)) is { } reason)
         {
             findings.Add($"{reason} {AnalysisGap.Marker}.");
         }
@@ -503,10 +504,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// Returns null for files that are read as what they are. For the others, that no pattern was found means little: a
     /// program without a known text in it is still a program.
     /// </summary>
-    private static string? WhyNotUnderstood(string detectedType, string fileName) => detectedType switch
+    private static string? WhyNotUnderstood(string detectedType, string fileName, ReadOnlySpan<byte> content) => detectedType switch
     {
         "7-Zip Archive" or "RAR Archive" or "Cabinet Archive" => $"Files of this type ({detectedType}) are not opened, so what is in it",
-        "OneNote Document" => "Files embedded in OneNote documents are not opened, so what is in them",
+        ArchiveFiles.OneNote when !OneNoteFile.IsLocalFormat(content) => "The document is in the format of OneNote on the web, which keeps files in pieces, so what is in them",
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
@@ -523,7 +524,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
     private static bool IsCompressedFormat(string detectedType) =>
-        detectedType.EndsWith("Archive", StringComparison.Ordinal) || detectedType is ArchiveFiles.Iso ||
+        detectedType.EndsWith("Archive", StringComparison.Ordinal) || detectedType is ArchiveFiles.Iso or ArchiveFiles.OneNote ||
         detectedType is ImageType or MediaType or FontType or PdfType or ArchiveFiles.OfficeDocument;
 
     private static string HostOf(ExtractedIoc ioc) => ioc.Type switch
@@ -709,9 +710,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Containers that hide a payload from mail filters
-        if (content.StartsWith((ReadOnlySpan<byte>)[0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D]))
+        if (OneNoteFile.IsOneNote(content))
         {
-            return "OneNote Document";
+            return ArchiveFiles.OneNote;
         }
 
         if (content.StartsWith("MSCF"u8))
@@ -913,6 +914,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         return IsPredominantlyText(content) || Markup().IsMatch(Encoding.Latin1.GetString(content)) ? extension == ".svg" ? SvgType : HtmlType : null;
     }
 
+    internal static bool IsPicture(ReadOnlySpan<byte> file) => !file.IsEmpty && DetectFileType(string.Empty, file) == ImageType;
+
     /// <summary>True when the first element is a page or a drawing.</summary>
     internal static bool IsPage(string beginning) => PageRoot().IsMatch(beginning);
 
@@ -986,10 +989,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                detectedType.Contains("HTML", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CarvePrintableStrings(ReadOnlySpan<byte> content)
+    private static string CarvePrintableStrings(ReadOnlySpan<byte> content, bool isWhole = false)
     {
         var text = new StringBuilder(Math.Min(content.Length, 65536));
-        if (content.Length <= MaxHeadBytesToCarve + MaxTailBytesToCarve)
+        if (isWhole || content.Length <= MaxBytesToCarve)
         {
             CarveInto(text, content);
         }

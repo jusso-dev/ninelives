@@ -108,9 +108,22 @@ internal static class CompoundFileWriter
         BinaryPrimitives.WriteInt32LittleEndian(root.AsSpan(120), (int)mini.Length);
         var directoryStart = Store([.. directory.SelectMany(e => e)]);
         var miniFatStart = Store([.. miniFat.SelectMany(BitConverter.GetBytes)]);
-        Assert.InRange(fat.Count, 1, 128);
-        fat.AddRange(Enumerable.Repeat(free, 128 - fat.Count));
-        sectors[0] = [.. fat.SelectMany(BitConverter.GetBytes)];
+
+        // One table has room for 128 sectors, itself included. More of them are at the end.
+        var more = new List<uint>();
+        while (fat.Count > 128 * (more.Count + 1))
+        {
+            more.Add((uint)fat.Count);
+            fat.Add(0xFFFFFFFD);
+            sectors.Add([]);
+        }
+
+        Assert.InRange(more.Count, 0, 108);
+        fat.AddRange(Enumerable.Repeat(free, (128 * (more.Count + 1)) - fat.Count));
+        foreach (var (table, index) in more.Prepend(0u).Select((sector, i) => (sector, i)))
+        {
+            sectors[(int)table] = [.. fat.Skip(128 * index).Take(128).SelectMany(BitConverter.GetBytes)];
+        }
 
         var header = Enumerable.Repeat((byte)0xFF, 512).ToArray();
         Array.Clear(header, 0, 80);
@@ -119,7 +132,12 @@ internal static class CompoundFileWriter
         Number(24, 0x0003003E);
         Number(28, 0x0009FFFE);
         Number(32, 6);
-        Number(44, 1);
+        Number(44, (uint)more.Count + 1);
+        for (var i = 0; i < more.Count; i++)
+        {
+            Number(80 + (4 * i), more[i]);
+        }
+
         Number(48, directoryStart);
         Number(56, 4096);
         Number(60, miniFatStart);
