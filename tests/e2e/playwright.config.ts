@@ -82,6 +82,7 @@ export default defineConfig({
       // The suite uses developer sign-in, which the app refuses to start with in Production
       ASPNETCORE_ENVIRONMENT: 'Testing',
       ASPNETCORE_URLS: E2E_BASE_URL,
+      DOTNET_hostBuilder__reloadConfigOnChange: 'false',
       Storage__SqliteConnectionString: 'Data Source=:memory:',
       Storage__AuditLogExportPath: '',
       Security__RequireHttpsCookies: 'false',

@@ -2,7 +2,8 @@ import * as crypto from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { ensureEphemeralIdpCert } from './ephemeralCert';
 
-export const E2E_BASE_URL = 'http://127.0.0.1:18085';
+// NINELIVES_E2E_PORT lets several runs share a machine. Each starts its own server with its own data.
+export const E2E_BASE_URL = `http://127.0.0.1:${process.env.NINELIVES_E2E_PORT ?? '18085'}`;
 export const E2E_SP_ENTITY_ID = `${E2E_BASE_URL}/saml/metadata`;
 export const E2E_ACS_URL = `${E2E_BASE_URL}/saml/acs`;
 export const E2E_IDP_ENTITY_ID = 'https://sts.windows.net/e2e-entra-tenant-id/';
