@@ -2,11 +2,11 @@
 
 <RoleBadges
   :roles="['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
-  :permissions="['cases:read', 'enrich:cyberbro', 'sentinel:writeback']"
-  label="View (All Roles) · Pivot/Write-Back (Analyst+):"
+  :permissions="['cases:read', 'cases:update', 'enrich:cyberbro', 'sentinel:writeback']"
+  label="View (All Roles) · Work, Pivot & Write-Back (Analyst+):"
 />
 
-The **Investigation Cases** deck (`#casesCard`) and its 5-tab slide-over **Case Inspector Drawer** (`#caseDetailDrawer`) provide a unified incident workbench modeled after Microsoft Sentinel / Defender XDR, CrowdStrike Falcon, and ServiceNow Next Experience.
+The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case Inspector Drawer** (`#caseDetailDrawer`) provide a unified incident workbench modeled after Microsoft Sentinel / Defender XDR, CrowdStrike Falcon, and ServiceNow Next Experience.
 
 <ScreenshotFigure
   src="/screenshots/17-investigation-cases-queue.png"
@@ -20,11 +20,15 @@ The **Investigation Cases** deck (`#casesCard`) and its 5-tab slide-over **Case 
 
 | Control | Element ID | Functionality |
 | :--- | :--- | :--- |
-| **Full-Text Search** | `#caseFilter` | Instant client-side filter across `Case ID`, `Title`, `Source` (`Manual`, `SampleUpload`, `MicrosoftSentinel`), `Verdict`, and `CreatedBy`. |
-| **Verdict Dropdown** | `#caseVerdictFilter` | Filter by `All verdicts`, `Malicious`, `Suspicious`, `Benign`, or `Unknown`. Synchronised automatically with the facet pills below. |
-| **Verdict Facet Pills** | `#caseFacetBar` | One-click inline CrowdStrike-style chips (`All`, `Malicious`, `Suspicious`, `Benign`, `Unknown`) displaying live case counts (`#facetAllCount`, etc.). |
-| **Refresh** | `#refreshCasesBtn` | Reloads up to 50 latest cases from `GET /api/v1/cases?limit=50`. |
+| **Search** | `#caseFilter` | Searches every case by ID, title, source, Sentinel incident, person or indicator. Indicators can be pasted defanged. |
+| **Status** | `#caseStatusFilter` | `Active` (open and in progress, the default), a single status, or all. |
+| **Assignee** | `#caseAssigneeFilter` | Anyone, assigned to you, or unassigned. |
+| **Verdict** | `#caseVerdictFilter`, `#caseFacetBar` | Filter by verdict. The pills show how many cases match the other filters. |
+| **Load More** | `#loadMoreCasesBtn` | Shows 50 more, up to 200. |
+| **Refresh** | `#refreshCasesBtn` | The queue also refreshes every 30 seconds while the tab is visible. A warning appears above it when that fails. |
 | **Row Click / Inspect Button** | `[data-testid="inspect-case-btn"]` | Clicking anywhere on a case row—or clicking **Inspect**—opens the slide-over **Case Inspector Drawer** and fetches the latest full dossier via `GET /api/v1/cases/{caseId}`. |
+
+Active cases are ordered by unassigned, highest risk, severity, then oldest, so an untouched case does not sink. Closed cases show the latest change first.
 
 ### Table Columns Explained
 - **Case ID**: Unique monospace identifier (e.g., `CASE-20261218-93BAB8C9`).
@@ -32,10 +36,11 @@ The **Investigation Cases** deck (`#casesCard`) and its 5-tab slide-over **Case 
 - **Source**: Origin (`Manual`, `SampleUpload`, or `MicrosoftSentinel`).
 - **Verdict**: Colour-coded semantic pill (`Malicious` red, `Suspicious` amber, `Benign` green, `Unknown` neutral).
 - **Risk Score**: Inline progress meter (`0/100` to `100/100`: red ≥ 70, amber ≥ 35, neutral < 35).
+- **Status** and **Assignee**: Where the case stands and who is working on it.
 - **IoCs**: Total count of extracted and carved indicators attached to the case.
 - **Created (UTC)**: Formatted UTC timestamp with full ISO-8601 tooltip on hover.
 
-## The 4-Tab Slide-Over Case Inspector Drawer (`#caseDetailDrawer`)
+## The 6-Tab Slide-Over Case Inspector Drawer (`#caseDetailDrawer`)
 
 The address bar shows a link to the open case (`/cases/{caseId}`), which you can share with anyone who can read cases. Sentinel comments use the same link, and it still opens the case if you have to sign in first.
 
@@ -43,6 +48,12 @@ Press **`Escape`**, click **Close** (`#caseDrawerCloseBtn`), or click the backdr
 
 ### Tab 1: `Overview`
 Displays structured case metadata, contextual action buttons, and the extracted indicator list:
+- **Work This Case** *(requires `cases:update`)*:
+  - **Take Case** assigns the case to you and starts it. If a colleague owns it, the button names them.
+  - **Assignee** and **Severity** can be changed together with **Save**.
+  - **Close Case** asks for a classification, the same four Sentinel uses, and what you found. A case closed as a false or benign positive no longer publishes or exports its indicators. Remove any that Sentinel already received there.
+  - **Reopen Case** returns a closed case to you.
+  - If a colleague changed the case while you had it open, NineLives saves nothing, says who changed what, and shows the current case.
 - **Metadata Grid**: Verdict badge, Risk Score meter, Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.
 - **Contextual Action Bar**:
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
@@ -57,12 +68,15 @@ Displays structured case metadata, contextual action buttons, and the extracted 
   :roles="['All Authenticated']"
 />
 
-### Tab 2: `Indicators (N)`
+### Tab 2: `Activity (N)`
+Every assignment, status change, closing comment and note, newest first. Add a note to record a finding for the next shift. Text you have not submitted is kept in the browser tab if you switch tabs or your session ends, and removed when you sign out.
+
+### Tab 3: `Indicators (N)`
 Dedicated focused view of every extracted and carved indicator (`Url`, `Domain`, `IpAddress`, `Sha256`, `Sha1`, `Md5`, `Email`, `Cve`), displayed in safe **defanged** form (`203[.]0[.]113[.]77`, `hxxp://evil-c2[.]example/stage2`):
 - **Copy**: Copies the defanged indicator safely to your clipboard.
 - **Enrich** *(requires `enrich:cyberbro`)*: Closes the drawer, injects the indicator into the Live Threat Intel bar, scrolls to `#cyberbroCard`, and runs enrichment immediately.
 
-### Tab 3: `Evidence & Sandboxes (N)`
+### Tab 4: `Evidence & Sandboxes (N)`
 Aggregates all forensic evidence linked to the case in three structured sub-sections:
 1. **URL & Phishing Inspections**: Original URL, Final URL (or SSRF `BlockedReason`), HTTP Status, TLS Issuer, and every itemized phishing finding.
 2. **Static Artifact Analyses**: Filename, Detected File Type & Size, full SHA-256 hash, Shannon Entropy (flagged `(High)` when `>= 7.2`), and every matched YARA-style rule (`[NL-YARA-001] PowerShell_Encoded_Or_DownloadCradle (High): ...`).
@@ -76,8 +90,8 @@ Aggregates all forensic evidence linked to the case in three structured sub-sect
   :roles="['All Authenticated']"
 />
 
-### Tab 4: `Exposure & Response`
+### Tab 5: `Exposure & Response`
 Shows which devices and users met the case's indicators, existing Defender blocks, and, for `PlatformAdmin`, the form to block indicators tenant-wide. See [Microsoft Defender XDR Response](/integrations/defender).
 
-### Tab 5: `Raw JSON`
+### Tab 6: `Raw JSON`
 Renders the complete, unmodified `InvestigationCase` JSON record returned by `GET /api/v1/cases/{caseId}` in a scrollable monospace viewer for debugging, ticketing, or SIEM ingestion.

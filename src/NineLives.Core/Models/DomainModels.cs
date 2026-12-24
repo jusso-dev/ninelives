@@ -25,6 +25,7 @@ public static class NineLivesPermissions
 {
     public const string CasesRead = "cases:read";
     public const string CasesCreate = "cases:create";
+    public const string CasesUpdate = "cases:update";
     public const string InspectUrl = "inspect:url";
     public const string EnrichCyberbro = "enrich:cyberbro";
     public const string ArtifactsAnalyze = "artifacts:analyze";
@@ -51,6 +52,7 @@ public static class NineLivesPermissions
         AuditRead,
         CasesCreate,
         CasesRead,
+        CasesUpdate,
         ChambersAccess,
         ChambersBurn,
         ChambersLaunch,
@@ -81,6 +83,7 @@ public static class NineLivesRbacPolicy
         NineLivesPermissions.AuditRead,
         NineLivesPermissions.CasesCreate,
         NineLivesPermissions.CasesRead,
+        NineLivesPermissions.CasesUpdate,
         NineLivesPermissions.ChambersRead,
         NineLivesPermissions.DefenderHunt,
         NineLivesPermissions.EnrichCyberbro,
@@ -95,6 +98,7 @@ public static class NineLivesRbacPolicy
         NineLivesPermissions.AuditRead,
         NineLivesPermissions.CasesCreate,
         NineLivesPermissions.CasesRead,
+        NineLivesPermissions.CasesUpdate,
         NineLivesPermissions.ChambersAccess,
         NineLivesPermissions.ChambersBurn,
         NineLivesPermissions.ChambersLaunch,
@@ -111,6 +115,7 @@ public static class NineLivesRbacPolicy
         NineLivesPermissions.AuditRead,
         NineLivesPermissions.CasesCreate,
         NineLivesPermissions.CasesRead,
+        NineLivesPermissions.CasesUpdate,
         NineLivesPermissions.ChambersBurn,
         NineLivesPermissions.ChambersLaunch,
         NineLivesPermissions.ChambersRead,
@@ -133,7 +138,7 @@ public static class NineLivesRbacPolicy
         new RbacRoleDefinition(
             Role: NineLivesRoles.SocAnalyst,
             EntraAppRoleValue: $"NineLives.{NineLivesRoles.SocAnalyst}",
-            Description: "Create investigation cases, run SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artifact analysis, Defender XDR exposure hunting, CEF audit export, and Sentinel write-back.",
+            Description: "Create, assign, annotate and close investigation cases, run SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artifact analysis, Defender XDR exposure hunting, CEF audit export, and Sentinel write-back.",
             Permissions: SocAnalystPermissions),
         new RbacRoleDefinition(
             Role: NineLivesRoles.DetonationOperator,
@@ -365,7 +370,7 @@ public sealed record InvestigationCase(
     string? SentinelResourceGroup,
     string? SentinelWorkspaceName,
     string Severity,
-    string Status,
+    CaseStatus Status,
     string CreatedBy,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
@@ -379,10 +384,27 @@ public sealed record InvestigationCase(
     IReadOnlyList<DetonationChamber> Chambers,
     DefenderExposure? Exposure = null,
     IReadOnlyList<DefenderIndicatorBlock>? DefenderBlocks = null,
-    SentinelSyncState? SentinelSync = null)
+    SentinelSyncState? SentinelSync = null,
+    string? AssignedTo = null,
+    CaseResolution? Resolution = null,
+    IReadOnlyList<CaseActivity>? Activity = null)
 {
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
+
+    /// <summary>
+    /// Whether the case's indicators may be presented to other systems as malicious. An analyst's conclusion that the
+    /// case was harmless overrules the automated verdict.
+    /// </summary>
+    [JsonIgnore]
+    public bool AssertsMaliciousActivity =>
+        Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious &&
+        Resolution?.Classification is not (CaseClassification.FalsePositive or CaseClassification.BenignPositive);
+
+    public InvestigationCase WithActivity(string actor, string summary, string? comment = null) => this with
+    {
+        Activity = [.. Activity ?? [], new CaseActivity(DateTimeOffset.UtcNow, actor, summary, comment)]
+    };
 
     /// <summary>Removes live session URLs from every linked chamber. See <see cref="DetonationChamber.WithoutAccessUrl"/>.</summary>
     public InvestigationCase WithoutChamberAccessUrls() =>

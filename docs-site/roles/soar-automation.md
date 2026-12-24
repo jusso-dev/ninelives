@@ -2,7 +2,7 @@
 
 <RoleBadges
   :roles="['SoarAutomation']"
-  :permissions="['artifacts:analyze', 'audit:read', 'cases:create', 'cases:read', 'chambers:burn', 'chambers:launch', 'chambers:read', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
+  :permissions="['artifacts:analyze', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:burn', 'chambers:launch', 'chambers:read', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
   label="Role:"
 />
 
@@ -16,13 +16,14 @@ It can ingest Sentinel incidents, create cases, run phishing URL inspection, enr
 An automated SOAR playbook or compromised Logic App API key should **never** be able to mint interactive KasmVNC session tokens (`POST /api/v1/chambers/{id}/token`) or pass browser `forward_auth` (`GET /api/v1/chambers/{id}/authorize`). `SoarAutomation` can pre-stage a disposable chamber (`chambers:launch`) and clean it up (`chambers:burn`), while only a SAML-authenticated human [`DetonationOperator`](/roles/detonation-operator) or [`PlatformAdmin`](/roles/platform-admin) can interactively connect to the live browser stream.
 :::
 
-## Granted Permissions (11 of 16)
+## Granted Permissions (13 of 19)
 
 | Permission | Automated SOAR Purpose |
 | :--- | :--- |
 | `sentinel:ingest` | Invoke `POST /api/v1/sentinel/incidents/ingest` (in addition to or paired with HMAC-SHA256 webhook verification). |
 | `sentinel:writeback` | Post sanitised Markdown triage comments and STIX 2.1 Threat Intelligence indicators back to Microsoft Sentinel. |
-| `cases:read`, `cases:create` | Create and query `InvestigationCase` records (`Source: MicrosoftSentinel`). |
+| `cases:read`, `cases:create`, `cases:update` | Create and query cases, and assign, annotate or close them. |
+| `defender:hunt` | Search Defender XDR for who already met a case's indicators. |
 | `inspect:url` | Execute automated SSRF-guarded URL redirect & TLS pre-flight inspection on Sentinel URL entities. |
 | `enrich:cyberbro` | Submit extracted incident IoCs to the internal Cyberbro CTI engine. |
 | `artifacts:analyze` | Run in-memory static analysis on suspicious attachments forwarded by playbooks. |

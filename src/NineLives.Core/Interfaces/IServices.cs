@@ -104,6 +104,7 @@ public interface IAuditAndCaseStore
         CancellationToken ct = default);
 
     Task<IReadOnlyList<InvestigationCase>> ListCasesAsync(int limit = 50, CancellationToken ct = default);
+    Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);
@@ -127,26 +128,26 @@ public interface INekoChamberOrchestrator
         string? sampleSha256,
         NekoBrowserProfile profile,
         int? ttlMinutes,
-        string actor,
+        AuditActor actor,
         CancellationToken ct = default);
 
     Task<DetonationChamber?> BurnChamberAsync(
         string chamberId,
         string reason,
-        string actor,
+        AuditActor actor,
         CancellationToken ct = default);
 
     Task<DetonationChamber?> QuarantineChamberAsync(
         string chamberId,
         string reason,
-        string actor,
+        AuditActor actor,
         bool terminateUpstreamSession = false,
         CancellationToken ct = default);
 
     Task<DetonationChamber?> ReleaseChamberAsync(
         string chamberId,
         string reason,
-        string actor,
+        AuditActor actor,
         CancellationToken ct = default);
 
     Task<int> ReapExpiredChambersAsync(CancellationToken ct = default);
@@ -205,6 +206,18 @@ public interface IDetonationWorkflowService
 
     Task<SentinelIngestResponse> HandleSentinelIncidentAsync(
         SentinelIncidentWebhookPayload payload,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Changes status, assignee or severity, or adds a note. Returns null when the case does not exist, and throws
+    /// <see cref="ArgumentException"/> without changing anything when the request is invalid, or
+    /// <see cref="InvalidOperationException"/> when someone else changed the case first.
+    /// </summary>
+    Task<InvestigationCase?> UpdateCaseAsync(
+        string caseId,
+        UpdateCaseRequest request,
         AuthenticatedPrincipal principal,
         string sourceIp,
         CancellationToken ct = default);

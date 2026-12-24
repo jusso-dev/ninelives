@@ -52,11 +52,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         string? sampleSha256,
         NekoBrowserProfile profile,
         int? ttlMinutes,
-        string actor,
+        AuditActor actor,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(caseId);
-        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
 
         // Validate target URL against SSRF guard before allocating any resources or containers.
         if (!string.IsNullOrWhiteSpace(targetUrl))
@@ -74,10 +73,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                     OrchestratorJsonContext.Default.DictionaryStringString);
 
                 await _store.AppendAuditAsync(
-                    actor: normalizedActor,
-                    actorRole: NineLivesRoles.DetonationOperator,
-                    authMethod: "Internal",
-                    sourceIp: "127.0.0.1",
+                    actor: actor.Name,
+                    actorRole: actor.Role,
+                    authMethod: actor.AuthMethod,
+                    sourceIp: actor.SourceIp,
                     action: "chamber.launch.blocked_ssrf",
                     resourceType: "DetonationChamber",
                     resourceId: caseId,
@@ -125,7 +124,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 udpEnd,
                 adminPassword,
                 userPassword,
-                normalizedActor,
+                actor.Name,
                 expiresAtUtc);
 
             string containerId;
@@ -170,7 +169,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 AccessUrl: accessUrl,
                 RoomPasswordHash: roomPasswordHash,
                 Status: ChamberStatus.Running,
-                CreatedBy: normalizedActor,
+                CreatedBy: actor.Name,
                 CreatedAtUtc: createdAtUtc,
                 ExpiresAtUtc: expiresAtUtc);
 
@@ -205,10 +204,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             OrchestratorJsonContext.Default.DictionaryStringString);
 
         await _store.AppendAuditAsync(
-            actor: normalizedActor,
-            actorRole: NineLivesRoles.DetonationOperator,
-            authMethod: "Internal",
-            sourceIp: "127.0.0.1",
+            actor: actor.Name,
+            actorRole: actor.Role,
+            authMethod: actor.AuthMethod,
+            sourceIp: actor.SourceIp,
             action: "chamber.launch",
             resourceType: "DetonationChamber",
             resourceId: chamber.ChamberId,
@@ -222,7 +221,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     public async Task<DetonationChamber?> BurnChamberAsync(
         string chamberId,
         string reason,
-        string actor,
+        AuditActor actor,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
@@ -243,7 +242,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         ct = CancellationToken.None;
 
         var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Manual chamber burn" : reason;
-        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
 
         var isSimulated = _options.DryRunMode ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
@@ -254,7 +252,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             !await TryRemoveDockerContainerAsync(chamber.ContainerId).ConfigureAwait(false))
         {
             var terminating = await ChamberTeardown
-                .RecordFailureAsync(_store, chamber, "NekoDocker", effectiveReason, normalizedActor)
+                .RecordFailureAsync(_store, chamber, "NekoDocker", effectiveReason, actor)
                 .ConfigureAwait(false);
             await ChamberCaseLink.SyncAsync(_store, terminating, _logger).ConfigureAwait(false);
             throw ChamberTeardown.Failure(terminating);
@@ -281,10 +279,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             OrchestratorJsonContext.Default.DictionaryStringString);
 
         await _store.AppendAuditAsync(
-            actor: normalizedActor,
-            actorRole: NineLivesRoles.DetonationOperator,
-            authMethod: "Internal",
-            sourceIp: "127.0.0.1",
+            actor: actor.Name,
+            actorRole: actor.Role,
+            authMethod: actor.AuthMethod,
+            sourceIp: actor.SourceIp,
             action: "chamber.burn",
             resourceType: "DetonationChamber",
             resourceId: burnedChamber.ChamberId,
@@ -304,7 +302,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     public async Task<DetonationChamber?> QuarantineChamberAsync(
         string chamberId,
         string reason,
-        string actor,
+        AuditActor actor,
         bool terminateUpstreamSession = false,
         CancellationToken ct = default)
     {
@@ -335,7 +333,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         var effectiveReason = string.IsNullOrWhiteSpace(reason)
             ? "Administrator quarantined workspace for containment"
             : reason.Trim();
-        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
 
         var isSimulated = _options.DryRunMode ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
@@ -357,7 +354,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         {
             Status = ChamberStatus.Quarantined,
             QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
-            QuarantinedBy = chamber.QuarantinedBy ?? normalizedActor,
+            QuarantinedBy = chamber.QuarantinedBy ?? actor.Name,
             QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
             UpstreamTerminated = upstreamTerminated
         };
@@ -378,10 +375,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             OrchestratorJsonContext.Default.DictionaryStringString);
 
         await _store.AppendAuditAsync(
-            actor: normalizedActor,
-            actorRole: NineLivesRoles.PlatformAdmin,
-            authMethod: "Internal",
-            sourceIp: "127.0.0.1",
+            actor: actor.Name,
+            actorRole: actor.Role,
+            authMethod: actor.AuthMethod,
+            sourceIp: actor.SourceIp,
             action: "chamber.quarantine",
             resourceType: "DetonationChamber",
             resourceId: quarantinedChamber.ChamberId,
@@ -395,7 +392,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     public async Task<DetonationChamber?> ReleaseChamberAsync(
         string chamberId,
         string reason,
-        string actor,
+        AuditActor actor,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
@@ -428,7 +425,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         var effectiveReason = string.IsNullOrWhiteSpace(reason)
             ? "Administrator released workspace from quarantine"
             : reason.Trim();
-        var normalizedActor = string.IsNullOrWhiteSpace(actor) ? "system" : actor;
 
         var isSimulated = _options.DryRunMode ||
                           chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
@@ -459,10 +455,10 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             OrchestratorJsonContext.Default.DictionaryStringString);
 
         await _store.AppendAuditAsync(
-            actor: normalizedActor,
-            actorRole: NineLivesRoles.PlatformAdmin,
-            authMethod: "Internal",
-            sourceIp: "127.0.0.1",
+            actor: actor.Name,
+            actorRole: actor.Role,
+            authMethod: actor.AuthMethod,
+            sourceIp: actor.SourceIp,
             action: "chamber.quarantine.released",
             resourceType: "DetonationChamber",
             resourceId: releasedChamber.ChamberId,
@@ -494,7 +490,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                     chamber.Status == ChamberStatus.Terminating && chamber.BurnReason is not null
                         ? chamber.BurnReason
                         : "TTL expired: life burned automatically",
-                    "system:chamber-reaper",
+                    AuditActor.System("chamber-reaper"),
                     ct).ConfigureAwait(false);
                 reapedCount++;
             }

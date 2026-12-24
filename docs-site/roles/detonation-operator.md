@@ -2,7 +2,7 @@
 
 <RoleBadges
   :roles="['DetonationOperator']"
-  :permissions="['artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:read', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:writeback']"
+  :permissions="['artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:read', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:writeback']"
   label="Role:"
 />
 
@@ -18,9 +18,9 @@
   :roles="['DetonationOperator']"
 />
 
-## Granted Permissions (12 of 16)
+## Granted Permissions (14 of 19)
 
-Includes all **9** `SocAnalyst` permissions plus **3** detonation chamber permissions:
+Includes all **11** `SocAnalyst` permissions plus **3** detonation chamber permissions:
 
 | Permission | What It Unlocks |
 | :--- | :--- |

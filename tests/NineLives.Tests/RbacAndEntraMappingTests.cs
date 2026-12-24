@@ -62,12 +62,14 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.Contains(NineLivesPermissions.ChambersRead, viewer);
         Assert.Contains(NineLivesPermissions.AuditRead, viewer);
         Assert.DoesNotContain(NineLivesPermissions.CasesCreate, viewer);
+        Assert.DoesNotContain(NineLivesPermissions.CasesUpdate, viewer);
         Assert.DoesNotContain(NineLivesPermissions.AuditExport, viewer);
 
         var analyst = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SocAnalyst);
-        Assert.Equal(10, analyst.Count);
+        Assert.Equal(11, analyst.Count);
         Assert.All(viewer, p => Assert.Contains(p, analyst));
         Assert.Contains(NineLivesPermissions.CasesCreate, analyst);
+        Assert.Contains(NineLivesPermissions.CasesUpdate, analyst);
         Assert.Contains(NineLivesPermissions.InspectUrl, analyst);
         Assert.Contains(NineLivesPermissions.EnrichCyberbro, analyst);
         Assert.Contains(NineLivesPermissions.ArtifactsAnalyze, analyst);
@@ -78,7 +80,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.DoesNotContain(NineLivesPermissions.ChambersBurn, analyst);
 
         var op = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.DetonationOperator);
-        Assert.Equal(13, op.Count);
+        Assert.Equal(14, op.Count);
         Assert.All(analyst, p => Assert.Contains(p, op));
         Assert.Contains(NineLivesPermissions.ChambersLaunch, op);
         Assert.Contains(NineLivesPermissions.ChambersAccess, op);
@@ -90,7 +92,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.DoesNotContain(NineLivesPermissions.DefenderBlock, op);
 
         var soar = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SoarAutomation);
-        Assert.Equal(12, soar.Count);
+        Assert.Equal(13, soar.Count);
         Assert.Contains(NineLivesPermissions.SentinelIngest, soar);
         Assert.Contains(NineLivesPermissions.ChambersLaunch, soar);
         Assert.Contains(NineLivesPermissions.ChambersBurn, soar);

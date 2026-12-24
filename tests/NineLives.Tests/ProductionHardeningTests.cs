@@ -108,7 +108,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         using var orchestrator = CreateKasm(store, kasm);
         var chamber = await LaunchAsync(orchestrator);
 
-        await Assert.ThrowsAsync<UpstreamServiceException>(() => orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator));
+        await Assert.ThrowsAsync<UpstreamServiceException>(() => orchestrator.BurnChamberAsync(chamber.ChamberId, "done", TestActor.Named(Operator)));
 
         Assert.Equal(ChamberStatus.Terminating, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
         Assert.Single(await store.ListChambersAsync(activeOnly: true));
@@ -137,7 +137,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         using var orchestrator = CreateKasm(store, kasm);
         var chamber = await LaunchAsync(orchestrator);
 
-        var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator);
+        var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "done", TestActor.Named(Operator));
 
         Assert.Equal(ChamberStatus.Burned, burned!.Status);
     }
@@ -157,7 +157,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             NullLogger<NekoChamberOrchestrator>.Instance);
         await store.SaveChamberAsync(NewChamber("chm-neko01", "container-1"));
 
-        var error = await Record.ExceptionAsync(() => orchestrator.BurnChamberAsync("chm-neko01", "done", Operator));
+        var error = await Record.ExceptionAsync(() => orchestrator.BurnChamberAsync("chm-neko01", "done", TestActor.Named(Operator)));
 
         Assert.Equal(expected == ChamberStatus.Terminating, error is UpstreamServiceException);
         Assert.Equal(expected, (await store.GetChamberAsync("chm-neko01"))!.Status);
@@ -192,10 +192,10 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         var chamber = await LaunchAsync(orchestrator);
         Assert.EndsWith("/token-1", chamber.AccessUrl);
 
-        var quarantined = await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", "admin@corp.local");
+        var quarantined = await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", TestActor.Named("admin@corp.local"));
         Assert.EndsWith("/token-2", quarantined!.AccessUrl);
 
-        var released = await orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", "admin@corp.local");
+        var released = await orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", TestActor.Named("admin@corp.local"));
         Assert.EndsWith("/token-2", released!.AccessUrl);
     }
 
@@ -222,20 +222,20 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         using var orchestrator = CreateKasm(store, kasm);
         var chamber = await LaunchAsync(orchestrator);
 
-        await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "forensic hold", "admin@corp.local");
+        await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "forensic hold", TestActor.Named("admin@corp.local"));
         Assert.Equal(0, kasm.DestroyCalls);
 
         var escalated = await orchestrator.QuarantineChamberAsync(
-            chamber.ChamberId, "confirmed C2", "admin2@corp.local", terminateUpstreamSession: true);
+            chamber.ChamberId, "confirmed C2", TestActor.Named("admin2@corp.local"), terminateUpstreamSession: true);
 
         Assert.Equal(1, kasm.DestroyCalls);
         Assert.True(escalated!.UpstreamTerminated);
         Assert.Equal("forensic hold", escalated.QuarantineReason);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", "admin@corp.local"));
+            orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", TestActor.Named("admin@corp.local")));
 
         // The session is already gone, so burning does not call Kasm again.
-        Assert.Equal(ChamberStatus.Burned, (await orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator))!.Status);
+        Assert.Equal(ChamberStatus.Burned, (await orchestrator.BurnChamberAsync(chamber.ChamberId, "done", TestActor.Named(Operator)))!.Status);
         Assert.Equal(1, kasm.DestroyCalls);
     }
 
@@ -250,9 +250,9 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         {
             var chamber = await LaunchAsync(orchestrator);
             await Task.WhenAll(
-                Task.Run(() => orchestrator.BurnChamberAsync(chamber.ChamberId, "done", Operator)),
+                Task.Run(() => orchestrator.BurnChamberAsync(chamber.ChamberId, "done", TestActor.Named(Operator))),
                 Task.Run(() => Record.ExceptionAsync(() =>
-                    orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", "admin@corp.local"))));
+                    orchestrator.QuarantineChamberAsync(chamber.ChamberId, "hold", TestActor.Named("admin@corp.local")))));
 
             Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
         }
@@ -670,7 +670,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             NullLogger<KasmChamberOrchestrator>.Instance);
 
     private static Task<DetonationChamber> LaunchAsync(KasmChamberOrchestrator orchestrator, CancellationToken ct = default) =>
-        orchestrator.LaunchChamberAsync("CASE-1", "https://1.1.1.1/", null, NekoBrowserProfile.Firefox, 15, Operator, ct);
+        orchestrator.LaunchChamberAsync("CASE-1", "https://1.1.1.1/", null, NekoBrowserProfile.Firefox, 15, TestActor.Named(Operator), ct);
 
     private static async Task<List<string>> BurnOutcomesAsync(SqliteAuditAndCaseStore store) =>
         (await store.GetAuditEntriesAsync(100, afterSequenceId: 0))
@@ -683,7 +683,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         "hash", ChamberStatus.Running, Operator, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(15));
 
     private static InvestigationCase NewCase(IReadOnlyList<DetonationChamber> chambers) => new(
-        "CASE-1", "t", "Manual", null, null, null, null, null, "High", "Open", Operator, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+        "CASE-1", "t", "Manual", null, null, null, null, null, "High", CaseStatus.Open, Operator, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
         10, ThreatVerdict.Benign, "raw", [], [], [], null, chambers);
 
     private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>

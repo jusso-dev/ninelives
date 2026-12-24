@@ -120,8 +120,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
             // 2. Push STIX 2.1 Threat Intelligence Indicators for Malicious or high-confidence Suspicious cases
             var alreadyPublished = investigationCase.SentinelSync?.PublishedIndicators ?? [];
-            var shouldPushTi = investigationCase.Verdict == ThreatVerdict.Malicious ||
-                               (investigationCase.Verdict == ThreatVerdict.Suspicious && investigationCase.RiskScore >= 60);
+            var shouldPushTi = investigationCase.AssertsMaliciousActivity &&
+                               (investigationCase.Verdict == ThreatVerdict.Malicious || investigationCase.RiskScore >= 60);
 
             if (shouldPushTi && investigationCase.ExtractedIocs.Count > 0)
             {
@@ -347,6 +347,12 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         sb.AppendLine($"| :--- | :--- | :--- | :--- |");
         sb.AppendLine($"| {verdictBadge} | **{investigationCase.RiskScore}/100** | `{SanitizeMarkdownCell(investigationCase.Severity)}` | {investigationCase.ExtractedIocs.Count} |");
         sb.AppendLine();
+
+        if (investigationCase.Resolution is { } resolution)
+        {
+            sb.AppendLine($"**Closed as {resolution.Classification}** by {SanitizeMarkdownCell(resolution.ClosedBy)}: {SanitizeMarkdownCell(resolution.Comment, 1000)}");
+            sb.AppendLine();
+        }
 
         // Defanged IoCs
         if (investigationCase.ExtractedIocs.Count > 0)

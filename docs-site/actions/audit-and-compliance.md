@@ -51,6 +51,7 @@ If **any** field in **any** historical row is altered, deleted, or inserted out 
 | **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
 | **Cases & Triage** | `case.create` | `Success` | New `InvestigationCase` created manually or via Sentinel ingest. |
+| **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed. |
 | **Phishing** | `phishing.inspect` | `Success` | Standalone or case pre-flight URL inspection completed. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback). |
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro CTI sidecar. |

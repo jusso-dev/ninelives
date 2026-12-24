@@ -4,7 +4,7 @@ aside: false
 
 # Roles & RBAC Governance Matrix
 
-NineLives enforces least-privilege access control across **five built-in roles** (`NineLivesRoles`) and **18 granular permissions** (`NineLivesPermissions`) evaluated consistently across both the web control plane UI and every backend Minimal API endpoint.
+NineLives enforces least-privilege access control across **five built-in roles** (`NineLivesRoles`) and **19 granular permissions** (`NineLivesPermissions`) evaluated consistently across both the web control plane UI and every backend Minimal API endpoint.
 
 ## Interactive 5 × 16 Role Permission Matrix
 

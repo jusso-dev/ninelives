@@ -1,0 +1,275 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using NineLives.Orchestrator.Export;
+using NineLives.Orchestrator.Sentinel;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>Working a case from the queue to its conclusion.</summary>
+public sealed class CaseLifecycleTests : IDisposable
+{
+    private readonly ApiFactory _factory = new();
+
+    [Fact]
+    public async Task CaseIsTakenAnnotatedClosedAndReopened_WithTimelineAndAudit()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Payroll lure");
+
+        var taken = await PatchAsync(client, id, new(Status: CaseStatus.InProgress, AssignedTo: "ana@corp.local", Severity: "low"));
+        await PatchAsync(client, id, new(Comment: "Sender is a known supplier."));
+        var closed = await PatchAsync(client, id, new(CaseStatus.Closed, Classification: CaseClassification.BenignPositive, Comment: "Phishing test by IT."));
+        var reopened = await PatchAsync(client, id, new(Status: CaseStatus.Open, AssignedTo: ""));
+
+        Assert.Equal((CaseStatus.InProgress, "ana@corp.local", "Low"), (taken.Status, taken.AssignedTo, taken.Severity));
+        Assert.Equal((CaseStatus.Closed, CaseClassification.BenignPositive, "ana@corp.local"),
+            (closed.Status, closed.Resolution!.Classification, closed.Resolution.ClosedBy));
+        Assert.Equal((CaseStatus.Open, null, null), (reopened.Status, reopened.AssignedTo, reopened.Resolution));
+        Assert.Equal(
+            ["Assigned to ana@corp.local", "Changed severity from High to Low", "Started the investigation", "Added a note",
+                "Closed as BenignPositive", "Cleared the assignee", "Reopened the case"],
+            reopened.Activity!.Select(a => a.Summary));
+
+        var audited = (await Store.GetAuditEntriesAsync(100, 0)).Where(e => e.Action == "case.update").ToList();
+        Assert.Equal(4, audited.Count);
+        Assert.All(audited, e => Assert.Equal(("ana@corp.local", NineLivesRoles.SocAnalyst, id), (e.Actor, e.ActorRole, e.ResourceId)));
+        Assert.Contains("Phishing test by IT.", audited[2].DetailsJson);
+    }
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"comment":"   "}""")]
+    [InlineData("""{"status":"Closed","comment":"no classification"}""")]
+    [InlineData("""{"status":"Closed","classification":"TruePositive"}""")]
+    [InlineData("""{"classification":"TruePositive","comment":"not closing"}""")]
+    [InlineData("""{"status":"Resolved"}""")]
+    [InlineData("""{"severity":"Catastrophic"}""")]
+    [InlineData("""{"assignedTo":"line\nbreak"}""")]
+    public async Task InvalidChange_IsRejectedAndLeavesTheCaseAlone(string body)
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Unchanged");
+
+        using var response = await client.PatchAsync($"/api/v1/cases/{id}", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null((await Store.GetCaseAsync(id))!.Activity);
+    }
+
+    [Fact]
+    public async Task ViewersCannotChangeCases_AndUnknownCasesAreNotFound()
+    {
+        using var viewer = await SignInAsync("view@corp.local", NineLivesRoles.SocViewer);
+        using var analyst = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Read only");
+        var note = JsonContent.Create(new UpdateCaseRequest(Comment: "hi"), NineLivesJsonContext.Default.UpdateCaseRequest);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PatchAsync($"/api/v1/cases/{id}", note)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await analyst.PatchAsync("/api/v1/cases/CASE-NONE", note)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ActingOnAnOutdatedCase_IsRefusedAndNamesTheColleague()
+    {
+        using var ana = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var ben = await SignInAsync("ben@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Contended");
+        await PatchAsync(ben, id, new(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Done.", ExpectedActivityCount: 0));
+
+        using var stale = await ana.PatchAsync($"/api/v1/cases/{id}", JsonContent.Create(
+            new UpdateCaseRequest(CaseStatus.InProgress, "ana@corp.local", ExpectedActivityCount: 0), NineLivesJsonContext.Default.UpdateCaseRequest));
+        var error = await stale.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+
+        Assert.Equal((HttpStatusCode.Conflict, "CaseChanged"), (stale.StatusCode, error!.Error));
+        Assert.Contains("ben@corp.local", error.Message);
+        Assert.Equal(CaseStatus.Closed, (await Store.GetCaseAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task UrgentOrder_KeepsUntouchedHighRiskCasesOnTop()
+    {
+        var low = await SeedAsync("low", risk: 10);
+        var assigned = await SeedAsync("assigned", risk: 95);
+        var high = await SeedAsync("high", risk: 80);
+        await Store.UpdateCaseAsync(assigned, c => c with { AssignedTo = "ana@corp.local" });
+        await Store.UpdateCaseAsync(low, c => c);
+
+        var urgent = await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true));
+        var recent = await Store.QueryCasesAsync(new CaseQuery());
+
+        Assert.Equal([high, low, assigned], urgent.Cases.Select(c => c.CaseId));
+        Assert.Equal([low, assigned, high], recent.Cases.Select(c => c.CaseId));
+    }
+
+    [Fact]
+    public async Task Queue_FiltersSearchesAndPagesAcrossEveryCase()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        for (var i = 0; i < 5; i++)
+        {
+            await SeedAsync($"Campaign {i}", verdict: i < 3 ? ThreatVerdict.Malicious : ThreatVerdict.Benign);
+        }
+
+        var special = await SeedAsync("O'Brien 100% \"quoted\"", ioc: "login.evil-c2.net", incidentNumber: 4242);
+        await PatchAsync(client, special, new(Status: CaseStatus.InProgress, AssignedTo: "Ana@corp.local"));
+        var done = await SeedAsync("Finished");
+        await PatchAsync(client, done, new(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "ok"));
+
+        async Task<CaseQueueResponse> Queue(string query) =>
+            (await client.GetFromJsonAsync($"/api/v1/cases/queue?{query}", NineLivesJsonContext.Default.CaseQueueResponse))!;
+        async Task<string> OnlyMatch(string query) => Assert.Single((await Queue(query)).Cases).CaseId;
+
+        Assert.Equal(7, (await Queue("status=all")).Total);
+        Assert.Equal(6, (await Queue("status=active")).Total);
+        Assert.Equal(done, await OnlyMatch("status=closed"));
+        Assert.Equal(special, await OnlyMatch("assignedTo=me"));
+        Assert.Equal(5, (await Queue("status=active&assignedTo=none")).Total);
+
+        // Counts for the other verdicts stay visible while one is selected
+        var malicious = await Queue("verdict=Malicious&q=campaign");
+        Assert.Equal((3, 3, 2), (malicious.Total, malicious.VerdictCounts["Malicious"], malicious.VerdictCounts["Benign"]));
+
+        foreach (var search in new[] { "o'brien 100%", "%", "\"QUOTED\"", "evil-c2", "login[.]evil-c2[.]net", "4242", special })
+        {
+            Assert.Equal(special, await OnlyMatch($"q={Uri.EscapeDataString(search)}"));
+        }
+
+        Assert.Empty((await Queue("q=" + Uri.EscapeDataString("' OR 1=1 --"))).Cases);
+
+        var paged = new List<string>();
+        for (var offset = 0; offset < 7; offset += 3)
+        {
+            paged.AddRange((await Queue($"status=all&limit=3&offset={offset}")).Cases.Select(c => c.CaseId));
+        }
+
+        Assert.Equal(7, paged.Distinct().Count());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/cases/queue?status=nonsense")).StatusCode);
+    }
+
+    [Fact]
+    public void FalsePositive_IsNeverPresentedAsMaliciousElsewhere()
+    {
+        var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions()), Options.Create(new SentinelOptions()));
+        var harmless = NewCase("CASE-1", "t", ThreatVerdict.Malicious, "evil-c2.net", null) with
+        {
+            Status = CaseStatus.Closed,
+            Resolution = new CaseResolution(CaseClassification.FalsePositive, "Newsletter [link](http://x)", "ana@corp.local", DateTimeOffset.UtcNow)
+        };
+
+        Assert.False(harmless.AssertsMaliciousActivity);
+        Assert.DoesNotContain("\"indicator\"", Encoding.UTF8.GetString(StixBundleBuilder.Build(harmless, policy)));
+        var comment = SentinelSoarClient.BuildIncidentCommentMarkdown(harmless, null);
+        Assert.Contains("**Closed as FalsePositive** by ana@corp.local: Newsletter", comment);
+        Assert.DoesNotContain("[link]", comment);
+    }
+
+    [Fact]
+    public async Task ChamberAudit_RecordsWhoActedAndFromWhere()
+    {
+        using var client = await SignInAsync("root@corp.local", NineLivesRoles.PlatformAdmin);
+        var id = await SeedAsync("Audit identity");
+        using var launched = await client.PostAsJsonAsync(
+            "/api/v1/chambers/launch", new LaunchChamberRequest(id, null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+        var chamber = (await launched.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.ChamberId;
+        await client.PostAsync($"/api/v1/chambers/{chamber}/quarantine", null);
+        await client.PostAsync($"/api/v1/chambers/{chamber}/burn", null);
+
+        var entries = (await Store.GetAuditEntriesAsync(100, 0)).Where(e => e.ResourceId == chamber).ToList();
+
+        Assert.Equal(["chamber.launch", "chamber.quarantine", "chamber.burn"], entries.Select(e => e.Action));
+        Assert.All(entries, e => Assert.Equal(("root@corp.local", NineLivesRoles.PlatformAdmin, "DevBootstrap"), (e.Actor, e.ActorRole, e.AuthMethod)));
+        Assert.All(entries, e => Assert.NotEqual("127.0.0.1", e.SourceIp));
+    }
+
+    [Fact]
+    public async Task OversizedInput_IsRejected()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/cases",
+            new CreateCaseRequest("Big", new string('x', 1024 * 1024 + 1), null, null, RunCyberbro: false, RunPhishingInspection: false),
+            NineLivesJsonContext.Default.CreateCaseRequest);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public void CasesStoredBeforeThisRelease_StillLoad()
+    {
+        var stored = JsonSerializer.Serialize(NewCase("CASE-OLD", "t", ThreatVerdict.Benign, "x.net", null), NineLivesJsonContext.Default.InvestigationCase);
+        Assert.Contains("\"status\":\"Open\"", stored);
+
+        var loaded = JsonSerializer.Deserialize(stored, NineLivesJsonContext.Default.InvestigationCase)!;
+
+        Assert.Equal((CaseStatus.Open, null, null), (loaded.Status, loaded.AssignedTo, loaded.Resolution));
+    }
+
+    public void Dispose() => _factory.Dispose();
+
+    private IAuditAndCaseStore Store => _factory.Services.GetRequiredService<IAuditAndCaseStore>();
+
+    private async Task<string> SeedAsync(
+        string title,
+        ThreatVerdict verdict = ThreatVerdict.Suspicious,
+        string ioc = "seed.example",
+        int? incidentNumber = null,
+        int risk = 90)
+    {
+        var id = $"CASE-{Guid.NewGuid().ToString("N")[..12]}";
+        await Store.SaveCaseAsync(NewCase(id, title, verdict, ioc, incidentNumber) with { RiskScore = risk });
+        return id;
+    }
+
+    private static InvestigationCase NewCase(string id, string title, ThreatVerdict verdict, string ioc, int? incidentNumber) => new(
+        id, title, "Manual", null, incidentNumber, null, null, null, "High", CaseStatus.Open, "seed@corp.local",
+        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 90, verdict, "raw", [new(IocType.Domain, ioc, ioc)], [], [], null, []);
+
+    private static async Task<InvestigationCase> PatchAsync(HttpClient client, string id, UpdateCaseRequest change)
+    {
+        using var response = await client.PatchAsync(
+            $"/api/v1/cases/{id}", JsonContent.Create(change, NineLivesJsonContext.Default.UpdateCaseRequest));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+    }
+
+    private async Task<HttpClient> SignInAsync(string email, string role)
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login", new DevLoginRequest(email, null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
+        var body = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!["token"]);
+        return client;
+    }
+
+    private sealed class ApiFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:EnableDevBootstrapAuth"] = "true"
+            }));
+        }
+    }
+}

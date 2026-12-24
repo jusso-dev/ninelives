@@ -17,21 +17,21 @@ internal static class ChamberTeardown
         DetonationChamber chamber,
         string provider,
         string reason,
-        string actor)
+        AuditActor actor)
     {
         var terminating = chamber with { Status = ChamberStatus.Terminating, BurnReason = reason };
         await store.SaveChamberAsync(terminating, CancellationToken.None).ConfigureAwait(false);
 
         // The reaper retries every 30 seconds; one ledger entry per failed burn is enough.
         var isBackgroundRetry = chamber.Status == ChamberStatus.Terminating &&
-                                actor.StartsWith("system:", StringComparison.Ordinal);
+                                actor.IsSystem;
         if (!isBackgroundRetry)
         {
             await store.AppendAuditAsync(
-                actor: actor,
-                actorRole: NineLivesRoles.DetonationOperator,
-                authMethod: "Internal",
-                sourceIp: "127.0.0.1",
+                actor: actor.Name,
+                actorRole: actor.Role,
+                authMethod: actor.AuthMethod,
+                sourceIp: actor.SourceIp,
                 action: "chamber.burn",
                 resourceType: "DetonationChamber",
                 resourceId: chamber.ChamberId,

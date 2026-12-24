@@ -377,7 +377,7 @@ public sealed class MicrosoftResponseTests
     }
 
     private static InvestigationCase NewCase(params ExtractedIoc[] iocs) => new(
-        "CASE-1", "Phish", "Manual", null, null, null, null, null, "High", "Open", "a",
+        "CASE-1", "Phish", "Manual", null, null, null, null, null, "High", CaseStatus.Open, "a",
         DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 90, ThreatVerdict.Malicious, "raw", iocs, [], [], null, []);
 
     private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role)
