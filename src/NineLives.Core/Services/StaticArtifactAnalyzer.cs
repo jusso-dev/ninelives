@@ -663,7 +663,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             if (carvedText.Contains(indicator, StringComparison.OrdinalIgnoreCase))
             {
-                matches.Add(indicator);
+                matches.Add(indicator.Trim());
             }
         }
 
