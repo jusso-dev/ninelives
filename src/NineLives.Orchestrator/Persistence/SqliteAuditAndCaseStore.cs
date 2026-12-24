@@ -345,6 +345,52 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
+    public async Task<(IReadOnlyList<AuditEntry> Entries, long TotalMatching)> SearchAuditAsync(AuditQuery query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        var filters = new List<string>();
+        var parameters = new List<SqliteParameter>();
+        if (!string.IsNullOrWhiteSpace(query.Outcome))
+        {
+            filters.Add("outcome = $outcome COLLATE NOCASE");
+            parameters.Add(new SqliteParameter("$outcome", query.Outcome.Trim()));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            // The details name what an entry is about, for example the case of a chamber
+            filters.Add("instr(lower(actor || ' ' || actor_role || ' ' || source_ip || ' ' || action || ' ' || resource_type || ':' || resource_id || ' ' || outcome || ' ' || details_json), $term)");
+            parameters.Add(new SqliteParameter("$term", query.Search.Trim().ToLowerInvariant()));
+        }
+
+        var where = filters.Count > 0 ? $"WHERE {string.Join(" AND ", filters)}" : string.Empty;
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.Parameters.AddRange(parameters);
+        cmd.CommandText = $"SELECT COUNT(*) FROM audit_ledger {where};";
+        var total = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
+
+        cmd.CommandText = $"""
+            SELECT sequence_id, entry_id, timestamp_utc, actor, actor_role, auth_method,
+                   source_ip, action, resource_type, resource_id, outcome, details_json,
+                   previous_hash, entry_hash
+            FROM audit_ledger {where}
+            ORDER BY sequence_id DESC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(query.Limit, 1, 1000));
+        var entries = new List<AuditEntry>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            entries.Add(ReadAuditEntry(reader));
+        }
+
+        return (entries, total);
+    }
+
     public async Task<IReadOnlyList<AuditEntry>> GetAuditEntriesAsync(
         int limit = 100,
         long? afterSequenceId = null,

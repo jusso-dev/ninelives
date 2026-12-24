@@ -1857,6 +1857,10 @@ th {
   word-break: break-word;
 }
 
+.output-tall {
+  max-height: calc(100vh - 12rem);
+}
+
 .mono {
   font-family: var(--font-mono);
   font-size: 0.78rem;

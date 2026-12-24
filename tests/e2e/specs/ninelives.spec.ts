@@ -706,6 +706,20 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('audit-body')).toContainText('Success');
     await page.getByTestId('audit-body').locator('tr').first().click();
     await expect(page.getByTestId('audit-body')).toContainText('Previous Hash');
+
+    // The search covers the whole ledger, and details open without a mouse
+    await page.selectOption('#auditOutcomeFilter', 'all');
+    await page.fill('#auditFilter', 'PLATFORM.startup');
+    await expect(page.locator('#auditPageInfo')).toHaveText('Showing the newest 1 of 1 matching entries.');
+    await expect(page.getByTestId('audit-body')).toContainText('platform.startup');
+    const details = page.getByRole('button', { name: /Details of entry \d+/ });
+    await details.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('audit-body')).toContainText('isNativeAot');
+    await expect(details).toBeFocused();
+    await expect(details).toHaveAttribute('aria-expanded', 'true');
+    await page.fill('#auditFilter', 'no such entry');
+    await expect(page.getByTestId('audit-body')).toContainText('No matching audit entries.');
   });
 
   test('Journey 11 — PlatformAdmin Workspace Quarantine, Access Lockout, Release & Burn Controls', async ({

@@ -78,6 +78,10 @@ public interface IAuditAndCaseStore
         CancellationToken ct = default);
 
     Task<IReadOnlyList<AuditEntry>> GetAuditEntriesAsync(int limit = 100, long? afterSequenceId = null, CancellationToken ct = default);
+
+    /// <summary>Finds the newest matching entries in the whole ledger, and counts all that match.</summary>
+    Task<(IReadOnlyList<AuditEntry> Entries, long TotalMatching)> SearchAuditAsync(AuditQuery query, CancellationToken ct = default);
+
     /// <summary>Re-reads and verifies every entry.</summary>
     Task<AuditVerificationResult> VerifyAuditChainAsync(CancellationToken ct = default);
 

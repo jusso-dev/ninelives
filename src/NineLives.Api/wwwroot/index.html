@@ -726,11 +726,12 @@
               <p class="deck-sub" id="auditHealthNote">Immutable SHA-256 hash-chained operational audit ledger. Click any row to inspect chain linkage and metadata.</p>
             </header>
             <div class="toolbar-controls">
-              <input type="search" id="auditFilter" class="filter-input" placeholder="Search actor or action..." aria-label="Filter audit entries">
+              <input type="search" id="auditFilter" class="filter-input" placeholder="Search the whole ledger..." aria-label="Search audit entries">
               <select id="auditOutcomeFilter" class="filter-select" aria-label="Filter audit entries by outcome">
                 <option value="all">All outcomes</option>
                 <option value="Success">Success</option>
                 <option value="Denied">Denied</option>
+                <option value="Partial">Partial</option>
                 <option value="Degraded">Degraded</option>
                 <option value="Failed">Failed</option>
               </select>
@@ -754,6 +755,10 @@
               </thead>
               <tbody id="auditBody" data-testid="audit-body"></tbody>
             </table>
+          </div>
+          <div class="table-foot">
+            <span class="cell-sub" id="auditPageInfo" role="status"></span>
+            <button class="btn btn-secondary btn-sm hidden" id="loadMoreAuditBtn" type="button">Load More</button>
           </div>
         </section>
 

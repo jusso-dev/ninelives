@@ -31,6 +31,32 @@ public sealed class OperationsTests : IDisposable
     // =========================================================================
 
     [Fact]
+    public async Task AuditSearch_CoversTheWholeLedgerAndNotOnlyTheNewestEntries()
+    {
+        await using var store = new SqliteAuditAndCaseStore(
+            Options.Create(new StorageOptions { SqliteConnectionString = "Data Source=:memory:", AuditLogExportPath = string.Empty }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+        Task Append(string actor, string action, string outcome, string details = "{}") =>
+            store.AppendAuditAsync(actor, "SocAnalyst", "SAML2", "203.0.113.7", action, "Case", "CASE-1", outcome, details);
+        await Append("ana@contoso.com", "case.update", "Success", """{"caseId":"CASE-77%"}""");
+        for (var i = 0; i < 150; i++)
+        {
+            await Append("bob@contoso.com", "case.create", i % 50 == 0 ? "Denied" : "Success");
+        }
+
+        var (byActor, actorTotal) = await store.SearchAuditAsync(new AuditQuery("ANA@"));
+        var (denied, deniedTotal) = await store.SearchAuditAsync(new AuditQuery(Outcome: "denied", Limit: 2));
+        var (byDetail, _) = await store.SearchAuditAsync(new AuditQuery("case-77%"));
+        var (everything, total) = await store.SearchAuditAsync(new AuditQuery());
+
+        Assert.Equal((1L, 1L), (actorTotal, Assert.Single(byActor).SequenceId));
+        Assert.Equal((3L, 2), (deniedTotal, denied.Count));
+        Assert.True(denied[0].SequenceId > denied[1].SequenceId);
+        Assert.Single(byDetail);
+        Assert.Equal((151L, 100, 151L), (total, everything.Count, everything[0].SequenceId));
+        Assert.Equal(0, (await store.SearchAuditAsync(new AuditQuery("_ob@"))).TotalMatching); // no wildcards
+    }
+
+    [Fact]
     public async Task Shipping_SendsEveryEntryOnceAndResumesAfterAnOutage()
     {
         var azure = new FakeAzure();

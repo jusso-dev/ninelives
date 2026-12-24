@@ -42,7 +42,7 @@
    - Filter by verdict via the dropdown or CrowdStrike-style facet pills (`All`, `Malicious`, `Suspicious`, `Benign`, `Unknown`).
    - Click any case row or **Inspect** to open the 5-tab **Case Inspector Drawer** (`Overview`, `Indicators`, `Evidence & Sandboxes`, `Exposure & Response`, `Raw JSON`), copy Case JSON, and copy individual defanged IoCs.
 4. **Compliance & Audit Ledger Verification**
-   - Search audit entries by actor, role, action, resource, or outcome (`#auditFilter`) and filter by outcome (`Success`, `Denied`, `Degraded`, `Failed`).
+   - Search the whole ledger by actor, role, address, action, resource or details (`#auditFilter`) and filter by outcome (`Success`, `Denied`, `Partial`, `Degraded`, `Failed`).
    - Click any audit row to expand `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, full `Entry Hash (SHA-256)`, and `Event Metadata`.
    - Click any truncated hash button to copy the full 64-character SHA-256 hash.
    - Click **Verify Chain** (`GET /api/v1/audit/verify`) to cryptographically re-verify every row in SQLite.

@@ -95,7 +95,11 @@ public sealed record ChamberAccessTokenResponse(
 public sealed record AuditQueryResponse(
     IReadOnlyList<AuditEntry> Entries,
     int TotalReturned,
-    AuditVerificationResult ChainHealth);
+    AuditVerificationResult ChainHealth,
+    long TotalMatching);
+
+/// <param name="Search">Text that any field of an entry contains, whatever its case.</param>
+public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100);
 
 public sealed record HealthStatusResponse(
     string Service,

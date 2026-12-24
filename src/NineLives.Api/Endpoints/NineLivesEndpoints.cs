@@ -1033,6 +1033,8 @@ public static partial class NineLivesEndpoints
             IAuditAndCaseStore store,
             int? limit,
             long? afterSequenceId,
+            string? q,
+            string? outcome,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditRead))
@@ -1040,9 +1042,17 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 100, 1, 1000), afterSequenceId, ct);
+            var count = Math.Clamp(limit ?? 100, 1, 1000);
             var health = await store.GetRecentAuditVerificationAsync(TimeSpan.Zero, ct);
-            return Results.Ok(new AuditQueryResponse(entries, entries.Count, health));
+            if (afterSequenceId is not null)
+            {
+                // Reading the ledger page by page, oldest first
+                var page = await store.GetAuditEntriesAsync(count, afterSequenceId, ct);
+                return Results.Ok(new AuditQueryResponse(page, page.Count, health, health.TotalEntries));
+            }
+
+            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, count), ct);
+            return Results.Ok(new AuditQueryResponse(entries, entries.Count, health, matching));
         });
 
         app.MapGet("/api/v1/audit/verify", async (

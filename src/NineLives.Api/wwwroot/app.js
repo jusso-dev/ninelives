@@ -4,6 +4,8 @@
   const MAX_SAMPLE_BYTES = 25 * 1024 * 1024;
   const CASE_PAGE_SIZE = 50;
   const MAX_CASES_SHOWN = 200;
+  const AUDIT_PAGE_SIZE = 100;
+  const MAX_AUDIT_SHOWN = 1000;
   const REFRESH_INTERVAL_MS = 30_000;
   const STATUS_LABELS = { Open: "Open", InProgress: "In progress", Closed: "Closed" };
   const CLASSIFICATION_LABELS = {
@@ -35,6 +37,9 @@
   let casesLoadedAt = null;
   let drawerRequest = 0;
   let cachedAuditEntries = [];
+  let auditMatching = 0;
+  let auditPageSize = AUDIT_PAGE_SIZE;
+  let auditRequest = 0;
   let cachedChainHealth = null;
   let cachedRbacMatrix = null;
   let expandedAuditSeqs = new Set();
@@ -233,7 +238,7 @@
     span.textContent = outcome || "Unknown";
     if (outcome === "Success") span.classList.add("pill-ok");
     else if (outcome === "Denied" || outcome === "Failed") span.classList.add("pill-danger");
-    else if (outcome === "Degraded") span.classList.add("pill-warn");
+    else if (outcome === "Degraded" || outcome === "Partial") span.classList.add("pill-warn");
     return span;
   }
 
@@ -1563,7 +1568,7 @@
       rawSection.appendChild(rawHeading);
 
       const pre = document.createElement("pre");
-      pre.className = "output";
+      pre.className = "output output-tall";
       pre.textContent = JSON.stringify(caseData, null, 2);
       rawSection.appendChild(pre);
       body.appendChild(rawSection);
@@ -1744,6 +1749,9 @@
     setText("kpiTotalCases", "0");
     setText("kpiCasesSub", "0 malicious or suspicious");
     cachedAuditEntries = [];
+    auditMatching = 0;
+    auditPageSize = AUDIT_PAGE_SIZE;
+    auditRequest++;
     cachedChainHealth = null;
     cachedRbacMatrix = null;
     expandedAuditSeqs = new Set();
@@ -1800,6 +1808,8 @@
     setText("navChambersCount", "0");
     setText("navCasesCount", "0");
     setText("navAuditCount", "0");
+    setText("auditPageInfo", "");
+    setVisible("loadMoreAuditBtn", false);
     setText("auditHealthNote", "Immutable SHA-256 hash-chained operational audit ledger. Click any row to inspect chain linkage and metadata.");
     updateAccountPopover();
     updateKpiStrip();
@@ -2440,19 +2450,16 @@
     const tbody = el("auditBody");
     if (!tbody) return;
 
-    const filter = (el("auditFilter")?.value || "").trim().toLowerCase();
-    const outcomeFilter = el("auditOutcomeFilter")?.value || "all";
-
-    const visible = cachedAuditEntries.filter((e) => {
-      if (outcomeFilter !== "all" && e.outcome !== outcomeFilter) return false;
-      if (!filter) return true;
-      return `${e.actor} ${e.actorRole} ${e.action} ${e.resourceType} ${e.resourceId} ${e.outcome}`
-        .toLowerCase()
-        .includes(filter);
-    });
+    const more = auditMatching > MAX_AUDIT_SHOWN && cachedAuditEntries.length >= MAX_AUDIT_SHOWN
+      ? " Narrow the search to see the rest, or export the ledger."
+      : "";
+    setText("auditPageInfo", cachedAuditEntries.length
+      ? `Showing the newest ${cachedAuditEntries.length} of ${auditMatching} matching entries.${more}`
+      : "");
+    setVisible("loadMoreAuditBtn", cachedAuditEntries.length < Math.min(auditMatching, MAX_AUDIT_SHOWN));
 
     tbody.replaceChildren();
-    if (!visible.length) {
+    if (!cachedAuditEntries.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 7;
@@ -2463,7 +2470,7 @@
       return;
     }
 
-    for (const entry of visible) {
+    for (const entry of cachedAuditEntries) {
       const tr = document.createElement("tr");
       tr.className = "is-clickable";
       tr.addEventListener("click", () => {
@@ -2472,12 +2479,22 @@
         } else {
           expandedAuditSeqs.add(entry.sequenceId);
         }
+        const byKeyboard = tr.contains(document.activeElement);
         renderAuditTable();
+        // Rendering replaces the rows, so return keyboard focus to the one that was opened
+        if (byKeyboard) tbody.querySelector(`[data-seq="${entry.sequenceId}"]`)?.focus();
       });
 
+      // A real button, so that the details can be opened without a mouse. Its click reaches the row.
       const seqTd = document.createElement("td");
-      seqTd.className = "mono";
-      seqTd.textContent = String(entry.sequenceId);
+      const seqBtn = document.createElement("button");
+      seqBtn.type = "button";
+      seqBtn.className = "hash-btn";
+      seqBtn.dataset.seq = String(entry.sequenceId);
+      seqBtn.setAttribute("aria-expanded", String(expandedAuditSeqs.has(entry.sequenceId)));
+      seqBtn.setAttribute("aria-label", `Details of entry ${entry.sequenceId}`);
+      seqBtn.textContent = String(entry.sequenceId);
+      seqTd.appendChild(seqBtn);
 
       const timeTd = document.createElement("td");
       timeTd.className = "mono col-time";
@@ -2539,13 +2556,22 @@
   }
 
   async function loadAudit(announceResult = false) {
+    const request = ++auditRequest;
     try {
       // The button promises a check of every entry. A routine refresh only checks what was added since the last one.
       if (announceResult) await apiFetch("/api/v1/audit/verify");
-      const data = await apiFetch("/api/v1/audit?limit=100");
+      const query = new URLSearchParams({ limit: String(auditPageSize) });
+      const search = (el("auditFilter")?.value || "").trim();
+      const outcome = el("auditOutcomeFilter")?.value || "all";
+      if (search) query.set("q", search);
+      if (outcome !== "all") query.set("outcome", outcome);
+      const data = await apiFetch(`/api/v1/audit?${query}`);
+      // A slow answer to an earlier search must not replace the current one
+      if (request !== auditRequest) return;
       cachedAuditEntries = data.entries || [];
+      auditMatching = data.totalMatching || 0;
       cachedChainHealth = data.chainHealth || null;
-      setText("navAuditCount", String(cachedAuditEntries.length));
+      setText("navAuditCount", String(cachedChainHealth?.totalEntries ?? 0));
 
       const chainPill = el("chainPill");
       if (chainPill) {
@@ -2924,8 +2950,20 @@
     return loadCases();
   });
   el("chamberStatusFilter")?.addEventListener("change", renderChambersTable);
-  el("auditFilter")?.addEventListener("input", renderAuditTable);
-  el("auditOutcomeFilter")?.addEventListener("change", renderAuditTable);
+  const applyAuditFilters = () => {
+    auditPageSize = AUDIT_PAGE_SIZE;
+    return loadAudit();
+  };
+  let auditSearchTimer = 0;
+  el("auditFilter")?.addEventListener("input", () => {
+    window.clearTimeout(auditSearchTimer);
+    auditSearchTimer = window.setTimeout(applyAuditFilters, 250);
+  });
+  el("auditOutcomeFilter")?.addEventListener("change", applyAuditFilters);
+  el("loadMoreAuditBtn")?.addEventListener("click", () => {
+    auditPageSize = Math.min(auditPageSize * 2, MAX_AUDIT_SHOWN);
+    return loadAudit();
+  });
   el("rbacFilter")?.addEventListener("input", renderRbacMatrix);
 
   el("devLoginBtn").addEventListener("click", async () => {
