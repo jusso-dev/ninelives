@@ -146,6 +146,22 @@ public sealed class SentinelIntegrationTests
     }
 
     [Fact]
+    public async Task Ingest_WhenEveryOtherCheckFails_StillTriagesAndReportsTheIncident()
+    {
+        var sentinel = new FakeSentinel();
+        await using var factory = new ApiFactory(sentinel, failing: new FailingChecks());
+        var (store, workflow) = Services(factory);
+
+        var response = await workflow.HandleSentinelIncidentAsync(Incident("evil-c2.sbs"), Playbook, "203.0.113.9");
+
+        var stored = (await store.GetCaseAsync(response.Case.CaseId))!;
+        Assert.NotNull(stored.TriagedAtUtc);
+        Assert.Equal("Enrichment failed. The log has the details.", stored.CyberbroReport!.ErrorMessage);
+        Assert.Equal("The search failed. The log has the details.", stored.Exposure!.ErrorMessage);
+        Assert.Contains("Enrichment failed", Assert.Single(sentinel.Comments));
+    }
+
+    [Fact]
     public async Task Ingest_AfterARestartInTheMiddle_FinishesTheStoredCase()
     {
         await using var factory = new ApiFactory(new FakeSentinel());
@@ -281,6 +297,24 @@ public sealed class SentinelIntegrationTests
         url, null, [], [], null, null, null, null, false, 200, [new string('f', 250)], 80, verdict, DateTimeOffset.UtcNow);
 
     /// <summary>A link that keeps the connection open until the triage time limit.</summary>
+    /// <summary>Checks with a bug that nobody foresaw.</summary>
+    private sealed class FailingChecks : ICyberbroClient, IDefenderClient
+    {
+        public bool IsEnabled => true;
+
+        public Task<CyberbroAnalysisReport> AnalyzeAsync(string rawText, IReadOnlyList<string>? engines = null, CancellationToken ct = default) =>
+            throw new UriFormatException("unforeseen");
+
+        public Task<DefenderExposure> HuntAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default) =>
+            throw new UriFormatException("unforeseen");
+
+        public DefenderBlockOptionsResponse GetBlockOptions(InvestigationCase investigationCase) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<DefenderIndicatorBlock>> BlockAsync(
+            InvestigationCase investigationCase, IReadOnlyList<string> indicators, string reason, string actor, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class HangingInspector(Action onStart) : IPhishingInspector
     {
         public async Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default)
@@ -334,7 +368,7 @@ public sealed class SentinelIntegrationTests
         }
     }
 
-    private sealed class ApiFactory(FakeSentinel sentinel, IPhishingInspector? inspector = null) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(FakeSentinel sentinel, IPhishingInspector? inspector = null, FailingChecks? failing = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -347,7 +381,7 @@ public sealed class SentinelIntegrationTests
                 ["Cyberbro:Enabled"] = "false",
                 ["Defender:ProtectedDomains:0"] = "contoso.com",
                 ["Sentinel:Enabled"] = "true",
-                ["Sentinel:TriageTimeoutSeconds"] = "2",
+                ["Sentinel:TriageTimeoutSeconds"] = "1",
                 ["Sentinel:TenantId"] = "tenant",
                 ["Sentinel:ClientId"] = "client",
                 ["Sentinel:ClientSecret"] = "secret",
@@ -359,6 +393,12 @@ public sealed class SentinelIntegrationTests
                 if (inspector is not null)
                 {
                     services.AddSingleton(inspector);
+                }
+
+                if (failing is not null)
+                {
+                    services.AddSingleton<ICyberbroClient>(failing);
+                    services.AddSingleton<IDefenderClient>(failing);
                 }
             });
         }

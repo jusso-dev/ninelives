@@ -406,10 +406,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             return await _cyberbroClient.AnalyzeAsync(investigationCase.RawInput, null, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
+            // One check that fails, for whatever reason, must not cost the incident the results of the others
             return new CyberbroAnalysisReport(
-                string.Empty, Completed: false, [], [], 0, 0, DateTimeOffset.UtcNow, "Enrichment did not finish in time.");
+                string.Empty, Completed: false, [], [], 0, 0, DateTimeOffset.UtcNow, Explain(ex, "Enrichment", investigationCase.CaseId));
         }
     }
 
@@ -424,10 +425,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             return await _defenderClient.HuntAsync(investigationCase, actor, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
-            return new DefenderExposure(DateTimeOffset.UtcNow, actor, 0, 0, 0, Truncated: false, [], "The search did not finish in time.");
+            return new DefenderExposure(DateTimeOffset.UtcNow, actor, 0, 0, 0, Truncated: false, [], Explain(ex, "The search", investigationCase.CaseId));
         }
+    }
+
+    private string Explain(Exception exception, string check, string caseId)
+    {
+        if (exception is OperationCanceledException)
+        {
+            return $"{check} did not finish in time.";
+        }
+
+        _logger.LogError(exception, "{Check} failed for case {CaseId}; continuing triage.", check, caseId);
+        return $"{check} failed. The log has the details.";
     }
 
     public async Task<InvestigationCase?> UpdateCaseAsync(
