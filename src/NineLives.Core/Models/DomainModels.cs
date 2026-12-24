@@ -321,12 +321,17 @@ public sealed record StaticArtifactAnalysisResult(
     EmailSummary? Email = null,
     string? ContainedIn = null,
     IReadOnlyList<StaticArtifactAnalysisResult>? Attachments = null,
-    string? CaseId = null)
+    string? CaseId = null,
+    IReadOnlyList<RiskReason>? Reasons = null)
 {
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
         (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });
 }
+
+/// <summary>Something that raised the risk of a file and is not a rule, such as a form that sends a password to another site.</summary>
+/// <param name="Text">Also one of the findings.</param>
+public sealed record RiskReason(int Points, string Text);
 
 /// <param name="Authentication">What the receiving server found out about the sender, for example "spf=fail dmarc=fail".</param>
 public sealed record EmailSummary(string From, string? ReplyTo, string Subject, string Authentication);

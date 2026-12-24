@@ -10,6 +10,9 @@ namespace NineLives.Core.Services;
 internal sealed record PageEvidence(
     int Score, IReadOnlyList<string> Findings, string? RefreshTarget, string? NoteIfLast = null, StaticArtifactAnalysisResult? Download = null)
 {
+    /// <summary>The findings that the score consists of.</summary>
+    public IReadOnlyList<RiskReason> Reasons { get; init; } = [];
+
     /// <summary>
     /// Phishing pages send their victim on to the genuine site afterwards. The page behind a redirect must not make up
     /// for the one in front of it.
@@ -39,7 +42,13 @@ internal static partial class PageInspector
     {
         var page = HtmlReader.Read(html);
         var findings = new List<string>();
-        var score = 0;
+        var reasons = new List<RiskReason>();
+        void Count(int points, string finding)
+        {
+            findings.Add(finding);
+            reasons.Add(new RiskReason(points, finding));
+        }
+
         var hidden = EncodedText.Decode(html);
         var visible = CountVisibleText(html, out var commentLength);
         var redirect = visible <= MaxRedirectPageText ? FindScriptRedirect(html, hidden.Text) : null;
@@ -53,8 +62,7 @@ internal static partial class PageInspector
             var revealed = HtmlReader.Read(hidden.Text);
             if (revealed.AsksForPassword && !page.AsksForPassword)
             {
-                score += 30;
-                findings.Add("The page hides its password form in encoded text, which keeps it from filters.");
+                Count(30, "The page hides its password form in encoded text, which keeps it from filters.");
             }
 
             page = page with
@@ -83,15 +91,13 @@ internal static partial class PageInspector
                  (title.Equals("Sign in to your account", StringComparison.OrdinalIgnoreCase) && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase)));
             if (copiesMicrosoft)
             {
-                score += 60;
-                findings.Add($"The page asks for a password and copies Microsoft's sign-in page, but {owner} does not belong to Microsoft.");
+                Count(60, $"The page asks for a password and copies Microsoft's sign-in page, but {owner} does not belong to Microsoft.");
             }
             else if (brand is not null)
             {
                 // Forums show a password field on every page, so a brand in the title alone is not enough
                 var isSignIn = SignInWords().IsMatch(title);
-                score += isSignIn ? 50 : 20;
-                findings.Add($"The page asks for a password and names '{brand}' in its title, but {owner} does not belong to it.");
+                Count(isSignIn ? 50 : 20, $"The page asks for a password and names '{brand}' in its title, but {owner} does not belong to it.");
             }
             else
             {
@@ -103,18 +109,17 @@ internal static partial class PageInspector
                 .FirstOrDefault(host => host.Length > 0 && PhishingInspector.GetRegistrableDomain(host) != site);
             if (recipient is not null && !WellKnownDomains.Contains(recipient))
             {
-                score += 25;
-                findings.Add($"The page sends what is entered to another site, '{recipient}'.");
+                Count(25, $"The page sends what is entered to another site, '{recipient}'.");
             }
         }
 
         if (RunDialog().IsMatch(html) && CommandInterpreter().IsMatch(html) && ClipboardWrite().IsMatch(html))
         {
-            score += 60;
-            findings.Add($"The page copies a command and tells the visitor to run it with Win+R, a trick known as {ClickFix}.");
+            Count(60, $"The page copies a command and tells the visitor to run it with Win+R, a trick known as {ClickFix}.");
         }
 
         // The evidence is here, wherever the page leads afterwards
+        var score = reasons.Sum(r => r.Points);
         if (redirect is not null && page.Refresh is null && (score > 0 || page.AsksForPassword || html.Length - commentLength > MaxRedirectPageCode))
         {
             findings.Add($"A script on the page can send its visitor on to '{redirect}'. This was not followed.");
@@ -126,7 +131,10 @@ internal static partial class PageInspector
             html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.Contains(address.SafeHost());
         return new PageEvidence(score, findings, page.Refresh ?? redirect, needsScripts
             ? $"The page shows next to nothing without its scripts, which were not run, so what a visitor sees {AnalysisGap.Marker}."
-            : null);
+            : null)
+        {
+            Reasons = reasons
+        };
     }
 
     /// <summary>Reads "5; url=https://...". Returns null when a visitor would have time to read the page first.</summary>

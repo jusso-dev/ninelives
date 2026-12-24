@@ -216,6 +216,33 @@ public sealed class AnalysisGapTests
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_200_000_000);
     }
 
+    /// <summary>
+    /// An analyst sees the rules and the other reasons as the explanation of the verdict, so nothing else may count. Links in
+    /// a file are the one exception, which can never decide on their own.
+    /// </summary>
+    [Theory]
+    [InlineData("a.html", "<!doctype html><title>Microsoft - Sign in</title><form action='https://collect.sign-in.cfd/p'><input type=password></form>")]
+    [InlineData("a.html", "<!doctype html><script>document.write(atob('PGZvcm0gYWN0aW9uPSJodHRwczovL2NvbGxlY3Quc2lnbi1pbi5jZmQvcCI+PGlucHV0IHR5cGU9cGFzc3dvcmQ+PC9mb3JtPg=='))</script>")]
+    [InlineData("a.doc", "{\\rtf1 {\\object{\\*\\objdata 0105{\\*\\x 00}00}}}")]
+    [InlineData("a.bat", "@echo off\r\nset a=msh\r\n%a%ta.exe b\r\n")]
+    [InlineData("a.txt", "<html><script>var a = 1;</script></html>")]
+    [InlineData("a.vbe", "#@~^AAAA==abc^#~@")]
+    [InlineData("a.eml", "From: \"PayPal\" <a@b.example>\nTo: c@d.example\nSubject: x\nAuthentication-Results: dmarc=fail\n\nHello")]
+    [InlineData("a.zip", "")]
+    public void EveryPointOfTheRisk_IsExplained(string name, string content)
+    {
+        var points = new Dictionary<string, int> { ["Critical"] = 35, ["High"] = 25, ["Medium"] = 15, ["Low"] = 5 };
+        var result = Analyzer.Analyze(name, name == "a.zip" ? File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", "archive-5.rar")).AsSpan() : Encoding.Latin1.GetBytes(content));
+
+        Assert.All(result.WithAttachments(), file =>
+        {
+            var links = file.CarvedIocs.Any(i => i.Type is IocType.Url or IocType.IpAddress) && file.Email is null ? 10 : 0;
+            Assert.InRange(file.RiskScore, 0, Math.Min(100, file.MatchedRules.Sum(r => points[r.Severity]) + (file.Reasons ?? []).Sum(r => r.Points) + links));
+            Assert.All(file.Reasons ?? [], reason => Assert.Contains(reason.Text, file.Findings));
+        });
+        Assert.True(name == "a.zip" || result.RiskScore >= 25);
+    }
+
     /// <summary>LibreOffice describes the document in a part that is neither a page nor a file of its own.</summary>
     [Fact]
     public void DescriptionOfADocument_IsNotAFileInIt()

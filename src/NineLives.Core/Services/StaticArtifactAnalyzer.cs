@@ -274,7 +274,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
+        var reasons = new List<RiskReason>();
         var riskScore = 0;
+        void Count(int points, string finding)
+        {
+            riskScore += points;
+            findings.Add(finding);
+            reasons.Add(new RiskReason(points, finding));
+        }
 
         foreach (var match in steps.Run(() => EvaluateRules(types, safeFileName, searchable).Concat(CheckLinks(office.Links)).ToList(), []))
         {
@@ -297,15 +304,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 findings.Add(Describe(match));
             }
 
-            riskScore += 15;
-            findings.Add($"The script breaks up words such as '{ArchiveInspector.Printable(disguised[0].MatchedIndicators[0])}', which keeps them from filters.");
+            Count(15, $"The script breaks up words such as '{ArchiveInspector.Printable(disguised[0].MatchedIndicators[0])}', which keeps them from filters.");
         }
 
         // High entropy finding (packed, obfuscated, or encrypted payload)
         if (isHighEntropy && !IsCompressedFormat(detectedType))
         {
-            riskScore += 15;
-            findings.Add($"High Shannon entropy ({entropy:F2} bits/byte >= {HighEntropyThreshold:F1}) indicates packed, compressed, or encrypted content.");
+            Count(15, $"High Shannon entropy ({entropy:F2} bits/byte >= {HighEntropyThreshold:F1}) indicates packed, compressed, or encrypted content.");
         }
 
         // Old documents end with an archive when there is one in them, and a PDF can have one as an attachment, with more
@@ -313,21 +318,18 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var isAttached = detectedType == PdfType && types is [_, ArchiveFiles.Zip] && !ArchiveFiles.IsZipToTheEnd(content);
         if (types.Count > 1 && !isAttached && (detectedType is ImageType or MediaType or FontType or PdfType or "Plain Text" || types.Any(t => t != detectedType && t != ArchiveFiles.Zip)))
         {
-            riskScore += 25;
-            findings.Add($"The file is {string.Join(" and ", types.Skip(1).Select(t => $"of the type '{t}'"))} at the same time as it is of the type '{detectedType}', so programs disagree about what it contains.");
+            Count(25, $"The file is {string.Join(" and ", types.Skip(1).Select(t => $"of the type '{t}'"))} at the same time as it is of the type '{detectedType}', so programs disagree about what it contains.");
         }
 
         if (office.Evasion is { } evasion)
         {
-            riskScore += 25;
-            findings.Add(evasion);
+            Count(25, evasion);
         }
 
         // File extension vs magic-byte masquerading detection
         if (IsExtensionMasquerading(safeFileName, detectedType))
         {
-            riskScore += 25;
-            findings.Add($"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
+            Count(25, $"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
         findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap }.OfType<string>());
@@ -353,8 +355,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         if (isScript && code.Contains("#@~^", StringComparison.Ordinal))
         {
-            riskScore += 25;
-            findings.Add($"The script is encoded, so that only Windows can read it, and what it does {AnalysisGap.Marker}.");
+            Count(25, $"The script is encoded, so that only Windows can read it, and what it does {AnalysisGap.Marker}.");
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
@@ -380,8 +381,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         if ((isPage || detectedType is JavaScriptType or PdfType) && (hidden.HoldsPage || hiddenIocs.Any(ioc => ioc.Type == IocType.Url)))
         {
-            riskScore += 20;
-            findings.Add("The file hides a web page or an address in encoded text, which keeps it from filters.");
+            Count(20, "The file hides a web page or an address in encoded text, which keeps it from filters.");
         }
 
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
@@ -389,6 +389,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             var page = steps.Run(() => PageInspector.Inspect(pageText, new Uri("file:///")), new PageEvidence(0, [], null));
             riskScore += page.Score;
+            reasons.AddRange(page.Reasons);
             findings.AddRange(page.Findings);
             findings.AddRange(page.NoteIfLast is { } note ? [note] : []);
         }
@@ -420,7 +421,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             RiskScore: riskScore,
             Verdict: VerdictOf(riskScore, findings, contained.Results),
             AnalyzedAtUtc: analyzedAt,
-            Attachments: contained.Results.Count > 0 ? [.. contained.Results.Take(MaxListedContents)] : null);
+            Attachments: contained.Results.Count > 0 ? [.. contained.Results.Take(MaxListedContents)] : null,
+            Reasons: reasons.Count > 0 ? reasons : null);
     }
 
     /// <summary>Internet shortcuts and invitations, whose icons, sounds and attachments are loaded without a click.</summary>
@@ -1172,7 +1174,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             var regexMatch = texts.Select(text => rule.RegexPattern.Match(text)).FirstOrDefault(match => match.Success);
             if (regexMatch is not null)
             {
-                matches.Add(regexMatch.Value);
+                matches.Add(LineLabel().Replace(regexMatch.Value, string.Empty).Trim());
             }
         }
 
@@ -1365,8 +1367,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "Office_Remote_Template_Or_Object",
             "High",
             "The Office document loads a template, object, frame or data from another server when it is opened.",
-            ["external attachedTemplate:", "external oleObject:", "external frame:", "external query:"],
-            MinimumMatches: 1),
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ExternalPartRegex()),
 
         new StaticYaraRule(
             "NL-YARA-017",
@@ -1481,6 +1484,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     [GeneratedRegex(@"(?:^|[""'=(]\s*|external \w+: |URI:)(?:search-ms|ms-msdt|ms-officecmd|ms-appinstaller):[^\s""'<>]{3,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ToolLinkRegex();
+
+    [GeneratedRegex(@"^external (?:attachedTemplate|oleObject|frame|query): .{0,300}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ExternalPartRegex();
+
+    /// <summary>What marks a line for a rule says no more than the description of the rule.</summary>
+    [GeneratedRegex(@"^(?:archive entry|office field|shortcut command|shortcut to a file share|remote desktop gets the drives|registry command|external (?=\w+: ))(?:: )?", RegexOptions.CultureInvariant)]
+    private static partial Regex LineLabel();
 
     [GeneratedRegex(@"^internal (?:attachedTemplate|oleObject|frame): ", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex InternalTarget();

@@ -1032,6 +1032,13 @@
           ruleId: `${rule.ruleId} ${rule.ruleName}`
         });
       }
+      for (const reason of artifact.reasons || []) {
+        reasons.push({
+          severity: reason.points >= 25 ? "High" : reason.points >= 15 ? "Medium" : "Low",
+          text: reason.text,
+          detail: artifact.fileName
+        });
+      }
     }
     for (const inspection of caseData.phishingInspections || []) {
       if (inspection.verdict !== "Malicious" && inspection.verdict !== "Suspicious") continue;
@@ -1112,9 +1119,10 @@
     section.dataset.testid = "verdict-reasons";
     const reasons = explainVerdict(caseData);
     if (reasons.length) section.appendChild(buildReasonList(reasons.slice(0, shown)));
-    else section.appendChild(createParagraph(caseData.verdict === "Unknown"
-      ? "Nothing that was checked allows a verdict."
-      : "Nothing that was checked speaks against this case."));
+    else section.appendChild(createParagraph({
+      Unknown: "Nothing that was checked allows a verdict.",
+      Benign: "Nothing that was checked speaks against this case."
+    }[caseData.verdict] || "The findings are listed under Evidence."));
     if (reasons.length > shown) section.appendChild(createParagraph(`${reasons.length - shown} more under Evidence.`));
 
     const email = (caseData.artifactAnalyses || []).find((artifact) => artifact.email)?.email;

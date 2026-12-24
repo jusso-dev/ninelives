@@ -68,18 +68,20 @@ public sealed partial class StaticArtifactAnalyzer
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
         var riskScore = matches.Sum(match => ScoreOf(match.Severity));
+        var reasons = new List<RiskReason>();
         if (matches.Count(match => match.RuleId.StartsWith("NL-MAIL-", StringComparison.Ordinal) && match.Severity == "High") > 1)
         {
             // Each has an innocent explanation on its own, such as a mailing list or a click counter. Two together do not.
-            riskScore += 15;
-            findings.Add("Several strong signs of phishing occur together.");
+            reasons.Add(new RiskReason(15, "Several strong signs of phishing occur together."));
         }
 
         if (rich.Evasion is { } evasion)
         {
-            riskScore += 25;
-            findings.Add(evasion);
+            reasons.Add(new RiskReason(25, evasion));
         }
+
+        riskScore += reasons.Sum(r => r.Points);
+        findings.AddRange(reasons.Select(r => r.Text));
 
         if (shares[false].FirstOrDefault() is { } ownShare)
         {
@@ -121,6 +123,7 @@ public sealed partial class StaticArtifactAnalyzer
         {
             // Padding an email until the analysis gives up must not make it look harmless
             riskScore = Math.Max(riskScore, ScoreOf("High"));
+            reasons.Add(new RiskReason(ScoreOf("High"), "The email has more parts than are analysed, which can hide one of them."));
             findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.");
         }
 
@@ -158,7 +161,8 @@ public sealed partial class StaticArtifactAnalyzer
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
             new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication),
-            Attachments: attachments);
+            Attachments: attachments,
+            Reasons: reasons.Count > 0 ? reasons : null);
     }
 
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
