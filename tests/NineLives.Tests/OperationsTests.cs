@@ -81,7 +81,8 @@ public sealed class OperationsTests : IDisposable
     [Fact]
     public async Task Verification_FindsNewTamperingAtOnceAndOldTamperingOnAFullCheck()
     {
-        var path = Database("verify");
+        using var database = new SharedMemoryDatabase();
+        var path = database.Name;
         using var store = OpenStore(path);
         await AppendAsync(store, 2500);
         Assert.Equal((true, 2500), Summarise(await store.GetRecentAuditVerificationAsync(TimeSpan.Zero)));
@@ -99,7 +100,8 @@ public sealed class OperationsTests : IDisposable
     [Fact]
     public async Task Verification_NoticesEntriesRemovedFromTheEnd()
     {
-        var path = Database("truncated");
+        using var database = new SharedMemoryDatabase();
+        var path = database.Name;
         using var store = OpenStore(path);
         await AppendAsync(store, 10);
         Execute(path, "DELETE FROM audit_ledger WHERE sequence_id > 7;");
@@ -118,7 +120,8 @@ public sealed class OperationsTests : IDisposable
     public async Task UnreadableTimestamp_IsReportedAsTamperingAndDoesNotStopShipping()
     {
         var azure = new FakeAzure();
-        var path = Database("timestamp");
+        using var database = new SharedMemoryDatabase();
+        var path = database.Name;
         await using var factory = new ApiFactory(azure, path);
         var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
         await AppendAsync(store, 5);
@@ -331,9 +334,29 @@ public sealed class OperationsTests : IDisposable
     private string Database(string name) => Path.Combine(_directory.FullName, $"{name}.db");
 
     private static SqliteAuditAndCaseStore OpenStore(string path) => new(
-        Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }),
+        Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(path), AuditLogExportPath = string.Empty }),
         new AuditHashChain(),
         NullLogger<SqliteAuditAndCaseStore>.Instance);
+
+    private static string ConnectionString(string pathOrName) => pathOrName.StartsWith("memory-", StringComparison.Ordinal)
+        ? $"Data Source={pathOrName};Mode=Memory;Cache=Shared"
+        : $"Data Source={pathOrName};Pooling=False";
+
+    /// <summary>A database that a second connection can tamper with, without writing to disk for every entry.</summary>
+    private sealed class SharedMemoryDatabase : IDisposable
+    {
+        private readonly SqliteConnection _keepAlive;
+
+        public SharedMemoryDatabase()
+        {
+            _keepAlive = new SqliteConnection(ConnectionString(Name));
+            _keepAlive.Open();
+        }
+
+        public string Name { get; } = $"memory-{Guid.NewGuid():N}";
+
+        public void Dispose() => _keepAlive.Dispose();
+    }
 
     private static (bool, long) Summarise(AuditVerificationResult result) => (result.IsValid, result.TotalEntries);
 
@@ -359,7 +382,7 @@ public sealed class OperationsTests : IDisposable
 
     private static void Execute(string path, string sql)
     {
-        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        using var connection = new SqliteConnection(ConnectionString(path));
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = sql;
@@ -426,7 +449,7 @@ public sealed class OperationsTests : IDisposable
             builder.UseEnvironment("Testing");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Storage:SqliteConnectionString"] = database is null ? "Data Source=:memory:" : $"Data Source={database};Pooling=False",
+                ["Storage:SqliteConnectionString"] = database is null ? "Data Source=:memory:" : ConnectionString(database),
                 ["Storage:AuditLogExportPath"] = string.Empty,
                 ["Kasm:DryRunMode"] = "true",
                 ["Cyberbro:Enabled"] = "false",

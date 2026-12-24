@@ -91,6 +91,7 @@ internal static class DatabaseMaintenance
                 // Needs exclusive access, so it fails while NineLives has the database open. Without this check the
                 // restore would replace the data under a running service.
                 command.CommandText = "PRAGMA journal_mode=DELETE;";
+                command.CommandTimeout = 1;
                 await command.ExecuteNonQueryAsync();
             }
 
