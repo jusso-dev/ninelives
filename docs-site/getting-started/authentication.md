@@ -45,7 +45,8 @@ NineLives supports **four** distinct authentication mechanisms depending on whet
 5. `Saml2ServiceProvider` validates:
    - Strict XML parsing (`DtdProcessing.Prohibit`, `XmlResolver = null`) blocking XXE / Billion Laughs.
    - Enveloped XMLDSig RSA-SHA256 signature over canonicalised XML (`xml-exc-c14n#`) verified strictly against pinned `Saml2:IdpSigningCertificatesPem` (blocking XSW 1–8 and rogue `<KeyInfo>` certs).
-   - `InResponseTo` correlation, `Conditions/@NotBefore` / `@NotOnOrAfter` clock skew, `AudienceRestriction`, and single-use `Assertion/@ID` replay cache.
+   - A `bearer` subject confirmation whose `Recipient` is this service's ACS URL, sent back by the browser that started the sign-in.
+   - `InResponseTo` correlation from the signed part of the response, `Conditions/@NotBefore` / `@NotOnOrAfter` clock skew, `AudienceRestriction`, and single-use `Assertion/@ID` replay cache.
    - Role resolution via `GroupToRoleMap`, `NineLives.*` App Role prefix, or direct valid role claim.
 6. **Fail-Closed Role Check (`RequireMappedRole=true`)**: If the user has **zero** matching Entra ID groups or App Roles, `/saml/acs` rejects the assertion with **HTTP `401 Unauthorized` (`SamlValidationFailed`)** and logs `saml.acs.rejected` instead of silently granting `DefaultRole`.
 7. On success, NineLives mints an **AES-256-GCM encrypted session token**, sets the `HttpOnly; Secure; SameSite=Lax; Path=/` cookie (`__Host-ninelives_session`), logs `saml.acs.authenticated`, and redirects (`302`) to the SOC Control Plane.

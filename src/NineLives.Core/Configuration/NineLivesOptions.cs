@@ -60,6 +60,13 @@ public sealed class Saml2Options
     public int AuthnRequestTtlMinutes { get; set; } = 10;
     public bool AllowIdpInitiated { get; set; } = false;
 
+    /// <summary>
+    /// Accepts a sign-in response only in the browser that started the sign-in. Otherwise an attacker could complete a
+    /// victim's sign-in with their own account and see what the victim enters. Not applied when cookies may travel over
+    /// plain HTTP, because browsers only send the cookie this needs over HTTPS.
+    /// </summary>
+    public bool RequireSameBrowser { get; set; } = true;
+
     public List<string> RoleAttributeNames { get; set; } =
     [
         "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",

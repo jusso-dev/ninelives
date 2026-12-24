@@ -122,6 +122,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
 
     expect(rejected.acsStatus, 'RequireMappedRole=true must reject unmapped SAML users with 401').toBe(401);
+    await expect(page.getByRole('heading', { name: 'Sign-in was refused' })).toBeVisible();
+    await expect(page.getByText('This account has no NineLives role')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign In Again' })).toHaveAttribute('href', '/saml/login');
 
     // Navigating to '/' must remain locked on the auth gate
     await page.goto('/');

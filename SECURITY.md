@@ -26,7 +26,7 @@ NineLives is built from the ground up as a **security-first** SOC detonation and
 | **XXE & Billion Laughs DoS** | All SAML XML parsing strictly enforces `DtdProcessing.Prohibit` and `XmlResolver = null` with bounded XML reader limits. |
 | **XML Signature Wrapping (XSW 1 to 8)** | Custom AOT-native Exclusive XML Canonicalisation (`http://www.w3.org/2001/10/xml-exc-c14n#`) and `XmlDsigVerifier` verify the exact referenced `<Assertion>` or `<Response>` element by unique `ID` attribute, reject duplicate IDs, and extract claims **only** from the cryptographically verified node. |
 | **Certificate Spoofing / Key Injection** | Embedded `<KeyInfo>` certificates in SAML assertions are never trusted blindly; signatures are verified strictly against operator-pinned X.509 certificates (`Saml2__IdpSigningCertificatesPem`). |
-| **Assertion Replay & CSRF** | Strict SP-initiated SSO (`Saml2__AllowIdpInitiated=false` by default), `InResponseTo` request ID tracking with bounded TTL, `Assertion/@ID` replay cache, and `NotBefore` / `NotOnOrAfter` clock-skew enforcement. |
+| **Assertion Replay & CSRF** | Strict SP-initiated SSO (`Saml2__AllowIdpInitiated=false` by default), `InResponseTo` request ID tracking with bounded TTL, a cookie that ties each request to the browser that started it (`Saml2__RequireSameBrowser=true`), `Assertion/@ID` replay cache, and `NotBefore` / `NotOnOrAfter` clock-skew enforcement. |
 | **Session Hijacking** | Stateless/encrypted AES-256-GCM authenticated session tokens stored in `__Host-ninelives_session` cookies (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`). |
 
 ### 2. SSRF & Internal Network Protection

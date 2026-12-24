@@ -2413,6 +2413,21 @@ th {
   margin-top: var(--space-2xs);
 }
 
+/* Shown when the identity provider's response is not accepted */
+.refused-page {
+  max-width: 34rem;
+  margin: 12vh auto 0;
+  padding: var(--space-md);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.refused-page h1 {
+  margin: 0 0 var(--space-xs);
+  font-size: 1.25rem;
+}
+
 /* Case ownership, closing and timeline */
 .case-controls {
   display: grid;

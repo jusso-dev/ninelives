@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -1604,10 +1605,33 @@ public static class NineLivesEndpoints
         return Results.Text(xml, "application/samlmetadata+xml; charset=utf-8");
     }
 
+    private const string SamlRequestCookieName = "__Host-ninelives_saml";
+    private const int MaxConcurrentSignIns = 5;
+
+    private static bool SignInIsTiedToBrowser(Saml2Options saml, NineLivesSecurityOptions security) =>
+        saml.RequireSameBrowser && security.RequireHttpsCookies;
+
+    /// <summary>The sign-ins this browser has started. More than one, because several tabs can sign in at once.</summary>
+    private static string[] StartedSignIns(HttpContext http) =>
+        http.Request.Cookies[SamlRequestCookieName]?.Split('.', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
+    private static void StoreStartedSignIns(HttpContext http, IEnumerable<string> requestIds, TimeSpan lifetime) =>
+        http.Response.Cookies.Append(SamlRequestCookieName, string.Join('.', requestIds.TakeLast(MaxConcurrentSignIns)), new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            // The identity provider posts the response from its own site, and Lax cookies are not sent with that.
+            SameSite = SameSiteMode.None,
+            MaxAge = lifetime,
+            Path = "/",
+            IsEssential = true
+        });
+
     private static async Task<IResult> HandleSamlLogin(
         HttpContext http,
         ISaml2ServiceProvider saml,
         IOptions<Saml2Options> samlOptions,
+        IOptions<NineLivesSecurityOptions> securityOptions,
         IAuditAndCaseStore store,
         string? relayState,
         CancellationToken ct)
@@ -1623,6 +1647,10 @@ public static class NineLivesEndpoints
 
         var safeRelayState = IsSafeRelativePath(relayState) ? relayState : "/";
         var authnRequest = saml.CreateAuthnRequest(safeRelayState);
+        if (SignInIsTiedToBrowser(opts, securityOptions.Value))
+        {
+            StoreStartedSignIns(http, [.. StartedSignIns(http), authnRequest.RequestId], TimeSpan.FromMinutes(Math.Max(1, opts.AuthnRequestTtlMinutes)));
+        }
 
         await store.AppendAuditAsync(
             actor: "anonymous",
@@ -1643,6 +1671,7 @@ public static class NineLivesEndpoints
         HttpContext http,
         ISaml2ServiceProvider saml,
         ISessionTokenService sessionService,
+        IOptions<Saml2Options> samlOptions,
         IOptions<NineLivesSecurityOptions> securityOptions,
         IAuditAndCaseStore store,
         CancellationToken ct)
@@ -1660,6 +1689,19 @@ public static class NineLivesEndpoints
         var relayState = form["RelayState"].ToString();
 
         var validation = saml.ValidateSamlResponse(samlResponse);
+        if (validation is { IsValid: true, InResponseTo: { Length: > 0 } requestId } && SignInIsTiedToBrowser(samlOptions.Value, securityOptions.Value))
+        {
+            var started = StartedSignIns(http);
+            if (started.Contains(requestId, StringComparer.Ordinal))
+            {
+                StoreStartedSignIns(http, started.Where(id => id != requestId), TimeSpan.FromMinutes(Math.Max(1, samlOptions.Value.AuthnRequestTtlMinutes)));
+            }
+            else
+            {
+                validation = validation with { IsValid = false, Error = "This sign-in was started in another browser. Open NineLives and sign in again." };
+            }
+        }
+
         if (!validation.IsValid || string.IsNullOrWhiteSpace(validation.NameId))
         {
             var safeReason = Redactor.Sanitize(validation.Error ?? "SAML assertion validation failed");
@@ -1675,10 +1717,7 @@ public static class NineLivesEndpoints
                 detailsJson: SerializeDetails("reason", safeReason),
                 ct: ct);
 
-            return Results.Json(
-                new ErrorResponse("SamlValidationFailed", safeReason),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status401Unauthorized);
+            return SignInRefused(http, safeReason);
         }
 
         var secOpts = securityOptions.Value;
@@ -1714,6 +1753,39 @@ public static class NineLivesEndpoints
 
         var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
         return Results.Redirect(redirectTarget, permanent: false);
+    }
+
+    /// <summary>The identity provider sends a person here, so a browser gets a page with a way forward instead of JSON.</summary>
+    private static IResult SignInRefused(HttpContext http, string reason)
+    {
+        if (!http.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Json(
+                new ErrorResponse("SamlValidationFailed", reason),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        var page = $"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>Sign-in refused - NineLives</title>
+              <link rel="stylesheet" href="/styles.css">
+            </head>
+            <body>
+              <main class="refused-page">
+                <h1>Sign-in was refused</h1>
+                <p>{WebUtility.HtmlEncode(reason)}</p>
+                <p><a class="btn btn-primary" href="/saml/login">Sign In Again</a></p>
+                <p class="cell-sub">If this keeps happening, send your administrator this reference: {WebUtility.HtmlEncode(http.TraceIdentifier)}</p>
+              </main>
+            </body>
+            </html>
+            """;
+        return Results.Text(page, "text/html; charset=utf-8", statusCode: StatusCodes.Status401Unauthorized);
     }
 
     private static async Task<IResult> HandleSamlSlo(

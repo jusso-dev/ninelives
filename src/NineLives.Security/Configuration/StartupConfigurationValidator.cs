@@ -112,6 +112,11 @@ public static class StartupConfigurationValidator
             warnings.Add("Saml2:AllowIdpInitiated is true, so sign-in responses are not tied to a request made by this service.");
         }
 
+        if (!saml.RequireSameBrowser)
+        {
+            warnings.Add("Saml2:RequireSameBrowser is false, so a person can be signed in to an account that someone else chose.");
+        }
+
         if (!saml.RequireMappedRole &&
             !string.Equals(saml.DefaultRole, NineLivesRoles.SocViewer, StringComparison.OrdinalIgnoreCase))
         {

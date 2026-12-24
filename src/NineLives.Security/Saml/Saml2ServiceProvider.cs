@@ -37,6 +37,13 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
     private const int MaxBase64InputLength = 700_000;
     private const int MaxCacheEntriesBeforePrune = 2048;
 
+    // Canonicalization runs before any signature is trusted, recurses once per level and does work for every
+    // attribute in scope of every element. Real responses are about 10 levels deep.
+    private const int MaxXmlDepth = 32;
+    private const int MaxXmlElements = 10_000;
+    private const int MaxXmlAttributesPerElement = 64;
+    private const int MaxXmlAttributeLength = 4096;
+
     private static readonly string[] DisplayNameAttributeCandidates =
     [
         "http://schemas.microsoft.com/identity/claims/displayname",
@@ -219,6 +226,14 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
                 CloseInput = true
             };
 
+            using (var shapeReader = XmlReader.Create(new MemoryStream(xmlBytes, writable: false), readerSettings))
+            {
+                if (!HasOrdinaryShape(shapeReader))
+                {
+                    return Fail("SAMLResponse XML is nested too deeply or has too many elements or attributes.");
+                }
+            }
+
             using var ms = new MemoryStream(xmlBytes, writable: false);
             using var xmlReader = XmlReader.Create(ms, readerSettings);
             doc = XDocument.Load(xmlReader, LoadOptions.PreserveWhitespace);
@@ -265,6 +280,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         }
 
         // 3. Load pinned trusted IdP X.509 certificates and verify XMLDSig strictly
+        var responseHasSignature = responseEl.Elements(XmlDsigVerifier.DsNamespace + "Signature").Any();
         var trustedCerts = LoadTrustedCertificates(opts.IdpSigningCertificatesPem);
         try
         {
@@ -273,7 +289,6 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
                 return Fail("No trusted IdP signing certificates are configured.");
             }
 
-            var responseHasSignature = responseEl.Elements(XmlDsigVerifier.DsNamespace + "Signature").Any();
             var assertionHasSignature = assertionEl.Elements(XmlDsigVerifier.DsNamespace + "Signature").Any();
 
             if (!responseHasSignature && !assertionHasSignature)
@@ -348,10 +363,19 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             .FirstOrDefault(sc => string.Equals(
                 sc.Attribute("Method")?.Value,
                 BearerConfirmationMethod,
-                StringComparison.Ordinal))
-            ?? subjectEl?.Element(SamlNamespace + "SubjectConfirmation");
+                StringComparison.Ordinal));
+        if (subjectConfirmation is null)
+        {
+            // Other methods require proof that this browser holds a key, which this service does not check.
+            return Fail("SAML Assertion has no bearer SubjectConfirmation.");
+        }
 
-        var subjectConfirmationData = subjectConfirmation?.Element(SamlNamespace + "SubjectConfirmationData");
+        var subjectConfirmationData = subjectConfirmation.Element(SamlNamespace + "SubjectConfirmationData");
+        if (string.IsNullOrWhiteSpace(subjectConfirmationData?.Attribute("Recipient")?.Value))
+        {
+            // Required by the web browser SSO profile. Without it, an assertion issued for another endpoint would do.
+            return Fail("SAML SubjectConfirmationData has no Recipient.");
+        }
 
         var clockSkew = TimeSpan.FromSeconds(Math.Max(0, opts.ClockSkewSeconds));
 
@@ -442,12 +466,18 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             return Fail("Mismatched InResponseTo values between Response and SubjectConfirmationData.");
         }
 
-        var inResponseTo = !string.IsNullOrWhiteSpace(responseInResponseTo)
+        // Only the assertion is covered by its own signature, so anyone could have written the outer value around it.
+        var inResponseTo = responseHasSignature && !string.IsNullOrWhiteSpace(responseInResponseTo)
             ? responseInResponseTo
             : scInResponseTo;
 
         if (string.IsNullOrWhiteSpace(inResponseTo))
         {
+            if (!string.IsNullOrWhiteSpace(responseInResponseTo))
+            {
+                return Fail("SAML Response names a request, but the signed assertion does not.");
+            }
+
             if (!opts.AllowIdpInitiated)
             {
                 return Fail("IdP-initiated SAML assertions are disallowed; missing InResponseTo.");
@@ -486,7 +516,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         {
             if (opts.RequireMappedRole)
             {
-                return Fail("Authenticated identity does not belong to any authorized NineLives Entra ID role or security group.");
+                return Fail("This account has no NineLives role. Ask an administrator to add it to a NineLives group.");
             }
 
             var fallback = CanonicalizeRoleName(opts.DefaultRole) ?? NineLivesRoles.SocViewer;
@@ -727,6 +757,33 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         }
 
         return false;
+    }
+
+    private static bool HasOrdinaryShape(XmlReader reader)
+    {
+        var elements = 0;
+        while (reader.Read())
+        {
+            if (reader.NodeType != XmlNodeType.Element)
+            {
+                continue;
+            }
+
+            if (reader.Depth >= MaxXmlDepth || ++elements > MaxXmlElements || reader.AttributeCount > MaxXmlAttributesPerElement)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < reader.AttributeCount; i++)
+            {
+                if (reader.GetAttribute(i).Length > MaxXmlAttributeLength)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static bool TryParseSamlTimestamp(string value, out DateTimeOffset timestamp)

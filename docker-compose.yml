@@ -116,6 +116,7 @@ services:
       Saml2__IdpSigningCertificatesPem__1: ${SAML2_IDP_SIGNING_CERT_PEM_NEXT:-}
       Saml2__ClockSkewSeconds: ${SAML2_CLOCK_SKEW_SECONDS:-120}
       Saml2__AllowIdpInitiated: ${SAML2_ALLOW_IDP_INITIATED:-false}
+      Saml2__RequireSameBrowser: ${SAML2_REQUIRE_SAME_BROWSER:-true}
       Saml2__RequireMappedRole: ${SAML2_REQUIRE_MAPPED_ROLE:-true}
       Saml2__AppRolePrefix: ${SAML2_APP_ROLE_PREFIX:-NineLives.}
       Saml2__DefaultRole: ${SAML2_DEFAULT_ROLE:-SocViewer}

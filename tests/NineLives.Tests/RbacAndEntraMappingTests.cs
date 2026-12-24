@@ -216,7 +216,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
 
         Assert.False(result.IsValid);
         Assert.NotNull(result.Error);
-        Assert.Contains("does not belong to any authorized NineLives Entra ID role or security group", result.Error);
+        Assert.Contains("This account has no NineLives role", result.Error);
     }
 
     [Fact]
