@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -31,6 +32,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
+    private readonly string[] _indicators;
+    private readonly SearchValues<string> _indicatorSearch;
 
     public StaticArtifactAnalyzer(IIocExtractor iocExtractor)
         : this(iocExtractor, BuiltInRules)
@@ -41,6 +44,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     {
         _iocExtractor = iocExtractor ?? throw new ArgumentNullException(nameof(iocExtractor));
         _rules = rules ?? throw new ArgumentNullException(nameof(rules));
+        _indicators = [.. rules.SelectMany(rule => rule.Indicators).Distinct(StringComparer.OrdinalIgnoreCase)];
+        _indicatorSearch = SearchValues.Create(_indicators, StringComparison.OrdinalIgnoreCase);
     }
 
     public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0, new AnalysisBudget());
@@ -284,12 +289,48 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : null;
     }
 
-    private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text) =>
-        from rule in _rules
-        where rule.OnlyForTypes is null || rule.OnlyForTypes.Contains(detectedType)
-        let indicators = EvaluateRule(rule, fileName, text)
-        where indicators.Count > 0
-        select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
+    private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text)
+    {
+        var present = FindIndicators(text);
+        return from rule in _rules
+               where rule.OnlyForTypes is null || rule.OnlyForTypes.Contains(detectedType)
+               let indicators = EvaluateRule(rule, fileName, text, present)
+               where indicators.Count > 0
+               select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
+    }
+
+    /// <summary>
+    /// Finds which of all rules' indicators occur, in one pass. Searching for each of them took most of the time that the
+    /// analysis of a file needs.
+    /// </summary>
+    private HashSet<string> FindIndicators(string text)
+    {
+        // Where they are frequent, looking at every occurrence takes longer than a search for the few that are left
+        const int maxOccurrences = 5000;
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rest = text.AsSpan();
+        for (var occurrences = 0; rest.IndexOfAny(_indicatorSearch) is var at and >= 0; occurrences++)
+        {
+            if (occurrences == maxOccurrences)
+            {
+                present.UnionWith(_indicators.Where(i => !present.Contains(i) && text.Contains(i, StringComparison.OrdinalIgnoreCase)).ToList());
+                break;
+            }
+
+            rest = rest[at..];
+            foreach (var indicator in _indicators)
+            {
+                if (rest.StartsWith(indicator, StringComparison.OrdinalIgnoreCase))
+                {
+                    present.Add(indicator);
+                }
+            }
+
+            rest = rest[1..];
+        }
+
+        return present;
+    }
 
     private static int ScoreOf(string severity) => severity switch
     {
@@ -742,7 +783,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
     }
 
-    private static List<string> EvaluateRule(StaticYaraRule rule, string fileName, string carvedText)
+    private static List<string> EvaluateRule(StaticYaraRule rule, string fileName, string carvedText, HashSet<string> present)
     {
         var matches = new List<string>();
 
@@ -771,7 +812,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         foreach (var indicator in rule.Indicators)
         {
-            if (carvedText.Contains(indicator, StringComparison.OrdinalIgnoreCase))
+            if (present.Contains(indicator))
             {
                 matches.Add(indicator.Trim());
             }
