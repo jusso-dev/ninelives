@@ -215,9 +215,10 @@ public sealed class PhishingInspector : IPhishingInspector
             {
                 httpStatusCode = (int)response.StatusCode;
                 var isRedirect = IsRedirectStatus(response.StatusCode) && response.Headers.Location is not null;
-                page = isRedirect ? null : await ReadPageAsync(response, new Uri(currentUrl), timeoutCts.Token, ct).ConfigureAwait(false);
+                var current = isRedirect ? null : await ReadPageAsync(response, new Uri(currentUrl), timeoutCts.Token, ct).ConfigureAwait(false);
+                page = PageEvidence.Stronger(page, current);
 
-                if (isRedirect || page?.RefreshTarget is not null)
+                if (isRedirect || current?.RefreshTarget is not null)
                 {
                     if (hop >= MaxRedirects)
                     {
@@ -228,7 +229,7 @@ public sealed class PhishingInspector : IPhishingInspector
                     if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var baseUri) ||
                         !(isRedirect
                             ? Uri.TryCreate(baseUri, response.Headers.Location, out var nextUri)
-                            : Uri.TryCreate(baseUri, page!.RefreshTarget, out nextUri)))
+                            : Uri.TryCreate(baseUri, current!.RefreshTarget, out nextUri)))
                     {
                         findings.Add("Malformed redirect Location header encountered.");
                         break;

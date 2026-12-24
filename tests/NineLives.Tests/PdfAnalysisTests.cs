@@ -59,14 +59,48 @@ public sealed class PdfAnalysisTests
         Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("target.name", StringComparison.Ordinal));
     }
 
+    /// <summary>Legal ways to write a stream that a simple search for it does not expect.</summary>
+    [Theory]
+    [InlineData("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >> % comment >> x\nstream\n")]
+    [InlineData("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream \t\r\n")]
+    [InlineData("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /obj 0 >>\nstream\n")]
+    [InlineData("/Type /ObjStm /N 1 /First 4 /Filter 9 0 R >>\nstream\n")]
+    [InlineData("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Note (%PADDING%) >>\nstream\n")]
+    public void ObjectStream_IsReadHoweverItIsDeclared(string declaration)
+    {
+        var data = Deflate($"4 0 << /S /URI /URI ({Link}) >>");
+        byte[] file = Pdf([.. Encoding.ASCII.GetBytes($"7 0 obj\n<< {declaration.Replace("%PADDING%", new string('a', 9000))}"), .. data, .. "\nendstream\nendobj\n"u8]);
+
+        Assert.Contains(_analyzer.Analyze("a.pdf", file).CarvedIocs, i => i.Value == Link);
+        Assert.Contains(_analyzer.Analyze("a.pdf", [.. "\r\n junk "u8, .. file]).CarvedIocs, i => i.Value == Link);
+    }
+
+    [Fact]
+    public void Tricks_WithCommentsAndPictures_HideNothing()
+    {
+        var hex = Convert.ToHexString(Encoding.ASCII.GetBytes(Link));
+        var comments = _analyzer.Analyze("a.pdf", Pdf($"%(\n4 0 obj\n<< /S /J#61vaScript /URI <{hex}> >>\nendobj\n%)\n"));
+        Assert.Contains(comments.CarvedIocs, i => i.Value == Link);
+        Assert.Contains(comments.MatchedRules, r => r.RuleId == "NL-YARA-013");
+
+        var picture = _analyzer.Analyze("a.pdf", Pdf(Stream("/Image 1 /Filter /FlateDecode", Deflate($"app.launchURL('{Link}')"))));
+        Assert.Contains(picture.CarvedIocs, i => i.Value == Link);
+    }
+
     [Fact]
     public void WhatCannotBeRead_IsSaid()
     {
-        string GapOf(byte[] file) => Assert.Single(_analyzer.Analyze("a.pdf", file).Findings, f => f.Contains("may have been missed"));
+        string GapOf(byte[] file)
+        {
+            var result = _analyzer.Analyze("a.pdf", file);
+            Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+            return Assert.Single(result.Findings, f => f.Contains("may have been missed"));
+        }
 
         Assert.StartsWith("The PDF is encrypted", GapOf(Pdf("trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n")));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf(Stream("/Type /ObjStm /Filter /LZWDecode", [1, 2, 3, 4]))));
         Assert.StartsWith("Parts of the PDF", GapOf(Pdf(Stream("/Type /ObjStm /Filter /FlateDecode", [1, 2, 3, 4]))));
+        Assert.StartsWith("Parts of the PDF", GapOf(Pdf("7 0 obj\nstrea#6d data\nendstream\nendobj\n")));
     }
 
     [Fact]
@@ -80,6 +114,9 @@ public sealed class PdfAnalysisTests
             Pdf(link + new string('(', 3_000_000)),
             Pdf(link + string.Concat(Enumerable.Repeat("<a", 1_500_000))),
             Pdf(link + string.Concat(Enumerable.Repeat("<<>>stream\n", 300_000))),
+            Pdf(link + string.Concat(Enumerable.Repeat("stream\n", 500_000))),
+            Pdf(link + string.Concat(Enumerable.Repeat("obj ", 700_000)) + "stream\n"),
+            Pdf([.. Encoding.ASCII.GetBytes(link), .. Enumerable.Repeat(Stream("/Filter [/FlateDecode /ASCIIHexDecode /ASCII85Decode]", Deflate(new string('~', 4_000_000))), 500).SelectMany(s => s)]),
             Pdf([.. Encoding.ASCII.GetBytes(link), .. streams]),
             Pdf([.. Encoding.ASCII.GetBytes(link), .. Enumerable.Repeat(Encoding.ASCII.GetBytes("<</Type/ObjStm/Filter/Fl>>stream\n"), 3000).SelectMany(s => s), .. emptyBlocks])
         ];

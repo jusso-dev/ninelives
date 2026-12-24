@@ -4,6 +4,14 @@ using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
+/// <param name="Text">Everything that was hidden, one text per line.</param>
+/// <param name="IsComplete">False when there was more than is decoded.</param>
+internal sealed record HiddenText(string Text, bool IsComplete)
+{
+    /// <summary>True for text that would have been a web page or a redirect. Icons and settings are encoded as well.</summary>
+    public bool HoldsPage => EncodedText.PageMarkup().IsMatch(Text);
+}
+
 /// <summary>
 /// Finds text that a script hides from filters: in Base64, in percent, hexadecimal or Unicode escapes, or as character
 /// codes. Nothing is executed, so text that a script computes in another way stays hidden.
@@ -11,68 +19,104 @@ namespace NineLives.Core.Services;
 internal static partial class EncodedText
 {
     private const int MaxLayers = 4;
-    private const int MaxOutput = 2 * 1024 * 1024;
+    private const int MaxOutput = 4 * 1024 * 1024;
     private const int MinBase64Length = 16;
-    private const int Base64ProbeLength = 64;
+    private const int MinReadableRun = 8;
     private const int MaxLiteralLength = 1024 * 1024;
 
-    /// <summary>Everything that was hidden, one text per line. Text can be encoded several times.</summary>
-    public static string Decode(string text)
+    /// <summary>Text can be encoded several times.</summary>
+    public static HiddenText Decode(string text)
     {
         var all = new StringBuilder();
+        var isComplete = true;
         for (var layer = 0; layer < MaxLayers && text.Length > 0 && all.Length < MaxOutput; layer++)
         {
+            text = Concatenation().Replace(text, string.Empty);
             var decoded = new StringBuilder();
-            DecodeBase64(text, decoded);
+            DecodeBase64(text, decoded, ref isComplete);
+            DecodeWrappedBase64(text, decoded, ref isComplete);
             DecodeEscapes(text, decoded);
             DecodeCharacterCodes(text, decoded);
             text = decoded.ToString();
             all.Append(text);
         }
 
-        return all.ToString();
+        return new HiddenText(all.ToString(), isComplete && all.Length < MaxOutput);
     }
 
-    /// <summary>True for text that would have been a web page or a redirect. Icons and settings are encoded as well.</summary>
-    public static bool HoldsPage(string decoded) => PageMarkup().IsMatch(decoded);
+    private static bool IsBase64(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '+' or '/';
 
-    private static void DecodeBase64(string text, StringBuilder decoded)
+    private static void DecodeBase64(string text, StringBuilder decoded, ref bool isComplete)
     {
         for (var i = 0; i < text.Length && decoded.Length < MaxOutput; i++)
         {
             var start = i;
-            while (i < text.Length && (char.IsAsciiLetterOrDigit(text[i]) || text[i] is '+' or '/'))
+            while (i < text.Length && IsBase64(text[i]))
             {
                 i++;
             }
 
-            var length = i - start;
-            if (length < MinBase64Length || AsText(FromBase64(text.AsSpan(start, Math.Min(length, Base64ProbeLength)))) is null)
+            if (i - start >= MinBase64Length)
             {
-                continue;
-            }
-
-            if (AsText(FromBase64(text.AsSpan(start, Math.Min(length, MaxOutput)))) is { } value)
-            {
-                decoded.Append(value).Append('\n');
+                AddText(FromBase64(text.AsSpan(start, i - start), ref isComplete), decoded);
             }
         }
     }
 
-    private static byte[] FromBase64(ReadOnlySpan<char> value)
+    /// <summary>Browsers ignore line breaks and blanks in Base64. Here, only a whole literal in quotes is read that way.</summary>
+    private static void DecodeWrappedBase64(string text, StringBuilder decoded, ref bool isComplete)
     {
-        var usable = value.Length % 4 == 1 ? value[..^1] : value;
+        var compact = new StringBuilder();
+        for (var i = 0; i < text.Length && decoded.Length < MaxOutput; i++)
+        {
+            if (text[i] is not ('"' or '\'' or '`' or ','))
+            {
+                continue;
+            }
+
+            compact.Clear();
+            var hasBlanks = false;
+            var end = i + 1;
+            for (; end < text.Length && (IsBase64(text[end]) || text[end] is '=' or ' ' or '\t' or '\r' or '\n' or '\\'); end++)
+            {
+                hasBlanks |= !IsBase64(text[end]) && text[end] != '=';
+                if (IsBase64(text[end]))
+                {
+                    compact.Append(text[end]);
+                }
+                else if (text[end] == '\\' && end + 1 < text.Length && text[end + 1] is 'n' or 'r' or 't')
+                {
+                    // An escaped line break, or a real one that continues the literal
+                    end++;
+                }
+            }
+
+            // A literal without blanks has been read already
+            if (hasBlanks && compact.Length >= MinBase64Length && end < text.Length && text[end] is '"' or '\'' or '`')
+            {
+                AddText(FromBase64(compact.ToString(), ref isComplete), decoded);
+            }
+
+            i = Math.Max(i, end - 1);
+        }
+    }
+
+    private static byte[] FromBase64(ReadOnlySpan<char> value, ref bool isComplete)
+    {
+        isComplete &= value.Length <= MaxOutput;
+        var usable = value[..Math.Min(value.Length, MaxOutput)];
+        usable = usable.Length % 4 == 1 ? usable[..^1] : usable;
         var padded = usable.ToString().PadRight((usable.Length + 3) / 4 * 4, '=');
         var bytes = new byte[padded.Length / 4 * 3];
         return Convert.TryFromBase64String(padded, bytes, out var written) ? bytes[..written] : [];
     }
 
-    /// <summary>Returns null for anything but text, such as pictures and fonts, and long names that only look like Base64.</summary>
-    private static string? AsText(byte[] bytes)
+    /// <summary>Leaves out pictures, fonts and long names that only look like Base64.</summary>
+    private static void AddText(byte[] bytes, StringBuilder decoded)
     {
         if (bytes.Length == 0)
         {
-            return null;
+            return;
         }
 
         // PowerShell takes encoded commands in UTF-16
@@ -84,9 +128,30 @@ internal static partial class EncodedText
 
         var value = zeros > bytes.Length / 2 * 9 / 10 ? Encoding.Unicode.GetString(bytes, 0, bytes.Length / 2 * 2) : Encoding.UTF8.GetString(bytes);
         var strange = value.Count(ch => ch == '\uFFFD' || (char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')));
+        if (strange <= value.Length / 100)
+        {
+            decoded.Append(value).Append('\n');
+        }
+        else if (PageMarkup().IsMatch(value))
+        {
+            // Rubbish around a page does not stop a browser. A picture can contain such words, but not in a readable line.
+            var run = 0;
+            for (var i = 0; i <= value.Length; i++)
+            {
+                if (i < value.Length && !char.IsControl(value[i]) && value[i] != '\uFFFD')
+                {
+                    run++;
+                    continue;
+                }
 
-        // The probe can end in the middle of a character
-        return strange <= 1 + value.Length / 100 && value.Length > strange * 4 ? value : null;
+                if (run >= MinReadableRun)
+                {
+                    decoded.Append(value, i - run, run).Append('\n');
+                }
+
+                run = 0;
+            }
+        }
     }
 
     private static void DecodeEscapes(string text, StringBuilder decoded)
@@ -151,8 +216,12 @@ internal static partial class EncodedText
         }
     }
 
+    /// <summary>"a" + "b", which splits a text without hiding it from anyone but a filter.</summary>
+    [GeneratedRegex(@"([""'`])\s*\+\s*\1", RegexOptions.CultureInvariant)]
+    private static partial Regex Concatenation();
+
     [GeneratedRegex(@"<(?:form|input|iframe|script|meta|body|html)\b|\blocation\s*[.=]|\bdocument\s*\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PageMarkup();
+    internal static partial Regex PageMarkup();
 
     [GeneratedRegex(@"(?:(?:%[0-9A-Fa-f]{2}|%u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4})[^""'`\\%\r\n]{0,40}){4}", RegexOptions.CultureInvariant)]
     private static partial Regex Escapes();

@@ -1068,6 +1068,9 @@
     for (const artifact of caseData.artifactAnalyses || []) {
       gaps.push(...(artifact.findings || []).filter((finding) => finding.includes("may have been missed")));
     }
+    for (const inspection of inspections) {
+      gaps.push(...(inspection.findings || []).filter((finding) => finding.includes("may have been missed") || finding.endsWith("This was not followed.")));
+    }
     if (caseData.exposure?.errorMessage) gaps.push(`Defender: ${caseData.exposure.errorMessage}`);
     return gaps;
   }

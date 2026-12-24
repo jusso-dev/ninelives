@@ -1,0 +1,41 @@
+using System.Diagnostics;
+
+namespace NineLives.Core.Services;
+
+/// <summary>
+/// What one upload may cost, shared by everything inside it, so that archives in archives do not multiply it. Decoded
+/// text counts like an unpacked file, because a few kilobytes can expand to many megabytes in either way.
+/// </summary>
+internal sealed class AnalysisBudget
+{
+    public const int MaxFiles = 500;
+    public const int MaxBytes = 32 * 1024 * 1024;
+
+    private static readonly TimeSpan MaxDuration = TimeSpan.FromSeconds(30);
+
+    private readonly long _started = Stopwatch.GetTimestamp();
+
+    public int FilesLeft { get; set; } = MaxFiles;
+    public int BytesLeft { get; private set; } = MaxBytes;
+
+    /// <summary>A safety net. The other limits are meant to be reached first.</summary>
+    public bool IsOutOfTime => Stopwatch.GetElapsedTime(_started) > MaxDuration;
+
+    public bool IsUsedUp => FilesLeft <= 0 || BytesLeft <= 0 || IsOutOfTime;
+
+    /// <returns>False when there was not enough left.</returns>
+    public bool Take(long bytes)
+    {
+        BytesLeft = (int)Math.Max(-1, BytesLeft - bytes);
+        return BytesLeft >= 0;
+    }
+}
+
+/// <summary>What the analysis could not see. A file with such a finding is never called benign.</summary>
+internal static class AnalysisGap
+{
+    /// <summary>Every such finding ends like this. The console also looks for it to list what was not checked.</summary>
+    public const string Marker = "may have been missed";
+
+    public static bool IsIn(string finding) => finding.Contains(Marker, StringComparison.Ordinal);
+}

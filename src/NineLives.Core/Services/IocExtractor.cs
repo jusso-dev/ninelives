@@ -9,6 +9,9 @@ namespace NineLives.Core.Services;
 
 public sealed partial class IocExtractor : IIocExtractor
 {
+    /// <summary>For each type, so that thousands of invented hashes cannot push out an address.</summary>
+    public const int MaxPerType = 5000;
+
     private static readonly FrozenSet<string> ValidTlds = FrozenSet.ToFrozenSet(
     [
         // Generic & infrastructure TLDs
@@ -94,6 +97,15 @@ public sealed partial class IocExtractor : IIocExtractor
         return result;
     }
 
+    /// <summary>Unlike <c>Matches</c>, does not keep every match in memory. A small file can contain millions.</summary>
+    private static IEnumerable<Match> Each(Regex pattern, string text)
+    {
+        for (var match = pattern.Match(text); match.Success; match = match.NextMatch())
+        {
+            yield return match;
+        }
+    }
+
     public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false)
     {
         if (string.IsNullOrWhiteSpace(rawText))
@@ -104,6 +116,7 @@ public sealed partial class IocExtractor : IIocExtractor
         var refanged = Refang(rawText);
         var results = new List<ExtractedIoc>();
         var seen = new HashSet<(IocType Type, string Value)>();
+        var counts = new Dictionary<IocType, int>();
 
         void AddIoc(IocType type, string normalizedValue)
         {
@@ -112,30 +125,31 @@ public sealed partial class IocExtractor : IIocExtractor
                 return;
             }
 
-            if (seen.Add((type, normalizedValue)))
+            if (counts.GetValueOrDefault(type) < MaxPerType && seen.Add((type, normalizedValue)))
             {
+                counts[type] = counts.GetValueOrDefault(type) + 1;
                 results.Add(new ExtractedIoc(type, normalizedValue, Defang(normalizedValue)));
             }
         }
 
         // 1. CVEs
-        foreach (Match match in CveRegex().Matches(refanged))
+        foreach (var match in Each(CveRegex(), refanged))
         {
             AddIoc(IocType.Cve, match.Value.ToUpperInvariant());
         }
 
         // 2. Cryptographic hashes (SHA-256, SHA-1, MD5)
-        foreach (Match match in Sha256Regex().Matches(refanged))
+        foreach (var match in Each(Sha256Regex(), refanged))
         {
             AddIoc(IocType.Sha256, match.Value.ToLowerInvariant());
         }
 
-        foreach (Match match in Sha1Regex().Matches(refanged))
+        foreach (var match in Each(Sha1Regex(), refanged))
         {
             AddIoc(IocType.Sha1, match.Value.ToLowerInvariant());
         }
 
-        foreach (Match match in Md5Regex().Matches(refanged))
+        foreach (var match in Each(Md5Regex(), refanged))
         {
             AddIoc(IocType.Md5, match.Value.ToLowerInvariant());
         }
@@ -193,7 +207,7 @@ public sealed partial class IocExtractor : IIocExtractor
         });
 
         // 5. IPv4 addresses
-        foreach (Match match in Ipv4Regex().Matches(refanged))
+        foreach (var match in Each(Ipv4Regex(), refanged))
         {
             if (IPAddress.TryParse(match.Value, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
             {
@@ -202,7 +216,7 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // 6. IPv6 addresses
-        foreach (Match match in Ipv6Regex().Matches(refanged))
+        foreach (var match in Each(Ipv6Regex(), refanged))
         {
             var candidate = match.Value.Trim('[', ']');
             if (candidate.Contains(':') &&
@@ -214,7 +228,7 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // 7. Standalone Domains
-        foreach (Match match in DomainRegex().Matches(maskedForBareDomains))
+        foreach (var match in Each(DomainRegex(), maskedForBareDomains))
         {
             var domain = match.Value.TrimEnd('.').ToLowerInvariant();
             if (isProgramCode && !IsWrittenAsData(maskedForBareDomains, match))

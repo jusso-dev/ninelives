@@ -5,48 +5,67 @@ using System.Xml;
 namespace NineLives.Core.Services;
 
 /// <summary>
-/// Reads the links and commands in the body of an Office document. A link does not have to be a relationship: Word also
-/// follows field codes, which can be split over many runs, and Excel follows formulas.
+/// Reads the links and commands of an Office document. A link does not have to be a relationship: Word also follows
+/// field codes, which can be split over many runs, and Excel follows formulas.
 /// </summary>
 internal static partial class OfficeText
 {
-    /// <summary>The main part can have any name, so every XML part counts.</summary>
-    public static bool IsDocumentPart(string name) => name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
+    // Real documents stay below 100. The reader needs memory for every open element.
+    private const int MaxDepth = 1000;
 
-    /// <param name="listing">Receives commands, one per line, in a form the detection rules can match.</param>
+    /// <summary>The main part can have any name, so every XML part counts.</summary>
+    public static bool IsDocumentPart(string name) =>
+        name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".rels", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vml", StringComparison.OrdinalIgnoreCase);
+
+    /// <param name="listing">Receives commands and external parts, one per line, in a form the detection rules can match.</param>
+    /// <param name="targets">Receives the addresses of external parts.</param>
     /// <param name="text">Receives everything that contains an address, one field or paragraph per line.</param>
-    /// <returns>The number of characters read, or null when the part is too long to be read completely.</returns>
-    public static long? Read(Stream part, long maxCharacters, StringBuilder listing, StringBuilder text)
+    /// <returns>False when the part is damaged, so that not all of it could be read.</returns>
+    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text)
     {
-        var limited = new CountingStream(part, maxCharacters);
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
         var element = string.Empty;
+        var isComplete = true;
         try
         {
-            using var reader = XmlReader.Create(limited, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CheckCharacters = false });
+            // A document type is ignored like Office ignores it. Entities it defines are an error further down.
+            using var reader = XmlReader.Create(part, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, CheckCharacters = false });
             while (reader.Read())
             {
+                if (reader.Depth > MaxDepth)
+                {
+                    isComplete = false;
+                    break;
+                }
+
                 switch (reader.NodeType)
                 {
                     case XmlNodeType.Element:
                         element = reader.LocalName;
-                        if (element == "fldChar")
+                        switch (element)
                         {
-                            // The start or the end of a field, which can be nested in another one
-                            AddField(field, listing, text);
-                        }
-                        else if (element == "ddeLink")
-                        {
-                            field.Append("DDE ").Append(reader.GetAttribute("ddeService")).Append(' ').Append(reader.GetAttribute("ddeTopic"));
-                            AddField(field, listing, text);
+                            case "fldChar":
+                                // The start or the end of a field, which can be nested in another one
+                                AddField(field, listing, text);
+                                break;
+                            case "ddeLink":
+                                field.Append("DDE ").Append(reader.GetAttribute("ddeService")).Append(' ').Append(reader.GetAttribute("ddeTopic"));
+                                AddField(field, listing, text);
+                                break;
+                            case "br" or "cr" or "tab" or "line-break" or "s":
+                                paragraph.Append('\n');
+                                break;
+                            case "Relationship":
+                                AddRelationship(reader, listing, targets);
+                                break;
                         }
 
                         ReadAttributes(reader, listing, text);
                         break;
 
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
-                        (element is "instrText" or "delInstrText" or "f" ? field : paragraph).Append(reader.Value);
+                        (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
                         break;
 
                     case XmlNodeType.EndElement:
@@ -63,12 +82,22 @@ internal static partial class OfficeText
         }
         catch (Exception ex) when (ex is XmlException or InvalidDataException or IOException or NotSupportedException)
         {
-            // Office refuses a damaged part, or it was cut off at the limit. What was read before still counts.
+            isComplete = false;
         }
 
         AddField(field, listing, text);
         AddText(paragraph, text);
-        return limited.IsCutOff ? null : limited.Count;
+        return isComplete;
+    }
+
+    private static void AddRelationship(XmlReader reader, StringBuilder listing, StringBuilder targets)
+    {
+        if (string.Equals(reader.GetAttribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase) && reader.GetAttribute("Target") is { Length: > 0 } target)
+        {
+            var type = reader.GetAttribute("Type") ?? string.Empty;
+            listing.Append("external ").Append(ArchiveInspector.Printable(type[(type.LastIndexOf('/') + 1)..])).Append(": ").Append(ArchiveInspector.Printable(target)).Append('\n');
+            targets.Append(target).Append('\n');
+        }
     }
 
     private static void ReadAttributes(XmlReader reader, StringBuilder listing, StringBuilder text)
@@ -106,6 +135,11 @@ internal static partial class OfficeText
 
     private static void AddText(StringBuilder content, StringBuilder text)
     {
+        if (content.Length == 0)
+        {
+            return;
+        }
+
         var value = content.ToString();
         content.Clear();
         if (value.Contains("://", StringComparison.Ordinal) || value.Contains("www.", StringComparison.OrdinalIgnoreCase))
@@ -116,44 +150,4 @@ internal static partial class OfficeText
 
     [GeneratedRegex(@"^\W*DDE(?:AUTO)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DdeField();
-
-    /// <summary>Ends early at the limit, because a small archive can expand to gigabytes.</summary>
-    private sealed class CountingStream(Stream inner, long limit) : Stream
-    {
-        public long Count { get; private set; }
-
-        public bool IsCutOff { get; private set; }
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => Count;
-            set => throw new NotSupportedException();
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            if (Count >= limit)
-            {
-                IsCutOff = inner.ReadByte() >= 0;
-                return 0;
-            }
-
-            var read = inner.Read(buffer, offset, (int)Math.Min(count, limit - Count));
-            Count += read;
-            return read;
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
 }

@@ -1000,9 +1000,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             }
         }
 
+        var isIncomplete = false;
         foreach (var artifact in artifactAnalyses)
         {
-            hasAnySignal = true;
+            // A file that could only be read in part keeps the case from being called benign
+            hasAnySignal |= artifact.Verdict != ThreatVerdict.Unknown;
+            isIncomplete |= artifact.Verdict == ThreatVerdict.Unknown;
             if (artifact.RiskScore > score)
             {
                 score = artifact.RiskScore;
@@ -1055,7 +1058,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             verdict = ThreatVerdict.Suspicious;
         }
-        else if (hasAnySignal)
+        else if (hasAnySignal && !isIncomplete)
         {
             verdict = ThreatVerdict.Benign;
         }

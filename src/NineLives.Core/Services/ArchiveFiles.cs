@@ -1,16 +1,22 @@
-using System.Formats.Tar;
+using System.Globalization;
 using System.IO.Compression;
+using System.Text;
 
 namespace NineLives.Core.Services;
 
-/// <summary>What one upload may cost, shared by everything inside it, so that archives in archives do not multiply it.</summary>
-internal sealed class AnalysisBudget
-{
-    public const int MaxFiles = 100;
-    public const int MaxBytes = 32 * 1024 * 1024;
+/// <param name="Content">Null when the file was not read.</param>
+/// <param name="Problem">Why the file was not read, or not completely.</param>
+internal readonly record struct ArchivedFile(string Name, byte[]? Content, ArchiveProblem Problem);
 
-    public int FilesLeft { get; set; } = MaxFiles;
-    public int BytesLeft { get; set; } = MaxBytes;
+internal enum ArchiveProblem
+{
+    None,
+    Limit,
+    Password,
+    Damaged,
+
+    /// <summary>The archive itself is damaged, so there may be files that nobody knows of.</summary>
+    ArchiveDamaged
 }
 
 /// <summary>Reads the files inside an archive into memory. Nothing is written to disk, so their paths do not matter.</summary>
@@ -21,17 +27,18 @@ internal static class ArchiveFiles
     public const string Tar = "TAR Archive";
     public const string OfficeDocument = "Office Open XML Document (OOXML)";
 
-    // Listing is cheap, but not free
     private const int MaxListed = 2000;
+    private const int TarBlock = 512;
+    private const int MaxTarNameLength = 64 * 1024;
 
-    /// <returns>The files in the archive, without content when the budget does not allow for it.</returns>
-    public static IEnumerable<(string Name, byte[]? Content)> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget)
+    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or OfficeDocument;
+
+    public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget)
     {
         using var files = Open(type, archiveName, archive).GetEnumerator();
-        for (var listed = 0; listed < MaxListed; listed++)
+        for (var listed = 0; ; listed++)
         {
-            string name;
-            byte[]? content;
+            ArchivedFile file;
             try
             {
                 if (!files.MoveNext())
@@ -39,32 +46,66 @@ internal static class ArchiveFiles
                     yield break;
                 }
 
-                name = files.Current.Name;
-                content = ReadContent(files.Current.Open, budget);
+                file = listed < MaxListed ? ReadContent(files.Current.Name, files.Current.Open, budget) : new ArchivedFile(string.Empty, null, ArchiveProblem.ArchiveDamaged);
+                if (type == Gzip && file is { Content: null, Problem: ArchiveProblem.Damaged })
+                {
+                    file = ReadContent(file.Name, () => OpenWithoutChecksum(archive), budget) with { Problem = ArchiveProblem.Damaged };
+                }
             }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException or FormatException or InvalidOperationException)
+            catch (Exception ex) when (IsDamage(ex))
             {
-                // Damaged. What was read so far still counts, and the listing says that something is wrong.
-                yield break;
+                file = new ArchivedFile(string.Empty, null, ArchiveProblem.ArchiveDamaged);
             }
 
-            yield return (name, content);
+            yield return file;
+            if (file.Problem == ArchiveProblem.ArchiveDamaged)
+            {
+                yield break;
+            }
         }
     }
 
-    private static IEnumerable<(string Name, Func<Stream> Open)> Open(string type, string archiveName, byte[] archive)
+    /// <summary>
+    /// True for the header of a TAR file. Its checksum is what every program checks, while the signature is missing in
+    /// older files and easily written into others.
+    /// </summary>
+    public static bool IsTar(ReadOnlySpan<byte> content)
     {
-        var source = new MemoryStream(archive, writable: false);
+        const int checksumOffset = 148;
+        const int checksumLength = 8;
+        if (content.Length < TarBlock || content[0] == 0)
+        {
+            return false;
+        }
+
+        var sum = 0L;
+        for (var i = 0; i < TarBlock; i++)
+        {
+            sum += i is >= checksumOffset and < checksumOffset + checksumLength ? ' ' : content[i];
+        }
+
+        return ReadNumber(content.Slice(checksumOffset, checksumLength)) == sum;
+    }
+
+    private static bool IsDamage(Exception exception) =>
+        exception is InvalidDataException or IOException or NotSupportedException or ArgumentException or FormatException or InvalidOperationException;
+
+    /// <returns>The files, with null instead of a way to open those that are protected with a password.</returns>
+    private static IEnumerable<(string Name, Func<Stream>? Open)> Open(string type, string archiveName, byte[] archive)
+    {
         switch (type)
         {
             case Zip or OfficeDocument:
-                using (var zip = new ZipArchive(source, ZipArchiveMode.Read))
+                using (var zip = new ZipArchive(new MemoryStream(archive, writable: false), ZipArchiveMode.Read))
                 {
-                    // The parts of a document are read as a whole elsewhere. Anything else in it is a file of its own.
-                    var isDocument = zip.Entries.Take(MaxListed).Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
-                    foreach (var entry in zip.Entries.Where(e => !e.IsEncrypted && e.Name.Length > 0 && !(isDocument && IsDocumentPart(e.FullName))))
+                    var isDocument = zip.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
+                    foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0))
                     {
-                        yield return (entry.Name, entry.Open);
+                        // The parts of a document are read as a whole elsewhere. Anything else in it is a file of its own.
+                        if (entry.IsEncrypted || !isDocument || !IsDocumentPart(entry))
+                        {
+                            yield return (entry.Name, entry.IsEncrypted ? null : entry.Open);
+                        }
                     }
                 }
 
@@ -76,54 +117,210 @@ internal static class ArchiveFiles
                     name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ? Path.ChangeExtension(name, ".tar")
                         : name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? name[..^3]
                         : $"{name} (unpacked)",
-                    () => new GZipStream(source, CompressionMode.Decompress));
+                    () => new GZipStream(new MemoryStream(archive, writable: false), CompressionMode.Decompress));
                 break;
 
             case Tar:
-                using (var tar = new TarReader(source))
+                foreach (var file in OpenTar(archive))
                 {
-                    while (tar.GetNextEntry() is { } entry)
-                    {
-                        if (entry.DataStream is { } data)
-                        {
-                            yield return (Path.GetFileName(entry.Name), () => data);
-                        }
-                    }
+                    yield return file;
                 }
 
                 break;
         }
     }
 
-    private static bool IsDocumentPart(string name) =>
-        !name.Contains("/embeddings/", StringComparison.OrdinalIgnoreCase) &&
-        (name == "mimetype" || Path.GetExtension(name).ToLowerInvariant() is
-            ".xml" or ".rels" or ".vml" or ".bin" or ".rdf" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf");
-
-    private static byte[]? ReadContent(Func<Stream> open, AnalysisBudget budget)
+    /// <summary>With a wrong checksum, .NET returns nothing at all, while other programs warn and unpack the file.</summary>
+    private static DeflateStream OpenWithoutChecksum(byte[] archive)
     {
-        if (budget.FilesLeft <= 0 || budget.BytesLeft <= 0)
+        const int fixedHeader = 10;
+        var flags = archive.Length > fixedHeader ? archive[3] : throw new InvalidDataException("The archive is damaged.");
+        var start = fixedHeader;
+        if ((flags & 4) != 0 && start + 2 <= archive.Length)
         {
-            return null;
+            start += 2 + (archive[start] | archive[start + 1] << 8);
+        }
+
+        // The name and the comment end with a zero
+        foreach (var flag in new[] { 8, 16 })
+        {
+            if ((flags & flag) != 0)
+            {
+                start = Array.IndexOf(archive, (byte)0, Math.Min(start, archive.Length)) is var end and >= 0 ? end + 1 : archive.Length;
+            }
+        }
+
+        start = Math.Min(start + ((flags & 2) != 0 ? 2 : 0), archive.Length);
+        return new DeflateStream(new MemoryStream(archive, start, archive.Length - start, writable: false), CompressionMode.Decompress);
+    }
+
+    /// <summary>
+    /// .NET has a reader for TAR files, but it reserves as much memory as a header claims to need, so a file of one
+    /// kilobyte could ask for two gigabytes.
+    /// </summary>
+    private static IEnumerable<(string Name, Func<Stream>? Open)> OpenTar(byte[] archive)
+    {
+        string? longName = null;
+        var isEmpty = true;
+        for (var offset = 0L; offset + TarBlock <= archive.Length;)
+        {
+            var header = archive.AsMemory((int)offset, TarBlock);
+            if (header.Span[0] == 0)
+            {
+                // Padding at the end, after which some programs append more
+                offset += TarBlock;
+                continue;
+            }
+
+            var size = ReadNumber(header.Span.Slice(124, 12));
+            var start = offset + TarBlock;
+            if (!IsTar(header.Span) || size < 0 || start + size > archive.Length)
+            {
+                throw new InvalidDataException("The archive is damaged.");
+            }
+
+            var content = new ArraySegment<byte>(archive, (int)start, (int)size);
+            switch ((char)header.Span[156])
+            {
+                case '\0' or '0' or '7':
+                    yield return (Path.GetFileName(longName ?? Text(header.Span[..100])), () => new MemoryStream(content.Array!, content.Offset, content.Count, writable: false));
+                    longName = null;
+                    isEmpty = false;
+                    break;
+                case 'L' when size <= MaxTarNameLength:
+                    longName = Text(content);
+                    break;
+                case 'x' when size <= MaxTarNameLength:
+                    longName = Text(content).Split('\n').Select(line => line.IndexOf(" path=", StringComparison.Ordinal) is var at and >= 0 ? line[(at + 6)..] : null).FirstOrDefault(n => n is not null);
+                    break;
+            }
+
+            offset = start + ((size + TarBlock - 1) / TarBlock * TarBlock);
+        }
+
+        if (isEmpty || longName is not null)
+        {
+            throw new InvalidDataException("The archive ends before its first file, or after the name of another one.");
+        }
+    }
+
+    private static string Text(ReadOnlySpan<byte> field)
+    {
+        var end = field.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(end < 0 ? field : field[..end]);
+    }
+
+    /// <summary>Octal digits or, for large files, a binary number. Returns -1 for anything else.</summary>
+    private static long ReadNumber(ReadOnlySpan<byte> field)
+    {
+        if ((field[0] & 0x80) != 0)
+        {
+            var value = field[0] & 0x7FL;
+            foreach (var part in field[1..])
+            {
+                if (value > int.MaxValue)
+                {
+                    return -1;
+                }
+
+                value = value << 8 | part;
+            }
+
+            return value;
+        }
+
+        var digits = Encoding.ASCII.GetString(field).Trim(' ', '\0');
+        return digits.Length > 0 && digits.All(ch => ch is >= '0' and <= '7') ? Convert.ToInt64(digits, 8) : -1;
+    }
+
+    /// <summary>
+    /// Text parts are read elsewhere. Pictures, fonts and settings say nothing, but only if they are what their name
+    /// says: an embedded object works from any folder and with any name.
+    /// </summary>
+    private static bool IsDocumentPart(ZipArchiveEntry entry)
+    {
+        switch (Path.GetExtension(entry.Name).ToLowerInvariant())
+        {
+            case ".xml" or ".rels" or ".vml" or ".rdf":
+                return true;
+            case "" when entry.Name == "mimetype":
+                return true;
+            case ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp":
+                try
+                {
+                    using var stream = entry.Open();
+                    var start = new byte[8];
+                    var length = stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+                    return !StartsLikeAFile(start.AsSpan(0, length));
+                }
+                catch (Exception ex) when (IsDamage(ex))
+                {
+                    return false;
+                }
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>OLE objects, archives, programs, PDF and RTF files, and markup.</summary>
+    private static bool StartsLikeAFile(ReadOnlySpan<byte> start) =>
+        start.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]) || start.StartsWith("PK"u8) || start.StartsWith("MZ"u8) ||
+        start.StartsWith("%PDF"u8) || start.StartsWith("{\\rt"u8) || start.TrimStart((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF, 0xFF, 0xFE, (byte)' ', (byte)'\r', (byte)'\n', (byte)'\t']).StartsWith("<"u8);
+
+    private static ArchivedFile ReadContent(string name, Func<Stream>? open, AnalysisBudget budget)
+    {
+        if (open is null)
+        {
+            return new ArchivedFile(name, null, ArchiveProblem.Password);
+        }
+
+        if (budget.IsUsedUp)
+        {
+            return new ArchivedFile(name, null, ArchiveProblem.Limit);
         }
 
         budget.FilesLeft--;
-        using var stream = open();
         using var content = new MemoryStream();
-        var buffer = new byte[64 * 1024];
-        int read;
-        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        try
         {
-            budget.BytesLeft -= read;
-            if (budget.BytesLeft < 0)
+            using var stream = open();
+            var buffer = new byte[64 * 1024];
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                // The beginning alone would get a hash that nobody knows
-                return null;
+                if (!budget.Take(read))
+                {
+                    // The beginning alone would get a hash that nobody knows
+                    return new ArchivedFile(name, null, ArchiveProblem.Limit);
+                }
+
+                content.Write(buffer, 0, read);
             }
 
-            content.Write(buffer, 0, read);
+            return new ArchivedFile(name, content.ToArray(), ArchiveProblem.None);
         }
+        catch (Exception ex) when (IsDamage(ex))
+        {
+            // Other programs unpack a file with a wrong checksum, or as much of it as there is
+            return new ArchivedFile(name, content.Length > 0 ? content.ToArray() : null, ArchiveProblem.Damaged);
+        }
+    }
 
-        return content.ToArray();
+    /// <summary>What was left out of an archive, as findings.</summary>
+    public static IEnumerable<string> DescribeProblems(string archiveName, IEnumerable<ArchivedFile> files)
+    {
+        foreach (var group in files.Where(f => f.Problem != ArchiveProblem.None).GroupBy(f => f.Problem).OrderBy(g => g.Key))
+        {
+            var count = group.Count();
+            var subject = count == 1 ? $"1 file in {archiveName}" : string.Create(CultureInfo.InvariantCulture, $"{count} files in {archiveName}");
+            yield return group.Key switch
+            {
+                ArchiveProblem.Limit => $"{subject} went beyond the limits for one upload, so something in it {AnalysisGap.Marker}.",
+                ArchiveProblem.Password => $"{subject} cannot be read without a password, so something in it {AnalysisGap.Marker}.",
+                ArchiveProblem.Damaged => $"{subject} could not be read completely, so something in it {AnalysisGap.Marker}.",
+                _ => $"The archive {archiveName} is damaged or has too many files, so some of them {AnalysisGap.Marker}."
+            };
+        }
     }
 }

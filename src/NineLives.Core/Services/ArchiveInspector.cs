@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Text;
-using System.Xml;
 
 namespace NineLives.Core.Services;
 
@@ -14,84 +13,77 @@ internal sealed record ArchiveContents(string Listing, string ExternalTargets, s
 }
 
 /// <summary>
-/// Lists a ZIP file, which includes Office documents, without extracting it. Only the XML parts of Office documents are
-/// decompressed, up to a fixed size, so a decompression bomb has nothing to expand.
+/// Lists a ZIP file and reads the XML parts of Office documents, up to a fixed size, so a decompression bomb has nothing
+/// to expand. The other files inside are read by <see cref="ArchiveFiles"/>.
 /// </summary>
 internal static class ArchiveInspector
 {
     private const int MaxEntries = 2000;
     private const int MaxNameLength = 300;
-    private const int MaxRelationshipFiles = 40;
-    private const int MaxRelationshipFileBytes = 256 * 1024;
     private const long MaxDocumentBytes = 16 * 1024 * 1024;
 
-    public static ArchiveContents Inspect(ReadOnlySpan<byte> content)
+    public static ArchiveContents Inspect(ReadOnlySpan<byte> content, AnalysisBudget budget)
     {
         var listing = new StringBuilder();
         var targets = new StringBuilder();
         var text = new StringBuilder();
-        long? documentBytes = MaxDocumentBytes;
+        var bytesLeft = Math.Min(MaxDocumentBytes, budget.BytesLeft);
+        string? gap = null;
         try
         {
             using var archive = new ZipArchive(new MemoryStream(content.ToArray(), writable: false), ZipArchiveMode.Read);
-            var relationshipFiles = 0;
 
             // Microsoft Office and OpenDocument
-            var isDocument = archive.Entries.Take(MaxEntries).Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
+            var isDocument = archive.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
             foreach (var entry in archive.Entries.Take(MaxEntries))
             {
-                listing.Append("archive entry: ").Append(Printable(entry.FullName)).Append('\n');
+                listing.Append(Entry(entry.FullName));
                 if (entry.IsEncrypted)
                 {
                     listing.Append("archive entry is encrypted\n");
                 }
-                else if (entry.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase) && relationshipFiles++ < MaxRelationshipFiles)
+                else if (isDocument && OfficeText.IsDocumentPart(entry.FullName))
                 {
-                    ReadRelationships(entry, listing, targets);
-                }
-                else if (isDocument && documentBytes > 0 && OfficeText.IsDocumentPart(entry.FullName))
-                {
-                    using var part = entry.Open();
-                    documentBytes -= OfficeText.Read(part, documentBytes.Value, listing, text);
+                    if (bytesLeft <= 0 || budget.IsOutOfTime)
+                    {
+                        gap = $"The document is too long to be read completely, so links in it {AnalysisGap.Marker}.";
+                        continue;
+                    }
+
+                    var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text);
+                    bytesLeft -= read;
+                    budget.Take(read);
+                    gap ??= isComplete ? null
+                        : bytesLeft <= 0 ? $"The document is too long to be read completely, so links in it {AnalysisGap.Marker}."
+                        : $"Parts of the document are damaged, so links in it {AnalysisGap.Marker}.";
                 }
             }
+
+            gap ??= archive.Entries.Count > MaxEntries ? $"The archive has more files than are listed, so some {AnalysisGap.Marker}." : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException)
         {
             // Damaged on purpose or by accident. What was read so far still counts.
-            listing.Append("archive is malformed\n");
+            gap ??= $"The archive is damaged, so something in it {AnalysisGap.Marker}.";
         }
 
-        return new ArchiveContents(listing.ToString(), targets.ToString(), text.ToString(), documentBytes > 0
-            ? null
-            : "The document is too long to be read completely, so links in it may have been missed.");
+        return new ArchiveContents(listing.ToString(), targets.ToString(), text.ToString(), gap);
     }
 
-    private static void ReadRelationships(ZipArchiveEntry entry, StringBuilder listing, StringBuilder targets)
+    /// <summary>The line for one file, which the rules about names look for.</summary>
+    public static string Entry(string name) => $"archive entry: {Printable(name)}\n";
+
+    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text)
     {
         try
         {
-            using var stream = entry.Open();
-            var buffer = new byte[MaxRelationshipFileBytes];
-            var length = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
-            using var reader = XmlReader.Create(
-                new MemoryStream(buffer, 0, length, writable: false),
-                new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            while (reader.Read())
-            {
-                if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "Relationship" &&
-                    string.Equals(reader.GetAttribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase) &&
-                    reader.GetAttribute("Target") is { Length: > 0 } target)
-                {
-                    var type = reader.GetAttribute("Type") ?? string.Empty;
-                    listing.Append("external ").Append(Printable(type[(type.LastIndexOf('/') + 1)..])).Append(": ").Append(Printable(target)).Append('\n');
-                    targets.Append(Printable(target)).Append('\n');
-                }
-            }
+            using var part = new LimitedStream(entry.Open(), limit);
+            var isComplete = OfficeText.Read(part, listing, targets, text);
+            return (part.Count, isComplete && !part.IsCutOff);
         }
-        catch (Exception ex) when (ex is XmlException or InvalidDataException or IOException or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
         {
-            // A truncated or malformed part leaves the relationships read before it.
+            return (0, false);
         }
     }
 

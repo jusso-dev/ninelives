@@ -45,49 +45,58 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0, new AnalysisBudget());
 
-    private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content, int depth, AnalysisBudget budget)
+    private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> file, int depth, AnalysisBudget budget)
     {
         // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
         var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
         var analyzedAt = DateTimeOffset.UtcNow;
 
-        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
-        var sha1 = Convert.ToHexStringLower(SHA1.HashData(content));
-        var md5 = Convert.ToHexStringLower(MD5.HashData(content));
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(file));
+        var sha1 = Convert.ToHexStringLower(SHA1.HashData(file));
+        var md5 = Convert.ToHexStringLower(MD5.HashData(file));
 
+        // Browsers, mail clients and script hosts read UTF-16 like any other text
+        ReadOnlySpan<byte> content = ReadUtf16(file) is { } text ? Encoding.UTF8.GetBytes(text) : file;
         var detectedType = DetectFileType(safeFileName, content);
-        var entropy = Math.Round(ComputeShannonEntropy(content), 4);
+        var entropy = Math.Round(ComputeShannonEntropy(file), 4);
         var isHighEntropy = entropy >= HighEntropyThreshold;
         var hashes = (Sha256: sha256, Sha1: sha1, Md5: md5);
         if (detectedType == EmailType)
         {
-            return AnalyzeEmail(safeFileName, detectedType, content.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
+            return AnalyzeEmail(safeFileName, detectedType, file.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
         }
 
         if (detectedType == OleType && OutlookMessage.Read(content) is { } outlookMessage)
         {
-            return AnalyzeEmail(safeFileName, OutlookEmailType, content.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
+            return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
 
         var carvedText = CarvePrintableStrings(content);
+        string? archivedPage = null;
         if (detectedType == CalendarType)
         {
             // Long lines are folded, which cuts addresses in two
             carvedText = FoldedLine().Replace(carvedText, string.Empty);
         }
-        else if (detectedType == WebArchiveType && EmailParser.Parse(content).Html is { Length: > 0 } archivedPage)
+        else if (detectedType == WebArchiveType && EmailParser.Parse(content).Html is { Length: > 0 } decodedPage)
         {
-            carvedText = archivedPage;
+            // The page itself is encoded for transport, which hides nothing
+            archivedPage = decodedPage;
+            carvedText = $"{carvedText}\n{archivedPage}";
         }
 
-        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
+        var pageText = archivedPage ?? carvedText;
+        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument ? ArchiveInspector.Inspect(content, budget) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType;
-        var links = isPage ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
-        var pdf = detectedType == PdfType ? PdfText.Read(content) : PdfContents.None;
+        var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target)) : string.Empty;
+        var pdf = detectedType == PdfType ? PdfText.Read(content, budget) : PdfContents.None;
+        var contained = ArchiveFiles.IsArchive(detectedType)
+            ? AnalyzeContents(detectedType, safeFileName, content.ToArray(), depth, budget)
+            : (Results: [], Findings: [], Listing: string.Empty);
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
-        var hidden = IsCompressedFormat(detectedType) ? EncodedText.Decode(pdf.Script) : EncodedText.Decode(carvedText);
-        var hiddenIocs = _iocExtractor.Extract(hidden, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList();
+        var hidden = EncodedText.Decode(IsCompressedFormat(detectedType) ? pdf.Script : pageText);
+        var hiddenIocs = _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList();
         var carvedIocs = _iocExtractor.Extract(carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
@@ -100,7 +109,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
-        var searchableText = $"{carvedText}{archive.Listing}{pdf.Text}{pdf.Script}{hidden}";
+        // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
+        var searchableText = $"{carvedText}\n{(archive.Listing.Length > 0 ? archive.Listing : contained.Listing)}{pdf.Text}{pdf.Script}{hidden.Text}";
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -132,7 +142,23 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add(gap);
         }
 
-        if ((isPage || detectedType is JavaScriptType or PdfType) && (EncodedText.HoldsPage(hidden) || hiddenIocs.Any(ioc => ioc.Type == IocType.Url)))
+        // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
+        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && !IsCompressedFormat(detectedType) && IsPredominantlyText(content))
+        {
+            findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
+        }
+
+        if (!hidden.IsComplete && !isPage)
+        {
+            findings.Add($"The file contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
+        }
+
+        if (carvedIocs.CountBy(ioc => ioc.Type).Any(type => type.Value >= IocExtractor.MaxPerType))
+        {
+            findings.Add($"The file contains more than {IocExtractor.MaxPerType:N0} indicators of one type, so some {AnalysisGap.Marker}.");
+        }
+
+        if ((isPage || detectedType is JavaScriptType or PdfType) && (hidden.HoldsPage || hiddenIocs.Any(ioc => ioc.Type == IocType.Url)))
         {
             riskScore += 20;
             findings.Add("The file hides a web page or an address in encoded text, which keeps it from filters.");
@@ -141,7 +167,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
         if (isPage)
         {
-            var page = PageInspector.Inspect(carvedText, new Uri("file:///"));
+            var page = PageInspector.Inspect(pageText, new Uri("file:///"));
             riskScore += page.Score;
             findings.AddRange(page.Findings);
         }
@@ -154,14 +180,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"Carved {networkIocCount} embedded network indicator(s) (URL/IP) from artifact strings.");
         }
 
-        var contents = detectedType is ArchiveFiles.Zip or ArchiveFiles.Gzip or ArchiveFiles.Tar or ArchiveFiles.OfficeDocument
-            ? AnalyzeContents(detectedType, safeFileName, content.ToArray(), depth, budget, findings)
-            : [];
-        riskScore = Math.Clamp(contents.Select(c => c.RiskScore).Append(riskScore).Max(), 0, 100);
+        findings.AddRange(contained.Findings);
+        riskScore = Math.Clamp(contained.Results.Select(c => c.RiskScore).Append(riskScore).Max(), 0, 100);
 
         return new StaticArtifactAnalysisResult(
             FileName: safeFileName,
-            SizeBytes: content.Length,
+            SizeBytes: file.Length,
             Sha256: sha256,
             Sha1: sha1,
             Md5: md5,
@@ -169,46 +193,87 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             ShannonEntropy: entropy,
             IsHighEntropy: isHighEntropy,
             MatchedRules: matchedRules,
-            CarvedIocs: [.. carvedIocs.Concat(contents.SelectMany(c => c.CarvedIocs)).DistinctBy(ioc => (ioc.Type, ioc.Value))],
+            CarvedIocs: [.. carvedIocs.Concat(contained.Results.SelectMany(c => c.CarvedIocs)).DistinctBy(ioc => (ioc.Type, ioc.Value))],
             Findings: findings,
             RiskScore: riskScore,
-            Verdict: VerdictOf(riskScore),
+            Verdict: VerdictOf(riskScore, findings, contained.Results),
             AnalyzedAtUtc: analyzedAt,
-            Attachments: contents.Count > 0 ? [.. contents.Take(MaxListedContents)] : null);
+            Attachments: contained.Results.Count > 0 ? [.. contained.Results.Take(MaxListedContents)] : null);
     }
 
     /// <summary>Analyses what is inside an archive like the attachments of an email. The riskiest come first.</summary>
-    private List<StaticArtifactAnalysisResult> AnalyzeContents(
-        string type, string fileName, byte[] archive, int depth, AnalysisBudget budget, List<string> findings)
+    private (IReadOnlyList<StaticArtifactAnalysisResult> Results, IReadOnlyList<string> Findings, string Listing) AnalyzeContents(
+        string type, string fileName, byte[] archive, int depth, AnalysisBudget budget)
     {
         var results = new List<StaticArtifactAnalysisResult>();
-        var skipped = 0;
-        foreach (var (name, content) in ArchiveFiles.Read(type, fileName, archive, budget))
+        var problems = new List<ArchivedFile>();
+        var listing = new StringBuilder();
+        foreach (var file in ArchiveFiles.Read(type, fileName, archive, budget))
         {
-            if (content is null || depth >= MaxNesting)
+            listing.Append(file.Name.Length > 0 ? ArchiveInspector.Entry(file.Name) : string.Empty);
+            var isTooDeep = depth >= MaxNesting && file.Problem == ArchiveProblem.None;
+            if (file.Problem != ArchiveProblem.None || isTooDeep)
             {
-                skipped++;
-                continue;
+                problems.Add(isTooDeep ? file with { Problem = ArchiveProblem.Limit } : file);
             }
 
-            results.Add(Analyze(name, content, depth + 1, budget) with { ContainedIn = fileName });
+            if (file.Content is not null && !isTooDeep)
+            {
+                results.Add(Analyze(file.Name, file.Content, depth + 1, budget) with { ContainedIn = fileName });
+            }
         }
 
-        results = [.. results
+        var ordered = results
+            // Settings and pictures of a document are not worth a line of their own
+            .Where(r => type != ArchiveFiles.OfficeDocument || r.Verdict != ThreatVerdict.Benign || r.DetectedFileType is not (ImageType or MediaType or "Unknown Binary" or "Plain Text" or "Empty"))
             .OrderByDescending(r => r.RiskScore)
-            .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")];
-        findings.AddRange(results.Take(MaxListedContents).Select(r => $"Contains {r.FileName} ({r.DetectedFileType}): {r.Verdict}, risk {r.RiskScore}/100."));
-        if (results.Count > MaxListedContents)
+            .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
+            .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")
+            .ToList();
+        var findings = ordered.Take(MaxListedContents).Select(r => $"Contains {r.FileName} ({r.DetectedFileType}): {r.Verdict}, risk {r.RiskScore}/100.").ToList();
+        if (ordered.Count > MaxListedContents)
         {
-            findings.Add($"{results.Count - MaxListedContents} more files in the archive were analysed and have no higher risk.");
+            findings.Add($"{ordered.Count - MaxListedContents} more files in the archive were analysed and have no higher risk.");
+
+            // The console shows these for listed files only
+            findings.AddRange(ordered.Skip(MaxListedContents).SelectMany(r => r.Findings.Where(AnalysisGap.IsIn).Select(gap => $"{r.FileName}: {gap}")).Take(MaxListedContents));
         }
 
-        if (skipped > 0)
+        findings.AddRange(ArchiveFiles.DescribeProblems(fileName, problems));
+        return (ordered, findings, listing.ToString());
+    }
+
+    /// <summary>Returns null for anything that is not text in UTF-16. Without a mark, every second byte has to be zero.</summary>
+    private static string? ReadUtf16(ReadOnlySpan<byte> file)
+    {
+        const int probeLength = 512;
+        if (file.Length < 4)
         {
-            findings.Add($"{skipped} files in {fileName} were not analysed because of the limits for one upload, so something in them may have been missed.");
+            return null;
         }
 
-        return results;
+        if (file.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) || file.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
+        {
+            var marked = (file[0] == 0xFF ? Encoding.Unicode : Encoding.BigEndianUnicode).GetString(file[2..(file.Length / 2 * 2)]);
+            return marked.AsSpan(0, Math.Min(marked.Length, probeLength)).ContainsAnyExceptInRange('\t', '\uFFFC') ? null : marked;
+        }
+
+        var probe = file[..(Math.Min(file.Length, probeLength) / 2 * 2)];
+        var (even, odd) = (0, 0);
+        for (var i = 0; i < probe.Length; i += 2)
+        {
+            even += probe[i] == 0 ? 1 : 0;
+            odd += probe[i + 1] == 0 ? 1 : 0;
+            if ((probe[i] | probe[i + 1]) is < 0x20 and not ((byte)'\t' or (byte)'\r' or (byte)'\n'))
+            {
+                return null;
+            }
+        }
+
+        var characters = probe.Length / 2;
+        return odd >= characters * 9 / 10 && even == 0 ? Encoding.Unicode.GetString(file[..(file.Length / 2 * 2)])
+            : even >= characters * 9 / 10 && odd == 0 ? Encoding.BigEndianUnicode.GetString(file[..(file.Length / 2 * 2)])
+            : null;
     }
 
     private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text) =>
@@ -226,10 +291,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         _ => 5
     };
 
-    private static ThreatVerdict VerdictOf(int riskScore) => riskScore switch
+    /// <summary>Benign only when everything was looked at. Otherwise, padding a file would be a way to get an all-clear.</summary>
+    private static ThreatVerdict VerdictOf(int riskScore, IEnumerable<string> findings, IEnumerable<StaticArtifactAnalysisResult> contents) => riskScore switch
     {
         >= 60 => ThreatVerdict.Malicious,
         >= 25 => ThreatVerdict.Suspicious,
+        _ when findings.Any(AnalysisGap.IsIn) || contents.Any(c => c.Verdict == ThreatVerdict.Unknown) => ThreatVerdict.Unknown,
         _ => ThreatVerdict.Benign
     };
 
@@ -283,6 +350,18 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (content.IsEmpty)
         {
             return "Empty";
+        }
+
+        // A browser opens these by their name, whatever they begin with
+        if (DetectPage(fileName, content) is { } page)
+        {
+            return page;
+        }
+
+        // Before anything that is recognised by its first bytes, because those are the name of the first file
+        if (ArchiveFiles.IsTar(content))
+        {
+            return ArchiveFiles.Tar;
         }
 
         // Windows PE / MZ (4D 5A)
@@ -360,8 +439,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // PDF (%PDF)
-        if (content.Length >= 4 &&
-            content[0] == 0x25 && content[1] == 0x50 && content[2] == 0x44 && content[3] == 0x46)
+        if (content.StartsWith("%PDF"u8))
         {
             return PdfType;
         }
@@ -407,12 +485,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return ArchiveFiles.Gzip;
         }
 
-        const int tarSignatureOffset = 257;
-        if (content.Length > tarSignatureOffset + 5 && content.Slice(tarSignatureOffset, 5).SequenceEqual("ustar"u8))
-        {
-            return ArchiveFiles.Tar;
-        }
-
         // RAR (52 61 72 21 1A 07)
         if (content.Length >= 6 &&
             content[0] == 0x52 && content[1] == 0x61 && content[2] == 0x72 &&
@@ -429,6 +501,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "7-Zip Archive";
         }
 
+        // Readers accept something else in front of a PDF
+        const int maxPdfOffset = 1024;
+        if (content[..Math.Min(content.Length, maxPdfOffset)].IndexOf("%PDF-"u8) >= 0 && content.IndexOf("endobj"u8) >= 0 && !fileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
+        {
+            return PdfType;
+        }
+
         // Text / HTML / Script heuristics
         if (IsPredominantlyText(content))
         {
@@ -436,7 +515,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             var text = Encoding.UTF8.GetString(content[..sampleLen]);
             var ext = Path.GetExtension(fileName);
 
-            if (ext.Equals(".mht", StringComparison.OrdinalIgnoreCase) || ext.Equals(".mhtml", StringComparison.OrdinalIgnoreCase) || text.Contains("Snapshot-Content-Location:", StringComparison.OrdinalIgnoreCase))
+            if (ext.Equals(".mht", StringComparison.OrdinalIgnoreCase) || ext.Equals(".mhtml", StringComparison.OrdinalIgnoreCase))
             {
                 return WebArchiveType;
             }
@@ -457,8 +536,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return ShortcutType;
             }
 
-            if (text.Contains("<svg", StringComparison.OrdinalIgnoreCase) &&
-                (ext.Equals(".svg", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)))
+            if (SvgRoot().IsMatch(text))
             {
                 return SvgType;
             }
@@ -515,6 +593,30 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         return "Unknown Binary";
+    }
+
+    /// <summary>Returns null for anything but a page, including a program that was given the name of one.</summary>
+    private static string? DetectPage(string fileName, ReadOnlySpan<byte> content)
+    {
+        var extension = Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant();
+        if (extension is not (".html" or ".htm" or ".xhtml" or ".xht" or ".shtml" or ".hta" or ".svg") || IsProgram(content))
+        {
+            return null;
+        }
+
+        return IsPredominantlyText(content) || Markup().IsMatch(Encoding.Latin1.GetString(content)) ? extension == ".svg" ? SvgType : HtmlType : null;
+    }
+
+    private static bool IsProgram(ReadOnlySpan<byte> content)
+    {
+        const int headerPointer = 60;
+        if (!content.StartsWith("MZ"u8) || content.Length < headerPointer + 4)
+        {
+            return false;
+        }
+
+        var header = BitConverter.ToInt32(content.Slice(headerPointer, 4));
+        return header > 0 && header <= content.Length - 4 && content.Slice(header, 4).SequenceEqual("PE\0\0"u8);
     }
 
     private static bool IsPredominantlyText(ReadOnlySpan<byte> content)
@@ -907,10 +1009,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             OnlyForTypes: [ShortcutType])
     ];
 
+    /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>
+    [GeneratedRegex(@"\A\uFEFF?(?:\s|<\?[^>]*>|<!--.*?-->|<![A-Za-z][^>\[]*(?:\[[^\]]*\])?[^>]*>)*<(?:\w+:)?svg\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex SvgRoot();
+
+    [GeneratedRegex(@"<(?:!doctype|html|head|body|script|form|iframe|meta|a|svg|\w+:svg)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Markup();
+
     [GeneratedRegex(@"<script\b|\bon(?:load|error|click|begin|mouse\w{2,5}|focus\w{0,2})\s*=|javascript:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SvgScriptRegex();
 
-    [GeneratedRegex(@"^(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*(?:file:|\\\\)[^\r\n]{0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*(?:file:(?!/{0,3}(?:localhost/)?[A-Za-z][:|])|\\\\)[^\r\n]{0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutTargetRegex();
 
     [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]

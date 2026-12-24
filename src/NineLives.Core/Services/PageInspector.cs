@@ -3,7 +3,17 @@ using System.Text.RegularExpressions;
 namespace NineLives.Core.Services;
 
 /// <param name="RefreshTarget">Where the page sends the visitor by itself, if anywhere.</param>
-internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, string? RefreshTarget);
+internal sealed record PageEvidence(int Score, IReadOnlyList<string> Findings, string? RefreshTarget)
+{
+    /// <summary>
+    /// Phishing pages send their victim on to the genuine site afterwards. The page behind a redirect must not make up
+    /// for the one in front of it.
+    /// </summary>
+    public static PageEvidence? Stronger(PageEvidence? earlier, PageEvidence? later) =>
+        earlier is null || later is null ? earlier ?? later
+        : later.Score >= earlier.Score ? later with { Findings = [.. earlier.Findings.Where(_ => earlier.Score > 0), .. later.Findings] }
+        : earlier;
+}
 
 /// <summary>
 /// Judges what a page does to its visitor. Phishing often runs on hacked sites whose address gives nothing away.
@@ -13,9 +23,9 @@ internal static partial class PageInspector
     public const string ClickFix = "ClickFix";
     private const int MaxTitleLength = 150;
 
-    // A page that only exists to send its visitor on. In a real application, such a line can belong to any button.
-    private const int MaxRedirectPageLength = 16 * 1024;
+    // A page that only exists to send its visitor on shows next to nothing. Elsewhere, such a line can belong to any button.
     private const int MaxRedirectPageText = 200;
+    private const int MaxRedirectPageCode = 16 * 1024;
 
     public static PageEvidence Inspect(string html, Uri address)
     {
@@ -23,10 +33,16 @@ internal static partial class PageInspector
         var findings = new List<string>();
         var score = 0;
         var hidden = EncodedText.Decode(html);
-        var refresh = page.Refresh ?? FindScriptRedirect(html, hidden, page.Text);
-        if (EncodedText.HoldsPage(hidden))
+        var visible = CountVisibleText(html, out var commentLength);
+        var redirect = visible <= MaxRedirectPageText ? FindScriptRedirect(html, hidden.Text) : null;
+        if (!hidden.IsComplete)
         {
-            var revealed = HtmlReader.Read(hidden);
+            findings.Add($"The page contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
+        }
+
+        if (hidden.HoldsPage)
+        {
+            var revealed = HtmlReader.Read(hidden.Text);
             if (revealed.AsksForPassword && !page.AsksForPassword)
             {
                 score += 30;
@@ -39,7 +55,7 @@ internal static partial class PageInspector
                 AsksForPassword = page.AsksForPassword || revealed.AsksForPassword,
                 FormTargets = [.. page.FormTargets, .. revealed.FormTargets]
             };
-            html = $"{html}\n{hidden}";
+            html = $"{html}\n{hidden.Text}";
         }
 
         var site = PhishingInspector.GetRegistrableDomain(address.SafeHost());
@@ -90,16 +106,45 @@ internal static partial class PageInspector
             findings.Add($"The page copies a command and tells the visitor to run it with Win+R, a trick known as {ClickFix}.");
         }
 
-        return new PageEvidence(score, findings, refresh);
-    }
-
-    private static string? FindScriptRedirect(string html, string hidden, string visibleText)
-    {
-        if (html.Length > MaxRedirectPageLength || visibleText.Trim().Length > MaxRedirectPageText)
+        // The evidence is here, wherever the page leads afterwards
+        if (redirect is not null && page.Refresh is null && (score > 0 || page.AsksForPassword || html.Length - commentLength > MaxRedirectPageCode))
         {
-            return null;
+            findings.Add($"A script on the page can send its visitor on to '{redirect}'. This was not followed.");
+            redirect = null;
         }
 
+        return new PageEvidence(score, findings, page.Refresh ?? redirect);
+    }
+
+    /// <summary>Counts what a visitor sees, without the markup, the code and the comments.</summary>
+    private static int CountVisibleText(string html, out int commentLength)
+    {
+        var count = 0;
+        commentLength = 0;
+        for (var i = 0; i < html.Length;)
+        {
+            if (html[i] != '<')
+            {
+                count += char.IsWhiteSpace(html[i]) ? 0 : 1;
+                i++;
+                continue;
+            }
+
+            var (opening, closing) = string.CompareOrdinal(html, i, "<!--", 0, 4) == 0 ? ("<!--", "-->")
+                : string.Compare(html, i, "<script", 0, 7, StringComparison.OrdinalIgnoreCase) == 0 ? ("<script", "</script")
+                : string.Compare(html, i, "<style", 0, 6, StringComparison.OrdinalIgnoreCase) == 0 ? ("<style", "</style")
+                : ("<", ">");
+            var end = html.IndexOf(closing, i + opening.Length, StringComparison.OrdinalIgnoreCase);
+            var next = end < 0 ? html.Length : end + closing.Length;
+            commentLength += opening == "<!--" ? next - i : 0;
+            i = next;
+        }
+
+        return count;
+    }
+
+    private static string? FindScriptRedirect(string html, string hidden)
+    {
         foreach (var script in new[] { html, hidden })
         {
             if (ScriptRedirect().Match(script) is { Success: true } redirect)

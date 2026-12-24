@@ -47,8 +47,16 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         var attachments = new List<StaticArtifactAnalysisResult>();
+        var analysed = 0;
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
+            if (budget.IsUsedUp)
+            {
+                break;
+            }
+
+            analysed++;
+            budget.FilesLeft--;
             var result = attachment.Message is null
                 ? Analyze(attachment.Name, attachment.Content, depth + 1, budget)
                 : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1, budget);
@@ -63,11 +71,11 @@ public sealed partial class StaticArtifactAnalyzer
             riskScore = Math.Max(riskScore, result.RiskScore);
         }
 
-        if (email.IsIncomplete || email.Attachments.Count > (depth < MaxNesting ? MaxAttachments : 0))
+        if (email.IsIncomplete || email.Attachments.Count > analysed)
         {
             // Padding an email until the analysis gives up must not make it look harmless
             riskScore = Math.Max(riskScore, ScoreOf("High"));
-            findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something may have been missed.");
+            findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.");
         }
 
         // Recipients and the organisation's own mail servers are in the headers too. They are not indicators, and neither is
@@ -86,7 +94,7 @@ public sealed partial class StaticArtifactAnalyzer
         riskScore = Math.Clamp(riskScore, 0, 100);
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
-            matches, iocs, findings, riskScore, VerdictOf(riskScore), analyzedAt,
+            matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
             new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication),
             Attachments: attachments);
     }

@@ -48,13 +48,109 @@ public sealed class HiddenContentTests
         const string script = "<script>button.onclick = () => { location.href = \"/logout\"; }</script>";
 
         Assert.Null(PageInspector.Inspect($"<html>{script}<p>{new string('a', 300)}</p></html>", new Uri("https://shop.example/")).RefreshTarget);
-        Assert.Null(PageInspector.Inspect($"<html>{script}<!--{new string('a', 20_000)}--></html>", new Uri("https://shop.example/")).RefreshTarget);
+
+        // An application that draws itself with a script shows nothing either
+        var application = PageInspector.Inspect($"<html>{script}<script>{new string('a', 20_000)}</script></html>", new Uri("https://shop.example/"));
+        Assert.Null(application.RefreshTarget);
+        Assert.Contains(application.Findings, f => f.Contains("'/logout'") && f.EndsWith("This was not followed."));
+    }
+
+    [Theory]
+    [InlineData("<!--{0}-->")]
+    [InlineData("<style>{0}</style>")]
+    public void PaddingWithoutEffect_DoesNotKeepARedirectFromBeingFollowed(string padding) =>
+        Assert.Equal(Address, PageInspector.Inspect(
+            $"<html>{padding.Replace("{0}", new string('a', 15_000))}<script>location = '{Address}'; /*{new string('b', 230)}*/</script></html>", new Uri("https://hacked.example/")).RefreshTarget);
+
+    [Fact]
+    public void PageThatStealsAndThenLeavesForTheGenuineSite_IsJudgedByWhatItDid()
+    {
+        var page = PageInspector.Inspect($"<html><title>PayPal login</title>{Form}<script>if (done) location = 'https://www.paypal.com/'</script></html>", new Uri("https://hacked.example/"));
+
+        Assert.Null(page.RefreshTarget);
+        Assert.Contains(page.Findings, f => f.Contains("can send its visitor on to 'https://www.paypal.com/'"));
+
+        var genuine = new PageEvidence(0, ["The page asks for a password."], null);
+        Assert.Same(page, PageEvidence.Stronger(page, genuine));
+        Assert.Equal(page.Score, PageEvidence.Stronger(genuine, page)!.Score);
+    }
+
+    /// <summary>Things in front of or around a phishing page that must not change what it is.</summary>
+    public static TheoryData<string, byte[]> Disguises()
+    {
+        var page = $"<html><title>PayPal login</title>{Form}</html>";
+        byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
+        var signature = new byte[600];
+        "<!--"u8.CopyTo(signature);
+        "ustar"u8.CopyTo(signature.AsSpan(257));
+        return new()
+        {
+            { "a.html", Bytes($"BEGIN:VCALENDAR\r\n{page}") },
+            { "a.html", Bytes($"[InternetShortcut]\r\n{page}") },
+            { "a.htm", Bytes($"GIF89a{page}") },
+            { "a.html", Bytes($"%PDF-1.7 endobj {page}") },
+            { "a.html", Bytes($"From: a@b.example\r\nSubject: x\r\nTo: c\r\nMIME-Version: 1.0\r\n\r\n{page}") },
+            { "a.html", Bytes($"<!--:\r\nSnapshot-Content-Location: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n<p>Hello</p>\r\n-->{page}") },
+            { "a.html", [.. signature.Select(b => b == 0 ? (byte)' ' : b), .. "-->"u8, .. Bytes(page)] },
+            { "a.html", [.. signature, .. "-->"u8, .. Bytes(page)] },
+            { "a.html", [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(page)] },
+            { "a.html", [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(page)] },
+            { "a.html", Encoding.Unicode.GetBytes(page) },
+            { "a.svg", Bytes($"<!--{new string(' ', 9000)}--><s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:foreignObject>{page}</s:foreignObject></s:svg>") }
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(Disguises))]
+    public void Disguise_DoesNotChangeWhatAPageIs(string name, byte[] content)
+    {
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, content);
+
+        Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://collect.phish-test.sbs/p");
+    }
+
+    [Theory]
+    [InlineData(76, "\n")]
+    [InlineData(12, "\r\n   ")]
+    [InlineData(20, "\\n")]
+    [InlineData(30, "\\\n")]
+    [InlineData(25, "\" + \"")]
+    public void WrappedBase64_IsReadLikeABrowserReadsIt(int width, string separator)
+    {
+        var wrapped = string.Join(separator, B64(Form).Chunk(width).Select(line => new string(line)));
+
+        Assert.Equal(ThreatVerdict.Malicious, Analyze("a.html", $"<script>document.write(atob(\"{wrapped}\"))</script>").Verdict);
+    }
+
+    [Fact]
+    public void RubbishAroundAHiddenPage_DoesNotHideIt()
+    {
+        var rubbish = B64($"<!--{new string('\u0001', 44)}-->{Form}");
+
+        Assert.Equal(ThreatVerdict.Malicious, Analyze("a.html", $"<script>document.write(atob(\"{rubbish}\"))</script>").Verdict);
+    }
+
+    [Fact]
+    public void MoreEncodedTextThanIsDecoded_IsNotCalledBenign()
+    {
+        var padding = B64(B64(new string(' ', 2_000_000)));
+        var result = Analyze("a.html", $"<script>x = \"{padding}\"; document.write(atob(atob(atob(\"{B64(B64(B64(Form)))}\"))))</script>");
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+
+        // Only the beginning and the end of a very long file are read
+        var filler = new string(' ', 3_500_000);
+        result = Analyze("a.html", $"<html>{filler}{Form}{filler}</html>");
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
     }
 
     [Fact]
     public void OrdinaryEncodedData_IsNotSuspicious()
     {
-        var icon = B64("<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h24v24H0z\"/></svg>");
+        var icon = B64("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><path d=\"M0 0h24v24H0z\"/></svg>");
         var picture = Convert.ToBase64String(Enumerable.Range(0, 3000).Select(i => (byte)(i * 7919 >> 3)).ToArray());
         var page = $"<html><title>Sign in</title><style>a{{background:url(data:image/svg+xml;base64,{icon})}}</style><img src=\"data:image/png;base64,{picture}\">" +
                    "<script>window.state = \"\\u003cdiv\\u003e\\u003cinput type=password\\u003e\\u003c/div\\u003e\"; // assets/javascripts/application/components/header</script>" +
@@ -81,6 +177,9 @@ public sealed class HiddenContentTests
 
     [Theory]
     [InlineData("logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>Logo</title><path d=\"M0 0\"/></svg>")]
+    [InlineData("Notes.url", "[InternetShortcut]\r\nURL=file:///C:/Users/Ana/notes.txt\r\n")]
+    [InlineData("page.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><script src=\"/a.js\"></script><svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg></html>")]
+    [InlineData("page", "<?xml version=\"1.0\"?><html><script>go()</script><svg><path/></svg></html>")]
     [InlineData("Intranet.url", "[InternetShortcut]\r\nURL=https://www.example.org/\r\nIconFile=C:\\Windows\\System32\\url.dll\r\n")]
     public void OrdinaryPicturesAndShortcuts_AreBenign(string name, string content)
     {
