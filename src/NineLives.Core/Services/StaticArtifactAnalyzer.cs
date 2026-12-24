@@ -48,6 +48,23 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         _indicatorSearch = SearchValues.Create(_indicators, StringComparison.OrdinalIgnoreCase);
     }
 
+    // A file of a few kilobytes can expand to the limits of the analysis, so what counts is how many are analysed at once
+    private const long MemoryPerAnalysis = 384L * 1024 * 1024;
+    private static readonly SemaphoreSlim Slots = new(Math.Clamp((int)(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / MemoryPerAnalysis), 1, Environment.ProcessorCount));
+
+    public async Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default)
+    {
+        await Slots.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return Analyze(fileName, content);
+        }
+        finally
+        {
+            Slots.Release();
+        }
+    }
+
     public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0, new AnalysisBudget());
 
     private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> file, int depth, AnalysisBudget budget)

@@ -38,6 +38,9 @@ public interface IPhishingInspector
 public interface IStaticArtifactAnalyzer
 {
     StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content);
+
+    /// <summary>Waits until there is enough memory for another analysis. Whoever serves requests uses this one.</summary>
+    Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default);
 }
 
 public interface IAuditHashChain

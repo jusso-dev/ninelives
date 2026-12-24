@@ -26,10 +26,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private readonly KeyedLocks _incidentLocks = new();
     private readonly KeyedLocks _writeBackLocks = new();
 
-    // A file of a few kilobytes can expand to the limits of the analysis, so what counts is how many are analysed at once
-    private readonly SemaphoreSlim _analysisSlots = new(Math.Clamp((int)(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / MemoryPerAnalysis), 1, Environment.ProcessorCount));
-    private const long MemoryPerAnalysis = 384L * 1024 * 1024;
-
     private readonly IIocExtractor _iocExtractor;
     private readonly IPhishingInspector _phishingInspector;
     private readonly IStaticArtifactAnalyzer _staticArtifactAnalyzer;
@@ -745,7 +741,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     {
         _incidentLocks.Dispose();
         _writeBackLocks.Dispose();
-        _analysisSlots.Dispose();
     }
 
     /// <summary>Callers record this as activity, so that nobody closes the case without having seen the new evidence.</summary>
@@ -834,19 +829,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return earlier is null ? remaining : Math.Min(remaining, earlier.SkippedIndicatorCount);
     }
 
-    private async Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct)
-    {
-        await _analysisSlots.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            return _staticArtifactAnalyzer.Analyze(fileName, content);
-        }
-        finally
-        {
-            _analysisSlots.Release();
-        }
-    }
-
     public async Task<AnalyzedSample> AnalyzeSampleAsync(AnalyzeSampleRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -894,7 +876,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         return new AnalyzedSample(
-            await AnalyzeInTurnAsync(Path.GetFileName(request.FileName.Trim()), sampleBytes, ct).ConfigureAwait(false),
+            await _staticArtifactAnalyzer.AnalyzeInTurnAsync(Path.GetFileName(request.FileName.Trim()), sampleBytes, ct).ConfigureAwait(false),
             request.CaseId,
             request.RunCyberbroHashLookup,
             request.RunPhishingInspection);
@@ -1157,7 +1139,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             return [];
         }
 
-        var analysis = await AnalyzeInTurnAsync("pasted-email", Encoding.UTF8.GetBytes(rawInput.TrimStart()), ct).ConfigureAwait(false);
+        var analysis = await _staticArtifactAnalyzer.AnalyzeInTurnAsync("pasted-email", Encoding.UTF8.GetBytes(rawInput.TrimStart()), ct).ConfigureAwait(false);
         return analysis.Email is null ? [] : [.. analysis.WithAttachments()];
     }
 

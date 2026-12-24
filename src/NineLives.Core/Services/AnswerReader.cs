@@ -77,7 +77,16 @@ internal sealed class AnswerReader(IStaticArtifactAnalyzer? analyzer)
                 return Gap($"The link downloads {name}. {problem}");
             }
 
-            var result = analyzer.Analyze(name, file) with { ContainedIn = address.AbsoluteUri };
+            StaticArtifactAnalysisResult result;
+            try
+            {
+                result = await analyzer.AnalyzeInTurnAsync(name, file, timeout).ConfigureAwait(false) with { ContainedIn = address.AbsoluteUri };
+            }
+            catch (OperationCanceledException) when (!caller.IsCancellationRequested)
+            {
+                return Gap($"The link downloads {name}, and there was no time to analyse it, so something in it");
+            }
+
             var size = string.Create(CultureInfo.InvariantCulture, $"{Math.Max(1, file.Length / 1024):N0} KB");
             return new PageEvidence(
                 result.RiskScore,
