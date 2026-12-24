@@ -1067,7 +1067,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await drawer.getByTestId('drawer-tab-evidence').click();
     await expect(page.getByTestId('case-drawer-verdict')).toContainText('Malicious');
     await expect(drawer).toContainText('"PayPal Support" <support@paypal.com>');
-    await expect(drawer.getByRole('heading', { name: 'invoice.pdf.js (attached to report.eml)' })).toBeVisible();
+    await expect(drawer.getByRole('heading', { name: 'invoice.pdf.js (in report.eml)' })).toBeVisible();
     // A phishing address is never shown in a form that can be opened by accident
     await expect(drawer.getByRole('heading', { name: 'hxxps://paypal-login[.]invalid/verify' })).toBeVisible();
     await expect(drawer).not.toContainText('https://paypal-login.invalid');

@@ -1155,7 +1155,7 @@
     const other = (artifact.findings || []).filter((finding) => !/^\[\w+\] Rule |^Email from |^Attachment /.test(finding));
     const email = artifact.email;
     return buildEvidenceItem(
-      artifact.containedIn ? `${artifact.fileName} (attached to ${artifact.containedIn})` : artifact.fileName,
+      artifact.containedIn ? `${artifact.fileName} (in ${artifact.containedIn})` : artifact.fileName,
       artifact.verdict,
       [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : [])],
       [

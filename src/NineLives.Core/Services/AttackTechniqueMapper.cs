@@ -81,7 +81,8 @@ public static class AttackTechniqueMapper
                 }
             }
 
-            if (artifact is { ContainedIn: not null, Email: null, Verdict: ThreatVerdict.Malicious or ThreatVerdict.Suspicious })
+            // A file in an archive that nobody received by email was not necessarily sent to anyone
+            if (artifact is { ContainedIn: not null, Email: null, Verdict: ThreatVerdict.Malicious or ThreatVerdict.Suspicious } && artifacts.Any(a => a.Email is not null))
             {
                 Add("T1566.001", "Spearphishing Attachment", $"{artifact.FileName} in {artifact.ContainedIn}");
             }

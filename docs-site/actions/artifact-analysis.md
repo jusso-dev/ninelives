@@ -53,7 +53,8 @@ Every upload passes through five deterministic in-memory analysis stages:
 1. **Cryptographic Fingerprints**: Computes lowercase `SHA-256`, `SHA-1`, and `MD5` digests.
 2. **Magic-Byte File Type & Masquerading Detection**:
    - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, audio and video, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
-   - Lists ZIP files and Office documents without extracting them, including password-protected ones, and reads the external links, templates and objects of Office documents. Links in field codes, formulas and text are read too, also in OpenDocument files, up to 16 MB of content.
+   - Lists ZIP files and Office documents, including password-protected ones, and reads the external links, templates and objects of Office documents. Links in field codes, formulas and text are read too, also in OpenDocument files, up to 16 MB of content.
+   - Analyses the files inside ZIP, GZIP and TAR archives and those embedded in Office documents like email attachments, in memory and up to three levels deep. One upload may contain up to 100 files and 32 MB of unpacked content. The ten riskiest become evidence of their own, and the case says how many were left out.
    - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. An encrypted PDF cannot be read, and the case says so under **Not Checked**.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:

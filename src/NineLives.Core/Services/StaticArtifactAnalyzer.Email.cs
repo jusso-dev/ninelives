@@ -19,7 +19,8 @@ public sealed partial class StaticArtifactAnalyzer
         (string Sha256, string Sha1, string Md5) hashes,
         double entropy,
         DateTimeOffset analyzedAt,
-        int depth)
+        int depth,
+        AnalysisBudget budget)
     {
         var html = HtmlReader.Read(email.Html);
         var links = html.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }).ToList();
@@ -49,8 +50,8 @@ public sealed partial class StaticArtifactAnalyzer
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
             var result = attachment.Message is null
-                ? Analyze(attachment.Name, attachment.Content, depth + 1)
-                : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1);
+                ? Analyze(attachment.Name, attachment.Content, depth + 1, budget)
+                : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1, budget);
             if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign } && PictureName().IsMatch(result.FileName))
             {
                 // Logos and signatures. A script can start like a picture, so one with another name is listed.

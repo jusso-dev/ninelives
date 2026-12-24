@@ -18,6 +18,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string ImageType = "Image";
     private const string MediaType = "Audio or Video";
     private const string OleType = "OLE2 Compound Document / MSI";
+    private const int MaxListedContents = 10;
     private const string PdfType = "PDF Document";
     private const string SvgType = "SVG Image";
     private const string ShortcutType = "Internet Shortcut";
@@ -42,9 +43,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         _rules = rules ?? throw new ArgumentNullException(nameof(rules));
     }
 
-    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0);
+    public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content, depth: 0, new AnalysisBudget());
 
-    private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content, int depth)
+    private StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content, int depth, AnalysisBudget budget)
     {
         // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
         var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
@@ -60,12 +61,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var hashes = (Sha256: sha256, Sha1: sha1, Md5: md5);
         if (detectedType == EmailType)
         {
-            return AnalyzeEmail(safeFileName, detectedType, content.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth);
+            return AnalyzeEmail(safeFileName, detectedType, content.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
         }
 
         if (detectedType == OleType && OutlookMessage.Read(content) is { } outlookMessage)
         {
-            return AnalyzeEmail(safeFileName, OutlookEmailType, content.Length, outlookMessage, hashes, entropy, analyzedAt, depth);
+            return AnalyzeEmail(safeFileName, OutlookEmailType, content.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
 
         var carvedText = CarvePrintableStrings(content);
@@ -79,7 +80,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             carvedText = archivedPage;
         }
 
-        var archive = detectedType is "ZIP Archive" or "Office Open XML Document (OOXML)" ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
+        var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType;
         var links = isPage ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
         var pdf = detectedType == PdfType ? PdfText.Read(content) : PdfContents.None;
@@ -153,7 +154,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"Carved {networkIocCount} embedded network indicator(s) (URL/IP) from artifact strings.");
         }
 
-        riskScore = Math.Clamp(riskScore, 0, 100);
+        var contents = detectedType is ArchiveFiles.Zip or ArchiveFiles.Gzip or ArchiveFiles.Tar or ArchiveFiles.OfficeDocument
+            ? AnalyzeContents(detectedType, safeFileName, content.ToArray(), depth, budget, findings)
+            : [];
+        riskScore = Math.Clamp(contents.Select(c => c.RiskScore).Append(riskScore).Max(), 0, 100);
 
         return new StaticArtifactAnalysisResult(
             FileName: safeFileName,
@@ -165,11 +169,46 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             ShannonEntropy: entropy,
             IsHighEntropy: isHighEntropy,
             MatchedRules: matchedRules,
-            CarvedIocs: carvedIocs,
+            CarvedIocs: [.. carvedIocs.Concat(contents.SelectMany(c => c.CarvedIocs)).DistinctBy(ioc => (ioc.Type, ioc.Value))],
             Findings: findings,
             RiskScore: riskScore,
             Verdict: VerdictOf(riskScore),
-            AnalyzedAtUtc: analyzedAt);
+            AnalyzedAtUtc: analyzedAt,
+            Attachments: contents.Count > 0 ? [.. contents.Take(MaxListedContents)] : null);
+    }
+
+    /// <summary>Analyses what is inside an archive like the attachments of an email. The riskiest come first.</summary>
+    private List<StaticArtifactAnalysisResult> AnalyzeContents(
+        string type, string fileName, byte[] archive, int depth, AnalysisBudget budget, List<string> findings)
+    {
+        var results = new List<StaticArtifactAnalysisResult>();
+        var skipped = 0;
+        foreach (var (name, content) in ArchiveFiles.Read(type, fileName, archive, budget))
+        {
+            if (content is null || depth >= MaxNesting)
+            {
+                skipped++;
+                continue;
+            }
+
+            results.Add(Analyze(name, content, depth + 1, budget) with { ContainedIn = fileName });
+        }
+
+        results = [.. results
+            .OrderByDescending(r => r.RiskScore)
+            .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")];
+        findings.AddRange(results.Take(MaxListedContents).Select(r => $"Contains {r.FileName} ({r.DetectedFileType}): {r.Verdict}, risk {r.RiskScore}/100."));
+        if (results.Count > MaxListedContents)
+        {
+            findings.Add($"{results.Count - MaxListedContents} more files in the archive were analysed and have no higher risk.");
+        }
+
+        if (skipped > 0)
+        {
+            findings.Add($"{skipped} files in {fileName} were not analysed because of the limits for one upload, so something in them may have been missed.");
+        }
+
+        return results;
     }
 
     private IEnumerable<YaraRuleMatch> EvaluateRules(string detectedType, string fileName, string text) =>
@@ -200,7 +239,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
     private static bool IsCompressedFormat(string detectedType) =>
         detectedType.EndsWith("Archive", StringComparison.Ordinal) ||
-        detectedType is ImageType or MediaType or PdfType or "Office Open XML Document (OOXML)";
+        detectedType is ImageType or MediaType or PdfType or ArchiveFiles.OfficeDocument;
 
     private static string HostOf(ExtractedIoc ioc) => ioc.Type switch
     {
@@ -356,16 +395,22 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 probe.Contains("xl/", StringComparison.OrdinalIgnoreCase) ||
                 probe.Contains("ppt/", StringComparison.OrdinalIgnoreCase))
             {
-                return "Office Open XML Document (OOXML)";
+                return ArchiveFiles.OfficeDocument;
             }
 
-            return "ZIP Archive";
+            return ArchiveFiles.Zip;
         }
 
         // GZIP (1F 8B)
         if (content.Length >= 2 && content[0] == 0x1F && content[1] == 0x8B)
         {
-            return "GZIP Archive";
+            return ArchiveFiles.Gzip;
+        }
+
+        const int tarSignatureOffset = 257;
+        if (content.Length > tarSignatureOffset + 5 && content.Slice(tarSignatureOffset, 5).SequenceEqual("ustar"u8))
+        {
+            return ArchiveFiles.Tar;
         }
 
         // RAR (52 61 72 21 1A 07)

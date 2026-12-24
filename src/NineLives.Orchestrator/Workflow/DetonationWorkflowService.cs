@@ -885,7 +885,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         // An email is about its links and attachments. Nobody else has seen the hash of the message itself.
         var lookup = analysisResult.Email is null
-            ? analysisResult.Sha256
+            ? string.Join('\n', artifacts.Select(a => a.Sha256).Where(h => h.Length > 0))
             : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Where(h => h.Length > 0).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
         var lookingUp = sample.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
         var inspections = sample.RunPhishingInspection && analysisResult.Email is not null
