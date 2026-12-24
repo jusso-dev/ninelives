@@ -54,12 +54,14 @@ Every upload passes through five deterministic in-memory analysis stages:
 2. **Magic-Byte File Type & Masquerading Detection**:
    - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, audio and video, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
    - Lists ZIP files and Office documents without extracting them, including password-protected ones, and reads the external links, templates and objects of Office documents.
+   - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. An encrypted PDF cannot be read, and the case says so under **Not Checked**.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:
    - Calculates byte-frequency Shannon entropy (`0.0` to `8.0` bits/byte).
    - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads. Formats that are compressed by design, such as PDF, ZIP, images and video, are exempt.
 4. **Printable String & IoC Carving**:
    - Scans the first 3 MiB and the last 1 MiB of a file (all of it up to 4 MiB) for ASCII and UTF-16 strings and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
+   - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
 5. **19 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
 

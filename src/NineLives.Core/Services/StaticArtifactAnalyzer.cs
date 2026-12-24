@@ -18,6 +18,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string ImageType = "Image";
     private const string MediaType = "Audio or Video";
     private const string OleType = "OLE2 Compound Document / MSI";
+    private const string PdfType = "PDF Document";
     private const string HtmlType = "HTML / Script Document";
     private const string JavaScriptType = "JavaScript File";
     private const string PowerShellType = "PowerShell Script";
@@ -66,14 +67,20 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var carvedText = CarvePrintableStrings(content);
         var archive = detectedType is "ZIP Archive" or "Office Open XML Document (OOXML)" ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
         var links = detectedType == HtmlType ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
+        var pdf = detectedType == PdfType ? PdfText.Read(content) : PdfContents.None;
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = detectedType is HtmlType or JavaScriptType or PowerShellType or VbScriptType;
-        var carvedIocs = _iocExtractor.Extract($"{carvedText}{archive.ExternalTargets}\n{links}", isCode)
+        var carvedIocs = _iocExtractor.Extract(carvedText, isCode)
+            // Random bytes of a picture or of compressed data often look like a short domain or address
+            .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
+            .Concat(_iocExtractor.Extract($"{archive.ExternalTargets}\n{links}"))
+            // Every PDF has an ID that looks like a hash
+            .Concat(_iocExtractor.Extract(pdf.Text).Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
+            .Concat(_iocExtractor.Extract(pdf.Script, isProgramCode: true))
+            .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
-            // Random bytes of a picture often look like a short domain or address
-            .Where(ioc => detectedType is not (ImageType or MediaType) || ioc.Type == IocType.Url)
             .ToList();
-        var searchableText = carvedText + archive.Listing;
+        var searchableText = $"{carvedText}{archive.Listing}{pdf.Text}{pdf.Script}";
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -98,6 +105,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             riskScore += 25;
             findings.Add($"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
+        }
+
+        if (pdf.Gap is not null)
+        {
+            findings.Add(pdf.Gap);
         }
 
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
@@ -163,7 +175,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
     private static bool IsCompressedFormat(string detectedType) =>
         detectedType.EndsWith("Archive", StringComparison.Ordinal) ||
-        detectedType is ImageType or MediaType or "PDF Document" or "Office Open XML Document (OOXML)";
+        detectedType is ImageType or MediaType or PdfType or "Office Open XML Document (OOXML)";
 
     private static string HostOf(ExtractedIoc ioc) => ioc.Type switch
     {
@@ -287,7 +299,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (content.Length >= 4 &&
             content[0] == 0x25 && content[1] == 0x50 && content[2] == 0x44 && content[3] == 0x46)
         {
-            return "PDF Document";
+            return PdfType;
         }
 
         // Windows Shortcut LNK (4C 00 00 00 01 14 02 00)
@@ -720,7 +732,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "The PDF runs a script, starts a program or carries another file.",
             ["/JavaScript", "/JS (", "/JS(", "/Launch", "/EmbeddedFile"],
             MinimumMatches: 1,
-            OnlyForType: "PDF Document"),
+            OnlyForType: PdfType),
 
         new StaticYaraRule(
             "NL-YARA-014",
