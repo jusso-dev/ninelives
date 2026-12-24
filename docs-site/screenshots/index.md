@@ -107,7 +107,7 @@ Compare how the control plane dynamically adapts its navigation, forms, and acti
     src="/screenshots/15-phishing-and-artifact-triage.png"
     alt="Phishing Triage and Static Artefact Analysis results"
     title="15 · Phishing & IoC Triage + Static Artefact Analysis"
-    caption="Side-by-side intake and in-memory 25 MiB static artefact triage showing Malicious (100/100) verdict, Shannon entropy, 4 matched YARA rules, carved IoCs, and copyable JSON."
+    caption="Triage of a pasted link beside a reported email. A reported phishing email: Malicious (95/100), the three strongest reasons in plain words, and the way to the case. The raw result is one click away."
     :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
   />
 </div>

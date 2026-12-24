@@ -46,7 +46,7 @@ In addition to every [`SocViewer`](/roles/soc-viewer) read-only action, `SocAnal
 3. **Phishing & IoC Triage**
    - Enter Case Title, optional Target URL, and Raw Threat Text / Defanged IoCs / Email Headers.
    - Toggle **Inspect URL** and **Threat Intel Enrichment** (`Launch Detonation Chamber` is hidden and blocked server-side).
-   - Submit **Run Triage**, inspect the resulting Verdict Card, click **Inspect Case** or **Open Live Preview**, or click **Copy JSON**.
+   - Submit **Run Triage**, inspect the resulting Verdict Card, click **Open Case**, or open **Raw Result (JSON)** to copy it.
 4. **Static Malware Artefact Triage**
    - Select any suspicious file up to 25 MiB (`#sampleFile`), toggle **Look up file hashes and email links in threat intelligence**, and click **Analyse Artefact**.
    - Review the in-memory Verdict Card (Risk Score, detected file type, Shannon entropy, matched YARA rule count, carved IoCs) and copy the full JSON output.

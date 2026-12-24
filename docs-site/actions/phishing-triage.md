@@ -11,7 +11,7 @@ The **Phishing & IoC Triage** workbench (`#triageCard`) is the primary manual in
   src="/screenshots/15-phishing-and-artifact-triage.png"
   alt="Phishing & IoC Triage and Static Artefact Triage side-by-side results in NineLives"
   title="Phishing & IoC Triage (Left) + Static Artefact Analysis (Right)"
-  caption="Completed intake showing extracted IoC count, visual verdict & risk meter summary card, quick pivot buttons ('Inspect Case', 'Open Live Preview'), and a copyable JSON telemetry panel."
+  caption="Completed intake showing extracted IoC count, visual verdict & risk meter summary card, the strongest reasons, the 'Open Case' button, and a copyable JSON telemetry panel."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 
@@ -64,10 +64,10 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
 ## Post-Triage Actions
 
 Once **Run Triage** (`#runTriageBtn`) completes:
-1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, and Case ID.
-2. Click **Inspect Case** to immediately slide open the 5-tab **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
-3. Click **Open Live Preview** / **Open Report in Live Preview** to jump to the Cyberbro workbench for that analysis.
-4. Click **Copy JSON** (`#copyTriageJsonBtn`) in the Case Telemetry panel to copy the complete `InvestigationCase` payload to your clipboard.
+1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, Case ID, and the three strongest reasons.
+2. Click **Open Case** to open the **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
+3. Click **Open Report in Live Preview**, when threat intelligence was asked, to jump to the Cyberbro workbench for that analysis.
+4. Open **Raw Result (JSON)** and click **Copy JSON** (`#copyTriageJsonBtn`) to copy the complete `InvestigationCase` payload to your clipboard.
 5. The **Investigation Cases**, **Detonation Chambers**, **KPI Strip**, and **Audit Ledger** refresh automatically.
 
 ## How a URL Is Scored

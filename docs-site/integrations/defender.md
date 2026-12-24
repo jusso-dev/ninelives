@@ -5,7 +5,7 @@ NineLives connects a verdict to your own tenant: it finds who already met a case
 <ScreenshotFigure
   src="/screenshots/21-exposure-and-response.png"
   alt="Exposure and Response tab listing devices and users that met the indicators, an active Defender block, and indicators that cannot be blocked"
-  title="Exposure & Response"
+  title="Response"
   caption="Devices and users that met the indicators, active blocks with their expiry, and the reason any indicator cannot be blocked."
   :roles="['PlatformAdmin']"
 />
@@ -31,7 +31,7 @@ The identity settings (`SENTINEL_USE_MANAGED_IDENTITY`, or `SENTINEL_TENANT_ID`,
 
 ## 3. Find who is affected
 
-Open a case, choose **Exposure & Response**, then **Search Defender** (`defender:hunt`). NineLives searches the last 30 days of:
+Open a case, choose **Response**, then **Search Defender** (`defender:hunt`). NineLives searches the last 30 days of:
 
 - files on devices and email attachments, by hash
 - network connections, by address and domain

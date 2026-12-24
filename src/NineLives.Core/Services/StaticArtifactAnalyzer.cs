@@ -19,6 +19,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string MediaType = "Audio or Video";
     private const string OleType = "OLE2 Compound Document / MSI";
     private const string HtmlType = "HTML / Script Document";
+    private const string JavaScriptType = "JavaScript File";
+    private const string PowerShellType = "PowerShell Script";
+    private const string VbScriptType = "VBScript";
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
@@ -63,7 +66,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var carvedText = CarvePrintableStrings(content);
         var archive = detectedType is "ZIP Archive" or "Office Open XML Document (OOXML)" ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
         var links = detectedType == HtmlType ? string.Join('\n', HtmlReader.Read(carvedText).Links.Select(l => l.Target)) : string.Empty;
-        var carvedIocs = _iocExtractor.Extract($"{carvedText}{archive.ExternalTargets}\n{links}")
+        // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
+        var isCode = detectedType is HtmlType or JavaScriptType or PowerShellType or VbScriptType;
+        var carvedIocs = _iocExtractor.Extract($"{carvedText}{archive.ExternalTargets}\n{links}", isCode)
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             // Random bytes of a picture often look like a short domain or address
             .Where(ioc => detectedType is not (ImageType or MediaType) || ioc.Type == IocType.Url)
@@ -364,6 +369,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return HtmlType;
             }
 
+            if (ext.Equals(".js", StringComparison.OrdinalIgnoreCase) || ext.Equals(".jse", StringComparison.OrdinalIgnoreCase))
+            {
+                return JavaScriptType;
+            }
+
             if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
                 ext.Equals(".psm1", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("Invoke-Expression", StringComparison.OrdinalIgnoreCase) ||
@@ -371,7 +381,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 text.Contains("New-Object", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("powershell", StringComparison.OrdinalIgnoreCase))
             {
-                return "PowerShell Script";
+                return PowerShellType;
             }
 
             if (ext.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
@@ -387,7 +397,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 text.Contains("WScript.Shell", StringComparison.OrdinalIgnoreCase) ||
                 text.Contains("CreateObject(", StringComparison.OrdinalIgnoreCase))
             {
-                return "VBScript";
+                return VbScriptType;
             }
 
             if (text.StartsWith("#!/bin/sh", StringComparison.Ordinal) ||
@@ -454,6 +464,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                detectedType.Contains("PowerShell", StringComparison.OrdinalIgnoreCase) ||
                detectedType.Contains("Batch", StringComparison.OrdinalIgnoreCase) ||
                detectedType.Contains("VBScript", StringComparison.OrdinalIgnoreCase) ||
+               detectedType.Contains("JavaScript", StringComparison.OrdinalIgnoreCase) ||
                detectedType.Contains("HTML", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -572,7 +583,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-001",
             "PowerShell_Encoded_Or_DownloadCradle",
             "High",
-            "Detects obfuscated PowerShell execution flags or in-memory download cradles.",
+            "It runs PowerShell in a hidden or encoded way, or downloads and runs code in memory.",
             [
                 "-EncodedCommand", "-enc ", "DownloadString", "DownloadFile",
                 "Invoke-Expression", "Invoke-WebRequest", "IEX(", "IEX (",
@@ -585,7 +596,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-002",
             "LOLBin_Proxy_Execution",
             "High",
-            "Detects Living-off-the-Land binaries commonly abused for payload staging and execution.",
+            "It calls Windows tools that attackers use to download and start programs unnoticed.",
             [
                 "mshta.exe", "mshta ", "certutil.exe", "certutil ",
                 "bitsadmin.exe", "bitsadmin ", "rundll32.exe", "rundll32 ",
@@ -597,7 +608,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-003",
             "Office_VBA_Macro_AutoExecution",
             "High",
-            "Detects Office VBA macro auto-execution hooks and script host invocation.",
+            "It contains macro code that runs as soon as the document is opened, or that starts other programs.",
             [
                 "AutoOpen", "Auto_Open", "Document_Open", "Workbook_Open",
                 "AutoExec", "WScript.Shell", "CreateObject(\"WScript"
@@ -608,7 +619,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-004",
             "Credential_Stealer_LSASS_Mimikatz",
             "Critical",
-            "Detects credential harvesting tools and LSASS memory dumping patterns.",
+            "It names tools or techniques that steal passwords from memory.",
             [
                 "mimikatz", "sekurlsa", "logonpasswords", "lsass.exe",
                 "comsvcs.dll", "MiniDump", "ntds.dit", "procdump"
@@ -619,7 +630,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-005",
             "C2_Framework_CobaltStrike_Meterpreter",
             "Critical",
-            "Detects Cobalt Strike Beacon and Metasploit Meterpreter artifacts.",
+            "It contains traces of Cobalt Strike or Metasploit, with which attackers control a computer remotely.",
             [
                 "ReflectiveLoader", "beacon.dll", "beacon.x64.dll",
                 "meterpreter", "metasploit", "metsrv", "spawnto_x64"
@@ -630,7 +641,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-006",
             "Ransomware_Recovery_Inhibition",
             "Critical",
-            "Detects volume shadow copy deletion and Windows recovery inhibition commands.",
+            "It deletes backups or turns off recovery, as ransomware does before it encrypts.",
             [
                 "vssadmin delete shadows", "vssadmin.exe delete shadows",
                 "wbadmin delete catalog", "wmic shadowcopy delete",
@@ -642,7 +653,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-007",
             "HTML_Smuggling_Dropper",
             "High",
-            "Detects client-side HTML smuggling using Base64 decoding and Blob object URLs.",
+            "The page builds a file in the browser, which gets it past filters for downloads.",
             [
                 "atob(", "Blob(", "createObjectURL", "msSaveOrOpenBlob", "Uint8Array"
             ],
@@ -652,7 +663,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-008",
             "PE_Process_Injection_APIs",
             "High",
-            "Detects Win32 API sequences associated with remote process injection or hollowing.",
+            "It uses functions that place code inside another running program.",
             [
                 "VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread",
                 "NtUnmapViewOfSection", "QueueUserAPC", "SetThreadContext"
@@ -663,7 +674,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-009",
             "Reverse_Shell_Payload",
             "Critical",
-            "Detects interactive reverse shell command patterns.",
+            "It opens a command line on this computer to someone on the network.",
             [
                 "/dev/tcp/", "nc -e ", "ncat -e ", "bash -i >&",
                 "mkfifo /tmp/", "System.Net.Sockets.TCPClient", "socat exec:"
@@ -674,7 +685,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-010",
             "Double_Extension_Lure_Filename",
             "High",
-            "Detects deceptive double-extension filenames disguising executables or shortcuts as documents.",
+            "Its name makes a program or script look like a document.",
             [],
             MinimumMatches: 1,
             RegexPattern: DoubleExtensionRegex(),
@@ -684,7 +695,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-011",
             "Defense_Evasion_AMSI_ETW_Tampering",
             "Critical",
-            "Detects AMSI bypasses, ETW patching, or Microsoft Defender tampering.",
+            "It tries to switch off or get around Microsoft Defender or Windows logging.",
             [
                 "AmsiScanBuffer", "amsiInitFailed", "EtwEventWrite",
                 "DisableRealtimeMonitoring", "Set-MpPreference", "Add-MpPreference"
@@ -695,7 +706,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-012",
             "Persistence_ScheduledTask_Or_RunKey",
             "Medium",
-            "Detects Windows persistence via scheduled tasks or Registry Run keys.",
+            "It arranges to be started again after a restart.",
             [
                 "schtasks /create", "CurrentVersion\\Run", "New-ScheduledTask",
                 "CurrentVersion\\RunOnce"
@@ -706,7 +717,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-013",
             "PDF_Active_Content",
             "Medium",
-            "Detects PDF files that run scripts, start programs or carry embedded files.",
+            "The PDF runs a script, starts a program or carries another file.",
             ["/JavaScript", "/JS (", "/JS(", "/Launch", "/EmbeddedFile"],
             MinimumMatches: 1,
             OnlyForType: "PDF Document"),
@@ -715,7 +726,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-014",
             "Office_Macro_Project",
             "High",
-            "Detects Office documents that contain VBA or Excel 4.0 macros.",
+            "The Office document contains macros.",
             ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/"],
             MinimumMatches: 1),
 
@@ -723,7 +734,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-015",
             "Office_Equation_Editor_Object",
             "High",
-            "Detects embedded Equation Editor objects, the carrier of CVE-2017-11882 and CVE-2018-0802.",
+            "It contains an Equation Editor object, which exploits for CVE-2017-11882 and CVE-2018-0802 use.",
             ["Equation.3", "Equation Native"],
             MinimumMatches: 1),
 
@@ -731,7 +742,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-016",
             "Office_Remote_Template_Or_Object",
             "High",
-            "Detects Office documents that load a template, object or frame from another server when opened.",
+            "The Office document loads a template, object or frame from another server when it is opened.",
             ["external attachedTemplate:", "external oleObject:", "external frame:"],
             MinimumMatches: 1),
 
@@ -739,7 +750,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-017",
             "Archive_Contains_Script_Or_Shortcut",
             "High",
-            "Detects archives that deliver a script, shortcut or HTML application, which open with a double click.",
+            "The archive delivers a script, shortcut or HTML application, which opens with a double click.",
             [],
             MinimumMatches: 1,
             RegexPattern: ArchivedScriptRegex()),
@@ -748,7 +759,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-018",
             "Archive_Contains_Program",
             "Medium",
-            "Detects archives that deliver a program, installer or disk image.",
+            "The archive delivers a program, installer or disk image.",
             [],
             MinimumMatches: 1,
             RegexPattern: ArchivedProgramRegex()),
@@ -757,7 +768,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-019",
             "Archive_Password_Protected",
             "Medium",
-            "Detects password-protected archives, whose contents mail filters and this analysis cannot read.",
+            "The archive is protected with a password, so neither mail filters nor this analysis can read it.",
             ["archive entry is encrypted"],
             MinimumMatches: 1)
     ];

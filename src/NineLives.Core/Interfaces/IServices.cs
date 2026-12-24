@@ -4,7 +4,8 @@ namespace NineLives.Core.Interfaces;
 
 public interface IIocExtractor
 {
-    IReadOnlyList<ExtractedIoc> Extract(string? rawText);
+    /// <param name="isProgramCode">Leaves out names such as "shell.run" that only look like domains.</param>
+    IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false);
     string Defang(string indicator);
     string Refang(string indicator);
 }

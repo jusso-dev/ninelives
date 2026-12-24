@@ -46,15 +46,19 @@ The address bar shows a link to the open case (`/cases/{caseId}`), which you can
 
 Press **`Escape`**, click **Close** (`#caseDrawerCloseBtn`), or click the backdrop at any time to dismiss the drawer.
 
+The verdict and the risk score stay visible above the tabs.
+
 ### Tab 1: `Overview`
-Displays structured case metadata, contextual action buttons, and the extracted indicator list:
+Answers three questions in order: is this malicious, why, and what was not checked?
+- **Why This Verdict** lists what counts against the case in plain words, strongest first: detection rules, suspicious links and threat intelligence. For a reported email it also names the sender and the results of the sender checks.
+- **Not Checked** lists what was left out or gave no answer, for example links that could not be opened, engines without an API key, or more attachments than are analysed. A short list here is as important as a good verdict.
 - **Work This Case** *(requires `cases:update`)*:
   - **Take Case** assigns the case to you and starts it. If a colleague owns it, the button names them.
   - **Assignee** and **Severity** can be changed together with **Save**.
   - **Close Case** asks for a classification, the same four Sentinel uses, and what you found. A case closed as a false or benign positive no longer publishes or exports its indicators. Remove any that Sentinel already received there.
   - **Reopen Case** returns a closed case to you.
   - If a colleague changed the case while you had it open, NineLives saves nothing, says who changed what, and shows the current case.
-- **Metadata Grid**: Verdict badge, Risk Score meter, Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.
+- **Metadata Grid**: Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.
 - **Contextual Action Bar**:
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
   - **Open Live Threat Intel Report** *(requires `enrich:cyberbro` + existing Cyberbro report)*: Closes the drawer, loads `/results/{analysisId}` in the embedded Live Threat Intel frame, and scrolls to `#cyberbroCard`.
@@ -62,9 +66,9 @@ Displays structured case metadata, contextual action buttons, and the extracted 
 
 <ScreenshotFigure
   src="/screenshots/04-case-inspector-drawer.png"
-  alt="Tabbed Case Inspector Drawer showing Overview tab and extracted defanged indicators"
-  title="Case Inspector Drawer — Overview Tab & Extracted Defanged Indicators"
-  caption="Slide-over ServiceNow/Sentinel-style inspector showing Verdict (Malicious), Risk Score (95/100), Severity/Status, Copy Case JSON, and defanged indicators with one-click Copy and Enrich pivot actions."
+  alt="Overview tab with the verdict, the reasons for it and what was not checked"
+  title="Case Inspector Drawer — Overview Tab"
+  caption="The verdict stays above the tabs. Below it: take the case, why it is malicious in plain words, and what was not checked."
   :roles="['All Authenticated']"
 />
 
@@ -76,21 +80,21 @@ Dedicated focused view of every extracted and carved indicator (`Url`, `Domain`,
 - **Copy**: Copies the defanged indicator safely to your clipboard.
 - **Enrich** *(requires `enrich:cyberbro`)*: Closes the drawer, injects the indicator into the Live Threat Intel bar, scrolls to `#cyberbroCard`, and runs enrichment immediately.
 
-### Tab 4: `Evidence & Sandboxes (N)`
-Aggregates all forensic evidence linked to the case in three structured sub-sections:
-1. **URL & Phishing Inspections**: Original URL, Final URL (or SSRF `BlockedReason`), HTTP Status, TLS Issuer, and every itemized phishing finding.
-2. **Static Artifact Analyses**: Filename, Detected File Type & Size, full SHA-256 hash, Shannon Entropy (flagged `(High)` when `>= 7.2`), and every matched YARA-style rule (`[NL-YARA-001] PowerShell_Encoded_Or_DownloadCradle (High): ...`).
+### Tab 4: `Evidence (N)`
+Every file, email, link and chamber of the case, each with its own verdict and the reasons before the technical details:
+1. **Files and Emails**: the matched rules with their severity and what matched, then the sender of an email, file type, size and SHA-256. Attachments say which email they came from.
+2. **Links**: every finding, where the link ends, HTTP status and TLS issuer. Addresses are defanged, so that a copied one cannot be opened by accident.
 3. **Linked Detonation Chambers**: Every Kasm CE or legacy Neko chamber provisioned for the case, showing live Status badge (`Running`, `Quarantined`, `Burned`), Chamber ID, and Browser Profile.
 
 <ScreenshotFigure
   src="/screenshots/18-case-inspector-evidence-tab.png"
-  alt="Case Inspector Drawer Evidence & Sandboxes tab showing YARA rule matches and linked chambers"
-  title="Case Inspector Drawer — Evidence & Sandboxes Tab"
-  caption="Surfaces full static artefact analysis telemetry (SHA-256, Shannon entropy, matched NL-YARA-001/006/008/010 rules) alongside linked Running and Quarantined Kasm CE detonation chambers."
+  alt="Evidence tab of a reported phishing email with its reasons, sender checks and attachment"
+  title="Case Inspector Drawer — Evidence Tab"
+  caption="A reported email: why it is malicious, who it claims to be from, and the attached script as evidence of its own."
   :roles="['All Authenticated']"
 />
 
-### Tab 5: `Exposure & Response`
+### Tab 5: `Response`
 Shows which devices and users met the case's indicators, existing Defender blocks, and, for `PlatformAdmin`, the form to block indicators tenant-wide. See [Microsoft Defender XDR Response](/integrations/defender).
 
 ### Tab 6: `Raw JSON`

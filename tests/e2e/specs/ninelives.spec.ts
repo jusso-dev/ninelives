@@ -242,7 +242,6 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.click('#caseForm button[type="submit"]');
 
     const triageOutput = page.locator('#triageOutput');
-    await expect(triageOutput).toBeVisible();
     await expect(triageOutput).toContainText('CVE-2026-1337');
     await expect(triageOutput).toContainText('microsoft-login-verify.xyz');
 
@@ -275,7 +274,6 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.click('#sampleForm button[type="submit"]');
 
     const sampleOutput = page.locator('#sampleOutput');
-    await expect(sampleOutput).toBeVisible();
     await expect(sampleOutput).toContainText(expectedSha256);
 
     const sampleJson = JSON.parse((await sampleOutput.textContent()) ?? '{}') as {
@@ -337,7 +335,6 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.click('#caseForm button[type="submit"]');
 
     const triageOutput = page.locator('#triageOutput');
-    await expect(triageOutput).toBeVisible();
     await expect(triageOutput).toContainText('"chambers"');
 
     const triageJson = JSON.parse((await triageOutput.textContent()) ?? '{}') as {
@@ -623,8 +620,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // Step 1: Load & Triage sample IoCs
     await page.getByTestId('demo-next-btn').click();
-    await expect(page.locator('#triageOutput')).toBeVisible();
-    await expect(page.locator('#triageSummaryCard')).toBeVisible();
+    await expect(page.locator('#triageSummaryCard')).toContainText('Case CASE-');
     await expect(page.getByTestId('cases-body')).toContainText('Demo: Suspected Credential Phishing Alert');
 
     // Step 2: Launch Live Threat Intel Preview inside the embedded iframe
@@ -1049,17 +1045,28 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.locator('#sampleFile').setInputFiles({ name: 'report.eml', mimeType: 'message/rfc822', buffer: Buffer.from(email) });
     await page.uncheck('#sampleCyberbro');
     await page.click('#analyzeArtifactBtn');
-    await expect(page.locator('#sampleSummaryCard')).toContainText('Your account is limited · 1 attachment(s)');
-    await expect(page.locator('#sampleSummaryCard')).toContainText('Malicious');
+    const card = page.locator('#sampleSummaryCard');
+    await expect(card).toContainText('Your account is limited · 1 attachment');
+    await expect(card).toContainText('Malicious');
+    await expect(card).toContainText('the message does not come from the domain it names');
+    await card.getByRole('button', { name: 'Open Case' }).click();
 
-    const row = page.getByTestId('cases-body').locator('tr', { hasText: 'Reported email: Your account is limited' });
-    await row.getByTestId('inspect-case-btn').click();
+    // The verdict, the reasons and what was left out come first
     const drawer = page.getByTestId('case-detail-drawer');
+    await expect(page.getByTestId('case-drawer-verdict')).toContainText('Malicious');
+    const reasons = page.getByTestId('verdict-reasons');
+    await expect(reasons.locator('li').first()).toContainText('High');
+    await expect(reasons).toContainText('www.paypal.com opens paypal-login.invalid');
+    await expect(page.getByTestId('verdict-gaps')).toContainText('Threat intelligence was not asked.');
+    await expect(page.getByTestId('verdict-gaps')).toContainText('1 link did not answer');
+
     await drawer.getByTestId('drawer-tab-evidence').click();
+    await expect(page.getByTestId('case-drawer-verdict')).toContainText('Malicious');
     await expect(drawer).toContainText('"PayPal Support" <support@paypal.com>');
-    await expect(drawer).toContainText('www.paypal.com opens paypal-login.invalid');
-    await expect(drawer).toContainText('invoice.pdf.js (attached to report.eml)');
-    await expect(drawer).toContainText('https://paypal-login.invalid/verify');
+    await expect(drawer.getByRole('heading', { name: 'invoice.pdf.js (attached to report.eml)' })).toBeVisible();
+    // A phishing address is never shown in a form that can be opened by accident
+    await expect(drawer.getByRole('heading', { name: 'hxxps://paypal-login[.]invalid/verify' })).toBeVisible();
+    await expect(drawer).not.toContainText('https://paypal-login.invalid');
   });
 
   test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {

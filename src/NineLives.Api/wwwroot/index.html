@@ -465,13 +465,13 @@
             </form>
 
             <div class="verdict-card hidden" id="triageSummaryCard"></div>
-            <div class="output-panel hidden" id="triageOutputPanel">
+            <details class="output-panel hidden" id="triageOutputPanel">
+              <summary class="output-summary">Raw Result (JSON)</summary>
+              <pre class="output" id="triageOutput" tabindex="0" role="region" aria-label="Case telemetry"></pre>
               <div class="output-bar">
-                <span class="output-label">Case Telemetry (JSON)</span>
                 <button class="btn btn-ghost btn-xs" type="button" id="copyTriageJsonBtn">Copy JSON</button>
               </div>
-              <pre class="output hidden" id="triageOutput" tabindex="0" role="region" aria-label="Case telemetry"></pre>
-            </div>
+            </details>
           </section>
 
           <section class="deck" id="sampleCard" data-testid="sample-card">
@@ -498,13 +498,13 @@
             </form>
 
             <div class="verdict-card hidden" id="sampleSummaryCard"></div>
-            <div class="output-panel hidden" id="sampleOutputPanel">
+            <details class="output-panel hidden" id="sampleOutputPanel">
+              <summary class="output-summary">Raw Result (JSON)</summary>
+              <pre class="output" id="sampleOutput" tabindex="0" role="region" aria-label="Artefact analysis result"></pre>
               <div class="output-bar">
-                <span class="output-label">Artefact Analysis Result (JSON)</span>
                 <button class="btn btn-ghost btn-xs" type="button" id="copySampleJsonBtn">Copy JSON</button>
               </div>
-              <pre class="output hidden" id="sampleOutput" tabindex="0" role="region" aria-label="Artefact analysis result"></pre>
-            </div>
+            </details>
           </section>
         </div>
 
@@ -814,6 +814,7 @@
       <div class="drawer-heading-group">
         <span class="section-eyebrow" id="caseDrawerMeta">Investigation Case</span>
         <h2 class="drawer-title" id="caseDrawerTitle">Case Details</h2>
+        <div class="verdict-meta drawer-verdict" id="caseDrawerVerdict" data-testid="case-drawer-verdict"></div>
       </div>
       <button class="btn btn-secondary btn-sm" id="caseDrawerCloseBtn" data-testid="case-drawer-close-btn" type="button" aria-label="Close case inspector">
         Close

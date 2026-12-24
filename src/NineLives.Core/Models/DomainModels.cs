@@ -318,7 +318,8 @@ public sealed record StaticArtifactAnalysisResult(
     DateTimeOffset AnalyzedAtUtc,
     EmailSummary? Email = null,
     string? ContainedIn = null,
-    IReadOnlyList<StaticArtifactAnalysisResult>? Attachments = null)
+    IReadOnlyList<StaticArtifactAnalysisResult>? Attachments = null,
+    string? CaseId = null)
 {
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>

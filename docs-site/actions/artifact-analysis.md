@@ -9,9 +9,9 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 
 <ScreenshotFigure
   src="/screenshots/15-phishing-and-artifact-triage.png"
-  alt="Static Artefact Triage analysis result for invoice_2026.pdf.exe"
-  title="Static Artefact Analysis — Hashes, Entropy, YARA Rules & Carved IoCs"
-  caption="Right panel shows an in-memory static scan of 'invoice_2026.pdf.exe' returning Malicious (100/100), detected file type (PowerShell Script), Shannon entropy (4.93), 4 matched built-in YARA-style rules, carved IoCs, and copyable JSON output."
+  alt="Artefact Triage result for a reported phishing email"
+  title="Artefact Triage — a Reported Email and Why It Is Malicious"
+  caption="A reported phishing email: Malicious (95/100), the three strongest reasons in plain words, and the way to the case. The raw result is one click away."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 
@@ -20,7 +20,7 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
 2. Optionally toggle **Look up file hashes and email links in threat intelligence** (`#sampleCyberbro`, enabled by default). For a file this looks up its SHA-256 hash, for an email its links and the hashes of its attachments.
 3. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
-4. Review the **Verdict Summary Card** (`#sampleSummaryCard`), inspect or **Copy JSON** (`#copySampleJsonBtn`), and open the automatically created or linked case in **Investigation Cases** (`Source: SampleUpload`).
+4. Review the **Verdict Summary Card** (`#sampleSummaryCard`), which gives the strongest reasons, and click **Open Case**. The case is also listed in **Investigation Cases** (`Source: SampleUpload`).
 
 ## Reported Emails
 
@@ -95,4 +95,4 @@ Every upload passes through five deterministic in-memory analysis stages:
 | **25 – 59** | **`Suspicious`** | Amber badge & amber risk progress bar |
 | **0 – 24** | **`Benign`** | Green badge & neutral risk progress bar |
 
-Every static analysis is audited as `sample.analyze` with SHA-256 resource ID and attached to the associated `InvestigationCase` so you can inspect all matched rules under the **Evidence & Sandboxes** tab of the **[Case Inspector Drawer](/actions/investigation-cases)**.
+Every static analysis is audited as `sample.analyze` with SHA-256 resource ID and attached to the associated `InvestigationCase` so you can inspect all matched rules under the **Evidence** tab of the **[Case Inspector Drawer](/actions/investigation-cases)**.

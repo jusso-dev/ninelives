@@ -94,7 +94,7 @@ public sealed partial class IocExtractor : IIocExtractor
         return result;
     }
 
-    public IReadOnlyList<ExtractedIoc> Extract(string? rawText)
+    public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
@@ -217,6 +217,11 @@ public sealed partial class IocExtractor : IIocExtractor
         foreach (Match match in DomainRegex().Matches(maskedForBareDomains))
         {
             var domain = match.Value.TrimEnd('.').ToLowerInvariant();
+            if (isProgramCode && !IsWrittenAsData(maskedForBareDomains, match))
+            {
+                continue;
+            }
+
             if (IsValidDomain(domain, allowAmbiguousFileExtensions: false))
             {
                 AddIoc(IocType.Domain, domain);
@@ -224,6 +229,17 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         return results;
+    }
+
+    /// <summary>In quotes, as the whole text of an element, or followed by a path or a port.</summary>
+    private static bool IsWrittenAsData(string text, Match match)
+    {
+        var after = match.Index + match.Length;
+        var before = match.Index > 0 ? text[match.Index - 1] : ' ';
+        return before is '"' or '\'' or '`' ||
+               (before == '>' && after < text.Length && text[after] == '<') ||
+               (after < text.Length && text[after] == '/') ||
+               (after + 1 < text.Length && text[after] == ':' && char.IsAsciiDigit(text[after + 1]));
     }
 
     private static string TrimTrailingUrlPunctuation(string candidate)

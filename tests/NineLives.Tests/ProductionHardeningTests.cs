@@ -592,6 +592,13 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     [Fact]
     public void StartupValidation_AcceptsARealisticProductionConfiguration()
     {
+        var overHttp = ProductionSecurity();
+        overHttp.RequireHttpsCookies = false;
+        overHttp.SessionCookieName = "__Host-session";
+        Assert.Contains(
+            StartupConfigurationValidator.Validate(overHttp, ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings,
+            w => w.Contains("nobody stays signed in"));
+
         var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions());
 
         Assert.Empty(findings.Errors);

@@ -1699,9 +1699,17 @@ th {
   white-space: nowrap;
 }
 
-.col-resource {
-  max-width: 17rem;
-  overflow-wrap: anywhere;
+/* One line, however long. The details of the row show all of it. */
+.cell-main {
+  display: block;
+  max-width: 15rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-resource .cell-main {
+  font-family: var(--font-mono);
 }
 
 .col-actions {
@@ -2287,6 +2295,86 @@ th {
   font-size: 0.78rem;
   color: var(--color-ink);
   overflow-wrap: anywhere;
+}
+
+.drawer-verdict {
+  margin-top: var(--space-xs);
+}
+
+/* Two lines at most, so that one long title does not push the verdict of every case out of view */
+.title-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.reason-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.reason-list li {
+  display: grid;
+  grid-template-columns: 4.75rem minmax(0, 1fr);
+  gap: var(--space-xs);
+  align-items: start;
+}
+
+.reason-list .badge {
+  justify-self: start;
+}
+
+.drawer-subheading {
+  margin: var(--space-xs) 0 0;
+  font-size: 0.8rem;
+}
+
+.evidence-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.evidence-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.evidence-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.evidence-head h4 {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.evidence-head .badge,
+.ioc-row .btn-group {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.output-summary {
+  padding: 0.45rem 0.65rem;
+  font-size: 0.8rem;
+  color: var(--color-ink-secondary);
+  cursor: pointer;
 }
 
 .finding-list {

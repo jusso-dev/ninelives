@@ -251,8 +251,9 @@
     track.className = "risk-track";
     const fill = document.createElement("div");
     fill.className = "risk-fill";
-    if (clamped >= 70) fill.classList.add("risk-high");
-    else if (clamped >= 35) fill.classList.add("risk-med");
+    // The same limits as for a verdict
+    if (clamped >= 60) fill.classList.add("risk-high");
+    else if (clamped >= 25) fill.classList.add("risk-med");
     fill.style.width = `${clamped}%`;
     track.appendChild(fill);
 
@@ -361,7 +362,31 @@
     frame.classList.remove("hidden");
   }
 
-  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText }) {
+  function renderCardMessage(containerId, text, isError = false) {
+    const card = el(containerId);
+    if (!card) return;
+    const message = createParagraph(text, isError ? "response-notice response-notice-warn" : "muted");
+    message.setAttribute("role", isError ? "alert" : "status");
+    card.replaceChildren(message);
+    card.classList.remove("hidden");
+  }
+
+  /** The outcome of an upload or a triage: the verdict, why, and the way to the case. */
+  function renderCaseSummary(containerId, caseData, note) {
+    renderSummaryCard(containerId, {
+      verdict: caseData.verdict,
+      riskScore: caseData.riskScore,
+      iocCount: (caseData.extractedIocs || []).length,
+      analysisId: caseData.cyberbroReport?.analysisId || null,
+      caseId: caseData.caseId,
+      extraText: note,
+      reasons: explainVerdict(caseData).slice(0, 3)
+    });
+    const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
+    showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
+  }
+
+  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [] }) {
     const card = el(containerId);
     if (!card) return;
     card.replaceChildren();
@@ -389,6 +414,7 @@
     }
 
     card.appendChild(meta);
+    if (reasons.length) card.appendChild(buildReasonList(reasons));
 
     const actions = document.createElement("div");
     actions.className = "btn-group";
@@ -396,13 +422,14 @@
     if (caseId && hasPerm("cases:read")) {
       const inspectBtn = document.createElement("button");
       inspectBtn.type = "button";
-      inspectBtn.className = "btn btn-secondary btn-sm";
-      inspectBtn.textContent = "Inspect Case";
+      inspectBtn.className = "btn btn-primary btn-sm";
+      inspectBtn.textContent = "Open Case";
       inspectBtn.addEventListener("click", () => openCaseDrawer(caseId));
       actions.appendChild(inspectBtn);
     }
 
-    if (hasPerm("enrich:cyberbro")) {
+    // Without a report there is nothing about this case to preview
+    if (hasPerm("enrich:cyberbro") && (analysisId || !caseId)) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-secondary btn-sm";
@@ -879,6 +906,174 @@
     return String(value || "").replace(/^http/i, "hxxp").replace(/\./g, "[.]");
   }
 
+  const SEVERITY_ORDER = ["Critical", "High", "Medium", "Low"];
+
+  /** Everything that counts against the case, in plain words and strongest first. */
+  function explainVerdict(caseData) {
+    const reasons = [];
+    for (const artifact of caseData.artifactAnalyses || []) {
+      for (const rule of artifact.matchedRules || []) {
+        reasons.push({
+          severity: rule.severity,
+          text: rule.description,
+          detail: `${artifact.fileName}: ${(rule.matchedIndicators || []).join(", ")}`,
+          ruleId: `${rule.ruleId} ${rule.ruleName}`
+        });
+      }
+    }
+    for (const inspection of caseData.phishingInspections || []) {
+      if (inspection.verdict !== "Malicious" && inspection.verdict !== "Suspicious") continue;
+      reasons.push({
+        severity: inspection.verdict === "Malicious" ? "High" : "Medium",
+        text: `A link is ${inspection.verdict.toLowerCase()}: ${defang(inspection.originalUrl)}`,
+        detail: (inspection.findings || []).join(" · ")
+      });
+    }
+    for (const result of caseData.cyberbroReport?.engineResults || []) {
+      if (result.verdict !== "Malicious" && result.verdict !== "Suspicious") continue;
+      reasons.push({
+        severity: result.verdict === "Malicious" ? "High" : "Medium",
+        text: `${result.engineName} calls ${defang(result.indicator)} ${result.verdict.toLowerCase()}`,
+        detail: result.summary
+      });
+    }
+    const rank = (reason) => (SEVERITY_ORDER.indexOf(reason.severity) + SEVERITY_ORDER.length + 1) % (SEVERITY_ORDER.length + 1);
+    return reasons.sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** What was left out or gave no answer. Without this, silence reads as "checked and clean". */
+  function listGaps(caseData) {
+    const gaps = [];
+    const report = caseData.cyberbroReport;
+    if (!report) gaps.push("Threat intelligence was not asked.");
+    else if (!report.completed) gaps.push(`Threat intelligence: ${report.errorMessage || "the lookup did not finish."}`);
+    else {
+      if (report.unansweredEngines?.length) gaps.push(`Threat intelligence: no answer from ${report.unansweredEngines.join(", ")}.`);
+      if (report.skippedIndicatorCount) gaps.push(`Threat intelligence: ${pluralise(report.skippedIndicatorCount, "indicator")} not looked up.`);
+    }
+    const inspections = caseData.phishingInspections || [];
+    const links = (caseData.extractedIocs || []).filter((ioc) => ioc.type === "Url").length;
+    if (links > inspections.length) gaps.push(`${links - inspections.length} of ${pluralise(links, "link")} not opened.`);
+    const unreachable = inspections.filter((inspection) => !inspection.httpStatusCode).length;
+    if (unreachable) gaps.push(`${pluralise(unreachable, "link")} did not answer, so the page itself was not seen.`);
+    for (const artifact of caseData.artifactAnalyses || []) {
+      gaps.push(...(artifact.findings || []).filter((finding) => finding.includes("may have been missed")));
+    }
+    if (caseData.exposure?.errorMessage) gaps.push(`Defender: ${caseData.exposure.errorMessage}`);
+    return gaps;
+  }
+
+  function buildReasonList(reasons) {
+    const list = document.createElement("ul");
+    list.className = "reason-list";
+    for (const reason of reasons) {
+      const item = document.createElement("li");
+      const severity = document.createElement("span");
+      severity.className = `badge ${{ Critical: "pill-danger", High: "pill-danger", Medium: "pill-warn" }[reason.severity] || ""}`;
+      severity.textContent = reason.severity;
+      const text = document.createElement("div");
+      const main = document.createElement("span");
+      main.textContent = reason.text;
+      const detail = document.createElement("span");
+      detail.className = "cell-sub";
+      detail.textContent = reason.detail;
+      if (reason.ruleId) detail.title = reason.ruleId;
+      text.append(main, detail);
+      item.append(severity, text);
+      list.appendChild(item);
+    }
+    return list;
+  }
+
+  function buildVerdictSection(caseData) {
+    const shown = 6;
+    const section = createDrawerSection("Why This Verdict");
+    section.dataset.testid = "verdict-reasons";
+    const reasons = explainVerdict(caseData);
+    if (reasons.length) section.appendChild(buildReasonList(reasons.slice(0, shown)));
+    else section.appendChild(createParagraph(caseData.verdict === "Unknown"
+      ? "Nothing that was checked allows a verdict."
+      : "Nothing that was checked speaks against this case."));
+    if (reasons.length > shown) section.appendChild(createParagraph(`${reasons.length - shown} more under Evidence.`));
+
+    const email = (caseData.artifactAnalyses || []).find((artifact) => artifact.email)?.email;
+    if (email) {
+      section.appendChild(createParagraph(
+        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${email.authentication || "none recorded"}.`, "cell-sub"));
+    }
+
+    const gaps = listGaps(caseData);
+    if (gaps.length) {
+      const heading = document.createElement("h4");
+      heading.className = "drawer-subheading";
+      heading.textContent = "Not Checked";
+      const list = document.createElement("ul");
+      list.className = "finding-list";
+      list.dataset.testid = "verdict-gaps";
+      list.append(...gaps.map((gap) => Object.assign(document.createElement("li"), { textContent: gap })));
+      section.append(heading, list);
+    }
+    return section;
+  }
+
+  /** A titled block of evidence: the verdict and the reasons first, technical details after them. */
+  function buildEvidenceItem(title, verdict, content, facts) {
+    const item = document.createElement("article");
+    item.className = "evidence-item";
+    const head = document.createElement("div");
+    head.className = "evidence-head";
+    const heading = document.createElement("h4");
+    heading.textContent = title;
+    head.append(heading, renderVerdictBadge(verdict));
+    const grid = document.createElement("div");
+    grid.className = "meta-grid";
+    grid.append(...facts.filter(([, value]) => value).map(([key, value, isMono]) => createMetaItem(key, value, isMono)));
+    item.append(head, ...content, grid);
+    return item;
+  }
+
+  function buildFindings(findings) {
+    const list = document.createElement("ul");
+    list.className = "finding-list";
+    list.append(...findings.map((finding) => Object.assign(document.createElement("li"), { textContent: finding })));
+    return list;
+  }
+
+  function buildArtifactEvidence(artifact) {
+    const rules = explainVerdict({ artifactAnalyses: [artifact] })
+      .map((rule) => ({ ...rule, detail: rule.detail.slice(artifact.fileName.length + 2) }));
+    // The rest repeats what is shown here anyway
+    const other = (artifact.findings || []).filter((finding) => !/^\[\w+\] Rule |^Email from |^Attachment /.test(finding));
+    const email = artifact.email;
+    return buildEvidenceItem(
+      artifact.containedIn ? `${artifact.fileName} (attached to ${artifact.containedIn})` : artifact.fileName,
+      artifact.verdict,
+      [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : [])],
+      [
+        ...(email ? [
+          ["From", email.from], ["Subject", email.subject], ["Replies Go To", email.replyTo || "The sender"],
+          ["Sender Checks", email.authentication || "None recorded"]
+        ] : []),
+        ["File Type & Size", `${artifact.detectedFileType} (${formatBytes(artifact.sizeBytes)})`],
+        ["Shannon Entropy", artifact.isHighEntropy ? `${Number(artifact.shannonEntropy).toFixed(2)} (High)` : "", true],
+        ["SHA-256", artifact.sha256, true]
+      ]);
+  }
+
+  function buildLinkEvidence(inspection) {
+    const moved = inspection.finalUrl && inspection.finalUrl !== inspection.originalUrl;
+    return buildEvidenceItem(
+      defang(inspection.originalUrl),
+      inspection.verdict,
+      [...(inspection.findings?.length ? [buildFindings(inspection.findings)] : [])],
+      [
+        ["Ends At", moved ? defang(inspection.finalUrl) : "", true],
+        ["Blocked", inspection.blockedReason],
+        ["HTTP Status", inspection.httpStatusCode ? String(inspection.httpStatusCode) : "", true],
+        ["TLS Issuer", inspection.tlsIssuer]
+      ]);
+  }
+
   function buildAttackSection(techniques) {
     const section = createDrawerSection(`MITRE ATT&CK Techniques (${techniques.length})`);
     const list = document.createElement("ul");
@@ -1328,8 +1523,8 @@
       { id: "overview", label: "Overview" },
       { id: "activity", label: `Activity (${(caseData.activity || []).length + 1})` },
       { id: "indicators", label: `Indicators (${iocCount})` },
-      { id: "evidence", label: `Evidence & Sandboxes (${evidenceCount})` },
-      { id: "response", label: "Exposure & Response" },
+      { id: "evidence", label: `Evidence (${evidenceCount})` },
+      { id: "response", label: "Response" },
       { id: "raw", label: "Raw JSON" }
     ];
 
@@ -1360,6 +1555,7 @@
 
     setText("caseDrawerMeta", `${caseData.caseId} · ${caseData.source || "Manual"}`);
     setText("caseDrawerTitle", caseData.title || caseData.caseId);
+    el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskMeter(caseData.riskScore));
     renderCaseDrawerTabs(caseData);
 
     const iocs = caseData.extractedIocs || [];
@@ -1378,8 +1574,6 @@
       const grid = document.createElement("div");
       grid.className = "meta-grid";
       grid.append(
-        createMetaItem("Verdict", renderVerdictBadge(caseData.verdict)),
-        createMetaItem("Risk Score", renderRiskMeter(caseData.riskScore)),
         createMetaItem("Status", renderCaseStatusBadge(caseData.status)),
         // Shown as editable fields above to anyone who can change them
         ...(hasPerm("cases:update") && caseData.status !== "Closed" ? [] : [
@@ -1458,12 +1652,13 @@
       }
 
       metaSection.appendChild(actionBar);
-      body.append(...buildCaseWorkSections(caseData), metaSection);
+      body.append(...buildCaseWorkSections(caseData), buildVerdictSection(caseData));
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {
         body.appendChild(buildAttackSection(techniques));
       }
+      body.appendChild(metaSection);
 
       const iocSection = document.createElement("section");
       iocSection.className = "drawer-section";
@@ -1481,79 +1676,16 @@
       iocSection.append(iocHeading, buildIocListElement(iocs));
       body.appendChild(iocSection);
     } else if (activeDrawerTab === "evidence") {
-      if (inspections.length > 0) {
-        const phishSection = document.createElement("section");
-        phishSection.className = "drawer-section";
-        const phishHeading = document.createElement("h3");
-        phishHeading.className = "drawer-section-title";
-        phishHeading.textContent = `URL & Phishing Inspections (${inspections.length})`;
-        phishSection.appendChild(phishHeading);
-
-        for (const insp of inspections) {
-          const subGrid = document.createElement("div");
-          subGrid.className = "meta-grid";
-          subGrid.append(
-            createMetaItem("Original URL", insp.originalUrl, true),
-            createMetaItem("Final URL", insp.finalUrl || insp.blockedReason || "—", true),
-            createMetaItem("HTTP Status", insp.httpStatusCode ? String(insp.httpStatusCode) : "—", true),
-            createMetaItem("TLS Issuer", insp.tlsIssuer || "—")
-          );
-          phishSection.appendChild(subGrid);
-
-          if (insp.findings && insp.findings.length > 0) {
-            const ul = document.createElement("ul");
-            ul.className = "finding-list";
-            for (const f of insp.findings) {
-              const li = document.createElement("li");
-              li.textContent = f;
-              ul.appendChild(li);
-            }
-            phishSection.appendChild(ul);
-          }
-        }
-        body.appendChild(phishSection);
+      if (artifacts.length > 0) {
+        const section = createDrawerSection(`Files and Emails (${artifacts.length})`);
+        section.append(...artifacts.map(buildArtifactEvidence));
+        body.appendChild(section);
       }
 
-      if (artifacts.length > 0) {
-        const artSection = document.createElement("section");
-        artSection.className = "drawer-section";
-        const artHeading = document.createElement("h3");
-        artHeading.className = "drawer-section-title";
-        artHeading.textContent = `Static Artifact Analyses (${artifacts.length})`;
-        artSection.appendChild(artHeading);
-
-        for (const art of artifacts) {
-          const subGrid = document.createElement("div");
-          subGrid.className = "meta-grid";
-          if (art.email) {
-            subGrid.append(
-              createMetaItem("From", art.email.from || "—"),
-              createMetaItem("Subject", art.email.subject || "—"),
-              createMetaItem("Replies Go To", art.email.replyTo || "The sender"),
-              createMetaItem("Sender Checks", art.email.authentication || "None recorded")
-            );
-          }
-          subGrid.append(
-            createMetaItem("Filename", art.containedIn ? `${art.fileName} (attached to ${art.containedIn})` : art.fileName),
-            createMetaItem("File Type & Size", `${art.detectedFileType} (${formatBytes(art.sizeBytes)})`),
-            createMetaItem("SHA-256", art.sha256 || "—", true),
-            createMetaItem("Shannon Entropy", `${Number(art.shannonEntropy || 0).toFixed(2)}${art.isHighEntropy ? " (High)" : ""}`, true)
-          );
-          artSection.appendChild(subGrid);
-
-          const rules = art.matchedRules || [];
-          if (rules.length > 0) {
-            const ul = document.createElement("ul");
-            ul.className = "finding-list";
-            for (const rule of rules) {
-              const li = document.createElement("li");
-              li.textContent = `[${rule.ruleId}] ${rule.ruleName} (${rule.severity}): ${rule.description} Matched: ${(rule.matchedIndicators || []).join(", ")}`;
-              ul.appendChild(li);
-            }
-            artSection.appendChild(ul);
-          }
-        }
-        body.appendChild(artSection);
+      if (inspections.length > 0) {
+        const section = createDrawerSection(`Links (${inspections.length})`);
+        section.append(...inspections.map(buildLinkEvidence));
+        body.appendChild(section);
       }
 
       if (chambers.length > 0) {
@@ -1625,6 +1757,7 @@
     } else {
       setText("caseDrawerTitle", caseId);
       setText("caseDrawerMeta", "Loading case details...");
+      el("caseDrawerVerdict")?.replaceChildren();
       el("caseDrawerTabs")?.replaceChildren();
       const body = el("caseDrawerBody");
       if (body) {
@@ -1814,16 +1947,12 @@
       if (tbody) tbody.replaceChildren();
     }
 
-    for (const outId of ["triageOutput", "sampleOutput", "triageSummaryCard", "sampleSummaryCard", "quickIntelSummary"]) {
-      const out = el(outId);
-      if (out) {
-        out.replaceChildren();
-        out.classList.add("hidden");
-      }
+    for (const id of ["triageOutput", "sampleOutput", "triageSummaryCard", "sampleSummaryCard", "quickIntelSummary"]) {
+      el(id)?.replaceChildren();
     }
-
-    setVisible("triageOutputPanel", false);
-    setVisible("sampleOutputPanel", false);
+    for (const id of ["triageOutputPanel", "sampleOutputPanel", "triageSummaryCard", "sampleSummaryCard", "quickIntelSummary"]) {
+      setVisible(id, false);
+    }
 
     const frame = el("cyberbroFrame");
     if (frame) {
@@ -2373,7 +2502,11 @@
       idTd.textContent = c.caseId;
 
       const titleTd = document.createElement("td");
-      titleTd.textContent = c.title;
+      const titleText = document.createElement("span");
+      titleText.className = "title-clamp";
+      titleText.textContent = c.title;
+      titleText.title = c.title;
+      titleTd.appendChild(titleText);
 
       const srcTd = document.createElement("td");
       srcTd.textContent = c.source;
@@ -2559,18 +2692,28 @@
       const timeTd = document.createElement("td");
       timeTd.className = "mono col-time";
       timeTd.title = entry.timestampUtc || "";
-      timeTd.textContent = formatUtcTimestamp(entry.timestampUtc);
+      // The heading says that it is UTC
+      timeTd.textContent = formatUtcTimestamp(entry.timestampUtc).replace(" UTC", "");
 
-      const actorTd = document.createElement("td");
-      actorTd.textContent = `${entry.actor} (${entry.actorRole})`;
+      const twoLines = (main, detail) => {
+        const td = document.createElement("td");
+        const [first, second] = [document.createElement("span"), document.createElement("span")];
+        first.className = "cell-main";
+        first.textContent = main;
+        first.title = main;
+        second.className = "cell-sub";
+        second.textContent = detail;
+        td.append(first, second);
+        return td;
+      };
+      const actorTd = twoLines(entry.actor, entry.actorRole);
 
       const actionTd = document.createElement("td");
       actionTd.className = "mono";
       actionTd.textContent = entry.action;
 
-      const resTd = document.createElement("td");
-      resTd.className = "mono col-resource";
-      resTd.textContent = `${entry.resourceType}:${entry.resourceId}`;
+      const resTd = twoLines(entry.resourceId, entry.resourceType);
+      resTd.className = "col-resource";
 
       const outcomeTd = document.createElement("td");
       outcomeTd.appendChild(renderOutcomeBadge(entry.outcome));
@@ -2581,7 +2724,7 @@
         hashBtn.type = "button";
         hashBtn.className = "hash-btn";
         hashBtn.title = `Click to copy full SHA-256 hash: ${entry.entryHash}`;
-        hashBtn.textContent = `${entry.entryHash.slice(0, 16)}...`;
+        hashBtn.textContent = `${entry.entryHash.slice(0, 10)}...`;
         hashBtn.addEventListener("click", (evt) => {
           evt.stopPropagation();
           copyToClipboard(entry.entryHash, "Audit hash");
@@ -2601,6 +2744,8 @@
         const grid = document.createElement("div");
         grid.className = "audit-detail-grid";
         grid.append(
+          createAuditDetailCell("Actor", entry.actor),
+          createAuditDetailCell("Resource", `${entry.resourceType}:${entry.resourceId}`),
           createAuditDetailCell("Auth Method", entry.authMethod),
           createAuditDetailCell("Source IP", entry.sourceIp),
           createAuditDetailCell("Entry ID", entry.entryId),
@@ -3065,9 +3210,8 @@
     evt.preventDefault();
     const out = el("triageOutput");
     const submitBtn = el("runTriageBtn");
-    setVisible("triageOutputPanel", true);
-    out.classList.remove("hidden");
-    out.textContent = "Running triage...";
+    setVisible("triageOutputPanel", false);
+    renderCardMessage("triageSummaryCard", "Running triage...");
     if (submitBtn) submitBtn.disabled = true;
 
     try {
@@ -3089,20 +3233,12 @@
         lastAnalysisId = result.cyberbroReport.analysisId;
       }
 
-      renderSummaryCard("triageSummaryCard", {
-        verdict: result.verdict,
-        riskScore: result.riskScore,
-        iocCount: (result.extractedIocs || []).length,
-        analysisId: result.cyberbroReport ? result.cyberbroReport.analysisId : null,
-        caseId: result.caseId,
-        extraText: `Case ${result.caseId}`
-      });
-
+      renderCaseSummary("triageSummaryCard", result, `Case ${result.caseId}`);
       out.textContent = JSON.stringify(result, null, 2);
-      showToast(`Case ${result.caseId} created (${result.verdict}).`, "ok");
+      setVisible("triageOutputPanel", true);
       await Promise.all([loadCases(), loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
-      out.textContent = `Error: ${err.message}`;
+      renderCardMessage("triageSummaryCard", `Triage failed: ${err.message}`, true);
       showToast(`Triage failed: ${err.message}`, "danger");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
@@ -3122,9 +3258,8 @@
       return;
     }
 
-    setVisible("sampleOutputPanel", true);
-    out.classList.remove("hidden");
-    out.textContent = "Hashing & analysing artefact...";
+    setVisible("sampleOutputPanel", false);
+    renderCardMessage("sampleSummaryCard", `Analysing ${file.name}...`);
     if (submitBtn) submitBtn.disabled = true;
 
     try {
@@ -3141,20 +3276,16 @@
         })
       });
 
-      renderSummaryCard("sampleSummaryCard", {
-        verdict: result.verdict,
-        riskScore: result.riskScore,
-        iocCount: (result.carvedIocs || []).length,
-        extraText: result.email
-          ? `${result.email.subject || "No subject"} · ${(result.attachments || []).length} attachment(s) · ${(result.matchedRules || []).length} rule match(es)`
-          : `${result.detectedFileType} · Entropy ${Number(result.shannonEntropy || 0).toFixed(2)} · ${(result.matchedRules || []).length} rule match(es)`
-      });
-
+      // The case also has the inspected links and the attachments' indicators
+      const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);
+      renderCaseSummary("sampleSummaryCard", opened, result.email
+        ? `${result.email.subject || "No subject"} · ${pluralise((result.attachments || []).length, "attachment")}`
+        : `${result.detectedFileType} · ${formatBytes(result.sizeBytes)}`);
       out.textContent = JSON.stringify(result, null, 2);
-      showToast(`Artefact ${file.name} analysed (${result.verdict}).`, "ok");
+      setVisible("sampleOutputPanel", true);
       await Promise.all([loadCases(), loadAudit()]);
     } catch (err) {
-      out.textContent = `Error: ${err.message}`;
+      renderCardMessage("sampleSummaryCard", `Analysis failed: ${err.message}`, true);
       showToast(`Artifact analysis failed: ${err.message}`, "danger");
     } finally {
       if (submitBtn) submitBtn.disabled = false;

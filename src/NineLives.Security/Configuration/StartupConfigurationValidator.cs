@@ -74,6 +74,10 @@ public static class StartupConfigurationValidator
         if (!security.RequireHttpsCookies)
         {
             warnings.Add("Security:RequireHttpsCookies is false, so session cookies can be sent over plain HTTP.");
+            if (security.SessionCookieName.StartsWith("__Host-", StringComparison.Ordinal) || security.SessionCookieName.StartsWith("__Secure-", StringComparison.Ordinal))
+            {
+                warnings.Add($"Security:SessionCookieName is '{security.SessionCookieName}', but browsers accept that prefix only over HTTPS, so nobody stays signed in. Choose a name without it.");
+            }
         }
 
         foreach (var apiKey in security.ApiKeys)

@@ -907,7 +907,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             detailsJson: auditDetails,
             ct: ct).ConfigureAwait(false);
 
-        return analysisResult;
+        return analysisResult with { CaseId = targetCaseId };
     }
 
     public static (int RiskScore, ThreatVerdict Verdict) ComputeCompositeRisk(
