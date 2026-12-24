@@ -12,6 +12,7 @@ public sealed class WindowsFileTests
 
     [Theory]
     [InlineData("a.rdp", "full address:s:desk.sign-in.cfd:3389\r\ndrivestoredirect:s:*\r\n", "Remote Desktop Connection", "NL-YARA-024")]
+    [InlineData("a.rdp", "alternate full address:s:45.13.7.9\r\nredirectdrives:i:1\r\n", "Remote Desktop Connection", "NL-YARA-024")]
     [InlineData("a.reg", "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n\"a\"=\"C:\\\\Users\\\\a.exe\"\r\n", "Windows Registry File", "NL-YARA-025")]
     [InlineData("a.iqy", "WEB\r\n1\r\nhttps://files.sign-in.cfd/q\r\n", "Excel Query", "NL-YARA-016")]
     [InlineData("a.slk", "ID;P\r\nO;E\r\nC;X1;Y1;K0;EHALT()\r\nE\r\n", "Excel Text Document (SYLK)", "NL-YARA-014")]
@@ -69,6 +70,9 @@ public sealed class WindowsFileTests
     [InlineData(@"\\45.13.7.9\share", true)]
     [InlineData(@"\\fileserver@80\share", true)]
     [InlineData(@"\\2a01-4f8--1.ipv6-literal.net\share", true)]
+    [InlineData(@"file://[2a01:4f8::1]/share/a", true)]
+    [InlineData(@"file://[::ffff:192.168.1.5]/share/a", false)]
+    [InlineData(@"file://[fe80::1]/share/a", false)]
     [InlineData(@"\\fileserver\share", false)]
     [InlineData(@"\\nas.local\share", false)]
     [InlineData(@"\\192.168.1.5\share", false)]

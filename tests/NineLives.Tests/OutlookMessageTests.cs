@@ -59,6 +59,17 @@ public sealed class OutlookMessageTests
         Assert.Contains(result.CarvedIocs, i => i.Value.StartsWith("https://paypal-login.invalid/", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void MessagesInMessages_AreReadUpToALimit()
+    {
+        static Node[] Mail(int depth) => [Text("001A", "IPM.Note"), Text("0037", $"Level {depth}"), Text("1000", "Our garden opens in March."),
+            .. depth == 0 ? Array.Empty<Node>() : [new Node("__attach_version1.0_#00000000", Children: [new("__substg1.0_3701000D", Children: Mail(depth - 1))])]];
+
+        Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze("a.msg", Write(Mail(2))).Verdict);
+        Assert.Contains(Analyzer.Analyze("a.msg", Write(Mail(7))).WithAttachments().SelectMany(a => a.Findings), f => f.Contains("levels of forwarded emails") && AnalysisGap.IsIn(f));
+        Assert.True(OutlookMessage.Read(CompoundFile.Open(Write(Mail(7)))!, new AnalysisBudget())!.Attachments[0].Message!.Attachments[0].Message!.Attachments[0].Message!.Attachments[0].Message!.IsIncomplete);
+    }
+
     /// <summary>An attachment can be a link to the cloud or an object, neither of which has data of its own.</summary>
     [Fact]
     public void AttachmentWithoutContent_IsNotLeftOut()
@@ -169,6 +180,10 @@ public sealed class OutlookMessageTests
         Assert.Contains(With("8001", server, isListed: false).MatchedRules, r => r.RuleId == "NL-MAIL-008");
         Assert.Equal(ThreatVerdict.Benign, With("8002", "reminder.wav", isListed: true).Verdict);
         Assert.Equal(ThreatVerdict.Benign, With("8003", server, isListed: true).Verdict);
+
+        // The same number as the name of another property
+        var other = Analyzer.Analyze("a.msg", Write([Text("001A", "IPM.Appointment"), Text("1000", "Our garden opens in March."), Text("8002", server), new Node("__nameid_version1.0", Children: [new("__substg1.0_00030102", [0x1F, 0x85, 0, 0, 7, 0, 2, 0])])]));
+        Assert.Equal(ThreatVerdict.Benign, other.Verdict);
     }
 
     [Fact]

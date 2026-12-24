@@ -55,6 +55,20 @@ public sealed class LegacyOfficeTests
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"took {clock.Elapsed}");
     }
 
+    /// <summary>All documents of an upload share what may be spent on passwords.</summary>
+    [Fact]
+    public void PasswordsOfManyDocuments_AreTriedWithinOneLimit()
+    {
+        Assert.All(["builtin-password-2007.xlsx", "builtin-password-2010.xlsx"], name =>
+        {
+            var file = CompoundFile.Open(Sample(name))!.Root;
+            byte[]? Decrypt(AnalysisBudget budget) => OfficeDecryption.DecryptPackage(file["EncryptionInfo"]!, file["EncryptedPackage"]!, budget);
+
+            Assert.NotNull(Decrypt(new AnalysisBudget()));
+            Assert.Null(Decrypt(new AnalysisBudget { HashRoundsLeft = 40_000 }));
+        });
+    }
+
     [Theory] // The examples of the specification, MS-OVBA section 3.2
     [InlineData("0119B000616263646566676800696A6B6C6D6E6F70007172737475762E", "abcdefghijklmnopqrstuv.")]
     [InlineData("012FB00023616161626364658266007061676869 6A0138086 16B6C00306D6E6F7006710270041072737475761077 78797A003C", "#aaabcdefaaaaghijaaaaaklaaamnopqaaaaaaaaaaaarstuvwxyzaaa")]
@@ -170,7 +184,11 @@ public sealed class LegacyOfficeTests
             Assert.Contains(result.Attachments!, a => a.MatchedRules.Any(r => r.RuleId == "NL-YARA-014"));
             Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
         });
-        Assert.Equal(ThreatVerdict.Benign, Analyze("a.ppt", CompoundFileWriter.Write([new("PowerPoint Document", [.. main, .. new byte[5000]])])).Verdict);
+
+        // The header says whether the rest is encrypted
+        StaticArtifactAnalysisResult With(uint mark) => Analyze("a.ppt", CompoundFileWriter.Write([new("PowerPoint Document", [.. main, .. new byte[5000]]), new("Current User", [.. new byte[12], .. BitConverter.GetBytes(mark), .. new byte[20]])]));
+        Assert.Equal(ThreatVerdict.Benign, With(0xE391C05F).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, With(0xF3D1C4DF).Verdict);
     }
 
     /// <summary>Data from another program, which can be the command line.</summary>
@@ -208,9 +226,14 @@ public sealed class LegacyOfficeTests
     [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:p><w:instrText>DDEAUTO cmd /c calc</w:instrText></w:p></w:wordDocument>", "NL-YARA-020")]
     [InlineData("a.doc", "<pkg:package xmlns:pkg='http://schemas.microsoft.com/office/2006/xmlPackage'><pkg:part pkg:name='/word/run.js'><pkg:binaryData>eD0x\n</pkg:binaryData></pkg:part></pkg:package>", "NL-YARA-017")]
     [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docPr><w:attachedTemplate w:val='\\\\files.sign-in.cfd\\share\\a.dotm'/></w:docPr></w:wordDocument>", "NL-YARA-016")]
+    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:frame><w:sourceFileName w:val='https://files.sign-in.cfd/a.htm'/></w:frame></w:wordDocument>", "NL-YARA-016")]
     [InlineData("a.xml", "<?xml version='1.0'?><Workbook xmlns='urn:schemas-microsoft-com:office:spreadsheet' xmlns:ss='urn:schemas-microsoft-com:office:spreadsheet'><Cell ss:Formula=\"=cmd|'/c calc'!A0\"/></Workbook>", "NL-YARA-020")]
     public void DocumentAsText_IsReadLikeADocument(string name, string content, string rule) =>
         Assert.Contains(Analyze(name, Encoding.ASCII.GetBytes(content)).MatchedRules, r => r.RuleId == rule);
+
+    [Fact]
+    public void TemplateOnTheOwnComputer_IsNothingUnusual() =>
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.doc", @"<w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docPr><w:attachedTemplate w:val='C:\Templates\Normal.dot'/></w:docPr></w:wordDocument>"u8.ToArray()).Verdict);
 
     /// <summary>The element of the document counts, whatever is in front of it and however its namespace is written.</summary>
     [Theory]

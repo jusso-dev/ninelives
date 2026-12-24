@@ -171,6 +171,8 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(["Invoice.pdf.cmd", "picture"], result.Attachments!.Select(a => a.FileName));
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(script)), result.Attachments![0].Sha256);
 
+        // It is not known which of the names belongs to which file when there are more of them
+        Assert.Contains(Analyze("a.one", Section("\0a.txt\0b.cmd\0", Embedded(script))).Attachments!, a => a.FileName == "embedded file");
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.one", Section("\0Our garden opens in March.\0", Embedded(picture))).Verdict);
         Assert.Contains(Analyze("a.one", section[..^30]).Findings, AnalysisGap.IsIn);
         Assert.Contains(Analyze("a.one", Section(new string('x', 2_200_000))).Findings, f => f.StartsWith("Only the first 3 MB") && AnalysisGap.IsIn(f));
@@ -190,6 +192,19 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Contains(Analyze("a.doc", Marked(Encoding.ASCII.GetBytes(link))).MatchedRules, r => r.RuleId == "NL-YARA-016");
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.7z", Marked([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, .. Noise(500)])).Verdict);
         Assert.Equal("Image", Analyze("a.emf", Marked([1, 0, 0, 0, .. Noise(500)])).DetectedFileType);
+    }
+
+    /// <summary>The name decides which program opens the file, and that one only sees its own part.</summary>
+    [Fact]
+    public void DiskImageThatIsAZipFileAsWell_IsReadAsBothWhenItIsNamedLikeOne()
+    {
+        byte[] file = [.. Iso(("notes.txt", "hello"u8.ToArray())), .. Zip(("run.js", "x=1"u8.ToArray()))];
+
+        Assert.Equal(["notes.txt", "run.js"], Analyze("a.zip", file).Attachments!.Select(a => a.FileName).Order(StringComparer.Ordinal));
+        Assert.Equal("notes.txt", Assert.Single(Analyze("a.iso", file).Attachments!).FileName);
+
+        // The end of an archive with nothing in it
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.txt", [.. Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("Our garden opens in March. ", 200))), .. "PK\u0005\u0006"u8, .. new byte[18]]).Verdict);
     }
 
     /// <summary>What is stored as it is at the beginning of an archive is a file in it, and not what the archive is.</summary>
@@ -407,6 +422,12 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://body.sign-in.cfd/x");
         Assert.Contains(Analyze("winmail.dat", file[..^4]).Findings, AnalysisGap.IsIn);
+
+        // A text that was made from a page is that page
+        byte[] page = [.. "{\\rtf1\\ansi\\fromhtml1 {\\*\\htmltag <form action='https://collect.sign-in.cfd/p'><input type=password>}}"u8];
+        byte[] html = [.. BitConverter.GetBytes(page.Length + 12), .. BitConverter.GetBytes(page.Length), .. "MELA"u8, 0, 0, 0, 0, .. page];
+        var formatted = Analyze("winmail.dat", [0x78, 0x9F, 0x3E, 0x22, 1, 0, .. Attribute(0x00069003, html)]);
+        Assert.Equal(("message.html", ThreatVerdict.Suspicious), (Assert.Single(formatted.Attachments!).FileName, formatted.Verdict));
 
         // An attached message has a name but no content of its own, and a text in front of the real one is a decoy
         byte[] decoy = [.. "LZFu decoy "u8, .. new byte[40]];

@@ -70,6 +70,49 @@ public sealed class ShortcutFileTests
         Assert.Equal(ThreatVerdict.Suspicious, Analyze(Shortcut(@"C:\a.exe", $"a{new string('\n', 300)}b")).Verdict);
     }
 
+    /// <summary>Each version of Windows puts more in front of the long name of a file.</summary>
+    [Theory]
+    [InlineData(3, 12)]
+    [InlineData(7, 30)]
+    [InlineData(8, 34)]
+    [InlineData(9, 38)]
+    public void LongName_IsFoundInEveryVersion(byte version, int distance)
+    {
+        static byte[] Item(params byte[] content) => [(byte)(content.Length + 2), 0, .. content];
+        byte[] name = [.. "invoice for ana.cmd\0"u8.ToArray().SelectMany(b => new byte[] { b, 0 })];
+        byte[] extension = [(byte)(distance + 8 + name.Length + 2), 0, version, 0, 4, 0, 0xEF, 0xBE, .. new byte[distance], .. name, 14, 0];
+        byte[] items = [.. Item([0x1F, 0x50, .. new byte[16]]), .. Item([0x2F, .. "C:\\\0"u8]), .. Item([0x32, 0, .. new byte[10], .. "INVOIC~1.CMD\0\0"u8, .. extension]), 0, 0];
+        byte[] file = [0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46, 1, .. new byte[55], .. BitConverter.GetBytes((ushort)items.Length), .. items, .. new byte[4]];
+
+        Assert.Contains(@"The shortcut opens 'C:\invoice for ana.cmd'.", Analyze(file).Findings);
+    }
+
+    [Fact]
+    public void FileInTheNetworkNeighbourhood_IsFound()
+    {
+        byte[] item = [0x42, 1, 0x80, .. @"\\45.13.7.9\share"u8, 0];
+        byte[] items = [(byte)(item.Length + 2), 0, .. item, 0, 0];
+
+        Assert.Contains(Analyze([0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46, 1, .. new byte[55], .. BitConverter.GetBytes((ushort)items.Length), .. items, .. new byte[4]]).MatchedRules, r => r.RuleId == "NL-YARA-022");
+    }
+
+    /// <summary>Windows also notes the share that a local folder is a part of. A real one can be the target.</summary>
+    [Theory]
+    [InlineData(@"\\DESKTOP-1\Users", 3, ThreatVerdict.Benign)]
+    [InlineData(@"\\DESKTOP-1\Users", 2, ThreatVerdict.Unknown)]
+    [InlineData(@"\\files.sign-in.cfd\share", 3, ThreatVerdict.Suspicious)]
+    public void ShareOfALocalFolder_IsNothingUnusual(string share, byte kind, ThreatVerdict verdict)
+    {
+        byte[] local = [.. "C:\\Users\0"u8], network = [.. Encoding.ASCII.GetBytes(share), 0], end = [.. "Ana\\a.pdf\0"u8];
+        const int header = 28, networkHeader = 20;
+        var networkStart = header + local.Length;
+        byte[] info = [.. BitConverter.GetBytes(networkStart + networkHeader + network.Length + end.Length), header, 0, 0, 0, kind, 0, 0, 0, 0, 0, 0, 0, header, 0, 0, 0, (byte)networkStart, 0, 0, 0, (byte)(networkStart + networkHeader + network.Length), 0, 0, 0,
+            .. local, .. BitConverter.GetBytes(networkHeader + network.Length), 2, 0, 0, 0, networkHeader, 0, 0, 0, .. new byte[8], .. network, .. end];
+        byte[] file = [0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46, 2, .. new byte[55], .. info, .. new byte[4]];
+
+        Assert.Equal(verdict, Analyze(file).Verdict);
+    }
+
     /// <summary>What is not in the shortcut was not looked at.</summary>
     [Theory]
     [InlineData(@"C:\Program Files\App\app.exe", "", ThreatVerdict.Unknown)]

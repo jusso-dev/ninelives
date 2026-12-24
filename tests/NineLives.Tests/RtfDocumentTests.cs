@@ -96,6 +96,19 @@ public sealed class RtfDocumentTests
         Assert.Equal(body.Contains("junk", StringComparison.Ordinal) ? 2 : 1, result.Attachments!.Count);
     }
 
+    /// <summary>Word forgets the first half of a byte when a character in hexadecimal follows, and takes what is announced for raw data.</summary>
+    [Fact]
+    public void HalfBytesAndRawData_AreReadLikeWordReadsThem()
+    {
+        var data = Convert.ToHexString(Container("Package", [2, 0, .. "note.txt\0C:\\a\0"u8, 0, 0, 3, 0, 1, 0, 0, 0, 0, 5, 0, 0, 0, .. "hello"u8]));
+
+        var halved = Analyze($@"{{\object{{\*\objdata {data[..40]}F\'41{data[40..]}}}}}");
+        Assert.Contains(halved.Attachments!, a => a.FileName == "note.txt" && a.Sha256 == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+
+        Assert.Equal(ThreatVerdict.Benign, Analyze($@"{{\object{{\*\objdata {data}}}}}").Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, Analyze($@"{{\object{{\*\objdata {data}\bin9999 ab}}}}").Verdict);
+    }
+
     /// <summary>Programs disagree about what counts in between, and Office never writes any of it.</summary>
     [Theory]
     [InlineData(@"{\object{\*\objdata {\fonttbl DECOY}SCRIPT}}")]
