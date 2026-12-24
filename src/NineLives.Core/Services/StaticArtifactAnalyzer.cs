@@ -526,7 +526,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// </summary>
     private static string? WhyNotUnderstood(string detectedType, string fileName, ReadOnlySpan<byte> content) => detectedType switch
     {
-        "7-Zip Archive" or "RAR Archive" or "Cabinet Archive" => $"Files of this type ({detectedType}) are not opened, so what is in it",
         ArchiveFiles.OneNote when !OneNoteFile.IsLocalFormat(content) => "The document is in the format of OneNote on the web, which keeps files in pieces, so what is in them",
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
@@ -735,9 +734,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return ArchiveFiles.OneNote;
         }
 
-        if (content.StartsWith("MSCF"u8))
+        if (CabinetFile.Is(content))
         {
-            return "Cabinet Archive";
+            return ArchiveFiles.Cabinet;
         }
 
         if (TnefFile.IsTnef(content))
@@ -794,20 +793,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return ArchiveFiles.Gzip;
         }
 
-        // RAR (52 61 72 21 1A 07)
-        if (content.Length >= 6 &&
-            content[0] == 0x52 && content[1] == 0x61 && content[2] == 0x72 &&
-            content[3] == 0x21 && content[4] == 0x1A && content[5] == 0x07)
+        if (RarFile.Is(content))
         {
-            return "RAR Archive";
+            return ArchiveFiles.Rar;
         }
 
-        // 7-Zip (37 7A BC AF 27 1C)
-        if (content.Length >= 6 &&
-            content[0] == 0x37 && content[1] == 0x7A && content[2] == 0xBC &&
-            content[3] == 0xAF && content[4] == 0x27 && content[5] == 0x1C)
+        if (SevenZipFile.Is(content))
         {
-            return "7-Zip Archive";
+            return ArchiveFiles.SevenZip;
         }
 
         // Scripts are run whatever they begin with

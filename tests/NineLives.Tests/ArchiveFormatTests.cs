@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using System.Text;
+using NineLives.Core.Models;
+using NineLives.Core.Services;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>
+/// Archives that .NET cannot open. The samples were written with libarchive and with the LZMA library of Python, or
+/// compared with what libarchive reads. They hold random words and numbers.
+/// </summary>
+public sealed class ArchiveFormatTests
+{
+    private const string Text = "b7981aa7fc93c54b18384c86e6b7925e1985477e7d1cbf0c6f1122b16ad41a8d";
+    private const string Code = "faa52b7272c20218327fed58ea4007f40136eed06308ebe9846c412c89b9c770";
+    private const string ShortText = "358ad85cca2ecda8d696508c78459b02111770dfa918ab4d4c7b891cbf78f6ef";
+    private const string ShortCode = "5a4d50a1a677b8c8cd0f2b1a918004f0190461dd9407204b6bbbc160ea91ece0";
+    private const string Tiny = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+    private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
+
+    [Theory]
+    [InlineData("archive-lzma1.7z", "7-Zip Archive", Text, Code, Tiny)]
+    [InlineData("archive-lzma2.7z", "7-Zip Archive", Text, Code, Tiny)]
+    [InlineData("archive-deflate.7z", "7-Zip Archive", Text, Code, Tiny)]
+    [InlineData("archive-filters.7z", "7-Zip Archive", Text, Code, null)]
+    [InlineData("archive.cab", "Cabinet Archive", Text, Code, Tiny)]
+    [InlineData("archive-4.rar", "RAR Archive", ShortText, ShortCode, Tiny)]
+    [InlineData("archive-5.rar", "RAR Archive", ShortText, ShortCode, Tiny)]
+    public void FilesInAnArchive_AreUnpacked(string sample, string type, string text, string code, string? tiny)
+    {
+        var result = Analyzer.Analyze(sample, Sample(sample));
+
+        Assert.Equal(type, result.DetectedFileType);
+        Assert.Equal(new[] { ("a.bin", code), ("a.txt", text), ("tiny.txt", tiny) }.Where(f => f.Item2 is not null), result.Attachments!.Select(a => (a.FileName, (string?)a.Sha256)).Order());
+        Assert.DoesNotContain(result.Findings, AnalysisGap.IsIn);
+    }
+
+    /// <summary>The names say what is in an archive that cannot be unpacked.</summary>
+    [Theory]
+    [InlineData(5, 0x180, 0, "could not be read completely")]
+    [InlineData(5, 0, 8, "could not be read completely")]
+    [InlineData(5, 0, -1, "without a password")]
+    [InlineData(4, 0x33, 0, "could not be read completely")]
+    [InlineData(4, 0x30, 1, "could not be read completely")]
+    [InlineData(4, 0x33, 4, "without a password")]
+    public void RarFile_IsAtLeastListed(int version, int method, int flags, string reason)
+    {
+        var result = Analyzer.Analyze("a.rar", version == 5 ? NewRar("folder/run.js", (ushort)method, flags) : OldRar("folder\\run.js", (byte)method, (ushort)flags));
+
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-017");
+        Assert.Contains(result.Findings, f => f.Contains(reason) && AnalysisGap.IsIn(f));
+        Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
+    }
+
+    /// <summary>With a password on the list of files, not even the names are known.</summary>
+    [Fact]
+    public void EncryptedList_IsReported()
+    {
+        byte[] main = [0, 0, 0x73, 0x80, 0, 13, 0, .. new byte[6]];
+        Assert.All([[.. "Rar!\u001A\u0007\0"u8, .. main], [.. "Rar!\u001A\u0007\u0001\0"u8, 0, 0, 0, 0, 2, 4, 0, 0]], (byte[] archive) =>
+        {
+            var result = Analyzer.Analyze("a.rar", archive);
+            Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+            Assert.Contains(result.Findings, f => f.Contains("without a password") && AnalysisGap.IsIn(f));
+        });
+    }
+
+    [Theory]
+    [InlineData("archive-lzma2.7z")]
+    [InlineData("archive-filters.7z")]
+    [InlineData("archive.cab")]
+    [InlineData("archive-4.rar")]
+    [InlineData("archive-5.rar")]
+    public void DamagedArchives_AreNeverCalledBenignAndDoNotFail(string sample)
+    {
+        var failures = new List<Exception>();
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor(), failures.Add);
+        var file = Sample(sample);
+        Assert.All([10, 20, 33, 100, file.Length / 2, file.Length - 30], length => Assert.NotEqual(ThreatVerdict.Benign, analyzer.Analyze(sample, file.AsSpan(0, length)).Verdict));
+
+        var random = new Random(1);
+        var clock = Stopwatch.StartNew();
+        for (var round = 0; round < 300; round++)
+        {
+            var damaged = (byte[])file.Clone();
+            for (var i = 0; i < 1 + (round % 4); i++)
+            {
+                // The lists are at the beginning or at the end
+                var at = random.Next(3) switch { 0 => random.Next(8, 80), 1 => damaged.Length - random.Next(1, 80), _ => random.Next(8, damaged.Length) };
+                damaged[at] = (byte)(random.Next(3) == 0 ? 0xFF : random.Next(256));
+            }
+
+            analyzer.Analyze(sample, damaged);
+        }
+
+        Assert.Empty(failures);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"took {clock.Elapsed}");
+    }
+
+    /// <summary>Six files of 64 MB, each compressed on its own, in a file of 60 KB.</summary>
+    [Fact]
+    public void ArchiveBomb_IsUnpackedWithinTheLimits()
+    {
+        var file = Sample("archive-bomb.7z");
+        var clock = Stopwatch.StartNew();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        var result = Analyzer.Analyze("a.7z", file);
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 400_000_000);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+    }
+
+    private static byte[] Sample(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", name));
+
+    /// <param name="flags">Marks of the header, or -1 for a password.</param>
+    private static byte[] NewRar(string name, ushort method, int flags)
+    {
+        static byte[] Block(byte[] body, byte[] data) => [0, 0, 0, 0, (byte)body.Length, .. body, .. data];
+        byte[] extra = flags < 0 ? [33, 1, .. new byte[32]] : [];
+        byte[] file = [2, (byte)(2 | (flags < 0 ? 1 : flags)), .. flags < 0 ? [(byte)extra.Length] : Array.Empty<byte>(), 5, 0, 5, 0x20, (byte)(method & 0x7F | (method > 0x7F ? 0x80 : 0)), .. method > 0x7F ? [(byte)(method >> 7)] : Array.Empty<byte>(), 1, (byte)name.Length, .. Encoding.UTF8.GetBytes(name), .. extra];
+        return [.. "Rar!\u001A\u0007\u0001\0"u8, .. Block([1, 0, 0], []), .. Block(file, "hello"u8.ToArray()), .. Block([5, 0, 0], [])];
+    }
+
+    private static byte[] OldRar(string name, byte method, ushort flags)
+    {
+        static byte[] Block(byte kind, int flags, byte[] body, byte[] data) => [0, 0, kind, (byte)flags, (byte)(flags >> 8), (byte)(body.Length + 7), 0, .. body, .. data];
+        byte[] file = [5, 0, 0, 0, 5, 0, 0, 0, 2, .. new byte[8], 29, method, (byte)name.Length, 0, .. new byte[4], .. Encoding.UTF8.GetBytes(name)];
+        return [.. "Rar!\u001A\u0007\0"u8, .. Block(0x73, 0, new byte[6], []), .. Block(0x74, 0x8000 | flags, file, "hello"u8.ToArray()), .. Block(0x7B, 0, [], [])];
+    }
+}
