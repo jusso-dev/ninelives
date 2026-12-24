@@ -74,6 +74,34 @@ public sealed class RtfDocumentTests
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(program)), file.Sha256);
     }
 
+    /// <summary>Programs disagree about what counts in between, and Office never writes any of it.</summary>
+    [Theory]
+    [InlineData(@"{\object{\*\objdata {\fonttbl DECOY}SCRIPT}}")]
+    [InlineData(@"{\object{\*\objdata {\*\x SCRIPT}DECOY}}")]
+    [InlineData(@"{\object{\*\objdata \uc100\u63 SCRIPT}}")]
+    [InlineData(@"{\object{\*\objdata DECOY}}\bin9 {\objdata {\object{\*\objdata SCRIPT}}")]
+    [InlineData(@"{\object{\*\objdata DECOYSCRIPT}}")]
+    public void ObjectBehindADecoy_IsFoundOrLeavesAGap(string body)
+    {
+        static string Package(string name) => Convert.ToHexString(Container("Package", [2, 0, .. Encoding.ASCII.GetBytes($"note.txt\0C:\\{name}\0"), 0, 0, 3, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, .. "x="u8])[..^4]);
+
+        var result = Analyze(body.Replace("DECOY", Package("note.txt"), StringComparison.Ordinal).Replace("SCRIPT", Package("run.js"), StringComparison.Ordinal));
+
+        Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-017");
+    }
+
+    /// <summary>Windows goes by the name of a file, whatever it begins with.</summary>
+    [Fact]
+    public void BeginningOfARichText_DoesNotHideAnotherFile()
+    {
+        static StaticArtifactAnalysisResult Behind(string name, string content) => Analyzer.Analyze(name, Encoding.Latin1.GetBytes(content));
+
+        Assert.Contains(Behind("a.bat", "{\\rtf1{\\pict\r\nvssadmin delete shadows /all /quiet\r\n").MatchedRules, r => r.RuleId == "NL-YARA-006");
+        Assert.Contains(Behind("a.rtf", "{\\rtf1{\\pict\r\nvssadmin delete shadows /all /quiet\r\n").MatchedRules, r => r.RuleId == "NL-YARA-006");
+        Assert.Equal("PDF Document", Behind("a.pdf", "{\\rtf1}%PDF-1.7\n1 0 obj\n<< >>\nendobj").DetectedFileType);
+    }
+
     [Fact]
     public void EmbeddedDocument_IsFoundBehindADamagedHeader()
     {

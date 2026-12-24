@@ -78,6 +78,29 @@ public sealed class OutlookMessageTests
         Assert.Equal(ThreatVerdict.Unknown, Analyzer.Analyze("a.msg", Write(Mail(new Node("__substg1.0_3701000D", Children: [new("Something", [1])])))).Verdict);
     }
 
+    /// <summary>Outlook decides which body and which form of an attachment it shows, so all of them count.</summary>
+    [Fact]
+    public void EveryFormOfAMessage_IsRead()
+    {
+        const string rich = @"{\rtf1\ansi {\field{\*\fldinst{HYPERLINK ""https://collect.phish-test.sbs/a""}}{\fldrslt https://login.microsoftonline.com/}}}";
+        foreach (var other in new[] { new Node("empty", []), Text("1000", "Hello Ana"), Text("1013", "<p>Hello Ana</p>") })
+        {
+            var result = Analyzer.Analyze("a.msg", Write([Text("001A", "IPM.Note"), Text("0037", "Hello"), other, new("__substg1.0_10090102", Compress(rich))]));
+            Assert.Contains(result.CarvedIocs, i => i.Value == "https://collect.phish-test.sbs/a");
+            Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
+        }
+
+        byte[] packed = [0, 0, 0, 0, 2, 0, .. "run.js\0C:\\a\0"u8, 0, 0, 3, 0, 1, 0, 0, 0, 0, .. BitConverter.GetBytes(Dropper.Length), .. Encoding.ASCII.GetBytes(Dropper)];
+        var both = Analyzer.Analyze("a.msg", Write([Text("001A", "IPM.Note"), Text("1000", "Hello"), new("__ATTACH_version1.0_#00000000", Children:
+            [Text("3707", "note.txt"), new("__substg1.0_37010102", [65]), new("__substg1.0_3701000D", Children: [new("\u0001Ole10Native", packed)])])]));
+        Assert.Equal(["note.txt", "run.js"], both.Attachments!.Select(a => a.FileName).Order(StringComparer.Ordinal));
+
+        // An empty file and a picture from the clipboard are nothing unusual
+        var text = Text("1000", string.Concat(Enumerable.Repeat("Our garden opens in March. ", 80)));
+        Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze("a.msg", Write([Text("001A", "IPM.Note"), text, new("__attach_version1.0_#00000000", Children: [Text("3707", "a.txt"), new("__substg1.0_37010102", [])]),
+            new("__attach_version1.0_#00000001", Children: [new("__substg1.0_3701000D", Children: [new("CONTENTS", [40, 0, 0, 0, .. new byte[100]])])])])).Verdict);
+    }
+
     [Fact]
     public void OtherCompoundFiles_AreNotMistakenForMessages()
     {

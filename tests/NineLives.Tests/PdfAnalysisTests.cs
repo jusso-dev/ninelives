@@ -163,6 +163,15 @@ public sealed class PdfAnalysisTests
         Assert.DoesNotContain(_analyzer.Analyze("a.pdf", Encoding.Latin1.GetBytes(sample.Replace("/StmF /StdCF", "%/StmF /Identity\n/StmF /StdCF", StringComparison.Ordinal))).Findings, AnalysisGap.IsIn);
     }
 
+    [Fact]
+    public void ObjectsBehindAStreamWithoutAnEnd_AreStillRead()
+    {
+        var result = _analyzer.Analyze("a.pdf", Pdf($"4 0 obj\n<< /Length 3 >>\nstream\nabc\nendobj\n5 0 obj\n<< /S /URI /URI ({Link.Replace("/", @"\057", StringComparison.Ordinal)}) >>\nendobj\n"));
+
+        Assert.Contains(result.CarvedIocs, i => i.Value == Link);
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+    }
+
     /// <summary>What a filter needs can be in another object, or behind a comment.</summary>
     [Theory]
     [InlineData("/DecodeParms 11 0 R", true)]
@@ -200,6 +209,7 @@ public sealed class PdfAnalysisTests
             Pdf(link + string.Concat(Enumerable.Repeat("obj ", 700_000)) + "stream\n"),
             Pdf([.. Encoding.ASCII.GetBytes(link), .. Enumerable.Repeat(Stream("/Filter [/FlateDecode /ASCIIHexDecode /ASCII85Decode]", Deflate(new string('~', 4_000_000))), 500).SelectMany(s => s)]),
             Pdf([.. Encoding.ASCII.GetBytes(link), .. streams]),
+            Pdf($"{link}{string.Concat(Enumerable.Repeat("/#41", 16_000))}{string.Concat(Enumerable.Repeat("stream\n", 5000))}"),
             [.. Sample("rc4-128"), .. Encoding.ASCII.GetBytes($"9 0 obj\n[{string.Concat(Enumerable.Repeat("(A)", 3_000_000))}]\nendobj\n")],
             Pdf([.. Encoding.ASCII.GetBytes(link), .. Enumerable.Repeat(Encoding.ASCII.GetBytes("<</Type/ObjStm/Filter/Fl>>stream\n"), 3000).SelectMany(s => s), .. emptyBlocks])
         ];

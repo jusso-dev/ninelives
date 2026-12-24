@@ -102,8 +102,66 @@ public sealed class LegacyOfficeTests
         var result = Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", new byte[5000]), new("ObjectPool", Children: [new("_1", Children: [new("\u0001Ole10Native", packed)])])]));
 
         var file = Assert.Single(result.Attachments!);
-        Assert.Equal(("Invoice", "Windows PE Executable (MZ/PE)", program.Length, "a.doc"), (file.FileName, file.DetectedFileType, (int)file.SizeBytes, file.ContainedIn));
+        Assert.Equal(("invoice.exe", "Windows PE Executable (MZ/PE)", program.Length, "a.doc"), (file.FileName, file.DetectedFileType, (int)file.SizeBytes, file.ContainedIn));
         Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+    }
+
+    /// <summary>Windows finds the parts of these files whatever the case of their names is.</summary>
+    [Fact]
+    public void NamesOfStreams_AreNotCaseSensitive()
+    {
+        byte[] packed = [0, 0, 0, 0, 2, 0, .. "note.txt\0C:\\a\0"u8, 0, 0, 3, 0, 4, 0, 0, 0, .. "C:\\run.js\0"u8, 2, 0, 0, 0, .. "x="u8];
+        var result = Analyze("a.doc", CompoundFileWriter.Write([new("WORDDOCUMENT", new byte[5000]), new("\u0001OLE10nAtIvE", packed)]));
+
+        // The label is only what a reader sees
+        Assert.Equal("run.js", Assert.Single(result.Attachments!).FileName);
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-017");
+
+        var locked = new byte[5000];
+        locked[11] = 1;
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.doc", CompoundFileWriter.Write([new("wordDocument", locked)])).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", new byte[5000]), new("WORDDOCUMENT", locked)])).Verdict);
+    }
+
+    [Fact]
+    public void FormulaOfMathType_IsNoExploitForTheEquationEditor()
+    {
+        static byte[] Document(byte editor) => CompoundFileWriter.Write([new("WordDocument", new byte[5000]), new("_1", Children: [new("Equation Native", new byte[90])], Class: new($"0002CE{editor:X2}-0000-0000-C000-000000000046"))]);
+
+        Assert.Contains(Analyze("a.doc", Document(2)).MatchedRules, r => r.RuleId == "NL-YARA-015");
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.doc", Document(3)).Verdict);
+    }
+
+    [Fact]
+    public void ObjectThatIsNotRead_IsNamedOrLeavesAGap()
+    {
+        static StaticArtifactAnalysisResult With(string name, byte[] content) => Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", new byte[5000]), new("_1", Children: [new(name, content)])]));
+
+        Assert.Equal(ThreatVerdict.Unknown, With("Contents", [1, 2, 3]).Verdict);
+        Assert.Equal(ThreatVerdict.Benign, With("CONTENTS", [40, 0, 0, 0, 1]).Verdict);
+        Assert.Contains(With("\u0001Ole", [1, 0, 0, 2, 9, 0, 0, 0, 1, .. Encoding.Unicode.GetBytes(Link)]).MatchedRules, r => r.RuleId == "NL-YARA-016");
+    }
+
+    [Theory]
+    [InlineData("a.doc", "<?xml version='1.0'?><?mso-application progid='Word.Document'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docSuppData><w:binData w:name='x.mso'>AAAA</w:binData></w:docSuppData></w:wordDocument>", "NL-YARA-014")]
+    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:p><w:instrText>DDEAUTO cmd /c calc</w:instrText></w:p></w:wordDocument>", "NL-YARA-020")]
+    [InlineData("a.doc", "<pkg:package xmlns:pkg='http://schemas.microsoft.com/office/2006/xmlPackage'><pkg:part pkg:name='/word/run.js'><pkg:binaryData>eD0x\n</pkg:binaryData></pkg:part></pkg:package>", "NL-YARA-017")]
+    [InlineData("a.doc", "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>x</p>\r\n--b\r\nContent-Location: file:///C:/editdata.mso\r\nContent-Transfer-Encoding: base64\r\n\r\nQWN0aXZlTWltZQ==\r\n--b--", "NL-YARA-014")]
+    public void DocumentAsText_IsReadLikeADocument(string name, string content, string rule) =>
+        Assert.Contains(Analyze(name, Encoding.ASCII.GetBytes(content)).MatchedRules, r => r.RuleId == rule);
+
+    [Fact]
+    public void WrapperOfAMacroProject_IsOpened()
+    {
+        var project = CompoundFileWriter.Write([new("_VBA_PROJECT", new byte[100])]);
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(project);
+        }
+
+        Assert.Equal(project, OfficeXml.Unwrap([.. "ActiveMime"u8, .. new byte[40], .. compressed.ToArray()]));
+        Assert.Equal("ActiveMime x"u8.ToArray(), OfficeXml.Unwrap("ActiveMime x"u8.ToArray()));
     }
 
     [Fact]
@@ -137,6 +195,13 @@ public sealed class LegacyOfficeTests
 
         Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", [.. beginnings, .. empty])]));
         Analyze("a.xls", CompoundFileWriter.Write([new("Workbook", [.. sheets])]));
+
+        // Each folder with an encrypted document of its own, and many files with one each
+        var agile = CompoundFile.Open(Sample("builtin-password-2010.xlsx"))!.Root;
+        Node[] package = [new("EncryptionInfo", agile["EncryptionInfo"]), new("EncryptedPackage", new byte[100])];
+        Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", new byte[5000]), .. Enumerable.Range(0, 20).Select(i => new Node($"_{i}", Children: package))]));
+        var budget = new AnalysisBudget();
+        Assert.All(Enumerable.Range(0, 200), _ => OfficeDecryption.DecryptPackage(agile["EncryptionInfo"]!, new byte[100], budget));
 
         var random = new Random(1);
         foreach (var sample in new[] { "builtin-password.xls", "builtin-password-2002.xls", "builtin-password-2007.xlsx", "locked.doc" })

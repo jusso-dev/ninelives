@@ -184,6 +184,24 @@ public sealed class StaticArtifactAnalyzerTests
     }
 
     [Fact]
+    public void OfficePartWithAMisleadingName_IsAFileOfItsOwn()
+    {
+        var project = CompoundFileWriter.Write([new("_VBA_PROJECT", new byte[100])]);
+
+        Assert.All(["word/a.rdf", "word/a.xml", "word/a"], name =>
+            Assert.Contains(Analyze("a.docx", Zip(("[Content_Types].xml", "<Types/>"u8.ToArray()), (name, project))).WithAttachments().Skip(1), a => a.MatchedRules.Any(r => r.RuleId == "NL-YARA-014")));
+    }
+
+    /// <summary>Illustrator writes drawings with abbreviations that nothing but a full XML reader understands.</summary>
+    [Fact]
+    public void DrawingInADocument_NeedsNotBeWellFormed()
+    {
+        var drawing = "<?xml version=\"1.0\"?><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [<!ENTITY ns_svg \"http://www.w3.org/2000/svg\">]><svg xmlns=\"&ns_svg;\"></svg>"u8.ToArray();
+
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.docx", Zip(("[Content_Types].xml", "<Types/>"u8.ToArray()), ("word/document.xml", "<a/>"u8.ToArray()), ("word/media/image1.svg", drawing))).Verdict);
+    }
+
+    [Fact]
     public void Drawing_BehindManyComments_IsRecognisedQuickly()
     {
         var comments = string.Concat(Enumerable.Repeat("<!--a-->", 20_000));

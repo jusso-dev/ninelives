@@ -5,7 +5,7 @@ using Xunit;
 namespace NineLives.Tests;
 
 /// <summary>A stream, or a storage when it has children.</summary>
-internal sealed record Node(string Name, byte[]? Data = null, Node[]? Children = null);
+internal sealed record Node(string Name, byte[]? Data = null, Node[]? Children = null, Guid Class = default);
 
 /// <summary>Writes compound files with 512-byte sectors, and streams below 4 KiB in the mini stream.</summary>
 internal static class CompoundFileWriter
@@ -96,6 +96,7 @@ internal static class CompoundFileWriter
                 BinaryPrimitives.WriteUInt32LittleEndian(owner.AsSpan(link), (uint)directory.Count);
                 var data = node.Data ?? [];
                 var entry = Entry(node.Name, (byte)(node.Children is null ? 2 : 1), data.Length >= 4096 ? Store(data) : StoreMini(data), data.Length);
+                node.Class.ToByteArray().CopyTo(entry, 80);
                 Add(entry, node.Children ?? []);
                 (link, owner) = (72, entry);
             }

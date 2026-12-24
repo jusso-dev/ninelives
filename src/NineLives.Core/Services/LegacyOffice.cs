@@ -8,12 +8,15 @@ namespace NineLives.Core.Services;
 /// <param name="Listing">Facts in a form the detection rules can match.</param>
 /// <param name="Texts">Content that cannot be found in the file as it is, because it was encrypted or is in pieces.</param>
 /// <param name="Files">Files that are packed into the document, or the document that was encrypted.</param>
-/// <param name="OpensWithBuiltInPassword">The document is encrypted, but nobody is asked for a password.</param>
+/// <param name="Evasion">How the document hides its content from scanners, although whoever opens it notices nothing.</param>
 /// <param name="Gap">Why something may have been missed, or null.</param>
 internal sealed record OfficeContents(
-    string? Text, string Script, string Listing, IReadOnlyList<byte[]> Texts, IReadOnlyList<(string Name, Func<Stream>? Open)> Files, bool OpensWithBuiltInPassword, string? Gap)
+    string? Text, string Script, string Listing, IReadOnlyList<byte[]> Texts, IReadOnlyList<(string Name, Func<Stream>? Open)> Files, string? Evasion, string? Gap)
 {
-    public static readonly OfficeContents None = new(null, string.Empty, string.Empty, [], [], false, null);
+    /// <summary>Links with the text that a reader sees.</summary>
+    public IReadOnlyList<HtmlLink> Links { get; init; } = [];
+
+    public static readonly OfficeContents None = new(null, string.Empty, string.Empty, [], [], null, null);
 }
 
 /// <summary>
@@ -22,8 +25,10 @@ internal sealed record OfficeContents(
 /// </summary>
 internal static class LegacyOffice
 {
-    /// <summary>The line that the rule for macros looks for.</summary>
+    /// <summary>The lines that the rules for macros and for the Equation Editor look for.</summary>
     public const string MacroSheet = "Excel 4.0 macro sheet";
+    public const string Macros = "object class: macros";
+    private const string EquationEditor = "object class: Equation.3";
 
     private const int MaxScript = 4 * 1024 * 1024;
 
@@ -36,12 +41,12 @@ internal static class LegacyOffice
     private const int InterfaceHeader = 0xE1;
     private const int Sheet = 0x85;
 
-    private static readonly string[] KnownStreams =
-        ["Workbook", "Book", "WordDocument", "PowerPoint Document", "EncryptedPackage", "PROJECT", "Package", "CONTENTS", "Equation Native", "\u0001Ole10Native"];
+    private static readonly Guid EquationEditorClass = new("0002CE02-0000-0000-C000-000000000046");
+    private static readonly Guid MathTypeClass = new("0002CE03-0000-0000-C000-000000000046");
 
-    public static OfficeContents Read(CompoundFile.Storage? root, bool isInPieces, AnalysisBudget budget)
+    public static OfficeContents Read(CompoundFile? file, AnalysisBudget budget)
     {
-        if (root is null)
+        if (file is null)
         {
             return OfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." };
         }
@@ -53,44 +58,65 @@ internal static class LegacyOffice
         var isLocked = false;
         var hasOpened = false;
         var isUnderstood = false;
+        var hasUnknownObject = false;
         var work = MaxMacroWork;
         void Visit(CompoundFile.Storage storage, int depth)
         {
+            // MathType keeps its formulas in the same way, but opens them itself
+            if (storage.ClassId == EquationEditorClass || (storage["Equation Native"] is not null && storage.ClassId != MathTypeClass))
+            {
+                listing.Append(EquationEditor).Append('\n');
+            }
+
             foreach (var (name, content) in storage.Streams)
             {
-                isUnderstood |= KnownStreams.Contains(name, StringComparer.OrdinalIgnoreCase);
                 ReadMacros(content, script, ref work);
                 var decrypted = (byte[]?)null;
-                switch (name)
+                switch (name.ToUpperInvariant())
                 {
-                    case "Workbook" or "Book":
+                    case "WORKBOOK" or "BOOK":
+                        isUnderstood = true;
                         (var isEncrypted, decrypted) = ReadWorkbook(content, listing);
                         isLocked |= isEncrypted && decrypted is null;
                         break;
-                    case "WordDocument":
+                    case "POWERPOINT DOCUMENT" or "_VBA_PROJECT" or "EQUATION NATIVE":
+                        isUnderstood = true;
+                        break;
+                    case "WORDDOCUMENT":
+                        isUnderstood = true;
+
                         // The flag for encryption in the header of the file
                         isLocked |= content.Length > 11 && (content[11] & 1) != 0;
                         break;
-                    case "Current User":
+                    case "CURRENT USER":
                         isLocked |= content.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(content.AsSpan(12)) == 0xF3D1_C4DF;
                         break;
-                    case "EncryptedPackage":
-                        var package = storage["EncryptionInfo"] is { } info && !budget.IsOutOfTime ? OfficeDecryption.DecryptPackage(info, content) : null;
+                    case "ENCRYPTEDPACKAGE":
+                        isUnderstood = true;
+                        var package = depth == 0 && storage["EncryptionInfo"] is { } info ? OfficeDecryption.DecryptPackage(info, content, budget) : null;
                         hasOpened |= package is not null;
                         isLocked |= package is null;
                         Add("decrypted document", package);
                         break;
-                    case "\u0001Ole10Native":
+                    case "\u0001OLE10NATIVE":
                         var (packedName, packed) = ReadPackedFile(content, 6);
                         Add(packedName, packed);
+                        hasUnknownObject |= packed is null;
                         break;
-                    case "Package" or "CONTENTS" when StaticArtifactAnalyzer.StartsLikeAFile(content):
+                    case "PACKAGE" or "CONTENTS" when StaticArtifactAnalyzer.StartsLikeAFile(content):
                         Add(name, content);
+                        break;
+                    case "PACKAGE" or "CONTENTS":
+                        // Controls keep their settings here, and some of them can be exploited with these
+                        hasUnknownObject |= !IsPicture(content);
+                        break;
+                    case "\u0001OLE" when FindAddress(content) is { } address:
+                        listing.Append("external oleObject: ").Append(ArchiveInspector.Printable(address)).Append('\n');
                         break;
                 }
 
                 hasOpened |= decrypted is not null;
-                if ((decrypted is not null || isInPieces) && budget.Take(content.Length))
+                if ((decrypted is not null || file.IsInPieces) && budget.Take(content.Length))
                 {
                     texts.Add(decrypted ?? content);
                 }
@@ -106,16 +132,41 @@ internal static class LegacyOffice
         {
             if (content is not null)
             {
+                isUnderstood = true;
                 files.Add((name.Length > 0 ? name : "embedded file", () => new MemoryStream(content, writable: false)));
             }
         }
 
-        Visit(root, 0);
+        Visit(file.Root, 0);
         var gap = isLocked ? $"The document is protected with a password, so its content {AnalysisGap.Marker}."
             : script.Length >= MaxScript || work <= 0 || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
+            : file.IsIncomplete ? $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
+            : hasUnknownObject ? $"An object in the document is of a kind that is not known, so what it does {AnalysisGap.Marker}."
             : !isUnderstood ? $"The type of the document is not known, so what it contains {AnalysisGap.Marker}."
             : null;
-        return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened, gap);
+        return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap);
+    }
+
+    private const string OpensWithoutAsking = "The document is encrypted with the password that is built into Excel, which opens it without asking. That hides its content from scanners.";
+
+    /// <summary>A picture without the header of a file, as the clipboard has it, or with one.</summary>
+    public static bool IsPicture(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[40, 0, 0, 0]) || content.StartsWith("BM"u8);
+
+    /// <summary>Finds the address that a linked object is loaded from.</summary>
+    private static string? FindAddress(byte[] content)
+    {
+        foreach (var text in new[] { Encoding.Unicode.GetString(content), Encoding.Unicode.GetString(content, Math.Min(1, content.Length), Math.Max(0, content.Length - 1)), Encoding.Latin1.GetString(content) })
+        {
+            var separator = text.IndexOf("://", StringComparison.Ordinal);
+            if (separator > 0)
+            {
+                var start = text.AsSpan(0, separator).LastIndexOfAnyExceptInRange('A', 'z') + 1;
+                var end = text.AsSpan(separator).IndexOfAnyExceptInRange('!', '~');
+                return text[start..(end < 0 ? text.Length : separator + end)];
+            }
+        }
+
+        return null;
     }
 
     private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing)
@@ -153,17 +204,20 @@ internal static class LegacyOffice
     public static (string Name, byte[]? Content) ReadPackedFile(byte[] stream, int at)
     {
         // The name and the path it had, two numbers, the path again and the file
-        var name = ReadText();
-        ReadText();
+        var label = ReadText();
+        var source = ReadText();
         at += 8;
-        ReadText();
+        var copy = ReadText();
         if (at + 4 > stream.Length)
         {
             return (string.Empty, null);
         }
 
         var length = BinaryPrimitives.ReadUInt32LittleEndian(stream.AsSpan(at));
-        return (Path.GetFileName(name.Replace('\\', '/')), stream[(at + 4)..(int)Math.Min(stream.Length, at + 4L + length)]);
+
+        // The label is what a reader sees, but it is the name of the copy that decides about the program
+        string[] names = [.. new[] { label, copy, source }.Select(n => Path.GetFileName(n.Replace('\\', '/'))).Where(n => n.Length > 0)];
+        return (names.FirstOrDefault(StaticArtifactAnalyzer.IsProgramName) ?? names.FirstOrDefault() ?? string.Empty, stream[(at + 4)..(int)Math.Min(stream.Length, at + 4L + length)]);
 
         string ReadText()
         {

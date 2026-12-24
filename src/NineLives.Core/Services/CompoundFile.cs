@@ -24,9 +24,10 @@ internal sealed class CompoundFile
     private readonly byte[] _directory;
     private readonly byte[] _miniStream;
     private long _budget;
-    private bool _isInPieces;
 
-    public sealed record Storage(IReadOnlyDictionary<string, byte[]> Streams, IReadOnlyDictionary<string, Storage> Storages)
+    /// <summary>The names in it are not case-sensitive.</summary>
+    /// <param name="ClassId">The program that a storage belongs to, when it is an object.</param>
+    public sealed record Storage(IReadOnlyDictionary<string, byte[]> Streams, IReadOnlyDictionary<string, Storage> Storages, Guid ClassId)
     {
         public byte[]? this[string name] => Streams.GetValueOrDefault(name);
     }
@@ -53,37 +54,43 @@ internal sealed class CompoundFile
         _miniFat = Numbers(Chain(Number(60), long.MaxValue));
 
         // The tables and the directory can be anywhere, only the content matters
-        _isInPieces = false;
+        IsInPieces = IsIncomplete = false;
         _miniStream = _directory.Length < EntrySize ? [] : Chain(DirectoryNumber(0, 116), DirectoryNumber(0, 120));
+        Root = _directory.Length < EntrySize ? new Storage(new Dictionary<string, byte[]>(), new Dictionary<string, Storage>(), Guid.Empty) : ReadStorage(0, [], depth: 0);
     }
 
+    public Storage Root { get; }
+
+    /// <summary>A stream is spread over the file, so that its content is not there in one piece.</summary>
+    public bool IsInPieces { get; private set; }
+
+    /// <summary>Something was left out: it is damaged, there twice, or beyond the limits.</summary>
+    public bool IsIncomplete { get; private set; }
+
     /// <summary>Returns nothing when the file is damaged beyond reading.</summary>
-    /// <param name="isInPieces">Whether a stream is spread over the file, so that its content is not there in one piece.</param>
-    public static Storage? Read(ReadOnlySpan<byte> content, out bool isInPieces)
+    public static CompoundFile? Open(ReadOnlySpan<byte> content)
     {
-        isInPieces = false;
         if (content.Length < 512 || !content.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]))
         {
             return null;
         }
 
         var file = new CompoundFile(content.ToArray());
-        var root = file._directory.Length < EntrySize ? null : file.ReadStorage(file.DirectoryNumber(0, 76), [], depth: 0);
-        isInPieces = file._isInPieces;
-        return root;
+        return file._directory.Length < EntrySize ? null : file;
     }
 
-    private Storage ReadStorage(uint firstChild, HashSet<uint> seen, int depth)
+    private Storage ReadStorage(uint storage, HashSet<uint> seen, int depth)
     {
-        var streams = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        var storages = new Dictionary<string, Storage>(StringComparer.Ordinal);
+        var streams = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var storages = new Dictionary<string, Storage>(StringComparer.OrdinalIgnoreCase);
 
         // The entries of a storage form a binary tree
-        var waiting = new Stack<uint>([firstChild]);
+        var waiting = new Stack<uint>([DirectoryNumber(storage, 76)]);
         while (waiting.TryPop(out var index))
         {
             if (index >= _directory.Length / EntrySize || seen.Count >= MaxEntries || !seen.Add(index))
             {
+                IsIncomplete |= seen.Count >= MaxEntries;
                 continue;
             }
 
@@ -92,19 +99,19 @@ internal sealed class CompoundFile
             var entry = _directory.AsSpan((int)index * EntrySize, EntrySize);
             var nameLength = Math.Clamp(BinaryPrimitives.ReadUInt16LittleEndian(entry[64..]) - 2, 0, 62);
             var name = Encoding.Unicode.GetString(entry[..(nameLength & ~1)]);
-            if (entry[66] == 1 && depth < MaxDepth)
+            if (entry[66] == 1)
             {
-                storages.TryAdd(name, ReadStorage(DirectoryNumber(index, 76), seen, depth + 1));
+                IsIncomplete |= depth >= MaxDepth || !storages.TryAdd(name, ReadStorage(index, seen, depth + 1));
             }
             else if (entry[66] == 2)
             {
                 var size = DirectoryNumber(index, 120);
                 var start = DirectoryNumber(index, 116);
-                streams.TryAdd(name, size < _miniStreamLimit ? MiniChain(start, size) : Chain(start, size));
+                IsIncomplete |= !streams.TryAdd(name, size < _miniStreamLimit ? MiniChain(start, size) : Chain(start, size));
             }
         }
 
-        return new Storage(streams, storages);
+        return new Storage(streams, storages, new Guid(_directory.AsSpan(((int)storage * EntrySize) + 80, 16)));
     }
 
     private byte[] Chain(uint sector, long size)
@@ -115,9 +122,10 @@ internal sealed class CompoundFile
             var part = Sector(sector);
             data.Write(part[..(int)Math.Min(part.Length, size - data.Length)]);
             _budget -= part.Length + 1;
-            _isInPieces |= _fat[sector] != sector + 1 && _fat[sector] < LastSector;
+            IsInPieces |= _fat[sector] != sector + 1 && _fat[sector] < LastSector;
         }
 
+        IsIncomplete |= data.Length < size;
         return data.ToArray();
     }
 
@@ -135,9 +143,10 @@ internal sealed class CompoundFile
             var part = _miniStream.AsSpan((int)start, (int)Math.Min(_miniSectorSize, _miniStream.Length - start));
             data.Write(part[..(int)Math.Min(part.Length, size - data.Length)]);
             _budget -= part.Length + 1;
-            _isInPieces |= _miniFat[sector] != sector + 1 && _miniFat[sector] < LastSector;
+            IsInPieces |= _miniFat[sector] != sector + 1 && _miniFat[sector] < LastSector;
         }
 
+        IsIncomplete |= data.Length < size;
         return data.ToArray();
     }
 

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 
 namespace NineLives.Core.Services;
@@ -21,10 +22,16 @@ internal static class OutlookMessage
     private const string AttachmentLongPath = "370D";
 
     /// <summary>Returns nothing for other compound files, such as old Office documents and installers.</summary>
-    public static ParsedEmail? Read(CompoundFile.Storage root) =>
-        root["__properties_version1.0"] is not null && Text(root, "001A").Length > 0
-            ? ReadMessage(root, depth: 0)
-            : null;
+    public static ParsedEmail? Read(CompoundFile file)
+    {
+        if (file.Root["__properties_version1.0"] is null || Text(file.Root, "001A").Length == 0)
+        {
+            return null;
+        }
+
+        var message = ReadMessage(file.Root, depth: 0);
+        return file.IsIncomplete ? message with { Unread = [.. message.Unread ?? [], "a damaged part of the file"] } : message;
+    }
 
     private static ParsedEmail ReadMessage(CompoundFile.Storage message, int depth)
     {
@@ -44,33 +51,52 @@ internal static class OutlookMessage
 
         var text = Text(message, PlainBody);
         var html = Binary(message, HtmlBody) is { } bytes ? Decode(bytes) : Text(message, HtmlBody);
-        if (html.Length == 0 && Binary(message, RichBody) is { } compressed)
+        var attachments = new List<EmailAttachment>();
+        if (Binary(message, RichBody) is { } compressed)
         {
-            var (body, isHtml) = RtfText.Read(RtfText.Decompress(compressed));
-            html = isHtml ? body : string.Empty;
-            text = isHtml || text.Length > 0 ? text : body;
+            // Outlook decides which body it shows, and nothing makes the sender write the same into each of them
+            var rich = RtfText.Decompress(compressed);
+            var (body, isHtml) = RtfText.Read(rich);
+            var document = isHtml ? OfficeContents.None : RtfDocument.Read(Encoding.Latin1.GetBytes(rich), new AnalysisBudget());
+            var known = HtmlReader.Read(html).Links.Select(l => l.Target).ToHashSet(StringComparer.Ordinal);
+            var links = string.Concat((isHtml ? HtmlReader.Read(body).Links : document.Links).Where(l => !known.Contains(l.Target))
+                .Select(l => $"<a href=\"{WebUtility.HtmlEncode(l.Target)}\">{WebUtility.HtmlEncode(l.Text)}</a>"));
+            var isOnlyBody = html.Length == 0 && text.Length == 0;
+            html = html.Length > 0 ? html + links
+                : isHtml ? body
+                : links.Length > 0 ? $"<p>{WebUtility.HtmlEncode(isOnlyBody ? body : text)}</p>{links}"
+                : string.Empty;
+            text = isOnlyBody && !isHtml ? body : text;
+            attachments.AddRange(document.Files.Select(f => new EmailAttachment(f.Name, ReadAll(f.Open))));
         }
 
-        var attachments = new List<EmailAttachment>();
         var unread = new List<string>();
         var isIncomplete = false;
-        foreach (var (_, attachment) in message.Storages.Where(s => s.Key.StartsWith("__attach_version1.0_", StringComparison.Ordinal)).OrderBy(s => s.Key, StringComparer.Ordinal))
+        foreach (var (_, attachment) in message.Storages.Where(s => s.Key.StartsWith("__attach_version1.0_", StringComparison.OrdinalIgnoreCase)).OrderBy(s => s.Key, StringComparer.OrdinalIgnoreCase))
         {
             var name = Text(attachment, AttachmentName) is { Length: > 0 } longName ? longName : Text(attachment, AttachmentShortName);
-            if (Binary(attachment, AttachmentData) is { Length: > 0 } data)
+            // What is in the message says which form counts, but both can be there
+            var data = Binary(attachment, AttachmentData);
+            if (data is not null)
             {
                 attachments.Add(new EmailAttachment(name.Length > 0 ? name : "unnamed-attachment", data));
             }
-            else if (attachment.Storages.GetValueOrDefault($"__substg1.0_{AttachmentData}000D") is not { } inner)
+
+            if (attachment.Storages.GetValueOrDefault($"__substg1.0_{AttachmentData}000D") is not { } inner)
             {
-                // Only a reference, for example to a file in the cloud. It opens like a link, so it is one.
-                var path = Text(attachment, AttachmentLongPath) is { Length: > 0 } longPath ? longPath : Text(attachment, AttachmentPath);
-                text = $"{text}\n{path}";
-                unread.Add(name.Length > 0 ? name : "unnamed-attachment");
+                if (data is null)
+                {
+                    // Only a reference, for example to a file in the cloud. It opens like a link, so it is one.
+                    var path = Text(attachment, AttachmentLongPath) is { Length: > 0 } longPath ? longPath : Text(attachment, AttachmentPath);
+                    text = $"{text}\n{path}";
+                    unread.Add(name.Length > 0 ? name : "unnamed-attachment");
+                }
             }
             else if (Text(inner, "001A").Length == 0)
             {
-                var (packedName, packed) = inner["\u0001Ole10Native"] is { } native ? LegacyOffice.ReadPackedFile(native, 6) : (name, inner["Package"]);
+                var (packedName, packed) = inner["\u0001Ole10Native"] is { } native ? LegacyOffice.ReadPackedFile(native, 6)
+                    : inner["CONTENTS"] is { } picture && LegacyOffice.IsPicture(picture) ? ("pasted-picture.bmp", [.. "BM"u8, .. new byte[12], .. picture])
+                    : (name, inner["Package"]);
                 if (packed is not null)
                 {
                     attachments.Add(new EmailAttachment(packedName.Length > 0 ? packedName : "embedded file", packed));
@@ -91,6 +117,14 @@ internal static class OutlookMessage
         }
 
         return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread);
+    }
+
+    private static byte[] ReadAll(Func<Stream>? open)
+    {
+        using var stream = open?.Invoke() ?? Stream.Null;
+        using var content = new MemoryStream();
+        stream.CopyTo(content);
+        return content.ToArray();
     }
 
     private static byte[]? Binary(CompoundFile.Storage storage, string property) => storage[$"__substg1.0_{property}0102"];

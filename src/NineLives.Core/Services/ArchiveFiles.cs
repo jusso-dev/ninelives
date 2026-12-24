@@ -328,30 +328,31 @@ internal static class ArchiveFiles
     /// </summary>
     private static bool IsDocumentPart(ZipArchiveEntry entry)
     {
-        switch (Path.GetExtension(entry.Name).ToLowerInvariant())
+        if (ReadStart(entry) is not { } start || StartsLikeAFile(start))
         {
-            case ".xml" or ".rels" or ".vml" or ".rdf":
-                return true;
-            case ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" or "":
-                var start = ReadStart(entry);
-                return !StartsLikeAFile(start) && !OfficeText.IsMarkup(start);
-            default:
-                return false;
+            return false;
         }
+
+        return Path.GetExtension(entry.Name).ToLowerInvariant() switch
+        {
+            ".xml" or ".rels" or ".vml" => true,
+            ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" or ".rdf" or "" => !OfficeText.IsMarkup(start),
+            _ => false
+        };
     }
 
-    /// <summary>Returns nothing for a file that cannot be read.</summary>
-    public static byte[] ReadStart(ZipArchiveEntry entry)
+    /// <summary>Returns null for a file that cannot be read.</summary>
+    public static byte[]? ReadStart(ZipArchiveEntry entry, int length = 16)
     {
         try
         {
             using var stream = entry.Open();
-            var start = new byte[16];
+            var start = new byte[length];
             return start[..stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false)];
         }
         catch (Exception ex) when (IsDamage(ex))
         {
-            return [];
+            return null;
         }
     }
 

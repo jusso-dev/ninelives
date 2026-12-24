@@ -90,7 +90,15 @@ internal static partial class PdfText
                 }
 
                 var end = file.AsSpan(start).IndexOf("endstream"u8);
-                position = end < 0 ? file.Length : start + end;
+                if (end < 0)
+                {
+                    // Readers go by the length of a stream, so there can be more objects behind its data
+                    _isUnreadable = true;
+                    AppendObjects(file.AsSpan(start), isInFile: true);
+                    break;
+                }
+
+                position = start + end;
             }
 
             // A picture has no text, but nothing keeps a script from using a stream that calls itself a picture. What is
@@ -151,7 +159,15 @@ internal static partial class PdfText
 
                 // Everything since the object began. Comments and unknown keys are allowed almost anywhere in it.
                 var before = file.AsSpan(position, keyword - position);
-                var nearby = Encoding.Latin1.GetString(before[Math.Max(0, before.Length - MaxDictionaryLength)..]);
+                before = before[Math.Max(0, before.Length - MaxDictionaryLength)..];
+                _workLeft -= before.Length;
+                if (_workLeft < 0)
+                {
+                    _isUnreadable = true;
+                    return (-1, string.Empty);
+                }
+
+                var nearby = before.IndexOf("<<"u8) < 0 ? string.Empty : Encoding.Latin1.GetString(before);
                 var dictionary = DecodeNames(WithoutComments(nearby[FindObjectStart(nearby)..]));
                 if (!dictionary.Contains("<<", StringComparison.Ordinal))
                 {

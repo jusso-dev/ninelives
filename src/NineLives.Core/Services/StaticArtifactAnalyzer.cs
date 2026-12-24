@@ -24,6 +24,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string PdfType = "PDF Document";
     private const string SvgType = "SVG Image";
     private const string RtfType = "Rich Text Document (RTF)";
+    private const string OfficeXmlType = "Office XML Document";
     private const string ShortcutType = "Internet Shortcut";
     private const string CalendarType = "Calendar Invitation";
     private const string WebArchiveType = "Web Archive (MHTML)";
@@ -126,8 +127,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return AnalyzeEmail(safeFileName, detectedType, file.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
         }
 
-        var isInPieces = false;
-        var compound = detectedType == OleType ? CompoundFile.Read(content, out isInPieces) : null;
+        var compound = detectedType == OleType ? CompoundFile.Open(content) : null;
         if (compound is not null && OutlookMessage.Read(compound) is { } outlookMessage)
         {
             return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
@@ -136,8 +136,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var carvedText = CarvePrintableStrings(content);
         string? archivedPage = null;
         var isInstaller = detectedType == OleType && IsInstaller(content, safeFileName);
+        var rawText = carvedText;
         var office = detectedType == RtfType ? RtfDocument.Read(content, budget)
-            : detectedType == OleType && !isInstaller ? LegacyOffice.Read(compound, isInPieces, budget)
+            : detectedType == OfficeXmlType ? OfficeXml.Read(content, budget)
+            : detectedType == OleType && !isInstaller ? LegacyOffice.Read(compound, budget)
             : OfficeContents.None;
         if (detectedType == CalendarType)
         {
@@ -156,11 +158,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             carvedText = $"{carvedText}\n{TnefFile.ReadBody(content)}";
         }
-        else if (detectedType == WebArchiveType && EmailParser.Parse(content).Html is { Length: > 0 } decodedPage)
+        else if (detectedType == WebArchiveType && EmailParser.Parse(content) is var webArchive)
         {
             // The page itself is encoded for transport, which hides nothing
-            archivedPage = decodedPage;
+            archivedPage = webArchive.Html.Length > 0 ? webArchive.Html : null;
             carvedText = $"{carvedText}\n{archivedPage}";
+            office = office with { Files = [.. webArchive.Attachments.Select(a => (a.Name, (Func<Stream>?)(() => new MemoryStream(OfficeXml.Unwrap(a.Content), writable: false))))] };
         }
 
         var pageText = archivedPage ?? carvedText;
@@ -169,10 +172,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType;
         var links = isPage ? string.Join('\n', HtmlReader.Read(pageText).Links.Select(l => l.Target)) : string.Empty;
         var pdf = detectedType == PdfType ? PdfText.Read(content, budget) : PdfContents.None;
-        var contained = ArchiveFiles.IsArchive(detectedType) || hidesZip
-            ? AnalyzeContents(hidesZip ? ArchiveFiles.Zip : detectedType, safeFileName, content, depth, budget)
-            : office.Files.Count > 0 ? AnalyzeContents(OleType, safeFileName, ArchiveFiles.Read(office.Files, budget), depth, budget)
-            : (Results: [], Findings: [], Listing: string.Empty);
+        var containedFiles = ArchiveFiles.Read(office.Files, budget);
+        if (ArchiveFiles.IsArchive(detectedType) || hidesZip)
+        {
+            containedFiles = containedFiles.Concat(ArchiveFiles.Read(hidesZip ? ArchiveFiles.Zip : detectedType, safeFileName, content, budget));
+        }
+
+        var contained = AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget);
         var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
@@ -199,7 +205,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        string[] searchable = [carvedText, archive.Listing.Length > 0 ? archive.Listing : contained.Listing, office.Listing, pdf.Text, script, hidden.Text];
+        string[] searchable = [carvedText, office.Text is null ? string.Empty : rawText, archive.Listing, contained.Listing, office.Listing, pdf.Text, script, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -225,10 +231,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"The file is a ZIP archive at the same time as it is of the type '{detectedType}'.");
         }
 
-        if (office.OpensWithBuiltInPassword)
+        if (office.Evasion is { } evasion)
         {
             riskScore += 25;
-            findings.Add("The document is encrypted with the password that is built into Excel, which opens it without asking. That hides its content from scanners.");
+            findings.Add(evasion);
         }
 
         // File extension vs magic-byte masquerading detection
@@ -244,7 +250,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
-        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && detectedType != RtfType && (isPage || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
+        if (content.Length > MaxHeadBytesToCarve + MaxTailBytesToCarve && detectedType is not (RtfType or OfficeXmlType) && (isPage || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
         {
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
         }
@@ -314,10 +320,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     }
 
     /// <summary>Analyses what is inside an archive like the attachments of an email. The riskiest come first.</summary>
-    private (IReadOnlyList<StaticArtifactAnalysisResult> Results, IReadOnlyList<string> Findings, string Listing) AnalyzeContents(
-        string type, string fileName, byte[] archive, int depth, AnalysisBudget budget) =>
-        AnalyzeContents(type, fileName, ArchiveFiles.Read(type, fileName, archive, budget), depth, budget);
-
     private (IReadOnlyList<StaticArtifactAnalysisResult> Results, IReadOnlyList<string> Findings, string Listing) AnalyzeContents(
         string type, string fileName, IEnumerable<ArchivedFile> files, int depth, AnalysisBudget budget)
     {
@@ -546,11 +548,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return page;
         }
 
-        if (RtfDocument.IsRtf(content))
-        {
-            return RtfType;
-        }
-
         // The beginning of a disk image is unused, so anything can be there
         if (IsoImage.IsIso(content))
         {
@@ -698,6 +695,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "7-Zip Archive";
         }
 
+        // Scripts are run whatever they begin with
+        if (RtfDocument.IsRtf(content) && !IsProgramName(fileName))
+        {
+            return RtfType;
+        }
+
         // Text / HTML / Script heuristics
         if (IsPredominantlyText(content))
         {
@@ -713,6 +716,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             if (EmailParser.LooksLikeEmail(text))
             {
                 return EmailType;
+            }
+
+            if (OfficeXml.IsOfficeXml(text))
+            {
+                return OfficeXmlType;
+            }
+
+            // Word opens a web archive with the name of a document, too
+            if (text.AsSpan().TrimStart().StartsWith("MIME-Version:", StringComparison.OrdinalIgnoreCase) && text.Contains("multipart/related", StringComparison.OrdinalIgnoreCase))
+            {
+                return WebArchiveType;
             }
 
             var beginning = text.AsSpan().TrimStart("\uFEFF \t\r\n");
@@ -804,6 +818,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         return IsPredominantlyText(content) || Markup().IsMatch(Encoding.Latin1.GetString(content)) ? extension == ".svg" ? SvgType : HtmlType : null;
     }
+
+    /// <summary>True when the first element is a drawing.</summary>
+    internal static bool IsDrawing(string beginning) => SvgRoot().IsMatch(beginning);
+
+    /// <summary>True for names that start a script or a program when someone opens them.</summary>
+    internal static bool IsProgramName(string name) => ArchiveInspector.Entry(name).TrimEnd() is var entry && (ArchivedScriptRegex().IsMatch(entry) || ArchivedProgramRegex().IsMatch(entry));
 
     private static bool IsProgram(ReadOnlySpan<byte> content)
     {
@@ -1132,7 +1152,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "Office_Macro_Project",
             "High",
             "The Office document contains macros.",
-            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/", LegacyOffice.MacroSheet],
+            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/", LegacyOffice.MacroSheet, LegacyOffice.Macros, "macrosPresent=\"yes\"", "editdata.mso"],
             MinimumMatches: 1),
 
         new StaticYaraRule(
@@ -1140,7 +1160,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "Office_Equation_Editor_Object",
             "High",
             "It contains an Equation Editor object, which exploits for CVE-2017-11882 and CVE-2018-0802 use.",
-            ["Equation.3", "Equation Native"],
+            ["Equation.3"],
             MinimumMatches: 1),
 
         new StaticYaraRule(

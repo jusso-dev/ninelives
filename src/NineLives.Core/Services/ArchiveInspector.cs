@@ -42,7 +42,7 @@ internal static class ArchiveInspector
                     {
                         listing.Append("archive entry is encrypted\n");
                     }
-                    else if (isDocument && OfficeText.IsDocumentPart(entry.FullName, ArchiveFiles.ReadStart(entry)))
+                    else if (isDocument && OfficeText.IsDocumentPart(entry.FullName, ArchiveFiles.ReadStart(entry) ?? []))
                     {
                         if (bytesLeft <= 0 || budget.IsOutOfTime)
                         {
@@ -80,8 +80,11 @@ internal static class ArchiveInspector
         try
         {
             using var part = new LimitedStream(entry.Open(), limit);
-            var isComplete = OfficeText.Read(part, listing, targets, text);
-            return (part.Count, isComplete && !part.IsCutOff);
+            var (isComplete, root) = OfficeText.Read(part, listing, targets, text);
+
+            // Pages and drawings need not be well-formed, and are analysed as files of their own
+            var isUnderstood = isComplete || root is "svg" or "html" or "HTML" || (root.Length == 0 && StaticArtifactAnalyzer.IsDrawing(Encoding.UTF8.GetString(ArchiveFiles.ReadStart(entry, 16 * 1024) ?? [])));
+            return (part.Count, isUnderstood && !part.IsCutOff);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
         {

@@ -25,7 +25,7 @@ internal static class OfficeDecryption
     private static readonly byte[] Password = Encoding.Unicode.GetBytes("VelvetSweatshop");
 
     /// <summary>Decrypts the document in an "EncryptedPackage". Returns null when it has another password.</summary>
-    public static byte[]? DecryptPackage(byte[] info, byte[] package)
+    public static byte[]? DecryptPackage(byte[] info, byte[] package, AnalysisBudget budget)
     {
         const int sizeLength = 8;
         if (info.Length < 8 || package.Length < sizeLength)
@@ -38,7 +38,7 @@ internal static class OfficeDecryption
         try
         {
             var isAgile = BinaryPrimitives.ReadUInt32LittleEndian(info) == 0x0004_0004;
-            var document = isAgile ? DecryptAgile(info.AsSpan(8).ToArray(), encrypted) : DecryptStandard(info, encrypted);
+            var document = isAgile ? DecryptAgile(info.AsSpan(8).ToArray(), encrypted, budget) : DecryptStandard(info, encrypted, budget);
             var size = BinaryPrimitives.ReadUInt64LittleEndian(package);
             return document?[..(int)Math.Min(size, (ulong)document.Length)];
         }
@@ -113,15 +113,16 @@ internal static class OfficeDecryption
     }
 
     /// <summary>The way of Office 2007.</summary>
-    private static byte[]? DecryptStandard(ReadOnlySpan<byte> info, ReadOnlySpan<byte> encrypted)
+    private static byte[]? DecryptStandard(ReadOnlySpan<byte> info, ReadOnlySpan<byte> encrypted, AnalysisBudget budget)
     {
-        if (StandardSettings.Read(info) is not { Algorithm: 0x660E or 0x660F or 0x6610, KeyLength: 16 or 24 or 32 } settings)
+        const int spinCount = 50_000;
+        if (StandardSettings.Read(info) is not { Algorithm: 0x660E or 0x660F or 0x6610, KeyLength: 16 or 24 or 32 } settings || (budget.HashRoundsLeft -= spinCount) < 0)
         {
             return null;
         }
 
         var hash = SHA1.HashData([.. settings.Salt, .. Password]);
-        hash = SHA1.HashData([.. Spin(HashAlgorithmName.SHA1, hash, 50_000), 0, 0, 0, 0]);
+        hash = SHA1.HashData([.. Spin(HashAlgorithmName.SHA1, hash, spinCount), 0, 0, 0, 0]);
         byte[] Derive(byte filler)
         {
             var block = new byte[64];
@@ -142,7 +143,7 @@ internal static class OfficeDecryption
     }
 
     /// <summary>The way of Office 2010 and later, whose settings are XML.</summary>
-    private static byte[]? DecryptAgile(byte[] info, ReadOnlySpan<byte> encrypted)
+    private static byte[]? DecryptAgile(byte[] info, ReadOnlySpan<byte> encrypted, AnalysisBudget budget)
     {
         AgileSettings? data = null, key = null;
         using var reader = XmlReader.Create(new MemoryStream(info), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
@@ -159,7 +160,7 @@ internal static class OfficeDecryption
         }
 
         // Whoever writes the file decides how long the key takes
-        if (data is null || key is null || key.SpinCount > MaxSpinCount)
+        if (data is null || key is null || key.SpinCount > MaxSpinCount || (budget.HashRoundsLeft -= key.SpinCount) < 0)
         {
             return null;
         }
