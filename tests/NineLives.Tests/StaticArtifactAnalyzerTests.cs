@@ -1,0 +1,159 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
+using NineLives.Core.Models;
+using NineLives.Core.Services;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>What ordinary files score, and which delivery tricks are found.</summary>
+public sealed class StaticArtifactAnalyzerTests
+{
+    private const string HyperlinkType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    private const string TemplateType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate";
+
+    public static TheoryData<string, byte[], string> OrdinaryFiles => new()
+    {
+        { "report.pdf", [.. "%PDF-1.7\n"u8, .. Noise(200_000), .. "\n/URI (https://www.example.org/report)\n/OpenAction [3 0 R /Fit]"u8], "PDF Document" },
+        { "logo.png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. Noise(100_000)], "Image" },
+        { "photo.jpg", [0xFF, 0xD8, 0xFF, 0xE0, .. Noise(100_000)], "Image" },
+        { "letter.docx", Office(("word/_rels/document.xml.rels", Relationship(HyperlinkType, "https://www.example.org/"))), "Office Open XML Document (OOXML)" },
+        { "photos.zip", Zip(("a.jpg", Noise(5000)), ("notes/readme.txt", "hello"u8.ToArray())), "ZIP Archive" },
+        { "page.html", "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><body>Hi</body></html>"u8.ToArray(), "HTML / Script Document" },
+        { "Main.class", [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, .. new byte[50]], "Java Class File" },
+        { "notes.txt", "Meeting at ten in the main room."u8.ToArray(), "Plain Text" }
+    };
+
+    [Theory]
+    [MemberData(nameof(OrdinaryFiles))]
+    public void OrdinaryFile_IsBenign(string name, byte[] content, string type)
+    {
+        var result = Analyze(name, content);
+
+        Assert.Equal(type, result.DetectedFileType);
+        Assert.True(result.Verdict == ThreatVerdict.Benign, $"{result.RiskScore}: {string.Join(" | ", result.Findings)}");
+        Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("w3.org") || i.Value.Contains("openxmlformats"));
+    }
+
+    public static TheoryData<string, byte[], string> Tricks => new()
+    {
+        { "invoice.docm", Office(("word/vbaProject.bin", Noise(2000))), "NL-YARA-014" },
+        { "budget.xlsm", Office(("xl/macrosheets/sheet1.xml", "x"u8.ToArray())), "NL-YARA-014" },
+        { "old.doc", [0xD0, 0xCF, 0x11, 0xE0, .. new byte[60], .. Encoding.Unicode.GetBytes("_VBA_PROJECT_CUR")], "NL-YARA-014" },
+        { "quote.docx", Office(("word/_rels/settings.xml.rels", Relationship(TemplateType, "https://template-host.sbs/a.dotm"))), "NL-YARA-016" },
+        { "thesis.doc", [0xD0, 0xCF, 0x11, 0xE0, .. Noise(500), .. "\0Equation.3\0"u8], "NL-YARA-015" },
+        { "scan.zip", Zip(("scan_0412.pdf.js", "x"u8.ToArray())), "NL-YARA-017" },
+        { "docs.zip", Zip(("folder/Contract.LNK", "x"u8.ToArray())), "NL-YARA-017" },
+        { "setup.zip", Zip(("setup.exe", Noise(3000))), "NL-YARA-018" },
+        { "secret.zip", Encrypted(Zip(("statement.pdf", Noise(3000)))), "NL-YARA-019" },
+        { "form.pdf", [.. "%PDF-1.7\n1 0 obj << /S /JavaScript /JS (app.alert(1)) >>"u8], "NL-YARA-013" }
+    };
+
+    [Theory]
+    [MemberData(nameof(Tricks))]
+    public void DeliveryTrick_IsFoundAndMappedToAttack(string name, byte[] content, string rule)
+    {
+        var result = Analyze(name, content);
+
+        Assert.True(result.MatchedRules.Any(r => r.RuleId == rule), string.Join(" | ", result.Findings));
+        Assert.NotEmpty(AttackTechniqueMapper.Map([], [result]));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Utf16Strings_AreFoundAtAnyOffset(int offset)
+    {
+        byte[] program = [(byte)'M', (byte)'Z', .. new byte[100 + offset], .. Encoding.Unicode.GetBytes("vssadmin delete shadows /all"), 1, 1];
+
+        Assert.Contains(Analyze("tool.exe", program).MatchedRules, r => r.RuleId == "NL-YARA-006");
+    }
+
+    [Fact]
+    public void PaddingDoesNotHideAPayload_AndLargeFilesStayFast()
+    {
+        var ascii = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("harmless text \n", 400_000)));
+        byte[] script = [.. ascii[..2_000_000], .. "\nvssadmin delete shadows /all"u8];
+        Assert.Contains(Analyze("padded.bat", script).MatchedRules, r => r.RuleId == "NL-YARA-006");
+
+        var elapsed = Stopwatch.StartNew();
+        Analyze("largest.bin", [.. Enumerable.Repeat(ascii, 5).SelectMany(a => a).Take(25_000_000)]);
+        Assert.InRange(elapsed.Elapsed.TotalSeconds, 0, 5);
+
+        byte[] program =
+        [
+            (byte)'M', (byte)'Z', .. Encoding.Unicode.GetBytes("AmsiScanBuffer"), 1, 1, .. ascii, 0,
+            .. "powershell -EncodedCommand AAAA https://late-payload.sbs/x"u8
+        ];
+
+        var result = Analyze("large.exe", program);
+
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-011");
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-001");
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://late-payload.sbs/x");
+    }
+
+    [Fact]
+    public void LinksInsideOfficeDocuments_BecomeIndicators()
+    {
+        var result = Analyze("lure.docx", Office(("word/_rels/document.xml.rels", Relationship(HyperlinkType, "https://sign-in.cfd/m365"))));
+
+        Assert.Contains(result.CarvedIocs, i => i.Type == IocType.Url && i.Value == "https://sign-in.cfd/m365");
+    }
+
+    [Fact]
+    public void HostileArchives_AreHandledQuickly()
+    {
+        // 200 MB of zeros in a relationship file, a file that ends early, and an XML entity bomb
+        var bomb = Office(("word/_rels/a.rels", new byte[200_000_000]));
+        var truncated = Zip(("a.txt", Noise(5000)))[..3000];
+        var entities = Office(("word/_rels/b.rels", "<!DOCTYPE r [<!ENTITY a \"aaaa\"><!ENTITY b \"&a;&a;&a;\">]><Relationships>&b;</Relationships>"u8.ToArray()));
+        var elapsed = Stopwatch.StartNew();
+
+        foreach (var content in new[] { bomb, truncated, entities })
+        {
+            Assert.NotEqual(ThreatVerdict.Malicious, Analyze("a.docx", content).Verdict);
+        }
+
+        Assert.InRange(elapsed.Elapsed.TotalSeconds, 0, 5);
+    }
+
+    private static StaticArtifactAnalysisResult Analyze(string name, byte[] content) => new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, content);
+
+    private static byte[] Noise(int length)
+    {
+        var bytes = new byte[length];
+        new Random(7).NextBytes(bytes);
+        return bytes;
+    }
+
+    private static byte[] Relationship(string type, string target) => Encoding.UTF8.GetBytes(
+        $"""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{type}" Target="{target}" TargetMode="External"/></Relationships>""");
+
+    private static byte[] Office(params (string Name, byte[] Content)[] parts) =>
+        Zip([("[Content_Types].xml", "<Types/>"u8.ToArray()), ("word/document.xml", "<w/>"u8.ToArray()), .. parts]);
+
+    private static byte[] Zip(params (string Name, byte[] Content)[] entries)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in entries)
+            {
+                using var stream = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
+                stream.Write(content);
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
+    /// <summary>Sets the encryption bit in the central directory, which is what an analyser can see without the password.</summary>
+    private static byte[] Encrypted(byte[] zip)
+    {
+        var index = zip.AsSpan().IndexOf("PK\u0001\u0002"u8);
+        zip[index + 8] |= 1;
+        return zip;
+    }
+}

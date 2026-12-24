@@ -28,7 +28,7 @@ Includes all **3** `SocViewer` permissions (`cases:read`, `chambers:read`, `audi
 | `cases:update` | Take, assign and close cases, change their severity and add notes (`PATCH /api/v1/cases/{caseId}`). |
 | `inspect:url` | Run SSRF-guarded pre-flight URL redirect-chain, DNS, TLS certificate, and punycode inspection (`POST /api/v1/inspect/url` or inline during case creation). |
 | `enrich:cyberbro` | Submit observables in the **Interactive Observable Analyser**, click quick sample chips, pivot from extracted case IoCs (`Enrich`), and open the RBAC-gated embedded `/cyberbro` live workbench & history. |
-| `artifacts:analyze` | Upload files up to **25 MiB** in **Artefact Triage** for in-memory SHA-256/SHA-1/MD5 hashing, magic-byte & extension-masquerading checks, Shannon entropy scoring, 12 YARA-style heuristic rules, IoC carving, and optional Cyberbro hash lookup. |
+| `artifacts:analyze` | Upload files up to **25 MiB** in **Artefact Triage** for in-memory SHA-256/SHA-1/MD5 hashing, magic-byte & extension-masquerading checks, Shannon entropy scoring, 19 YARA-style heuristic rules, IoC carving, and optional Cyberbro hash lookup. |
 | `defender:hunt` | Search Defender XDR for who already met a case's indicators (`POST /api/v1/cases/{caseId}/defender/hunt`). |
 | `audit:export` | Click **Export CEF** (`GET /api/v1/audit/export/cef`) in the Audit Ledger to download ArcSight/Sentinel CEF v0 formatted audit records. |
 | `sentinel:writeback` | Click **Write Back to Sentinel** inside the Case Inspector Drawer (for Sentinel-linked cases) to post sanitised Markdown triage comments and push confirmed STIX 2.1 Threat Intelligence indicators. |

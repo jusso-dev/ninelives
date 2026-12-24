@@ -21,7 +21,14 @@ public static class AttackTechniqueMapper
         ["NL-YARA-009"] = [("T1059", "Command and Scripting Interpreter")],
         ["NL-YARA-010"] = [("T1036.007", "Double File Extension")],
         ["NL-YARA-011"] = [("T1685", "Disable or Modify Tools")],
-        ["NL-YARA-012"] = [("T1053.005", "Scheduled Task"), ("T1547.001", "Registry Run Keys / Startup Folder")]
+        ["NL-YARA-012"] = [("T1053.005", "Scheduled Task"), ("T1547.001", "Registry Run Keys / Startup Folder")],
+        ["NL-YARA-013"] = [("T1204.002", "Malicious File")],
+        ["NL-YARA-014"] = [("T1204.002", "Malicious File"), ("T1059.005", "Visual Basic")],
+        ["NL-YARA-015"] = [("T1203", "Exploitation for Client Execution")],
+        ["NL-YARA-016"] = [("T1221", "Template Injection")],
+        ["NL-YARA-017"] = [("T1204.002", "Malicious File")],
+        ["NL-YARA-018"] = [("T1204.002", "Malicious File")],
+        ["NL-YARA-019"] = [("T1027.013", "Encrypted/Encoded File")]
     };
 
     public static IReadOnlyList<AttackTechnique> Map(

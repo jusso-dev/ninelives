@@ -9,8 +9,11 @@ namespace NineLives.Core.Services;
 public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 {
     private const double HighEntropyThreshold = 7.2;
-    private const int MaxCarvedTextLength = 512 * 1024; // 512 KiB carved text cap for bounded latency
-    private const int MaxBytesToCarve = 4 * 1024 * 1024; // Scan first 4 MiB for printable strings
+    // The window bounds the time spent on one file. All text inside it is searched: a limit on the text itself would let
+    // an attacker hide a payload behind padding. Droppers append their payload, and ZIP files keep their index at the end, so the tail is scanned as well.
+    private const int MaxHeadBytesToCarve = 3 * 1024 * 1024;
+    private const int MaxTailBytesToCarve = 1024 * 1024;
+
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
@@ -40,16 +43,20 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var isHighEntropy = entropy >= HighEntropyThreshold;
 
         var carvedText = CarvePrintableStrings(content);
-        var carvedIocs = _iocExtractor.Extract(carvedText);
+        var archive = detectedType is "ZIP Archive" or "Office Open XML Document (OOXML)" ? ArchiveInspector.Inspect(content) : ArchiveContents.None;
+        var carvedIocs = _iocExtractor.Extract(carvedText + archive.ExternalTargets)
+            .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
+            .ToList();
+        var searchableText = carvedText + archive.Listing;
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
         var riskScore = 0;
 
         // Evaluate built-in YARA-style rule pack
-        foreach (var rule in _rules)
+        foreach (var rule in _rules.Where(r => r.OnlyForType is null || r.OnlyForType == detectedType))
         {
-            var matchedIndicators = EvaluateRule(rule, safeFileName, carvedText);
+            var matchedIndicators = EvaluateRule(rule, safeFileName, searchableText);
             if (matchedIndicators.Count > 0)
             {
                 matchedRules.Add(new YaraRuleMatch(
@@ -72,7 +79,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // High entropy finding (packed, obfuscated, or encrypted payload)
-        if (isHighEntropy)
+        if (isHighEntropy && !IsCompressedFormat(detectedType))
         {
             riskScore += 15;
             findings.Add($"High Shannon entropy ({entropy:F2} bits/byte >= {HighEntropyThreshold:F1}) indicates packed, compressed, or encrypted content.");
@@ -117,6 +124,18 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Verdict: verdict,
             AnalyzedAtUtc: analyzedAt);
     }
+
+    /// <summary>Formats that are compressed by design, where high entropy is normal and not a sign of packing.</summary>
+    private static bool IsCompressedFormat(string detectedType) =>
+        detectedType.EndsWith("Archive", StringComparison.Ordinal) ||
+        detectedType is "Image" or "PDF Document" or "Office Open XML Document (OOXML)";
+
+    private static string HostOf(ExtractedIoc ioc) => ioc.Type switch
+    {
+        IocType.Domain => ioc.Value,
+        IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) => uri.IdnHost,
+        _ => string.Empty
+    };
 
     private static double ComputeShannonEntropy(ReadOnlySpan<byte> content)
     {
@@ -177,6 +196,38 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             content[0] == 0x7F && content[1] == 0x45 && content[2] == 0x4C && content[3] == 0x46)
         {
             return "Linux ELF Executable";
+        }
+
+        // Java class files share the magic number of universal binaries. Bytes 4 to 7 hold the class file version, at
+        // least 45, where a universal binary has its small number of architectures.
+        if (content.Length >= 8 && content[..4].SequenceEqual((ReadOnlySpan<byte>)[0xCA, 0xFE, 0xBA, 0xBE]) && content[7] >= 45)
+        {
+            return "Java Class File";
+        }
+
+        // Images
+        if (content.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ||
+            content.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ||
+            content.StartsWith("GIF87a"u8) || content.StartsWith("GIF89a"u8))
+        {
+            return "Image";
+        }
+
+        // Containers that hide a payload from mail filters
+        if (content.StartsWith((ReadOnlySpan<byte>)[0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D]))
+        {
+            return "OneNote Document";
+        }
+
+        if (content.StartsWith("MSCF"u8))
+        {
+            return "Cabinet Archive";
+        }
+
+        const int isoDescriptorOffset = 0x8001;
+        if (content.Length > isoDescriptorOffset + 5 && content.Slice(isoDescriptorOffset, 5).SequenceEqual("CD001"u8))
+        {
+            return "ISO Disk Image";
         }
 
         // macOS Mach-O / Universal Binary
@@ -364,93 +415,61 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     private static string CarvePrintableStrings(ReadOnlySpan<byte> content)
     {
-        if (content.IsEmpty)
+        var text = new StringBuilder(Math.Min(content.Length, 65536));
+        if (content.Length <= MaxHeadBytesToCarve + MaxTailBytesToCarve)
         {
-            return string.Empty;
+            CarveInto(text, content);
+        }
+        else
+        {
+            CarveInto(text, content[..MaxHeadBytesToCarve]);
+            CarveInto(text, content[^MaxTailBytesToCarve..]);
         }
 
-        var slice = content.Length > MaxBytesToCarve ? content[..MaxBytesToCarve] : content;
-        var sb = new StringBuilder(Math.Min(slice.Length, 65536));
+        return text.ToString();
+    }
 
-        // 1. Carve ASCII printable sequences (min length 4)
+    private static void CarveInto(StringBuilder text, ReadOnlySpan<byte> content)
+    {
+        const int minimumLength = 4;
+
+        // 1. ASCII
         var runStart = -1;
-        for (var i = 0; i < slice.Length && sb.Length < MaxCarvedTextLength; i++)
+        for (var i = 0; i <= content.Length; i++)
         {
-            var b = slice[i];
-            var isPrintable = b is >= 0x20 and <= 0x7E or (byte)'\t' or (byte)'\r' or (byte)'\n';
-            if (isPrintable)
+            if (i < content.Length && content[i] is >= 0x20 and <= 0x7E or (byte)'\t' or (byte)'\r' or (byte)'\n')
             {
-                if (runStart < 0)
-                {
-                    runStart = i;
-                }
+                runStart = runStart < 0 ? i : runStart;
             }
             else if (runStart >= 0)
             {
-                if (i - runStart >= 4)
+                if (i - runStart >= minimumLength)
                 {
-                    AppendAsciiRun(sb, slice[runStart..i]);
-                    sb.Append('\n');
+                    text.Append(Encoding.ASCII.GetString(content[runStart..i])).Append('\n');
                 }
 
                 runStart = -1;
             }
         }
 
-        if (runStart >= 0 && slice.Length - runStart >= 4 && sb.Length < MaxCarvedTextLength)
+        // 2. UTF-16LE. Strings in .NET metadata start at any offset, so this follows each run instead of a fixed alignment.
+        for (var i = 0; i + 1 < content.Length;)
         {
-            AppendAsciiRun(sb, slice[runStart..]);
-            sb.Append('\n');
-        }
-
-        // 2. Carve UTF-16LE printable sequences (min length 4 chars)
-        var utf16Buf = new StringBuilder(128);
-        for (var i = 0; i + 1 < slice.Length && sb.Length < MaxCarvedTextLength; i += 2)
-        {
-            var lo = slice[i];
-            var hi = slice[i + 1];
-            if (hi == 0x00 && lo is >= 0x20 and <= 0x7E)
+            var end = i;
+            while (end + 1 < content.Length && content[end + 1] == 0 && content[end] is >= 0x20 and <= 0x7E)
             {
-                utf16Buf.Append((char)lo);
+                end += 2;
+            }
+
+            if ((end - i) / 2 >= minimumLength)
+            {
+                text.Append(Encoding.Unicode.GetString(content[i..end])).Append('\n');
+                i = end;
             }
             else
             {
-                if (utf16Buf.Length >= 4)
-                {
-                    var remaining = MaxCarvedTextLength - sb.Length;
-                    if (remaining > 0)
-                    {
-                        sb.Append(utf16Buf.ToString(0, Math.Min(utf16Buf.Length, remaining)));
-                        sb.Append('\n');
-                    }
-                }
-
-                utf16Buf.Clear();
+                i++;
             }
-        }
-
-        if (utf16Buf.Length >= 4 && sb.Length < MaxCarvedTextLength)
-        {
-            var remaining = MaxCarvedTextLength - sb.Length;
-            sb.Append(utf16Buf.ToString(0, Math.Min(utf16Buf.Length, remaining)));
-            sb.Append('\n');
-        }
-
-        return sb.ToString();
-    }
-
-    private static void AppendAsciiRun(StringBuilder sb, ReadOnlySpan<byte> run)
-    {
-        var remaining = MaxCarvedTextLength - sb.Length;
-        if (remaining <= 0)
-        {
-            return;
-        }
-
-        var count = Math.Min(run.Length, remaining);
-        for (var i = 0; i < count; i++)
-        {
-            sb.Append((char)run[i]);
         }
     }
 
@@ -500,7 +519,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         string[] Indicators,
         int MinimumMatches = 1,
         Regex? RegexPattern = null,
-        bool MatchAgainstFileNameOnly = false);
+        bool MatchAgainstFileNameOnly = false,
+        string? OnlyForType = null);
 
     private static readonly IReadOnlyList<StaticYaraRule> BuiltInRules =
     [
@@ -636,8 +656,73 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 "schtasks /create", "CurrentVersion\\Run", "New-ScheduledTask",
                 "CurrentVersion\\RunOnce"
             ],
+            MinimumMatches: 1),
+
+        new StaticYaraRule(
+            "NL-YARA-013",
+            "PDF_Active_Content",
+            "Medium",
+            "Detects PDF files that run scripts, start programs or carry embedded files.",
+            ["/JavaScript", "/JS (", "/JS(", "/Launch", "/EmbeddedFile"],
+            MinimumMatches: 1,
+            OnlyForType: "PDF Document"),
+
+        new StaticYaraRule(
+            "NL-YARA-014",
+            "Office_Macro_Project",
+            "High",
+            "Detects Office documents that contain VBA or Excel 4.0 macros.",
+            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/"],
+            MinimumMatches: 1),
+
+        new StaticYaraRule(
+            "NL-YARA-015",
+            "Office_Equation_Editor_Object",
+            "High",
+            "Detects embedded Equation Editor objects, the carrier of CVE-2017-11882 and CVE-2018-0802.",
+            ["Equation.3", "Equation Native"],
+            MinimumMatches: 1),
+
+        new StaticYaraRule(
+            "NL-YARA-016",
+            "Office_Remote_Template_Or_Object",
+            "High",
+            "Detects Office documents that load a template, object or frame from another server when opened.",
+            ["external attachedTemplate:", "external oleObject:", "external frame:"],
+            MinimumMatches: 1),
+
+        new StaticYaraRule(
+            "NL-YARA-017",
+            "Archive_Contains_Script_Or_Shortcut",
+            "High",
+            "Detects archives that deliver a script, shortcut or HTML application, which open with a double click.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ArchivedScriptRegex()),
+
+        new StaticYaraRule(
+            "NL-YARA-018",
+            "Archive_Contains_Program",
+            "Medium",
+            "Detects archives that deliver a program, installer or disk image.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ArchivedProgramRegex()),
+
+        new StaticYaraRule(
+            "NL-YARA-019",
+            "Archive_Password_Protected",
+            "Medium",
+            "Detects password-protected archives, whose contents mail filters and this analysis cannot read.",
+            ["archive entry is encrypted"],
             MinimumMatches: 1)
     ];
+
+    [GeneratedRegex(@"^archive entry: .*\.(?:js|jse|vbs|vbe|wsf|wsh|hta|lnk|ps1|bat|cmd|scr|pif|com|chm|url)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ArchivedScriptRegex();
+
+    [GeneratedRegex(@"^archive entry: .*\.(?:exe|dll|msi|msix|appx|jar|iso|img|vhdx?|xll|one)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ArchivedProgramRegex();
 
     [GeneratedRegex(@"\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DoubleExtensionRegex();

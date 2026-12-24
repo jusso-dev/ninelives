@@ -28,17 +28,18 @@ Every upload passes through five deterministic in-memory analysis stages:
 
 1. **Cryptographic Fingerprints**: Computes lowercase `SHA-256`, `SHA-1`, and `MD5` digests.
 2. **Magic-Byte File Type & Masquerading Detection**:
-   - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
+   - Inspects file headers (`4D 5A`/PE, `7F 45 4C 46` ELF, Mach-O, `%PDF`, Windows `.LNK`, OLE2/MSI, ZIP / OOXML `.docx`/`.xlsx`/`.pptx`, GZIP, RAR, 7-Zip, Cabinet, ISO images, OneNote, Java classes, common images, plus HTML/PowerShell/Batch/VBScript/Shell script heuristics).
+   - Lists ZIP files and Office documents without extracting them, including password-protected ones, and reads the external links, templates and objects of Office documents.
    - Flags **extension masquerading** (+25 risk points) when a filename's extension contradicts its magic bytes (e.g., a Windows PE executable named `statement.pdf`).
 3. **Shannon Entropy Scoring**:
    - Calculates byte-frequency Shannon entropy (`0.0` to `8.0` bits/byte).
-   - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads.
+   - Scores **`>= 7.2`** (`isHighEntropy: true`) add **+15 risk points** and flag potential packing, obfuscation, or encrypted payloads. Formats that are compressed by design, such as PDF, ZIP and images, are exempt.
 4. **Printable String & IoC Carving**:
-   - Scans up to the first 4 MiB for printable strings (capped at 512 KiB carved text for bounded latency) and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
-   - Carved network indicators (URLs or IP addresses) add **+10 risk points**.
-5. **12 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
+   - Scans the first 3 MiB and the last 1 MiB of a file (all of it up to 4 MiB) for ASCII and UTF-16 strings and runs `IocExtractor` to carve embedded URLs, IPs, domains, hashes, emails, and CVEs.
+   - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
+5. **19 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`.
 
-## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-012`)
+## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-019`)
 
 | Rule ID | Rule Name | Severity | Weight | Detection Scope |
 | :--- | :--- | :---: | :---: | :--- |
@@ -54,6 +55,13 @@ Every upload passes through five deterministic in-memory analysis stages:
 | `NL-YARA-010` | `Double_Extension_Lure_Filename` | **High** | +25 | Filename regex matching deceptive double extensions (e.g., `.pdf.exe`, `.docx.lnk`, `.jpg.scr`, `.xlsx.hta`, `.txt.ps1`, `.png.iso`) |
 | `NL-YARA-011` | `Defense_Evasion_AMSI_ETW_Tampering` | **Critical** | +35 | `AmsiScanBuffer`, `amsiInitFailed`, `EtwEventWrite`, `DisableRealtimeMonitoring`, `Set-MpPreference`, `Add-MpPreference` |
 | `NL-YARA-012` | `Persistence_ScheduledTask_Or_RunKey` | **Medium** | +15 | `schtasks /create`, `CurrentVersion\Run`, `New-ScheduledTask`, `CurrentVersion\RunOnce` |
+| `NL-YARA-013` | `PDF_Active_Content` | **Medium** | +15 | PDF files with `/JavaScript`, `/JS (`, `/Launch` or `/EmbeddedFile` |
+| `NL-YARA-014` | `Office_Macro_Project` | **High** | +25 | VBA projects in current and legacy Office files, and Excel 4.0 macro sheets |
+| `NL-YARA-015` | `Office_Equation_Editor_Object` | **High** | +25 | Equation Editor objects (CVE-2017-11882, CVE-2018-0802) |
+| `NL-YARA-016` | `Office_Remote_Template_Or_Object` | **High** | +25 | Office files that load a template, object or frame from another server |
+| `NL-YARA-017` | `Archive_Contains_Script_Or_Shortcut` | **High** | +25 | ZIP files with `.js`, `.vbs`, `.wsf`, `.hta`, `.lnk`, `.ps1`, `.bat`, `.scr`, `.chm` and similar |
+| `NL-YARA-018` | `Archive_Contains_Program` | **Medium** | +15 | ZIP files with `.exe`, `.dll`, `.msi`, `.jar`, `.iso`, `.vhd`, `.xll`, `.one` and similar |
+| `NL-YARA-019` | `Archive_Password_Protected` | **Medium** | +15 | ZIP files with encrypted entries |
 
 ## Verdict Thresholds
 

@@ -26,7 +26,18 @@ public static class WellKnownDomains
         "bit.ly", "wikipedia.org"
     ], StringComparer.OrdinalIgnoreCase);
 
-    public static bool Contains(string host) => IsWithin(host, Roots);
+    // Named in almost every document, web page and signed program: XML schemas and certificate authorities
+    private static readonly FrozenSet<string> Infrastructure = FrozenSet.ToFrozenSet(
+    [
+        "w3.org", "xmlsoap.org", "openxmlformats.org", "purl.org", "schemas.microsoft.com", "ns.adobe.com", "iptc.org",
+        "verisign.com", "symcb.com", "symcd.com", "thawte.com", "sectigo.com", "usertrust.com", "comodoca.com",
+        "globalsign.com", "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org", "digicert.com"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    public static bool Contains(string host) => IsWithin(host, Roots) || IsInfrastructure(host);
+
+    /// <summary>True for hosts whose presence in a file says nothing about what the file does.</summary>
+    public static bool IsInfrastructure(string host) => IsWithin(host, Infrastructure);
 
     /// <summary>True when the host equals one of the domains or is a subdomain of it.</summary>
     public static bool IsWithin(string host, IEnumerable<string> domains)
