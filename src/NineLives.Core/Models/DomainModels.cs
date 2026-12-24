@@ -267,10 +267,15 @@ public sealed record ExtractedIoc(
     string Value,
     string DefangedValue);
 
+/// <param name="HostNotFound">
+/// The host does not resolve. Such a URL cannot be opened, but unlike the other refusals it is no sign of an attempt to
+/// reach the internal network: phishing domains are often taken down within hours.
+/// </param>
 public sealed record SsrfValidationResult(
     bool IsAllowed,
     string? Reason,
-    IReadOnlyList<string> ResolvedAddresses);
+    IReadOnlyList<string> ResolvedAddresses,
+    bool HostNotFound = false);
 
 public sealed record PhishingInspectionResult(
     string OriginalUrl,

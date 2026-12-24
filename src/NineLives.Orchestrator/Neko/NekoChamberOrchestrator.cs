@@ -61,6 +61,11 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         if (!string.IsNullOrWhiteSpace(targetUrl))
         {
             var ssrfResult = await _ssrfGuard.ValidateUrlAsync(targetUrl, ct).ConfigureAwait(false);
+            if (ssrfResult.HostNotFound)
+            {
+                throw new InvalidOperationException($"The target cannot be opened. {ssrfResult.Reason}");
+            }
+
             if (!ssrfResult.IsAllowed)
             {
                 var blockedDetails = JsonSerializer.Serialize(

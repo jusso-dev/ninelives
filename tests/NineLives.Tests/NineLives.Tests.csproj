@@ -3,6 +3,8 @@
     <RootNamespace>NineLives.Tests</RootNamespace>
     <AssemblyName>NineLives.Tests</AssemblyName>
     <IsPackable>false</IsPackable>
+    <!-- As in the shipped binary, where culture data and Unicode normalisation are not available. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
     <IsTestProject>true</IsTestProject>
     <IsAotCompatible>false</IsAotCompatible>
   </PropertyGroup>

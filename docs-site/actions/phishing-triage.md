@@ -51,6 +51,7 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
    - Permits only `http://` and `https://` schemes.
    - Resolves DNS **before** connecting and blocks RFC1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`, `::1`), cloud metadata IMDS (`169.254.169.254`), link-local, CGNAT/Tailnet (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and multicast ranges.
    - **Re-validates every HTTP 3xx redirect hop** against `SsrfGuard` to defeat open-redirect / DNS-rebinding SSRF attacks.
+   - A host that no longer resolves is reported as such and is not treated as an attack on your network. Phishing domains are often taken down within hours.
    - Blocked probes return `BlockedReason` and log `phishing.inspect.blocked_ssrf` (`Outcome: Denied`) to the audit ledger (monitored by Sentinel KQL Rule #1).
 2. **Telemetry Collected**:
    - Complete redirect chain (`OriginalUrl` → intermediate hops → `FinalUrl`)
@@ -68,3 +69,21 @@ Once **Run Triage** (`#runTriageBtn`) completes:
 3. Click **Open Live Preview** / **Open Report in Live Preview** to jump to the Cyberbro workbench for that analysis.
 4. Click **Copy JSON** (`#copyTriageJsonBtn`) in the Case Telemetry panel to copy the complete `InvestigationCase` payload to your clipboard.
 5. The **Investigation Cases**, **Detonation Chambers**, **KPI Strip**, and **Audit Ledger** refresh automatically.
+
+## How a URL Is Scored
+
+| Signal | Points |
+| :--- | ---: |
+| The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
+| The target or a redirect is refused by the SSRF guard | +40 |
+| The host uses the name of a brand that does not own it, such as `microsoft-login.sbs` | +30 |
+| International characters in the host (punycode) | +25 |
+| An IP address instead of a host name | +25 |
+| A TLD that phishing campaigns favour, such as `.sbs`, `.top` or `.zip` | +15 |
+| Words such as `login` or `verify` in the path | +15 |
+| Plain HTTP, an invalid certificate, or one issued in the last 14 days | +15 |
+| Three or more redirects, or a redirect to another domain | +15 |
+| Many dots or hyphens in the host | +10 |
+| The path mentions a brand that does not own the site | +10 |
+
+60 or more is `Malicious` and 25 or more is `Suspicious`. A site that never answered is `Unknown` rather than `Benign`, because nothing was seen of it.

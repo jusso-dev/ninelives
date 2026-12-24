@@ -3,4 +3,8 @@
     <RootNamespace>NineLives.Core</RootNamespace>
     <AssemblyName>NineLives.Core</AssemblyName>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NineLives.Tests" />
+  </ItemGroup>
 </Project>

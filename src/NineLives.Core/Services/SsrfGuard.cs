@@ -113,12 +113,12 @@ public sealed class SsrfGuard : ISsrfGuard
         }
         catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            return new SsrfValidationResult(false, $"DNS resolution failed for host '{normalizedHost}': {ex.Message}", []);
+            return new SsrfValidationResult(false, $"Host '{normalizedHost}' does not resolve: {ex.Message}", [], HostNotFound: true);
         }
 
         if (resolvedAddresses.Length == 0)
         {
-            return new SsrfValidationResult(false, $"DNS resolution returned no addresses for host '{normalizedHost}'.", []);
+            return new SsrfValidationResult(false, $"Host '{normalizedHost}' does not resolve to an address.", [], HostNotFound: true);
         }
 
         var resolvedStrings = new List<string>(resolvedAddresses.Length);

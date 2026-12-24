@@ -15,24 +15,12 @@ public sealed class PhishingInspector : IPhishingInspector
     private const int MaxRedirects = 8;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
+    // Cheap or free registrations that phishing campaigns favour
     private static readonly FrozenSet<string> SuspiciousTlds = FrozenSet.ToFrozenSet(
     [
-        ".zip", ".mov", ".top", ".xyz", ".tk", ".ml", ".ga", ".cf",
-        ".gq", ".click", ".work", ".support", ".cam", ".loan"
-    ], StringComparer.OrdinalIgnoreCase);
-
-    private static readonly string[] BrandKeywords =
-    [
-        "microsoft", "office365", "login", "okta", "entra", "paypal",
-        "docusign", "sharepoint", "onedrive", "adobe", "apple", "chase", "citrix"
-    ];
-
-    private static readonly FrozenSet<string> OfficialBrandRootDomains = FrozenSet.ToFrozenSet(
-    [
-        "microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com",
-        "sharepoint.com", "onedrive.com", "windows.net", "azure.com",
-        "okta.com", "paypal.com", "docusign.com", "docusign.net",
-        "adobe.com", "apple.com", "icloud.com", "chase.com", "citrix.com"
+        "zip", "mov", "top", "xyz", "tk", "ml", "ga", "cf", "gq", "click", "work", "support", "cam", "loan",
+        "sbs", "cfd", "cyou", "icu", "bond", "lol", "quest", "buzz", "rest", "monster", "skin", "hair", "makeup",
+        "beauty", "autos", "boats", "homes", "pics", "mom"
     ], StringComparer.OrdinalIgnoreCase);
 
     private static readonly string[] CredentialHarvestingHints =
@@ -86,6 +74,16 @@ public sealed class PhishingInspector : IPhishingInspector
 
         var initialValidation = await _ssrfGuard.ValidateUrlAsync(url, ct).ConfigureAwait(false);
         RecordIps(initialValidation.ResolvedAddresses);
+
+        if (initialValidation.HostNotFound)
+        {
+            findings.Add($"The site could not be opened. {initialValidation.Reason}");
+            var unresolved = EvaluateHeuristics(url, finalUrl: null, redirectChain, tlsState, inspectedAt, findings, isBlocked: false);
+            return new PhishingInspectionResult(
+                url, FinalUrl: null, redirectChain, resolvedIps, TlsSubject: null, TlsIssuer: null, TlsValidFromUtc: null,
+                TlsValidToUtc: null, unresolved.IsPunycode, HttpStatusCode: 0, findings, unresolved.RiskScore,
+                WithoutResponse(unresolved.Verdict), inspectedAt);
+        }
 
         if (!initialValidation.IsAllowed)
         {
@@ -142,6 +140,12 @@ public sealed class PhishingInspector : IPhishingInspector
             {
                 var hopValidation = await _ssrfGuard.ValidateUrlAsync(currentUrl, ct).ConfigureAwait(false);
                 RecordIps(hopValidation.ResolvedAddresses);
+
+                if (hopValidation.HostNotFound)
+                {
+                    findings.Add($"Redirect hop {hop} could not be opened. {hopValidation.Reason}");
+                    break;
+                }
 
                 if (!hopValidation.IsAllowed)
                 {
@@ -266,10 +270,14 @@ public sealed class PhishingInspector : IPhishingInspector
             HttpStatusCode: httpStatusCode,
             Findings: findings,
             RiskScore: heuristics.RiskScore,
-            Verdict: heuristics.Verdict,
+            Verdict: httpStatusCode == 0 ? WithoutResponse(heuristics.Verdict) : heuristics.Verdict,
             InspectedAtUtc: inspectedAt,
             BlockedReason: blockedReason);
     }
+
+    /// <summary>The address alone can be suspicious, but a site that never answered was not seen to be harmless.</summary>
+    private static ThreatVerdict WithoutResponse(ThreatVerdict verdict) =>
+        verdict == ThreatVerdict.Benign ? ThreatVerdict.Unknown : verdict;
 
     private SocketsHttpHandler CreateHardenedHandler(
         TlsCaptureState tlsState,
@@ -406,7 +414,7 @@ public sealed class PhishingInspector : IPhishingInspector
         var idn = new IdnMapping();
         var flaggedPunycode = false;
         var flaggedSuspiciousTld = false;
-        var flaggedBrandImpersonation = false;
+        var strongestBrandMatch = BrandMatch.None;
         var flaggedExcessiveStructure = false;
         var flaggedIpLiteral = false;
         var flaggedNonHttpsOrBadTls = false;
@@ -451,35 +459,26 @@ public sealed class PhishingInspector : IPhishingInspector
             if (!isIpLiteral)
             {
                 // 3. Suspicious TLDs (+15)
-                if (!flaggedSuspiciousTld)
+                var tld = asciiHost[(asciiHost.LastIndexOf('.') + 1)..];
+                if (!flaggedSuspiciousTld && SuspiciousTlds.Contains(tld))
                 {
-                    foreach (var tld in SuspiciousTlds)
-                    {
-                        if (asciiHost.EndsWith(tld, StringComparison.OrdinalIgnoreCase))
-                        {
-                            flaggedSuspiciousTld = true;
-                            score += 15;
-                            findings.Add($"Suspicious high-abuse TLD '{tld}' detected on host '{asciiHost}'.");
-                            break;
-                        }
-                    }
+                    flaggedSuspiciousTld = true;
+                    score += 15;
+                    findings.Add($"Suspicious high-abuse TLD '.{tld}' detected on host '{asciiHost}'.");
                 }
 
-                // 4. Brand impersonation in subdomain/path when not on official root domain (+20)
-                var rootDomain = GetRegistrableDomain(asciiHost);
-                var isOfficialDomain = OfficialBrandRootDomains.Contains(rootDomain);
-                if (!flaggedBrandImpersonation && !isOfficialDomain)
+                // 4. Brand impersonation on a site the brand does not own (+10 in the path, +30 in the host, +45 look-alike)
+                var (brandMatch, brand) = BrandImpersonation.Find(ToUnicodeHost(idn, asciiHost), GetRegistrableDomain(asciiHost), uri.AbsolutePath);
+                if (brandMatch > strongestBrandMatch)
                 {
-                    var hostAndPath = $"{asciiHost}{uri.AbsolutePath}";
-                    var matchedBrand = BrandKeywords.FirstOrDefault(
-                        keyword => hostAndPath.Contains(keyword, StringComparison.OrdinalIgnoreCase));
-
-                    if (matchedBrand is not null)
+                    score += BrandScore(brandMatch) - BrandScore(strongestBrandMatch);
+                    strongestBrandMatch = brandMatch;
+                    findings.Add(brandMatch switch
                     {
-                        flaggedBrandImpersonation = true;
-                        score += 20;
-                        findings.Add($"Potential brand impersonation keyword '{matchedBrand}' found on non-official domain '{asciiHost}'.");
-                    }
+                        BrandMatch.Lookalike => $"Host '{asciiHost}' imitates the brand '{brand}' with look-alike characters.",
+                        BrandMatch.Host => $"Host '{asciiHost}' uses the brand name '{brand}' but does not belong to it.",
+                        _ => $"The path mentions the brand '{brand}' on '{asciiHost}', which does not belong to it."
+                    });
                 }
 
                 // 5. Excessive subdomains (>3 dots) or excessive hyphens (>3 hyphens) (+10)
@@ -584,6 +583,26 @@ public sealed class PhishingInspector : IPhishingInspector
         };
 
         return (isPunycode, score, verdict);
+    }
+
+    private static int BrandScore(BrandMatch match) => match switch
+    {
+        BrandMatch.Lookalike => 45,
+        BrandMatch.Host => 30,
+        BrandMatch.Path => 10,
+        _ => 0
+    };
+
+    private static string ToUnicodeHost(IdnMapping idn, string asciiHost)
+    {
+        try
+        {
+            return idn.GetUnicode(asciiHost);
+        }
+        catch (ArgumentException)
+        {
+            return asciiHost;
+        }
     }
 
     private static string GetRegistrableDomain(string host)
