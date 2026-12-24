@@ -216,81 +216,38 @@ public sealed class SsrfGuard : ISsrfGuard
         return false;
     }
 
+    /// <summary>
+    /// Allows only global unicast addresses. Everything else, including ranges assigned in future, is not on the public
+    /// internet.
+    /// </summary>
     private static bool IsBlockedIpv6(IPAddress address)
     {
-        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.IPv6None))
-        {
-            return true;
-        }
-
         Span<byte> b = stackalloc byte[16];
         if (!address.TryWriteBytes(b, out var bytesWritten) || bytesWritten != 16)
         {
             return true;
         }
 
-        // :: (Unspecified)
-        var allZero = true;
-        for (var i = 0; i < 16; i++)
-        {
-            if (b[i] != 0)
-            {
-                allZero = false;
-                break;
-            }
-        }
-        if (allZero) return true;
-
-        // fc00::/7 (Unique Local Addresses)
-        if ((b[0] & 0xFE) == 0xFC) return true;
-
-        // fe80::/10 (Link-local)
-        if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) return true;
-
-        // fec0::/10 (Deprecated site-local)
-        if (b[0] == 0xFE && (b[1] & 0xC0) == 0xC0) return true;
-
-        // ff00::/8 (Multicast)
-        if (b[0] == 0xFF) return true;
-
-        // 2001:db8::/32 (Documentation, RFC 3849)
-        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8) return true;
-
-        // 100::/64 (Discard-only, RFC 6666)
-        if (b[0] == 0x01 && b[1] == 0x00 &&
-            b[2] == 0 && b[3] == 0 && b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0)
-        {
-            return true;
-        }
-
-        // 64:ff9b::/96 (NAT64 well-known prefix — inspect embedded IPv4)
-        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B &&
-            b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 &&
-            b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0)
+        // 64:ff9b::/96 (NAT64 well-known prefix): decided by the IPv4 address inside
+        if (b[..12].SequenceEqual((ReadOnlySpan<byte>)[0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0]))
         {
             return IsBlockedIpv4(new IPAddress(b[12..16]));
         }
 
-        // 64:ff9b:1::/48 (NAT64 local-use prefix, RFC 8215)
-        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4] == 0x00 && b[5] == 0x01) return true;
-
-        // 2001::/32 (Teredo tunnelling — embeds an obfuscated IPv4 address)
-        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return true;
-
-        // 2002::/16 (6to4 — inspect embedded IPv4)
+        // 2002::/16 (6to4): decided by the IPv4 address inside
         if (b[0] == 0x20 && b[1] == 0x02)
         {
             return IsBlockedIpv4(new IPAddress(b[2..6]));
         }
 
-        // ::/96 (Deprecated IPv4-compatible IPv6)
-        if (b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 &&
-            b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 &&
-            b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0)
-        {
-            return true;
-        }
+        // Outside 2000::/3: loopback, unique local, link-local, multicast, IPv4-compatible and unassigned ranges
+        if ((b[0] & 0xE0) != 0x20) return true;
 
-        return false;
+        // 2001::/23 (IETF protocol assignments, including Teredo, which embeds an obfuscated IPv4 address)
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] <= 0x01) return true;
+
+        // 2001:db8::/32 and 3fff::/20 (Documentation, RFC 3849 and RFC 9637)
+        return (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8) ||
+               (b[0] == 0x3F && b[1] == 0xFF && b[2] <= 0x0F);
     }
 }

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
+using NineLives.Security.Middleware;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -128,6 +129,19 @@ public sealed class CoreAnalysisTests
     [InlineData("fc00::1")]
     [InlineData("fe80::1")]
     [InlineData("::ffff:169.254.169.254")]
+    [InlineData("::")]
+    [InlineData("::127.0.0.1")]
+    [InlineData("::ffff:0:10.0.0.1")] // IPv4-translated
+    [InlineData("ff02::1")]
+    [InlineData("fec0::1")]
+    [InlineData("100::1")]
+    [InlineData("5f00::1")]
+    [InlineData("4000::1")] // not assigned to anyone
+    [InlineData("2001:db8::1")]
+    [InlineData("3fff:123::1")]
+    [InlineData("2001:20::1")]
+    [InlineData("2002:a00:1::1")] // 6to4 around 10.0.0.1
+    [InlineData("64:ff9b::a9fe:a9fe")] // NAT64 around 169.254.169.254
     public void SsrfGuard_IsBlockedIpAddress_BlocksPrivateLoopbackMetadataAndReservedRanges(string ip)
     {
         var guard = new SsrfGuard();
@@ -137,9 +151,18 @@ public sealed class CoreAnalysisTests
     }
 
     [Theory]
+    [InlineData("2001:db8:1:2:3:4:5:6", "2001:db8:1:2:ffff::1", true)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:3::1", false)]
+    [InlineData("203.0.113.7", "203.0.113.8", false)]
+    public void RateLimit_CountsAnIpv6NetworkAsOneClient(string first, string second, bool same) =>
+        Assert.Equal(same, SlidingWindowRateLimiterMiddleware.NetworkOf(first) == SlidingWindowRateLimiterMiddleware.NetworkOf(second));
+
+    [Theory]
     [InlineData("1.1.1.1")]
-    [InlineData("8.8.8.8")]
     [InlineData("2606:4700:4700::1111")]
+    [InlineData("2a00:1450:4001:82b::200e")]
+    [InlineData("64:ff9b::808:808")] // NAT64 around 8.8.8.8
+    [InlineData("8.8.8.8")]
     public void SsrfGuard_IsBlockedIpAddress_AllowsPublicRoutableIps(string ip)
     {
         var guard = new SsrfGuard();

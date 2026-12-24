@@ -117,6 +117,7 @@ A second review before production release found and fixed the following. Each ha
 | **TM-23** | **High** | **Anonymous request stopped the service:** canonicalization recursed once per XML level before any signature was trusted, so one deeply nested `SAMLResponse` overflowed the stack and ended the process. | Depth, elements, attributes and attribute length are limited before the document is processed. |
 | **TM-24** | **Medium** | **Login CSRF:** a response was accepted in any browser, so an attacker could sign a victim in to the attacker's account and read what the victim entered. | A `__Host-` cookie ties each request to the browser that started it. |
 | **TM-25** | **Medium** | **Unsigned request ID trusted:** when only the assertion was signed, `InResponseTo` could come from the unsigned response around it, so an assertion issued for no request could pass as an answer to one. | The request ID is read from signed content only, and a bearer confirmation with a `Recipient` is required. |
+| **TM-26** | **Low** | **IPv6 gaps:** the SSRF guard listed blocked IPv6 ranges, so unlisted special ranges passed, and one client could avoid rate limits by moving through its own /64. | Only global unicast addresses are allowed, and limits count a /64 as one client. |
 
 ## 7. Residual Risk Register
 

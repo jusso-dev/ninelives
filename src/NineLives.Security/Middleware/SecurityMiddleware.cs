@@ -119,6 +119,7 @@ public sealed class SlidingWindowRateLimiterMiddleware
     private readonly ILogger<SlidingWindowRateLimiterMiddleware> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, SlidingWindowBucket> _buckets = new(StringComparer.Ordinal);
+    private long _lastSweepUtcTicks;
 
     public SlidingWindowRateLimiterMiddleware(
         RequestDelegate next,
@@ -145,7 +146,7 @@ public sealed class SlidingWindowRateLimiterMiddleware
         var principal = context.GetPrincipal();
         var partitionKey = principal is not null
             ? $"sub:{principal.Subject}"
-            : $"ip:{context.GetClientIp()}";
+            : $"ip:{NetworkOf(context.GetClientIp())}";
 
         SweepStaleBucketsIfNeeded(now);
 
@@ -180,9 +181,29 @@ public sealed class SlidingWindowRateLimiterMiddleware
         await _next(context);
     }
 
+    /// <summary>
+    /// Providers assign each IPv6 customer at least a /64, so a single client could otherwise use a new address, and
+    /// get a new allowance, for every request.
+    /// </summary>
+    internal static string NetworkOf(string clientIp)
+    {
+        if (!IPAddress.TryParse(clientIp, out var address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            return clientIp;
+        }
+
+        var bytes = address.GetAddressBytes();
+        bytes.AsSpan(8).Clear();
+        return $"{new IPAddress(bytes)}/64";
+    }
+
     private void SweepStaleBucketsIfNeeded(DateTimeOffset now)
     {
-        if (_buckets.Count < MaxTrackedPartitionsBeforeSweep)
+        // At most once a second: with many active clients nothing is stale, and every request would scan them all.
+        var lastSweep = Interlocked.Read(ref _lastSweepUtcTicks);
+        if (_buckets.Count < MaxTrackedPartitionsBeforeSweep ||
+            now.UtcTicks - lastSweep < TimeSpan.TicksPerSecond ||
+            Interlocked.CompareExchange(ref _lastSweepUtcTicks, now.UtcTicks, lastSweep) != lastSweep)
         {
             return;
         }
