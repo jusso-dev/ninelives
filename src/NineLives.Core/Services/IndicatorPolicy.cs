@@ -64,17 +64,21 @@ public sealed class IndicatorPolicy(
         }
 
         static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
-        static IEnumerable<string> UrlsOf(PhishingInspectionResult inspection) => new[] { inspection.OriginalUrl, inspection.FinalUrl }.OfType<string>();
+        static string? HostOf(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.IdnHost : null;
 
         var evidence = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        evidence.UnionWith(investigationCase.PhishingInspections.Where(i => IsBad(i.Verdict)).SelectMany(UrlsOf));
+        evidence.UnionWith(investigationCase.PhishingInspections.Where(i => IsBad(i.Verdict)).Select(i => i.OriginalUrl));
         evidence.UnionWith(investigationCase.ArtifactAnalyses.Where(a => IsBad(a.Verdict)).SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }));
         evidence.UnionWith(investigationCase.CyberbroReport?.EngineResults
             .Where(e => e.Verdict == ThreatVerdict.Malicious).Select(e => e.Indicator) ?? []);
 
-        // A whole site is a much broader claim than one of its pages, so it takes a malicious verdict.
-        evidence.UnionWith(investigationCase.PhishingInspections.Where(i => i.Verdict == ThreatVerdict.Malicious).SelectMany(UrlsOf)
-            .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.IdnHost : string.Empty));
+        // A whole site is a much broader claim than one of its pages, so it takes a malicious verdict and no redirect to
+        // another site. Phishing pages send scanners on to the genuine brand, and genuine sites have open redirects.
+        evidence.UnionWith(investigationCase.PhishingInspections
+            .Where(i => i.Verdict == ThreatVerdict.Malicious)
+            .Where(i => i.FinalUrl is null || string.Equals(HostOf(i.OriginalUrl), HostOf(i.FinalUrl), StringComparison.OrdinalIgnoreCase))
+            .Select(i => HostOf(i.OriginalUrl))
+            .OfType<string>());
 
         return investigationCase.ExtractedIocs
             .Where(ioc => evidence.Contains(ioc.Value) && GetRefusal(ioc) is null)

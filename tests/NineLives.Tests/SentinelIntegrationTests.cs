@@ -68,15 +68,25 @@ public sealed class SentinelIntegrationTests
             new(IocType.Url, "https://parcel-dhl.sbs/pay", ""),
             new(IocType.Domain, "parcel-dhl.sbs", ""),
             new(IocType.Url, "https://www.dhl.com/track", ""),
-            new(IocType.Domain, "www.dhl.com", "")) with
+            new(IocType.Domain, "www.dhl.com", ""),
+            new(IocType.Url, "https://shop.example/go?to=evil", ""),
+            new(IocType.Domain, "shop.example", "")) with
         {
             CyberbroReport = null,
-            PhishingInspections = [Inspection("https://parcel-dhl.sbs/pay", ThreatVerdict.Malicious), Inspection("https://www.dhl.com/track", ThreatVerdict.Benign)]
+            PhishingInspections =
+            [
+                Inspection("https://parcel-dhl.sbs/pay", ThreatVerdict.Malicious),
+                Inspection("https://www.dhl.com/track", ThreatVerdict.Benign),
+                // An open redirect on a genuine shop, which ends on the genuine brand once the scanner is recognised
+                Inspection("https://shop.example/go?to=evil", ThreatVerdict.Malicious) with { FinalUrl = "https://www.dhl.com/track" }
+            ]
         });
 
         await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
 
-        Assert.Equal(["[domain-name:value = 'parcel-dhl.sbs']", "[url:value = 'https://parcel-dhl.sbs/pay']"], sentinel.Indicators.Order());
+        Assert.Equal(
+            ["[domain-name:value = 'parcel-dhl.sbs']", "[url:value = 'https://parcel-dhl.sbs/pay']", "[url:value = 'https://shop.example/go?to=evil']"],
+            sentinel.Indicators.Order(StringComparer.Ordinal));
     }
 
     [Fact]

@@ -110,7 +110,7 @@ A `Malicious` case, or a `Suspicious` one with a risk score of 60 or more, publi
 | Indicator | Published when |
 | :--- | :--- |
 | URL | Its inspection was malicious or suspicious, or a Cyberbro engine calls it malicious |
-| Domain | It hosts a URL whose inspection was malicious, or a Cyberbro engine calls it malicious |
+| Domain | It hosts a URL whose inspection was malicious and did not redirect to another site, or a Cyberbro engine calls it malicious |
 | IP address | A Cyberbro engine calls it malicious |
 | File hash | It belongs to a sample analysed as malicious or suspicious, or a Cyberbro engine calls it malicious |
 

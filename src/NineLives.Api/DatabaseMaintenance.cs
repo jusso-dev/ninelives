@@ -80,7 +80,7 @@ internal static class DatabaseMaintenance
     /// <summary>Keeps the current database under another name. Returns why that is not possible, or null.</summary>
     private static async Task<string?> SetAsideAsync(string live, string livePath, string previous)
     {
-        const int busy = 5, locked = 6;
+        const int busy = 5, locked = 6, corrupt = 11, notADatabase = 26;
         try
         {
             await using (var connection = new SqliteConnection(live))
@@ -100,9 +100,10 @@ internal static class DatabaseMaintenance
         {
             return "NineLives is still running, so nothing was changed. Stop it and try again.";
         }
-        catch (SqliteException)
+        catch (SqliteException ex) when (ex.SqliteErrorCode is corrupt or notADatabase)
         {
-            // Damaged, which is a common reason to restore. It cannot be copied, but its files can be kept.
+            // Damage is a common reason to restore. The database cannot be copied, but its files can be kept. Any other
+            // failure, such as a full disk, ends the restore with the current database still in place.
             DeleteDatabase(previous);
             foreach (var suffix in FileSuffixes.Where(suffix => File.Exists(livePath + suffix)))
             {
