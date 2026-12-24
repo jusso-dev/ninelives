@@ -89,17 +89,25 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return AnalyzeEmail(safeFileName, detectedType, file.Length, EmailParser.Parse(content), hashes, entropy, analyzedAt, depth, budget);
         }
 
-        if (detectedType == OleType && OutlookMessage.Read(content) is { } outlookMessage)
+        var isInPieces = false;
+        var compound = detectedType == OleType ? CompoundFile.Read(content, out isInPieces) : null;
+        if (compound is not null && OutlookMessage.Read(compound) is { } outlookMessage)
         {
             return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
 
         var carvedText = CarvePrintableStrings(content);
         string? archivedPage = null;
+        var isInstaller = detectedType == OleType && IsInstaller(content, safeFileName);
+        var office = detectedType == OleType && !isInstaller ? LegacyOffice.Read(compound, isInPieces, budget) : LegacyOfficeContents.None;
         if (detectedType == CalendarType)
         {
             // Long lines are folded, which cuts addresses in two
             carvedText = FoldedLine().Replace(carvedText, string.Empty);
+        }
+        else if (office.Texts.Count > 0)
+        {
+            carvedText = $"{carvedText}\n{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t)))}";
         }
         else if (detectedType == ArchiveFiles.Tnef)
         {
@@ -120,10 +128,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var pdf = detectedType == PdfType ? PdfText.Read(content, budget) : PdfContents.None;
         var contained = ArchiveFiles.IsArchive(detectedType) || hidesZip
             ? AnalyzeContents(hidesZip ? ArchiveFiles.Zip : detectedType, safeFileName, content, depth, budget)
+            : office.Files.Count > 0 ? AnalyzeContents(OleType, safeFileName, ArchiveFiles.Read(office.Files, budget), depth, budget)
             : (Results: [], Findings: [], Listing: string.Empty);
+        var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType;
-        var hidden = EncodedText.Decode(IsCompressedFormat(detectedType) ? pdf.Script : pageText);
+        var hidden = EncodedText.Decode(IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : pageText);
         var hiddenIocs = _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList();
         var carvedIocs = _iocExtractor.Extract(carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
@@ -131,7 +141,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Concat(_iocExtractor.Extract($"{archive.ExternalTargets}\n{links}"))
             .Concat(_iocExtractor.Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
-            .Concat(_iocExtractor.Extract(pdf.Text).Concat(_iocExtractor.Extract(pdf.Script, isProgramCode: true))
+            .Concat(_iocExtractor.Extract(pdf.Text).Concat(_iocExtractor.Extract(script, isProgramCode: true))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
@@ -146,7 +156,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        string[] searchable = [carvedText, archive.Listing.Length > 0 ? archive.Listing : contained.Listing, pdf.Text, pdf.Script, hidden.Text];
+        string[] searchable = [carvedText, archive.Listing.Length > 0 ? archive.Listing : contained.Listing, office.Listing, pdf.Text, script, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -172,6 +182,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"The file is a ZIP archive at the same time as it is of the type '{detectedType}'.");
         }
 
+        if (office.OpensWithBuiltInPassword)
+        {
+            riskScore += 25;
+            findings.Add("The document is encrypted with the password that is built into Excel, which opens it without asking. That hides its content from scanners.");
+        }
+
         // File extension vs magic-byte masquerading detection
         if (IsExtensionMasquerading(safeFileName, detectedType))
         {
@@ -190,9 +206,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
         }
 
-        if (WhyNotUnderstood(detectedType, safeFileName.TrimEnd(' ', '.'), content, carvedText) is { } reason)
+        if ((isInstaller ? ProgramsAreNotRun : WhyNotUnderstood(detectedType, safeFileName.TrimEnd(' ', '.'))) is { } reason)
         {
             findings.Add($"{reason} {AnalysisGap.Marker}.");
+        }
+
+        if (office.Gap is { } unread)
+        {
+            findings.Add(unread);
         }
 
         if (!hidden.IsComplete && !isPage)
@@ -251,12 +272,16 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     /// <summary>Analyses what is inside an archive like the attachments of an email. The riskiest come first.</summary>
     private (IReadOnlyList<StaticArtifactAnalysisResult> Results, IReadOnlyList<string> Findings, string Listing) AnalyzeContents(
-        string type, string fileName, byte[] archive, int depth, AnalysisBudget budget)
+        string type, string fileName, byte[] archive, int depth, AnalysisBudget budget) =>
+        AnalyzeContents(type, fileName, ArchiveFiles.Read(type, fileName, archive, budget), depth, budget);
+
+    private (IReadOnlyList<StaticArtifactAnalysisResult> Results, IReadOnlyList<string> Findings, string Listing) AnalyzeContents(
+        string type, string fileName, IEnumerable<ArchivedFile> files, int depth, AnalysisBudget budget)
     {
         var results = new List<StaticArtifactAnalysisResult>();
         var problems = new List<ArchivedFile>();
         var listing = new StringBuilder();
-        foreach (var file in ArchiveFiles.Read(type, fileName, archive, budget))
+        foreach (var file in files)
         {
             listing.Append(file.Name.Length > 0 ? ArchiveInspector.Entry(file.Name) : string.Empty);
             var isTooDeep = depth >= MaxNesting && file.Problem == ArchiveProblem.None;
@@ -393,20 +418,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// Returns null for files that are read as what they are. For the others, that no pattern was found means little: a
     /// program without a known text in it is still a program.
     /// </summary>
-    private static string? WhyNotUnderstood(string detectedType, string fileName, ReadOnlySpan<byte> content, string carvedText) => detectedType switch
+    private static string? WhyNotUnderstood(string detectedType, string fileName) => detectedType switch
     {
         "7-Zip Archive" or "RAR Archive" or "Cabinet Archive" => $"Files of this type ({detectedType}) are not opened, so what is in it",
         "OneNote Document" => "Files embedded in OneNote documents are not opened, so what is in them",
-        OleType when carvedText.Contains("EncryptedPackage", StringComparison.Ordinal) => "The document is protected with a password, so its content",
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
-        OleType when IsInstaller(content) || fileName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".msp", StringComparison.OrdinalIgnoreCase) => ProgramsAreNotRun,
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
         _ => null
     };
 
     /// <summary>The class IDs of installation packages (000C1084) and patches (000C1086) in the directory of the file.</summary>
-    private static bool IsInstaller(ReadOnlySpan<byte> content) =>
+    private static bool IsInstaller(ReadOnlySpan<byte> content, string fileName) =>
+        Path.GetExtension(fileName.TrimEnd(' ', '.')).ToLowerInvariant() is ".msi" or ".msp" ||
         content.IndexOf((ReadOnlySpan<byte>)[0x84, 0x10, 0x0C, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]) >= 0 ||
         content.IndexOf((ReadOnlySpan<byte>)[0x86, 0x10, 0x0C, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]) >= 0;
 
@@ -1060,7 +1084,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "Office_Macro_Project",
             "High",
             "The Office document contains macros.",
-            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/"],
+            ["_VBA_PROJECT", "vbaProject.bin", "xl/macrosheets/", LegacyOffice.MacroSheet],
             MinimumMatches: 1),
 
         new StaticYaraRule(

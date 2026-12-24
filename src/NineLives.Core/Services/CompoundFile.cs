@@ -4,7 +4,7 @@ using System.Text;
 namespace NineLives.Core.Services;
 
 /// <summary>
-/// Reads the streams of an OLE compound file (MS-CFB), the container of Outlook messages. Attackers write these files,
+/// Reads the streams of an OLE compound file (MS-CFB), the container of Outlook messages and old Office files. Attackers write these files,
 /// so chains that loop end, and the bytes read in total are limited to twice the size of the file.
 /// </summary>
 internal sealed class CompoundFile
@@ -24,6 +24,7 @@ internal sealed class CompoundFile
     private readonly byte[] _directory;
     private readonly byte[] _miniStream;
     private long _budget;
+    private bool _isInPieces;
 
     public sealed record Storage(IReadOnlyDictionary<string, byte[]> Streams, IReadOnlyDictionary<string, Storage> Storages)
     {
@@ -50,19 +51,26 @@ internal sealed class CompoundFile
         _fat = fatSectors.Where(s => s < LastSector).Take(content.Length / _sectorSize).SelectMany(s => Numbers(Sector(s))).ToArray();
         _directory = Chain(Number(48), long.MaxValue);
         _miniFat = Numbers(Chain(Number(60), long.MaxValue));
+
+        // The tables and the directory can be anywhere, only the content matters
+        _isInPieces = false;
         _miniStream = _directory.Length < EntrySize ? [] : Chain(DirectoryNumber(0, 116), DirectoryNumber(0, 120));
     }
 
     /// <summary>Returns nothing when the file is damaged beyond reading.</summary>
-    public static Storage? Read(ReadOnlySpan<byte> content)
+    /// <param name="isInPieces">Whether a stream is spread over the file, so that its content is not there in one piece.</param>
+    public static Storage? Read(ReadOnlySpan<byte> content, out bool isInPieces)
     {
+        isInPieces = false;
         if (content.Length < 512 || !content.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]))
         {
             return null;
         }
 
         var file = new CompoundFile(content.ToArray());
-        return file._directory.Length < EntrySize ? null : file.ReadStorage(file.DirectoryNumber(0, 76), [], depth: 0);
+        var root = file._directory.Length < EntrySize ? null : file.ReadStorage(file.DirectoryNumber(0, 76), [], depth: 0);
+        isInPieces = file._isInPieces;
+        return root;
     }
 
     private Storage ReadStorage(uint firstChild, HashSet<uint> seen, int depth)
@@ -107,6 +115,7 @@ internal sealed class CompoundFile
             var part = Sector(sector);
             data.Write(part[..(int)Math.Min(part.Length, size - data.Length)]);
             _budget -= part.Length + 1;
+            _isInPieces |= _fat[sector] != sector + 1 && _fat[sector] < LastSector;
         }
 
         return data.ToArray();
@@ -126,6 +135,7 @@ internal sealed class CompoundFile
             var part = _miniStream.AsSpan((int)start, (int)Math.Min(_miniSectorSize, _miniStream.Length - start));
             data.Write(part[..(int)Math.Min(part.Length, size - data.Length)]);
             _budget -= part.Length + 1;
+            _isInPieces |= _miniFat[sector] != sector + 1 && _miniFat[sector] < LastSector;
         }
 
         return data.ToArray();

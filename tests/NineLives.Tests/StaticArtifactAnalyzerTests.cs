@@ -48,7 +48,7 @@ public sealed class StaticArtifactAnalyzerTests
         { "a.7z", [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, .. Noise(500)], "are not opened" },
         { "a.cab", [.. "MSCF"u8, .. Noise(500)], "are not opened" },
         { "a.one", [0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D, .. Noise(500)], "OneNote" },
-        { "a.docx", [0xD0, 0xCF, 0x11, 0xE0, .. new byte[600], .. Encoding.Unicode.GetBytes("EncryptedPackage")], "password" },
+        { "a.docx", [0xD0, 0xCF, 0x11, 0xE0, .. new byte[600], .. Encoding.Unicode.GetBytes("EncryptedPackage")], "type of the document is not known" },
         { "smime.p7m", [0x30, 0x80, 0x06, 0x09, .. Noise(500)], "encrypted or signed" },
         { "a.dat", Noise(500), "is not known" },
         { "a.zip", Zip(("Setup.exe", [0x4D, 0x5A, .. new byte[200]])), "Setup.exe" }

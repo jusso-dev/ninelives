@@ -40,7 +40,7 @@ internal sealed partial class PdfDecryption
     private enum Cipher
     {
         None,
-        Rc4,
+        RC4,
         Aes
     }
 
@@ -79,9 +79,9 @@ internal sealed partial class PdfDecryption
         }
 
         var key = _hasObjectKeys ? KeyOf(source, cipher) : _key;
-        if (cipher == Cipher.Rc4)
+        if (cipher == Cipher.RC4)
         {
-            return Rc4(key, data);
+            return Rc4.Transform(key, data);
         }
 
         // The end of a line can follow the data of a stream
@@ -114,7 +114,7 @@ internal sealed partial class PdfDecryption
         var version = settings.Number("V") ?? 0;
         var (streams, strings) = version switch
         {
-            1 or 2 => (Cipher.Rc4, Cipher.Rc4),
+            1 or 2 => (Cipher.RC4, Cipher.RC4),
             4 or 5 => (settings.CipherOf("StmF"), settings.CipherOf("StrF")),
             _ => ((Cipher?)null, (Cipher?)null)
         };
@@ -150,10 +150,10 @@ internal sealed partial class PdfDecryption
             }
 
             var key = hash[..length];
-            var check = revision < 3 ? Rc4(key, Padding) : MD5.HashData([.. Padding, .. id]);
+            var check = revision < 3 ? Rc4.Transform(key, Padding) : MD5.HashData([.. Padding, .. id]);
             for (var i = 0; revision >= 3 && i < 20; i++)
             {
-                check = Rc4([.. key.Select(b => (byte)(b ^ i))], check);
+                check = Rc4.Transform([.. key.Select(b => (byte)(b ^ i))], check);
             }
 
             if (check.AsSpan().SequenceEqual(user.AsSpan(0, check.Length)))
@@ -242,33 +242,6 @@ internal sealed partial class PdfDecryption
         using var aes = Aes.Create();
         aes.Key = key;
         return aes.DecryptCbc(data, start, PaddingMode.None);
-    }
-
-    /// <summary>.NET does not offer this one, because nothing should be encrypted with it any more.</summary>
-    private static byte[] Rc4(ReadOnlySpan<byte> key, ReadOnlySpan<byte> data)
-    {
-        Span<byte> state = stackalloc byte[256];
-        for (var i = 0; i < 256; i++)
-        {
-            state[i] = (byte)i;
-        }
-
-        for (int i = 0, j = 0; i < 256; i++)
-        {
-            j = (j + state[i] + key[i % key.Length]) & 0xFF;
-            (state[i], state[j]) = (state[j], state[i]);
-        }
-
-        var output = new byte[data.Length];
-        for (int n = 0, i = 0, j = 0; n < data.Length; n++)
-        {
-            i = (i + 1) & 0xFF;
-            j = (j + state[i]) & 0xFF;
-            (state[i], state[j]) = (state[j], state[i]);
-            output[n] = (byte)(data[n] ^ state[(state[i] + state[j]) & 0xFF]);
-        }
-
-        return output;
     }
 
     /// <param name="Structure">The dictionary, with the number of each string in its place.</param>
@@ -378,7 +351,7 @@ internal sealed partial class PdfDecryption
 
             return NameIn(After(After(filter, "<<")?.Split(">>")[0] ?? string.Empty, "CFM", "/")) switch
             {
-                "V2" => Cipher.Rc4,
+                "V2" => Cipher.RC4,
                 "AESV2" or "AESV3" => Cipher.Aes,
                 _ => null
             };

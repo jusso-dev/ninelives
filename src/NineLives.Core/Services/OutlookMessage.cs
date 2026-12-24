@@ -19,8 +19,8 @@ internal static class OutlookMessage
     private const string AttachmentName = "3707";
 
     /// <summary>Returns nothing for other compound files, such as old Office documents and installers.</summary>
-    public static ParsedEmail? Read(ReadOnlySpan<byte> content) =>
-        CompoundFile.Read(content) is { } root && root["__properties_version1.0"] is not null && Text(root, "001A").Length > 0
+    public static ParsedEmail? Read(CompoundFile.Storage root) =>
+        root["__properties_version1.0"] is not null && Text(root, "001A").Length > 0
             ? ReadMessage(root, depth: 0)
             : null;
 

@@ -38,9 +38,13 @@ internal static class ArchiveFiles
 
     public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OfficeDocument;
 
-    public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget)
+    public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget) =>
+        Read(Open(type, archiveName, archive), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
+
+    /// <param name="alternative">Another way to open a file that is damaged.</param>
+    public static IEnumerable<ArchivedFile> Read(IEnumerable<(string Name, Func<Stream>? Open)> source, AnalysisBudget budget, Func<Stream>? alternative = null)
     {
-        using var files = Open(type, archiveName, archive).GetEnumerator();
+        using var files = source.GetEnumerator();
         for (var listed = 0; ; listed++)
         {
             ArchivedFile file;
@@ -52,9 +56,9 @@ internal static class ArchiveFiles
                 }
 
                 file = listed < MaxListed ? ReadContent(files.Current.Name, files.Current.Open, budget) : new ArchivedFile(string.Empty, null, ArchiveProblem.ArchiveDamaged);
-                if (type == Gzip && file is { Content: null, Problem: ArchiveProblem.Damaged })
+                if (alternative is not null && file is { Content: null, Problem: ArchiveProblem.Damaged })
                 {
-                    file = ReadContent(file.Name, () => OpenWithoutChecksum(archive), budget) with { Problem = ArchiveProblem.Damaged };
+                    file = ReadContent(file.Name, alternative, budget) with { Problem = ArchiveProblem.Damaged };
                 }
             }
             catch (Exception ex) when (IsDamage(ex))

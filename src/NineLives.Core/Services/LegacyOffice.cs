@@ -1,0 +1,260 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace NineLives.Core.Services;
+
+/// <param name="Script">The source code of macros, which is compressed in the file.</param>
+/// <param name="Listing">Facts in a form the detection rules can match.</param>
+/// <param name="Texts">Content that cannot be found in the file as it is, because it was encrypted or is in pieces.</param>
+/// <param name="Files">Files that are packed into the document, or the document that was encrypted.</param>
+/// <param name="OpensWithBuiltInPassword">The document is encrypted, but nobody is asked for a password.</param>
+/// <param name="Gap">Why something may have been missed, or null.</param>
+internal sealed record LegacyOfficeContents(
+    string Script, string Listing, IReadOnlyList<byte[]> Texts, IReadOnlyList<(string Name, Func<Stream>? Open)> Files, bool OpensWithBuiltInPassword, string? Gap)
+{
+    public static readonly LegacyOfficeContents None = new(string.Empty, string.Empty, [], [], false, null);
+}
+
+/// <summary>
+/// Reads the Office formats from before 2007 and what other formats keep in the same container: encrypted documents,
+/// macro projects and embedded objects.
+/// </summary>
+internal static class LegacyOffice
+{
+    /// <summary>The line that the rule for macros looks for.</summary>
+    public const string MacroSheet = "Excel 4.0 macro sheet";
+
+    private const int MaxScript = 4 * 1024 * 1024;
+
+    // Compressed data can go on for megabytes without producing any output
+    private const int MaxMacroWork = 64 * 1024 * 1024;
+    private const int MaxDepth = 16;
+    private const int BeginOfFile = 0x809;
+    private const int EndOfFile = 0x0A;
+    private const int FilePassword = 0x2F;
+    private const int InterfaceHeader = 0xE1;
+    private const int Sheet = 0x85;
+
+    private static readonly string[] KnownStreams =
+        ["Workbook", "Book", "WordDocument", "PowerPoint Document", "EncryptedPackage", "PROJECT", "Package", "CONTENTS", "Equation Native", "\u0001Ole10Native"];
+
+    public static LegacyOfficeContents Read(CompoundFile.Storage? root, bool isInPieces, AnalysisBudget budget)
+    {
+        if (root is null)
+        {
+            return LegacyOfficeContents.None with { Gap = $"The document is damaged, so its content {AnalysisGap.Marker}." };
+        }
+
+        var script = new StringBuilder();
+        var listing = new StringBuilder();
+        var texts = new List<byte[]>();
+        var files = new List<(string, Func<Stream>?)>();
+        var isLocked = false;
+        var hasOpened = false;
+        var isUnderstood = false;
+        var work = MaxMacroWork;
+        void Visit(CompoundFile.Storage storage, int depth)
+        {
+            foreach (var (name, content) in storage.Streams)
+            {
+                isUnderstood |= KnownStreams.Contains(name, StringComparer.OrdinalIgnoreCase);
+                ReadMacros(content, script, ref work);
+                var decrypted = (byte[]?)null;
+                switch (name)
+                {
+                    case "Workbook" or "Book":
+                        (var isEncrypted, decrypted) = ReadWorkbook(content, listing);
+                        isLocked |= isEncrypted && decrypted is null;
+                        break;
+                    case "WordDocument":
+                        // The flag for encryption in the header of the file
+                        isLocked |= content.Length > 11 && (content[11] & 1) != 0;
+                        break;
+                    case "Current User":
+                        isLocked |= content.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(content.AsSpan(12)) == 0xF3D1_C4DF;
+                        break;
+                    case "EncryptedPackage":
+                        var package = storage["EncryptionInfo"] is { } info && !budget.IsOutOfTime ? OfficeDecryption.DecryptPackage(info, content) : null;
+                        hasOpened |= package is not null;
+                        isLocked |= package is null;
+                        Add("decrypted document", package);
+                        break;
+                    case "\u0001Ole10Native":
+                        var (packedName, packed) = ReadPackedFile(content);
+                        Add(packedName, packed);
+                        break;
+                    case "Package" or "CONTENTS" when StaticArtifactAnalyzer.StartsLikeAFile(content):
+                        Add(name, content);
+                        break;
+                }
+
+                hasOpened |= decrypted is not null;
+                if ((decrypted is not null || isInPieces) && budget.Take(content.Length))
+                {
+                    texts.Add(decrypted ?? content);
+                }
+            }
+
+            foreach (var inner in storage.Storages.Values.Where(_ => depth < MaxDepth))
+            {
+                Visit(inner, depth + 1);
+            }
+        }
+
+        void Add(string name, byte[]? content)
+        {
+            if (content is not null)
+            {
+                files.Add((name.Length > 0 ? name : "embedded file", () => new MemoryStream(content, writable: false)));
+            }
+        }
+
+        Visit(root, 0);
+        var gap = isLocked ? $"The document is protected with a password, so its content {AnalysisGap.Marker}."
+            : script.Length >= MaxScript || work <= 0 || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
+            : !isUnderstood ? $"The type of the document is not known, so what it contains {AnalysisGap.Marker}."
+            : null;
+        return new LegacyOfficeContents(script.ToString(), listing.ToString(), texts, files, hasOpened, gap);
+    }
+
+    private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing)
+    {
+        var password = Records(workbook).TakeWhile(r => r.Type != EndOfFile).FirstOrDefault(r => r.Type == FilePassword);
+        var content = password.Type == 0 ? workbook
+            : OfficeDecryption.DecryptWorkbook(workbook, workbook.AsSpan(password.Start, password.Length), Records(workbook).Select(r =>
+                (r.Start, r.Length, r.Type is BeginOfFile or FilePassword or InterfaceHeader ? r.Length : r.Type == Sheet ? Math.Min(4, r.Length) : 0)));
+        if (content is not null)
+        {
+            const int kindOffset = 5;
+            if (Records(content).Any(r => r.Type == Sheet && r.Length > kindOffset && content[r.Start + kindOffset] == 1))
+            {
+                listing.Append(MacroSheet).Append('\n');
+            }
+        }
+
+        return (password.Type != 0, password.Type == 0 ? null : content);
+    }
+
+    private static IEnumerable<(int Type, int Start, int Length)> Records(byte[] workbook)
+    {
+        const int header = 4;
+        for (var at = 0; at + header <= workbook.Length;)
+        {
+            var type = BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(at));
+            var length = Math.Min(BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(at + 2)), workbook.Length - at - header);
+            yield return (type, at + header, length);
+            at += header + length;
+        }
+    }
+
+    /// <summary>Reads what the "Object Packager" has embedded: a file of any type, which a double click opens.</summary>
+    private static (string Name, byte[]? Content) ReadPackedFile(byte[] stream)
+    {
+        // Its size and a type, then the name and the path it had, two numbers, the path again and the file
+        var at = 6;
+        var name = ReadText();
+        ReadText();
+        at += 8;
+        ReadText();
+        if (at + 4 > stream.Length)
+        {
+            return (string.Empty, null);
+        }
+
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(stream.AsSpan(at));
+        return (Path.GetFileName(name.Replace('\\', '/')), stream[(at + 4)..(int)Math.Min(stream.Length, at + 4L + length)]);
+
+        string ReadText()
+        {
+            var end = at < stream.Length ? Array.IndexOf(stream, (byte)0, at) : -1;
+            var text = end < 0 ? string.Empty : Encoding.Latin1.GetString(stream, at, end - at);
+            at = end < 0 ? stream.Length : end + 1;
+            return text;
+        }
+    }
+
+    /// <summary>Finds the source code of a macro module. Behind what only Office can read, it always begins with an attribute.</summary>
+    private static void ReadMacros(ReadOnlySpan<byte> stream, StringBuilder script, ref int work)
+    {
+        const int signatureAndHeader = 3;
+        for (var rest = stream; script.Length < MaxScript && work > 0;)
+        {
+            var at = rest.IndexOf("\0Attribut"u8);
+            if (at < 0)
+            {
+                return;
+            }
+
+            if (at >= signatureAndHeader && rest[at - signatureAndHeader] == 1)
+            {
+                script.Append(Encoding.Latin1.GetString(Decompress(rest[(at - signatureAndHeader)..], MaxScript - script.Length, ref work))).Append('\n');
+            }
+
+            rest = rest[(at + 1)..];
+        }
+    }
+
+    /// <summary>Undoes the compression of macros (MS-OVBA 2.4.1). Damaged data ends the result.</summary>
+    internal static byte[] Decompress(ReadOnlySpan<byte> data, int limit, ref int work)
+    {
+        const int chunkSize = 4096;
+        var output = new List<byte>();
+        for (var at = 1; at + 2 <= data.Length && output.Count < limit && work > 0;)
+        {
+            var header = BinaryPrimitives.ReadUInt16LittleEndian(data[at..]);
+            if ((header & 0x7000) != 0x3000)
+            {
+                break;
+            }
+
+            var end = Math.Min(data.Length, at + (header & 0x0FFF) + 3);
+            work -= end - at;
+            at += 2;
+            var chunkStart = output.Count;
+            if ((header & 0x8000) == 0)
+            {
+                output.AddRange(data[at..Math.Min(end, at + chunkSize)]);
+                at = end;
+                continue;
+            }
+
+            while (at < end && output.Count - chunkStart < chunkSize)
+            {
+                var flags = data[at++];
+                for (var bit = 0; bit < 8 && at < end && output.Count - chunkStart < chunkSize; bit++)
+                {
+                    if ((flags >> bit & 1) == 0)
+                    {
+                        output.Add(data[at++]);
+                        continue;
+                    }
+
+                    if (at + 2 > end)
+                    {
+                        return [.. output];
+                    }
+
+                    // The further into the chunk, the more bits are for the distance and the fewer for the length
+                    var token = BinaryPrimitives.ReadUInt16LittleEndian(data[at..]);
+                    at += 2;
+                    var distanceBits = Math.Max(4, 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)Math.Max(0, output.Count - chunkStart - 1)));
+                    var length = (token & (0xFFFF >> distanceBits)) + 3;
+                    var source = output.Count - (token >> (16 - distanceBits)) - 1;
+                    if (source < chunkStart)
+                    {
+                        return [.. output];
+                    }
+
+                    for (var i = 0; i < length && output.Count - chunkStart < chunkSize; i++)
+                    {
+                        output.Add(output[source + i]);
+                    }
+                }
+            }
+
+            at = end;
+        }
+
+        return [.. output];
+    }
+}
