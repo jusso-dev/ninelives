@@ -529,7 +529,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     [Fact]
     public void StartupValidation_AcceptsARealisticProductionConfiguration()
     {
-        var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions());
+        var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions());
 
         Assert.Empty(findings.Errors);
         Assert.Empty(findings.Warnings);
@@ -547,7 +547,8 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             security,
             ProductionSaml(),
             ProductionKasm(),
-            new SentinelOptions { WebhookHmacSecret = "REPLACE_WITH_SHARED_HMAC_SECRET" });
+            new SentinelOptions { WebhookHmacSecret = "REPLACE_WITH_SHARED_HMAC_SECRET" },
+            new DefenderOptions());
 
         Assert.Equal(4, findings.Errors.Count);
         Assert.DoesNotContain(findings.Errors, e => e.Contains("REPLACE_WITH") || e.Contains("MDEy"));
@@ -560,10 +561,21 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         saml.RequireMappedRole = false;
         saml.DefaultRole = NineLivesRoles.PlatformAdmin;
 
-        var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), saml, ProductionKasm(), new SentinelOptions());
+        var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), saml, ProductionKasm(), new SentinelOptions(), new DefenderOptions());
 
         Assert.Empty(findings.Errors);
         Assert.Contains(findings.Warnings, w => w.Contains("Saml2:DefaultRole"));
+    }
+
+    [Fact]
+    public void StartupValidation_WarnsWhenYourOwnDomainsAreNotProtected()
+    {
+        List<string> WarningsFor(params string[] protectedDomains) => StartupConfigurationValidator.Validate(
+            ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions { Enabled = true },
+            new DefenderOptions { ProtectedDomains = [.. protectedDomains] }).Warnings.ToList();
+
+        Assert.Contains(WarningsFor(""), w => w.Contains("Defender:ProtectedDomains"));
+        Assert.Empty(WarningsFor("contoso.com"));
     }
 
     [Fact]

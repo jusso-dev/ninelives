@@ -30,6 +30,9 @@ public sealed partial class IocExtractor : IIocExtractor
         "one", "plus", "red", "blue", "black", "pink", "gold", "run", "fit", "bio",
         "eco", "earth", "city", "town", "house", "home", "land", "estate", "rent",
         "sale", "deals", "discount", "coupons", "promo", "free", "gift", "cards",
+        // Cheap gTLDs that are common in phishing campaigns
+        "sbs", "cfd", "cyou", "bond", "lol", "quest", "skin", "hair", "makeup", "beauty", "autos", "boats", "homes",
+        "pics", "mom", "surf", "gdn", "wang", "ink", "wiki", "pub", "best", "ltd", "llc", "inc", "asia", "ren", "cash",
         // Country-code TLDs (ccTLDs)
         "ac", "ad", "ae", "af", "ag", "al", "am", "ao", "ar", "as", "at", "au", "az",
         "ba", "bb", "bd", "be", "bf", "bg", "bh", "bi", "bj", "bm", "bn", "bo", "br",

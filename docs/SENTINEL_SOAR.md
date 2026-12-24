@@ -67,6 +67,8 @@ az deployment group create \
     DetonationBrowserProfile=TorBrowser
 ```
 
+The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
+
 ## 4. Required Managed Identity & Entra ID RBAC Permissions
 
 Both playbooks use **System-Assigned Managed Identities** and NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
@@ -77,7 +79,7 @@ Grant each playbook's `playbookPrincipalId` (from ARM deployment output):
 | Target Resource | Azure RBAC Role | Purpose |
 | :--- | :--- | :--- |
 | Azure Key Vault | **Key Vault Secrets User** | Read the SOAR API key at runtime (masked via `secureData`). |
-| Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** (`AutoTriage`) / **Microsoft Sentinel Contributor** (`Malware-Detonation`) | Read incident entities, post comments, escalate severity, and create Threat Intelligence indicators. |
+| Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** | Read incidents and entities, post comments and escalate severity. |
 
 ### B. NineLives Service Identity (Outbound Write-Back & Audit DCR)
 Grant the NineLives Managed Identity or Entra App Registration:
@@ -99,7 +101,18 @@ NineLives verifies signatures using constant-time comparison (`CryptographicOper
 
 ### Retries
 
-Logic Apps retries a call that times out. NineLives returns the existing case for an incident it triaged in the last 10 minutes, so a retry does not create a second case, comment or detonation session. Run the playbook again after that to triage the incident afresh.
+Logic Apps retries a call that times out. NineLives finishes the first request even after Logic Apps stops waiting. For 10 minutes, the same incident with the same indicators returns the existing case, so a retry does not create a second case, comment or detonation session. If the incident comment failed the first time, the retry posts it. Another alert in the same incident has different indicators and gets its own case. Run the playbook again after that to triage the incident afresh.
+
+### Which indicators are published
+
+A `Malicious` case, or a `Suspicious` one with a risk score of 60 or more, publishes its indicators to Sentinel threat intelligence for 30 days. Emails and incidents also mention your own systems, so these are never published:
+
+- your domains in `Defender__ProtectedDomains` (this applies even when Defender is disabled) and the NineLives portal
+- private and reserved addresses, and public DNS resolvers
+- whole shared platforms such as `microsoft.com`; a specific page on one is published
+- email addresses, because NineLives cannot tell a sender from a recipient
+
+Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports follow the same rules. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
 
 ## 6. Importing KQL Analytics & Hunting Rules
 

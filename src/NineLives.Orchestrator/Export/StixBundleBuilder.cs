@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Orchestrator.Sentinel;
 
@@ -17,7 +18,7 @@ public static class StixBundleBuilder
     private static readonly Guid Namespace = new("6f1d2c1e-6a0f-4a53-9c57-5d0c8f0b9e21");
     private static readonly string IdentityId = ObjectId("identity", "ninelives");
 
-    public static byte[] Build(InvestigationCase investigationCase)
+    public static byte[] Build(InvestigationCase investigationCase, IIndicatorPolicy indicatorPolicy)
     {
         var created = Timestamp(investigationCase.CreatedAtUtc);
         var modified = Timestamp(investigationCase.UpdatedAtUtc);
@@ -41,7 +42,7 @@ public static class StixBundleBuilder
             {
                 foreach (var ioc in investigationCase.ExtractedIocs)
                 {
-                    if (SentinelSoarClient.BuildStixPattern(ioc) is not { } pattern)
+                    if (indicatorPolicy.GetRefusal(ioc) is not null || SentinelSoarClient.BuildStixPattern(ioc) is not { } pattern)
                     {
                         continue;
                     }

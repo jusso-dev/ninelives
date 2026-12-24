@@ -190,6 +190,8 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             _allocationLock.Release();
         }
 
+        await ChamberCaseLink.SyncAsync(_store, chamber, _logger).ConfigureAwait(false);
+
         var detailsJson = JsonSerializer.Serialize(
             new Dictionary<string, string>
             {
@@ -254,7 +256,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             var terminating = await ChamberTeardown
                 .RecordFailureAsync(_store, chamber, "NekoDocker", effectiveReason, normalizedActor)
                 .ConfigureAwait(false);
-            await TryUpdateCaseChamberStateAsync(terminating, ct).ConfigureAwait(false);
+            await ChamberCaseLink.SyncAsync(_store, terminating, _logger).ConfigureAwait(false);
             throw ChamberTeardown.Failure(terminating);
         }
 
@@ -266,7 +268,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         };
 
         await _store.SaveChamberAsync(burnedChamber, ct).ConfigureAwait(false);
-        await TryUpdateCaseChamberStateAsync(burnedChamber, ct).ConfigureAwait(false);
+        await ChamberCaseLink.SyncAsync(_store, burnedChamber, _logger).ConfigureAwait(false);
 
         var detailsJson = JsonSerializer.Serialize(
             new Dictionary<string, string>
@@ -361,7 +363,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         };
 
         await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
-        await TryUpdateCaseChamberStateAsync(quarantinedChamber, ct).ConfigureAwait(false);
+        await ChamberCaseLink.SyncAsync(_store, quarantinedChamber, _logger).ConfigureAwait(false);
 
         var detailsJson = JsonSerializer.Serialize(
             new Dictionary<string, string>
@@ -445,7 +447,7 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         };
 
         await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);
-        await TryUpdateCaseChamberStateAsync(releasedChamber, ct).ConfigureAwait(false);
+        await ChamberCaseLink.SyncAsync(_store, releasedChamber, _logger).ConfigureAwait(false);
 
         var detailsJson = JsonSerializer.Serialize(
             new Dictionary<string, string>
@@ -806,54 +808,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             throw new UpstreamServiceException("Docker Engine API could not be reached; check Neko:DockerApiBaseUrl.", ex);
-        }
-    }
-
-    private async Task TryUpdateCaseChamberStateAsync(DetonationChamber updatedChamber, CancellationToken ct)
-    {
-        try
-        {
-            var existingCase = await _store.GetCaseAsync(updatedChamber.CaseId, ct).ConfigureAwait(false);
-            if (existingCase is null)
-            {
-                return;
-            }
-
-            var updatedChambers = new List<DetonationChamber>(existingCase.Chambers.Count);
-            var replaced = false;
-            foreach (var c in existingCase.Chambers)
-            {
-                if (string.Equals(c.ChamberId, updatedChamber.ChamberId, StringComparison.Ordinal))
-                {
-                    updatedChambers.Add(updatedChamber);
-                    replaced = true;
-                }
-                else
-                {
-                    updatedChambers.Add(c);
-                }
-            }
-
-            if (!replaced)
-            {
-                updatedChambers.Add(updatedChamber);
-            }
-
-            var updatedCase = existingCase with
-            {
-                Chambers = updatedChambers,
-                UpdatedAtUtc = DateTimeOffset.UtcNow
-            };
-
-            await _store.SaveCaseAsync(updatedCase, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogDebug(
-                ex,
-                "Failed to sync burned chamber {ChamberId} back onto parent case {CaseId}.",
-                updatedChamber.ChamberId,
-                updatedChamber.CaseId);
         }
     }
 

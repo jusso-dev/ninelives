@@ -25,7 +25,8 @@ public static class StartupConfigurationValidator
         NineLivesSecurityOptions security,
         Saml2Options saml,
         KasmOptions kasm,
-        SentinelOptions sentinel)
+        SentinelOptions sentinel,
+        DefenderOptions defender)
     {
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -42,6 +43,11 @@ public static class StartupConfigurationValidator
         if (kasm is { Enabled: true, DryRunMode: false } && (IsUnset(kasm.ApiKey) || IsUnset(kasm.ApiKeySecret)))
         {
             warnings.Add("Kasm:ApiKey and Kasm:ApiKeySecret are not set, so detonation chambers cannot be launched.");
+        }
+
+        if ((sentinel.Enabled || defender.Enabled) && defender.ProtectedDomains.All(string.IsNullOrWhiteSpace))
+        {
+            warnings.Add("Defender:ProtectedDomains is empty, so your own domains can be published to Sentinel as threat indicators or blocked in Defender.");
         }
 
         return new ConfigurationFindings(errors, warnings);

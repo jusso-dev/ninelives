@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the Sentinel ARM templates for mistakes that Azure only reports at deployment time."""
+"""Checks the Sentinel ARM templates and KQL pack for mistakes that Azure only reports later, or never."""
 
 import json
 import pathlib
@@ -54,6 +54,26 @@ def template_errors(template):
                     yield f"expression refers to unknown action '{name}': {text[:80]}"
 
 
+def query_errors(query, source):
+    """A misspelt action name is valid KQL that silently matches nothing, so compare each one with the source."""
+    for filter_text in re.findall(r"\bAction\s*(?:==|in~?)\s*(\([^)]*\)|\"[^\"]*\")", query):
+        for name in re.findall(r'"([^"]+)"', filter_text):
+            if f'"{name}"' not in source:
+                yield f"no audit entry is ever written with Action '{name}'"
+    if re.search(r"\bAction\s+has", query):
+        yield "compare Action with == or in; has matches loosely and hides misspelt names"
+    if "ThreatIntelligenceIndicator" in query:
+        yield "ThreatIntelligenceIndicator no longer receives data; use ThreatIntelIndicators"
+
+
+def report(path, errors):
+    for error in errors:
+        print(f"FAIL {path.relative_to(ROOT)}: {error}")
+    if not errors:
+        print(f"ok   {path.relative_to(ROOT)}")
+    return bool(errors)
+
+
 def main():
     failed = False
     for path in sorted((ROOT / "deploy" / "sentinel").glob("*.json")):
@@ -61,11 +81,15 @@ def main():
             errors = list(template_errors(json.loads(path.read_text(encoding="utf-8"))))
         except json.JSONDecodeError as error:
             errors = [f"invalid JSON: {error}"]
-        for error in errors:
-            print(f"FAIL {path.relative_to(ROOT)}: {error}")
-        if not errors:
-            print(f"ok   {path.relative_to(ROOT)}")
-        failed |= bool(errors)
+        failed |= report(path, errors)
+
+    source = "".join(
+        path.read_text(encoding="utf-8")
+        for path in (ROOT / "src").rglob("*.cs")
+        if not {"bin", "obj"} & set(path.parts)
+    )
+    for path in sorted((ROOT / "deploy" / "sentinel" / "kql").glob("*.kql")):
+        failed |= report(path, list(query_errors(path.read_text(encoding="utf-8"), source)))
     return 1 if failed else 0
 
 

@@ -28,6 +28,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _auditWriteLock = new(1, 1);
     private readonly SemaphoreSlim _verificationLock = new(1, 1);
+    private readonly SemaphoreSlim _caseUpdateLock = new(1, 1);
 
     // Read on every authenticated request, so revocations are served from memory and written through to SQLite.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
@@ -492,11 +493,56 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     public async Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await WriteCaseAsync(connection, transaction: null, investigationCase, ct).ConfigureAwait(false);
+    }
 
+    public async Task<InvestigationCase?> UpdateCaseAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        // One writer at a time in this process; the immediate transaction covers any other process on the same file.
+        await _caseUpdateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var transaction = connection.BeginTransaction(deferred: false);
+
+            await using var select = connection.CreateCommand();
+            select.Transaction = transaction;
+            select.CommandText = "SELECT payload_json FROM cases WHERE case_id = $case_id LIMIT 1;";
+            select.Parameters.AddWithValue("$case_id", caseId);
+            if (await select.ExecuteScalarAsync(ct).ConfigureAwait(false) is not string payloadJson ||
+                JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase) is not { } current)
+            {
+                return null;
+            }
+
+            var updated = change(current) with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+            await WriteCaseAsync(connection, transaction, updated, ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            return updated;
+        }
+        finally
+        {
+            _caseUpdateLock.Release();
+        }
+    }
+
+    private static async Task WriteCaseAsync(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        InvestigationCase investigationCase,
+        CancellationToken ct)
+    {
         var payloadJson = JsonSerializer.Serialize(investigationCase, NineLivesJsonContext.Default.InvestigationCase);
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = """
             INSERT INTO cases (
                 case_id,
@@ -554,6 +600,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public async Task<InvestigationCase?> FindRecentCaseByIncidentAsync(
         string incidentId,
+        string rawInput,
         DateTimeOffset sinceUtc,
         CancellationToken ct = default)
     {
@@ -565,10 +612,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             SELECT payload_json
             FROM cases
             WHERE sentinel_incident_id = $incident_id AND created_at_utc >= $since_utc
+              AND json_extract(payload_json, '$.rawInput') = $raw_input
             ORDER BY created_at_utc DESC
             LIMIT 1;
             """;
         cmd.Parameters.AddWithValue("$incident_id", incidentId);
+        cmd.Parameters.AddWithValue("$raw_input", rawInput);
         cmd.Parameters.AddWithValue("$since_utc", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
 
         return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is string payloadJson
@@ -806,6 +855,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         _initLock.Dispose();
         _auditWriteLock.Dispose();
         _verificationLock.Dispose();
+        _caseUpdateLock.Dispose();
     }
 
     public async ValueTask DisposeAsync()
@@ -818,5 +868,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         _initLock.Dispose();
         _auditWriteLock.Dispose();
         _verificationLock.Dispose();
+        _caseUpdateLock.Dispose();
     }
 }

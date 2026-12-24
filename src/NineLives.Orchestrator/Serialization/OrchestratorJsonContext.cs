@@ -370,7 +370,7 @@ public sealed class SentinelThreatIndicatorProperties
     public string Pattern { get; set; } = string.Empty;
 
     [JsonPropertyName("patternType")]
-    public string PatternType { get; set; } = "stix";
+    public string PatternType { get; set; } = string.Empty;
 
     [JsonPropertyName("patternVersion")]
     public string PatternVersion { get; set; } = "2.1";
@@ -386,6 +386,9 @@ public sealed class SentinelThreatIndicatorProperties
 
     [JsonPropertyName("labels")]
     public List<string> Labels { get; set; } = [];
+
+    [JsonPropertyName("threatIntelligenceTags")]
+    public List<string> ThreatIntelligenceTags { get; set; } = [];
 
     [JsonPropertyName("validFrom")]
     public string ValidFrom { get; set; } = string.Empty;

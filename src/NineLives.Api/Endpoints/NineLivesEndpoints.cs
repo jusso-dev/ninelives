@@ -322,6 +322,10 @@ public static class NineLivesEndpoints
 
     private static void MapCasesAndAnalysis(WebApplication app)
     {
+        // Sentinel comments link here. The console reads the case ID from the address after sign-in.
+        app.MapGet("/cases/{caseId}", (IWebHostEnvironment environment) =>
+            Results.File(environment.WebRootFileProvider.GetFileInfo("index.html").PhysicalPath!, "text/html; charset=utf-8"));
+
         app.MapGet("/api/v1/cases", async (
             HttpContext http,
             IAuditAndCaseStore store,
@@ -358,6 +362,7 @@ public static class NineLivesEndpoints
             HttpContext http,
             string caseId,
             IAuditAndCaseStore store,
+            IIndicatorPolicy indicatorPolicy,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -382,7 +387,7 @@ public static class NineLivesEndpoints
                 detailsJson: "{}",
                 ct: ct);
 
-            return Results.File(StixBundleBuilder.Build(found), "application/stix+json;version=2.1", $"{found.CaseId}.stix.json");
+            return Results.File(StixBundleBuilder.Build(found, indicatorPolicy), "application/stix+json;version=2.1", $"{found.CaseId}.stix.json");
         });
 
         app.MapPost("/api/v1/cases", async (
@@ -445,7 +450,7 @@ public static class NineLivesEndpoints
                 resourceType: "Url",
                 resourceId: request.CaseId ?? "standalone",
                 outcome: result.BlockedReason is not null ? "Denied" : "Success",
-                detailsJson: SerializeDetails("verdict", result.Verdict.ToString(), "riskScore", result.RiskScore.ToString(CultureInfo.InvariantCulture)),
+                detailsJson: SerializeDetails("url", request.Url, "verdict", result.Verdict.ToString(), "riskScore", result.RiskScore.ToString(CultureInfo.InvariantCulture)),
                 ct: ct);
 
             return Results.Ok(result);
@@ -926,8 +931,7 @@ public static class NineLivesEndpoints
         app.MapPost("/api/v1/sentinel/cases/{caseId}/writeback", async (
             HttpContext http,
             string caseId,
-            IAuditAndCaseStore store,
-            ISentinelSoarClient sentinelClient,
+            IDetonationWorkflowService workflow,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.SentinelWriteback))
@@ -935,26 +939,9 @@ public static class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var existing = await store.GetCaseAsync(caseId, ct);
-            if (existing is null)
-            {
-                return Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
-            }
-
-            var writeBack = await sentinelClient.WriteCaseSummaryToSentinelAsync(existing, ct);
-            await store.AppendAuditAsync(
-                actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: http.GetClientIp(),
-                action: "sentinel.writeback",
-                resourceType: "InvestigationCase",
-                resourceId: caseId,
-                outcome: writeBack.Succeeded ? "Success" : "Failed",
-                detailsJson: SerializeDetails("indicatorsPushed", writeBack.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture)),
-                ct: ct);
-
-            return Results.Ok(writeBack);
+            return await workflow.WriteBackCaseAsync(caseId, principal!, http.GetClientIp(), ct) is { } writeBack
+                ? Results.Ok(writeBack)
+                : CaseNotFound(caseId);
         });
     }
 

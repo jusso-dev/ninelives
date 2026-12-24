@@ -37,6 +37,8 @@ The **Investigation Cases** deck (`#casesCard`) and its 5-tab slide-over **Case 
 
 ## The 4-Tab Slide-Over Case Inspector Drawer (`#caseDetailDrawer`)
 
+The address bar shows a link to the open case (`/cases/{caseId}`), which you can share with anyone who can read cases. Sentinel comments use the same link, and it still opens the case if you have to sign in first.
+
 Press **`Escape`**, click **Close** (`#caseDrawerCloseBtn`), or click the backdrop at any time to dismiss the drawer.
 
 ### Tab 1: `Overview`

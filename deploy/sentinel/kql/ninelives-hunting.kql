@@ -2,7 +2,7 @@
 // NineLives Cyber SOAR — Microsoft Sentinel KQL Analytics & Hunting Queries
 // =============================================================================
 // Tables: NineLivesAudit_CL (populated via NineLives-Audit-DCR.json)
-//         ThreatIntelligenceIndicator (populated via NineLives SOAR write-back)
+//         ThreatIntelIndicators (populated via NineLives SOAR write-back)
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -13,9 +13,7 @@
 // -----------------------------------------------------------------------------
 NineLivesAudit_CL
 | where TimeGenerated > ago(24h)
-| where Outcome in~ ("Blocked", "Denied", "Rejected")
-| where Action has_any ("ssrf", "chamber.launch.blocked_ssrf", "InspectUrl", "PhishingInspect", "LaunchChamber")
-    or DetailsJson has_any ("169.254.169.254", "RFC1918", "private", "loopback", "SSRF", "blocked_dst")
+| where Action in ("phishing.inspect.blocked_ssrf", "chamber.launch.blocked_ssrf")
 | extend Details = parse_json(DetailsJson)
 | summarize
     AttemptCount = count(),
@@ -35,10 +33,9 @@ NineLivesAudit_CL
 // -----------------------------------------------------------------------------
 NineLivesAudit_CL
 | where TimeGenerated > ago(1h)
-| where Action has_any ("Saml", "Auth", "Webhook", "Hmac")
-| where Outcome in~ ("Failed", "Denied", "Rejected", "Invalid")
+| where Action in ("saml.acs.rejected", "sentinel.ingest.rejected")
 | extend Details = parse_json(DetailsJson)
-| extend FailureReason = coalesce(tostring(Details.reason), tostring(Details.error), DetailsJson)
+| extend FailureReason = coalesce(tostring(Details.reason), DetailsJson)
 | extend IsSignatureOrReplayAnomaly = FailureReason has_any (
     "signature", "xmldsig", "xsw", "replay", "inResponseTo", "audience", "hmac", "certificate", "xxe", "dtd"
 )
@@ -60,6 +57,8 @@ NineLivesAudit_CL
 // -----------------------------------------------------------------------------
 NineLivesAudit_CL
 | where TimeGenerated > ago(24h)
+// An interrupted upload is sent again, so identical copies are expected. A rewritten entry has a different hash and stays.
+| summarize arg_min(TimeGenerated, *) by SequenceId, EntryHash
 | sort by SequenceId asc
 | serialize
 | extend
@@ -90,21 +89,21 @@ NineLivesAudit_CL
 // -----------------------------------------------------------------------------
 let HighRiskCases = NineLivesAudit_CL
 | where TimeGenerated > ago(7d)
-| where Action has_any ("CreateCase", "SentinelIngest", "AnalyzeSample", "InspectUrl")
+| where Action in ("case.create", "sentinel.incident.ingest", "sample.analyze")
 | extend Details = parse_json(DetailsJson)
 | extend Verdict = tostring(Details.verdict), RiskScore = toint(Details.riskScore)
 | where Verdict =~ "Malicious" or RiskScore >= 70
-| project CaseCreatedAt = TimeGenerated, CaseId = ResourceId, Actor, Verdict, RiskScore, Action;
+| project CaseCreatedAt = TimeGenerated, CaseId = coalesce(tostring(Details.caseId), ResourceId), Actor, Verdict, RiskScore, Action;
 let ChamberEvents = NineLivesAudit_CL
 | where TimeGenerated > ago(7d)
-| where ResourceType =~ "DetonationChamber" or Action has "Chamber"
+| where Action in ("chamber.launch", "chamber.burn") and Outcome == "Success"
 | extend Details = parse_json(DetailsJson)
 | extend CaseId = coalesce(tostring(Details.caseId), ResourceId)
 | summarize
-    LaunchCount = countif(Action has "Launch"),
-    BurnCount = countif(Action has_any ("Burn", "Reap")),
-    FirstLaunch = minif(TimeGenerated, Action has "Launch"),
-    LastBurn = maxif(TimeGenerated, Action has_any ("Burn", "Reap")),
+    LaunchCount = countif(Action == "chamber.launch"),
+    BurnCount = countif(Action == "chamber.burn"),
+    FirstLaunch = minif(TimeGenerated, Action == "chamber.launch"),
+    LastBurn = maxif(TimeGenerated, Action == "chamber.burn"),
     ChamberIds = make_set(ResourceId, 10)
     by CaseId;
 HighRiskCases
@@ -131,7 +130,7 @@ HighRiskCases
 // 5a. Rapid chamber provisioning burst:
 NineLivesAudit_CL
 | where TimeGenerated > ago(15m)
-| where Action in~ ("chamber.launch", "LaunchChamber") and Outcome in~ ("Success", "Succeeded")
+| where Action == "chamber.launch" and Outcome == "Success"
 | summarize
     ChambersLaunched = count(),
     ChamberIds = make_set(ResourceId, 20),
@@ -142,11 +141,11 @@ NineLivesAudit_CL
 // 5b. Unburned / orphaned detonation chambers exceeding max TTL (65 minutes):
 let Launched = NineLivesAudit_CL
 | where TimeGenerated between (ago(24h) .. ago(65m))
-| where Action in~ ("chamber.launch", "LaunchChamber") and Outcome in~ ("Success", "Succeeded")
+| where Action == "chamber.launch" and Outcome == "Success"
 | project LaunchedAt = TimeGenerated, ChamberId = ResourceId, Actor, SourceIp;
 let Burned = NineLivesAudit_CL
 | where TimeGenerated > ago(24h)
-| where Action has_any ("chamber.burn", "BurnChamber", "ReapChamber", "ReapExpired")
+| where Action == "chamber.burn" and Outcome == "Success"
 | distinct ChamberId = ResourceId;
 Launched
 | join kind=leftanti Burned on ChamberId
@@ -159,31 +158,27 @@ Launched
 // Matches indicators published to Microsoft Sentinel by NineLives Cyber SOAR
 // against live DNS queries and firewall/proxy logs to catch active victims.
 // -----------------------------------------------------------------------------
-let NineLivesTI = ThreatIntelligenceIndicator
+let NineLivesTI = ThreatIntelIndicators
 | where TimeGenerated > ago(30d)
-| where SourceSystem has "NineLives" or Description has "NineLives" or Tags has "ninelives"
-| where Active == true and ExpirationDateTime > now()
-| summarize arg_max(TimeGenerated, *) by IndicatorId
+| summarize arg_max(TimeGenerated, *) by Id
+| where IsDeleted == false and ValidUntil > now()
+| where Tags has "ninelives" or tostring(Data.description) has "NineLives"
 | project
-    IndicatorId,
-    ThreatType,
-    ConfidenceScore,
-    DomainName = tolower(DomainName),
-    Url = tolower(Url),
-    NetworkIP,
-    FileHashValue = tolower(FileHashValue),
-    Description;
+    ObservableKey,
+    ObservableValue = tolower(ObservableValue),
+    Confidence,
+    Description = tostring(Data.description);
 // Match against DNS queries (DnsEvents)
 DnsEvents
 | where TimeGenerated > ago(24h)
 | extend QueriedDomain = tolower(Name)
-| join kind=inner (NineLivesTI | where isnotempty(DomainName)) on $left.QueriedDomain == $right.DomainName
+| join kind=inner (NineLivesTI | where ObservableKey == "domain-name:value") on $left.QueriedDomain == $right.ObservableValue
 | project
     TimeGenerated,
     TelemetrySource = "DnsEvents",
     ClientIP,
     Computer,
     MatchedIndicator = QueriedDomain,
-    ConfidenceScore,
+    Confidence,
     Description
 | sort by TimeGenerated desc;
