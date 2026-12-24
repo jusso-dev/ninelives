@@ -15,6 +15,9 @@ public sealed class IndicatorPolicy(
     IOptions<DefenderOptions> defenderOptions,
     IOptions<SentinelOptions> sentinelOptions) : IIndicatorPolicy
 {
+    // An attacker controls how many links an email contains, but not how many alerts that may cause.
+    private const int MaxPublishedPerCase = 50;
+
     // Acting on a public resolver would affect name resolution for whole sites.
     private static readonly string[] PublicResolvers =
         ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"];
@@ -51,6 +54,36 @@ public sealed class IndicatorPolicy(
             default:
                 return "not an observable indicator";
         }
+    }
+
+    public IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase)
+    {
+        if (!investigationCase.AssertsMaliciousActivity)
+        {
+            return [];
+        }
+
+        static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
+        static string? HostOf(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.IdnHost : null;
+
+        var evidence = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        evidence.UnionWith(investigationCase.PhishingInspections.Where(i => IsBad(i.Verdict)).Select(i => i.OriginalUrl));
+        evidence.UnionWith(investigationCase.ArtifactAnalyses.Where(a => IsBad(a.Verdict)).SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }));
+        evidence.UnionWith(investigationCase.CyberbroReport?.EngineResults
+            .Where(e => e.Verdict == ThreatVerdict.Malicious).Select(e => e.Indicator) ?? []);
+
+        // A whole site is a much broader claim than one of its pages, so it takes a malicious verdict and no redirect to
+        // another site. Phishing pages send scanners on to the genuine brand, and genuine sites have open redirects.
+        evidence.UnionWith(investigationCase.PhishingInspections
+            .Where(i => i.Verdict == ThreatVerdict.Malicious)
+            .Where(i => i.FinalUrl is null || string.Equals(HostOf(i.OriginalUrl), HostOf(i.FinalUrl), StringComparison.OrdinalIgnoreCase))
+            .Select(i => HostOf(i.OriginalUrl))
+            .OfType<string>());
+
+        return investigationCase.ExtractedIocs
+            .Where(ioc => evidence.Contains(ioc.Value) && GetRefusal(ioc) is null)
+            .Take(MaxPublishedPerCase)
+            .ToList();
     }
 
     private bool IsProtectedHost(string host)

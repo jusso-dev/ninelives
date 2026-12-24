@@ -1,0 +1,110 @@
+name: Release Container Image
+
+# Pushing a tag such as v1.2.3 tests, publishes and attests the image, then creates the GitHub release.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ninelives-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/jusso-dev/ninelives
+
+jobs:
+  release:
+    name: Test, Publish & Attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          tags="$IMAGE:$version"
+          # A pre-release such as 1.2.3-rc.1 must not become what everyone pulls by default
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              tags="$tags,$IMAGE:${version%.*}"
+              # A fix for an older version must not replace a newer one as latest
+              newest="$(git tag --list 'v*' | grep -Ev -- '-' | sort -V | tail -n 1)"
+              if [ "$newest" = "$GITHUB_REF_NAME" ]; then tags="$tags,$IMAGE:latest"; fi
+              ;;
+          esac
+          { echo "version=$version"; echo "tags=$tags"; } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image for testing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ninelives:release-test
+          build-args: VERSION=${{ steps.version.outputs.version }}
+
+      - name: Run the image under production hardening
+        run: scripts/smoke-container.sh ninelives:release-test
+
+      - name: Sign in to the container registry
+        env:
+          TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+
+      - name: Publish image
+        id: publish
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.version.outputs.tags }}
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          sbom: true
+          provenance: mode=max
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ contains(steps.version.outputs.tags, ':latest') }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --verify-tag
+          --title "NineLives $VERSION"
+          --prerelease="$PRERELEASE"
+          --latest="$LATEST"
+          --generate-notes
+          --notes "Image: \`$IMAGE:$VERSION@$DIGEST\`"

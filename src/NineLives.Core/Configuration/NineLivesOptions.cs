@@ -215,6 +215,12 @@ public sealed class SentinelOptions
     /// </summary>
     public bool RequireWebhookTimestamp { get; set; } = true;
 
+    /// <summary>
+    /// How long automated triage of an incident may take. Checks that have not finished by then are reported as unfinished.
+    /// Logic Apps stops waiting after two minutes.
+    /// </summary>
+    public int TriageTimeoutSeconds { get; set; } = 75;
+
     public string TenantId { get; set; } = string.Empty;
     public string ClientId { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;

@@ -15,6 +15,7 @@ using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Persistence;
+using NineLives.Orchestrator.Sentinel;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -43,8 +44,10 @@ public sealed class SentinelIntegrationTests
             new(IocType.IpAddress, "8.8.8.8", ""),
             new(IocType.Email, "victim@gmail.example", "")));
 
-        var first = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
-        var second = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+        // Two people pressing the button together count as one
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9")));
+        var first = results.MaxBy(r => r!.ThreatIndicatorsPushed);
+        var second = results.MinBy(r => r!.ThreatIndicatorsPushed);
 
         Assert.Equal(2, first!.ThreatIndicatorsPushed);
         Assert.Equal(["[domain-name:value = 'evil.example']", $"[file:hashes.'SHA-256' = '{Sha256}']"], sentinel.Indicators.Order());
@@ -53,6 +56,109 @@ public sealed class SentinelIntegrationTests
         Assert.Equal(2, sentinel.Comments.Count);
         Assert.Equal(2, (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.PublishedIndicators.Count);
         Assert.Null(await workflow.WriteBackCaseAsync("CASE-UNKNOWN", Playbook, "203.0.113.9"));
+    }
+
+    [Fact]
+    public async Task WriteBack_PublishesOnlyIndicatorsWithTheirOwnEvidence()
+    {
+        var sentinel = new FakeSentinel();
+        await using var factory = new ApiFactory(sentinel);
+        var (store, workflow) = Services(factory);
+        await store.SaveCaseAsync(MaliciousCase(
+            new(IocType.Url, "https://parcel-dhl.sbs/pay", ""),
+            new(IocType.Domain, "parcel-dhl.sbs", ""),
+            new(IocType.Url, "https://www.dhl.com/track", ""),
+            new(IocType.Domain, "www.dhl.com", ""),
+            new(IocType.Url, "https://shop.example/go?to=evil", ""),
+            new(IocType.Domain, "shop.example", "")) with
+        {
+            CyberbroReport = null,
+            PhishingInspections =
+            [
+                Inspection("https://parcel-dhl.sbs/pay", ThreatVerdict.Malicious),
+                Inspection("https://www.dhl.com/track", ThreatVerdict.Benign),
+                // An open redirect on a genuine shop, which ends on the genuine brand once the scanner is recognised
+                Inspection("https://shop.example/go?to=evil", ThreatVerdict.Malicious) with { FinalUrl = "https://www.dhl.com/track" }
+            ]
+        });
+
+        await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+
+        Assert.Equal(
+            ["[domain-name:value = 'parcel-dhl.sbs']", "[url:value = 'https://parcel-dhl.sbs/pay']", "[url:value = 'https://shop.example/go?to=evil']"],
+            sentinel.Indicators.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task WriteBack_ReportsRefusedIndicatorsAndRepublishesExpiredOnes()
+    {
+        var sentinel = new FakeSentinel { IndicatorStatus = HttpStatusCode.Forbidden };
+        await using var factory = new ApiFactory(sentinel);
+        var (store, workflow) = Services(factory);
+        await store.SaveCaseAsync(MaliciousCase(new(IocType.Domain, "evil.example", ""), new(IocType.Sha256, Sha256, "")));
+
+        var refused = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+        Assert.Equal((true, 0, 1), (refused!.Succeeded, refused.ThreatIndicatorsPushed, refused.ThreatIndicatorsFailed));
+        Assert.Contains("Microsoft Sentinel Contributor", refused.Message);
+        Assert.Equal("Partial", (await store.GetAuditEntriesAsync(1))[0].Outcome);
+
+        sentinel.IndicatorStatus = HttpStatusCode.OK;
+        Assert.Equal(2, (await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9"))!.ThreatIndicatorsPushed);
+        await store.UpdateCaseAsync("CASE-1", c => c with { SentinelSync = c.SentinelSync! with { IndicatorsExpireAtUtc = DateTimeOffset.UtcNow.AddDays(-1) } });
+        Assert.Equal(2, (await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9"))!.ThreatIndicatorsPushed);
+        Assert.True((await store.GetCaseAsync("CASE-1"))!.SentinelSync!.IndicatorsExpireAtUtc > DateTimeOffset.UtcNow.AddDays(29));
+    }
+
+    [Fact]
+    public void Comment_StaysBelowTheSentinelLimit()
+    {
+        var longLinks = Enumerable.Range(0, 60).Select(i => $"https://evil.example/{i}/{new string('a', 3000)}").ToList();
+        var target = MaliciousCase([.. longLinks.Select(l => new ExtractedIoc(IocType.Url, l, l))]) with
+        {
+            PhishingInspections = [.. Enumerable.Range(0, 200).Select(i => Inspection(longLinks[i % 60], ThreatVerdict.Malicious))]
+        };
+
+        var comment = SentinelSoarClient.BuildIncidentCommentMarkdown(target, "https://soar.contoso.net");
+
+        Assert.InRange(comment.Length, 1000, 30_000);
+        Assert.Contains("shortened", comment);
+        Assert.EndsWith("(https://soar.contoso.net/cases/CASE-1)", comment.TrimEnd());
+    }
+
+    [Fact]
+    public async Task Ingest_WhenALinkNeverAnswers_StillCreatesAndReportsTheCase()
+    {
+        using var caller = new CancellationTokenSource();
+        var sentinel = new FakeSentinel();
+        await using var factory = new ApiFactory(sentinel, new HangingInspector(caller.Cancel));
+        var (store, workflow) = Services(factory);
+        var incident = Incident("evil-c2.sbs") with { Entities = [new SentinelEntityDto("Url", "https://slow-c2.sbs/a"), new SentinelEntityDto("Url", "https://slow-c2.sbs/b")] };
+
+        var response = await workflow.HandleSentinelIncidentAsync(incident, Playbook, "203.0.113.9", caller.Token);
+
+        var stored = await store.GetCaseAsync(response.Case.CaseId);
+        Assert.True(caller.IsCancellationRequested);
+        Assert.Equal(ThreatVerdict.Unknown, stored!.Verdict);
+        Assert.NotNull(stored.TriagedAtUtc);
+        Assert.Equal(2, stored.PhishingInspections.Count);
+        Assert.All(stored.PhishingInspections, i => Assert.Contains("not been assessed", i.Findings[0]));
+        Assert.Contains("not been assessed", Assert.Single(sentinel.Comments));
+    }
+
+    [Fact]
+    public async Task Ingest_AfterARestartInTheMiddle_FinishesTheStoredCase()
+    {
+        await using var factory = new ApiFactory(new FakeSentinel());
+        var (store, workflow) = Services(factory);
+        var first = await workflow.HandleSentinelIncidentAsync(Incident("evil-c2.sbs"), Playbook, "203.0.113.9");
+        await store.UpdateCaseAsync(first.Case.CaseId, c => c with { TriagedAtUtc = null, SentinelSync = null, AssignedTo = "ana@corp.local" });
+
+        var retried = await workflow.HandleSentinelIncidentAsync(Incident("evil-c2.sbs"), Playbook, "203.0.113.9");
+
+        Assert.Equal(first.Case.CaseId, retried.Case.CaseId);
+        Assert.NotNull(retried.Case.TriagedAtUtc);
+        Assert.Equal("ana@corp.local", retried.Case.AssignedTo);
+        Assert.True(retried.SentinelWriteBack!.Succeeded);
     }
 
     [Fact]
@@ -167,12 +273,29 @@ public sealed class SentinelIntegrationTests
 
     private static InvestigationCase MaliciousCase(params ExtractedIoc[] iocs) => new(
         "CASE-1", "Phish", "MicrosoftSentinel", "inc-1", 1, "sub", "rg", "ws", "High", CaseStatus.Open, "a",
-        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 90, ThreatVerdict.Malicious, "raw", iocs, [], [], null, []);
+        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 90, ThreatVerdict.Malicious, "raw", iocs, [], [],
+        new CyberbroAnalysisReport("a", true, [], [.. iocs.Select(i => new CyberbroEngineResult("virustotal", i.Value, "ok", ThreatVerdict.Malicious, ""))], 1, 0, DateTimeOffset.UtcNow),
+        []);
+
+    private static PhishingInspectionResult Inspection(string url, ThreatVerdict verdict) => new(
+        url, null, [], [], null, null, null, null, false, 200, [new string('f', 250)], 80, verdict, DateTimeOffset.UtcNow);
+
+    /// <summary>A link that keeps the connection open until the triage time limit.</summary>
+    private sealed class HangingInspector(Action onStart) : IPhishingInspector
+    {
+        public async Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default)
+        {
+            onStart();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
 
     /// <summary>Entra ID and the Sentinel management API, as documented.</summary>
     private sealed class FakeSentinel : HttpMessageHandler, IHttpClientFactory
     {
         public HttpStatusCode CommentStatus { get; set; } = HttpStatusCode.Created;
+        public HttpStatusCode IndicatorStatus { get; set; } = HttpStatusCode.OK;
         public Action? OnTokenRequest { get; init; }
         public ConcurrentBag<string> Comments { get; } = [];
         public ConcurrentBag<string> Indicators { get; } = [];
@@ -201,12 +324,17 @@ public sealed class SentinelIntegrationTests
             }
 
             Assert.Contains("/threatIntelligence/main/createIndicator?", url);
+            if (IndicatorStatus != HttpStatusCode.OK)
+            {
+                return new(IndicatorStatus) { Content = new StringContent("{}") };
+            }
+
             Indicators.Add(JsonDocument.Parse(body).RootElement.GetProperty("properties").GetProperty("pattern").GetString()!);
             return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
         }
     }
 
-    private sealed class ApiFactory(FakeSentinel sentinel) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(FakeSentinel sentinel, IPhishingInspector? inspector = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -219,12 +347,20 @@ public sealed class SentinelIntegrationTests
                 ["Cyberbro:Enabled"] = "false",
                 ["Defender:ProtectedDomains:0"] = "contoso.com",
                 ["Sentinel:Enabled"] = "true",
+                ["Sentinel:TriageTimeoutSeconds"] = "2",
                 ["Sentinel:TenantId"] = "tenant",
                 ["Sentinel:ClientId"] = "client",
                 ["Sentinel:ClientSecret"] = "secret",
                 ["Sentinel:PublicPortalBaseUrl"] = "https://soar.contoso.net"
             }));
-            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(sentinel));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IHttpClientFactory>(sentinel);
+                if (inspector is not null)
+                {
+                    services.AddSingleton(inspector);
+                }
+            });
         }
     }
 }

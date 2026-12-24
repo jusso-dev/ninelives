@@ -100,6 +100,33 @@ public sealed class CaseLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task ClosingACase_IsRefusedWhenNewEvidenceArrivedInTheMeantime()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Looks harmless", ThreatVerdict.Benign);
+        await client.PostAsJsonAsync(
+            "/api/v1/artifacts/analyze",
+            new AnalyzeSampleRequest("dropper.ps1", Convert.ToBase64String("vssadmin delete shadows /all /quiet"u8), id, RunCyberbroHashLookup: false),
+            NineLivesJsonContext.Default.AnalyzeSampleRequest);
+
+        using var close = await client.PatchAsync($"/api/v1/cases/{id}", JsonContent.Create(
+            new UpdateCaseRequest(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "ok", ExpectedActivityCount: 0),
+            NineLivesJsonContext.Default.UpdateCaseRequest));
+
+        Assert.Equal(HttpStatusCode.Conflict, close.StatusCode);
+        Assert.Contains("Analysed dropper.ps1", (await close.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Message);
+    }
+
+    [Fact]
+    public async Task Search_FindsTitlesInAnyLanguage()
+    {
+        var id = await SeedAsync("ÜBERWEISUNG prüfen");
+
+        Assert.Equal(id, Assert.Single((await Store.QueryCasesAsync(new CaseQuery(Search: "ÜBERWEISUNG"))).Cases).CaseId);
+        Assert.Equal(id, Assert.Single((await Store.QueryCasesAsync(new CaseQuery(Search: "prüfen"))).Cases).CaseId);
+    }
+
+    [Fact]
     public async Task UrgentOrder_KeepsUntouchedHighRiskCasesOnTop()
     {
         var low = await SeedAsync("low", risk: 10);

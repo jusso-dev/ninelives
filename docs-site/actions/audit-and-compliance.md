@@ -23,8 +23,8 @@ Each row (`AuditEntry`) stores:
 - `PreviousHash` (exact `EntryHash` of row `SequenceId - 1`, or the genesis seed for row `1`)
 - `EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | Actor | ActorRole | AuthMethod | SourceIp | Action | ResourceType | ResourceId | Outcome | DetailsJson | PreviousHash)`
 
-If **any** field in **any** historical row is altered, deleted, or inserted out of order directly in SQLite:
-- `GET /api/v1/audit/verify` and `GET /readyz` immediately report `isValid: false` with `firstBrokenSequenceId` and `failureReason` (`GET /readyz` returns **HTTP `503 Service Unavailable`** so Kubernetes/Container Apps pulls the tampered replica from rotation).
+If **any** field in **any** historical row is altered, deleted (including from the end of the ledger), or inserted out of order directly in SQLite:
+- `GET /api/v1/audit/verify` immediately, and `GET /readyz` within 15 minutes, report `isValid: false` with `firstBrokenSequenceId` and `failureReason` (`GET /readyz` returns **HTTP `503 Service Unavailable`** so Kubernetes/Container Apps pulls the tampered replica from rotation).
 - The topbar `#chainPill` switches to **`Audit Chain: TAMPER DETECTED`** (red) and the Executive KPI card displays **`Tamper Alert`**.
 - The Sentinel KQL rule (**Audit Hash Chain Integrity Break**, `Critical`) detects chain breaks independently inside Log Analytics `NineLivesAudit_CL`.
 
@@ -64,12 +64,15 @@ If **any** field in **any** historical row is altered, deleted, or inserted out 
 | **Quarantine** | `chamber.quarantine` | `Success` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). |
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
 | **Chambers** | `chamber.burn` | `Success` | Chamber destroyed via `Burn Life` or automatic TTL reaper. |
+| **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
 | **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
-| **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
+| **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
 
-## On-Demand Sentinel DCR Shipping (`PlatformAdmin`)
+## Continuous Shipping to Microsoft Sentinel
 
-In addition to continuous export, `PlatformAdmin` can push up to 1,000 recent audit entries on demand to Microsoft Sentinel's `Custom-NineLivesAudit_CL` stream via `POST /api/v1/audit/ship-sentinel?limit=200` (`admin:audit_ship`).
+With Sentinel and the audit data collection rule configured, NineLives sends every entry to `NineLivesAudit_CL` within about a minute, in order. The position is stored with the ledger and moves only when Azure accepts a batch, so an outage or restart delays entries but never skips one. After an interrupted upload an entry can arrive twice; the shipped KQL rules account for that. When you first enable it, the existing ledger is sent too.
+
+`ninelives_audit_unshipped_entries` in `/metrics` shows what is waiting. A `PlatformAdmin` can send it at once with `POST /api/v1/audit/ship-sentinel` (`admin:audit_ship`).
 
 ## Access Control & Entra ID RBAC Matrix (`PlatformAdmin` Only)
 

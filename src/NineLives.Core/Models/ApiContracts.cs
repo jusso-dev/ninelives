@@ -76,7 +76,8 @@ public sealed record SentinelWriteBackResult(
     bool CommentPosted,
     int ThreatIndicatorsPushed,
     string? Message,
-    IReadOnlyList<string>? PublishedIndicators = null);
+    IReadOnlyList<string>? PublishedIndicators = null,
+    int ThreatIndicatorsFailed = 0);
 
 public sealed record SentinelIngestResponse(
     InvestigationCase Case,

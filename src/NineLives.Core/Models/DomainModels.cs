@@ -387,7 +387,8 @@ public sealed record InvestigationCase(
     SentinelSyncState? SentinelSync = null,
     string? AssignedTo = null,
     CaseResolution? Resolution = null,
-    IReadOnlyList<CaseActivity>? Activity = null)
+    IReadOnlyList<CaseActivity>? Activity = null,
+    DateTimeOffset? TriagedAtUtc = null)
 {
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
@@ -420,9 +421,17 @@ public sealed record InvestigationCase(
 }
 
 /// <summary>What Sentinel already has for a case, so a retry completes the write-back instead of repeating it.</summary>
+/// <param name="IndicatorsExpireAtUtc">When the first of the published indicators expires and all may be published again.</param>
 public sealed record SentinelSyncState(
     DateTimeOffset? CommentedAtUtc,
-    IReadOnlyList<string> PublishedIndicators);
+    IReadOnlyList<string> PublishedIndicators,
+    DateTimeOffset? IndicatorsExpireAtUtc = null)
+{
+    public static readonly TimeSpan IndicatorLifetime = TimeSpan.FromDays(30);
+
+    /// <summary>The indicators Sentinel still holds.</summary>
+    public IReadOnlyList<string> CurrentIndicators(DateTimeOffset now) => IndicatorsExpireAtUtc <= now ? [] : PublishedIndicators;
+}
 
 public sealed record AttackTechnique(
     string Id,
@@ -477,7 +486,10 @@ public sealed record StoreStatistics(
     long TotalCases,
     long TotalChambers,
     long ActiveChambers,
-    long QuarantinedChambers);
+    long QuarantinedChambers,
+    long TerminatingChambers,
+    long ActiveCases,
+    long UnassignedCases);
 
 /// <summary>
 /// An upstream dependency (Kasm Workspaces, Docker) was unreachable or did not complete a requested operation.
@@ -505,6 +517,12 @@ public sealed record AuditEntry(
     string DetailsJson,
     string PreviousHash,
     string EntryHash);
+
+/// <summary>The last entry of a chain that has already been verified, from which verification can continue.</summary>
+public sealed record AuditChainPosition(long SequenceId, string EntryHash);
+
+/// <param name="Shipped">Entries accepted by this run, which can be more than zero even when a later batch failed.</param>
+public sealed record AuditShippingResult(bool Succeeded, long Shipped);
 
 public sealed record AuditVerificationResult(
     bool IsValid,

@@ -449,6 +449,10 @@ public sealed class SentinelDcrAuditRecord
     [JsonPropertyName("TimeGenerated")]
     public DateTimeOffset TimeGenerated { get; set; }
 
+    /// <summary>The data collection rule sets TimeGenerated from this column, so without it Azure records the upload time.</summary>
+    [JsonPropertyName("TimestampUtc")]
+    public DateTimeOffset TimestampUtc { get; set; }
+
     [JsonPropertyName("SequenceId")]
     public long SequenceId { get; set; }
 
@@ -528,6 +532,5 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(SentinelThreatIndicatorRequest))]
 [JsonSerializable(typeof(SentinelThreatIndicatorProperties))]
 [JsonSerializable(typeof(SentinelDcrAuditRecord))]
-[JsonSerializable(typeof(List<SentinelDcrAuditRecord>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 public partial class OrchestratorJsonContext : JsonSerializerContext;

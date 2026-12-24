@@ -318,7 +318,15 @@ public sealed class MicrosoftResponseTests
     public void StixBundle_IsStableAndOnlyAssertsMaliciousnessWhenSupported()
     {
         var malicious = NewCase(new(IocType.Domain, "evil.example", "evil[.]example"), new(IocType.Cve, "CVE-2026-1", ""),
-            new(IocType.Email, "victim@contoso.com", ""), new(IocType.Domain, "contoso.com", ""), new(IocType.IpAddress, "10.0.0.5", ""));
+            new(IocType.Email, "victim@contoso.com", ""), new(IocType.Domain, "contoso.com", ""), new(IocType.IpAddress, "10.0.0.5", ""),
+            new(IocType.Domain, "bystander.example", "")) with
+        {
+            CyberbroReport = new CyberbroAnalysisReport(
+                "a", true, [],
+                [.. new[] { "evil.example", "victim@contoso.com", "contoso.com", "10.0.0.5" }
+                    .Select(i => new CyberbroEngineResult("virustotal", i, "ok", ThreatVerdict.Malicious, ""))],
+                1, 0, DateTimeOffset.UnixEpoch)
+        };
 
         var bundle = StixBundleBuilder.Build(malicious, Policy);
         var types = JsonDocument.Parse(bundle).RootElement.GetProperty("objects").EnumerateArray()

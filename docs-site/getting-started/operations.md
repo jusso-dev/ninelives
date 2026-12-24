@@ -1,0 +1,112 @@
+# Operations Runbook
+
+How to run NineLives in production: sizing, monitoring, backup, upgrades and recovery. The commands assume the [production Compose stack](/getting-started/quickstart).
+
+## Before you go live
+
+- [ ] Every value containing `REPLACE_WITH_` in `.env` is replaced. NineLives refuses to start while one protects access.
+- [ ] `SAML2_REQUIRE_MAPPED_ROLE=true`, and each group or app role maps to the least role it needs.
+- [ ] `DEFENDER_PROTECTED_DOMAIN` is your primary domain, even when Defender is disabled. It keeps your own domains out of threat intelligence and blocks.
+- [ ] The Sentinel audit data collection rule is configured, so the ledger has a copy that a compromised host cannot change.
+- [ ] A backup runs daily and is stored on another machine. You have restored one at least once.
+- [ ] Prometheus scrapes `/metrics` and the alerts below reach someone.
+- [ ] The startup log has no `Configuration warning` you cannot explain: `docker logs ninelives-api | grep "Configuration warning"`.
+
+## Sizing and limits
+
+- **Run one instance.** Sessions in progress, replay protection and the SQLite database belong to one process. Two instances on one database are not supported. For a standby, restore a backup on a second host.
+- Detonation runs on the Kasm host, so size that host for the browsers and this one for the API and Cyberbro.
+- The database holds cases, chambers and the ledger. NineLives never deletes any of them; `STORAGE_RETENTION_DAYS` is advisory.
+- `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger.
+- Container logs are limited to 250 MB per service. The `squid_logs` volume is not rotated; clear it when the legacy Neko backend sees heavy use.
+
+## Monitoring
+
+`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken. `/metrics` needs an API key or session with `audit:read`.
+
+| Metric | Alert when | Meaning |
+| :--- | :--- | :--- |
+| `ninelives_audit_chain_valid` | `== 0` | The ledger was changed outside NineLives. See [below](#the-audit-chain-is-broken). |
+| `ninelives_audit_unshipped_entries` | `> 500` for 30 minutes | Sentinel is not accepting audit entries. Present only when shipping is configured. |
+| `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
+| `ninelives_unassigned_cases` | Above your team's normal level | Cases are waiting for an owner. |
+
+```yaml
+groups:
+  - name: ninelives
+    rules:
+      - alert: NineLivesAuditChainBroken
+        expr: ninelives_audit_chain_valid == 0
+        labels: { severity: critical }
+      - alert: NineLivesAuditNotShipping
+        expr: ninelives_audit_unshipped_entries > 500
+        for: 30m
+        labels: { severity: warning }
+      - alert: NineLivesSessionNotDestroyed
+        expr: ninelives_terminating_chambers > 0
+        for: 10m
+        labels: { severity: warning }
+```
+
+## Backup
+
+The backup command is safe while NineLives runs. It writes one file, checks it for damage and verifies its audit chain. Copying `ninelives.db` yourself is not safe, because recent writes live in a second file.
+
+```bash
+file="ninelives-$(date +%Y%m%d).db"
+docker exec ninelives-api /app/NineLives.Api --backup "/data/$file"
+docker cp "ninelives-api:/data/$file" "/srv/backups/$file"
+```
+
+The file contains case evidence and the names of your users. Encrypt it, and restrict who can read it. Remove old copies from the volume with `docker run --rm -v ninelives_ninelives_data:/data alpine rm "/data/$file"`. Back up `.env` separately in your secret manager.
+
+## Restore
+
+```bash
+docker compose stop ninelives-api
+docker cp /srv/backups/ninelives-20261224.db ninelives-api:/data/restore.db
+docker compose run --rm --no-deps ninelives-api --restore /data/restore.db
+docker compose start ninelives-api
+```
+
+A damaged or altered backup is refused, and so is a restore while NineLives is running. In both cases nothing changes. Otherwise the replaced database stays in the volume as `ninelives.db.before-restore-<time>`.
+
+Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. Record the restore in that alert.
+
+## Upgrade
+
+These steps use a published [release](https://github.com/jusso-dev/ninelives/releases). If you build from source, check out the release tag and run `docker compose up -d --build` instead.
+
+1. Read the release notes, and take a backup.
+2. Set the version in `.env`, for example `NINELIVES_VERSION=1.1.0`. Avoid `latest` in production.
+3. Check that the image came from this repository, then start it:
+
+```bash
+gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.0 --repo jusso-dev/ninelives
+docker compose pull ninelives-api
+docker compose up -d --no-build
+curl -fsS https://soar.example.com/healthz
+```
+
+The database is updated when the new version starts. To go back, set the previous version and restore the backup from step 1. Published images are `linux/amd64`; on other platforms, build with `docker compose up -d --build`.
+
+## Rotating secrets
+
+| Secret | Effect |
+| :--- | :--- |
+| `SECURITY_SESSION_ENCRYPTION_KEY_BASE64` | Everyone has to sign in again. Do this if a session may have been stolen. |
+| `SOAR_API_KEY_SECRET` | Update the Key Vault secret at the same time. Playbook runs in between are refused with `401`; resubmit them from the run history. |
+| `KASM_API_KEY_SECRET` | Burn running chambers first. NineLives cannot destroy sessions while the key is wrong, and keeps retrying. |
+| SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
+
+Apply a change with `docker compose up -d`.
+
+## The audit chain is broken
+
+`/readyz` returns `503` and the console shows **TAMPER DETECTED**. The console keeps working, so you can still investigate.
+
+1. Preserve the evidence before anything else: `docker cp ninelives-api:/data ./evidence`.
+2. `GET /api/v1/audit/verify` returns `firstBrokenSequenceId` and the reason.
+3. Compare the entries around it with `NineLivesAudit_CL` in Sentinel, which holds what NineLives originally wrote.
+4. Find out who had access to the host or the volume. NineLives itself only appends.
+5. Restore the last backup from before the change.

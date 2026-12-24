@@ -21,6 +21,12 @@ public interface IIndicatorPolicy
     /// Returns why an indicator must not be blocked, published or exported, or null when it is safe to act on.
     /// </summary>
     string? GetRefusal(ExtractedIoc ioc);
+
+    /// <summary>
+    /// The indicators of a case that may be presented to other systems as malicious. Each needs its own evidence: a
+    /// malicious email also contains the genuine links of the brand it imitates.
+    /// </summary>
+    IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase);
 }
 
 public interface IPhishingInspector
@@ -50,7 +56,8 @@ public interface IAuditHashChain
         string outcome,
         string detailsJson,
         string previousHash);
-    AuditVerificationResult VerifyChain(IReadOnlyList<AuditEntry> orderedEntries);
+    /// <summary>Verifies entries that follow <paramref name="after"/>, or the start of the chain when it is null.</summary>
+    AuditVerificationResult VerifyChain(IReadOnlyList<AuditEntry> orderedEntries, AuditChainPosition? after = null);
     string FormatAsCef(AuditEntry entry);
 }
 
@@ -71,15 +78,21 @@ public interface IAuditAndCaseStore
         CancellationToken ct = default);
 
     Task<IReadOnlyList<AuditEntry>> GetAuditEntriesAsync(int limit = 100, long? afterSequenceId = null, CancellationToken ct = default);
+    /// <summary>Re-reads and verifies every entry.</summary>
     Task<AuditVerificationResult> VerifyAuditChainAsync(CancellationToken ct = default);
 
     /// <summary>
-    /// Returns the last full verification when it is younger than <paramref name="maxAge"/>, otherwise re-verifies.
-    /// Concurrent callers share one verification, so unauthenticated probes cannot multiply the cost of a full scan.
+    /// Returns the last verification when it is younger than <paramref name="maxAge"/>. Otherwise verifies the entries
+    /// added since, and everything again every 15 minutes, so the cost does not grow with the age of the ledger.
+    /// Concurrent callers share one verification.
     /// </summary>
     Task<AuditVerificationResult> GetRecentAuditVerificationAsync(TimeSpan maxAge, CancellationToken ct = default);
 
     Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default);
+
+    /// <summary>The last audit entry that Sentinel has accepted, or zero.</summary>
+    Task<long> GetAuditShippingPositionAsync(CancellationToken ct = default);
+    Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default);
 
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
@@ -169,9 +182,21 @@ public interface ISentinelSoarClient
         InvestigationCase investigationCase,
         CancellationToken ct = default);
 
-    Task<bool> ShipAuditEntriesToDcrAsync(
+    /// <summary>Whether Sentinel and the audit data collection rule are configured.</summary>
+    bool CanShipAudit { get; }
+
+    /// <summary>
+    /// Sends entries in order and returns the sequence ID of the last one Azure accepted, or null when it accepted none.
+    /// </summary>
+    Task<long?> ShipAuditEntriesToDcrAsync(
         IReadOnlyList<AuditEntry> entries,
         CancellationToken ct = default);
+}
+
+public interface IAuditShipper
+{
+    /// <summary>Sends every entry Sentinel does not have yet.</summary>
+    Task<AuditShippingResult> ShipPendingAsync(CancellationToken ct = default);
 }
 
 public interface IDefenderClient

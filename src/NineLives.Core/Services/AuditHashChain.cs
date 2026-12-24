@@ -59,33 +59,25 @@ public sealed class AuditHashChain : IAuditHashChain
         return Convert.ToHexStringLower(hashBytes);
     }
 
-    public AuditVerificationResult VerifyChain(IReadOnlyList<AuditEntry> orderedEntries)
+    public AuditVerificationResult VerifyChain(IReadOnlyList<AuditEntry> orderedEntries, AuditChainPosition? after = null)
     {
         ArgumentNullException.ThrowIfNull(orderedEntries);
 
         var verifiedAt = DateTimeOffset.UtcNow;
-        if (orderedEntries.Count == 0)
-        {
-            return new AuditVerificationResult(
-                IsValid: true,
-                TotalEntries: 0,
-                FirstBrokenSequenceId: null,
-                FailureReason: null,
-                VerifiedAtUtc: verifiedAt);
-        }
-
-        var expectedPreviousHash = GenesisHash;
+        var startsAfter = after?.SequenceId ?? 0;
+        var totalEntries = startsAfter + orderedEntries.Count;
+        var expectedPreviousHash = after?.EntryHash ?? GenesisHash;
 
         for (var i = 0; i < orderedEntries.Count; i++)
         {
             var entry = orderedEntries[i];
-            var expectedSequenceId = i + 1L;
+            var expectedSequenceId = startsAfter + i + 1L;
 
             if (entry.SequenceId != expectedSequenceId)
             {
                 return new AuditVerificationResult(
                     IsValid: false,
-                    TotalEntries: orderedEntries.Count,
+                    TotalEntries: totalEntries,
                     FirstBrokenSequenceId: entry.SequenceId,
                     FailureReason: $"Sequence continuity broken: expected {expectedSequenceId}, found {entry.SequenceId}.",
                     VerifiedAtUtc: verifiedAt);
@@ -95,7 +87,7 @@ public sealed class AuditHashChain : IAuditHashChain
             {
                 return new AuditVerificationResult(
                     IsValid: false,
-                    TotalEntries: orderedEntries.Count,
+                    TotalEntries: totalEntries,
                     FirstBrokenSequenceId: entry.SequenceId,
                     FailureReason: $"PreviousHash continuity mismatch at sequence {entry.SequenceId}.",
                     VerifiedAtUtc: verifiedAt);
@@ -120,7 +112,7 @@ public sealed class AuditHashChain : IAuditHashChain
             {
                 return new AuditVerificationResult(
                     IsValid: false,
-                    TotalEntries: orderedEntries.Count,
+                    TotalEntries: totalEntries,
                     FirstBrokenSequenceId: entry.SequenceId,
                     FailureReason: $"EntryHash integrity failure at sequence {entry.SequenceId}.",
                     VerifiedAtUtc: verifiedAt);
@@ -131,7 +123,7 @@ public sealed class AuditHashChain : IAuditHashChain
 
         return new AuditVerificationResult(
             IsValid: true,
-            TotalEntries: orderedEntries.Count,
+            TotalEntries: totalEntries,
             FirstBrokenSequenceId: null,
             FailureReason: null,
             VerifiedAtUtc: verifiedAt);

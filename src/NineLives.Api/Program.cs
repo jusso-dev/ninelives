@@ -27,6 +27,13 @@ if (args is ["--healthcheck"])
     return await ContainerHealthProbe.RunAsync();
 }
 
+if (args is ["--backup" or "--restore", var databaseFile])
+{
+    return args[0] == "--backup"
+        ? await DatabaseMaintenance.BackupAsync(databaseFile)
+        : await DatabaseMaintenance.RestoreAsync(databaseFile);
+}
+
 var builder = WebApplication.CreateSlimBuilder(args);
 
 // Configure Kestrel security hardening
@@ -173,6 +180,9 @@ builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
 builder.Services.AddSingleton<IDefenderClient, DefenderClient>();
 builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowService>();
 builder.Services.AddHostedService<ChamberReaperService>();
+builder.Services.AddSingleton<AuditShippingService>();
+builder.Services.AddSingleton<IAuditShipper>(sp => sp.GetRequiredService<AuditShippingService>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditShippingService>());
 
 var app = builder.Build();
 

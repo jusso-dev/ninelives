@@ -52,7 +52,7 @@ public static class NineLivesEndpoints
 
             var response = new HealthStatusResponse(
                 Service: "NineLives Cyber SOAR",
-                Version: "1.0.0",
+                Version: BuildInfo.Version,
                 Runtime: $".NET {Environment.Version}",
                 IsNativeAot: !RuntimeFeature.IsDynamicCodeSupported,
                 Status: "Healthy",
@@ -85,6 +85,7 @@ public static class NineLivesEndpoints
             HttpContext http,
             IAuditAndCaseStore store,
             IOptions<NineLivesSecurityOptions> securityOptions,
+            ISentinelSoarClient sentinelClient,
             CancellationToken ct) =>
         {
             if (securityOptions.Value.RequireAuthForMetrics &&
@@ -117,6 +118,15 @@ public static class NineLivesEndpoints
             sb.AppendLine("# HELP ninelives_audit_chain_valid 1 if the SHA-256 audit hash chain is intact, 0 if tampered.");
             sb.AppendLine("# TYPE ninelives_audit_chain_valid gauge");
             sb.Append("ninelives_audit_chain_valid ").AppendLine(verification.IsValid ? "1" : "0");
+            AppendGauge(sb, "ninelives_terminating_chambers", "Sessions whose upstream teardown has not been confirmed yet.", statistics.TerminatingChambers);
+            AppendGauge(sb, "ninelives_active_cases", "Cases that are not closed.", statistics.ActiveCases);
+            AppendGauge(sb, "ninelives_unassigned_cases", "Cases that are neither closed nor assigned.", statistics.UnassignedCases);
+            if (sentinelClient.CanShipAudit)
+            {
+                var pending = Math.Max(0, verification.TotalEntries - await store.GetAuditShippingPositionAsync(ct));
+                AppendGauge(sb, "ninelives_audit_unshipped_entries", "Audit entries Sentinel has not accepted yet.", pending);
+            }
+
             sb.AppendLine("# HELP ninelives_native_aot 1 if running as a compiled .NET Native AOT binary.");
             sb.AppendLine("# TYPE ninelives_native_aot gauge");
             sb.Append("ninelives_native_aot ").AppendLine(isAot.ToString(CultureInfo.InvariantCulture));
@@ -127,6 +137,11 @@ public static class NineLivesEndpoints
             return Results.Text(sb.ToString(), "text/plain; version=0.0.4; charset=utf-8");
         });
     }
+
+    private static void AppendGauge(StringBuilder sb, string name, string help, long value) =>
+        sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help)
+            .Append("# TYPE ").Append(name).AppendLine(" gauge")
+            .Append(name).Append(' ').AppendLine(value.ToString(CultureInfo.InvariantCulture));
 
     private static void MapSamlAndAuth(WebApplication app)
     {
@@ -749,9 +764,7 @@ public static class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = string.IsNullOrWhiteSpace(request?.Reason)
-                ? "Manual analyst burn"
-                : request.Reason.Trim();
+            var reason = NormalizeReason(request?.Reason, "Manual analyst burn");
 
             var burned = await orchestrator.BurnChamberAsync(chamberId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
             return burned is null
@@ -771,9 +784,7 @@ public static class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = string.IsNullOrWhiteSpace(request?.Reason)
-                ? "Administrator quarantined workspace for containment"
-                : request.Reason.Trim();
+            var reason = NormalizeReason(request?.Reason, "Administrator quarantined workspace for containment");
 
             try
             {
@@ -809,9 +820,7 @@ public static class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = string.IsNullOrWhiteSpace(request?.Reason)
-                ? "Administrator released workspace from quarantine"
-                : request.Reason.Trim();
+            var reason = NormalizeReason(request?.Reason, "Administrator released workspace from quarantine");
 
             try
             {
@@ -1031,7 +1040,7 @@ public static class NineLivesEndpoints
             }
 
             var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 100, 1, 1000), afterSequenceId, ct);
-            var health = await store.VerifyAuditChainAsync(ct);
+            var health = await store.GetRecentAuditVerificationAsync(TimeSpan.Zero, ct);
             return Results.Ok(new AuditQueryResponse(entries, entries.Count, health));
         });
 
@@ -1054,14 +1063,39 @@ public static class NineLivesEndpoints
             IAuditAndCaseStore store,
             IAuditHashChain hashChain,
             int? limit,
+            long? afterSequenceId,
             CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditExport))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AuditExport))
             {
                 return errorResult!;
             }
 
-            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 500, 1, 5000), null, ct);
+            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 500, 1, 5000), afterSequenceId, ct);
+            if (entries.Count > 0)
+            {
+                // Lets a collector page through the whole ledger by passing this back as afterSequenceId
+                http.Response.Headers["X-NineLives-Last-Sequence-Id"] =
+                    entries.Max(e => e.SequenceId).ToString(CultureInfo.InvariantCulture);
+            }
+
+            // A collector that reads until nothing is left would otherwise always find the entry for its previous request.
+            const string exportAction = "audit.export";
+            if (entries.Any(e => e.Action != exportAction || e.Actor != principal!.Email))
+            {
+                await store.AppendAuditAsync(
+                    actor: principal!.Email,
+                    actorRole: principal.PrimaryRole,
+                    authMethod: principal.AuthMethod,
+                    sourceIp: http.GetClientIp(),
+                    action: exportAction,
+                    resourceType: "AuditLedger",
+                    resourceId: "cef",
+                    outcome: "Success",
+                    detailsJson: SerializeDetails("entries", entries.Count.ToString(CultureInfo.InvariantCulture)),
+                    ct: ct);
+            }
+
             var sb = new StringBuilder(entries.Count * 180);
             foreach (var entry in entries)
             {
@@ -1073,9 +1107,7 @@ public static class NineLivesEndpoints
 
         app.MapPost("/api/v1/audit/ship-sentinel", async (
             HttpContext http,
-            IAuditAndCaseStore store,
-            ISentinelSoarClient sentinelClient,
-            int? limit,
+            IAuditShipper shipper,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminAuditShip))
@@ -1083,12 +1115,11 @@ public static class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 200, 1, 1000), null, ct);
-            var shipped = await sentinelClient.ShipAuditEntriesToDcrAsync(entries, ct);
+            var result = await shipper.ShipPendingAsync(ct);
             return Results.Ok(new Dictionary<string, string>
             {
-                ["shipped"] = shipped ? "true" : "false",
-                ["entryCount"] = entries.Count.ToString(CultureInfo.InvariantCulture)
+                ["shipped"] = result.Succeeded ? "true" : "false",
+                ["entryCount"] = result.Shipped.ToString(CultureInfo.InvariantCulture)
             });
         });
     }
@@ -1525,6 +1556,14 @@ public static class NineLivesEndpoints
 
         statuses = status is { } single ? [single] : null;
         return true;
+    }
+
+    /// <summary>Reasons are stored in the ledger forever, so they are limited to a readable length.</summary>
+    private static string NormalizeReason(string? reason, string fallback)
+    {
+        const int maxLength = 500;
+        var trimmed = reason?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? fallback : trimmed.Length > maxLength ? trimmed[..maxLength] : trimmed;
     }
 
     private static bool TryParseOptional<TEnum>(string? value, out TEnum? parsed)

@@ -6,6 +6,7 @@
 
 # --- Stage 1: Native AOT Compilation ---
 FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot AS build
+ARG VERSION=1.1.0-dev
 WORKDIR /src
 
 # Copy solution/build metadata and project files first for optimal layer caching
@@ -25,7 +26,8 @@ RUN dotnet publish src/NineLives.Api/NineLives.Api.csproj \
     -o /app/publish \
     /p:PublishAot=true \
     /p:InvariantGlobalization=true \
-    /p:StripSymbols=true
+    /p:StripSymbols=true \
+    /p:Version="$VERSION"
 
 # Pre-create writable /data mount point owned by the chiseled non-root APP_UID (1654)
 RUN mkdir -p /data && chown 1654:1654 /data

@@ -1,0 +1,446 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NineLives.Api;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using NineLives.Orchestrator.Persistence;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>Running NineLives for a long time: audit shipping, chain verification, backup and monitoring.</summary>
+public sealed class OperationsTests : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ninelives-ops-");
+
+    // =========================================================================
+    // Audit shipping
+    // =========================================================================
+
+    [Fact]
+    public async Task Shipping_SendsEveryEntryOnceAndResumesAfterAnOutage()
+    {
+        var azure = new FakeAzure();
+        await using var factory = new ApiFactory(azure);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var shipper = factory.Services.GetRequiredService<IAuditShipper>();
+        await AppendAsync(store, 1200);
+        await WaitForIdleAsync(shipper);
+
+        azure.Status = HttpStatusCode.ServiceUnavailable;
+        await AppendAsync(store, 3);
+        var duringOutage = await shipper.ShipPendingAsync();
+        azure.Status = HttpStatusCode.NoContent;
+        var afterwards = await shipper.ShipPendingAsync();
+
+        Assert.Equal(new AuditShippingResult(false, 0), duringOutage);
+        Assert.Equal(new AuditShippingResult(true, 3), afterwards);
+        Assert.Equal(new AuditShippingResult(true, 0), await shipper.ShipPendingAsync());
+
+        var total = (await store.VerifyAuditChainAsync()).TotalEntries;
+        Assert.Equal(Enumerable.Range(1, (int)total).Select(i => (long)i), azure.Records.Select(r => r.GetProperty("SequenceId").GetInt64()));
+
+        // The rule in Azure takes the event time from this column
+        var entry = (await store.GetAuditEntriesAsync(1, 0))[0];
+        Assert.Equal(entry.TimestampUtc, azure.Records[0].GetProperty("TimestampUtc").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public async Task Shipping_KeepsRequestsBelowTheAzureLimitAndIsNotBlockedByOneHugeEntry()
+    {
+        var azure = new FakeAzure();
+        await using var factory = new ApiFactory(azure);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var shipper = factory.Services.GetRequiredService<IAuditShipper>();
+        await store.AppendAuditAsync("a", "r", "m", "ip", "huge", "t", new string('i', 2_000_000), "Success", new string('d', 3_000_000));
+        await AppendAsync(store, 200, details: new string('x', 15_000));
+
+        await WaitForIdleAsync(shipper);
+
+        Assert.Equal((await store.VerifyAuditChainAsync()).TotalEntries, azure.Records.Count);
+        Assert.InRange(azure.LargestRequest, 1, 1_000_000);
+    }
+
+    // =========================================================================
+    // Chain verification
+    // =========================================================================
+
+    [Fact]
+    public async Task Verification_FindsNewTamperingAtOnceAndOldTamperingOnAFullCheck()
+    {
+        var path = Database("verify");
+        using var store = OpenStore(path);
+        await AppendAsync(store, 2500);
+        Assert.Equal((true, 2500), Summarise(await store.GetRecentAuditVerificationAsync(TimeSpan.Zero)));
+
+        await AppendAsync(store, 2);
+        Execute(path, "UPDATE audit_ledger SET actor = 'someone else' WHERE sequence_id = 2502;");
+        var recent = await store.GetRecentAuditVerificationAsync(TimeSpan.Zero);
+        Assert.Equal((false, 2502L), (recent.IsValid, recent.FirstBrokenSequenceId));
+
+        Execute(path, "UPDATE audit_ledger SET actor = 'actor' WHERE sequence_id = 2502; UPDATE audit_ledger SET outcome = 'Denied' WHERE sequence_id = 1500;");
+        var full = await store.VerifyAuditChainAsync();
+        Assert.Equal((false, 1500L), (full.IsValid, full.FirstBrokenSequenceId));
+    }
+
+    [Fact]
+    public async Task Verification_NoticesEntriesRemovedFromTheEnd()
+    {
+        var path = Database("truncated");
+        using var store = OpenStore(path);
+        await AppendAsync(store, 10);
+        Execute(path, "DELETE FROM audit_ledger WHERE sequence_id > 7;");
+
+        var result = await store.VerifyAuditChainAsync();
+
+        Assert.Equal((false, 8L), (result.IsValid, result.FirstBrokenSequenceId));
+        Assert.Contains("10 were written", result.FailureReason);
+
+        // Later entries must not close the gap, and must look new to Sentinel
+        await AppendAsync(store, 5);
+        Assert.Equal((false, 11L), ((await store.VerifyAuditChainAsync()).IsValid, (await store.GetAuditEntriesAsync(1, 7))[0].SequenceId));
+    }
+
+    [Fact]
+    public async Task UnreadableTimestamp_IsReportedAsTamperingAndDoesNotStopShipping()
+    {
+        var azure = new FakeAzure();
+        var path = Database("timestamp");
+        await using var factory = new ApiFactory(azure, path);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await AppendAsync(store, 5);
+        await WaitForIdleAsync(factory.Services.GetRequiredService<IAuditShipper>());
+        await AppendAsync(store, 5);
+        var target = (await store.GetAuditEntriesAsync(1))[0].SequenceId - 2;
+        Execute(path, $"UPDATE audit_ledger SET timestamp_utc = 'yesterday' WHERE sequence_id = {target};");
+
+        var result = await store.VerifyAuditChainAsync();
+        await WaitForIdleAsync(factory.Services.GetRequiredService<IAuditShipper>());
+
+        Assert.Equal((false, target), (result.IsValid, result.FirstBrokenSequenceId));
+        Assert.Equal(target + 2, azure.Records.Max(r => r.GetProperty("SequenceId").GetInt64()));
+    }
+
+    // =========================================================================
+    // Backup and restore
+    // =========================================================================
+
+    [Fact]
+    public async Task BackupTakenWhileRunning_RestoresCasesAndAVerifiedLedger()
+    {
+        var live = Database("live");
+        var backup = Database("backup");
+        using (UseLiveDatabase(live))
+        using (var store = OpenStore(live))
+        {
+            await store.SaveCaseAsync(NewCase("CASE-KEPT"));
+            await AppendAsync(store, 50);
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            Assert.Equal(1, await DatabaseMaintenance.BackupAsync(backup)); // never overwrites a backup
+            await store.SaveCaseAsync(NewCase("CASE-LATER"));
+        }
+
+        Assert.False(File.Exists(backup + "-wal"));
+        using (UseLiveDatabase(live))
+        {
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        using var restored = OpenStore(live);
+        Assert.NotNull(await restored.GetCaseAsync("CASE-KEPT"));
+        Assert.Null(await restored.GetCaseAsync("CASE-LATER"));
+        Assert.Equal((true, 50), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Single(_directory.GetFiles("live.db.before-restore-*"));
+    }
+
+    [Fact]
+    public async Task Restore_RefusesDamagedForeignOrTamperedFilesAndChangesNothing()
+    {
+        var live = Database("intact");
+        using (var store = OpenStore(live))
+        {
+            await store.SaveCaseAsync(NewCase("CASE-KEPT"));
+            await AppendAsync(store, 5);
+        }
+
+        var tampered = Database("tampered");
+        using (UseLiveDatabase(live))
+        {
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(tampered));
+        }
+
+        Execute(tampered, "UPDATE audit_ledger SET actor = 'x' WHERE sequence_id = 3;");
+        var foreign = Database("foreign");
+        Execute(foreign, "CREATE TABLE other (id INTEGER);");
+        var damaged = Database("damaged");
+        await File.WriteAllTextAsync(damaged, new string('?', 8192));
+
+        using (UseLiveDatabase(live))
+        {
+            foreach (var file in new[] { tampered, foreign, damaged, Database("missing") })
+            {
+                Assert.Equal(1, await DatabaseMaintenance.RestoreAsync(file));
+            }
+        }
+
+        using var untouched = OpenStore(live);
+        Assert.NotNull(await untouched.GetCaseAsync("CASE-KEPT"));
+        Assert.True((await untouched.VerifyAuditChainAsync()).IsValid);
+    }
+
+    [Fact]
+    public async Task Restore_WhileNineLivesIsRunning_IsRefused()
+    {
+        var live = Database("running");
+        var backup = Database("running-backup");
+        using var running = new SqliteAuditAndCaseStore(
+            Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={live}", AuditLogExportPath = string.Empty }),
+            new AuditHashChain(),
+            NullLogger<SqliteAuditAndCaseStore>.Instance);
+        await running.SaveCaseAsync(NewCase("CASE-1"));
+        using (UseLiveDatabase(live))
+        {
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            await running.SaveCaseAsync(NewCase("CASE-LATER"));
+
+            Assert.Equal(1, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        Assert.NotNull(await running.GetCaseAsync("CASE-LATER"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_ReplacesADamagedDatabaseAndIgnoresLeftovers(bool truncated)
+    {
+        var live = Database("broken");
+        var backup = Database("good");
+        using (UseLiveDatabase(live))
+        {
+            using (var store = OpenStore(live))
+            {
+                await store.SaveCaseAsync(NewCase("CASE-1"));
+                await AppendAsync(store, 20);
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            }
+
+            var content = await File.ReadAllBytesAsync(live);
+            await File.WriteAllBytesAsync(live, truncated ? content[..5000] : [.. new byte[200], .. content[200..]]);
+            await File.WriteAllTextAsync(live + ".restoring", "interrupted earlier");
+            await File.WriteAllTextAsync(live + ".restoring-wal", "interrupted earlier");
+
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        using var restored = OpenStore(live);
+        Assert.NotNull(await restored.GetCaseAsync("CASE-1"));
+        Assert.Equal((true, 20), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Single(_directory.GetFiles("broken.db.before-restore-*"), f => !f.Name.EndsWith("-wal") && !f.Name.EndsWith("-shm"));
+        Assert.Empty(_directory.GetFiles("*.restoring*"));
+    }
+
+    // =========================================================================
+    // Export and monitoring
+    // =========================================================================
+
+    [Fact]
+    public async Task CefExport_PagesThroughTheWholeLedgerAndIsAudited()
+    {
+        await using var factory = new ApiFactory(new FakeAzure());
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        using var client = AdminClient(factory);
+        await AppendAsync(store, 1300);
+        var expected = (await store.VerifyAuditChainAsync()).TotalEntries;
+
+        using var first = await client.GetAsync("/api/v1/audit/export/cef?limit=1100&afterSequenceId=0");
+        var last = first.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single();
+        using var second = await client.GetAsync($"/api/v1/audit/export/cef?limit=5000&afterSequenceId={last}");
+
+        async Task<int> LinesAsync(HttpResponseMessage response) =>
+            (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+        Assert.Equal(1100, await LinesAsync(first));
+        Assert.Equal(expected + 1 - 1100, await LinesAsync(second)); // plus the entry for the first export
+
+        // Reading until nothing is left comes to an end
+        last = second.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single();
+        using var third = await client.GetAsync($"/api/v1/audit/export/cef?afterSequenceId={last}");
+        last = third.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single();
+        using var fourth = await client.GetAsync($"/api/v1/audit/export/cef?afterSequenceId={last}");
+        Assert.Equal((1, 0), (await LinesAsync(third), await LinesAsync(fourth)));
+        Assert.Equal(2, (await store.GetAuditEntriesAsync(5000, 0)).Count(e => e.Action == "audit.export"));
+    }
+
+    [Fact]
+    public async Task Metrics_ReportTheWorkThatIsWaiting()
+    {
+        var azure = new FakeAzure { Status = HttpStatusCode.ServiceUnavailable };
+        await using var factory = new ApiFactory(azure);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        using var client = AdminClient(factory);
+        await store.SaveCaseAsync(NewCase("CASE-1"));
+        await store.SaveCaseAsync(NewCase("CASE-2") with { AssignedTo = "ana@corp.local" });
+        await store.SaveCaseAsync(NewCase("CASE-3") with { Status = CaseStatus.Closed });
+
+        var metrics = await client.GetStringAsync("/metrics");
+
+        Assert.Contains("ninelives_active_cases 2\n", metrics.ReplaceLineEndings("\n"));
+        Assert.Contains("ninelives_unassigned_cases 1\n", metrics.ReplaceLineEndings("\n"));
+        Assert.Contains("ninelives_terminating_chambers 0\n", metrics.ReplaceLineEndings("\n"));
+        Assert.Matches(@"ninelives_audit_unshipped_entries [1-9]", metrics);
+    }
+
+    [Fact]
+    public async Task LongReasons_AreShortenedBeforeTheyReachTheLedger()
+    {
+        await using var factory = new ApiFactory(new FakeAzure());
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var chamber = await factory.Services.GetRequiredService<INekoChamberOrchestrator>()
+            .LaunchChamberAsync("CASE-X", null, null, NekoBrowserProfile.Firefox, 5, TestActor.Named("op"));
+        using var client = AdminClient(factory);
+
+        await client.PostAsJsonAsync(
+            $"/api/v1/chambers/{chamber.ChamberId}/burn", new BurnChamberRequest(new string('r', 100_000)), NineLivesJsonContext.Default.BurnChamberRequest);
+
+        Assert.Equal(500, (await store.GetChamberAsync(chamber.ChamberId))!.BurnReason!.Length);
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        _directory.Delete(recursive: true);
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    private string Database(string name) => Path.Combine(_directory.FullName, $"{name}.db");
+
+    private static SqliteAuditAndCaseStore OpenStore(string path) => new(
+        Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }),
+        new AuditHashChain(),
+        NullLogger<SqliteAuditAndCaseStore>.Instance);
+
+    private static (bool, long) Summarise(AuditVerificationResult result) => (result.IsValid, result.TotalEntries);
+
+    private static async Task AppendAsync(IAuditAndCaseStore store, int count, string details = "{}")
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await store.AppendAuditAsync("actor", "role", "method", "203.0.113.7", "test.entry", "Test", $"{i}", "Success", details);
+        }
+    }
+
+    /// <summary>The background service may be shipping too, so wait until nothing is left for either.</summary>
+    private static async Task WaitForIdleAsync(IAuditShipper shipper)
+    {
+        AuditShippingResult result;
+        do
+        {
+            result = await shipper.ShipPendingAsync();
+            Assert.True(result.Succeeded);
+        }
+        while (result.Shipped > 0);
+    }
+
+    private static void Execute(string path, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>The commands find the database the way the container does, through the environment.</summary>
+    private static IDisposable UseLiveDatabase(string path)
+    {
+        const string variable = "Storage__SqliteConnectionString";
+        Environment.SetEnvironmentVariable(variable, $"Data Source={path};Cache=Shared");
+        return new Restore(() => Environment.SetEnvironmentVariable(variable, null));
+    }
+
+    private sealed class Restore(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
+    private static InvestigationCase NewCase(string id) => new(
+        id, "t", "Manual", null, null, null, null, null, "High", CaseStatus.Open, "seed", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+        10, ThreatVerdict.Benign, "raw", [], [], [], null, []);
+
+    private static HttpClient AdminClient(ApiFactory factory)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Api-Key", ApiFactory.ApiKey);
+        return client;
+    }
+
+    private sealed class FakeAzure : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpStatusCode Status { get; set; } = HttpStatusCode.NoContent;
+        public List<JsonElement> Records { get; } = [];
+        public int LargestRequest { get; private set; }
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.Host == "login.microsoftonline.com")
+            {
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"t","expires_in":3599}""", Encoding.UTF8, "application/json") };
+            }
+
+            Assert.Equal(new AuthenticationHeaderValue("Bearer", "t"), request.Headers.Authorization);
+            var body = await request.Content!.ReadAsByteArrayAsync(ct);
+            if (Status == HttpStatusCode.NoContent)
+            {
+                LargestRequest = Math.Max(LargestRequest, body.Length);
+                Records.AddRange(JsonDocument.Parse(body).RootElement.EnumerateArray());
+            }
+
+            return new(Status) { Content = new StringContent(string.Empty) };
+        }
+    }
+
+    private sealed class ApiFactory(FakeAzure azure, string? database = null) : WebApplicationFactory<Program>
+    {
+        public const string ApiKey = "nl_operations_admin_key_0123456789";
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = database is null ? "Data Source=:memory:" : $"Data Source={database};Pooling=False",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:ApiKeys:0:Name"] = "ops",
+                ["Security:ApiKeys:0:Secret"] = ApiKey,
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.PlatformAdmin,
+                ["Sentinel:Enabled"] = "true",
+                ["Sentinel:TenantId"] = "tenant",
+                ["Sentinel:ClientId"] = "client",
+                ["Sentinel:ClientSecret"] = "secret",
+                ["Sentinel:DceEndpoint"] = "https://dce.example.net",
+                ["Sentinel:DcrImmutableId"] = "dcr-1"
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(azure));
+        }
+    }
+}

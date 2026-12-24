@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -73,6 +74,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         // Declared outside the try block so that a failure part-way still reports what Sentinel already has.
         var commentPosted = false;
         var published = new List<string>();
+        var failed = 0;
 
         try
         {
@@ -119,7 +121,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             }
 
             // 2. Push STIX 2.1 Threat Intelligence Indicators for Malicious or high-confidence Suspicious cases
-            var alreadyPublished = investigationCase.SentinelSync?.PublishedIndicators ?? [];
+            var alreadyPublished = investigationCase.SentinelSync?.CurrentIndicators(DateTimeOffset.UtcNow) ?? [];
             var shouldPushTi = investigationCase.AssertsMaliciousActivity &&
                                (investigationCase.Verdict == ThreatVerdict.Malicious || investigationCase.RiskScore >= 60);
 
@@ -127,17 +129,14 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             {
                 var tiEndpoint = $"{baseWorkspaceUrl}/threatIntelligence/main/createIndicator?api-version={SentinelApiVersion}";
                 var now = DateTimeOffset.UtcNow;
-                var validUntil = now.AddDays(30);
+                var validUntil = now + SentinelSyncState.IndicatorLifetime;
                 var confidence = Math.Clamp(investigationCase.RiskScore, 0, 100);
                 var threatTypes = BuildThreatTypes(investigationCase);
 
-                foreach (var ioc in investigationCase.ExtractedIocs)
+                foreach (var ioc in _indicatorPolicy.SelectPublishable(investigationCase))
                 {
-                    // Sentinel alerts on every published indicator, so the victim's own domains must never become one.
-                    // The API also creates a new indicator on each call, so a repeated write-back would duplicate them.
-                    if (_indicatorPolicy.GetRefusal(ioc) is not null ||
-                        BuildStixPattern(ioc) is not { } stixPattern ||
-                        alreadyPublished.Contains(stixPattern))
+                    // The API creates a new indicator on each call, so a repeated write-back would duplicate them.
+                    if (BuildStixPattern(ioc) is not { } stixPattern || alreadyPublished.Contains(stixPattern))
                     {
                         continue;
                     }
@@ -189,6 +188,12 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                             ioc.Type,
                             (int)tiResponse.StatusCode,
                             errBody);
+                        failed++;
+                        if (tiResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                        {
+                            // The remaining indicators would be refused for the same reason. A later write-back sends them.
+                            break;
+                        }
                     }
                 }
             }
@@ -196,13 +201,18 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             var message = commentPosted
                 ? $"Posted Sentinel incident comment and pushed {published.Count} STIX 2.1 indicator(s)."
                 : $"Failed to post Sentinel incident comment; pushed {published.Count} STIX 2.1 indicator(s).";
+            if (failed > 0)
+            {
+                message += " Sentinel refused other indicators. Check that NineLives has the Microsoft Sentinel Contributor role.";
+            }
 
             return new SentinelWriteBackResult(
                 Succeeded: commentPosted,
                 CommentPosted: commentPosted,
                 ThreatIndicatorsPushed: published.Count,
                 Message: message,
-                PublishedIndicators: published);
+                PublishedIndicators: published,
+                ThreatIndicatorsFailed: failed);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -225,82 +235,110 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         }
     }
 
-    public async Task<bool> ShipAuditEntriesToDcrAsync(
+    public bool CanShipAudit =>
+        _options.Enabled &&
+        !string.IsNullOrWhiteSpace(_options.DceEndpoint) &&
+        !string.IsNullOrWhiteSpace(_options.DcrImmutableId) &&
+        !string.IsNullOrWhiteSpace(_options.AuditStreamName);
+
+    public async Task<long?> ShipAuditEntriesToDcrAsync(
         IReadOnlyList<AuditEntry> entries,
         CancellationToken ct = default)
     {
-        if (!_options.Enabled || entries.Count == 0)
+        if (!CanShipAudit)
         {
-            return false;
+            return null;
         }
 
-        if (string.IsNullOrWhiteSpace(_options.DceEndpoint) ||
-            string.IsNullOrWhiteSpace(_options.DcrImmutableId) ||
-            string.IsNullOrWhiteSpace(_options.AuditStreamName))
-        {
-            _logger.LogWarning("Sentinel DCR shipping skipped: DceEndpoint, DcrImmutableId, or AuditStreamName is not configured.");
-            return false;
-        }
+        var endpoint =
+            $"{_options.DceEndpoint.TrimEnd('/')}/dataCollectionRules/{Uri.EscapeDataString(_options.DcrImmutableId)}" +
+            $"/streams/{Uri.EscapeDataString(_options.AuditStreamName)}?api-version={LogsIngestionApiVersion}";
+        long? accepted = null;
 
         try
         {
-            var accessToken = await _tokens.GetTokenAsync(MonitorResource, ct).ConfigureAwait(false);
-            var client = _httpClientFactory.CreateClient("sentinel");
-
-            var records = new List<SentinelDcrAuditRecord>(entries.Count);
-            foreach (var entry in entries)
+            foreach (var (body, lastSequenceId) in BuildIngestionBatches(entries))
             {
-                records.Add(new SentinelDcrAuditRecord
+                using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(body) };
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                request.Headers.Authorization = new AuthenticationHeaderValue(
+                    "Bearer",
+                    await _tokens.GetTokenAsync(MonitorResource, ct).ConfigureAwait(false));
+
+                using var response = await _httpClientFactory.CreateClient("sentinel").SendAsync(request, ct).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
                 {
-                    TimeGenerated = entry.TimestampUtc,
-                    SequenceId = entry.SequenceId,
-                    EntryId = entry.EntryId,
-                    Actor = entry.Actor,
-                    ActorRole = entry.ActorRole,
-                    AuthMethod = entry.AuthMethod,
-                    SourceIp = entry.SourceIp,
-                    Action = entry.Action,
-                    ResourceType = entry.ResourceType,
-                    ResourceId = entry.ResourceId,
-                    Outcome = entry.Outcome,
-                    DetailsJson = entry.DetailsJson,
-                    PreviousHash = entry.PreviousHash,
-                    EntryHash = entry.EntryHash
-                });
+                    var errBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    _logger.LogWarning(
+                        "Azure Monitor refused an audit batch with HTTP {StatusCode}: {Body}",
+                        (int)response.StatusCode,
+                        errBody.Length > 500 ? errBody[..500] : errBody);
+                    return accepted;
+                }
+
+                accepted = lastSequenceId;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Could not ship audit entries to Azure Monitor.");
+        }
+
+        return accepted;
+    }
+
+    /// <summary>Splits entries into request bodies below the 1 MB limit of the Logs Ingestion API.</summary>
+    private static IEnumerable<(byte[] Body, long LastSequenceId)> BuildIngestionBatches(IReadOnlyList<AuditEntry> entries)
+    {
+        const int maxBytes = 900_000;
+        using var body = new MemoryStream();
+        var lastSequenceId = 0L;
+
+        foreach (var entry in entries)
+        {
+            var record = JsonSerializer.SerializeToUtf8Bytes(ToDcrRecord(entry), OrchestratorJsonContext.Default.SentinelDcrAuditRecord);
+            if (body.Length > 0 && body.Length + record.Length + 2 > maxBytes)
+            {
+                body.WriteByte((byte)']');
+                yield return (body.ToArray(), lastSequenceId);
+                body.SetLength(0);
             }
 
-            var endpoint =
-                $"{_options.DceEndpoint.TrimEnd('/')}/dataCollectionRules/{Uri.EscapeDataString(_options.DcrImmutableId)}" +
-                $"/streams/{Uri.EscapeDataString(_options.AuditStreamName)}?api-version={LogsIngestionApiVersion}";
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
-            {
-                Content = JsonContent.Create(records, OrchestratorJsonContext.Default.ListSentinelDcrAuditRecord)
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-
-            using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                _logger.LogWarning(
-                    "Azure Monitor DCR audit ship returned HTTP {StatusCode}: {Body}",
-                    (int)response.StatusCode,
-                    errBody);
-                return false;
-            }
-
-            return true;
+            body.WriteByte(body.Length == 0 ? (byte)'[' : (byte)',');
+            body.Write(record);
+            lastSequenceId = entry.SequenceId;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+
+        if (body.Length > 0)
         {
-            throw;
+            body.WriteByte((byte)']');
+            yield return (body.ToArray(), lastSequenceId);
         }
-        catch (Exception ex)
+    }
+
+    private static SentinelDcrAuditRecord ToDcrRecord(AuditEntry entry)
+    {
+        // Azure truncates fields at 64 KB. Doing it here also keeps one oversized entry from blocking all later ones.
+        static string Limit(string value, int length = 1024) => value.Length <= length ? value : value[..length];
+
+        return new SentinelDcrAuditRecord
         {
-            _logger.LogError(ex, "Failed to ship {Count} audit entry(ies) to Sentinel DCR.", entries.Count);
-            return false;
-        }
+            TimeGenerated = entry.TimestampUtc,
+            TimestampUtc = entry.TimestampUtc,
+            SequenceId = entry.SequenceId,
+            EntryId = entry.EntryId,
+            Actor = Limit(entry.Actor),
+            ActorRole = entry.ActorRole,
+            AuthMethod = entry.AuthMethod,
+            SourceIp = entry.SourceIp,
+            Action = entry.Action,
+            ResourceType = entry.ResourceType,
+            ResourceId = Limit(entry.ResourceId),
+            Outcome = entry.Outcome,
+            DetailsJson = Limit(entry.DetailsJson, 16_000),
+            PreviousHash = entry.PreviousHash,
+            EntryHash = entry.EntryHash
+        };
     }
 
     public static string? BuildStixPattern(ExtractedIoc ioc)
@@ -360,7 +398,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine("#### Extracted Indicators (Defanged)");
             foreach (var ioc in investigationCase.ExtractedIocs.Take(20))
             {
-                sb.AppendLine($"- **{ioc.Type}**: `{ioc.DefangedValue}`");
+                sb.AppendLine($"- **{ioc.Type}**: `{Shorten(ioc.DefangedValue)}`");
             }
 
             if (investigationCase.ExtractedIocs.Count > 20)
@@ -500,11 +538,22 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine();
         }
 
+        // Sentinel refuses comments above 30,000 characters, which long links alone can reach.
+        const int maxLength = 28_000;
+        if (sb.Length > maxLength)
+        {
+            sb.Length = maxLength;
+            sb.Length = sb.ToString().LastIndexOf('\n') + 1;
+            sb.AppendLine().AppendLine("_This summary was shortened. The case has the rest._").AppendLine();
+        }
+
         // Portal link
         sb.AppendLine($"🔗 **NineLives Case:** [{investigationCase.CaseId}]({portalBase}/cases/{Uri.EscapeDataString(investigationCase.CaseId)})");
 
         return sb.ToString();
     }
+
+    private static string Shorten(string value) => value.Length <= 200 ? value : value[..200] + "…";
 
     private static List<string> BuildThreatTypes(InvestigationCase investigationCase)
     {

@@ -65,7 +65,8 @@ export default defineConfig({
         items: [
           { text: 'Platform Overview', link: '/getting-started/overview' },
           { text: 'Quickstart & Deployment', link: '/getting-started/quickstart' },
-          { text: 'Authentication & Sessions', link: '/getting-started/authentication' }
+          { text: 'Authentication & Sessions', link: '/getting-started/authentication' },
+          { text: 'Operations Runbook', link: '/getting-started/operations' }
         ]
       },
       {
