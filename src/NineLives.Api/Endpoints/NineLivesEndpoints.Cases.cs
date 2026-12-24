@@ -1,0 +1,344 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Orchestrator.Export;
+using NineLives.Security.Middleware;
+
+namespace NineLives.Api.Endpoints;
+
+/// <summary>Investigation cases, and the checks that feed them.</summary>
+public static partial class NineLivesEndpoints
+{
+    private static void MapCasesAndAnalysis(WebApplication app)
+    {
+        // Sentinel comments link here. The console reads the case ID from the address after sign-in.
+        app.MapGet("/cases/{caseId}", (IWebHostEnvironment environment) =>
+            Results.File(environment.WebRootFileProvider.GetFileInfo("index.html").PhysicalPath!, "text/html; charset=utf-8"));
+
+        app.MapGet("/api/v1/cases", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            int? limit,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            var cases = await store.ListCasesAsync(Math.Clamp(limit ?? 50, 1, 200), ct);
+            return Results.Ok(cases.Select(c => c.WithoutChamberAccessUrls()).ToList());
+        });
+
+        app.MapGet("/api/v1/cases/queue", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            IIocExtractor iocExtractor,
+            string? status,
+            string? assignedTo,
+            string? verdict,
+            string? q,
+            string? sort,
+            int? limit,
+            int? offset,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (!TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict))
+            {
+                return Results.Json(
+                    new ErrorResponse("ValidationError", "Unknown status or verdict filter."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            return Results.Ok(await store.QueryCasesAsync(
+                new CaseQuery(
+                    Statuses: statuses,
+                    AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal!.Email : assignedTo,
+                    Unassigned: string.Equals(assignedTo, "none", StringComparison.OrdinalIgnoreCase),
+                    Verdict: parsedVerdict,
+                    // Analysts paste indicators defanged, but they are stored as they were seen.
+                    Search: q is null ? null : iocExtractor.Refang(q),
+                    MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase),
+                    Limit: limit ?? 50,
+                    Offset: offset ?? 0),
+                ct));
+        });
+
+        app.MapPatch("/api/v1/cases/{caseId}", async (
+            HttpContext http,
+            string caseId,
+            UpdateCaseRequest request,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var updated = await workflow.UpdateCaseAsync(caseId, request, principal!, http.GetClientIp(), ct);
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("CaseChanged", ex.Message),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            var found = await store.GetCaseAsync(caseId, ct);
+            return found is null
+                ? Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                : Results.Ok(found.WithoutChamberAccessUrls());
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}/export/stix", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            IIndicatorPolicy indicatorPolicy,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } found)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "case.export.stix",
+                resourceType: "InvestigationCase",
+                resourceId: caseId,
+                outcome: "Success",
+                detailsJson: "{}",
+                ct: ct);
+
+            return Results.File(StixBundleBuilder.Build(found, indicatorPolicy), "application/stix+json;version=2.1", $"{found.CaseId}.stix.json");
+        });
+
+        app.MapPost("/api/v1/cases", async (
+            HttpContext http,
+            CreateCaseRequest request,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            var requiredPermission = request.LaunchDetonationChamber
+                ? NineLivesPermissions.ChambersLaunch
+                : NineLivesPermissions.CasesCreate;
+
+            if (RequirePermission(http, out var principal, out var errorResult, requiredPermission))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
+                return Results.Created($"/api/v1/cases/{created.CaseId}", created.WithoutChamberAccessUrls());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("PolicyViolation", ex.Message),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/v1/inspect/url", async (
+            HttpContext http,
+            InspectUrlRequest request,
+            IPhishingInspector inspector,
+            IDetonationWorkflowService workflow,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl)
+                || !string.IsNullOrWhiteSpace(request.CaseId) && RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
+            {
+                return errorResult!;
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Url))
+            {
+                return Results.Json(new ErrorResponse("ValidationError", "Url is required."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.CaseId) && await store.GetCaseAsync(request.CaseId, ct) is null)
+            {
+                return CaseNotFound(request.CaseId);
+            }
+
+            var result = await inspector.InspectAsync(request.Url, ct);
+            if (!string.IsNullOrWhiteSpace(request.CaseId))
+            {
+                await workflow.AddCheckToCaseAsync(request.CaseId, principal!, inspection: result);
+            }
+
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: result.BlockedReason is not null ? "phishing.inspect.blocked_ssrf" : "phishing.inspect",
+                resourceType: "Url",
+                resourceId: request.CaseId ?? "standalone",
+                outcome: result.BlockedReason is not null ? "Denied" : "Success",
+                detailsJson: SerializeDetails("url", request.Url, "verdict", result.Verdict.ToString(), "riskScore", result.RiskScore.ToString(CultureInfo.InvariantCulture)),
+                ct: ct);
+
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/v1/enrich/cyberbro", async (
+            HttpContext http,
+            EnrichIocsRequest request,
+            ICyberbroClient cyberbro,
+            IDetonationWorkflowService workflow,
+            IAuditAndCaseStore store,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.EnrichCyberbro)
+                || !string.IsNullOrWhiteSpace(request.CaseId) && RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
+            {
+                return errorResult!;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.CaseId) && await store.GetCaseAsync(request.CaseId, ct) is null)
+            {
+                return CaseNotFound(request.CaseId);
+            }
+
+            var report = await cyberbro.AnalyzeAsync(request.RawText, request.Engines, ct);
+            if (!string.IsNullOrWhiteSpace(request.CaseId))
+            {
+                await workflow.AddCheckToCaseAsync(request.CaseId, principal!, lookup: report);
+            }
+
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "cyberbro.enrich",
+                resourceType: "ThreatIntel",
+                resourceId: string.IsNullOrWhiteSpace(report.AnalysisId) ? "none" : report.AnalysisId,
+                outcome: report.Completed ? "Success" : "Degraded",
+                detailsJson: SerializeDetails("malicious", report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture), "caseId", request.CaseId ?? "standalone"),
+                ct: ct);
+
+            return Results.Ok(report);
+        });
+
+        app.MapPost(RequestBodyLimitMiddleware.SampleUploadPath, async (
+            HttpContext http,
+            IDetonationWorkflowService workflow,
+            IOptions<JsonOptions> json,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ArtifactsAnalyze))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var sample = await ReadAndAnalyzeSampleAsync(http, workflow, json.Value, ct);
+                RequestBodyLimitMiddleware.Release(http); // Lookups can take a minute and no longer need the content
+                var result = await workflow.RecordSampleAsync(sample, principal!, http.GetClientIp(), ct);
+                return Results.Ok(result);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Json(new ErrorResponse("NotFound", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(new ErrorResponse("PolicyViolation", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+        });
+    }
+
+    /// <summary>Keeps the upload in a method of its own, so that its content can be collected when it returns.</summary>
+    private static async Task<AnalyzedSample> ReadAndAnalyzeSampleAsync(
+        HttpContext http,
+        IDetonationWorkflowService workflow,
+        JsonOptions json,
+        CancellationToken ct)
+    {
+        if (!http.Request.HasJsonContentType())
+        {
+            throw new BadHttpRequestException("The sample must be sent as JSON.", StatusCodes.Status415UnsupportedMediaType);
+        }
+
+        try
+        {
+            var type = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
+            var request = await http.Request.ReadFromJsonAsync(type, ct) ?? throw new BadHttpRequestException("The request body is empty.");
+            return workflow.AnalyzeSample(request);
+        }
+        catch (JsonException ex)
+        {
+            throw new BadHttpRequestException("The request body is not valid JSON.", ex);
+        }
+    }
+
+    /// <summary>Accepts one status, <c>active</c> for everything still to be worked, or <c>all</c>.</summary>
+    private static bool TryParseStatuses(string? value, out IReadOnlyList<CaseStatus>? statuses)
+    {
+        statuses = string.Equals(value, "active", StringComparison.OrdinalIgnoreCase) ? [CaseStatus.Open, CaseStatus.InProgress] : null;
+        if (statuses is not null || !TryParseOptional<CaseStatus>(value, out var status))
+        {
+            return statuses is not null;
+        }
+
+        statuses = status is { } single ? [single] : null;
+        return true;
+    }
+}

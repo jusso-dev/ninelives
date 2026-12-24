@@ -1,6 +1,6 @@
 # REST API Reference
 
-Every endpoint exposed by `NineLivesEndpoints.cs` is documented below along with its exact required permission, allowed roles, HTTP status codes, and payload contracts.
+Every endpoint is documented below along with its exact required permission, allowed roles, HTTP status codes, and payload contracts.
 
 ::: info Authentication & CSRF Headers
 - **Browser / Cookie Sessions**: Include `X-Requested-With: NineLives` on all state-changing (`POST`/`PUT`/`DELETE`) requests (`TM-04`).
