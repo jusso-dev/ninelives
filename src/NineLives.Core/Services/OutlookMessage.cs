@@ -17,6 +17,8 @@ internal static class OutlookMessage
     private const string AttachmentData = "3701";
     private const string AttachmentShortName = "3704";
     private const string AttachmentName = "3707";
+    private const string AttachmentPath = "3708";
+    private const string AttachmentLongPath = "370D";
 
     /// <summary>Returns nothing for other compound files, such as old Office documents and installers.</summary>
     public static ParsedEmail? Read(CompoundFile.Storage root) =>
@@ -50,6 +52,8 @@ internal static class OutlookMessage
         }
 
         var attachments = new List<EmailAttachment>();
+        var unread = new List<string>();
+        var isIncomplete = false;
         foreach (var (_, attachment) in message.Storages.Where(s => s.Key.StartsWith("__attach_version1.0_", StringComparison.Ordinal)).OrderBy(s => s.Key, StringComparer.Ordinal))
         {
             var name = Text(attachment, AttachmentName) is { Length: > 0 } longName ? longName : Text(attachment, AttachmentShortName);
@@ -57,13 +61,36 @@ internal static class OutlookMessage
             {
                 attachments.Add(new EmailAttachment(name.Length > 0 ? name : "unnamed-attachment", data));
             }
-            else if (depth < MaxDepth && attachment.Storages.GetValueOrDefault($"__substg1.0_{AttachmentData}000D") is { } inner && Text(inner, "001A").Length > 0)
+            else if (attachment.Storages.GetValueOrDefault($"__substg1.0_{AttachmentData}000D") is not { } inner)
+            {
+                // Only a reference, for example to a file in the cloud. It opens like a link, so it is one.
+                var path = Text(attachment, AttachmentLongPath) is { Length: > 0 } longPath ? longPath : Text(attachment, AttachmentPath);
+                text = $"{text}\n{path}";
+                unread.Add(name.Length > 0 ? name : "unnamed-attachment");
+            }
+            else if (Text(inner, "001A").Length == 0)
+            {
+                var (packedName, packed) = inner["\u0001Ole10Native"] is { } native ? LegacyOffice.ReadPackedFile(native, 6) : (name, inner["Package"]);
+                if (packed is not null)
+                {
+                    attachments.Add(new EmailAttachment(packedName.Length > 0 ? packedName : "embedded file", packed));
+                }
+                else
+                {
+                    unread.Add(name.Length > 0 ? name : "embedded object");
+                }
+            }
+            else if (depth < MaxDepth)
             {
                 attachments.Add(new EmailAttachment(name.Length > 0 ? name : "forwarded-message.msg", [], ReadMessage(inner, depth + 1)));
             }
+            else
+            {
+                isIncomplete = true;
+            }
         }
 
-        return new ParsedEmail(headers, text, html, attachments);
+        return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread);
     }
 
     private static byte[]? Binary(CompoundFile.Storage storage, string property) => storage[$"__substg1.0_{property}0102"];

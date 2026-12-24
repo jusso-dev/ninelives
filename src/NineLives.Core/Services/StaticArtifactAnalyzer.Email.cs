@@ -95,6 +95,11 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.");
         }
 
+        if (email.Unread is { Count: > 0 } unread)
+        {
+            findings.Add($"The content of {(unread.Count == 1 ? "an attachment" : $"{unread.Count} attachments")} is not in the email ({ArchiveInspector.Printable(string.Join(", ", unread.Take(5)))}), so something in it {AnalysisGap.Marker}.");
+        }
+
         if (asksToScan.Success || (hasPicture && links.All(l => IsToKnownSite(l.Target)) && shown.Count(ch => !char.IsWhiteSpace(ch)) < MaxTextOfPictureEmail))
         {
             findings.Add($"The email relies on a picture, and pictures are not read, so text or the address in a QR code {AnalysisGap.Marker}.");

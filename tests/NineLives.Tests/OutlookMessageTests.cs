@@ -59,6 +59,25 @@ public sealed class OutlookMessageTests
         Assert.Contains(result.CarvedIocs, i => i.Value.StartsWith("https://paypal-login.invalid/", StringComparison.Ordinal));
     }
 
+    /// <summary>An attachment can be a link to the cloud or an object, neither of which has data of its own.</summary>
+    [Fact]
+    public void AttachmentWithoutContent_IsNotLeftOut()
+    {
+        Node[] Mail(params Node[] attachment) => [Text("001A", "IPM.Note"), Text("0037", "Hello"), Text("1000", "See attachment"), new("__attach_version1.0_#00000000", Children: attachment)];
+
+        var cloud = Analyzer.Analyze("a.msg", Write(Mail(Text("3707", "Invoice.pdf"), Text("370D", "https://files.phish-test.sbs/invoice"))));
+        Assert.Equal(ThreatVerdict.Unknown, cloud.Verdict);
+        Assert.Contains(cloud.CarvedIocs, i => i.Value == "https://files.phish-test.sbs/invoice");
+        Assert.Contains(cloud.Findings, f => f.Contains("Invoice.pdf") && AnalysisGap.IsIn(f));
+
+        byte[] packed = [0, 0, 0, 0, 2, 0, .. "run.ps1\0C:\\a\0"u8, 0, 0, 3, 0, 1, 0, 0, 0, 0, .. BitConverter.GetBytes(Dropper.Length), .. Encoding.ASCII.GetBytes(Dropper)];
+        var program = Analyzer.Analyze("a.msg", Write(Mail(new Node("__substg1.0_3701000D", Children: [new("\u0001Ole10Native", packed)]))));
+        Assert.Equal("run.ps1", Assert.Single(program.Attachments!).FileName);
+        Assert.NotEqual(ThreatVerdict.Benign, program.Verdict);
+
+        Assert.Equal(ThreatVerdict.Unknown, Analyzer.Analyze("a.msg", Write(Mail(new Node("__substg1.0_3701000D", Children: [new("Something", [1])])))).Verdict);
+    }
+
     [Fact]
     public void OtherCompoundFiles_AreNotMistakenForMessages()
     {

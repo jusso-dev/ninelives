@@ -11,12 +11,14 @@ internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail?
 /// <param name="PlainText">Decoded text parts.</param>
 /// <param name="Html">Decoded HTML parts.</param>
 /// <param name="IsIncomplete">The email has more parts or levels than are read.</param>
+/// <param name="Unread">Names of attachments whose content is somewhere else, or in a form that is not known.</param>
 internal sealed record ParsedEmail(
     IReadOnlyList<(string Name, string Value)> Headers,
     string PlainText,
     string Html,
     IReadOnlyList<EmailAttachment> Attachments,
-    bool IsIncomplete = false)
+    bool IsIncomplete = false,
+    IReadOnlyList<string>? Unread = null)
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
