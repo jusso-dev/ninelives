@@ -43,7 +43,6 @@ Configured under `Cyberbro:DefaultEngines` (customisable per deployment or per A
 | `rdap_whois` | RDAP & WHOIS domain/ASN ownership |
 | `ipquery` | IP geolocation, ASN, proxy/VPN/Tor flags |
 | `threatfox` | abuse.ch ThreatFox IOC database |
-| `urlhaus` | abuse.ch URLhaus malicious URL database |
 | `virustotal` | VirusTotal multi-AV & URL reputation |
 | `abuseipdb` | AbuseIPDB IP abuse confidence scoring |
 | `google_safe_browsing` | Google Safe Browsing phishing/malware list |
@@ -52,12 +51,25 @@ Configured under `Cyberbro:DefaultEngines` (customisable per deployment or per A
 ## Verdict Calculation & Summary Strip
 
 After `POST /api/v1/enrich/cyberbro` completes, the portal renders `#quickIntelSummary`:
-- **`Malicious`**: `maliciousEngineCount > 0`
-- **`Suspicious`**: `suspiciousEngineCount > 0`
-- **`Benign`**: `completed === true` with zero malicious/suspicious hits
-- **`Unknown`**: Sidecar disabled / dry-run or incomplete
+- **`Malicious`**: at least one engine calls an indicator malicious.
+- **`Suspicious`**: at least one engine calls an indicator suspicious.
+- **`Benign`**: no hits, and at least one engine that rates indicators found nothing against them.
+- **`Unknown`**: nobody gave an opinion. Ownership and DNS lookups are not an all-clear.
 
-The summary strip displays the verdict pill, total submitted IoC count, malicious/suspicious engine counts, and a quick button to **Open Report in Live Preview**.
+Each engine is read by its own meaning:
+
+| Engine | Malicious | Suspicious |
+| :--- | :--- | :--- |
+| `virustotal` | 3 or more vendors | 1 or 2 vendors |
+| `abuseipdb` | Confidence of 75% or more | 25% to 74% |
+| `threatfox` | Listed | - |
+| `google_safe_browsing` | Threat found | - |
+| `mde` | Determination `Malware` | `Pua` |
+| `ipquery` | - | Tor, proxy, or a risk score of 75 or more |
+
+The number of AbuseIPDB reports does not count, because public resolvers have hundreds of them and a confidence of 0%. A ThreatFox entry for a shared platform such as GitHub does not count either, because Cyberbro looks up the host of a link and not the page. `phishtank`, `crowdstrike`, `misp`, `opencti`, `alienvault`, `criminalip`, `rl_analyze` and `bad_asn` have rules too, for deployments that add them to `Cyberbro:DefaultEngines`.
+
+The summary strip displays the verdict pill, the number of indicators, how many engines found something, and a quick button to **Open Report in Live Preview**. It also names the engines that gave **no answer**. An engine without an API key never answers, so check `CYBERBRO_*_API_KEY` in `.env` when the same names keep appearing.
 
 ## Pivoting From Investigation Cases
 

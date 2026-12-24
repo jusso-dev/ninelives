@@ -332,7 +332,62 @@ public sealed record CyberbroAnalysisReport(
     int MaliciousEngineCount,
     int SuspiciousEngineCount,
     DateTimeOffset RetrievedAtUtc,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null)
+{
+    /// <summary>Status of an engine that was asked and returned nothing, for example because it has no API key.</summary>
+    public const string NoAnswer = "no_answer";
+
+    /// <summary>Benign only when an engine that can tell said so. An answer from WHOIS is not an all-clear.</summary>
+    public ThreatVerdict Verdict =>
+        MaliciousEngineCount > 0 ? ThreatVerdict.Malicious
+        : SuspiciousEngineCount > 0 ? ThreatVerdict.Suspicious
+        : EngineResults.Any(r => r.Verdict == ThreatVerdict.Benign) ? ThreatVerdict.Benign
+        : ThreatVerdict.Unknown;
+
+    /// <summary>Engines that answered for none of the indicators, so the analyst knows what was not checked.</summary>
+    public IReadOnlyList<string> UnansweredEngines =>
+        [.. EngineResults.GroupBy(r => r.EngineName).Where(g => g.All(r => r.Status == NoAnswer)).Select(g => g.Key)];
+
+    public static CyberbroAnalysisReport FromResults(
+        string analysisId,
+        IReadOnlyList<string> indicators,
+        IReadOnlyList<CyberbroEngineResult> results,
+        DateTimeOffset retrievedAtUtc)
+    {
+        // Engines, not results: one engine that knows five of the indicators is still one opinion.
+        int EnginesSaying(ThreatVerdict verdict) =>
+            results.Where(r => r.Verdict == verdict).Select(r => r.EngineName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
+        return new CyberbroAnalysisReport(
+            analysisId, Completed: true, indicators, results,
+            EnginesSaying(ThreatVerdict.Malicious), EnginesSaying(ThreatVerdict.Suspicious), retrievedAtUtc);
+    }
+
+    /// <summary>
+    /// Adds a later lookup. A repeated answer replaces the earlier one, so asking three times does not look like three
+    /// engines agreeing, and an engine that fails to answer the second time keeps what it said before.
+    /// </summary>
+    public static CyberbroAnalysisReport? Merge(CyberbroAnalysisReport? existing, CyberbroAnalysisReport? incoming)
+    {
+        if (existing is null || incoming is null)
+        {
+            return existing ?? incoming;
+        }
+
+        if (!existing.Completed || !incoming.Completed)
+        {
+            return existing.Completed ? existing : incoming;
+        }
+
+        var results = incoming.EngineResults.Where(r => r.Status != NoAnswer)
+            .Concat(existing.EngineResults)
+            .Concat(incoming.EngineResults)
+            .DistinctBy(r => (r.EngineName, r.Indicator.ToUpperInvariant()))
+            .ToList();
+        var indicators = existing.SubmittedIndicators.Union(incoming.SubmittedIndicators, StringComparer.OrdinalIgnoreCase).ToList();
+        return FromResults(incoming.AnalysisId, indicators, results, incoming.RetrievedAtUtc);
+    }
+}
 
 public sealed record DetonationChamber(
     string ChamberId,

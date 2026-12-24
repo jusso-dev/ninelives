@@ -520,9 +520,12 @@ public sealed class OrchestratorTests
                   {
                     "observable": "198.51.100.77",
                     "type": "IPv4",
-                    "virustotal": { "total_malicious": 14, "total_suspicious": 2 },
+                    "reversed_success": false,
+                    "extension": {},
+                    "virustotal": { "detection_ratio": "14/94", "total_malicious": 14, "community_score": -20 },
                     "threatfox": { "count": 3, "malware_printable": ["CobaltStrike"] },
-                    "abuseipdb": { "abuse_confidence_score": 45 },
+                    "abuseipdb": { "reports": 12, "risk_score": 45, "is_whitelisted": false },
+                    "google_safe_browsing": null,
                     "rdap_whois": { "asn": "AS64500", "org": "Example Hosting" }
                   }
                 ]
@@ -550,12 +553,13 @@ public sealed class OrchestratorTests
         Assert.Equal(2, pollCount);
         Assert.Equal(2, report.MaliciousEngineCount);
         Assert.Equal(1, report.SuspiciousEngineCount);
-        Assert.Equal(4, report.EngineResults.Count);
+        Assert.Equal(5, report.EngineResults.Count);
+        Assert.Equal(["google_safe_browsing"], report.UnansweredEngines);
         Assert.Contains("198.51.100.77", report.SubmittedIndicators);
         Assert.Contains(report.EngineResults, e => e.EngineName == "virustotal" && e.Verdict == ThreatVerdict.Malicious);
         Assert.Contains(report.EngineResults, e => e.EngineName == "threatfox" && e.Verdict == ThreatVerdict.Malicious);
         Assert.Contains(report.EngineResults, e => e.EngineName == "abuseipdb" && e.Verdict == ThreatVerdict.Suspicious);
-        Assert.Contains(report.EngineResults, e => e.EngineName == "rdap_whois" && e.Verdict == ThreatVerdict.Benign);
+        Assert.Contains(report.EngineResults, e => e.EngineName == "rdap_whois" && e.Verdict == ThreatVerdict.Unknown);
         Assert.Contains("POST /api/analyze", seenRequests);
         Assert.Contains("GET /api/results/cb-analysis-42", seenRequests);
     }

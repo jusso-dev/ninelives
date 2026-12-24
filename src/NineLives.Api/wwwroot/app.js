@@ -2866,20 +2866,14 @@
       });
 
       lastAnalysisId = report.analysisId || null;
-      const verdict = report.maliciousEngineCount > 0
-        ? "Malicious"
-        : report.suspiciousEngineCount > 0
-          ? "Suspicious"
-          : report.completed
-            ? "Benign"
-            : "Unknown";
+      const unanswered = report.unansweredEngines || [];
 
       renderSummaryCard("quickIntelSummary", {
-        verdict,
+        verdict: report.verdict,
         iocCount: (report.submittedIndicators || []).length,
         analysisId: report.analysisId || null,
         extraText: report.completed
-          ? `${report.maliciousEngineCount} malicious · ${report.suspiciousEngineCount} suspicious`
+          ? `${report.maliciousEngineCount} malicious · ${report.suspiciousEngineCount} suspicious${unanswered.length ? ` · no answer from ${unanswered.join(", ")}` : ""}`
           : (report.errorMessage || "Live preview ready")
       });
 

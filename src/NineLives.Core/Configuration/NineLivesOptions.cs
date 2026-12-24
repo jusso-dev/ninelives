@@ -201,7 +201,6 @@ public sealed class CyberbroOptions
         "rdap_whois",
         "ipquery",
         "threatfox",
-        "urlhaus",
         "virustotal",
         "abuseipdb",
         "google_safe_browsing",

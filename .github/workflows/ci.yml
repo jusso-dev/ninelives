@@ -107,6 +107,8 @@ jobs:
             and (.services["ninelives-api"].ports == null)
             and (.services.cyberbro.ports == null)
             and (.services.cyberbro.networks | has("detonation_net") | not)
+            and (.services.cyberbro.environment | has("VIRUSTOTAL") and has("ABUSEIPDB") and has("THREATFOX") and has("GOOGLE_SAFE_BROWSING"))
+            and .services.cyberbro.environment.PROXY_URL == "http://egress-proxy:3128"
             and .networks.internal_net.internal
             and .networks.frontend_net.ipam.config[0].subnet == "10.219.1.0/28"
           ' /tmp/compose.json

@@ -15,4 +15,8 @@
   <ItemGroup>
     <ProjectReference Include="..\NineLives.Core\NineLives.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NineLives.Tests" />
+  </ItemGroup>
 </Project>

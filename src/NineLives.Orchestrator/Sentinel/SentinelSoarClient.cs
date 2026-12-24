@@ -456,7 +456,11 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             {
                 sb.AppendLine(
                     $"- Malicious Engines: **{cyberbro.MaliciousEngineCount}** | Suspicious Engines: **{cyberbro.SuspiciousEngineCount}** " +
-                    $"| Total Engine Signals: {cyberbro.EngineResults.Count}");
+                    $"| Total Engine Signals: {cyberbro.EngineResults.Count(e => e.Status != CyberbroAnalysisReport.NoAnswer)}");
+                if (cyberbro.UnansweredEngines.Count > 0)
+                {
+                    sb.AppendLine($"- No answer from: {SanitizeMarkdownCell(string.Join(", ", cyberbro.UnansweredEngines))}");
+                }
 
                 var flagged = cyberbro.EngineResults
                     .Where(e => e.Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious)

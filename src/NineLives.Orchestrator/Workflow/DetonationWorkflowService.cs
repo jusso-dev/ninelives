@@ -803,7 +803,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 c =>
                 {
                     IReadOnlyList<StaticArtifactAnalysisResult> artifacts = [.. c.ArtifactAnalyses, analysisResult];
-                    var cyberbro = MergeCyberbroReports(c.CyberbroReport, hashCyberbroReport);
+                    var cyberbro = CyberbroAnalysisReport.Merge(c.CyberbroReport, hashCyberbroReport);
                     var (riskScore, verdict) = ComputeCompositeRisk(c.PhishingInspections, cyberbro, artifacts);
                     // Recorded as activity so that nobody closes the case without having seen the new evidence.
                     return (c with
@@ -930,7 +930,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         if (cyberbroReport is { Completed: true })
         {
-            hasAnySignal = true;
+            hasAnySignal |= cyberbroReport.Verdict != ThreatVerdict.Unknown;
 
             if (cyberbroReport.MaliciousEngineCount >= 3)
             {
@@ -1061,49 +1061,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         return merged;
-    }
-
-    private static CyberbroAnalysisReport? MergeCyberbroReports(
-        CyberbroAnalysisReport? existing,
-        CyberbroAnalysisReport? incoming)
-    {
-        if (existing is null)
-        {
-            return incoming;
-        }
-
-        if (incoming is null || !incoming.Completed)
-        {
-            return existing;
-        }
-
-        if (!existing.Completed)
-        {
-            return incoming;
-        }
-
-        var indicators = new List<string>(existing.SubmittedIndicators);
-        var indicatorSet = new HashSet<string>(indicators, StringComparer.OrdinalIgnoreCase);
-        foreach (var ind in incoming.SubmittedIndicators)
-        {
-            if (indicatorSet.Add(ind))
-            {
-                indicators.Add(ind);
-            }
-        }
-
-        var engineResults = new List<CyberbroEngineResult>(existing.EngineResults.Count + incoming.EngineResults.Count);
-        engineResults.AddRange(existing.EngineResults);
-        engineResults.AddRange(incoming.EngineResults);
-
-        return new CyberbroAnalysisReport(
-            AnalysisId: incoming.AnalysisId,
-            Completed: true,
-            SubmittedIndicators: indicators,
-            EngineResults: engineResults,
-            MaliciousEngineCount: existing.MaliciousEngineCount + incoming.MaliciousEngineCount,
-            SuspiciousEngineCount: existing.SuspiciousEngineCount + incoming.SuspiciousEngineCount,
-            RetrievedAtUtc: incoming.RetrievedAtUtc);
     }
 
     private List<string> CollectDistinctUrls(

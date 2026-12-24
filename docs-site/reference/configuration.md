@@ -75,7 +75,7 @@ Used only when `Kasm__Enabled=false`:
 | `Enabled` | `true` | Enables Cyberbro CTI enrichment and the RBAC-gated `/cyberbro` live workbench proxy. |
 | `BaseUrl` | `http://cyberbro:5000` | Internal air-gapped Cyberbro endpoint on `ninelives_cti_egress_net`. |
 | `PollIntervalMs` / `TimeoutSeconds` | `1000` / `45` | Analysis polling cadence and request timeout. |
-| `DefaultEngines` | 9 engines | `reverse_dns`, `rdap_whois`, `ipquery`, `threatfox`, `urlhaus`, `virustotal`, `abuseipdb`, `google_safe_browsing`, `mde`. |
+| `DefaultEngines` | 8 engines | `reverse_dns`, `rdap_whois`, `ipquery`, `threatfox`, `virustotal`, `abuseipdb`, `google_safe_browsing`, `mde`. |
 
 ## `Sentinel` (`SentinelOptions`) & `Storage` (`StorageOptions`)
 
