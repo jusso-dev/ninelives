@@ -133,7 +133,7 @@ internal static class LegacyOffice
             if (content is not null)
             {
                 isUnderstood = true;
-                files.Add((name.Length > 0 ? name : "embedded file", () => new MemoryStream(content, writable: false)));
+                files.Add((name.Length > 0 ? name : "embedded file", ArchiveFiles.InMemory(content)));
             }
         }
 

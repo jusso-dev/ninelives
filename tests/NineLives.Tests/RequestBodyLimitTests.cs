@@ -97,6 +97,30 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
         }
     }
 
+    /// <summary>Encoders differ in how they write Base64 into JSON, and in what they do with nothing.</summary>
+    [Theory]
+    [InlineData("\"aGk+Pw==\"", "68693e3f")]
+    [InlineData("\"aGk\\u002BPw==\"", "68693e3f")]
+    [InlineData("\"aGk+\\r\\nPw==\"", "68693e3f")]
+    [InlineData("\"aGk+ Pw==\"", "68693e3f")]
+    [InlineData("\"\"", "")]
+    [InlineData("\"aGk\"", null)]
+    [InlineData("\"a*b=\"", null)]
+    [InlineData("5", null)]
+    public void ContentOfAnUpload_IsDecoded(string json, string? expected)
+    {
+        var type = NineLives.Core.Serialization.NineLivesJsonContext.Default.AnalyzeSampleRequest;
+        var body = $"{{\"fileName\":\"a\",\"contentBase64\":{json}}}";
+
+        if (expected is null)
+        {
+            Assert.Throws<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize(body, type));
+            return;
+        }
+
+        Assert.Equal(expected, Convert.ToHexStringLower(System.Text.Json.JsonSerializer.Deserialize(Encoding.UTF8.GetBytes(body), type)!.Content));
+    }
+
     [Theory]
     [InlineData("utf-8", true)]
     [InlineData("utf-16", false)]

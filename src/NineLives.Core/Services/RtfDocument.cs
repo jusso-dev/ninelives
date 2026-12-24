@@ -13,7 +13,7 @@ namespace NineLives.Core.Services;
 /// </summary>
 internal static partial class RtfDocument
 {
-    private const int MaxText = 8 * 1024 * 1024;
+    private const int MaxText = 4 * 1024 * 1024;
     private const int MaxGroups = 10_000;
     private const int MaxObjects = 200;
 
@@ -44,29 +44,56 @@ internal static partial class RtfDocument
         public int LinkStart;
     }
 
-    /// <summary>A long hexadecimal number.</summary>
-    private sealed class ObjectDigits
+    /// <summary>Bytes that are written as hexadecimal digits, one by one.</summary>
+    private sealed class HexBytes(IEnumerable<byte> bytes, int pending = -1)
     {
-        public List<byte> Certain { get; } = [];
+        private int _pending = pending;
 
-        /// <summary>With the digits in optional groups. Null while there are none.</summary>
-        public List<byte>? All { get; private set; }
+        public List<byte> Bytes { get; } = [.. bytes];
+
+        public HexBytes Copy() => new(Bytes, _pending);
+
+        public void AddDigit(char digit)
+        {
+            var value = Convert.ToInt32(digit.ToString(), 16);
+            if (_pending >= 0)
+            {
+                Bytes.Add((byte)(_pending << 4 | value));
+            }
+
+            _pending = _pending >= 0 ? -1 : value;
+        }
+
+        public void AddRange(ReadOnlySpan<byte> bytes)
+        {
+            _pending = -1;
+            Bytes.EnsureCapacity(Bytes.Count + bytes.Length);
+            Bytes.AddRange(bytes);
+        }
+
+        public void DropPending() => _pending = -1;
+    }
+
+    private sealed class ObjectData
+    {
+        public HexBytes Certain { get; } = new([]);
+
+        /// <summary>With what is in optional groups. Null while there is nothing in them.</summary>
+        public HexBytes? All { get; private set; }
 
         /// <summary>There is something other than digits. Programs disagree about what it does to them, and Office never writes it.</summary>
         public bool IsInterrupted { get; set; }
 
-        public void Add(ReadOnlySpan<byte> digits, bool isOptional)
+        /// <summary>The buffers that something in an optional group, or outside one, belongs to.</summary>
+        public IEnumerable<HexBytes> For(bool isOptional)
         {
             if (isOptional)
             {
-                All ??= [.. Certain];
-            }
-            else
-            {
-                Certain.AddRange(digits);
+                All ??= Certain.Copy();
+                return [All];
             }
 
-            All?.AddRange(digits);
+            return All is null ? [Certain] : [Certain, All];
         }
     }
 
@@ -78,7 +105,7 @@ internal static partial class RtfDocument
         var text = new StringBuilder();
         var listing = new StringBuilder();
         var pieces = new Dictionary<Target, StringBuilder> { [Target.Field] = new(), [Target.Template] = new(), [Target.ObjectClass] = new() };
-        var objects = new List<ObjectDigits>();
+        var objects = new List<ObjectData>();
         var links = new List<HtmlLink>();
         var linkTarget = string.Empty;
         var isUnclear = false;
@@ -104,7 +131,11 @@ internal static partial class RtfDocument
                     pieces[group.Target].Append(value);
                     break;
                 case Target.ObjectData or Target.OptionalData when char.IsAsciiHexDigit(value):
-                    objects[^1].Add([(byte)value], group.Target == Target.OptionalData);
+                    foreach (var buffer in objects[^1].For(group.Target == Target.OptionalData))
+                    {
+                        buffer.AddDigit(value);
+                    }
+
                     break;
                 case Target.ObjectData or Target.OptionalData:
                     objects[^1].IsInterrupted |= value is not (' ' or '\t');
@@ -178,6 +209,12 @@ internal static partial class RtfDocument
                     case '\'' when i + 2 < content.Length && byte.TryParse(content.Slice(i + 1, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code):
                         i += 2;
                         Interrupt();
+                        if (group.Target is Target.ObjectData)
+                        {
+                            // Word forgets the first half of a byte here
+                            objects[^1].Certain.DropPending();
+                        }
+
                         if (group.Target is not (Target.ObjectData or Target.OptionalData))
                         {
                             // The font decides about the character set. Whatever it is, a sign that is no letter ends an address.
@@ -235,7 +272,7 @@ internal static partial class RtfDocument
                 switch (word)
                 {
                     case "objdata" when objects.Count < MaxObjects:
-                        objects.Add(new ObjectDigits());
+                        objects.Add(new ObjectData());
                         Begin(Target.ObjectData);
                         break;
                     case "objdata":
@@ -255,7 +292,10 @@ internal static partial class RtfDocument
                         isUnclear |= number > length || (length > 0 && group.Target is not (Target.Nothing or Target.ObjectData or Target.OptionalData));
                         if (group.Target is Target.ObjectData or Target.OptionalData)
                         {
-                            objects[^1].Add(Encoding.ASCII.GetBytes(Convert.ToHexString(content.Slice(i + 1, length))), group.Target == Target.OptionalData);
+                            foreach (var buffer in objects[^1].For(group.Target == Target.OptionalData))
+                            {
+                                buffer.AddRange(content.Slice(i + 1, length));
+                            }
                         }
 
                         i += length;
@@ -293,21 +333,22 @@ internal static partial class RtfDocument
 
         var files = new List<(string, Func<Stream>?)>();
         var isUnreadable = false;
-        foreach (var digits in objects)
+        foreach (var embedded in objects)
         {
-            var found = ReadObjects(ToBytes(digits.Certain), listing);
-            if (digits.All is not null)
+            var found = ReadObjects(CollectionsMarshal.AsSpan(embedded.Certain.Bytes), listing);
+            if (embedded.All is not null)
             {
-                found.AddRange(ReadObjects(ToBytes(digits.All), listing));
+                found.AddRange(ReadObjects(CollectionsMarshal.AsSpan(embedded.All.Bytes), listing));
             }
 
             isUnreadable |= found.Count == 0;
             foreach (var (name, data) in found.DistinctBy(f => (f.Name, f.Content.Length)))
             {
-                files.Add((name, () => new MemoryStream(data, writable: false)));
+                files.Add((name, ArchiveFiles.InMemory(data)));
             }
         }
 
+        isCutOff |= text.Length >= MaxText;
         budget.Take(text.Length);
         return OfficeContents.None with
         {
@@ -325,10 +366,14 @@ internal static partial class RtfDocument
     private static void AddPiece(Target target, StringBuilder piece, StringBuilder text, StringBuilder listing)
     {
         var value = piece.ToString().Trim();
-        text.Append('\n').Append(value).Append('\n');
+        if (text.Length < MaxText)
+        {
+            text.Append('\n').Append(value).Append('\n');
+        }
+
         if (target == Target.Field)
         {
-            OfficeText.AddField(piece, listing, text);
+            OfficeText.AddField(piece, listing, new StringBuilder());
         }
         else if (target == Target.ObjectClass && value.Length > 0)
         {
@@ -348,7 +393,7 @@ internal static partial class RtfDocument
     /// Reads the containers for objects from before OLE 2: a version, whether it is a link, three names and the data.
     /// Attackers damage them, because Word hardly looks at them, so a compound file is found without one, too.
     /// </summary>
-    private static List<(string Name, byte[] Content)> ReadObjects(byte[] data, StringBuilder listing)
+    private static List<(string Name, byte[] Content)> ReadObjects(ReadOnlySpan<byte> data, StringBuilder listing)
     {
         const string unnamed = "embedded object";
         const int linked = 1;
@@ -356,10 +401,10 @@ internal static partial class RtfDocument
         const int maxObjects = 20;
         var found = new List<(string, byte[])>();
         var at = 0;
-        while (found.Count < maxObjects && at + 8 <= data.Length && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at + 4)) is (linked or embedded) and var kind)
+        while (found.Count < maxObjects && at + 8 <= data.Length && BinaryPrimitives.ReadUInt32LittleEndian(data[(at + 4)..]) is (linked or embedded) and var kind)
         {
             at += 8;
-            if (ReadName() is not { } className || ReadName() is not { } topic || ReadName() is null)
+            if (ReadName(data, ref at) is not { } className || ReadName(data, ref at) is not { } topic || ReadName(data, ref at) is null)
             {
                 break;
             }
@@ -382,47 +427,40 @@ internal static partial class RtfDocument
                 break;
             }
 
-            var length = (int)Math.Min(data.Length - at - 4, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at)));
-            var content = data[(at + 4)..(at + 4 + length)];
+            var length = (int)Math.Min(data.Length - at - 4, BinaryPrimitives.ReadUInt32LittleEndian(data[at..]));
+            var content = data.Slice(at + 4, length);
             at += 4 + length;
-            if (className.Equals("Package", StringComparison.OrdinalIgnoreCase) && LegacyOffice.ReadPackedFile(content, 2) is var (packedName, packed) && packed is not null)
+            if (className.Equals("Package", StringComparison.OrdinalIgnoreCase) && LegacyOffice.ReadPackedFile(content.ToArray(), 2) is var (packedName, packed) && packed is not null)
             {
                 found.Add((packedName.Length > 0 ? packedName : unnamed, packed));
             }
             else if (content.Length > 0)
             {
-                found.Add((name, FindCompoundFile(content) is var inner and > 0 ? content[inner..] : content));
+                found.Add((name, content[Math.Max(0, FindCompoundFile(content))..].ToArray()));
             }
         }
 
-        if (FindCompoundFile(data) is var start and >= 0 && !found.Any(f => f.Item2.AsSpan().StartsWith(data.AsSpan(start, 8))))
+        if (FindCompoundFile(data) is var start and >= 0 && !found.Any(f => FindCompoundFile(f.Item2) == 0))
         {
-            found.Add((unnamed, data[start..]));
+            found.Add((unnamed, data[start..].ToArray()));
         }
 
         return found;
+    }
 
-        string? ReadName()
+    private static string? ReadName(ReadOnlySpan<byte> data, ref int at)
+    {
+        if (at + 4 > data.Length || BinaryPrimitives.ReadUInt32LittleEndian(data[at..]) is var length && length > data.Length - at - 4)
         {
-            if (at + 4 > data.Length || BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at)) is var length && length > data.Length - at - 4)
-            {
-                return null;
-            }
-
-            var name = Encoding.Latin1.GetString(data, at + 4, (int)length).TrimEnd('\0');
-            at += 4 + (int)length;
-            return name;
+            return null;
         }
+
+        var name = Encoding.Latin1.GetString(data.Slice(at + 4, (int)length)).TrimEnd('\0');
+        at += 4 + (int)length;
+        return name;
     }
 
     private static int FindCompoundFile(ReadOnlySpan<byte> data) => data.IndexOf((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
-
-    private static byte[] ToBytes(List<byte> digits)
-    {
-        var bytes = new byte[digits.Count / 2];
-        Convert.FromHexString(CollectionsMarshal.AsSpan(digits)[..(bytes.Length * 2)], bytes, out _, out _);
-        return bytes;
-    }
 
     [GeneratedRegex(@"^\s*HYPERLINK\s+(?:\\[a-z]\s+)*""?([^""\s]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Hyperlink();

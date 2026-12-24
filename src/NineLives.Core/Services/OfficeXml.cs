@@ -11,6 +11,7 @@ namespace NineLives.Core.Services;
 internal static class OfficeXml
 {
     private const int MaxFiles = 500;
+    private const int MaxLength = 16 * 1024 * 1024;
 
     public static bool IsOfficeXml(string beginning) =>
         beginning.Contains("<?mso-application", StringComparison.OrdinalIgnoreCase) ||
@@ -23,10 +24,11 @@ internal static class OfficeXml
         var targets = new StringBuilder();
         var text = new StringBuilder();
         var files = new List<(string, Func<Stream>?)>();
-        var isComplete = OfficeText.Read(new MemoryStream(content, writable: false), listing, targets, text).IsComplete;
+        var length = Math.Min(content.Length, MaxLength);
+        var isComplete = OfficeText.Read(new MemoryStream(content, 0, length, writable: false), listing, targets, text).IsComplete;
         try
         {
-            using var reader = XmlReader.Create(new MemoryStream(content, writable: false), OfficeText.Settings);
+            using var reader = XmlReader.Create(new MemoryStream(content, 0, length, writable: false), OfficeText.Settings);
             var name = string.Empty;
             while (files.Count < MaxFiles && reader.Read())
             {
@@ -62,7 +64,7 @@ internal static class OfficeXml
                 }
 
                 var file = Unwrap(data.ToArray());
-                files.Add((Path.GetFileName(name.Replace('\\', '/')) is { Length: > 0 } fileName ? fileName : "embedded file", () => new MemoryStream(file, writable: false)));
+                files.Add((Path.GetFileName(name.Replace('\\', '/')) is { Length: > 0 } fileName ? fileName : "embedded file", ArchiveFiles.InMemory(file)));
             }
 
             isComplete &= files.Count < MaxFiles;
@@ -78,7 +80,7 @@ internal static class OfficeXml
             Text = $"{targets}\n{text}",
             Listing = listing.ToString(),
             Files = files,
-            Gap = isComplete ? null : $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
+            Gap = isComplete ? null : $"Parts of the document are damaged or beyond the limit of {MaxLength >> 20} MB, so something in it {AnalysisGap.Marker}."
         };
     }
 

@@ -68,14 +68,14 @@ internal sealed class CompoundFile
     public bool IsIncomplete { get; private set; }
 
     /// <summary>Returns nothing when the file is damaged beyond reading.</summary>
-    public static CompoundFile? Open(ReadOnlySpan<byte> content)
+    public static CompoundFile? Open(byte[] content)
     {
-        if (content.Length < 512 || !content.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]))
+        if (content.Length < 512 || !content.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]))
         {
             return null;
         }
 
-        var file = new CompoundFile(content.ToArray());
+        var file = new CompoundFile(content);
         return file._directory.Length < EntrySize ? null : file;
     }
 
@@ -116,17 +116,30 @@ internal sealed class CompoundFile
 
     private byte[] Chain(uint sector, long size)
     {
-        using var data = new MemoryStream();
-        for (var i = 0; sector < _fat.Length && i <= _fat.Length && data.Length < size && _budget > 0; i++, sector = _fat[sector])
+        // Counting first saves a copy of what can be most of the file
+        var sectors = new List<uint>();
+        var length = 0L;
+        for (var i = 0; sector < _fat.Length && i <= _fat.Length && length < size && _budget > 0; i++, sector = _fat[sector])
         {
-            var part = Sector(sector);
-            data.Write(part[..(int)Math.Min(part.Length, size - data.Length)]);
-            _budget -= part.Length + 1;
+            var part = Sector(sector).Length;
+            sectors.Add(sector);
+            length += Math.Min(part, size - length);
+            _budget -= part + 1;
             IsInPieces |= _fat[sector] != sector + 1 && _fat[sector] < LastSector;
         }
 
+        var data = new byte[length];
+        var at = 0;
+        foreach (var part in sectors)
+        {
+            var bytes = Sector(part);
+            bytes = bytes[..Math.Min(bytes.Length, data.Length - at)];
+            bytes.CopyTo(data.AsSpan(at));
+            at += bytes.Length;
+        }
+
         IsIncomplete |= data.Length < size;
-        return data.ToArray();
+        return data;
     }
 
     private byte[] MiniChain(uint sector, long size)

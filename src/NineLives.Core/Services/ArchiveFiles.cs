@@ -74,6 +74,9 @@ internal static class ArchiveFiles
         }
     }
 
+    /// <summary>For a file that is in memory as it is, which saves a copy of it.</summary>
+    public static Func<Stream> InMemory(byte[] content) => () => new MemoryStream(content, 0, content.Length, writable: false, publiclyVisible: true);
+
     /// <summary>
     /// True for the header of a TAR file. Its checksum is what every program checks, while the signature is missing in
     /// older files and easily written into others.
@@ -378,6 +381,11 @@ internal static class ArchiveFiles
         try
         {
             using var stream = open();
+            if (stream is MemoryStream whole && whole.TryGetBuffer(out var existing) && existing.Count == existing.Array!.Length)
+            {
+                return budget.Take(existing.Count) ? new ArchivedFile(name, existing.Array, ArchiveProblem.None) : new ArchivedFile(name, null, ArchiveProblem.Limit);
+            }
+
             var buffer = new byte[64 * 1024];
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)

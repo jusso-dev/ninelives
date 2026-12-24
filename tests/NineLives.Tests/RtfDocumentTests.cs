@@ -124,6 +124,18 @@ public sealed class RtfDocumentTests
         Assert.Contains(Analyze($@"{{\object{{\*\objdata {Convert.ToHexString([1, 5, 0, 0, 1, 0, 0, 0, .. Name("htmlfile"), .. Name(Link), .. Name("")])}}}}}").MatchedRules, r => r.RuleId == "NL-YARA-016");
     }
 
+    /// <summary>What the analysis keeps of a file must not depend on how the text in it is written.</summary>
+    [Fact]
+    public void ManyFields_AreCutOffLikeAnyOtherText()
+    {
+        var many = OfficeContentsOf(string.Concat(Enumerable.Repeat($"{{\\fldinst {Link}}}", 200_000)));
+
+        Assert.InRange(many.Text!.Length, 4_000_000, 4_200_000);
+        Assert.Contains(AnalysisGap.Marker, many.Gap);
+
+        static OfficeContents OfficeContentsOf(string body) => RtfDocument.Read(Encoding.ASCII.GetBytes($"{{\\rtf1 {body}}}"), new AnalysisBudget());
+    }
+
     [Theory]
     [InlineData("{", 3_000_000)]
     [InlineData("\\a", 3_000_000)]

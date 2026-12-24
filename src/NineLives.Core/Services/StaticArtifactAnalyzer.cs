@@ -163,7 +163,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             // The page itself is encoded for transport, which hides nothing
             archivedPage = webArchive.Html.Length > 0 ? webArchive.Html : null;
             carvedText = $"{carvedText}\n{archivedPage}";
-            office = office with { Files = [.. webArchive.Attachments.Select(a => (a.Name, (Func<Stream>?)(() => new MemoryStream(OfficeXml.Unwrap(a.Content), writable: false))))] };
+            office = office with { Files = [.. webArchive.Attachments.Select(a => (a.Name, (Func<Stream>?)ArchiveFiles.InMemory(OfficeXml.Unwrap(a.Content))))] };
         }
 
         var pageText = archivedPage ?? carvedText;

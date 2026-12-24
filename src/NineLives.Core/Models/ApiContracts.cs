@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using NineLives.Core.Serialization;
+
 namespace NineLives.Core.Models;
 
 public sealed record CreateCaseRequest(
@@ -50,7 +52,7 @@ public sealed record EnrichIocsRequest(
 /// <param name="Content">Sent as Base64. Decoded while the request is read, because the text of a large file would take twice its size again.</param>
 public sealed record AnalyzeSampleRequest(
     string FileName,
-    [property: JsonPropertyName("contentBase64")] byte[] Content,
+    [property: JsonPropertyName("contentBase64"), JsonConverter(typeof(Base64ContentConverter))] byte[] Content,
     string? CaseId = null,
     bool RunCyberbroHashLookup = true,
     bool RunPhishingInspection = true);
