@@ -215,7 +215,8 @@ internal static class CyberbroVerdicts
     private static string Describe(JsonElement result)
     {
         var facts = result.EnumerateObject()
-            .Where(p => p.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+            .Select(p => (p.Name, Value: p.Value.ValueKind == JsonValueKind.Array ? Join(result, p.Name) : p.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Object ? None : p.Value.ToString()))
+            .Where(p => p.Value is not (None or ""))
             .Take(4)
             .Select(p => $"{p.Name}={p.Value}")
             .ToList();

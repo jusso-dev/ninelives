@@ -22,6 +22,9 @@ public sealed class CyberbroClient : ICyberbroClient
     /// <summary>Cyberbro starts one thread per indicator, and every lookup uses up the API quota of each engine.</summary>
     public const int MaxIndicators = 50;
 
+    /// <summary>How long an analysis may be complete without any result before that is believed.</summary>
+    internal TimeSpan EmptyResultGrace { get; init; } = TimeSpan.FromSeconds(3);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IIocExtractor _iocExtractor;
     private readonly CyberbroOptions _options;
@@ -116,64 +119,43 @@ public sealed class CyberbroClient : ICyberbroClient
                 return FailedReport(string.Empty, "Cyberbro /api/analyze did not return a valid analysis_id.");
             }
 
-            // Step 2: Poll for completion
+            // Step 2: Poll until there are results. Cyberbro also reports an analysis that it has not stored yet as
+            // complete, and keeps no entry for an indicator whose lookup crashed, so "complete" without any result is
+            // believed only when it stays that way.
             var pollInterval = TimeSpan.FromMilliseconds(Math.Clamp(_options.PollIntervalMs, 100, 10_000));
             var timeout = TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 1, 300));
             var deadline = DateTimeOffset.UtcNow + timeout;
-            var completed = false;
+            var emptySince = default(DateTimeOffset?);
 
-            while (DateTimeOffset.UtcNow < deadline)
+            while (true)
             {
-                using var statusResponse = await client
-                    .GetAsync($"api/is_analysis_complete/{Uri.EscapeDataString(analysisId)}", ct)
-                    .ConfigureAwait(false);
-
-                if (statusResponse.IsSuccessStatusCode)
+                if (await IsCompleteAsync(client, analysisId, ct).ConfigureAwait(false))
                 {
-                    var statusPayload = await statusResponse.Content.ReadFromJsonAsync(
-                        OrchestratorJsonContext.Default.CyberbroStatusResponse,
-                        ct).ConfigureAwait(false);
-
-                    if (statusPayload?.Complete == true)
+                    var report = await ReadResultsAsync(client, analysisId, ct).ConfigureAwait(false);
+                    if (report.SubmittedIndicators.Count > 0)
                     {
-                        completed = true;
-                        break;
+                        return report with { SkippedIndicatorCount = Math.Max(0, indicators.Count - MaxIndicators) };
                     }
+
+                    emptySince ??= DateTimeOffset.UtcNow;
+                    if (DateTimeOffset.UtcNow - emptySince >= EmptyResultGrace)
+                    {
+                        return FailedReport(analysisId, report.ErrorMessage ?? "Cyberbro finished without a result for any indicator.");
+                    }
+                }
+                else
+                {
+                    emptySince = null;
                 }
 
                 var remaining = deadline - DateTimeOffset.UtcNow;
                 if (remaining <= TimeSpan.Zero)
                 {
-                    break;
+                    return FailedReport(analysisId, $"Cyberbro analysis '{analysisId}' did not complete within {timeout.TotalSeconds:0}s.");
                 }
 
                 await Task.Delay(remaining < pollInterval ? remaining : pollInterval, ct).ConfigureAwait(false);
             }
-
-            if (!completed)
-            {
-                return FailedReport(
-                    analysisId,
-                    $"Cyberbro analysis '{analysisId}' did not complete within {timeout.TotalSeconds:0}s.");
-            }
-
-            // Step 3: Fetch and parse dynamic per-engine JSON results using AOT-safe JsonDocument
-            using var resultsResponse = await client
-                .GetAsync($"api/results/{Uri.EscapeDataString(analysisId)}", ct)
-                .ConfigureAwait(false);
-
-            if (!resultsResponse.IsSuccessStatusCode)
-            {
-                var errBody = await resultsResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                return FailedReport(
-                    analysisId,
-                    $"Cyberbro /api/results/{analysisId} returned HTTP {(int)resultsResponse.StatusCode}: {Truncate(errBody, 200)}");
-            }
-
-            await using var stream = await resultsResponse.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-
-            return ParseResultsDocument(analysisId, document.RootElement) with { SkippedIndicatorCount = Math.Max(0, indicators.Count - MaxIndicators) };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -184,6 +166,27 @@ public sealed class CyberbroClient : ICyberbroClient
             _logger.LogWarning(ex, "Cyberbro CTI lookup failed; continuing SOAR triage gracefully.");
             return FailedReport(string.Empty, $"Cyberbro unreachable or failed: {ex.Message}");
         }
+    }
+
+    private static async Task<bool> IsCompleteAsync(HttpClient client, string analysisId, CancellationToken ct)
+    {
+        using var response = await client.GetAsync($"api/is_analysis_complete/{Uri.EscapeDataString(analysisId)}", ct).ConfigureAwait(false);
+        return response.IsSuccessStatusCode &&
+               (await response.Content.ReadFromJsonAsync(OrchestratorJsonContext.Default.CyberbroStatusResponse, ct).ConfigureAwait(false))?.Complete == true;
+    }
+
+    private static async Task<CyberbroAnalysisReport> ReadResultsAsync(HttpClient client, string analysisId, CancellationToken ct)
+    {
+        using var response = await client.GetAsync($"api/results/{Uri.EscapeDataString(analysisId)}", ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            return FailedReport(analysisId, $"Cyberbro /api/results/{analysisId} returned HTTP {(int)response.StatusCode}: {Truncate(body, 200)}");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+        return ParseResultsDocument(analysisId, document.RootElement);
     }
 
     /// <summary>Reads Cyberbro's answer: one object per indicator, holding one property per engine that was asked.</summary>

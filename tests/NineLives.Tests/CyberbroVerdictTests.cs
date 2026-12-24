@@ -1,5 +1,11 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Cyberbro;
 using Xunit;
 
@@ -92,6 +98,52 @@ public sealed class CyberbroVerdictTests
             [("threatfox", ThreatVerdict.Malicious), ("virustotal", ThreatVerdict.Benign)],
             merged.EngineResults.Select(r => (r.EngineName, r.Verdict)).Order());
         Assert.Empty(merged.UnansweredEngines);
+    }
+
+    /// <summary>Until Cyberbro has stored an analysis, it calls it complete, with no results or as unknown.</summary>
+    [Fact]
+    public async Task AnalysisThatIsNotStoredYet_IsNotMistakenForAnEmptyResult()
+    {
+        var polls = 0;
+        var report = await LookUpAsync(path => (path, ++polls) switch
+        {
+            ("/api/is_analysis_complete/a1", <= 4) => """{"complete":true}""",
+            ("/api/results/a1", 2) => null,
+            ("/api/results/a1", 4) => "[]",
+            ("/api/is_analysis_complete/a1", 5) => """{"complete":false}""",
+            ("/api/is_analysis_complete/a1", _) => """{"complete":true}""",
+            _ => """[{"observable":"a.example","threatfox":{"count":1,"malware_printable":["Lumma"]}}]"""
+        });
+
+        Assert.Equal((true, ThreatVerdict.Malicious), (report.Completed, report.Verdict));
+    }
+
+    [Fact]
+    public async Task AnalysisThatStaysEmpty_IsReportedAsAFailure()
+    {
+        var report = await LookUpAsync(path => path.StartsWith("/api/results", StringComparison.Ordinal) ? "[]" : """{"complete":true}""");
+
+        Assert.False(report.Completed);
+        Assert.Contains("without a result", report.ErrorMessage);
+    }
+
+    /// <param name="answer">Answers a request after the submission, or null for "not found".</param>
+    private static Task<CyberbroAnalysisReport> LookUpAsync(Func<string, string?> answer) =>
+        new CyberbroClient(
+            new Upstream(request => request.Method == HttpMethod.Post ? """{"analysis_id":"a1"}""" : answer(request.RequestUri!.AbsolutePath)),
+            new IocExtractor(),
+            Options.Create(new CyberbroOptions { BaseUrl = "http://cyberbro.test", PollIntervalMs = 100, TimeoutSeconds = 10 }),
+            NullLogger<CyberbroClient>.Instance)
+        { EmptyResultGrace = TimeSpan.FromMilliseconds(300) }.AnalyzeAsync("a.example.com");
+
+    private sealed class Upstream(Func<HttpRequestMessage, string?> answer) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(answer(request) is { } json
+                ? new HttpResponseMessage { Content = new StringContent(json, Encoding.UTF8, "application/json") }
+                : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("""{"error":"Analysis not found."}""") });
     }
 
     private static CyberbroAnalysisReport Parse(string results)
