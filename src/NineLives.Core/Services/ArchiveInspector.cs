@@ -34,8 +34,7 @@ internal static class ArchiveInspector
             var entriesLeft = MaxEntries;
             foreach (var archive in ArchiveFiles.OpenZips(content))
             {
-                // Microsoft Office and OpenDocument
-                var isDocument = archive.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
+                var isDocument = OfficeText.IsDocument(archive);
                 foreach (var entry in archive.Entries.Take(entriesLeft))
                 {
                     listing.Append(Entry(entry.FullName));
@@ -43,7 +42,7 @@ internal static class ArchiveInspector
                     {
                         listing.Append("archive entry is encrypted\n");
                     }
-                    else if (isDocument && OfficeText.IsDocumentPart(entry.FullName))
+                    else if (isDocument && OfficeText.IsDocumentPart(entry.FullName, ArchiveFiles.ReadStart(entry)))
                     {
                         if (bytesLeft <= 0 || budget.IsOutOfTime)
                         {

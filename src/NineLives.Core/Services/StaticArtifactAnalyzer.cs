@@ -35,10 +35,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private readonly IReadOnlyList<StaticYaraRule> _rules;
     private readonly string[] _indicators;
     private readonly SearchValues<string> _indicatorSearch;
+    private readonly Action<Exception>? _onError;
 
-    public StaticArtifactAnalyzer(IIocExtractor iocExtractor)
+    /// <param name="onError">Learns about files that made the analysis fail. The result only says that it did.</param>
+    public StaticArtifactAnalyzer(IIocExtractor iocExtractor, Action<Exception>? onError = null)
         : this(iocExtractor, BuiltInRules)
     {
+        _onError = onError;
     }
 
     internal StaticArtifactAnalyzer(IIocExtractor iocExtractor, IReadOnlyList<StaticYaraRule> rules)
@@ -68,7 +71,40 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     public StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content) => Analyze(fileName, content.ToArray(), depth: 0, new AnalysisBudget());
 
+    /// <summary>
+    /// One file that nobody thought of must not take the results of all others with it, and no server error either: then
+    /// a crafted attachment would keep an email from ever becoming a case.
+    /// </summary>
     private StaticArtifactAnalysisResult Analyze(string fileName, byte[] file, int depth, AnalysisBudget budget)
+    {
+        try
+        {
+            return AnalyzeFile(fileName, file, depth, budget);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _onError?.Invoke(ex);
+            return new StaticArtifactAnalysisResult(
+                FileName: string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : fileName.Trim(),
+                SizeBytes: file.Length,
+                Sha256: Convert.ToHexStringLower(SHA256.HashData(file)),
+                Sha1: Convert.ToHexStringLower(SHA1.HashData(file)),
+                Md5: Convert.ToHexStringLower(MD5.HashData(file)),
+                DetectedFileType: "Unknown Binary",
+                ShannonEntropy: Math.Round(ComputeShannonEntropy(file), 4),
+                IsHighEntropy: false,
+                MatchedRules: [],
+                CarvedIocs: [],
+                Findings: [$"{StoppedFinding} ({ex.GetType().Name}), so everything in it {AnalysisGap.Marker}."],
+                RiskScore: 0,
+                Verdict: ThreatVerdict.Unknown,
+                AnalyzedAtUtc: DateTimeOffset.UtcNow);
+        }
+    }
+
+    internal const string StoppedFinding = "The analysis of this file stopped with an error";
+
+    private StaticArtifactAnalysisResult AnalyzeFile(string fileName, byte[] file, int depth, AnalysisBudget budget)
     {
         // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
         var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
@@ -1160,7 +1196,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     ];
 
     /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>
-    [GeneratedRegex(@"\A\uFEFF?(?:\s|<\?[^>]*>|<!--.*?-->|<![A-Za-z][^>\[]*(?:\[[^\]]*\])?[^>]*>)*<(?:\w+:)?svg\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    [GeneratedRegex(@"\A\uFEFF?(?>\s+|<\?[^>]*>|<!--.*?-->|<![A-Za-z][^>\[]*(?:\[[^\]]*\])?[^>]*>)*<(?:\w+:)?svg\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex SvgRoot();
 
     [GeneratedRegex(@"<(?:!doctype|html|head|body|script|form|iframe|meta|a|svg|\w+:svg)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

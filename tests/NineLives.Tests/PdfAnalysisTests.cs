@@ -147,14 +147,30 @@ public sealed class PdfAnalysisTests
             sample.Replace("/CFM /AESV2", "/CFM /Other", StringComparison.Ordinal),
             sample.Replace("/StrF /StdCF", "/StrF /StdCF /EFF /Other", StringComparison.Ordinal),
             sample.Replace("/P -4", "/P -8", StringComparison.Ordinal),
+            sample.Replace("/R 4", "/R 2", StringComparison.Ordinal),
+            sample.Replace("/O <", "/O #285) /X <", StringComparison.Ordinal),
+            sample.Replace("/O <", "/O (abc /X <", StringComparison.Ordinal),
+            sample.Replace("/Encrypt 8 0 R", "/Encrypt%x\n8 0 R", StringComparison.Ordinal),
             sample.Replace("/ID [<", "/ID [<00", StringComparison.Ordinal)
         ];
 
         Assert.All(files, file => Assert.Contains(_analyzer.Analyze("a.pdf", Encoding.Latin1.GetBytes(file)).Findings, f => f.StartsWith("The PDF is encrypted", StringComparison.Ordinal)));
 
+        // Without the number of an object, its strings cannot be decrypted
+        Assert.Contains(_analyzer.Analyze("a.pdf", Encoding.Latin1.GetBytes(sample.Replace("6 0 obj", "6 0%\nobj", StringComparison.Ordinal))).Findings, AnalysisGap.IsIn);
+
         // Settings in a comment are none
         Assert.DoesNotContain(_analyzer.Analyze("a.pdf", Encoding.Latin1.GetBytes(sample.Replace("/StmF /StdCF", "%/StmF /Identity\n/StmF /StdCF", StringComparison.Ordinal))).Findings, AnalysisGap.IsIn);
     }
+
+    /// <summary>What a filter needs can be in another object, or behind a comment.</summary>
+    [Theory]
+    [InlineData("/DecodeParms 11 0 R", true)]
+    [InlineData("/DecodeParms [11 0 R]", true)]
+    [InlineData("/DecodeParms%x\n<< /Predictor%x\n12 /Columns 4 >>", true)]
+    [InlineData("/Note (100% sure) /Predictor 1", false)]
+    public void FilterWithUnclearParameters_IsNotCalledRead(string parameters, bool isUnclear) =>
+        Assert.Equal(isUnclear, _analyzer.Analyze("a.pdf", Pdf(Stream($"/Type /ObjStm /Filter /FlateDecode {parameters}", Deflate("4 0 << /S /URI >>")))).Findings.Any(AnalysisGap.IsIn));
 
     [Fact]
     public void StreamLeftOutOfTheEncryption_IsReadAsItIs()

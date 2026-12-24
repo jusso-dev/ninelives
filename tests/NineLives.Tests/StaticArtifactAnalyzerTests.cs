@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
+using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
 using Xunit;
@@ -139,6 +140,56 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.zip", [.. Enumerable.Repeat(harmless, 30).SelectMany(z => z)]).Verdict);
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.zip", harmless).Verdict);
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.zip", empty).Verdict);
+    }
+
+    /// <summary>A crafted attachment must not keep the email around it from becoming a case.</summary>
+    [Fact]
+    public void FileThatMakesTheAnalysisFail_IsUnknownAndLeavesTheOthersAlone()
+    {
+        Exception? reported = null;
+        var analyzer = new StaticArtifactAnalyzer(new FailingExtractor(), ex => reported = ex);
+
+        var result = analyzer.Analyze("a.zip", Zip(("bad.txt", "fail here"u8.ToArray()), ("run.js", "new ActiveXObject('WScript.Shell')"u8.ToArray())));
+
+        Assert.IsType<InvalidOperationException>(reported);
+        Assert.Equal(ThreatVerdict.Unknown, result.Attachments!.Single(a => a.FileName == "bad.txt").Verdict);
+        Assert.Contains(result.Attachments!.Single(a => a.FileName == "bad.txt").Findings, f => f.StartsWith(StaticArtifactAnalyzer.StoppedFinding, StringComparison.Ordinal) && AnalysisGap.IsIn(f));
+        Assert.NotEmpty(result.Attachments!.Single(a => a.FileName == "run.js").MatchedRules);
+    }
+
+    private sealed class FailingExtractor : IIocExtractor
+    {
+        private readonly IocExtractor _extractor = new();
+
+        public string Defang(string value) => _extractor.Defang(value);
+
+        public string Refang(string value) => _extractor.Refang(value);
+
+        public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false) =>
+            rawText?.Contains("fail here", StringComparison.Ordinal) == true ? throw new InvalidOperationException("Nobody thought of this.") : _extractor.Extract(rawText, isProgramCode);
+    }
+
+    /// <summary>The list of parts says what each of them is. Its name and that of the main part can be written in any way.</summary>
+    [Theory]
+    [InlineData("[Content_Types].xml", "word/document.rdf", false)]
+    [InlineData("[Content_Types].xml", "mimetype", false)]
+    [InlineData("[Content_Types].xml", "word/document.foo", true)]
+    [InlineData("[content_types].XML", "word/document.xml", true)]
+    public void OfficePart_IsReadWhateverItIsCalled(string list, string name, bool isUtf16)
+    {
+        var part = "<w:document xmlns:w=\"http://x/w\"><w:p><w:r><w:instrText>DDEAUTO cmd.exe \"/c calc\"</w:instrText></w:r></w:p></w:document>";
+        byte[] content = isUtf16 ? [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(part)] : Encoding.UTF8.GetBytes(part);
+
+        Assert.Contains(Analyze("a.docx", Zip((list, "<Types/>"u8.ToArray()), (name, content))).MatchedRules, r => r.RuleId == "NL-YARA-020");
+    }
+
+    [Fact]
+    public void Drawing_BehindManyComments_IsRecognisedQuickly()
+    {
+        var comments = string.Concat(Enumerable.Repeat("<!--a-->", 20_000));
+
+        Assert.Equal("Plain Text", Analyze("a.txt", Encoding.ASCII.GetBytes(comments)).DetectedFileType);
+        Assert.Equal("SVG Image", Analyze("a.txt", Encoding.ASCII.GetBytes($"<?xml version='1.0'?>{comments[..400]}\n<!DOCTYPE svg> <svg>")).DetectedFileType);
     }
 
     [Fact]

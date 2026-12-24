@@ -46,6 +46,7 @@ internal static partial class PdfText
     private sealed class Reader(byte[] file, AnalysisBudget budget)
     {
         private readonly StringBuilder _text = new();
+        private readonly StringBuilder _comments = new();
         private readonly StringBuilder _scripts = new();
         private readonly List<(int Start, string Dictionary, (int, int)? Source)> _media = [];
         private readonly PdfDecryption? _decryption = PdfDecryption.Find(file);
@@ -105,7 +106,7 @@ internal static partial class PdfText
 
         public PdfContents Result()
         {
-            var text = _text.ToString();
+            var text = _text.Append(_comments).ToString();
             budget.Take(text.Length + _scripts.Length);
             return new PdfContents(text, _scripts.ToString(),
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
@@ -151,7 +152,7 @@ internal static partial class PdfText
                 // Everything since the object began. Comments and unknown keys are allowed almost anywhere in it.
                 var before = file.AsSpan(position, keyword - position);
                 var nearby = Encoding.Latin1.GetString(before[Math.Max(0, before.Length - MaxDictionaryLength)..]);
-                var dictionary = DecodeNames(nearby[FindObjectStart(nearby)..]);
+                var dictionary = DecodeNames(WithoutComments(nearby[FindObjectStart(nearby)..]));
                 if (!dictionary.Contains("<<", StringComparison.Ordinal))
                 {
                     if (++_rejectedStreams > MaxStreams)
@@ -268,6 +269,8 @@ internal static partial class PdfText
                 return plain[..Math.Min(plain.Count, limit)].ToArray();
             }
 
+            // The parameters can be somewhere else in the file, and change what comes out
+            var isUnclear = ParametersElsewhere().IsMatch(dictionary);
             isComplete = true;
             foreach (var filter in filters)
             {
@@ -295,6 +298,7 @@ internal static partial class PdfText
                 }
             }
 
+            isComplete &= !isUnclear;
             return data[..Math.Min(data.Count, limit)].ToArray();
         }
 
@@ -337,10 +341,11 @@ internal static partial class PdfText
                 var current = (char)source[i];
                 if (current == '%')
                 {
-                    // A comment. A parenthesis in it does not begin a string.
+                    // A comment. A parenthesis in it does not begin a string, and it does not separate what belongs together.
                     var end = source[i..].IndexOfAny((byte)'\r', (byte)'\n');
                     var comment = end < 0 ? source[i..] : source.Slice(i, end);
-                    _text.Append(Encoding.Latin1.GetString(comment)).Append('\n');
+                    _comments.Append(Encoding.Latin1.GetString(comment)).Append('\n');
+                    _text.Append(' ');
                     i += Math.Max(1, comment.Length);
                     continue;
                 }
@@ -397,7 +402,9 @@ internal static partial class PdfText
                 {
                     if (isInFile && current == 'o' && _decryption is not null && source[i..].StartsWith("obj"u8))
                     {
+                        // Without its number, nothing in it can be decrypted
                         _object = ReadObjectNumber(source[..i]);
+                        _isUnreadable |= _object is null && !source[..i].EndsWith("end"u8);
                         _settings += _object?.Number == _decryption.ObjectNumber ? 1 : 0;
                     }
 
@@ -419,7 +426,9 @@ internal static partial class PdfText
 
             _workLeft -= StringWork;
             var plain = _workLeft < 0 ? null : _decryption.Decrypt(value, _object.Value, isString: true);
-            _isUnreadable |= plain is null && name != "/Contents";
+
+            // Not every cipher notices a wrong key, but an address or a script in control characters is none
+            _isUnreadable |= plain is null ? name != "/Contents" : name is "/URI" or "/JS" or "/F" && plain is not ([0xFE, 0xFF, ..] or [0xFF, 0xFE, ..]) && !LooksLikeText(plain);
             return plain ?? value;
         }
 
@@ -596,6 +605,38 @@ internal static partial class PdfText
         text.Append("(\n").Append(string.Concat(decoded.Select(ch => char.IsControl(ch) ? ' ' : ch))).Append("\n)");
     }
 
+    /// <summary>A comment is allowed between any two words, also between a key and its value.</summary>
+    private static string WithoutComments(string dictionary)
+    {
+        if (!dictionary.Contains('%'))
+        {
+            return dictionary;
+        }
+
+        var text = new StringBuilder(dictionary.Length);
+        var depth = 0;
+        for (var i = 0; i < dictionary.Length; i++)
+        {
+            var current = dictionary[i];
+            if (current == '%' && depth == 0)
+            {
+                var end = dictionary.AsSpan(i).IndexOfAny('\r', '\n');
+                text.Append(' ');
+                i = end < 0 ? dictionary.Length : i + end;
+                continue;
+            }
+
+            depth = Math.Max(0, depth + (current == '(' ? 1 : current == ')' ? -1 : 0));
+            text.Append(current);
+            if (current == '\\' && i + 1 < dictionary.Length)
+            {
+                text.Append(dictionary[++i]);
+            }
+        }
+
+        return text.ToString();
+    }
+
     internal static string DecodeNames(string value) => !value.Contains('#')
         ? value
         : EscapedNameCharacter().Replace(value, m => ((char)int.Parse(m.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
@@ -624,6 +665,9 @@ internal static partial class PdfText
 
     [GeneratedRegex(@"/Name\s*/(\w+)", RegexOptions.CultureInvariant)]
     private static partial Regex CryptFilterName();
+
+    [GeneratedRegex(@"/(?:DecodeParms|DP)\s*\[?\s*(?:null\s+)*\d+\s+\d+\s+R", RegexOptions.CultureInvariant)]
+    private static partial Regex ParametersElsewhere();
 
     [GeneratedRegex(@"/Predictor\s+(?:[2-9]|1\d)", RegexOptions.CultureInvariant)]
     private static partial Regex Predictor();

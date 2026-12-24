@@ -121,6 +121,12 @@ public static partial class SecurityLogMessages
         Level = LogLevel.Warning,
         Message = "Refused {Method} {Path} from {ClientIp}: unfinished requests already hold the memory set aside for request bodies.")]
     public static partial void RequestBodyBudgetExhausted(ILogger logger, string method, string path, string clientIp);
+
+    [LoggerMessage(
+        EventId = 1021,
+        Level = LogLevel.Error,
+        Message = "The analysis of a file stopped with an error, so it is reported as unknown. Please report this as a bug.")]
+    public static partial void FileAnalysisFailed(ILogger logger, Exception exception);
 }
 
 /// <summary>
@@ -131,6 +137,9 @@ public static partial class Redactor
 {
     private const int DefaultMaxLength = 512;
 
+    // Parts of an anonymous request get here, which can be a thousand times as long as what is logged of them
+    private const int MaxInputLength = 16 * 1024;
+
     [GeneratedRegex(@"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*", RegexOptions.CultureInvariant)]
     private static partial Regex AuthSchemeTokenRegex();
 
@@ -140,7 +149,7 @@ public static partial class Redactor
     private static partial Regex KeyValueSecretRegex();
 
     [GeneratedRegex(
-        @"(?is)<(?:[a-zA-Z0-9_-]+:)?(?:Response|Assertion|AuthnRequest|Signature|EncryptedAssertion)\b[\s\S]*?</(?:[a-zA-Z0-9_-]+:)?(?:Response|Assertion|AuthnRequest|Signature|EncryptedAssertion)>",
+        @"(?is)<(?:[a-zA-Z0-9_-]+:)?(?:Response|Assertion|AuthnRequest|Signature|EncryptedAssertion)\b(?:[\s\S]*?</(?:[a-zA-Z0-9_-]+:)?(?:Response|Assertion|AuthnRequest|Signature|EncryptedAssertion)>|[\s\S]*)",
         RegexOptions.CultureInvariant)]
     private static partial Regex SamlXmlBlobRegex();
 
@@ -150,7 +159,7 @@ public static partial class Redactor
     private static partial Regex SamlParamRegex();
 
     [GeneratedRegex(
-        @"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----",
+        @"-----BEGIN [A-Z0-9 ]+-----(?:[\s\S]*?-----END [A-Z0-9 ]+-----|[\s\S]*)",
         RegexOptions.CultureInvariant)]
     private static partial Regex PemBlockRegex();
 
@@ -165,7 +174,8 @@ public static partial class Redactor
             return string.Empty;
         }
 
-        var result = SamlXmlBlobRegex().Replace(input, "[REDACTED_SAML_XML]");
+        // What has no end, or loses it here, is redacted as a whole
+        var result = SamlXmlBlobRegex().Replace(input.Length > MaxInputLength ? input[..MaxInputLength] : input, "[REDACTED_SAML_XML]");
         result = PemBlockRegex().Replace(result, "[REDACTED_PEM]");
         result = SamlParamRegex().Replace(result, "$1=[REDACTED]");
         result = AuthSchemeTokenRegex().Replace(result, "$1 [REDACTED]");

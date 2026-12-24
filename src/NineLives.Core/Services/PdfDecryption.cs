@@ -137,6 +137,11 @@ internal sealed partial class PdfDecryption
         }
 
         var revision = settings.Number("R") ?? 0;
+        if (version == 4 && revision != 4)
+        {
+            return null;
+        }
+
         var length = revision < 3 ? 5 : version == 4 ? 16 : (int)Math.Clamp((settings.Number("Length") ?? 40) / 8, 5L, 16L);
         var permissionBytes = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(permissionBytes, unchecked((int)permissions));
@@ -333,7 +338,8 @@ internal sealed partial class PdfDecryption
             After(name) is { } value && long.TryParse(value.AsSpan(0, value.AsSpan().IndexOfAnyExcept("-0123456789") is var end and >= 0 ? end : value.Length), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ? number : null;
 
         public byte[]? Text(string name) =>
-            After(name) is ['(', .. var value] && int.TryParse(value.AsSpan(0, value.IndexOf(')', StringComparison.Ordinal)), NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? Strings[index] : null;
+            After(name) is ['(', .. var value] && value.IndexOf(')', StringComparison.Ordinal) is var end and > 0 &&
+            int.TryParse(value.AsSpan(0, end), NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < Strings.Count ? Strings[index] : null;
 
         /// <summary>Looks up the filter that streams or strings go through. Returns null for one that is not known.</summary>
         public Cipher? CipherOf(string use)

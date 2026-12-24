@@ -21,6 +21,9 @@ using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 using NineLives.Security.Saml;
 
+// All expressions are meant to be fast on any input. Should one not be, it must not hold a processor for good.
+AppContext.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromSeconds(10));
+
 // Container health probe: the chiseled image has no shell or curl, so the binary checks itself.
 if (args is ["--healthcheck"])
 {
@@ -153,7 +156,11 @@ builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
 builder.Services.AddSingleton<ISsrfGuard, SsrfGuard>();
 builder.Services.AddSingleton<IIndicatorPolicy, IndicatorPolicy>();
 builder.Services.AddSingleton<IPhishingInspector, PhishingInspector>();
-builder.Services.AddSingleton<IStaticArtifactAnalyzer, StaticArtifactAnalyzer>();
+builder.Services.AddSingleton<IStaticArtifactAnalyzer>(services =>
+{
+    var logger = services.GetRequiredService<ILogger<StaticArtifactAnalyzer>>();
+    return new StaticArtifactAnalyzer(services.GetRequiredService<IIocExtractor>(), ex => SecurityLogMessages.FileAnalysisFailed(logger, ex));
+});
 builder.Services.AddSingleton<IAuditHashChain, AuditHashChain>();
 
 // Enterprise security & Native AOT SAML 2.0 services

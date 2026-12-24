@@ -405,6 +405,18 @@ public sealed class SamlAndSecurityTests
     // Redactor.Sanitize Tests
     // =========================================================================
 
+    /// <summary>Parts of a sign-in get into the log before anyone has checked who sent it.</summary>
+    [Theory]
+    [InlineData("-----BEGIN PRIVATE KEY-----MIIEvQ", "[REDACTED_PEM]")]
+    [InlineData("<saml:Assertion ID='x'>secret", "[REDACTED_SAML_XML]")]
+    public void Redactor_Sanitize_TakesLittleTimeAndHidesWhatHasNoEnd(string part, string expected)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Equal($"a {expected}", Redactor.Sanitize($"a {string.Concat(Enumerable.Repeat(part, 200_000))}"));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"took {clock.Elapsed}");
+    }
+
     [Fact]
     public void Redactor_Sanitize_StripsSecretsTokensPemKeysAndRawSamlXml()
     {

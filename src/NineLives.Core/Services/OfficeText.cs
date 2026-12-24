@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -13,9 +14,18 @@ internal static partial class OfficeText
     // Real documents stay below 100. The reader needs memory for every open element.
     private const int MaxDepth = 1000;
 
-    /// <summary>The main part can have any name, so every XML part counts.</summary>
-    public static bool IsDocumentPart(string name) =>
-        name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".rels", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vml", StringComparison.OrdinalIgnoreCase);
+    /// <summary>True for Microsoft Office and OpenDocument files. Names of parts are not case-sensitive.</summary>
+    public static bool IsDocument(ZipArchive archive) =>
+        archive.Entries.Any(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase) || e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A list in the document says what each part is, and the main part can have any name. So every XML part counts.</summary>
+    /// <param name="start">The first bytes of the part, in any encoding.</param>
+    public static bool IsDocumentPart(string name, ReadOnlySpan<byte> start) =>
+        Path.GetExtension(name).ToLowerInvariant() is ".xml" or ".rels" or ".vml" || IsMarkup(start);
+
+    /// <summary>True when the first character is an opening angle bracket.</summary>
+    public static bool IsMarkup(ReadOnlySpan<byte> start) =>
+        start.TrimStart((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF, 0xFF, 0xFE, 0, (byte)' ', (byte)'\r', (byte)'\n', (byte)'\t']).StartsWith("<"u8);
 
     /// <param name="listing">Receives commands and external parts, one per line, in a form the detection rules can match.</param>
     /// <param name="targets">Receives the addresses of external parts.</param>

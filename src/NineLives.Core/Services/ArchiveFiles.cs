@@ -187,7 +187,7 @@ internal static class ArchiveFiles
             case Zip or OfficeDocument:
                 foreach (var zip in OpenZips(archive))
                 {
-                    var isDocument = zip.Entries.Any(e => e.FullName is "[Content_Types].xml" or "content.xml");
+                    var isDocument = OfficeText.IsDocument(zip);
                     foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0))
                     {
                         // The parts of a document are read as a whole elsewhere. Anything else in it is a file of its own.
@@ -332,30 +332,33 @@ internal static class ArchiveFiles
         {
             case ".xml" or ".rels" or ".vml" or ".rdf":
                 return true;
-            case "" when entry.Name == "mimetype":
-                return true;
-            case ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp":
-                try
-                {
-                    using var stream = entry.Open();
-                    var start = new byte[8];
-                    var length = stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
-                    return !StartsLikeAFile(start.AsSpan(0, length));
-                }
-                catch (Exception ex) when (IsDamage(ex))
-                {
-                    return false;
-                }
-
+            case ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" or "":
+                var start = ReadStart(entry);
+                return !StartsLikeAFile(start) && !OfficeText.IsMarkup(start);
             default:
                 return false;
         }
     }
 
-    /// <summary>OLE objects, archives, programs, PDF and RTF files, and markup.</summary>
+    /// <summary>Returns nothing for a file that cannot be read.</summary>
+    public static byte[] ReadStart(ZipArchiveEntry entry)
+    {
+        try
+        {
+            using var stream = entry.Open();
+            var start = new byte[16];
+            return start[..stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false)];
+        }
+        catch (Exception ex) when (IsDamage(ex))
+        {
+            return [];
+        }
+    }
+
+    /// <summary>OLE objects, archives, programs, and PDF and RTF files.</summary>
     private static bool StartsLikeAFile(ReadOnlySpan<byte> start) =>
         start.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]) || start.StartsWith("PK"u8) || start.StartsWith("MZ"u8) ||
-        start.StartsWith("%PDF"u8) || start.StartsWith("{\\rt"u8) || start.TrimStart((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF, 0xFF, 0xFE, (byte)' ', (byte)'\r', (byte)'\n', (byte)'\t']).StartsWith("<"u8);
+        start.StartsWith("%PDF"u8) || start.StartsWith("{\\rt"u8);
 
     private static ArchivedFile ReadContent(string name, Func<Stream>? open, AnalysisBudget budget)
     {
