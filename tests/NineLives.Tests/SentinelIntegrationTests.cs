@@ -140,7 +140,7 @@ public sealed class SentinelIntegrationTests
         await store.SaveCaseAsync(MaliciousCase());
 
         var chamber = await factory.Services.GetRequiredService<INekoChamberOrchestrator>()
-            .LaunchChamberAsync("CASE-1", null, null, NekoBrowserProfile.Firefox, 5, "operator@corp.local");
+            .LaunchChamberAsync("CASE-1", null, null, NekoBrowserProfile.Firefox, 5, TestActor.Named("operator@corp.local"));
 
         Assert.Equal(chamber.ChamberId, Assert.Single((await store.GetCaseAsync("CASE-1"))!.Chambers).ChamberId);
     }
@@ -166,7 +166,7 @@ public sealed class SentinelIntegrationTests
         "inc-1", 1, "Suspicious domain", null, "High", "sub", "rg", "ws", [new SentinelEntityDto("DnsResolution", domain)]);
 
     private static InvestigationCase MaliciousCase(params ExtractedIoc[] iocs) => new(
-        "CASE-1", "Phish", "MicrosoftSentinel", "inc-1", 1, "sub", "rg", "ws", "High", "Open", "a",
+        "CASE-1", "Phish", "MicrosoftSentinel", "inc-1", 1, "sub", "rg", "ws", "High", CaseStatus.Open, "a",
         DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 90, ThreatVerdict.Malicious, "raw", iocs, [], [], null, []);
 
     /// <summary>Entra ID and the Sentinel management API, as documented.</summary>

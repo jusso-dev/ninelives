@@ -341,6 +341,77 @@ public static class NineLivesEndpoints
             return Results.Ok(cases.Select(c => c.WithoutChamberAccessUrls()).ToList());
         });
 
+        app.MapGet("/api/v1/cases/queue", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            IIocExtractor iocExtractor,
+            string? status,
+            string? assignedTo,
+            string? verdict,
+            string? q,
+            string? sort,
+            int? limit,
+            int? offset,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (!TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict))
+            {
+                return Results.Json(
+                    new ErrorResponse("ValidationError", "Unknown status or verdict filter."),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var response = await store.QueryCasesAsync(
+                new CaseQuery(
+                    Statuses: statuses,
+                    AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal!.Email : assignedTo,
+                    Unassigned: string.Equals(assignedTo, "none", StringComparison.OrdinalIgnoreCase),
+                    Verdict: parsedVerdict,
+                    // Analysts paste indicators defanged, but they are stored as they were seen.
+                    Search: q is null ? null : iocExtractor.Refang(q),
+                    MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase),
+                    Limit: limit ?? 50,
+                    Offset: offset ?? 0),
+                ct);
+            return Results.Ok(response with { Cases = response.Cases.Select(c => c.WithoutChamberAccessUrls()).ToList() });
+        });
+
+        app.MapPatch("/api/v1/cases/{caseId}", async (
+            HttpContext http,
+            string caseId,
+            UpdateCaseRequest request,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var updated = await workflow.UpdateCaseAsync(caseId, request, principal!, http.GetClientIp(), ct);
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("CaseChanged", ex.Message),
+                    NineLivesJsonContext.Default.ErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+        });
+
         app.MapGet("/api/v1/cases/{caseId}", async (
             HttpContext http,
             string caseId,
@@ -570,7 +641,7 @@ public static class NineLivesEndpoints
                     sampleSha256: request.SampleSha256,
                     profile: request.BrowserProfile,
                     ttlMinutes: request.TtlMinutes,
-                    actor: principal!.Email,
+                    actor: AuditActor.From(principal!, http.GetClientIp()),
                     ct: ct);
 
                 return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber.WithoutAccessUrl());
@@ -682,7 +753,7 @@ public static class NineLivesEndpoints
                 ? "Manual analyst burn"
                 : request.Reason.Trim();
 
-            var burned = await orchestrator.BurnChamberAsync(chamberId, reason, principal!.Email, ct);
+            var burned = await orchestrator.BurnChamberAsync(chamberId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
             return burned is null
                 ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
                 : Results.Ok(burned.WithoutAccessUrl());
@@ -709,7 +780,7 @@ public static class NineLivesEndpoints
                 var quarantined = await orchestrator.QuarantineChamberAsync(
                     chamberId,
                     reason,
-                    principal!.Email,
+                    AuditActor.From(principal!, http.GetClientIp()),
                     request?.TerminateUpstreamSession ?? false,
                     ct);
 
@@ -747,7 +818,7 @@ public static class NineLivesEndpoints
                 var released = await orchestrator.ReleaseChamberAsync(
                     chamberId,
                     reason,
-                    principal!.Email,
+                    AuditActor.From(principal!, http.GetClientIp()),
                     ct);
 
                 return released is null
@@ -1441,6 +1512,37 @@ public static class NineLivesEndpoints
 
         var sep = accessUrl.Contains('?') ? "&" : "?";
         return $"{accessUrl}{sep}token={encodedToken}";
+    }
+
+    /// <summary>Accepts one status, <c>active</c> for everything still to be worked, or <c>all</c>.</summary>
+    private static bool TryParseStatuses(string? value, out IReadOnlyList<CaseStatus>? statuses)
+    {
+        statuses = string.Equals(value, "active", StringComparison.OrdinalIgnoreCase) ? [CaseStatus.Open, CaseStatus.InProgress] : null;
+        if (statuses is not null || !TryParseOptional<CaseStatus>(value, out var status))
+        {
+            return statuses is not null;
+        }
+
+        statuses = status is { } single ? [single] : null;
+        return true;
+    }
+
+    private static bool TryParseOptional<TEnum>(string? value, out TEnum? parsed)
+        where TEnum : struct, Enum
+    {
+        parsed = null;
+        if (string.IsNullOrWhiteSpace(value) || string.Equals(value, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!Enum.TryParse<TEnum>(value, ignoreCase: true, out var result) || !Enum.IsDefined(result))
+        {
+            return false;
+        }
+
+        parsed = result;
+        return true;
     }
 
     private static bool IsSafeRelativePath(string? path)

@@ -73,7 +73,7 @@ public sealed class OrchestratorTests
             SentinelResourceGroup: "rg-secops",
             SentinelWorkspaceName: "ws-sentinel",
             Severity: "High",
-            Status: "Open",
+            Status: CaseStatus.Open,
             CreatedBy: "analyst@corp.local",
             CreatedAtUtc: now,
             UpdatedAtUtc: now,
@@ -209,7 +209,7 @@ public sealed class OrchestratorTests
                 sampleSha256: null,
                 profile: NekoBrowserProfile.Firefox,
                 ttlMinutes: 10,
-                actor: "operator@corp.local"));
+                actor: TestActor.Named("operator@corp.local")));
         Assert.Contains("SSRF", ssrfEx.Message, StringComparison.OrdinalIgnoreCase);
 
         // 2. Launch 2 chambers up to MaxConcurrentChambers and verify non-overlapping UDP port blocks
@@ -219,7 +219,7 @@ public sealed class OrchestratorTests
             sampleSha256: null,
             profile: NekoBrowserProfile.Firefox,
             ttlMinutes: 10,
-            actor: "operator@corp.local");
+            actor: TestActor.Named("operator@corp.local"));
 
         var chamber2 = await orchestrator.LaunchChamberAsync(
             caseId: "CASE-2",
@@ -227,7 +227,7 @@ public sealed class OrchestratorTests
             sampleSha256: null,
             profile: NekoBrowserProfile.Chromium,
             ttlMinutes: 10,
-            actor: "operator@corp.local");
+            actor: TestActor.Named("operator@corp.local"));
 
         Assert.Equal(ChamberStatus.Running, chamber1.Status);
         Assert.Equal(ChamberStatus.Running, chamber2.Status);
@@ -245,11 +245,11 @@ public sealed class OrchestratorTests
                 sampleSha256: null,
                 profile: NekoBrowserProfile.TorBrowser,
                 ttlMinutes: 10,
-                actor: "operator@corp.local"));
+                actor: TestActor.Named("operator@corp.local")));
         Assert.Contains("Maximum concurrent detonation chambers", quotaEx.Message);
 
         // 4. Burn chamber1 explicitly
-        var burned1 = await orchestrator.BurnChamberAsync(chamber1.ChamberId, "Analyst done", "operator@corp.local");
+        var burned1 = await orchestrator.BurnChamberAsync(chamber1.ChamberId, "Analyst done", TestActor.Named("operator@corp.local"));
         Assert.NotNull(burned1);
         Assert.Equal(ChamberStatus.Burned, burned1!.Status);
         Assert.Equal("Analyst done", burned1.BurnReason);
@@ -265,7 +265,7 @@ public sealed class OrchestratorTests
             sampleSha256: null,
             profile: NekoBrowserProfile.Firefox,
             ttlMinutes: 30,
-            actor: "operator@corp.local");
+            actor: TestActor.Named("operator@corp.local"));
 
         var reaped = await orchestrator.ReapExpiredChambersAsync();
         Assert.Equal(1, reaped);
@@ -380,7 +380,7 @@ public sealed class OrchestratorTests
                 sampleSha256: null,
                 profile: NekoBrowserProfile.Firefox,
                 ttlMinutes: 15,
-                actor: "operator@corp.local"));
+                actor: TestActor.Named("operator@corp.local")));
         Assert.Empty(seenEndpoints);
 
         // 2. Launch Firefox chamber -> auto-discovers img-ff-001, requests Kasm session, polls until running
@@ -390,7 +390,7 @@ public sealed class OrchestratorTests
             sampleSha256: null,
             profile: NekoBrowserProfile.Firefox,
             ttlMinutes: 15,
-            actor: "operator@corp.local");
+            actor: TestActor.Named("operator@corp.local"));
 
         Assert.Equal(ChamberStatus.Running, chamber.Status);
         Assert.Equal("kasm-sess-998877", chamber.ContainerId);
@@ -406,7 +406,7 @@ public sealed class OrchestratorTests
         var quarantined = await orchestrator.QuarantineChamberAsync(
             chamber.ChamberId,
             "Suspected lateral movement during triage",
-            "admin@corp.local",
+            TestActor.Named("admin@corp.local"),
             terminateUpstreamSession: false);
         Assert.NotNull(quarantined);
         Assert.Equal(ChamberStatus.Quarantined, quarantined!.Status);
@@ -417,13 +417,13 @@ public sealed class OrchestratorTests
         var released = await orchestrator.ReleaseChamberAsync(
             chamber.ChamberId,
             "Forensic hold cleared",
-            "admin@corp.local");
+            TestActor.Named("admin@corp.local"));
         Assert.NotNull(released);
         Assert.Equal(ChamberStatus.Running, released!.Status);
         Assert.Null(released.QuarantinedBy);
 
         // 3. Burn chamber -> invokes POST /api/public/destroy_kasm
-        var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "Triage complete", "operator@corp.local");
+        var burned = await orchestrator.BurnChamberAsync(chamber.ChamberId, "Triage complete", TestActor.Named("operator@corp.local"));
         Assert.NotNull(burned);
         Assert.Equal(ChamberStatus.Burned, burned!.Status);
         Assert.Equal("kasm-sess-998877", destroyedKasmId);
@@ -462,7 +462,7 @@ public sealed class OrchestratorTests
             sampleSha256: null,
             profile: NekoBrowserProfile.Chromium,
             ttlMinutes: 10,
-            actor: "operator@corp.local");
+            actor: TestActor.Named("operator@corp.local"));
 
         Assert.StartsWith("kasm-dryrun-", ch1.ContainerId);
         Assert.Contains("/#/connect/kasm/", ch1.AccessUrl);
@@ -474,7 +474,7 @@ public sealed class OrchestratorTests
                 sampleSha256: null,
                 profile: NekoBrowserProfile.Firefox,
                 ttlMinutes: 10,
-                actor: "operator@corp.local"));
+                actor: TestActor.Named("operator@corp.local")));
 
         await store.SaveChamberAsync(ch1 with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-2) });
         var reaped = await orchestrator.ReapExpiredChambersAsync();
@@ -701,7 +701,7 @@ public sealed class OrchestratorTests
             SentinelResourceGroup: "rg-soc",
             SentinelWorkspaceName: "ws-sentinel",
             Severity: "High",
-            Status: "Open",
+            Status: CaseStatus.Open,
             CreatedBy: "sentinel-soar@azure.local",
             CreatedAtUtc: now,
             UpdatedAtUtc: now,

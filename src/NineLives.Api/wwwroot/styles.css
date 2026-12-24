@@ -2148,9 +2148,15 @@ th {
   align-items: center;
   gap: 0.25rem;
   padding: 0 var(--space-md);
-  background-color: var(--color-surface-subtle);
   border-bottom: 1px solid var(--color-border);
   overflow-x: auto;
+  /* A shadow at the edge while more tabs are out of view. The covers scroll with the tabs and hide it at either end. */
+  background:
+    linear-gradient(to right, var(--color-surface-subtle) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-surface-subtle) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, rgba(9, 30, 66, 0.18), transparent) left / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, rgba(9, 30, 66, 0.18), transparent) right / 0.75rem 100% no-repeat scroll,
+    var(--color-surface-subtle);
 }
 
 .drawer-tab {
@@ -2398,6 +2404,58 @@ th {
   cursor: not-allowed;
 }
 
+.table-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-height: 2.25rem;
+  margin-top: var(--space-2xs);
+}
+
+/* Case ownership, closing and timeline */
+.case-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10rem auto;
+  gap: var(--space-xs);
+  align-items: end;
+}
+
+.case-controls .btn {
+  min-height: var(--control-height);
+}
+
+.drawer-section-title:focus {
+  outline: none;
+}
+
+.drawer-section-title:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-list li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.84rem;
+}
+
+.activity-list li:last-child {
+  border-bottom: 0;
+}
+
+.activity-comment {
+  margin: 0.3rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .block-confirm {
   display: flex;
   flex-direction: column;
@@ -2441,6 +2499,66 @@ th {
 }
 
 @media (max-width: 40rem) {
+  .case-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .case-controls .field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Hidden visually but still read out. The fixed size keeps its columns from widening the page. */
+  .queue-table thead {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .queue-table,
+  .queue-table tbody {
+    display: block;
+  }
+
+  .queue-table tr.is-clickable {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.4rem 0.6rem;
+    align-items: center;
+    padding: var(--space-xs);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .queue-table tr.is-clickable td {
+    display: none;
+    padding: 0;
+    border: 0;
+  }
+
+  .queue-table tr.is-clickable .queue-title {
+    display: block;
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+
+  .queue-table tr.is-clickable :is(.queue-verdict, .queue-risk, .queue-status, .queue-assignee, .queue-action) {
+    display: block;
+  }
+
+  .queue-table tr.is-clickable .queue-verdict {
+    grid-column: 1;
+  }
+
+  .queue-table tr.is-clickable .queue-risk {
+    grid-column: 2 / -1;
+  }
+
+  .queue-table tr.is-clickable .queue-assignee {
+    overflow-wrap: anywhere;
+  }
+
   .sightings-table thead {
     position: absolute;
     clip-path: inset(50%);

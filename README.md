@@ -148,6 +148,8 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 | `GET /api/v1/cases` | `SocViewer`+ | Lists investigation cases with risk scores, verdicts, and linked chambers. |
 | `POST /api/v1/cases` | `SocAnalyst`+ | Creates a case, extracts IOCs, runs phishing inspection and Cyberbro enrichment, optionally launches a chamber (`DetonationOperator`+). |
 | `GET /api/v1/cases/{caseId}` | `SocViewer`+ | Retrieves full case dossier including Cyberbro report, phishing telemetry, artefact analyses, and chambers. |
+| `GET /api/v1/cases/queue` | `SocViewer`+ | Searches and filters every case by status, assignee, verdict or indicator. |
+| `PATCH /api/v1/cases/{caseId}` | `SocAnalyst`+ | Assigns, annotates, closes or reopens a case, with conflict detection. |
 | `POST /api/v1/inspect/url` | `SocAnalyst`+ | SSRF-guarded pre-flight phishing URL and TLS inspection. |
 | `POST /api/v1/enrich/cyberbro` | `SocAnalyst`+ | Extracts IOCs and queries the internal Cyberbro CTI engine. |
 | `GET /cyberbro` | `SocAnalyst`+ (`enrich:cyberbro`) | RBAC-gated live proxy to the air-gapped Cyberbro interactive workbench (with dry-run fallback when disabled). |

@@ -37,8 +37,8 @@ public static class StixBundleBuilder
             json.WriteString("identity_class", "system");
             json.WriteEndObject();
 
-            // Indicators assert malicious activity, so benign and unknown cases export their report only.
-            if (investigationCase.Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious)
+            // Indicators assert malicious activity, so other cases export their report only.
+            if (investigationCase.AssertsMaliciousActivity)
             {
                 foreach (var ioc in investigationCase.ExtractedIocs)
                 {

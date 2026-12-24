@@ -929,4 +929,75 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
     await expect(page).toHaveURL(`${E2E_BASE_URL}${casePath}`);
   });
+
+  test('Journey 14 — Analyst Takes, Annotates and Closes a Case, and an Expired Session Is Obvious', async ({ page }) => {
+    const analyst = { email: 'case.owner@contoso.com', displayName: 'Case Owner', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST] };
+    await loginViaSamlPost(page, E2E_BASE_URL, analyst);
+    const title = 'Supplier invoice lure';
+    await page.request.post('/api/v1/cases', {
+      headers: { 'X-Requested-With': 'NineLives' },
+      data: { title, rawInput: 'https://supplier-invoice.sbs/pay', severity: 'High', runCyberbro: false, runPhishingInspection: false }
+    });
+
+    // Search covers indicators, including ones pasted defanged
+    const row = page.getByTestId('cases-body').locator('tr', { hasText: title });
+    await page.fill('#caseFilter', 'supplier-invoice[.]sbs');
+    await expect(row).toContainText('Unassigned');
+    await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
+    await row.getByTestId('inspect-case-btn').click();
+
+    const drawer = page.getByTestId('case-detail-drawer');
+    await drawer.getByTestId('case-take-btn').click();
+    await expect(row).toContainText('case.owner@contoso.com');
+    await expect(row).toContainText('In progress');
+
+    await drawer.getByTestId('drawer-tab-activity').click();
+    await drawer.getByTestId('case-note-form').getByLabel('Note').fill('Supplier confirmed it was not them.');
+    await drawer.getByTestId('case-note-btn').click();
+    await expect(drawer.getByTestId('case-activity')).toContainText('Supplier confirmed it was not them.');
+
+    // Closing needs a classification and an explanation, and looking something up does not lose either
+    await drawer.getByTestId('drawer-tab-overview').click();
+    await drawer.getByTestId('case-close-btn').click();
+    const closeForm = drawer.getByTestId('case-close-form');
+    await closeForm.getByTestId('case-close-confirm-btn').click();
+    await expect(closeForm).toBeVisible();
+    await closeForm.getByLabel('Classification').selectOption('TruePositive');
+    await closeForm.getByLabel('What did you find?').fill('Credential phishing, two users reset.');
+    await drawer.getByTestId('drawer-tab-indicators').click();
+    await drawer.getByTestId('drawer-tab-overview').click();
+    await expect(closeForm.getByLabel('Classification')).toHaveValue('TruePositive');
+    await expect(closeForm.getByLabel('What did you find?')).toHaveValue('Credential phishing, two users reset.');
+    await closeForm.getByTestId('case-close-confirm-btn').click();
+    await expect(drawer.getByTestId('case-resolution')).toContainText('Credential phishing, two users reset.');
+    await expect(page.locator('#caseResolutionHeading')).toBeFocused();
+
+    // Closed cases leave the active queue and stay findable
+    await expect(row).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.selectOption('#caseStatusFilter', 'Closed');
+    await expect(row).toContainText('Closed');
+
+    // A colleague's change made while the case was open is not overwritten
+    await row.getByTestId('inspect-case-btn').click();
+    await expect(drawer.getByTestId('case-reopen-btn')).toBeVisible();
+    const casePath = new URL(page.url()).pathname;
+    await page.request.patch(`/api/v1${casePath}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { comment: 'Second look done.' } });
+    await drawer.getByTestId('case-reopen-btn').click();
+    await expect(page.locator('#toastRegion')).toContainText('changed this case while you had it open');
+    await expect(drawer.getByTestId('case-resolution')).toBeVisible();
+
+    // When the session ends, the console says so instead of showing old data, and sign-in returns to the case and draft
+    await drawer.getByTestId('drawer-tab-activity').click();
+    await expect(drawer.getByTestId('case-activity')).toContainText('Second look done.');
+    await drawer.getByTestId('case-note-form').getByLabel('Note').fill('Unsaved thought');
+    await page.context().clearCookies();
+    await drawer.getByTestId('case-note-btn').click();
+    await expect(page.getByTestId('auth-gate')).toContainText('Your unsaved text is kept in this tab');
+    await expect(page.getByTestId('soc-workspace')).toBeHidden();
+    await expect(page.getByTestId('saml-login-btn')).toHaveAttribute('href', `/saml/login?relayState=${encodeURIComponent(casePath)}`);
+    await loginViaSamlPost(page, E2E_BASE_URL, { ...analyst, relayState: casePath });
+    await drawer.getByTestId('drawer-tab-activity').click();
+    await expect(drawer.getByTestId('case-note-form').getByLabel('Note')).toHaveValue('Unsaved thought');
+  });
 });

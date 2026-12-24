@@ -22,8 +22,8 @@ const rows: PermissionRow[] = [
   {
     permission: 'cases:read',
     category: 'Cases',
-    description: 'List investigation cases, filter by verdict, and open the 4-tab Case Inspector drawer.',
-    endpoints: 'GET /api/v1/cases, GET /api/v1/cases/{id}',
+    description: 'Search and filter the case queue, and open the Case Inspector.',
+    endpoints: 'GET /api/v1/cases, GET /api/v1/cases/queue, GET /api/v1/cases/{id}',
     roles: ['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {
@@ -31,6 +31,13 @@ const rows: PermissionRow[] = [
     category: 'Cases',
     description: 'Create new investigation cases via Phishing & IoC Triage workbench or Guided Demo.',
     endpoints: 'POST /api/v1/cases (without chamber launch)',
+    roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
+  },
+  {
+    permission: 'cases:update',
+    category: 'Cases',
+    description: 'Take, assign, annotate, close and reopen cases, and change their severity.',
+    endpoints: 'PATCH /api/v1/cases/{id}',
     roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {

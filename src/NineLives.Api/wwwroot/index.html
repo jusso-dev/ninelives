@@ -655,10 +655,22 @@
             <header class="deck-head">
               <span class="section-eyebrow">Incident Queue</span>
               <h2>Investigation Cases</h2>
-              <p class="deck-sub">Select any case row to open the tabbed Case Inspector with IoCs, phishing telemetry, artefact rules, and Sentinel actions.</p>
+              <p class="deck-sub">Select a case to investigate it, take ownership, add notes or close it.</p>
             </header>
             <div class="toolbar-controls">
-              <input type="search" id="caseFilter" class="filter-input" placeholder="Search cases..." aria-label="Filter investigation cases">
+              <input type="search" id="caseFilter" class="filter-input" placeholder="Case, incident or indicator" aria-label="Search cases by title, ID, incident, person or indicator">
+              <select id="caseStatusFilter" class="filter-select" aria-label="Filter cases by status">
+                <option value="active">Active</option>
+                <option value="Open">Open</option>
+                <option value="InProgress">In progress</option>
+                <option value="Closed">Closed</option>
+                <option value="all">All statuses</option>
+              </select>
+              <select id="caseAssigneeFilter" class="filter-select" aria-label="Filter cases by assignee">
+                <option value="all">Anyone</option>
+                <option value="me">Assigned to me</option>
+                <option value="none">Unassigned</option>
+              </select>
               <select id="caseVerdictFilter" class="filter-select" aria-label="Filter cases by verdict">
                 <option value="all">All verdicts</option>
                 <option value="Malicious">Malicious</option>
@@ -678,8 +690,10 @@
             <button class="facet-chip" type="button" data-verdict-facet="Unknown">Unknown <span class="facet-count" id="facetUnknownCount">0</span></button>
           </div>
 
+          <p class="response-notice response-notice-warn hidden" id="casesNotice" role="alert"></p>
+
           <div class="table-wrap">
-            <table>
+            <table class="queue-table">
               <thead>
                 <tr>
                   <th>Case ID</th>
@@ -687,6 +701,8 @@
                   <th>Source</th>
                   <th>Verdict</th>
                   <th>Risk Score</th>
+                  <th>Status</th>
+                  <th>Assignee</th>
                   <th>IoCs</th>
                   <th>Created (UTC)</th>
                   <th class="col-actions">Details</th>
@@ -694,6 +710,10 @@
               </thead>
               <tbody id="casesBody" data-testid="cases-body"></tbody>
             </table>
+          </div>
+          <div class="table-foot">
+            <span class="cell-sub" id="casesPageInfo" role="status"></span>
+            <button class="btn btn-secondary btn-sm hidden" id="loadMoreCasesBtn" type="button">Load More</button>
           </div>
         </section>
 

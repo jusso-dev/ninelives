@@ -336,7 +336,7 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
             SentinelResourceGroup: "rg-1",
             SentinelWorkspaceName: "ws-1",
             Severity: "High|FakeCol\r\n[click](https://evil.example)`code`",
-            Status: "Open",
+            Status: CaseStatus.Open,
             CreatedBy: "analyst@corp.local",
             CreatedAtUtc: now,
             UpdatedAtUtc: now,

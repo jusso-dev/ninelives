@@ -2,6 +2,16 @@
   "use strict";
 
   const MAX_SAMPLE_BYTES = 25 * 1024 * 1024;
+  const CASE_PAGE_SIZE = 50;
+  const MAX_CASES_SHOWN = 200;
+  const REFRESH_INTERVAL_MS = 30_000;
+  const STATUS_LABELS = { Open: "Open", InProgress: "In progress", Closed: "Closed" };
+  const CLASSIFICATION_LABELS = {
+    TruePositive: "True positive",
+    BenignPositive: "Benign positive (suspicious but expected)",
+    FalsePositive: "False positive",
+    Undetermined: "Undetermined"
+  };
   const el = (id) => document.getElementById(id);
 
   const SECTION_BREADCRUMBS = {
@@ -18,6 +28,11 @@
   let currentPermissions = new Set();
   let cachedChambers = [];
   let cachedCases = [];
+  let caseQueue = { total: 0, verdictCounts: {} };
+  let casePageSize = CASE_PAGE_SIZE;
+  let caseRequest = 0;
+  let drawnCaseTable = "";
+  let casesLoadedAt = null;
   let cachedAuditEntries = [];
   let cachedChainHealth = null;
   let cachedRbacMatrix = null;
@@ -140,12 +155,53 @@
     const text = await response.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
+    if (response.status === 401 && currentPrincipal) {
+      // Without this, an expired session leaves the console showing old data as if it were current.
+      endExpiredSession();
+    }
     if (!response.ok) {
       const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
       error.status = response.status;
       throw error;
     }
     return json;
+  }
+
+  function endExpiredSession() {
+    linkedCaseId = activeDrawerCase?.caseId ?? null;
+    const hasDraft = Object.keys(window.sessionStorage).some((key) => key.startsWith(draftPrefix()));
+    applyUnauthenticatedView(false);
+    setText("authError", hasDraft
+      ? "Your session has ended. Your unsaved text is kept in this tab. Sign in again to continue."
+      : "Your session has ended. Sign in again to continue.");
+  }
+
+  // Unsent notes and findings survive a re-render, another tab of the case, and signing in again. They stay in this
+  // browser tab only, and signing out removes them.
+  const draftPrefix = () => `ninelives-draft:${currentPrincipal?.email}:`;
+
+  function keepDraft(caseId, control) {
+    const key = `${draftPrefix()}${caseId}:${control.name}`;
+    const draft = window.sessionStorage.getItem(key);
+    if (draft) control.value = draft;
+    control.addEventListener("input", () => {
+      if (control.value) window.sessionStorage.setItem(key, control.value);
+      else window.sessionStorage.removeItem(key);
+    });
+    return Boolean(draft);
+  }
+
+  function clearDrafts(caseId, ...names) {
+    for (const name of names) window.sessionStorage.removeItem(`${draftPrefix()}${caseId}:${name}`);
+  }
+
+  function renderCaseStatusBadge(status) {
+    const span = document.createElement("span");
+    span.className = "badge";
+    span.textContent = STATUS_LABELS[status] || status;
+    if (status === "InProgress") span.classList.add("pill-info");
+    else if (status === "Closed") span.classList.add("pill-ok");
+    return span;
   }
 
   function renderVerdictBadge(verdict) {
@@ -262,11 +318,6 @@
       );
     }
 
-    const highRiskCount = cachedCases.filter(
-      (c) => c.verdict === "Malicious" || c.verdict === "Suspicious"
-    ).length;
-    setText("kpiTotalCases", String(cachedCases.length));
-    setText("kpiCasesSub", `${highRiskCount} malicious or suspicious`);
 
     const auditStatusNode = el("kpiAuditStatus");
     if (auditStatusNode) {
@@ -459,12 +510,313 @@
   }
 
   // =========================================================================
+  // CASE OWNERSHIP, CLOSING & TIMELINE
+  // =========================================================================
+  /**
+   * Sends a change and re-renders the case, moving focus to `focusId`. When a colleague changed the case first, nothing
+   * is saved and the current case is shown instead.
+   */
+  async function updateCase(caseData, change, { message, focusId, errorNode, drafts = [] }) {
+    const caseUrl = `/api/v1/cases/${encodeURIComponent(caseData.caseId)}`;
+    // A note only adds to the case, so it cannot conflict with anyone's work.
+    const isNote = Object.keys(change).length === 1 && "comment" in change;
+    const body = isNote ? change : { ...change, expectedActivityCount: (caseData.activity || []).length };
+    try {
+      const updated = await apiFetch(caseUrl, { method: "PATCH", body: JSON.stringify(body) });
+      clearDrafts(caseData.caseId, ...drafts);
+      showUpdatedCase(updated, focusId);
+      showToast(message, "ok");
+      await loadCases();
+    } catch (err) {
+      if (!currentPrincipal) return;
+      if (err.status === 409) {
+        showToast(err.message, "warn");
+        const current = await apiFetch(caseUrl).catch(() => null);
+        if (current) showUpdatedCase(current, "caseWorkHeading");
+        loadCases();
+      } else if (errorNode) {
+        errorNode.textContent = err.message;
+        errorNode.classList.remove("hidden");
+      } else {
+        showToast(`The case was not changed: ${err.message}`, "danger");
+      }
+    }
+  }
+
+  function createField(labelText, control) {
+    const field = document.createElement("label");
+    field.className = "field";
+    const label = document.createElement("span");
+    label.className = "field-label";
+    label.textContent = labelText;
+    field.append(label, control);
+    return field;
+  }
+
+  function createSelect(name, options, selected) {
+    const select = document.createElement("select");
+    select.name = name;
+    for (const [value, label] of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      option.selected = value === selected;
+      select.appendChild(option);
+    }
+    return select;
+  }
+
+  function createButton(label, variant, onClick, testId) {
+    const button = document.createElement("button");
+    button.type = onClick ? "button" : "submit";
+    button.className = `btn ${variant} btn-sm`;
+    button.textContent = label;
+    if (testId) button.dataset.testid = testId;
+    if (onClick) {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await onClick();
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+    return button;
+  }
+
+  function createErrorText() {
+    const node = createParagraph("", "response-notice response-notice-danger hidden");
+    node.setAttribute("role", "alert");
+    return node;
+  }
+
+  function buildCaseWorkSections(caseData) {
+    const sections = [];
+    if (caseData.resolution) {
+      const { classification, comment, closedBy, closedAtUtc } = caseData.resolution;
+      const section = createDrawerSection("Resolution", "caseResolutionHeading");
+      section.dataset.testid = "case-resolution";
+      section.append(
+        createParagraph(`Closed as ${CLASSIFICATION_LABELS[classification].toLowerCase()}`, "response-notice"),
+        createParagraph(comment, "activity-comment"),
+        createParagraph(`${closedBy}, ${formatUtcTimestamp(closedAtUtc)}`, "cell-sub")
+      );
+      sections.push(section);
+    }
+    if (!hasPerm("cases:update")) return sections;
+
+    const section = createDrawerSection("Work This Case", "caseWorkHeading");
+    section.dataset.testid = "case-work";
+    const bar = document.createElement("div");
+    bar.className = "btn-group";
+    const takeIt = { status: "InProgress", assignedTo: currentPrincipal.email };
+    const focusId = "caseWorkHeading";
+    if (caseData.status === "Closed") {
+      bar.appendChild(createButton(
+        "Reopen Case",
+        "btn-secondary",
+        () => updateCase(caseData, takeIt, { message: "Case reopened and assigned to you.", focusId }),
+        "case-reopen-btn"
+      ));
+      section.appendChild(bar);
+      return [...sections, section];
+    }
+
+    const owner = caseData.assignedTo || "";
+    const mine = owner.toLowerCase() === currentPrincipal.email.toLowerCase();
+    if (!mine || caseData.status === "Open") {
+      bar.appendChild(createButton(
+        owner && !mine ? `Take Over from ${owner}` : "Take Case",
+        owner && !mine ? "btn-secondary" : "btn-primary",
+        () => updateCase(caseData, takeIt, { message: "The case is yours.", focusId }),
+        "case-take-btn"
+      ));
+    } else {
+      bar.appendChild(createButton(
+        "Return to Queue",
+        "btn-secondary",
+        () => updateCase(caseData, { status: "Open", assignedTo: "" }, { message: "Case returned to the queue.", focusId }),
+        "case-return-btn"
+      ));
+    }
+    const host = document.createElement("div");
+    const showCloseForm = () => host.replaceChildren(buildCloseForm(caseData, () => {
+      clearDrafts(caseData.caseId, "classification", "finding");
+      host.replaceChildren(bar);
+      openClose.focus();
+    }));
+    const openClose = createButton("Close Case", "btn-secondary", () => {
+      showCloseForm();
+      host.querySelector("select").focus();
+    }, "case-close-btn");
+    bar.appendChild(openClose);
+    host.appendChild(bar);
+    if (window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:finding`)) showCloseForm();
+
+    section.append(host, buildCaseFieldsForm(caseData));
+    return [...sections, section];
+  }
+
+  function buildCaseFieldsForm(caseData) {
+    const form = document.createElement("form");
+    form.className = "case-controls";
+    const assignee = document.createElement("input");
+    assignee.type = "text";
+    assignee.name = "assignee";
+    assignee.maxLength = 254;
+    assignee.autocomplete = "off";
+    assignee.placeholder = "Unassigned";
+    assignee.value = caseData.assignedTo || "";
+    const severities = ["High", "Medium", "Low", "Informational"];
+    if (caseData.severity && !severities.includes(caseData.severity)) severities.unshift(caseData.severity);
+    const severity = createSelect("severity", severities.map((s) => [s, s]), caseData.severity);
+    const save = createButton("Save", "btn-secondary", null, "case-save-btn");
+    const changes = () => ({
+      ...(assignee.value.trim() !== (caseData.assignedTo || "") && { assignedTo: assignee.value.trim() }),
+      ...(severity.value !== caseData.severity && { severity: severity.value })
+    });
+    const refresh = () => { save.disabled = Object.keys(changes()).length === 0; };
+    form.addEventListener("input", refresh);
+    refresh();
+    form.append(createField("Assignee", assignee), createField("Severity", severity), save);
+    form.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      await updateCase(caseData, changes(), { message: "Case updated.", focusId: "caseWorkHeading" });
+      refresh();
+    });
+    return form;
+  }
+
+  function buildCloseForm(caseData, cancel) {
+    const form = document.createElement("form");
+    form.className = "inline-form-drawer block-form";
+    form.dataset.testid = "case-close-form";
+
+    const classification = createSelect(
+      "classification",
+      [["", "Choose a classification"], ...Object.entries(CLASSIFICATION_LABELS)],
+      ""
+    );
+    classification.required = true;
+    const comment = document.createElement("textarea");
+    comment.name = "finding";
+    comment.rows = 3;
+    comment.maxLength = 4000;
+    comment.required = true;
+
+    const harmlessNote = createParagraph(
+      "NineLives will not publish or export this case's indicators. Remove any that Sentinel already received in its threat intelligence page.",
+      "cell-sub hidden"
+    );
+    keepDraft(caseData.caseId, classification);
+    keepDraft(caseData.caseId, comment);
+    const refreshNote = () =>
+      harmlessNote.classList.toggle("hidden", !["FalsePositive", "BenignPositive"].includes(classification.value));
+    classification.addEventListener("change", refreshNote);
+    refreshNote();
+
+    const errorText = createErrorText();
+    const bar = document.createElement("div");
+    bar.className = "btn-group";
+    const submit = createButton("Close Case", "btn-primary", null, "case-close-confirm-btn");
+    bar.append(submit, createButton("Cancel", "btn-secondary", cancel));
+    form.append(
+      createField("Classification", classification),
+      harmlessNote,
+      createField("What did you find?", comment),
+      errorText,
+      bar
+    );
+    form.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      submit.disabled = true;
+      await updateCase(
+        caseData,
+        { status: "Closed", classification: classification.value, comment: comment.value },
+        { message: "Case closed.", focusId: "caseResolutionHeading", errorNode: errorText, drafts: ["classification", "finding"] }
+      );
+      submit.disabled = false;
+    });
+    return form;
+  }
+
+  function buildActivitySections(caseData) {
+    const sections = [];
+    if (hasPerm("cases:update")) {
+      const section = createDrawerSection("Add a Note");
+      const form = document.createElement("form");
+      form.className = "block-form";
+      form.dataset.testid = "case-note-form";
+      const note = document.createElement("textarea");
+      note.name = "note";
+      note.rows = 3;
+      note.maxLength = 4000;
+      note.required = true;
+      note.setAttribute("aria-label", "Note");
+      keepDraft(caseData.caseId, note);
+      const errorText = createErrorText();
+      const bar = document.createElement("div");
+      bar.className = "btn-group";
+      const submit = createButton("Add Note", "btn-primary", null, "case-note-btn");
+      bar.appendChild(submit);
+      form.append(note, errorText, bar);
+      form.addEventListener("submit", async (evt) => {
+        evt.preventDefault();
+        submit.disabled = true;
+        await updateCase(
+          caseData,
+          { comment: note.value },
+          { message: "Note added.", focusId: "caseTimelineHeading", errorNode: errorText, drafts: ["note"] }
+        );
+        submit.disabled = false;
+      });
+      section.appendChild(form);
+      sections.push(section);
+    }
+
+    const activity = [...(caseData.activity || [])].reverse();
+    const timeline = createDrawerSection("Timeline", "caseTimelineHeading");
+    const list = document.createElement("ol");
+    list.className = "activity-list";
+    list.dataset.testid = "case-activity";
+    for (const entry of activity) {
+      const item = document.createElement("li");
+      const summary = document.createElement("strong");
+      summary.textContent = entry.summary;
+      const byline = document.createElement("span");
+      byline.className = "cell-sub";
+      byline.textContent = `${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`;
+      item.append(summary, byline);
+      if (entry.comment) item.appendChild(createParagraph(entry.comment, "activity-comment"));
+      list.appendChild(item);
+    }
+    const created = document.createElement("li");
+    const createdTitle = document.createElement("strong");
+    createdTitle.textContent = "Case created";
+    const createdBy = document.createElement("span");
+    createdBy.className = "cell-sub";
+    createdBy.textContent = `${caseData.createdBy}, ${formatUtcTimestamp(caseData.createdAtUtc)}`;
+    created.append(createdTitle, createdBy);
+    list.appendChild(created);
+    timeline.appendChild(list);
+    sections.push(timeline);
+    return sections;
+  }
+
+  // =========================================================================
   // ATT&CK TECHNIQUES, DEFENDER EXPOSURE & TENANT-WIDE BLOCKING
   // =========================================================================
-  function createDrawerSection(title) {
+  function createDrawerSection(title, headingId) {
     const section = document.createElement("section");
     section.className = "drawer-section";
     const heading = document.createElement("h3");
+    if (headingId) {
+      heading.id = headingId;
+      heading.tabIndex = -1;
+    }
     heading.className = "drawer-section-title";
     heading.textContent = title;
     section.appendChild(heading);
@@ -518,7 +870,9 @@
     const index = cachedCases.findIndex((c) => c.caseId === updated.caseId);
     if (index >= 0) cachedCases[index] = updated;
     if (!activeDrawerCase || activeDrawerCase.caseId !== updated.caseId) return;
+    const scrolled = el("caseDrawerBody").scrollTop;
     renderCaseDrawerContent(updated);
+    el("caseDrawerBody").scrollTop = scrolled;
     if (focusId) el(focusId)?.focus();
   }
 
@@ -931,6 +1285,7 @@
 
     const tabDefs = [
       { id: "overview", label: "Overview" },
+      { id: "activity", label: `Activity (${(caseData.activity || []).length + 1})` },
       { id: "indicators", label: `Indicators (${iocCount})` },
       { id: "evidence", label: `Evidence & Sandboxes (${evidenceCount})` },
       { id: "response", label: "Exposure & Response" },
@@ -984,7 +1339,12 @@
       grid.append(
         createMetaItem("Verdict", renderVerdictBadge(caseData.verdict)),
         createMetaItem("Risk Score", renderRiskMeter(caseData.riskScore)),
-        createMetaItem("Severity / Status", `${caseData.severity || "Medium"} · ${caseData.status || "Open"}`),
+        createMetaItem("Status", renderCaseStatusBadge(caseData.status)),
+        // Shown as editable fields above to anyone who can change them
+        ...(hasPerm("cases:update") && caseData.status !== "Closed" ? [] : [
+          createMetaItem("Assignee", caseData.assignedTo || "Unassigned"),
+          createMetaItem("Severity", caseData.severity || "Medium")
+        ]),
         createMetaItem("Created By", caseData.createdBy || "—"),
         createMetaItem("Created (UTC)", formatUtcTimestamp(caseData.createdAtUtc), true),
         createMetaItem("Updated (UTC)", formatUtcTimestamp(caseData.updatedAtUtc), true)
@@ -1057,7 +1417,7 @@
       }
 
       metaSection.appendChild(actionBar);
-      body.appendChild(metaSection);
+      body.append(...buildCaseWorkSections(caseData), metaSection);
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {
@@ -1182,6 +1542,8 @@
       }
     } else if (activeDrawerTab === "response") {
       body.append(...buildResponseSections(caseData));
+    } else if (activeDrawerTab === "activity") {
+      body.append(...buildActivitySections(caseData));
     } else {
       const rawSection = document.createElement("section");
       rawSection.className = "drawer-section";
@@ -1361,6 +1723,14 @@
     currentPrincipal = null;
     cachedChambers = [];
     cachedCases = [];
+    caseQueue = { total: 0, verdictCounts: {} };
+    casePageSize = CASE_PAGE_SIZE;
+    caseRequest++;
+    drawnCaseTable = "";
+    casesLoadedAt = null;
+    setVisible("casesNotice", false);
+    setText("kpiTotalCases", "0");
+    setText("kpiCasesSub", "0 malicious or suspicious");
     cachedAuditEntries = [];
     cachedChainHealth = null;
     cachedRbacMatrix = null;
@@ -1402,10 +1772,12 @@
       if (input) input.value = "";
     }
 
-    for (const selectId of ["caseVerdictFilter", "chamberStatusFilter", "auditOutcomeFilter"]) {
+    for (const selectId of ["caseVerdictFilter", "caseAssigneeFilter", "chamberStatusFilter", "auditOutcomeFilter"]) {
       const sel = el(selectId);
       if (sel) sel.value = "all";
     }
+    const statusFilter = el("caseStatusFilter");
+    if (statusFilter) statusFilter.value = "active";
 
     const launchNeko = el("launchNeko");
     if (launchNeko) launchNeko.checked = false;
@@ -1872,19 +2244,12 @@
   // INVESTIGATION CASES (FACET CHIPS + SENTINEL RISK METERS)
   // =========================================================================
   function updateCaseFacetCounts() {
-    const counts = { all: cachedCases.length, Malicious: 0, Suspicious: 0, Benign: 0, Unknown: 0 };
-    for (const c of cachedCases) {
-      if (Object.prototype.hasOwnProperty.call(counts, c.verdict)) {
-        counts[c.verdict]++;
-      } else {
-        counts.Unknown++;
-      }
+    const counts = caseQueue.verdictCounts;
+    const all = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    setText("facetAllCount", String(all));
+    for (const verdict of ["Malicious", "Suspicious", "Benign", "Unknown"]) {
+      setText(`facet${verdict}Count`, String(counts[verdict] || 0));
     }
-    setText("facetAllCount", String(counts.all));
-    setText("facetMaliciousCount", String(counts.Malicious));
-    setText("facetSuspiciousCount", String(counts.Suspicious));
-    setText("facetBenignCount", String(counts.Benign));
-    setText("facetUnknownCount", String(counts.Unknown));
   }
 
   function syncVerdictFacetUi(value) {
@@ -1901,33 +2266,29 @@
     const tbody = el("casesBody");
     if (!tbody) return;
 
-    const filter = (el("caseFilter")?.value || "").trim().toLowerCase();
-    const verdictFilter = el("caseVerdictFilter")?.value || "all";
-    syncVerdictFacetUi(verdictFilter);
-
-    const visible = cachedCases.filter((c) => {
-      if (verdictFilter !== "all" && c.verdict !== verdictFilter) return false;
-      if (!filter) return true;
-      return `${c.caseId} ${c.title} ${c.source} ${c.verdict} ${c.createdBy || ""}`
-        .toLowerCase()
-        .includes(filter);
-    });
+    syncVerdictFacetUi(el("caseVerdictFilter")?.value || "all");
+    const order = queueIsActive() ? "unassigned and highest risk first" : "latest change first";
+    const more = caseQueue.total > MAX_CASES_SHOWN && cachedCases.length >= MAX_CASES_SHOWN ? " Narrow the filters to see the rest." : "";
+    setText("casesPageInfo", cachedCases.length
+      ? `Showing ${cachedCases.length} of ${pluralise(caseQueue.total, "case")}, ${order}.${more}`
+      : "");
+    setVisible("loadMoreCasesBtn", cachedCases.length < Math.min(caseQueue.total, MAX_CASES_SHOWN));
 
     tbody.replaceChildren();
-    if (!visible.length) {
+    if (!cachedCases.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 8;
+      td.colSpan = 10;
       td.className = "muted";
-      td.textContent = cachedCases.length
-        ? "No investigation cases match the current filter."
-        : "No investigation cases recorded yet.";
+      td.textContent = caseFiltersAreDefault()
+        ? "No active cases. New incidents and triage results appear here."
+        : "No cases match these filters.";
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
     }
 
-    for (const c of visible) {
+    for (const c of cachedCases) {
       const tr = document.createElement("tr");
       tr.className = "is-clickable";
       tr.addEventListener("click", () => openCaseDrawer(c.caseId));
@@ -1947,6 +2308,13 @@
 
       const riskTd = document.createElement("td");
       riskTd.appendChild(renderRiskMeter(c.riskScore));
+
+      const statusTd = document.createElement("td");
+      statusTd.appendChild(renderCaseStatusBadge(c.status));
+
+      const assigneeTd = document.createElement("td");
+      assigneeTd.className = c.assignedTo ? "" : "muted";
+      assigneeTd.textContent = c.assignedTo || "Unassigned";
 
       const iocTd = document.createElement("td");
       iocTd.className = "mono";
@@ -1970,21 +2338,68 @@
       });
       actionTd.appendChild(inspectBtn);
 
-      tr.append(idTd, titleTd, srcTd, verdictTd, riskTd, iocTd, timeTd, actionTd);
+      for (const [cell, name] of [[idTd, "id"], [titleTd, "title"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"], [actionTd, "action"]]) {
+        cell.classList.add(`queue-${name}`);
+      }
+      tr.append(idTd, titleTd, srcTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd, actionTd);
       tbody.appendChild(tr);
     }
   }
 
+  function caseFiltersAreDefault() {
+    return !el("caseFilter").value.trim() &&
+      el("caseStatusFilter").value === "active" &&
+      el("caseAssigneeFilter").value === "all" &&
+      el("caseVerdictFilter").value === "all";
+  }
+
+  const queueIsActive = () => ["active", "Open", "InProgress"].includes(el("caseStatusFilter").value);
+
+  /** Filtering happens on the server, so a search covers every case rather than only the ones already loaded. */
   async function loadCases() {
+    const request = ++caseRequest;
+    const query = new URLSearchParams({
+      status: el("caseStatusFilter").value,
+      assignedTo: el("caseAssigneeFilter").value,
+      verdict: el("caseVerdictFilter").value,
+      q: el("caseFilter").value.trim(),
+      sort: queueIsActive() ? "urgent" : "recent",
+      limit: String(casePageSize)
+    });
+    if (query.get("assignedTo") === "all") query.delete("assignedTo");
     try {
-      cachedCases = await apiFetch("/api/v1/cases?limit=50");
-      setText("navCasesCount", String(cachedCases.length));
+      const page = await apiFetch(`/api/v1/cases/queue?${query}`);
+      // A slower, older request must not overwrite the result of a newer one.
+      if (request !== caseRequest) return;
+      cachedCases = page.cases;
+      caseQueue = page;
+      casesLoadedAt = new Date();
+      setVisible("casesNotice", false);
+      if (caseFiltersAreDefault()) {
+        const highRisk = (page.verdictCounts.Malicious || 0) + (page.verdictCounts.Suspicious || 0);
+        setText("navCasesCount", String(page.total));
+        setText("kpiTotalCases", String(page.total));
+        setText("kpiCasesSub", `${highRisk} malicious or suspicious`);
+      }
       updateCaseFacetCounts();
-      renderCasesTable();
+      // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
+      const content = JSON.stringify([page, caseFiltersAreDefault()]);
+      if (content !== drawnCaseTable) {
+        renderCasesTable();
+        drawnCaseTable = content;
+      }
       updateKpiStrip();
-    } catch {
-      // Ignored until signed in
+    } catch (err) {
+      if (!currentPrincipal || request !== caseRequest) return;
+      const age = casesLoadedAt ? `These cases are from ${formatUtcTimestamp(casesLoadedAt.toISOString())}.` : "";
+      setText("casesNotice", `The queue could not be refreshed (${err.message}). ${age}`);
+      setVisible("casesNotice", true);
     }
+  }
+
+  function applyCaseFilters() {
+    casePageSize = CASE_PAGE_SIZE;
+    return loadCases();
   }
 
   // =========================================================================
@@ -2317,7 +2732,7 @@
       const val = chip.getAttribute("data-verdict-facet") || "all";
       const sel = el("caseVerdictFilter");
       if (sel) sel.value = val;
-      renderCasesTable();
+      applyCaseFilters();
     });
   });
 
@@ -2480,8 +2895,18 @@
     copyToClipboard(el("sampleOutput")?.textContent || "", "Artifact JSON");
   });
 
-  el("caseFilter")?.addEventListener("input", renderCasesTable);
-  el("caseVerdictFilter")?.addEventListener("change", renderCasesTable);
+  let caseSearchTimer = 0;
+  el("caseFilter")?.addEventListener("input", () => {
+    window.clearTimeout(caseSearchTimer);
+    caseSearchTimer = window.setTimeout(applyCaseFilters, 250);
+  });
+  for (const id of ["caseVerdictFilter", "caseStatusFilter", "caseAssigneeFilter"]) {
+    el(id)?.addEventListener("change", applyCaseFilters);
+  }
+  el("loadMoreCasesBtn")?.addEventListener("click", () => {
+    casePageSize = Math.min(casePageSize + CASE_PAGE_SIZE, MAX_CASES_SHOWN);
+    return loadCases();
+  });
   el("chamberStatusFilter")?.addEventListener("change", renderChambersTable);
   el("auditFilter")?.addEventListener("input", renderAuditTable);
   el("auditOutcomeFilter")?.addEventListener("change", renderAuditTable);
@@ -2509,6 +2934,9 @@
   });
 
   el("logoutBtn").addEventListener("click", async () => {
+    for (const key of Object.keys(window.sessionStorage)) {
+      if (key.startsWith(draftPrefix())) window.sessionStorage.removeItem(key);
+    }
     try {
       await apiFetch("/api/v1/auth/logout", { method: "POST" });
     } catch {
@@ -2654,6 +3082,14 @@
   });
 
   el("verifyAuditBtn")?.addEventListener("click", () => loadAudit(true));
+
+  // Incidents arrive from Sentinel at any time, so keep an open console current without reloading it.
+  window.setInterval(() => {
+    if (!currentPrincipal || document.visibilityState !== "visible") return;
+    loadHealth(true);
+    if (hasPerm("cases:read")) loadCases();
+    if (hasPerm("chambers:read") && !el("chambersBody").contains(document.activeElement)) loadChambers();
+  }, REFRESH_INTERVAL_MS);
 
   loadAuthStatus();
 })();

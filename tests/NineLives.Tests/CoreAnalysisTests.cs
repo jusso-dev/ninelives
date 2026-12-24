@@ -85,6 +85,24 @@ public sealed class CoreAnalysisTests
         Assert.Equal("actor[@]spoofed-mail[.]net", emailIoc.DefangedValue);
     }
 
+    [Theory]
+    [InlineData("a.")]
+    [InlineData("a%")]
+    [InlineData("a@a.")]
+    [InlineData("1.")]
+    [InlineData("::")]
+    public void IocExtractor_Extract_StaysFastOnHostileInput(string unit)
+    {
+        // Quadratic matching took more than 20 seconds here, on input that any attached file can contain.
+        var input = string.Concat(Enumerable.Repeat(unit, 1_000_000 / unit.Length)) + " real.person@evil-c2.net";
+
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var iocs = new IocExtractor().Extract(input);
+
+        Assert.InRange(elapsed.Elapsed.TotalSeconds, 0, 5);
+        Assert.Contains(iocs, i => i.Value == "real.person@evil-c2.net");
+    }
+
     [Fact]
     public void IocExtractor_Extract_HandlesNullOrWhitespaceGracefully()
     {

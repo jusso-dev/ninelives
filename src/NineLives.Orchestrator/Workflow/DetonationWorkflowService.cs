@@ -13,6 +13,11 @@ namespace NineLives.Orchestrator.Workflow;
 public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
 {
     private const int MaxUrlsToInspect = 5;
+    private const int MaxTitleLength = 500;
+    private const int MaxInputLength = 1024 * 1024;
+    private const int MaxCommentLength = 4000;
+
+    private static readonly string[] Severities = ["High", "Medium", "Low", "Informational"];
 
     // Longer than a Logic Apps HTTP action keeps retrying, short enough that a deliberate re-run is a new case.
     private static readonly TimeSpan DuplicateIncidentWindow = TimeSpan.FromMinutes(10);
@@ -63,7 +68,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(principal);
 
+        if (request.Title?.Length > MaxTitleLength)
+        {
+            throw new ArgumentException($"Title must be at most {MaxTitleLength} characters.");
+        }
+
         var combinedInput = BuildCombinedInput(request.RawInput, request.TargetUrl);
+        if (combinedInput.Length > MaxInputLength)
+        {
+            throw new ArgumentException($"The input must be at most {MaxInputLength:N0} characters. Upload larger content as a file.");
+        }
+
         var extractedIocs = _iocExtractor.Extract(combinedInput);
 
         var phishingInspections = new List<PhishingInspectionResult>();
@@ -108,7 +123,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             SentinelResourceGroup: null,
             SentinelWorkspaceName: null,
             Severity: severity,
-            Status: "Open",
+            Status: CaseStatus.Open,
             CreatedBy: actor,
             CreatedAtUtc: now,
             UpdatedAtUtc: now,
@@ -133,7 +148,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     sampleSha256: null,
                     profile: request.BrowserProfile,
                     ttlMinutes: request.ChamberTtlMinutes,
-                    actor: actor,
+                    actor: AuditActor.From(principal, sourceIp),
                     ct: ct).ConfigureAwait(false);
 
                 investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
@@ -262,7 +277,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var severity = NormalizeSeverity(payload.Severity, verdict);
         var title = string.IsNullOrWhiteSpace(payload.Title)
             ? $"Sentinel Incident {payload.IncidentId}"
-            : payload.Title.Trim();
+            : payload.Title.Trim()[..Math.Min(payload.Title.Trim().Length, MaxTitleLength)];
 
         var investigationCase = new InvestigationCase(
             CaseId: caseId,
@@ -274,7 +289,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             SentinelResourceGroup: payload.ResourceGroupName,
             SentinelWorkspaceName: payload.WorkspaceName,
             Severity: severity,
-            Status: "Open",
+            Status: CaseStatus.Open,
             CreatedBy: actor,
             CreatedAtUtc: now,
             UpdatedAtUtc: now,
@@ -310,7 +325,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     sampleSha256: null,
                     profile: payload.BrowserProfile,
                     ttlMinutes: null,
-                    actor: actor,
+                    actor: AuditActor.From(principal, sourceIp),
                     ct: ct).ConfigureAwait(false);
 
                 investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
@@ -356,6 +371,139 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return payload.WriteBackToSentinel
             ? await WriteBackAsync(investigationCase, principal, sourceIp).ConfigureAwait(false)
             : new SentinelIngestResponse(investigationCase, SentinelWriteBack: null);
+    }
+
+    public async Task<InvestigationCase?> UpdateCaseAsync(
+        string caseId,
+        UpdateCaseRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
+        var severity = ValidateUpdate(request, comment);
+        var actor = ResolveActor(principal);
+        var changes = new Dictionary<string, string>();
+
+        var updated = await _store.UpdateCaseAsync(
+            caseId,
+            current =>
+            {
+                changes.Clear();
+                var next = current;
+
+                if (request.ExpectedActivityCount is { } seen && current.Activity is { } activity && activity.Count > seen)
+                {
+                    var latest = activity[^1];
+                    throw new InvalidOperationException(
+                        $"{latest.Actor} changed this case while you had it open ({latest.Summary}). Check the case and try again.");
+                }
+
+                if (request.AssignedTo is not null)
+                {
+                    var assignee = string.IsNullOrWhiteSpace(request.AssignedTo) ? null : request.AssignedTo.Trim();
+                    if (!string.Equals(assignee, current.AssignedTo, StringComparison.OrdinalIgnoreCase))
+                    {
+                        changes["assignedTo"] = assignee ?? string.Empty;
+                        next = (next with { AssignedTo = assignee })
+                            .WithActivity(actor, assignee is null ? "Cleared the assignee" : $"Assigned to {assignee}");
+                    }
+                }
+
+                if (severity is not null && severity != current.Severity)
+                {
+                    changes["severity"] = severity;
+                    next = (next with { Severity = severity })
+                        .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
+                }
+
+                if (request is { Status: CaseStatus.Closed, Classification: { } classification })
+                {
+                    changes["status"] = nameof(CaseStatus.Closed);
+                    changes["classification"] = classification.ToString();
+                    return (next with
+                    {
+                        Status = CaseStatus.Closed,
+                        Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow)
+                    }).WithActivity(actor, $"Closed as {classification}", comment);
+                }
+
+                if (request.Status is { } status && status != current.Status)
+                {
+                    changes["status"] = status.ToString();
+                    var summary = current.Status == CaseStatus.Closed ? "Reopened the case"
+                        : status == CaseStatus.InProgress ? "Started the investigation"
+                        : "Returned the case to the queue";
+                    return (next with { Status = status, Resolution = null }).WithActivity(actor, summary, comment);
+                }
+
+                return comment is null ? next : next.WithActivity(actor, "Added a note", comment);
+            },
+            ct).ConfigureAwait(false);
+
+        if (updated is null || (changes.Count == 0 && comment is null))
+        {
+            return updated;
+        }
+
+        if (comment is not null)
+        {
+            changes["comment"] = comment;
+        }
+
+        await _store.AppendAuditAsync(
+            actor: actor,
+            actorRole: principal.PrimaryRole,
+            authMethod: principal.AuthMethod,
+            sourceIp: NormalizeSourceIp(sourceIp),
+            action: "case.update",
+            resourceType: "InvestigationCase",
+            resourceId: caseId,
+            outcome: "Success",
+            detailsJson: JsonSerializer.Serialize(changes, OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
+        return updated;
+    }
+
+    /// <summary>Returns the requested severity in its canonical spelling, or null when it is not being changed.</summary>
+    private static string? ValidateUpdate(UpdateCaseRequest request, string? comment)
+    {
+        if (request is { Status: null, AssignedTo: null, Severity: null, Classification: null } && comment is null)
+        {
+            throw new ArgumentException("Provide a status, assignee, severity or comment to change.");
+        }
+
+        if (comment?.Length > MaxCommentLength)
+        {
+            throw new ArgumentException($"A comment must be at most {MaxCommentLength} characters.");
+        }
+
+        if (request.Status is { } status && !Enum.IsDefined(status) || request.Classification is { } value && !Enum.IsDefined(value))
+        {
+            throw new ArgumentException("Unknown status or classification.");
+        }
+
+        if (request.Status == CaseStatus.Closed && (request.Classification is null || comment is null))
+        {
+            throw new ArgumentException("Closing a case requires a classification and a comment.");
+        }
+
+        if (request.Status != CaseStatus.Closed && request.Classification is not null)
+        {
+            throw new ArgumentException("A classification can only be set when closing a case.");
+        }
+
+        if (request.AssignedTo is { } assignee && (assignee.Trim().Length > 254 || assignee.Any(char.IsControl)))
+        {
+            throw new ArgumentException("The assignee must be an email address or name of up to 254 characters.");
+        }
+
+        return request.Severity is null
+            ? null
+            : Severities.FirstOrDefault(s => string.Equals(s, request.Severity.Trim(), StringComparison.OrdinalIgnoreCase))
+              ?? throw new ArgumentException($"Severity must be one of {string.Join(", ", Severities)}.");
     }
 
     public async Task<SentinelWriteBackResult?> WriteBackCaseAsync(
@@ -619,7 +767,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 SentinelResourceGroup: null,
                 SentinelWorkspaceName: null,
                 Severity: NormalizeSeverity(null, verdict),
-                Status: "Open",
+                Status: CaseStatus.Open,
                 CreatedBy: actor,
                 CreatedAtUtc: now,
                 UpdatedAtUtc: now,
@@ -803,7 +951,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             }
         }
 
-        return (sb.ToString().Trim(), primaryTargetUrl);
+        // Truncated rather than rejected: an oversized incident still deserves triage.
+        var input = sb.ToString().Trim();
+        return (input.Length > MaxInputLength ? input[..MaxInputLength] : input, primaryTargetUrl);
     }
 
     private List<ExtractedIoc> BuildSampleIocs(StaticArtifactAnalysisResult analysis)

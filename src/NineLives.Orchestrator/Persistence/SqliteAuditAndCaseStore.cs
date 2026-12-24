@@ -144,6 +144,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 CREATE INDEX IF NOT EXISTS idx_cases_sentinel_incident
                     ON cases (sentinel_incident_id);
 
+                CREATE INDEX IF NOT EXISTS idx_cases_status_updated
+                    ON cases (json_extract(payload_json, '$.status'), updated_at_utc DESC);
+
                 CREATE TABLE IF NOT EXISTS chambers (
                     chamber_id TEXT PRIMARY KEY,
                     case_id TEXT NOT NULL,
@@ -654,6 +657,104 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return cases;
+    }
+
+    public async Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        var filters = new List<string>();
+        var parameters = new List<SqliteParameter>();
+        string Bind(object value)
+        {
+            var name = $"$p{parameters.Count}";
+            parameters.Add(new SqliteParameter(name, value));
+            return name;
+        }
+
+        if (query.Statuses is { Count: > 0 } statuses)
+        {
+            filters.Add($"json_extract(payload_json, '$.status') IN ({string.Join(", ", statuses.Select(s => Bind(s.ToString())))})");
+        }
+
+        if (query.Unassigned)
+        {
+            filters.Add("json_extract(payload_json, '$.assignedTo') IS NULL");
+        }
+        else if (!string.IsNullOrWhiteSpace(query.AssignedTo))
+        {
+            filters.Add($"json_extract(payload_json, '$.assignedTo') = {Bind(query.AssignedTo.Trim())} COLLATE NOCASE");
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            // Matches the case's own fields and its indicators, so "have we seen this domain before?" is one search.
+            var term = Bind(query.Search.Trim().ToLowerInvariant());
+            filters.Add($"""
+                (instr(lower(case_id), {term})
+                 OR instr(lower(coalesce(sentinel_incident_id, '')), {term})
+                 OR CAST(json_extract(payload_json, '$.sentinelIncidentNumber') AS TEXT) = {term}
+                 OR instr(lower(json_extract(payload_json, '$.title')), {term})
+                 OR instr(lower(json_extract(payload_json, '$.source')), {term})
+                 OR instr(lower(json_extract(payload_json, '$.createdBy')), {term})
+                 OR instr(lower(coalesce(json_extract(payload_json, '$.assignedTo'), '')), {term})
+                 OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.extractedIocs')
+                            WHERE instr(lower(json_extract(value, '$.value')), {term})))
+                """);
+        }
+
+        var where = filters.Count > 0 ? $"WHERE {string.Join(" AND ", filters)}" : string.Empty;
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+        var verdictCounts = Enum.GetNames<ThreatVerdict>().ToDictionary(v => v, _ => 0L);
+        await using (var count = connection.CreateCommand())
+        {
+            count.CommandText = $"SELECT verdict, COUNT(*) FROM cases {where} GROUP BY verdict;";
+            count.Parameters.AddRange(parameters);
+            await using var reader = await count.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                verdictCounts[reader.GetString(0)] = reader.GetInt64(1);
+            }
+
+            count.Parameters.Clear();
+        }
+
+        if (query.Verdict is { } verdict)
+        {
+            where += $"{(filters.Count > 0 ? " AND" : "WHERE")} verdict = {Bind(verdict.ToString())}";
+        }
+
+        var cases = new List<InvestigationCase>();
+        await using (var select = connection.CreateCommand())
+        {
+            // The case ID settles ties, so a page boundary never repeats or skips a case.
+            var order = query.MostUrgentFirst
+                ? """
+                  json_extract(payload_json, '$.assignedTo') IS NOT NULL, risk_score DESC,
+                  CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
+                  created_at_utc, case_id
+                  """
+                : "updated_at_utc DESC, case_id";
+            select.CommandText = $"""
+                SELECT payload_json FROM cases {where}
+                ORDER BY {order}
+                LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
+                """;
+            select.Parameters.AddRange(parameters);
+            await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                if (JsonSerializer.Deserialize(reader.GetString(0), NineLivesJsonContext.Default.InvestigationCase) is { } item)
+                {
+                    cases.Add(item);
+                }
+            }
+        }
+
+        var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
+        return new CaseQueueResponse(cases, total, verdictCounts);
     }
 
     public async Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default)
