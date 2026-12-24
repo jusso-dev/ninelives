@@ -163,6 +163,18 @@ public sealed class EmailAnalysisTests
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://hidden.sbs/a");
     }
 
+    [Theory]
+    [InlineData("\0")]
+    [InlineData("X-A: \0\u0001\u0002\r\n")]
+    [InlineData("X-A: %PDF-1.7 endobj\r\n")]
+    public void StrangeBytesInFront_DoNotKeepAnEmailFromBeingRead(string start)
+    {
+        var result = Analyze("a.eml", $"{start}From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n<a href=\"https://hidden.sbs/a\">https://www.paypal.com/</a>");
+
+        Assert.Equal("Email Message", result.DetectedFileType);
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-MAIL-003");
+    }
+
     [Fact]
     public void FileWrittenIntoTheText_IsAnAttachment()
     {

@@ -448,6 +448,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return "Empty";
         }
 
+        // One zero byte in it does not keep a mail client from showing an email
+        if (fileName.TrimEnd(' ', '.').EndsWith(".eml", StringComparison.OrdinalIgnoreCase) && !IsProgram(content))
+        {
+            return EmailType;
+        }
+
         // A browser opens these by their name, whatever they begin with
         if (DetectPage(fileName, content) is { } page)
         {
@@ -612,7 +618,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         // Readers accept something else in front of a PDF
         const int maxPdfOffset = 1024;
-        if (content[..Math.Min(content.Length, maxPdfOffset)].IndexOf("%PDF-"u8) >= 0 && content.IndexOf("endobj"u8) >= 0 && !fileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
+        if (content[..Math.Min(content.Length, maxPdfOffset)].IndexOf("%PDF-"u8) >= 0 && content.IndexOf("endobj"u8) >= 0)
         {
             return PdfType;
         }
@@ -629,7 +635,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return WebArchiveType;
             }
 
-            if (ext.Equals(".eml", StringComparison.OrdinalIgnoreCase) || EmailParser.LooksLikeEmail(text))
+            if (EmailParser.LooksLikeEmail(text))
             {
                 return EmailType;
             }
