@@ -1268,10 +1268,13 @@
     }[caseData.verdict] || "The findings are listed under Evidence."));
     if (reasons.length > shown) section.appendChild(createParagraph(`${reasons.length - shown} more under Evidence.`));
 
-    const email = (caseData.artifactAnalyses || []).find((artifact) => artifact.email)?.email;
+    // A report only brings the email that somebody has reported, and that one is what matters
+    const emails = (caseData.artifactAnalyses || []).filter((artifact) => artifact.email);
+    const report = emails[0]?.email.isReport ? emails[0] : null;
+    const email = ((report && emails.find((artifact) => artifact.containedIn === report.fileName)) || emails[0])?.email;
     if (email) {
       section.appendChild(createParagraph(
-        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${email.authentication || "none recorded"}.`, "cell-sub"));
+        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${email.authentication || "none recorded"}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}.` : ""}`, "cell-sub"));
     }
 
     const gaps = listGaps(caseData);

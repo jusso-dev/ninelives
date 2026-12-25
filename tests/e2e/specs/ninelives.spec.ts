@@ -1156,6 +1156,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('One of 3 open reports with this subject');
     await card.getByRole('button', { name: 'Open Case' }).click();
+    await expect(reasons).toContainText('From hr@garden-club.invalid, replies go to the sender. Sender checks: none recorded. Reported by bo <bo@contoso.com>.');
     await drawer.getByTestId('drawer-tab-activity').click();
     await expect(page.getByTestId('case-activity')).toContainText('I have entered my password!');
     await drawer.getByTestId('drawer-tab-overview').click();
