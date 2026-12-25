@@ -100,6 +100,24 @@ public sealed class DockerInspectContainerResponse
 
     [JsonPropertyName("NetworkSettings")]
     public DockerNetworkSettings? NetworkSettings { get; set; }
+
+    [JsonPropertyName("Config")]
+    public DockerContainerConfig? Config { get; set; }
+}
+
+public sealed class DockerContainerConfig
+{
+    [JsonPropertyName("Env")]
+    public List<string>? Env { get; set; }
+}
+
+public sealed class DockerContainerSummary
+{
+    [JsonPropertyName("Id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("Labels")]
+    public Dictionary<string, string>? Labels { get; set; }
 }
 
 public sealed class DockerContainerState
@@ -254,6 +272,15 @@ public sealed class KasmSessionDetails
 
     [JsonPropertyName("port")]
     public int? Port { get; set; }
+}
+
+public sealed class KasmGetSessionsResponse
+{
+    [JsonPropertyName("kasms")]
+    public List<KasmSessionDetails>? Kasms { get; set; }
+
+    [JsonPropertyName("error_message")]
+    public string? ErrorMessage { get; set; }
 }
 
 public sealed class KasmDestroyRequest
@@ -521,6 +548,9 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(KasmStatusRequest))]
 [JsonSerializable(typeof(KasmStatusResponse))]
 [JsonSerializable(typeof(KasmSessionDetails))]
+[JsonSerializable(typeof(KasmGetSessionsResponse))]
+[JsonSerializable(typeof(DockerContainerConfig))]
+[JsonSerializable(typeof(List<DockerContainerSummary>))]
 [JsonSerializable(typeof(KasmDestroyRequest))]
 [JsonSerializable(typeof(KasmDestroyResponse))]
 [JsonSerializable(typeof(CyberbroAnalyzeRequest))]

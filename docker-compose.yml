@@ -152,6 +152,7 @@ services:
       Kasm__DefaultTtlMinutes: ${KASM_DEFAULT_TTL_MINUTES:-15}
       Kasm__MaxTtlMinutes: ${KASM_MAX_TTL_MINUTES:-60}
       Kasm__MaxConcurrentChambers: ${KASM_MAX_CONCURRENT_CHAMBERS:-5}
+      Kasm__PollReadyTimeoutSeconds: ${KASM_POLL_READY_TIMEOUT_SECONDS:-60}
       Kasm__DryRunMode: ${KASM_DRY_RUN_MODE:-false}
 
       # --- Legacy m1k1o/neko Detonation Orchestrator (Optional when KASM_ENABLED=false) ---

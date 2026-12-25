@@ -1,10 +1,10 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
@@ -14,23 +14,18 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Neko;
 
-public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposable
+/// <summary>Runs chambers as containers of m1k1o/neko on a Docker host.</summary>
+public sealed class NekoChamberOrchestrator : ChamberOrchestrator
 {
     private const string DockerApiVersionPrefix = "/v1.47";
+    private const string ManagedLabel = "ninelives.managed";
+    private const string ChamberLabel = "ninelives.chamber_id";
+    private const string ExpiryLabel = "ninelives.expires_at";
+    private const string PasswordSetting = "NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD=";
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly NekoOptions _options;
-    private readonly IAuditAndCaseStore _store;
-    private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<NekoChamberOrchestrator> _logger;
-    private readonly SemaphoreSlim _allocationLock = new(1, 1);
-    private readonly KeyedLocks _transitions = new();
-    private readonly ConcurrentDictionary<string, string> _ephemeralRoomPasswords = new(StringComparer.Ordinal);
-
-    public string? TryGetEphemeralRoomPassword(string chamberId)
-    {
-        return _ephemeralRoomPasswords.TryGetValue(chamberId, out var pwd) ? pwd : null;
-    }
 
     public NekoChamberOrchestrator(
         IHttpClientFactory httpClientFactory,
@@ -38,478 +33,145 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         IAuditAndCaseStore store,
         ISsrfGuard ssrfGuard,
         ILogger<NekoChamberOrchestrator> logger)
+        : base(store, ssrfGuard, logger)
     {
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
-        _store = store;
-        _ssrfGuard = ssrfGuard;
         _logger = logger;
     }
 
-    public async Task<DetonationChamber> LaunchChamberAsync(
-        string caseId,
-        string? targetUrl,
-        string? sampleSha256,
-        NekoBrowserProfile profile,
-        int? ttlMinutes,
-        AuditActor actor,
-        CancellationToken ct = default)
+    protected override string Provider => "NekoDocker";
+
+    protected override string Product => "Docker";
+
+    protected override string UpstreamIdName => "containerId";
+
+    protected override bool IsDryRun => _options.DryRunMode;
+
+    protected override (int DefaultMinutes, int MaxMinutes, int MaxConcurrent) Limits => (_options.DefaultTtlMinutes, _options.MaxTtlMinutes, _options.MaxConcurrentChambers);
+
+    protected override string HoldFailedWarning => "Docker did not pause the container, so it is still running. Burn the chamber to stop it.";
+
+    protected override string OnlyHeldWarning => "Docker did not remove the container, but it is paused.";
+
+    /// <summary>Only these chambers have ports of the host.</summary>
+    public override bool Owns(DetonationChamber chamber) => chamber.AllocatedUdpStart > 0;
+
+    protected override Task<string> ResolveImageAsync(NekoBrowserProfile profile, CancellationToken ct) => Task.FromResult(ImageFor(profile));
+
+    private string ImageFor(NekoBrowserProfile profile) => profile switch
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(caseId);
+        NekoBrowserProfile.Chromium => _options.ChromiumImage,
+        NekoBrowserProfile.TorBrowser => _options.TorImage,
+        _ => _options.FirefoxImage
+    };
 
-        // Validate target URL against SSRF guard before allocating any resources or containers.
-        if (!string.IsNullOrWhiteSpace(targetUrl))
+    protected override DetonationChamber Reserve(DetonationChamber chamber, IReadOnlyList<DetonationChamber> active)
+    {
+        var (start, end) = AllocateUdpPortBlock(active);
+        var name = $"ninelives-{chamber.ChamberId}";
+
+        // Docker also knows a container by its name, which is certain before there is an ID
+        return chamber with { ContainerId = name, ContainerName = name, AllocatedUdpStart = start, AllocatedUdpEnd = end };
+    }
+
+    protected override DetonationChamber Simulate(DetonationChamber chamber)
+    {
+        _logger.LogInformation(
+            "DryRunMode active: simulated Neko chamber {ChamberId} ({Profile}) for case {CaseId}, UDP {UdpStart}-{UdpEnd}",
+            chamber.ChamberId, chamber.BrowserProfile, chamber.CaseId, chamber.AllocatedUdpStart, chamber.AllocatedUdpEnd);
+        return AsRunning(chamber, $"dryrun-{Guid.NewGuid():N}", $"http://{chamber.ContainerName}:8080", GenerateEphemeralPassword());
+    }
+
+    protected override async Task<DetonationChamber> StartAsync(DetonationChamber chamber, string image, AuditActor actor)
+    {
+        var password = GenerateEphemeralPassword();
+        var spec = BuildHardenedContainerSpec(
+            chamber.ChamberId, chamber.CaseId, chamber.BrowserProfile, chamber.TargetUrl, chamber.AllocatedUdpStart, chamber.AllocatedUdpEnd,
+            password, GenerateEphemeralPassword(), actor.Name, chamber.ExpiresAtUtc);
+
+        using var content = JsonContent.Create(spec, OrchestratorJsonContext.Default.DockerCreateContainerRequest);
+        using var created = await SendDockerAsync(client => client.PostAsync(
+            $"{DockerApiVersionPrefix}/containers/create?name={Uri.EscapeDataString(chamber.ContainerName)}", content, CancellationToken.None)).ConfigureAwait(false);
+        if (!created.IsSuccessStatusCode)
         {
-            var ssrfResult = await _ssrfGuard.ValidateUrlAsync(targetUrl, ct).ConfigureAwait(false);
-            if (ssrfResult.HostNotFound)
-            {
-                throw new InvalidOperationException($"The target cannot be opened. {ssrfResult.Reason}");
-            }
-
-            if (!ssrfResult.IsAllowed)
-            {
-                var blockedDetails = JsonSerializer.Serialize(
-                    new Dictionary<string, string>
-                    {
-                        ["caseId"] = caseId,
-                        ["targetUrl"] = targetUrl,
-                        ["reason"] = ssrfResult.Reason ?? "Blocked by SSRF policy"
-                    },
-                    OrchestratorJsonContext.Default.DictionaryStringString);
-
-                await _store.AppendAuditAsync(
-                    actor: actor.Name,
-                    actorRole: actor.Role,
-                    authMethod: actor.AuthMethod,
-                    sourceIp: actor.SourceIp,
-                    action: "chamber.launch.blocked_ssrf",
-                    resourceType: "DetonationChamber",
-                    resourceId: caseId,
-                    outcome: "Denied",
-                    detailsJson: blockedDetails,
-                    ct: ct).ConfigureAwait(false);
-
-                throw new InvalidOperationException(
-                    $"Target URL rejected by SSRF guard: {ssrfResult.Reason ?? "Disallowed target"}");
-            }
+            // Docker answers a missing image like this, too. There is no container then.
+            throw new InvalidOperationException($"Docker could not create the container (HTTP {(int)created.StatusCode}): {await ReadErrorAsync(created).ConfigureAwait(false)}");
         }
 
-        var maxTtl = Math.Max(1, _options.MaxTtlMinutes);
-        var defaultTtl = Math.Clamp(_options.DefaultTtlMinutes, 1, maxTtl);
-        var effectiveTtlMinutes = Math.Clamp(ttlMinutes ?? defaultTtl, 1, maxTtl);
+        var id = await ReadAsync(created, OrchestratorJsonContext.Default.DockerCreateContainerResponse).ConfigureAwait(false) is { Id: { Length: > 0 } containerId }
+            ? containerId : throw new UpstreamServiceException("Docker created a container without telling its ID.");
+        using var started = await SendDockerAsync(client => client.PostAsync(
+            $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(id)}/start", content: null, CancellationToken.None)).ConfigureAwait(false);
+        if (!started.IsSuccessStatusCode && started.StatusCode != HttpStatusCode.NotModified)
+        {
+            throw new UpstreamServiceException($"Docker could not start the container (HTTP {(int)started.StatusCode}): {await ReadErrorAsync(started).ConfigureAwait(false)}");
+        }
 
-        DetonationChamber chamber;
+        return AsRunning(chamber, id, await FindEndpointAsync(id).ConfigureAwait(false) ?? $"http://{chamber.ContainerName}:8080", password);
+    }
 
-        await _allocationLock.WaitAsync(ct).ConfigureAwait(false);
+    private DetonationChamber AsRunning(DetonationChamber chamber, string containerId, string endpoint, string password) => chamber with
+    {
+        ContainerId = containerId,
+        InternalEndpoint = endpoint,
+        AccessUrl = $"{_options.PublicBaseUrl.TrimEnd('/')}/{chamber.ChamberId}/",
+        RoomPasswordHash = ComputeSha256Hex(password),
+        Status = ChamberStatus.Running
+    };
+
+    protected override Task<bool> TryEndAsync(DetonationChamber chamber) => TryRemoveDockerContainerAsync(chamber.ContainerId);
+
+    protected override async Task<(DetonationChamber Chamber, bool IsHeld)> TryHoldAsync(DetonationChamber chamber) =>
+        (chamber, await TryToggleDockerPauseAsync(chamber.ContainerId, pause: true).ConfigureAwait(false));
+
+    protected override async Task<DetonationChamber> ResumeAsync(DetonationChamber chamber) =>
+        await TryToggleDockerPauseAsync(chamber.ContainerId, pause: false).ConfigureAwait(false) ? chamber
+        : throw new UpstreamServiceException($"Docker did not resume the container of chamber '{chamber.ChamberId}', so it stays quarantined. Try again or burn it.");
+
+    protected override async Task<IReadOnlyList<UpstreamSession>?> ListSessionsAsync(CancellationToken ct)
+    {
+        var filter = Uri.EscapeDataString($$"""{"label":["{{ManagedLabel}}=true"]}""");
+        using var response = await SendDockerAsync(client => client.GetAsync($"{DockerApiVersionPrefix}/containers/json?all=true&filters={filter}", ct)).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Docker did not list the containers (HTTP {(int)response.StatusCode}).");
+        }
+
+        var containers = await ReadAsync(response, OrchestratorJsonContext.Default.ListDockerContainerSummary).ConfigureAwait(false) ?? [];
+        return [.. containers.Where(c => c.Id is { Length: > 0 }).Select(c => new UpstreamSession(
+            c.Id!,
+            c.Labels?.GetValueOrDefault(ChamberLabel),
+            DateTimeOffset.TryParse(c.Labels?.GetValueOrDefault(ExpiryLabel), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expires) ? expires : null))];
+    }
+
+    /// <summary>The container knows its password, so this also works after a restart, and it is stored nowhere else.</summary>
+    public override async Task<string?> GetRoomPasswordAsync(DetonationChamber chamber, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(chamber);
+        var container = _options.DryRunMode ? null : await InspectAsync(chamber.ContainerId).ConfigureAwait(false);
+        return container?.Config?.Env?.FirstOrDefault(setting => setting.StartsWith(PasswordSetting, StringComparison.Ordinal))?[PasswordSetting.Length..];
+    }
+
+    private async Task<string?> FindEndpointAsync(string containerId)
+    {
+        var network = (await InspectAsync(containerId).ConfigureAwait(false))?.NetworkSettings;
+        var address = network?.Networks?.GetValueOrDefault(_options.NetworkName)?.IPAddress is { Length: > 0 } own ? own : network?.IPAddress;
+        return string.IsNullOrWhiteSpace(address) ? null : $"http://{address}:8080";
+    }
+
+    private async Task<DockerInspectContainerResponse?> InspectAsync(string containerId)
+    {
         try
         {
-            var activeChambers = await _store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false);
-            if (activeChambers.Count >= _options.MaxConcurrentChambers)
-            {
-                throw new InvalidOperationException(
-                    $"Maximum concurrent detonation chambers ({_options.MaxConcurrentChambers}) reached. Burn an existing chamber before launching another.");
-            }
-
-            var (udpStart, udpEnd) = AllocateUdpPortBlock(activeChambers);
-            var chamberId = $"chm-{Guid.NewGuid():N}"[..16];
-            var containerName = $"ninelives-{chamberId}";
-            var createdAtUtc = DateTimeOffset.UtcNow;
-            var expiresAtUtc = createdAtUtc.AddMinutes(effectiveTtlMinutes);
-
-            var adminPassword = GenerateEphemeralPassword();
-            var userPassword = GenerateEphemeralPassword();
-            var roomPasswordHash = ComputeSha256Hex(adminPassword);
-
-            var containerSpec = BuildHardenedContainerSpec(
-                chamberId,
-                caseId,
-                profile,
-                targetUrl,
-                udpStart,
-                udpEnd,
-                adminPassword,
-                userPassword,
-                actor.Name,
-                expiresAtUtc);
-
-            string containerId;
-            string internalEndpoint;
-
-            if (_options.DryRunMode)
-            {
-                containerId = $"dryrun-{Guid.NewGuid():N}";
-                internalEndpoint = $"http://{containerName}:8080";
-                _logger.LogInformation(
-                    "DryRunMode active: simulated Neko chamber {ChamberId} ({Profile}) for case {CaseId}, UDP {UdpStart}-{UdpEnd}",
-                    chamberId,
-                    profile,
-                    caseId,
-                    udpStart,
-                    udpEnd);
-            }
-            else
-            {
-                ct.ThrowIfCancellationRequested();
-                (containerId, internalEndpoint) = await CreateAndStartDockerContainerAsync(
-                    containerName,
-                    containerSpec,
-                    ct).ConfigureAwait(false);
-            }
-
-            var publicBase = _options.PublicBaseUrl.TrimEnd('/');
-            var accessUrl = $"{publicBase}/{chamberId}/";
-            _ephemeralRoomPasswords[chamberId] = adminPassword;
-
-            chamber = new DetonationChamber(
-                ChamberId: chamberId,
-                CaseId: caseId,
-                ContainerId: containerId,
-                ContainerName: containerName,
-                BrowserProfile: profile,
-                TargetUrl: targetUrl,
-                SampleSha256: sampleSha256,
-                AllocatedUdpStart: udpStart,
-                AllocatedUdpEnd: udpEnd,
-                InternalEndpoint: internalEndpoint,
-                AccessUrl: accessUrl,
-                RoomPasswordHash: roomPasswordHash,
-                Status: ChamberStatus.Running,
-                CreatedBy: actor.Name,
-                CreatedAtUtc: createdAtUtc,
-                ExpiresAtUtc: expiresAtUtc);
-
-            try
-            {
-                await _store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch when (!_options.DryRunMode)
-            {
-                // An untracked container would never be reaped.
-                await TryRemoveDockerContainerAsync(containerId).ConfigureAwait(false);
-                throw;
-            }
+            using var response = await SendDockerAsync(client => client.GetAsync($"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}/json", CancellationToken.None)).ConfigureAwait(false);
+            return response.IsSuccessStatusCode ? await ReadAsync(response, OrchestratorJsonContext.Default.DockerInspectContainerResponse).ConfigureAwait(false) : null;
         }
-        finally
+        catch (UpstreamServiceException ex)
         {
-            _allocationLock.Release();
-        }
-
-        await ChamberCaseLink.SyncAsync(_store, chamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["caseId"] = caseId,
-                ["containerId"] = chamber.ContainerId,
-                ["profile"] = chamber.BrowserProfile.ToString(),
-                ["udpRange"] = $"{chamber.AllocatedUdpStart}-{chamber.AllocatedUdpEnd}",
-                ["expiresAtUtc"] = chamber.ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
-                ["dryRun"] = _options.DryRunMode ? "true" : "false"
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.launch",
-            resourceType: "DetonationChamber",
-            resourceId: chamber.ChamberId,
-            outcome: "Success",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        return chamber;
-    }
-
-    public async Task<DetonationChamber?> BurnChamberAsync(
-        string chamberId,
-        string reason,
-        AuditActor actor,
-        CancellationToken ct = default)
-    {
-        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null)
-        {
+            _logger.LogWarning(ex, "Could not look up container {ContainerId}.", containerId);
             return null;
         }
-
-        if (chamber.Status == ChamberStatus.Burned)
-        {
-            return chamber;
-        }
-
-        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        ct = CancellationToken.None;
-
-        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Manual chamber burn" : reason;
-
-        var isSimulated = _options.DryRunMode ||
-                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
-
-        _ephemeralRoomPasswords.TryRemove(chamber.ChamberId, out _);
-
-        if (!isSimulated && !chamber.UpstreamTerminated &&
-            !await TryRemoveDockerContainerAsync(chamber.ContainerId).ConfigureAwait(false))
-        {
-            var terminating = await ChamberTeardown
-                .RecordFailureAsync(_store, chamber, "NekoDocker", effectiveReason, actor)
-                .ConfigureAwait(false);
-            await ChamberCaseLink.SyncAsync(_store, terminating, _logger).ConfigureAwait(false);
-            throw ChamberTeardown.Failure(terminating);
-        }
-
-        var burnedChamber = chamber with
-        {
-            Status = ChamberStatus.Burned,
-            BurnedAtUtc = DateTimeOffset.UtcNow,
-            BurnReason = effectiveReason
-        };
-
-        await _store.SaveChamberAsync(burnedChamber, ct).ConfigureAwait(false);
-        await ChamberCaseLink.SyncAsync(_store, burnedChamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["caseId"] = burnedChamber.CaseId,
-                ["containerId"] = burnedChamber.ContainerId,
-                ["reason"] = effectiveReason,
-                ["dryRun"] = isSimulated ? "true" : "false"
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.burn",
-            resourceType: "DetonationChamber",
-            resourceId: burnedChamber.ChamberId,
-            outcome: "Success",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        _logger.LogInformation(
-            "Burned Neko detonation chamber {ChamberId} (container {ContainerId}): {Reason}",
-            burnedChamber.ChamberId,
-            burnedChamber.ContainerId,
-            effectiveReason);
-
-        return burnedChamber;
-    }
-
-    public async Task<DetonationChamber?> QuarantineChamberAsync(
-        string chamberId,
-        string reason,
-        AuditActor actor,
-        bool terminateUpstreamSession = false,
-        CancellationToken ct = default)
-    {
-        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null)
-        {
-            return null;
-        }
-
-        if (chamber.Status is not (ChamberStatus.Running or ChamberStatus.Provisioning or ChamberStatus.Quarantined))
-        {
-            throw new InvalidOperationException(
-                $"Cannot quarantine a chamber that is already {chamber.Status.ToString().ToLowerInvariant()}.");
-        }
-
-        // An existing hold can still be escalated to terminate the upstream session.
-        if (chamber.Status == ChamberStatus.Quarantined && (!terminateUpstreamSession || chamber.UpstreamTerminated))
-        {
-            return chamber;
-        }
-
-        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        ct = CancellationToken.None;
-
-        var effectiveReason = string.IsNullOrWhiteSpace(reason)
-            ? "Administrator quarantined workspace for containment"
-            : reason.Trim();
-
-        var isSimulated = _options.DryRunMode ||
-                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
-
-        var upstreamTerminated = terminateUpstreamSession;
-        string? warning = null;
-        if (!isSimulated)
-        {
-            upstreamTerminated = terminateUpstreamSession &&
-                                 await TryRemoveDockerContainerAsync(chamber.ContainerId).ConfigureAwait(false);
-            if (!upstreamTerminated)
-            {
-                warning = !await TryToggleDockerPauseAsync(chamber.ContainerId, pause: true).ConfigureAwait(false)
-                    ? "Docker did not pause the container, so it is still running. Burn the chamber to stop it."
-                    : terminateUpstreamSession ? "Docker did not remove the container, but it is paused." : null;
-            }
-        }
-
-        _ephemeralRoomPasswords.TryRemove(chamber.ChamberId, out _);
-
-        var quarantinedChamber = chamber with
-        {
-            Status = ChamberStatus.Quarantined,
-            QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
-            QuarantinedBy = chamber.QuarantinedBy ?? actor.Name,
-            QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
-            UpstreamTerminated = upstreamTerminated,
-            QuarantineWarning = warning
-        };
-
-        await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
-        await ChamberCaseLink.SyncAsync(_store, quarantinedChamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["caseId"] = quarantinedChamber.CaseId,
-                ["containerId"] = quarantinedChamber.ContainerId,
-                ["reason"] = effectiveReason,
-                ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
-                ["upstreamTerminated"] = quarantinedChamber.UpstreamTerminated ? "true" : "false",
-                ["warning"] = warning ?? string.Empty,
-                ["dryRun"] = isSimulated ? "true" : "false"
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.quarantine",
-            resourceType: "DetonationChamber",
-            resourceId: quarantinedChamber.ChamberId,
-            outcome: warning is null ? "Success" : "Degraded",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        return quarantinedChamber;
-    }
-
-    public async Task<DetonationChamber?> ReleaseChamberAsync(
-        string chamberId,
-        string reason,
-        AuditActor actor,
-        CancellationToken ct = default)
-    {
-        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null)
-        {
-            return null;
-        }
-
-        if (chamber.Status != ChamberStatus.Quarantined)
-        {
-            throw new InvalidOperationException("Only quarantined chambers can be released back to running state.");
-        }
-
-        if (chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
-        {
-            throw new InvalidOperationException("Cannot release an expired chamber; burn it instead.");
-        }
-
-        if (chamber.UpstreamTerminated)
-        {
-            throw new InvalidOperationException("Cannot release a chamber whose upstream session was terminated; burn it instead.");
-        }
-
-        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        ct = CancellationToken.None;
-
-        var effectiveReason = string.IsNullOrWhiteSpace(reason)
-            ? "Administrator released workspace from quarantine"
-            : reason.Trim();
-
-        var isSimulated = _options.DryRunMode ||
-                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
-
-        if (!isSimulated && !await TryToggleDockerPauseAsync(chamber.ContainerId, pause: false).ConfigureAwait(false))
-        {
-            throw new UpstreamServiceException($"Docker did not resume the container of chamber '{chamberId}', so it stays quarantined. Try again or burn it.");
-        }
-
-        var releasedChamber = chamber with
-        {
-            Status = ChamberStatus.Running,
-            QuarantinedAtUtc = null,
-            QuarantinedBy = null,
-            QuarantineReason = null,
-            QuarantineWarning = null
-        };
-
-        await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);
-        await ChamberCaseLink.SyncAsync(_store, releasedChamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["caseId"] = releasedChamber.CaseId,
-                ["containerId"] = releasedChamber.ContainerId,
-                ["reason"] = effectiveReason
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.quarantine.released",
-            resourceType: "DetonationChamber",
-            resourceId: releasedChamber.ChamberId,
-            outcome: "Success",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        return releasedChamber;
-    }
-
-    public async Task<int> ReapExpiredChambersAsync(CancellationToken ct = default)
-    {
-        var activeChambers = await _store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false);
-        var now = DateTimeOffset.UtcNow;
-        var reapedCount = 0;
-
-        foreach (var chamber in activeChambers)
-        {
-            // Terminating chambers are burns whose upstream teardown failed; keep retrying regardless of TTL.
-            if (chamber.ExpiresAtUtc > now && chamber.Status != ChamberStatus.Terminating)
-            {
-                continue;
-            }
-
-            try
-            {
-                await BurnChamberAsync(
-                    chamber.ChamberId,
-                    chamber.Status == ChamberStatus.Terminating && chamber.BurnReason is not null
-                        ? chamber.BurnReason
-                        : "TTL expired: life burned automatically",
-                    AuditActor.System("chamber-reaper"),
-                    ct).ConfigureAwait(false);
-                reapedCount++;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(
-                    ex,
-                    "Failed to reap expired detonation chamber {ChamberId} (expired at {ExpiresAtUtc})",
-                    chamber.ChamberId,
-                    chamber.ExpiresAtUtc);
-            }
-        }
-
-        return reapedCount;
     }
 
     public DockerCreateContainerRequest BuildHardenedContainerSpec(
@@ -531,21 +193,13 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
                 nameof(targetUrl));
         }
 
-        var image = profile switch
-        {
-            NekoBrowserProfile.Firefox => _options.FirefoxImage,
-            NekoBrowserProfile.Chromium => _options.ChromiumImage,
-            NekoBrowserProfile.TorBrowser => _options.TorImage,
-            _ => _options.FirefoxImage
-        };
-
         var env = new List<string>
         {
             "NEKO_DESKTOP_SCREEN=1920x1080@30",
             $"NEKO_WEBRTC_EPR={udpPortStart}-{udpPortEnd}",
             $"NEKO_WEBRTC_NAT1TO1={_options.WebRtcNat1To1}",
             "NEKO_MEMBER_PROVIDER=multiuser",
-            $"NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD={adminPassword}",
+            $"{PasswordSetting}{adminPassword}",
             $"NEKO_MEMBER_MULTIUSER_USER_PASSWORD={userPassword}",
             "NEKO_SERVER_BIND=0.0.0.0:8080",
             "NEKO_SERVER_PROXY=true",
@@ -594,15 +248,15 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         return new DockerCreateContainerRequest
         {
-            Image = image,
+            Image = ImageFor(profile),
             Env = env,
             Labels = new Dictionary<string, string>
             {
-                ["ninelives.managed"] = "true",
-                ["ninelives.chamber_id"] = chamberId,
+                [ManagedLabel] = "true",
+                [ChamberLabel] = chamberId,
                 ["ninelives.case_id"] = caseId,
                 ["ninelives.created_by"] = createdBy,
-                ["ninelives.expires_at"] = expiresAtUtc.ToString("O", CultureInfo.InvariantCulture)
+                [ExpiryLabel] = expiresAtUtc.ToString("O", CultureInfo.InvariantCulture)
             },
             ExposedPorts = exposedPorts,
             HostConfig = new DockerHostConfig
@@ -652,103 +306,6 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         throw new InvalidOperationException(
             $"No free UDP WebRTC port block of size {stride} available in range {poolStart}-{poolEnd}.");
-    }
-
-    private async Task<(string ContainerId, string InternalEndpoint)> CreateAndStartDockerContainerAsync(
-        string containerName,
-        DockerCreateContainerRequest spec,
-        CancellationToken ct)
-    {
-        var client = CreateDockerHttpClient();
-
-        var createUri = $"{DockerApiVersionPrefix}/containers/create?name={Uri.EscapeDataString(containerName)}";
-        using var createContent = JsonContent.Create(spec, OrchestratorJsonContext.Default.DockerCreateContainerRequest);
-        // Not cancellable: abandoning the call after Docker accepts it would leave a container we have no ID for.
-        using var createResponse = await SendDockerAsync(
-            () => client.PostAsync(createUri, createContent, CancellationToken.None)).ConfigureAwait(false);
-
-        if (!createResponse.IsSuccessStatusCode)
-        {
-            var body = await createResponse.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
-            throw new InvalidOperationException(
-                $"Docker Engine failed to create Neko container '{containerName}' (HTTP {(int)createResponse.StatusCode}): {body}");
-        }
-
-        var created = await createResponse.Content.ReadFromJsonAsync(
-            OrchestratorJsonContext.Default.DockerCreateContainerResponse,
-            CancellationToken.None).ConfigureAwait(false);
-
-        if (created is null || string.IsNullOrWhiteSpace(created.Id))
-        {
-            throw new InvalidOperationException("Docker Engine returned an empty container ID.");
-        }
-
-        var containerId = created.Id;
-
-        try
-        {
-            var startUri = $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}/start";
-            using var startResponse = await SendDockerAsync(
-                () => client.PostAsync(startUri, content: null, CancellationToken.None)).ConfigureAwait(false);
-
-            if (!startResponse.IsSuccessStatusCode && startResponse.StatusCode != HttpStatusCode.NotModified)
-            {
-                var body = await startResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                throw new InvalidOperationException(
-                    $"Docker Engine failed to start container '{containerId}' (HTTP {(int)startResponse.StatusCode}): {body}");
-            }
-        }
-        catch
-        {
-            await TryRemoveDockerContainerAsync(containerId).ConfigureAwait(false);
-            throw;
-        }
-
-        var internalEndpoint = await ResolveContainerInternalEndpointAsync(client, containerId, containerName, CancellationToken.None)
-            .ConfigureAwait(false);
-
-        return (containerId, internalEndpoint);
-    }
-
-    private async Task<string> ResolveContainerInternalEndpointAsync(
-        HttpClient client,
-        string containerId,
-        string containerName,
-        CancellationToken ct)
-    {
-        try
-        {
-            var inspectUri = $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}/json";
-            using var inspectResponse = await client.GetAsync(inspectUri, ct).ConfigureAwait(false);
-            if (inspectResponse.IsSuccessStatusCode)
-            {
-                var info = await inspectResponse.Content.ReadFromJsonAsync(
-                    OrchestratorJsonContext.Default.DockerInspectContainerResponse,
-                    ct).ConfigureAwait(false);
-
-                if (info?.NetworkSettings?.Networks is not null &&
-                    info.NetworkSettings.Networks.TryGetValue(_options.NetworkName, out var endpoint) &&
-                    !string.IsNullOrWhiteSpace(endpoint.IPAddress))
-                {
-                    return $"http://{endpoint.IPAddress}:8080";
-                }
-
-                if (!string.IsNullOrWhiteSpace(info?.NetworkSettings?.IPAddress))
-                {
-                    return $"http://{info.NetworkSettings.IPAddress}:8080";
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogDebug(
-                ex,
-                "Could not inspect container {ContainerId} IP; falling back to container DNS name {ContainerName}.",
-                containerId,
-                containerName);
-        }
-
-        return $"http://{containerName}:8080";
     }
 
     /// <summary>Returns true only when the container is in the wanted state.</summary>
@@ -814,16 +371,35 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         }
     }
 
-    private static async Task<HttpResponseMessage> SendDockerAsync(Func<Task<HttpResponseMessage>> send)
+    private async Task<HttpResponseMessage> SendDockerAsync(Func<HttpClient, Task<HttpResponseMessage>> send)
     {
         try
         {
-            return await send().ConfigureAwait(false);
+            return await send(CreateDockerHttpClient()).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            throw new UpstreamServiceException("Docker Engine API could not be reached; check Neko:DockerApiBaseUrl.", ex);
+            throw new UpstreamServiceException($"Docker Engine API {(ex is OperationCanceledException ? "timed out" : "could not be reached; check Neko:DockerApiBaseUrl")}.", ex);
         }
+    }
+
+    private static async Task<T?> ReadAsync<T>(HttpResponseMessage response, JsonTypeInfo<T> type) where T : class
+    {
+        try
+        {
+            return await response.Content.ReadFromJsonAsync(type, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException)
+        {
+            throw new UpstreamServiceException("Docker Engine API returned a response that is not valid JSON; check Neko:DockerApiBaseUrl.", ex);
+        }
+    }
+
+    private static async Task<string> ReadErrorAsync(HttpResponseMessage response)
+    {
+        const int maxLength = 500;
+        var body = await response.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
+        return body.Length > maxLength ? body[..maxLength] : body;
     }
 
     private HttpClient CreateDockerHttpClient()
@@ -851,11 +427,5 @@ public sealed class NekoChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexStringLower(hash);
-    }
-
-    public void Dispose()
-    {
-        _allocationLock.Dispose();
-        _transitions.Dispose();
     }
 }

@@ -12,7 +12,7 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Workflow;
 
-public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
+public sealed class DetonationWorkflowService : IDetonationWorkflowService
 {
     private const int MaxUrlsToInspect = 10;
     private const int MaxTitleLength = 500;
@@ -786,12 +786,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             resourceId: caseId,
             outcome: outcome,
             detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString));
-
-    public void Dispose()
-    {
-        _incidentLocks.Dispose();
-        _writeBackLocks.Dispose();
-    }
 
     /// <summary>Callers record this as activity, so that nobody closes the case without having seen the new evidence.</summary>
     private InvestigationCase WithEvidence(

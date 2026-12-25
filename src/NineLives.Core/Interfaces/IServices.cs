@@ -195,7 +195,8 @@ public interface INekoChamberOrchestrator
 
     Task<int> ReapExpiredChambersAsync(CancellationToken ct = default);
 
-    string? TryGetEphemeralRoomPassword(string chamberId) => null;
+    /// <summary>What the chamber asks for when it is opened, or null when it asks for nothing.</summary>
+    Task<string?> GetRoomPasswordAsync(DetonationChamber chamber, CancellationToken ct = default);
 }
 
 public interface ICyberbroClient

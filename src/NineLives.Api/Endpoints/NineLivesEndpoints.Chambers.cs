@@ -131,7 +131,8 @@ public static partial class NineLivesEndpoints
                     statusCode: StatusCodes.Status423Locked);
             }
 
-            if (chamber.Status != ChamberStatus.Running)
+            // One that has expired is ended within a minute
+            if (chamber.Status != ChamberStatus.Running || chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
             {
                 return Results.Json(new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
             }
@@ -161,7 +162,7 @@ public static partial class NineLivesEndpoints
             var cleanAccessUrl = isKasmFragmentUrl || chamber.AccessUrl.EndsWith('/')
                 ? chamber.AccessUrl
                 : chamber.AccessUrl + "/";
-            var roomPassword = orchestrator.TryGetEphemeralRoomPassword(chamber.ChamberId);
+            var roomPassword = await orchestrator.GetRoomPasswordAsync(chamber, ct);
 
             return Results.Ok(new ChamberAccessTokenResponse(
                 ChamberId: chamber.ChamberId,

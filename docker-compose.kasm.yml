@@ -12,7 +12,8 @@
 # - Its certificate is self-signed, so NineLives has to be told to trust it. See "Trusting the certificate of Kasm" in
 #   docs-site/getting-started/quickstart.md.
 # - Create a Developer API key in Kasm UI (Settings -> Developers -> Add API Key)
-#   and set KASM_API_KEY / KASM_API_KEY_SECRET in your `.env`.
+#   and set KASM_API_KEY / KASM_API_KEY_SECRET in your `.env`. It has no permissions at first: give it User,
+#   Users Auth Session, Images View and Sessions View.
 # ==============================================================================
 
 services:

@@ -7,6 +7,7 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
+using NineLives.Orchestrator;
 using NineLives.Orchestrator.Azure;
 using NineLives.Orchestrator.Cyberbro;
 using NineLives.Orchestrator.Defender;
@@ -195,10 +196,10 @@ builder.Services.AddSingleton<KasmChamberOrchestrator>();
 builder.Services.AddSingleton<NekoChamberOrchestrator>();
 builder.Services.AddSingleton<INekoChamberOrchestrator>(sp =>
 {
-    var kasmOpts = sp.GetRequiredService<IOptions<KasmOptions>>().Value;
-    return kasmOpts.Enabled
-        ? sp.GetRequiredService<KasmChamberOrchestrator>()
-        : sp.GetRequiredService<NekoChamberOrchestrator>();
+    ChamberOrchestrator kasm = sp.GetRequiredService<KasmChamberOrchestrator>();
+    ChamberOrchestrator neko = sp.GetRequiredService<NekoChamberOrchestrator>();
+    var store = sp.GetRequiredService<IAuditAndCaseStore>();
+    return sp.GetRequiredService<IOptions<KasmOptions>>().Value.Enabled ? new ChamberOrchestrators(kasm, neko, store) : new ChamberOrchestrators(neko, kasm, store);
 });
 builder.Services.AddSingleton<ICyberbroClient, CyberbroClient>();
 builder.Services.AddSingleton<AzureTokenProvider>();

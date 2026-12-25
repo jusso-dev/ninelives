@@ -49,20 +49,20 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | Config Key (`Kasm__*`) | Default | Description |
 | :--- | :--- | :--- |
 | `Enabled` | `true` | Uses Kasm Workspaces CE Developer API as the primary detonation chamber orchestrator. |
-| `BaseUrl` | `https://kasm:443` | Internal HTTPS base URL for Kasm Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`). |
+| `BaseUrl` | `https://kasm:443` | Internal HTTPS base URL for Kasm Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `get_kasms`, `destroy_kasm`). |
 | `PublicBaseUrl` | `https://kasm.ninelives.local` | Browser-reachable Kasm URL prefixed to relative `kasm_url` paths returned by `request_kasm`. |
-| `ApiKey` / `ApiKeySecret` | `""` | Kasm Developer API credentials created under **Settings → Developers → Add API Key**. |
+| `ApiKey` / `ApiKeySecret` | `""` | Kasm Developer API credentials created under **Settings → Developers → Add API Key**. A new key [needs four permissions](/getting-started/quickstart#an-api-key-for-kasm). |
 | `DefaultUserId` | `""` | Optional Kasm User UUID; when empty, Kasm CE provisions an isolated anonymous session user. |
 | `FirefoxImageId`, `ChromiumImageId`, `TorImageId` | `""` | Optional explicit Kasm Workspace image UUIDs; when empty, auto-discovered via `get_images`. |
 | `EnableSharing` | `false` | Controls Kasm session sharing flag on `request_kasm`. |
-| `PollReadyTimeoutSeconds` / `PollIntervalMs` | `30` / `1000` | Readiness polling parameters waiting for `operational_status=running`. |
+| `PollReadyTimeoutSeconds` / `PollIntervalMs` | `60` / `1000` | How long a session may take until Kasm reports it as running, up to 180 seconds. One that takes longer is ended, and the launch fails. |
 | `DefaultTtlMinutes` / `MaxTtlMinutes` | `15` / `60` | Default and maximum session TTL before `ChamberReaperService` destroys the chamber. |
 | `MaxConcurrentChambers` | `5` | Maximum concurrent active/quarantined sessions (aligned with Kasm CE 5-session limit). |
 | `DryRunMode` | `false` | Simulates Kasm CE sessions without calling a live Kasm server (CI/E2E testing). |
 
 ## `Neko` (`NekoOptions` — Optional Legacy Fallback)
 
-Used only when `Kasm__Enabled=false`:
+New chambers use it only when `Kasm__Enabled=false`. Chambers that are already running stay with the product that started them, so leave the settings of both in place until they are gone:
 - `DockerApiBaseUrl` (`http://docker-proxy:2375`), `NetworkName` (`ninelives_detonation_net`), `EgressProxyUrl` (`http://egress-proxy:3128`)
 - `FirefoxImage`, `ChromiumImage`, `TorImage` (`ghcr.io/m1k1o/neko/*`)
 - `PublicBaseUrl` (`https://ninelives.local/chambers`), `WebRtcNat1To1` (`127.0.0.1`, the address that browsers use for the video), `DefaultTtlMinutes` (`15`), `MaxTtlMinutes` (`60`)

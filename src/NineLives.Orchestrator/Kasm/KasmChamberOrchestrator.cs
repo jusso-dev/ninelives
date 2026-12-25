@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -15,25 +14,17 @@ using NineLives.Orchestrator.Serialization;
 namespace NineLives.Orchestrator.Kasm;
 
 /// <summary>
-/// Provisions and destroys ephemeral isolated browser chambers via the
-/// Kasm Workspaces Community Edition Developer API (<c>/api/public/request_kasm</c>,
-/// <c>/api/public/get_kasm_status</c>, <c>/api/public/destroy_kasm</c>, <c>/api/public/get_images</c>).
+/// Runs chambers as sessions of Kasm Workspaces Community Edition, through its Developer API (<c>/api/public/request_kasm</c>,
+/// <c>/api/public/get_kasm_status</c>, <c>/api/public/destroy_kasm</c>, <c>/api/public/get_images</c>, <c>/api/public/get_kasms</c>).
 /// </summary>
-public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposable
+public sealed class KasmChamberOrchestrator : ChamberOrchestrator
 {
     private static readonly TimeSpan ImageCacheTtl = TimeSpan.FromMinutes(5);
-
-    // For the calls before and after the wait, each of which has its own time limit
-    private static readonly TimeSpan LaunchGrace = TimeSpan.FromMinutes(3);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly KasmOptions _options;
     private readonly NekoOptions _legacyOptions;
-    private readonly IAuditAndCaseStore _store;
-    private readonly ISsrfGuard _ssrfGuard;
     private readonly ILogger<KasmChamberOrchestrator> _logger;
-    private readonly SemaphoreSlim _allocationLock = new(1, 1);
-    private readonly KeyedLocks _transitions = new();
 
     private IReadOnlyList<KasmImageDto>? _cachedImages;
     private DateTimeOffset _cachedImagesExpiresUtc = DateTimeOffset.MinValue;
@@ -45,600 +36,132 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
         ISsrfGuard ssrfGuard,
         ILogger<KasmChamberOrchestrator> logger,
         IOptions<NekoOptions>? legacyOptions = null)
+        : base(store, ssrfGuard, logger)
     {
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
         _legacyOptions = legacyOptions?.Value ?? new NekoOptions();
-        _store = store;
-        _ssrfGuard = ssrfGuard;
         _logger = logger;
     }
 
-    private TimeSpan PollReadyTimeout => TimeSpan.FromSeconds(Math.Clamp(_options.PollReadyTimeoutSeconds, 1, 180));
+    protected override string Provider => "KasmCE";
 
-    private bool IsDryRun =>
+    protected override string Product => "Kasm";
+
+    protected override string UpstreamIdName => "kasmId";
+
+    protected override bool IsDryRun =>
         _options.DryRunMode ||
         (_legacyOptions.DryRunMode && string.IsNullOrWhiteSpace(_options.ApiKey));
 
-    public async Task<DetonationChamber> LaunchChamberAsync(
-        string caseId,
-        string? targetUrl,
-        string? sampleSha256,
-        NekoBrowserProfile profile,
-        int? ttlMinutes,
-        AuditActor actor,
-        CancellationToken ct = default)
+    protected override (int DefaultMinutes, int MaxMinutes, int MaxConcurrent) Limits => (_options.DefaultTtlMinutes, _options.MaxTtlMinutes, _options.MaxConcurrentChambers);
+
+    protected override TimeSpan ReadyTimeout => TimeSpan.FromSeconds(Math.Clamp(_options.PollReadyTimeoutSeconds, 1, 180));
+
+    protected override string HoldFailedWarning => "Kasm did not confirm the hold, so a session that is already open may still work. Burn the chamber to end it.";
+
+    protected override string OnlyHeldWarning => "Kasm did not end the session, but its earlier link no longer works.";
+
+    public override bool Owns(DetonationChamber chamber) => chamber.AllocatedUdpStart == 0;
+
+    protected override async Task<string> ResolveImageAsync(NekoBrowserProfile profile, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(caseId);
+        EnsureCredentialsConfigured();
+        return await ResolveImageIdAsync(profile, ct).ConfigureAwait(false);
+    }
 
-        if (targetUrl is not null && targetUrl.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
-        {
-            throw new ArgumentException(
-                "Target URL must not contain CR, LF, or NUL control characters.",
-                nameof(targetUrl));
-        }
+    protected override DetonationChamber Simulate(DetonationChamber chamber)
+    {
+        var sessionId = $"kasm-dryrun-{Guid.NewGuid():N}";
+        var userId = NullIfBlank(_options.DefaultUserId)?.Trim() ?? "kasm-dryrun-user";
+        var token = GenerateEphemeralToken();
+        _logger.LogInformation(
+            "DryRunMode active: simulated Kasm CE session {ChamberId} ({Profile}, kasm_id={KasmId}) for case {CaseId}",
+            chamber.ChamberId, chamber.BrowserProfile, sessionId, chamber.CaseId);
+        return WithSession(chamber, sessionId, userId, $"/#/connect/kasm/{sessionId}/{userId}/{token}", token) with { Status = ChamberStatus.Running };
+    }
 
-        // Fail-closed SSRF validation before contacting Kasm Workspaces API.
-        if (!string.IsNullOrWhiteSpace(targetUrl))
-        {
-            var ssrfResult = await _ssrfGuard.ValidateUrlAsync(targetUrl, ct).ConfigureAwait(false);
-            if (ssrfResult.HostNotFound)
-            {
-                throw new InvalidOperationException($"The target cannot be opened. {ssrfResult.Reason}");
-            }
+    protected override async Task<DetonationChamber> StartAsync(DetonationChamber chamber, string image, AuditActor actor)
+    {
+        var session = await RequestKasmSessionAsync(chamber.ChamberId, chamber.CaseId, image, chamber.TargetUrl, CancellationToken.None).ConfigureAwait(false);
+        var userId = NullIfBlank(session.UserId) ?? _options.DefaultUserId.Trim();
+        return WithSession(chamber, session.KasmId!, userId, session.KasmUrl ?? $"/#/connect/kasm/{session.KasmId}/{userId}/{session.SessionToken}", session.SessionToken ?? session.KasmId!);
+    }
 
-            if (!ssrfResult.IsAllowed)
-            {
-                var blockedDetails = JsonSerializer.Serialize(
-                    new Dictionary<string, string>
-                    {
-                        ["caseId"] = caseId,
-                        ["targetUrl"] = targetUrl,
-                        ["provider"] = "KasmCE",
-                        ["reason"] = ssrfResult.Reason ?? "Blocked by SSRF policy"
-                    },
-                    OrchestratorJsonContext.Default.DictionaryStringString);
+    private DetonationChamber WithSession(DetonationChamber chamber, string sessionId, string userId, string link, string token) => chamber with
+    {
+        ContainerId = sessionId,
+        ContainerName = userId,
+        InternalEndpoint = $"{_options.BaseUrl.TrimEnd('/')}/api/public/get_kasm_status",
+        AccessUrl = BuildFullAccessUrl(link),
+        RoomPasswordHash = ComputeSha256Hex(token)
+    };
 
-                await _store.AppendAuditAsync(
-                    actor: actor.Name,
-                    actorRole: actor.Role,
-                    authMethod: actor.AuthMethod,
-                    sourceIp: actor.SourceIp,
-                    action: "chamber.launch.blocked_ssrf",
-                    resourceType: "DetonationChamber",
-                    resourceId: caseId,
-                    outcome: "Denied",
-                    detailsJson: blockedDetails,
-                    ct: ct).ConfigureAwait(false);
+    protected override async Task<string?> WaitUntilReadyAsync(DetonationChamber chamber, CancellationToken ct)
+    {
+        // Every status call issues a new session token, so the link from request_kasm is stale after polling.
+        return await WaitUntilRunningAsync(chamber.ContainerId, chamber.ContainerName, ct).ConfigureAwait(false) is { } link ? BuildFullAccessUrl(link) : null;
+    }
 
-                throw new InvalidOperationException(
-                    $"Target URL rejected by SSRF guard: {ssrfResult.Reason ?? "Disallowed target"}");
-            }
-        }
+    protected override Task<bool> TryEndAsync(DetonationChamber chamber) => TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName);
 
-        var maxTtl = Math.Max(1, _options.MaxTtlMinutes);
-        var defaultTtl = Math.Clamp(_options.DefaultTtlMinutes, 1, maxTtl);
-        var effectiveTtlMinutes = Math.Clamp(ttlMinutes ?? defaultTtl, 1, maxTtl);
-
-        DetonationChamber chamber;
-
-        await _allocationLock.WaitAsync(ct).ConfigureAwait(false);
+    /// <summary>
+    /// Kasm issues a new session token on every status call and invalidates the previous link, which cuts off
+    /// links handed out before a quarantine. The new link is stored for release and is never returned to callers.
+    /// </summary>
+    protected override async Task<(DetonationChamber Chamber, bool IsHeld)> TryHoldAsync(DetonationChamber chamber)
+    {
         try
         {
-            var activeChambers = await _store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false);
-            var maxConcurrent = Math.Max(1, _options.MaxConcurrentChambers);
-            if (activeChambers.Count >= maxConcurrent)
-            {
-                throw new InvalidOperationException(
-                    $"Maximum concurrent detonation chambers ({maxConcurrent}) reached. Burn an existing chamber before launching another.");
-            }
-
-            var chamberId = $"chm-{Guid.NewGuid():N}"[..16];
-            var createdAtUtc = DateTimeOffset.UtcNow;
-            var expiresAtUtc = createdAtUtc.AddMinutes(effectiveTtlMinutes);
-
-            string kasmSessionId;
-            string kasmUserId;
-            string accessUrl;
-            string internalEndpoint;
-            string sessionTokenHash;
-
-            if (IsDryRun)
-            {
-                kasmSessionId = $"kasm-dryrun-{Guid.NewGuid():N}";
-                kasmUserId = string.IsNullOrWhiteSpace(_options.DefaultUserId)
-                    ? "kasm-dryrun-user"
-                    : _options.DefaultUserId.Trim();
-                var dryToken = GenerateEphemeralToken();
-                sessionTokenHash = ComputeSha256Hex(dryToken);
-                var publicBase = ResolvePublicBaseUrl();
-                accessUrl = $"{publicBase}/#/connect/kasm/{kasmSessionId}/{kasmUserId}/{dryToken}";
-                internalEndpoint = $"{_options.BaseUrl.TrimEnd('/')}/api/public/get_kasm_status";
-
-                _logger.LogInformation(
-                    "DryRunMode active: simulated Kasm CE session {ChamberId} ({Profile}, kasm_id={KasmId}) for case {CaseId}",
-                    chamberId,
-                    profile,
-                    kasmSessionId,
-                    caseId);
-            }
-            else
-            {
-                EnsureCredentialsConfigured();
-                var imageId = await ResolveImageIdAsync(profile, ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-
-                // Not cancellable: abandoning the call after Kasm accepts it would leave a session we have no ID for.
-                KasmRequestSessionResponse session;
-                try
-                {
-                    session = await RequestKasmSessionAsync(chamberId, caseId, imageId, targetUrl, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (UpstreamServiceException ex) when (ex.InnerException is OperationCanceledException or JsonException or HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded })
-                {
-                    // Without an answer there is no ID to end the session with, so all we can do is tell someone
-                    await AuditFailedLaunchAsync(
-                        chamberId, caseId, "unknown", actor,
-                        $"{ex.Message} Kasm may have started the session. Look there for one with NINELIVES_CHAMBER_ID={chamberId} and delete it.").ConfigureAwait(false);
-                    throw;
-                }
-
-                kasmSessionId = session.KasmId!;
-                kasmUserId = !string.IsNullOrWhiteSpace(session.UserId)
-                    ? session.UserId!
-                    : _options.DefaultUserId.Trim();
-
-                accessUrl = BuildFullAccessUrl(session.KasmUrl ?? $"/#/connect/kasm/{kasmSessionId}/{kasmUserId}/{session.SessionToken}");
-                internalEndpoint = $"{_options.BaseUrl.TrimEnd('/')}/api/public/get_kasm_status";
-                sessionTokenHash = ComputeSha256Hex(session.SessionToken ?? kasmSessionId);
-            }
-
-            chamber = new DetonationChamber(
-                ChamberId: chamberId,
-                CaseId: caseId,
-                ContainerId: kasmSessionId,
-                ContainerName: kasmUserId,
-                BrowserProfile: profile,
-                TargetUrl: targetUrl,
-                SampleSha256: sampleSha256,
-                AllocatedUdpStart: 0,
-                AllocatedUdpEnd: 0,
-                InternalEndpoint: internalEndpoint,
-                AccessUrl: accessUrl,
-                RoomPasswordHash: sessionTokenHash,
-                Status: IsDryRun ? ChamberStatus.Running : ChamberStatus.Provisioning,
-                CreatedBy: actor.Name,
-                CreatedAtUtc: createdAtUtc,
-                ExpiresAtUtc: expiresAtUtc);
-
-            // Stored before the session is ready, so that it is still tracked and ended if NineLives stops meanwhile
-            try
-            {
-                await _store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch when (!IsDryRun)
-            {
-                // An untracked session would never be reaped.
-                await TryDestroyKasmSessionAsync(kasmSessionId, kasmUserId).ConfigureAwait(false);
-                throw;
-            }
+            var status = await GetKasmStatusAsync(chamber.ContainerId, chamber.ContainerName, CancellationToken.None).ConfigureAwait(false);
+            return NullIfBlank(status?.KasmUrl) is { } link ? (chamber with { AccessUrl = BuildFullAccessUrl(link) }, true) : (chamber, false);
         }
-        finally
+        catch (UpstreamServiceException ex)
         {
-            _allocationLock.Release();
+            _logger.LogWarning(ex, "Could not rotate the Kasm link for quarantined chamber {ChamberId}; terminate the upstream session if it must be cut off.", chamber.ChamberId);
+            return (chamber, false);
         }
-
-        if (chamber.Status == ChamberStatus.Provisioning)
-        {
-            chamber = await FinishLaunchAsync(chamber, actor, ct).ConfigureAwait(false);
-        }
-
-        await ChamberCaseLink.SyncAsync(_store, chamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["provider"] = "KasmCE",
-                ["caseId"] = caseId,
-                ["kasmId"] = chamber.ContainerId,
-                ["profile"] = chamber.BrowserProfile.ToString(),
-                ["expiresAtUtc"] = chamber.ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
-                ["dryRun"] = IsDryRun ? "true" : "false"
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.launch",
-            resourceType: "DetonationChamber",
-            resourceId: chamber.ChamberId,
-            outcome: "Success",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        return chamber;
     }
 
-    /// <summary>Waits until the session is ready. Others may burn or quarantine the chamber in the meantime.</summary>
-    private async Task<DetonationChamber> FinishLaunchAsync(DetonationChamber chamber, AuditActor actor, CancellationToken ct)
+    /// <summary>Only when its answer was lost, Kasm can have replaced the link without NineLives knowing the new one.</summary>
+    protected override async Task<DetonationChamber> ResumeAsync(DetonationChamber chamber)
     {
-        string? currentKasmUrl;
-        try
-        {
-            currentKasmUrl = await WaitUntilRunningAsync(chamber.ContainerId, chamber.ContainerName, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            await AbandonLaunchAsync(chamber, actor, ex is OperationCanceledException ? "The caller stopped waiting." : ex.Message).ConfigureAwait(false);
-            throw;
-        }
-
-        using var transition = await _transitions.AcquireAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
-        var current = await _store.GetChamberAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false) ?? chamber;
-        if (HasEnded(current))
-        {
-            throw new InvalidOperationException("The chamber was burned while it was starting.");
-        }
-
-        var ready = current with
-        {
-            Status = current.Status == ChamberStatus.Provisioning ? ChamberStatus.Running : current.Status,
-
-            // Every status call issues a new session token, so the link from request_kasm is stale after polling.
-            AccessUrl = currentKasmUrl is null ? current.AccessUrl : BuildFullAccessUrl(currentKasmUrl)
-        };
-        await _store.SaveChamberAsync(ready, CancellationToken.None).ConfigureAwait(false);
-        return ready;
-    }
-
-    /// <summary>An administrator can also hold a chamber that is still starting, and release it again.</summary>
-    private static bool HasEnded(DetonationChamber chamber) =>
-        chamber.Status is not (ChamberStatus.Provisioning or ChamberStatus.Running or ChamberStatus.Quarantined);
-
-    private async Task AbandonLaunchAsync(DetonationChamber chamber, AuditActor actor, string reason)
-    {
-        using var transition = await _transitions.AcquireAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
-        var current = await _store.GetChamberAsync(chamber.ChamberId, CancellationToken.None).ConfigureAwait(false);
-        if (current is null || HasEnded(current))
-        {
-            return;
-        }
-
-        DetonationChamber ended;
-        if (await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName).ConfigureAwait(false))
-        {
-            ended = current with { Status = ChamberStatus.Failed, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = reason };
-            await _store.SaveChamberAsync(ended, CancellationToken.None).ConfigureAwait(false);
-        }
-        else
-        {
-            ended = await ChamberTeardown.RecordFailureAsync(_store, current, "KasmCE", reason, actor).ConfigureAwait(false);
-        }
-
-        await ChamberCaseLink.SyncAsync(_store, ended, _logger).ConfigureAwait(false);
-        await AuditFailedLaunchAsync(chamber.ChamberId, chamber.CaseId, chamber.ContainerId, actor, reason).ConfigureAwait(false);
-    }
-
-    private Task<AuditEntry> AuditFailedLaunchAsync(string chamberId, string caseId, string kasmId, AuditActor actor, string reason) =>
-        _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.launch",
-            resourceType: "DetonationChamber",
-            resourceId: chamberId,
-            outcome: "Failed",
-            detailsJson: JsonSerializer.Serialize(
-                new Dictionary<string, string> { ["provider"] = "KasmCE", ["caseId"] = caseId, ["kasmId"] = kasmId, ["reason"] = reason },
-                OrchestratorJsonContext.Default.DictionaryStringString));
-
-    public async Task<DetonationChamber?> BurnChamberAsync(
-        string chamberId,
-        string reason,
-        AuditActor actor,
-        CancellationToken ct = default)
-    {
-        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null)
-        {
-            return null;
-        }
-
-        if (chamber.Status == ChamberStatus.Burned)
+        if (chamber.QuarantineWarning is null)
         {
             return chamber;
         }
 
-        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        ct = CancellationToken.None;
-
-        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Manual chamber burn" : reason;
-
-        var isSimulated = IsDryRun ||
-                          chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) ||
-                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
-
-        if (!isSimulated && !chamber.UpstreamTerminated &&
-            !await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName).ConfigureAwait(false))
+        try
         {
-            var terminating = await ChamberTeardown
-                .RecordFailureAsync(_store, chamber, "KasmCE", effectiveReason, actor)
-                .ConfigureAwait(false);
-            await ChamberCaseLink.SyncAsync(_store, terminating, _logger).ConfigureAwait(false);
-            throw ChamberTeardown.Failure(terminating);
+            var status = await GetKasmStatusAsync(chamber.ContainerId, chamber.ContainerName, CancellationToken.None).ConfigureAwait(false);
+            return NullIfBlank(status?.KasmUrl) is { } link ? chamber with { AccessUrl = BuildFullAccessUrl(link) } : chamber;
         }
-
-        var burnedChamber = chamber with
+        catch (UpstreamServiceException ex)
         {
-            Status = ChamberStatus.Burned,
-            BurnedAtUtc = DateTimeOffset.UtcNow,
-            BurnReason = effectiveReason
-        };
-
-        await _store.SaveChamberAsync(burnedChamber, ct).ConfigureAwait(false);
-        await ChamberCaseLink.SyncAsync(_store, burnedChamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["provider"] = "KasmCE",
-                ["caseId"] = burnedChamber.CaseId,
-                ["kasmId"] = burnedChamber.ContainerId,
-                ["reason"] = effectiveReason,
-                ["dryRun"] = isSimulated ? "true" : "false"
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.burn",
-            resourceType: "DetonationChamber",
-            resourceId: burnedChamber.ChamberId,
-            outcome: "Success",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        _logger.LogInformation(
-            "Burned Kasm CE detonation chamber {ChamberId} (kasm_id {KasmId}): {Reason}",
-            burnedChamber.ChamberId,
-            burnedChamber.ContainerId,
-            effectiveReason);
-
-        return burnedChamber;
+            throw new UpstreamServiceException($"Kasm did not give the link of chamber '{chamber.ChamberId}', so it stays quarantined. Try again or burn it.", ex);
+        }
     }
 
-    public async Task<DetonationChamber?> QuarantineChamberAsync(
-        string chamberId,
-        string reason,
-        AuditActor actor,
-        bool terminateUpstreamSession = false,
-        CancellationToken ct = default)
+    /// <summary>Needs the permission "Sessions View", which a launch does not.</summary>
+    protected override async Task<IReadOnlyList<UpstreamSession>?> ListSessionsAsync(CancellationToken ct)
     {
-        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null)
+        if (string.IsNullOrWhiteSpace(_options.ApiKey) || string.IsNullOrWhiteSpace(_options.ApiKeySecret))
         {
             return null;
         }
 
-        if (chamber.Status is not (ChamberStatus.Running or ChamberStatus.Provisioning or ChamberStatus.Quarantined))
+        var answer = await PostKasmAsync(
+            "get_kasms",
+            new KasmAuthRequest { ApiKey = _options.ApiKey, ApiKeySecret = _options.ApiKeySecret },
+            OrchestratorJsonContext.Default.KasmAuthRequest,
+            OrchestratorJsonContext.Default.KasmGetSessionsResponse,
+            ct).ConfigureAwait(false);
+        return answer switch
         {
-            throw new InvalidOperationException(
-                $"Cannot quarantine a chamber that is already {chamber.Status.ToString().ToLowerInvariant()}.");
-        }
-
-        // An existing hold can still be escalated to terminate the upstream session.
-        if (chamber.Status == ChamberStatus.Quarantined && (!terminateUpstreamSession || chamber.UpstreamTerminated))
-        {
-            return chamber;
-        }
-
-        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        ct = CancellationToken.None;
-
-        var effectiveReason = string.IsNullOrWhiteSpace(reason)
-            ? "Administrator quarantined workspace for containment"
-            : reason.Trim();
-
-        var isSimulated = IsDryRun ||
-                          chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) ||
-                          chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
-
-        var upstreamTerminated = terminateUpstreamSession;
-        string? rotatedAccessUrl = null;
-        string? warning = null;
-        if (!isSimulated)
-        {
-            upstreamTerminated = terminateUpstreamSession &&
-                                 await TryDestroyKasmSessionAsync(chamber.ContainerId, chamber.ContainerName).ConfigureAwait(false);
-            if (!upstreamTerminated)
-            {
-                rotatedAccessUrl = await TryRotateAccessUrlAsync(chamber).ConfigureAwait(false);
-                warning = rotatedAccessUrl is null
-                    ? "Kasm did not confirm the hold, so a session that is already open may still work. Burn the chamber to end it."
-                    : terminateUpstreamSession ? "Kasm did not end the session, but its earlier link no longer works." : null;
-            }
-        }
-
-        var quarantinedChamber = chamber with
-        {
-            Status = ChamberStatus.Quarantined,
-            AccessUrl = rotatedAccessUrl ?? chamber.AccessUrl,
-            QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
-            QuarantinedBy = chamber.QuarantinedBy ?? actor.Name,
-            QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
-            UpstreamTerminated = upstreamTerminated,
-            QuarantineWarning = warning
+            { ErrorMessage: { Length: > 0 } error } => throw new InvalidOperationException($"Kasm Workspaces get_kasms error: {error}"),
+            { Kasms: { } sessions } => [.. sessions.Where(s => s.KasmId is { Length: > 0 }).Select(s => new UpstreamSession(s.KasmId!))],
+            _ => throw new InvalidOperationException("Kasm Workspaces get_kasms returned no list.")
         };
-
-        await _store.SaveChamberAsync(quarantinedChamber, ct).ConfigureAwait(false);
-        await ChamberCaseLink.SyncAsync(_store, quarantinedChamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["provider"] = "KasmCE",
-                ["caseId"] = quarantinedChamber.CaseId,
-                ["kasmId"] = quarantinedChamber.ContainerId,
-                ["reason"] = effectiveReason,
-                ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
-                ["upstreamTerminated"] = quarantinedChamber.UpstreamTerminated ? "true" : "false",
-                ["accessLinkRotated"] = rotatedAccessUrl is not null ? "true" : "false",
-                ["warning"] = warning ?? string.Empty,
-                ["dryRun"] = isSimulated ? "true" : "false"
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.quarantine",
-            resourceType: "DetonationChamber",
-            resourceId: quarantinedChamber.ChamberId,
-            outcome: warning is null ? "Success" : "Degraded",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        _logger.LogWarning(
-            "Quarantined Kasm CE detonation chamber {ChamberId} (kasm_id {KasmId}) by {Actor}: {Reason}",
-            quarantinedChamber.ChamberId,
-            quarantinedChamber.ContainerId,
-            actor.Name,
-            effectiveReason);
-
-        return quarantinedChamber;
-    }
-
-    public async Task<DetonationChamber?> ReleaseChamberAsync(
-        string chamberId,
-        string reason,
-        AuditActor actor,
-        CancellationToken ct = default)
-    {
-        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        var chamber = await _store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null)
-        {
-            return null;
-        }
-
-        if (chamber.Status != ChamberStatus.Quarantined)
-        {
-            throw new InvalidOperationException("Only quarantined chambers can be released back to running state.");
-        }
-
-        if (chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
-        {
-            throw new InvalidOperationException("Cannot release an expired chamber; burn it instead.");
-        }
-
-        if (chamber.UpstreamTerminated)
-        {
-            throw new InvalidOperationException("Cannot release a chamber whose upstream session was terminated; burn it instead.");
-        }
-
-        // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        ct = CancellationToken.None;
-
-        var effectiveReason = string.IsNullOrWhiteSpace(reason)
-            ? "Administrator released workspace from quarantine"
-            : reason.Trim();
-
-        var releasedChamber = chamber with
-        {
-            Status = ChamberStatus.Running,
-            QuarantinedAtUtc = null,
-            QuarantinedBy = null,
-            QuarantineReason = null,
-            QuarantineWarning = null
-        };
-
-        await _store.SaveChamberAsync(releasedChamber, ct).ConfigureAwait(false);
-        await ChamberCaseLink.SyncAsync(_store, releasedChamber, _logger).ConfigureAwait(false);
-
-        var detailsJson = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["provider"] = "KasmCE",
-                ["caseId"] = releasedChamber.CaseId,
-                ["kasmId"] = releasedChamber.ContainerId,
-                ["reason"] = effectiveReason
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor.Name,
-            actorRole: actor.Role,
-            authMethod: actor.AuthMethod,
-            sourceIp: actor.SourceIp,
-            action: "chamber.quarantine.released",
-            resourceType: "DetonationChamber",
-            resourceId: releasedChamber.ChamberId,
-            outcome: "Success",
-            detailsJson: detailsJson,
-            ct: ct).ConfigureAwait(false);
-
-        _logger.LogInformation(
-            "Released Kasm CE detonation chamber {ChamberId} from quarantine by {Actor}: {Reason}",
-            releasedChamber.ChamberId,
-            actor.Name,
-            effectiveReason);
-
-        return releasedChamber;
-    }
-
-    public async Task<int> ReapExpiredChambersAsync(CancellationToken ct = default)
-    {
-        var activeChambers = await _store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false);
-        var now = DateTimeOffset.UtcNow;
-        var reapedCount = 0;
-
-        foreach (var chamber in activeChambers)
-        {
-            // Nothing waits for this session any more, for example because NineLives was restarted.
-            var launchInterrupted = chamber.Status == ChamberStatus.Provisioning &&
-                                    now - chamber.CreatedAtUtc > PollReadyTimeout + LaunchGrace;
-
-            // Terminating chambers are burns whose upstream teardown failed; keep retrying regardless of TTL.
-            if (chamber.ExpiresAtUtc > now && chamber.Status != ChamberStatus.Terminating && !launchInterrupted)
-            {
-                continue;
-            }
-
-            try
-            {
-                await BurnChamberAsync(
-                    chamber.ChamberId,
-                    chamber.Status == ChamberStatus.Terminating && chamber.BurnReason is not null
-                        ? chamber.BurnReason
-                        : launchInterrupted
-                            ? "The launch was interrupted before the session was ready"
-                            : "TTL expired: Kasm session burned automatically",
-                    AuditActor.System("chamber-reaper"),
-                    ct).ConfigureAwait(false);
-                reapedCount++;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(
-                    ex,
-                    "Failed to reap expired Kasm chamber {ChamberId} (expired at {ExpiresAtUtc})",
-                    chamber.ChamberId,
-                    chamber.ExpiresAtUtc);
-            }
-        }
-
-        return reapedCount;
     }
 
     private void EnsureCredentialsConfigured()
@@ -720,9 +243,10 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             throw new InvalidOperationException($"Kasm Workspaces get_images error: {parsed.ErrorMessage}");
         }
 
-        _cachedImages = parsed?.Images ?? [];
-        _cachedImagesExpiresUtc = now.Add(ImageCacheTtl);
-        return _cachedImages;
+        // An administrator who has just enabled the first image should not have to wait
+        var images = parsed?.Images ?? [];
+        (_cachedImages, _cachedImagesExpiresUtc) = (images, images.Count > 0 ? now.Add(ImageCacheTtl) : DateTimeOffset.MinValue);
+        return images;
     }
 
     private async Task<KasmRequestSessionResponse> RequestKasmSessionAsync(
@@ -762,17 +286,17 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
 
         if (string.IsNullOrWhiteSpace(parsed.KasmId))
         {
-            throw new InvalidOperationException("Kasm Workspaces returned an empty kasm_id.");
+            throw new UpstreamServiceException("Kasm Workspaces returned an empty kasm_id.");
         }
 
         return parsed;
     }
 
-    /// <summary>Polls until the session is running and returns the most recent link Kasm issued, if any.</summary>
+    /// <summary>Polls until the session is running and returns the most recent link Kasm issued, if any. Kasm says that nobody should be sent to it before.</summary>
     private async Task<string?> WaitUntilRunningAsync(string kasmId, string? userId, CancellationToken ct)
     {
         var pollDelayMs = Math.Clamp(_options.PollIntervalMs, 100, 5000);
-        var deadline = DateTimeOffset.UtcNow + PollReadyTimeout;
+        var deadline = DateTimeOffset.UtcNow + ReadyTimeout;
         string? latestKasmUrl = null;
 
         while (DateTimeOffset.UtcNow < deadline)
@@ -804,11 +328,8 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             await Task.Delay(pollDelayMs, ct).ConfigureAwait(false);
         }
 
-        _logger.LogWarning(
-            "Timed out waiting {TimeoutSeconds}s for Kasm session {KasmId} to report running; returning session handle.",
-            PollReadyTimeout.TotalSeconds,
-            kasmId);
-        return latestKasmUrl;
+        throw new UpstreamServiceException(
+            $"Kasm did not report the session as running within {ReadyTimeout.TotalSeconds:F0} seconds, so it was ended. Raise Kasm:PollReadyTimeoutSeconds if your server needs longer.");
     }
 
     private Task<KasmStatusResponse?> GetKasmStatusAsync(string kasmId, string? userId, CancellationToken ct) =>
@@ -824,28 +345,6 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
             OrchestratorJsonContext.Default.KasmStatusRequest,
             OrchestratorJsonContext.Default.KasmStatusResponse,
             ct);
-
-    /// <summary>
-    /// Kasm issues a new session token on every status call and invalidates the previous link, which cuts off
-    /// links handed out before a quarantine. The new link is stored for release and is never returned to callers.
-    /// </summary>
-    private async Task<string?> TryRotateAccessUrlAsync(DetonationChamber chamber)
-    {
-        try
-        {
-            var status = await GetKasmStatusAsync(chamber.ContainerId, chamber.ContainerName, CancellationToken.None)
-                .ConfigureAwait(false);
-            return NullIfBlank(status?.KasmUrl) is { } url ? BuildFullAccessUrl(url) : null;
-        }
-        catch (UpstreamServiceException ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Could not rotate the Kasm link for quarantined chamber {ChamberId}; terminate the upstream session if it must be cut off.",
-                chamber.ChamberId);
-            return null;
-        }
-    }
 
     /// <summary>Returns true only when Kasm accepted the deletion or reports that the session no longer exists.</summary>
     private async Task<bool> TryDestroyKasmSessionAsync(string kasmId, string? userId)
@@ -1001,11 +500,5 @@ public sealed class KasmChamberOrchestrator : INekoChamberOrchestrator, IDisposa
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexStringLower(hash);
-    }
-
-    public void Dispose()
-    {
-        _allocationLock.Dispose();
-        _transitions.Dispose();
     }
 }

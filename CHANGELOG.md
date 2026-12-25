@@ -39,6 +39,14 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **A scanned document without readable text is Unknown,** also when the scanner names a font in it, and so is a photo in the format of an iPhone (HEIC).
 - What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.
 
+### Detonation chambers
+
+- **A session can no longer run without a record.** Before, one could, when Kasm answered with an error or NineLives was stopped at the wrong moment. Every launch that fails is in the ledger now, with the reason and what to look for in Kasm.
+- **Burn and quarantine lock a chamber at once,** and not only when Kasm has answered. An expired chamber gives out no link.
+- **A session that Kasm does not report as running within 60 seconds is ended,** and the launch fails. Before, it was called running after 30 seconds. If your server needs longer, set `KASM_POLL_READY_TIMEOUT_SECONDS` (up to 180).
+- **A session that ended in Kasm gives its place back.** Give the API key of Kasm the permission `Sessions View` for this. Without it, everything else works as before.
+- A slow Kasm holds up only the launch that waits for it. Chambers that were started before you changed between Kasm and Neko can still be burned.
+
 ### Microsoft Sentinel and Outlook
 
 - **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only, and a mailbox that is used for nothing else. See the [guide](docs-site/integrations/sentinel-soar.md).

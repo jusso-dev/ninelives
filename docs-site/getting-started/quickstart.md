@@ -86,6 +86,16 @@ docker compose up -d --build
 docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 ```
 
+### An API key for Kasm
+
+In Kasm, open **Settings → Developers → Add API Key**, and put the key and its secret into `KASM_API_KEY` and `KASM_API_KEY_SECRET`. A new key has no permissions, and every launch fails without them. Edit it and add these on the tab **Permissions**:
+
+| Permission | What NineLives does with it |
+| :--- | :--- |
+| `User` and `Users Auth Session` | Starts, checks and ends sessions. |
+| `Images View` | Finds the images of the browsers. Not needed when you name them with `KASM_FIREFOX_IMAGE_ID` and the like. |
+| `Sessions View` | Notices when a session has already ended, so that its place is free again. |
+
 ### Trusting the certificate of Kasm
 
 NineLives only talks to a Kasm server whose certificate it can verify, and there is no setting to skip the check. A new Kasm server, also the one of the overlay, has signed its certificate itself, so every launch fails with `502`. Give Kasm a certificate that your organisation trusts, or save the certificate (or the one of your own authority) in a folder and name the folder in `docker-compose.override.yml`:

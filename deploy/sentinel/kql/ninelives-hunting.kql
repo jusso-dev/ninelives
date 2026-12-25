@@ -153,6 +153,13 @@ Launched
 | project LaunchedAt, ChamberId, Actor, SourceIp, OrphanAgeMinutes
 | sort by OrphanAgeMinutes desc;
 
+// 5c. Launches that Kasm did not answer. It may run a session that NineLives cannot end:
+NineLivesAudit_CL
+| where TimeGenerated > ago(24h)
+| where Action in ("chamber.launch", "chamber.burn") and Outcome == "Failed" and DetailsJson has "NINELIVES_CHAMBER_ID"
+| project TimeGenerated, ChamberId = ResourceId, Actor, Reason = tostring(parse_json(DetailsJson).reason)
+| sort by TimeGenerated desc;
+
 // -----------------------------------------------------------------------------
 // 6. HUNTING QUERY: Correlate NineLives STIX Indicators Against Network Telemetry
 // Matches indicators published to Microsoft Sentinel by NineLives Cyber SOAR

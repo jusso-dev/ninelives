@@ -180,7 +180,7 @@ public sealed class KasmOptions
     public string TorImageId { get; set; } = string.Empty;
 
     public bool EnableSharing { get; set; } = false;
-    public int PollReadyTimeoutSeconds { get; set; } = 30;
+    public int PollReadyTimeoutSeconds { get; set; } = 60;
     public int PollIntervalMs { get; set; } = 1000;
     public int DefaultTtlMinutes { get; set; } = 15;
     public int MaxTtlMinutes { get; set; } = 60;

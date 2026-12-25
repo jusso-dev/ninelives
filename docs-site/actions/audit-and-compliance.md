@@ -60,14 +60,14 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro with `POST /api/v1/enrich/cyberbro`. The lookup of a new case is part of `case.create`. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
-| **Chambers** | `chamber.launch` | `Success` / `Failed` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned, or Kasm accepted the session and it did not start. |
+| **Chambers** | `chamber.launch` | `Success` / `Failed` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned, or a launch that failed after Kasm or Docker was asked, with the reason. |
 | **Chambers** | `chamber.launch.blocked_ssrf` | `Denied` | A chamber was asked to open an address inside a network. |
 | **Chambers** | `chamber.access_token.issued` | `Success` | Short-lived AES-256-GCM chamber token minted (`Open Chamber`). |
 | **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
 | **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |
 | **Quarantine** | `chamber.quarantine` | `Success` / `Degraded` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). |
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
-| **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. |
+| **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it. |
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
 | **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |
 | **Defender** | `defender.indicator.block` | `Success` / `Partial` / `Failed` | Indicators were blocked on managed devices. |

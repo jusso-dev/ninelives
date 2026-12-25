@@ -2,30 +2,64 @@ namespace NineLives.Orchestrator;
 
 /// <summary>
 /// Serialises work per key, such as status changes to one chamber or deliveries of one Sentinel incident, so
-/// concurrent requests cannot act on the same stale read. Striped to stay bounded in memory while keeping
-/// unrelated keys, such as an emergency quarantine during a slow burn, from waiting on each other.
+/// concurrent requests cannot act on the same stale read. Other keys never wait: a chamber that starts slowly must
+/// not hold up the quarantine of another one.
 /// </summary>
-internal sealed class KeyedLocks : IDisposable
+internal sealed class KeyedLocks
 {
-    private readonly SemaphoreSlim[] _stripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
     public async Task<Releaser> AcquireAsync(string key, CancellationToken ct)
     {
-        var stripe = _stripes[(uint)StringComparer.Ordinal.GetHashCode(key) % (uint)_stripes.Length];
-        await stripe.WaitAsync(ct).ConfigureAwait(false);
-        return new Releaser(stripe);
+        Entry? entry;
+        lock (_entries)
+        {
+            if (!_entries.TryGetValue(key, out entry))
+            {
+                _entries[key] = entry = new Entry();
+            }
+
+            entry.Users++;
+        }
+
+        try
+        {
+            await entry.Turn.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            Leave(key, entry);
+            throw;
+        }
+
+        return new Releaser(this, key, entry);
     }
 
-    public void Dispose()
+    private void Leave(string key, Entry entry)
     {
-        foreach (var stripe in _stripes)
+        lock (_entries)
         {
-            stripe.Dispose();
+            if (--entry.Users == 0)
+            {
+                _entries.Remove(key);
+            }
         }
     }
 
-    internal readonly struct Releaser(SemaphoreSlim stripe) : IDisposable
+    internal sealed class Entry
     {
-        public void Dispose() => stripe.Release();
+        // Nobody asks for its wait handle, so there is nothing to dispose
+        public SemaphoreSlim Turn { get; } = new(1, 1);
+
+        public int Users { get; set; }
+    }
+
+    internal readonly struct Releaser(KeyedLocks locks, string key, Entry entry) : IDisposable
+    {
+        public void Dispose()
+        {
+            entry.Turn.Release();
+            locks.Leave(key, entry);
+        }
     }
 }
