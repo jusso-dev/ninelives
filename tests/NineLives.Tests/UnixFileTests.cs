@@ -50,6 +50,7 @@ public sealed class UnixFileTests
     [InlineData("a.plist", "<key>Program</key><string>/System/Volumes/Data/Users/Shared/a</string>", ThreatVerdict.Unknown)]
     [InlineData("a.plist", "<key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string><string>/Users/Shared/a</string></array>", ThreatVerdict.Unknown)]
     [InlineData("a.plist", "<key>ProgramArguments</key><array><string>/usr/sbin/installer</string><string>-pkg</string><string>a.pkg</string></array>", ThreatVerdict.Unknown)]
+    [InlineData("a.plist", "<key>ProgramArguments</key><array><string>/usr/sbin/networksetup</string><string>-setwebproxy</string><string>Wi-Fi</string><string>files.sign-in.cfd</string></array>", ThreatVerdict.Unknown)]
     [InlineData("a.plist", "<key>BundleProgram</key><string>Contents/a</string>", ThreatVerdict.Unknown)]
     [InlineData("a.vncloc", "<key>URL</key><string>vnc://files.sign-in.cfd</string>", ThreatVerdict.Unknown)]
     [InlineData("a.term", "<key>CommandString</key><string>open -a Calculator</string>", ThreatVerdict.Suspicious, "NL-YARA-023")]

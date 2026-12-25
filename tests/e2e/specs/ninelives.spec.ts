@@ -332,6 +332,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('launch-neko-wrap')).toBeVisible();
     await expect(page.getByTestId('rbac-card')).not.toBeVisible();
 
+    // A chamber never opens an address inside a network. The case is stored all the same, and can be opened from here.
+    await page.fill('#caseTitle', 'E2E Refused Detonation');
+    await page.fill('#targetUrl', 'http://10.1.1.1/a');
+    await page.check('#launchNeko');
+    await page.click('#caseForm button[type="submit"]');
+    await expect(page.locator('#triageSummaryCard')).toContainText('The case is stored, but its chamber was not launched');
+    await page.locator('#triageSummaryCard').getByRole('button', { name: 'Open Case' }).click();
+    await expect(page.locator('#caseDetailDrawer')).toContainText('E2E Refused Detonation');
+    await page.keyboard.press('Escape');
+
     // 1. Submit triage case with Launch Neko Chamber checked (Firefox, 15m TTL)
     // Use a public IP literal with pre-flight phishing probe unchecked so SsrfGuard validates
     // deterministically with zero external DNS or network dependency in CI.

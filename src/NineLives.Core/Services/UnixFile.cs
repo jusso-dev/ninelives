@@ -506,7 +506,7 @@ internal static partial class UnixFile
     private static partial Regex ServerSetting();
 
     /// <summary>Folders with programs that do one thing. What is in the folders for commands can start others.</summary>
-    [GeneratedRegex(@"^(?:/System/(?!Volumes/)|/usr/(?:libexec|sbin|lib)/|/sbin/)(?!installer\b)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:/System/(?!Volumes/)|/usr/(?:libexec|sbin|lib)/|/sbin/)(?!(?:.*/)?(?:installer|networksetup|spctl|profiles|scutil|sysadminctl|systemsetup|softwareupdate|dscl|security|launchctl)$)", RegexOptions.CultureInvariant)]
     private static partial Regex OwnProgram();
 
     [GeneratedRegex(@"(?:^|[=,:\s])(?:~|\.\.?)?/(?!/)", RegexOptions.CultureInvariant)]

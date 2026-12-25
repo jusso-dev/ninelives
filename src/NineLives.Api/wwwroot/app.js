@@ -170,6 +170,7 @@
     if (!response.ok) {
       const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
       error.status = response.status;
+      error.caseId = json?.caseId;
       throw error;
     }
     return json;
@@ -3397,8 +3398,15 @@
       setVisible("triageOutputPanel", true);
       await Promise.all([loadCases(), loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
-      renderCardMessage("triageSummaryCard", `Triage failed: ${err.message}`, true);
-      showToast(`Triage failed: ${err.message}`, "danger");
+      // Only the chamber failed. Sending the form again would make a second case.
+      const stored = err.caseId ? await apiFetch(`/api/v1/cases/${encodeURIComponent(err.caseId)}`).catch(() => null) : null;
+      if (stored) {
+        renderCaseSummary("triageSummaryCard", stored, `The case is stored, but its chamber was not launched: ${err.message}`);
+        await Promise.all([loadCases(), loadHealth(true), loadAudit()]);
+      } else {
+        renderCardMessage("triageSummaryCard", `Triage failed: ${err.message}`, true);
+      }
+      showToast(stored ? `The chamber was not launched: ${err.message}` : `Triage failed: ${err.message}`, "danger");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
