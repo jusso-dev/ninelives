@@ -143,6 +143,46 @@ public sealed class UnixFileTests
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 200_000_000);
     }
 
+    /// <summary>A list of values names its key once, and the text of the file once for each of them.</summary>
+    [Fact]
+    public void ALongKeyIsNotRepeatedWithoutEnd()
+    {
+        var text = $"{{ {new string('k', 8000)} = ({string.Concat(Enumerable.Repeat("a,", 49_000))}a); }}";
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.plist", text).Verdict);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 300_000_000);
+    }
+
+    /// <summary>Every app of a Mac has one, with a checksum for each of its files.</summary>
+    [Fact]
+    public void SignatureOfAnApp_IsNoArchive()
+    {
+        var entries = string.Concat(Enumerable.Range(0, 600).Select(i => $"<key>Resources/{i}.js</key><dict><key>hash2</key><data>{Convert.ToBase64String(SHA256.HashData(BitConverter.GetBytes(i)))}</data></dict>"));
+        var result = Analyze("CodeResources", List($"<key>files2</key><dict>{entries}</dict>"));
+
+        Assert.Equal((ThreatVerdict.Benign, 0), (result.Verdict, result.MatchedRules.Count));
+        Assert.Null(result.Attachments);
+    }
+
+    [Fact]
+    public void MoreFilesThanAreRead_LeaveAGap()
+    {
+        var files = string.Concat(Enumerable.Range(0, 300).Select(i => $"<key>{i}</key><data>{Convert.ToBase64String(Encoding.ASCII.GetBytes($"The plan of garden number {i} {new string('-', 60)}"))}</data>"));
+
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.plist", List(files)).Verdict);
+    }
+
+    [Fact]
+    public void TasksThatNeedEachOther_AreReadInTime()
+    {
+        var clock = TimeLimit.Start();
+        const int count = 20_000;
+        var tasks = $"{{ \"tasks\": [{{ \"dependsOn\": [{string.Join(',', Enumerable.Repeat("\"a\"", count))}], \"runOptions\": {{ \"runOn\": \"folderOpen\" }} }}{string.Concat(Enumerable.Repeat(",{\"label\":\"a\"}", count))}] }}";
+        Assert.NotEqual(ThreatVerdict.Benign, Analyze("tasks.json", tasks).Verdict);
+        TimeLimit.Check(clock, 3);
+    }
+
     /// <summary>What an attacker writes in front of a page or a program must not make it something harmless.</summary>
     [Theory]
     [InlineData("a.doc", "<html><!-- <plist > --><script src='https://files.sign-in.cfd/a.js'></script>")]
@@ -190,13 +230,13 @@ public sealed class UnixFileTests
     [Theory]
     [InlineData(".zip", 600, 10)]
     [InlineData(".zip", 2500, 10)]
-    [InlineData(".zip", 1, 33 * 1024 * 1024)]
+    [InlineData(".zip", 1, 33 * 1024 * 1024, "bat")]
     [InlineData(".tar", 600, 10)]
-    public void ReadsFirstWhatStartsSomething(string format, int others, int length)
+    public void ReadsFirstWhatStartsSomething(string format, int others, int length, string extension = "png")
     {
         var filler = new byte[length];
         var tasks = Encoding.UTF8.GetBytes("{ \"tasks\": [{ \"command\": \"" + Load + "\", \"runOptions\": { \"runOn\": \"folderOpen\" } }] }");
-        var files = Enumerable.Range(0, others).Select(i => (Name: $"shop/{i}.png", Content: filler)).Append((Name: "shop/.vscode/tasks.json", Content: tasks));
+        var files = Enumerable.Range(0, others).Select(i => (Name: $"shop/{i}.{extension}", Content: filler)).Append((Name: "shop/.vscode/tasks.json", Content: tasks));
         using var archive = new MemoryStream();
         if (format == ".zip")
         {
@@ -265,6 +305,16 @@ public sealed class UnixFileTests
     [InlineData("tasks.json", "{ \"command\": \"" + Load + "\", \"tasks\": [{ \"label\": \"a\", \"runOptions\": { \"runOn\": \"worktreeCreated\" } }] }", ThreatVerdict.Malicious)]
     [InlineData("tasks.json", "{ \"tasks\": [{ \"options\": { \"shell\": { \"executable\": \"mshta\" } }, \"runOptions\": { \"runOn\": \"folderOpen\" } }] }", ThreatVerdict.Suspicious)]
     [InlineData("a.code-workspace", "{ \"folders\": [], \"tasks\": { \"tasks\": [{ \"command\": \"" + Load + "\", \"runOptions\": { \"runOn\": \"folderOpen\" } }] } }", ThreatVerdict.Malicious)]
+    [InlineData("package.json", "{ \"scripts\": { \"dependencies\": \"" + Load + "\" }, \"dependencies\": { \"a\": \"1\" } }", ThreatVerdict.Suspicious)]
+    [InlineData("package.json", "{ \"scripts\": { \"pnpm:devPreinstall\": \"" + Load + "\" } }", ThreatVerdict.Suspicious)]
+    [InlineData("package.json", "{ \"dependencies\": { \"a\": \"git@github.com:garden/repo.git\" } }", ThreatVerdict.Unknown)]
+    [InlineData("package.json", "{ \"dependencies\": { \"a\": \"ssh://git@github.com/garden/repo\" } }", ThreatVerdict.Unknown)]
+    [InlineData("package.json", "{ \"dependencies\": { \"a\": \"~garden/repo\" } }", ThreatVerdict.Unknown)]
+    [InlineData("package.json", "{ \"overrides\": { \"a\": { \"b\": \"https://files.sign-in.cfd/a.tgz\" } } }", ThreatVerdict.Unknown)]
+    [InlineData("composer.json", "{ \"repositories\": [{ \"type\": \"composer\", \"url\": \"https://files.sign-in.cfd\" }] }", ThreatVerdict.Unknown)]
+    [InlineData("a.vcxproj", "<Project><ItemGroup><CustomBuild Include=\"a\" Command=\"" + Load + "\" /></ItemGroup></Project>", ThreatVerdict.Suspicious)]
+    [InlineData("a.csproj", "<Project><PropertyGroup><CscToolPath>tools</CscToolPath></PropertyGroup></Project>", ThreatVerdict.Unknown)]
+    [InlineData("a.vcf", "BEGIN:VCARD\nVERSION:3.0\nFN:Ann\nTITLE:PowerShell trainer\nEND:VCARD", ThreatVerdict.Benign)]
     [InlineData("package.json", "{ \"scripts\": { \"postinstall\": \"\", \"postinstall\": \"node setup.js\" } }", ThreatVerdict.Unknown)]
     [InlineData("package.json", "{ \"dependencies\": { \"a\": \"https://files.sign-in.cfd/a.tgz\" } }", ThreatVerdict.Unknown)]
     [InlineData("package.json", "{ \"dependencies\": { \"a\": \"^1.0.0\", \"@b/c\": \"npm:d@1\" } }", ThreatVerdict.Benign)]

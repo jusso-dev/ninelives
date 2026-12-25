@@ -727,7 +727,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             {
                 DefenderBlocks = (c.DefenderBlocks ?? [])
                     .Where(existing => !blocks.Any(b =>
-                        string.Equals(b.Value, existing.Value, StringComparison.OrdinalIgnoreCase) &&
+                        IndicatorComparer.Instance.Equals(b.Value, existing.Value) &&
                         (b.Succeeded || !existing.Succeeded)))
                     .Concat(blocks)
                     .ToList()
@@ -850,13 +850,13 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     }
 
     private static bool HasUnopenedLinks(InvestigationCase investigationCase) =>
-        investigationCase.ExtractedIocs.Any(i => i.Type == IocType.Url && investigationCase.PhishingInspections.All(p => !string.Equals(p.OriginalUrl, i.Value, StringComparison.OrdinalIgnoreCase)));
+        investigationCase.ExtractedIocs.Any(i => i.Type == IocType.Url && investigationCase.PhishingInspections.All(p => !IndicatorComparer.Instance.Equals(p.OriginalUrl, i.Value)));
 
     /// <summary>One indicator that is known to be harmless must not make the case look as if all had been checked.</summary>
     private static int CountNotLookedUp(InvestigationCase investigationCase, CyberbroAnalysisReport lookup)
     {
         var earlier = investigationCase.CyberbroReport is { Completed: true } report ? report : null;
-        var asked = lookup.SubmittedIndicators.Concat(earlier?.SubmittedIndicators ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var asked = lookup.SubmittedIndicators.Concat(earlier?.SubmittedIndicators ?? []).ToHashSet(IndicatorComparer.Instance);
         var remaining = investigationCase.ExtractedIocs.Count(i => CyberbroClient.CanBeLookedUp(i) && !asked.Contains(i.Value));
         return earlier is null ? remaining : Math.Min(remaining, earlier.SkippedIndicatorCount);
     }
@@ -1188,7 +1188,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var explicitTarget = string.IsNullOrWhiteSpace(explicitTargetUrl) ? [] : new[] { _iocExtractor.Refang(explicitTargetUrl.Trim()) };
         return explicitTarget
             .Concat(links.OrderBy(l => l.Rank).Select(l => l.Value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(IndicatorComparer.Instance)
             .Take(MaxUrlsToInspect)
             .ToList();
     }
@@ -1223,7 +1223,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             return rawInput.Trim();
         }
 
-        if (rawInput.Contains(targetUrl.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (rawInput.Contains(targetUrl.Trim(), StringComparison.Ordinal))
         {
             return rawInput.Trim();
         }

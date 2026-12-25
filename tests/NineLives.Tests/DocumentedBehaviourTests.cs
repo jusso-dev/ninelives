@@ -91,7 +91,10 @@ public sealed class DocumentedBehaviourTests
     {
         using var configured = new ApiFactory(("Cyberbro:DefaultEngines:0", "reverse_dns"), ("Security:TrustedProxyCidrs:0", "10.9.0.0/24"), ("Security:TrustedProxyCidrs:1", ""));
         using var plain = new ApiFactory();
+        using var none = new ApiFactory(("Cyberbro:DefaultEngines", ""), ("Security:TrustedProxyCidrs", ""));
 
+        Assert.Empty(none.Services.GetRequiredService<IOptions<CyberbroOptions>>().Value.DefaultEngines);
+        Assert.Empty(none.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.TrustedProxyCidrs);
         Assert.Equal(["reverse_dns"], configured.Services.GetRequiredService<IOptions<CyberbroOptions>>().Value.DefaultEngines);
         Assert.Equal(["10.9.0.0/24"], configured.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.TrustedProxyCidrs);
         Assert.Equal(8, plain.Services.GetRequiredService<IOptions<CyberbroOptions>>().Value.DefaultEngines.Count);

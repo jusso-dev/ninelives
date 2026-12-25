@@ -404,9 +404,9 @@ public sealed record CyberbroAnalysisReport(
         var results = incoming.EngineResults.Where(r => r.Status != NoAnswer)
             .Concat(existing.EngineResults)
             .Concat(incoming.EngineResults)
-            .DistinctBy(r => (r.EngineName, r.Indicator.ToUpperInvariant()))
+            .GroupBy(r => r.EngineName).SelectMany(engine => engine.DistinctBy(r => r.Indicator, IndicatorComparer.Instance))
             .ToList();
-        var indicators = existing.SubmittedIndicators.Union(incoming.SubmittedIndicators, StringComparer.OrdinalIgnoreCase).ToList();
+        var indicators = existing.SubmittedIndicators.Union(incoming.SubmittedIndicators, IndicatorComparer.Instance).ToList();
         return FromResults(incoming.AnalysisId, indicators, results, incoming.RetrievedAtUtc) with
         {
             SkippedIndicatorCount = incoming.SkippedIndicatorCount

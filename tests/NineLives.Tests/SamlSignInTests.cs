@@ -250,6 +250,39 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         using var response = await SendLogoutRequestAsync(attacker, IdentityProvider, "ana@contoso.example", isForm: false);
 
         Assert.Contains("\"authenticated\":true", await browser.GetStringAsync("/api/v1/auth/status"));
+        Assert.EndsWith("status:Requester", Decode(response.Headers.Location!, "SAMLResponse").Descendants(Saml2ServiceProvider.SamlpNamespace + "StatusCode").Single().Attribute("Value")!.Value);
+    }
+
+    /// <summary>Entra ID uses the number of the assertion for the session, and everybody who signs in can read the ledger.</summary>
+    [Fact]
+    public async Task Ledger_DoesNotTellHowToEndASession()
+    {
+        using var browser = Browser();
+        var index = $"_{Guid.NewGuid():N}";
+        using var signedIn = await PostResponseAsync(browser, await StartAsync(browser), sessionIndex: index, assertionId: index);
+        var store = _factory.Services.GetRequiredService<IAuditAndCaseStore>();
+
+        Assert.DoesNotContain(await store.GetAuditEntriesAsync(50), e => $"{e.ResourceId} {e.DetailsJson}".Contains(index, StringComparison.Ordinal));
+
+        // However often the identity provider asks, the session ends once
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ => (await SendLogoutRequestAsync(Browser(), IdentityProvider, index, isForm: false)).Dispose()));
+        var ended = (await store.GetAuditEntriesAsync(100)).Where(e => e.Actor == "identity-provider").GroupBy(e => e.ResourceId).ToList();
+        Assert.All(ended, session => Assert.Single(session));
+        Assert.Contains("\"authenticated\":false", await browser.GetStringAsync("/api/v1/auth/status"));
+    }
+
+    [Theory]
+    [InlineData("/saml/slo")]
+    [InlineData("/saml/acs")]
+    public async Task DamagedForm_IsRefused(string path)
+    {
+        using var browser = Browser();
+        using var fields = await browser.PostAsync(path, new FormUrlEncodedContent(Enumerable.Range(0, 3000).Select(i => KeyValuePair.Create($"a{i}", "b"))));
+        using var broken = new ByteArrayContent("--x\r\nbroken"u8.ToArray());
+        broken.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=x");
+        using var body = await browser.PostAsync(path, broken);
+
+        Assert.Equal([HttpStatusCode.BadRequest, HttpStatusCode.BadRequest], new[] { fields.StatusCode, body.StatusCode });
     }
 
     /// <summary>Anyone can send these. The last one stands for 100 MB of text.</summary>
@@ -315,7 +348,8 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         bool withRecipient = true,
         bool assertionNamesRequest = true,
         bool likeKeycloak = false,
-        string? sessionIndex = null)
+        string? sessionIndex = null,
+        string? assertionId = null)
     {
         var saml = Saml2ServiceProvider.SamlNamespace;
         var samlp = Saml2ServiceProvider.SamlpNamespace;
@@ -335,7 +369,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         var assertion = new XElement(
             saml + "Assertion",
             new XAttribute(XNamespace.Xmlns + "saml", saml.NamespaceName),
-            new XAttribute("ID", $"_a{Guid.NewGuid():N}"),
+            new XAttribute("ID", assertionId ?? $"_a{Guid.NewGuid():N}"),
             new XAttribute("Version", "2.0"),
             new XAttribute("IssueInstant", At(0)),
             new XElement(saml + "Issuer", IdentityProvider),

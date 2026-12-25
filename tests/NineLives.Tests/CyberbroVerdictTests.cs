@@ -148,7 +148,7 @@ public sealed class CyberbroVerdictTests
     {
         const string text = """
             https://login.sign-in.cfd/a?user=ana@contoso.com&next=1 and https://login.sign-in.cfd/a?b=2 and 2001:db9::7 and 45.13.7.9
-            http://192.168.7.7/share http://intranet/x https://files.corp/plan fileserver.local
+            http://192.168.7.7/share http://intranet/x https://files.corp/plan fileserver.local ana@contoso.com https://login.sign-in.cfd/#ana@contoso.com
             """;
         var submitted = new Dictionary<string, string>();
         var client = new CyberbroClient(
@@ -185,12 +185,69 @@ public sealed class CyberbroVerdictTests
             indicator => Assert.Contains(indicator, report.SubmittedIndicators));
         Assert.Contains(report.EngineResults, r => r is { Indicator: "login.sign-in.cfd", Verdict: ThreatVerdict.Malicious });
 
-        Assert.Contains(report.EngineResults, r => r.Indicator.EndsWith("?b=2", StringComparison.Ordinal) && r.Summary.EndsWith("(asked without the part from the question mark on)", StringComparison.Ordinal));
-        Assert.Contains(report.EngineResults, r => r.Indicator == "45.13.7.9" && !r.Summary.Contains("question mark", StringComparison.Ordinal));
+        Assert.Contains(report.EngineResults, r => r.Indicator.EndsWith("?b=2", StringComparison.Ordinal) && r.Summary.EndsWith("(asked without the part from the first ? or # on)", StringComparison.Ordinal));
+        Assert.Contains(report.EngineResults, r => r.Indicator == "45.13.7.9" && !r.Summary.Contains("asked without", StringComparison.Ordinal));
 
         // The engines are strangers. They learn nothing about the network, and not who got the email.
         var sent = string.Join('\n', submitted.Values);
-        Assert.All(["192.168.7.7/share", "intranet", "files.corp", "fileserver", "user=", "2001:db9::"], secret => Assert.DoesNotContain(secret, sent));
+        Assert.All(["192.168.7.7/share", "intranet", "files.corp", "fileserver", "user=", "2001:db9::", "ana@"], secret => Assert.DoesNotContain(secret, sent));
+    }
+
+    /// <summary>Two short links that differ only in capitals, and an address that is asked about twice.</summary>
+    [Theory]
+    [InlineData("https://bit.ly/3AbCdEf and https://bit.ly/3aBcDeF", "https://bit.ly/3aBcDeF", "https://bit.ly/3aBcDeF")]
+    [InlineData("http://45.13.7.9/x and 45.13.7.9", "45.13.7.9", "45.13.7.9")]
+    public async Task MaliciousAnswer_IsNotLostBehindAnother(string text, string malicious, string indicator)
+    {
+        var submitted = new Dictionary<string, string>();
+        var client = new CyberbroClient(
+            new Upstream(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                lock (submitted)
+                {
+                    if (request.Method == HttpMethod.Post)
+                    {
+                        using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                        submitted[$"a{submitted.Count}"] = body.RootElement.GetProperty("text").GetString()!;
+                        return $$"""{"analysis_id":"a{{submitted.Count - 1}}"}""";
+                    }
+
+                    if (!path.StartsWith("/api/results/", StringComparison.Ordinal))
+                    {
+                        return """{"complete":true}""";
+                    }
+
+                    // An engine can fail for an address in one analysis and answer in the other
+                    var id = path["/api/results/".Length..];
+                    var isLast = id == $"a{submitted.Count - 1}";
+                    return $"[{string.Join(',', LikeCyberbro(submitted[id]).Select(value => value == malicious && isLast
+                        ? $$$"""{"observable":"{{{value}}}","virustotal":{"detection_ratio":"14/94","total_malicious":14}}"""
+                        : value == malicious ? $$"""{"observable":"{{value}}","virustotal":null}"""
+                        : $$$"""{"observable":"{{{value}}}","virustotal":{"detection_ratio":"0/94","total_malicious":0}}"""))}]";
+                }
+            }),
+            new IocExtractor(),
+            Options.Create(new CyberbroOptions { BaseUrl = "http://cyberbro.test", PollIntervalMs = 100, TimeoutSeconds = 10 }),
+            NullLogger<CyberbroClient>.Instance);
+
+        var report = await client.AnalyzeAsync(text);
+
+        Assert.Equal(ThreatVerdict.Malicious, report.Verdict);
+        Assert.Equal(indicator, Assert.Single(report.EngineResults, r => r.Verdict == ThreatVerdict.Malicious).Indicator);
+    }
+
+    [Theory]
+    [InlineData("https://a.example.com/x", "HTTPS://A.EXAMPLE.COM/x", true)]
+    [InlineData("https://a.example.com/x", "https://a.example.com/X", false)]
+    [InlineData("https://a.example.com?x", "https://a.example.com?X", false)]
+    [InlineData("A.example.com", "a.EXAMPLE.com", true)]
+    [InlineData("https://a.example.com", "https://A.example.com", true)]
+    public void CapitalsMatterOnlyBehindTheHost(string one, string other, bool areEqual)
+    {
+        Assert.Equal(areEqual, IndicatorComparer.Instance.Equals(one, other));
+        Assert.Equal(areEqual ? 1 : 2, IndicatorLimits.Merge([[new(IocType.Url, one, one)], [new(IocType.Url, other, other)]]).Count);
+        Assert.Equal(areEqual ? 1 : 2, new[] { one, other }.Distinct(IndicatorComparer.Instance).Count());
     }
 
     [Fact]

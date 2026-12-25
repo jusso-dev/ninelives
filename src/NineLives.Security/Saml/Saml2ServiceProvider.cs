@@ -233,7 +233,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             using var message = new MemoryStream(Convert.FromBase64String(samlRequestBase64.Trim()), writable: false);
             using var content = isCompressed ? new DeflateStream(message, CompressionMode.Decompress) : (Stream)message;
             using var reader = XmlReader.Create(content, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = maxInput });
-            var (id, issuer, sessions) = (string.Empty, string.Empty, new List<string>());
+            var (id, issuer, name, sessions) = (string.Empty, string.Empty, string.Empty, new List<string>());
             while (reader.Read())
             {
                 if (reader.NodeType != XmlNodeType.Element)
@@ -254,6 +254,10 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
                 {
                     issuer = ReadText(reader);
                 }
+                else if (reader.Depth == 1 && reader.LocalName == "NameID" && reader.NamespaceURI == SamlNamespace.NamespaceName)
+                {
+                    name = ReadText(reader);
+                }
                 else if (reader.Depth == 1 && reader.LocalName == "SessionIndex" && reader.NamespaceURI == SamlpNamespace.NamespaceName && sessions.Count < maxSessions)
                 {
                     sessions.Add(ReadText(reader));
@@ -261,7 +265,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             }
 
             var isFromProvider = string.IsNullOrWhiteSpace(opts.IdpEntityId) || issuer == opts.IdpEntityId.Trim();
-            return id.Length is > 0 and <= 256 && isFromProvider ? new SamlLogoutRequest(id, [.. sessions.Where(IsUsableIndex)]) : null;
+            return id.Length is > 0 and <= 256 && isFromProvider ? new SamlLogoutRequest(id, [.. sessions.Where(index => IsUsableIndex(index) && index != name)]) : null;
         }
         catch (Exception ex) when (ex is FormatException or XmlException or InvalidDataException or IOException)
         {

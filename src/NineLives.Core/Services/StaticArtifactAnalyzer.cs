@@ -1110,7 +1110,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return HtmlType;
             }
 
-            if (LooksLikePowerShell(text, isNote: extension is ".txt" or ".md" or ".log" or ".json" or ".yml" or ".yaml" or ".ini" or ".cfg" or ".conf" or ".rst" or ".xml"))
+            if (LooksLikePowerShell(text, isNote: extension is ".txt" or ".vcf" or ".md" or ".log" or ".json" or ".yml" or ".yaml" or ".ini" or ".cfg" or ".conf" or ".rst" or ".xml"))
             {
                 return PowerShellType;
             }

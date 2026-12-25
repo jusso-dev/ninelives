@@ -170,7 +170,7 @@ public sealed class DefenderClient : IDefenderClient
         var requested = (indicators ?? [])
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Select(value => value.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(IndicatorComparer.Instance)
             .ToList();
         if (requested.Count is 0 or > MaxIndicatorsPerBlock)
         {
@@ -180,7 +180,7 @@ public sealed class DefenderClient : IDefenderClient
         return requested.Select(value =>
         {
             var ioc = investigationCase.ExtractedIocs.FirstOrDefault(
-                          i => string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase))
+                          i => IndicatorComparer.Instance.Equals(i.Value, value))
                       ?? throw new ArgumentException($"'{value}' is not an indicator of case {investigationCase.CaseId}.");
             var (indicatorType, refusal) = Classify(ioc);
             return (ioc, indicatorType ?? throw new ArgumentException($"'{ioc.Value}' was not blocked: {refusal}."));

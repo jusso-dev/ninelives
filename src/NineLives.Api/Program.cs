@@ -92,8 +92,13 @@ builder.Services.PostConfigure<CyberbroOptions>(options =>
 builder.Services.PostConfigure<NineLivesSecurityOptions>(options =>
     options.TrustedProxyCidrs = ConfiguredList($"{NineLivesSecurityOptions.SectionName}:{nameof(options.TrustedProxyCidrs)}") ?? options.TrustedProxyCidrs);
 
-List<string>? ConfiguredList(string key) =>
-    builder.Configuration.GetSection(key).GetChildren().Select(entry => entry.Value).OfType<string>().Where(value => value.Length > 0).ToList() is { Count: > 0 } list ? list : null;
+// Null when the list is not in the configuration. One that is there without entries means none.
+List<string>? ConfiguredList(string key)
+{
+    var section = builder.Configuration.GetSection(key);
+    var entries = section.GetChildren().Select(entry => entry.Value).OfType<string>().Where(value => value.Length > 0).ToList();
+    return entries.Count > 0 || section.Value is { Length: 0 } ? entries : null;
+}
 
 // Named HTTP clients for external/internal integrations
 builder.Services.AddHttpClient("kasm", (sp, client) =>

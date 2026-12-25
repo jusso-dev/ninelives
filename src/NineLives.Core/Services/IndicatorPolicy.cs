@@ -76,7 +76,7 @@ public sealed class IndicatorPolicy(
         static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
         static string? HostOf(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : null;
 
-        var evidence = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var evidence = new HashSet<string>(IndicatorComparer.Instance);
         evidence.UnionWith(investigationCase.PhishingInspections.Where(i => IsBad(i.Verdict)).Select(i => i.OriginalUrl));
         evidence.UnionWith(investigationCase.ArtifactAnalyses.Where(a => IsBad(a.Verdict)).SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }));
         evidence.UnionWith(investigationCase.CyberbroReport?.EngineResults

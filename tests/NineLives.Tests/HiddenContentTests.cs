@@ -419,9 +419,9 @@ public sealed class HiddenContentTests
 
         Assert.All(files.AsParallel().WithDegreeOfParallelism(4).Select(file =>
         {
-            var started = Environment.TickCount64;
+            var clock = TimeLimit.Start();
             var result = Analyze("a.html", $"<html><script>{file}</script></html>");
-            return (Start: file[..30], Milliseconds: Environment.TickCount64 - started, result.Findings);
+            return (Start: file[..30], Milliseconds: clock.Elapsed.TotalMilliseconds, result.Findings);
         }).ToList(), file =>
         {
             Assert.InRange(file.Milliseconds, 0, 10_000);

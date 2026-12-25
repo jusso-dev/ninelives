@@ -19,9 +19,9 @@ internal static partial class ProjectFile
     private const int MaxCommands = 1000;
 
     // npm runs these without being asked when a project is installed
-    private static readonly string[] AtInstallation = ["preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "prepublish"];
+    private static readonly string[] AtInstallation = ["preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "prepublish", "dependencies", "predependencies", "postdependencies", "pnpm:devPreinstall"];
 
-    private static readonly string[] Dependencies = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+    private static readonly string[] Dependencies = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides", "resolutions", "pnpm"];
 
     // A container is separate from the computer, except for what is run before there is one
     private static readonly string[] OfContainer = ["initializeCommand"];
@@ -100,10 +100,13 @@ internal static partial class ProjectFile
                     attributes[reader.LocalName] = reader.Value;
                 }
 
-                if (Is(name, "Exec") && attributes.TryGetValue("Command", out var command))
+                // Most elements can be written as an attribute, too
+                if ((Is(name, "Exec") || Event().IsMatch(name)) && attributes.TryGetValue("Command", out var command))
                 {
                     found.Texts.Add(command);
                 }
+
+                found.Texts.AddRange(attributes.Where(a => Line().IsMatch(a.Key)).Select(a => a.Value));
 
                 // MSBuild loads the program for a step from a file, or compiles it
                 found.Others.AddRange(Is(name, "UsingTask") ? attributes.Where(a => Is(a.Key, "AssemblyFile") || Is(a.Key, "TaskFactory")).Select(a => a.Value) : Is(name, "Code") ? attributes.Where(a => Is(a.Key, "Source")).Select(a => a.Value) : []);
@@ -112,6 +115,10 @@ internal static partial class ProjectFile
             else if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA && path.Count > 0 && (Event().IsMatch(path[^1].Name) || Line().IsMatch(path[^1].Name) || (path[^1].IsEvent && Is(path[^1].Name, "Command"))))
             {
                 found.Texts.Add(reader.Value);
+            }
+            else if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA && path.Count > 0 && Tool().IsMatch(path[^1].Name))
+            {
+                found.Others.Add(reader.Value);
             }
 
             return found.IsFull;
@@ -142,6 +149,11 @@ internal static partial class ProjectFile
 
             found.Others.AddRange(root.EnumerateObject().Where(p => Dependencies.Contains(p.Name) && p.Value.ValueKind == JsonValueKind.Object)
                 .SelectMany(p => p.Value.EnumerateObject()).SelectMany(p => Texts(p.Value)).Where(v => Elsewhere().IsMatch(v)).Take(MaxCommands));
+            if (ComposerName().IsMatch(fileName) && root.TryGetProperty("repositories", out var repositories))
+            {
+                found.Others.AddRange(Texts(repositories).Where(v => Elsewhere().IsMatch(v)).Take(MaxCommands));
+            }
+
             found.Texts.AddRange(root.EnumerateObject().Where(p => OfContainer.Contains(p.Name)).SelectMany(p => Texts(p.Value)));
 
             // A workspace has the same settings one level further in
@@ -192,7 +204,7 @@ internal static partial class ProjectFile
         {
             found.Others.Add(NamesOf(tasks[number]).FirstOrDefault() ?? "a task without a name");
             Add(tasks[number]);
-            foreach (var other in PartsOf(tasks[number]).Where(p => p.TryGetProperty("dependsOn", out _)).SelectMany(p => Texts(p.GetProperty("dependsOn"))).SelectMany(name => names[name]).Where(seen.Add))
+            foreach (var other in PartsOf(tasks[number]).Where(p => p.TryGetProperty("dependsOn", out _)).SelectMany(p => Texts(p.GetProperty("dependsOn"))).Distinct(StringComparer.Ordinal).SelectMany(name => names[name]).Where(seen.Add))
             {
                 next.Enqueue(other);
             }
@@ -246,12 +258,16 @@ internal static partial class ProjectFile
     private static partial Regex ComposerEvent();
 
     /// <summary>A package that does not come from the registry.</summary>
-    [GeneratedRegex(@"^\s*(?:https?:|git(?:\+[a-z]{1,10})?:|(?:github|gitlab|bitbucket|gist):|[\w.-]{1,100}/[\w.-]{1,100}(?:#|$))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?:https?:|ssh:|git(?:\+[a-z]{1,10})?:|[\w.-]{1,50}@[\w.-]{1,200}:|(?:github|gitlab|bitbucket|gist|sourcehut):|~?[\w.-]{1,100}/[\w.-]{1,100}(?:#|$))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Elsewhere();
 
     /// <summary>Elements with commands, and with a program that is compiled and run.</summary>
     [GeneratedRegex(@"^(?:Pre|Post)(?:Build|Link)Event$|^CustomBuild(?:Step)?$|^Code$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Event();
+
+    /// <summary>The compiler and other tools can be replaced by any program.</summary>
+    [GeneratedRegex(@"^\w{1,40}Tool(?:Exe|Path)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Tool();
 
     /// <summary>Settings that are a command as a whole.</summary>
     [GeneratedRegex(@"^NMake\w{0,30}CommandLine$|^(?:Pre|Post)BuildEventCommand$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

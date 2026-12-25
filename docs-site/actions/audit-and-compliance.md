@@ -45,7 +45,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | :--- | :--- | :--- | :--- |
 | **Platform** | `platform.startup` | `Success` | NineLives API startup genesis/boot record. |
 | **Auth / SAML** | `saml.authn_request.issued` | `Success` | `GET /saml/login` issued an SP-initiated `AuthnRequest`. |
-| **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. |
+| **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. The details have the SHA-256 hash of the assertion's ID, because some providers use the ID to end the session. |
 | **Auth / SAML** | `saml.acs.rejected` | `Denied` | Invalid XMLDSig, replay, XSW attempt, or fail-closed unmapped user. |
 | **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout ended a session. |
 | **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |

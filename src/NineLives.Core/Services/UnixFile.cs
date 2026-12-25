@@ -70,22 +70,34 @@ internal static partial class UnixFile
 
         public List<(string Name, byte[] Content)> Files { get; } = [];
 
+        public bool HasMoreFiles { get; private set; }
+
         public bool IsFull => Values.Count >= MaxValues || _size > MaxSize;
 
         public void Add(string key, string value)
         {
-            _size += value.Length;
+            // Each value is written with its key, which a list of values names only once
+            _size += key.Length + value.Length;
             Values.Add((key, value));
         }
 
         /// <param name="parent">The setting that the data is a part of. Safari keeps a page and its pictures like that.</param>
         public void Add(string parent, string key, ReadOnlySpan<byte> data)
         {
-            const int minLength = 16;
+            const int maxFiles = 200;
             _size += data.Length;
-            if (data.Length >= minLength && !IsFull)
+
+            // Colours, and checksums, of which the signature of an app has thousands. No document is that short.
+            const int maxChecksum = 64;
+            if (data.Length <= maxChecksum || IsFull)
             {
-                Files.Add((key == "WebResourceData" && parent == "WebMainResource" ? "page.html" : $"data of {(key.Length is > 0 and < 100 ? key : "the list")}", data.ToArray()));
+                return;
+            }
+
+            HasMoreFiles |= Files.Count == maxFiles;
+            if (!HasMoreFiles)
+            {
+                Files.Add((key == "WebResourceData" && parent == "WebMainResource" ? "page.html" : "data in the list", data.ToArray()));
             }
         }
     }
@@ -124,7 +136,7 @@ internal static partial class UnixFile
             // As it is, the file has an address of Apple in it, signs as numbers, and in the binary form no text at all
             Text = isWhole ? string.Join('\n', values.Select(v => $"{v.Key} = {v.Value}")) : null,
             Files = [.. contents.Files.Select(f => (f.Name, (Func<Stream>?)(() => new MemoryStream(f.Content, writable: false))))],
-            Gap = !isWhole ? $"The file is damaged or too long to be read completely, so something in it {AnalysisGap.Marker}." : gap
+            Gap = !isWhole || contents.HasMoreFiles ? $"The file is damaged or too long to be read completely, so something in it {AnalysisGap.Marker}." : gap
         };
     }
 

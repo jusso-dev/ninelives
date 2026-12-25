@@ -18,7 +18,7 @@ public static class IndicatorLimits
     public static List<ExtractedIoc> Merge(params IEnumerable<IEnumerable<ExtractedIoc>> lists)
     {
         var merged = new List<ExtractedIoc>();
-        var seen = new HashSet<(IocType Type, string Value)>(IndicatorComparer.Instance);
+        var seen = new HashSet<(IocType Type, string Value)>(TypedComparer.Instance);
         var counts = new Dictionary<IocType, int>();
         foreach (var ioc in lists.SelectMany(list => list))
         {
@@ -35,14 +35,14 @@ public static class IndicatorLimits
 
     public static bool IsReached(IEnumerable<ExtractedIoc> iocs) => iocs.CountBy(ioc => ioc.Type).Any(type => type.Value >= MaxPerType);
 
-    private sealed class IndicatorComparer : IEqualityComparer<(IocType Type, string Value)>
+    private sealed class TypedComparer : IEqualityComparer<(IocType Type, string Value)>
     {
-        public static readonly IndicatorComparer Instance = new();
+        public static readonly TypedComparer Instance = new();
 
         public bool Equals((IocType Type, string Value) x, (IocType Type, string Value) y) =>
-            x.Type == y.Type && string.Equals(x.Value, y.Value, StringComparison.OrdinalIgnoreCase);
+            x.Type == y.Type && IndicatorComparer.Instance.Equals(x.Value, y.Value);
 
         public int GetHashCode((IocType Type, string Value) value) =>
-            HashCode.Combine(value.Type, StringComparer.OrdinalIgnoreCase.GetHashCode(value.Value));
+            HashCode.Combine(value.Type, IndicatorComparer.Instance.GetHashCode(value.Value));
     }
 }

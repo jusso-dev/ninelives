@@ -141,7 +141,8 @@ public interface IAuditAndCaseStore
 /// </summary>
 public interface ISessionRevocationStore
 {
-    Task RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
+    /// <returns>False when the session had already ended.</returns>
+    Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
     bool IsSessionRevoked(string sessionId);
 
     /// <summary>Notes which session came from a sign-in at the identity provider, so that it can end the session.</summary>

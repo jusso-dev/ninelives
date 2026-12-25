@@ -27,7 +27,7 @@ public sealed class CyberbroClient : ICyberbroClient
     public const int MaxIndicators = 50;
 
     private const int MaxSummary = 240;
-    private const string QueryLeftOut = " (asked without the part from the question mark on)";
+    private const string QueryLeftOut = " (asked without the part from the first ? or # on)";
 
     /// <summary>How long an analysis may be complete without any result before that is believed.</summary>
     internal TimeSpan EmptyResultGrace { get; init; } = TimeSpan.FromSeconds(3);
@@ -83,13 +83,17 @@ public sealed class CyberbroClient : ICyberbroClient
         var selectedEngines = engines is { Count: > 0 }
             ? engines.Where(engine => !string.IsNullOrWhiteSpace(engine)).ToList()
             : new List<string>(_options.DefaultEngines);
+        if (selectedEngines.Count == 0)
+        {
+            return FailedReport(string.Empty, "No engine is selected in Cyberbro:DefaultEngines.");
+        }
 
         // Never the text itself. It is written by attackers, stored by Cyberbro and shown on its pages, and Cyberbro
         // accepts markup inside a URL. An email is also none of a sidecar's business.
         var questions = _iocExtractor.Extract(rawText).Where(CanBeLookedUp).Select(i => new Question(i.Value, AsAsked(i))).ToList();
         if (questions.Count == 0)
         {
-            return FailedReport(string.Empty, "The text contains no indicators that can be looked up. Addresses inside a network are left out.");
+            return FailedReport(string.Empty, "The text contains no indicators that can be looked up. Email addresses and what is inside a network are left out.");
         }
 
         // Cyberbro passes over a domain that is also a part of a URL, although some engines know only one of the two. So
@@ -107,11 +111,12 @@ public sealed class CyberbroClient : ICyberbroClient
 
     /// <summary>
     /// False for names and addresses inside a network. They mean something else everywhere, and the engines would be told
-    /// about them. A private IP address alone stays inside Cyberbro, which asks only Defender about it.
+    /// about them. A private IP address alone stays inside Cyberbro, which asks only Defender about it. An email address is
+    /// more often that of the victim than of the sender, and no engine is asked about one by default.
     /// </summary>
     public static bool CanBeLookedUp(ExtractedIoc ioc) => ioc.Type switch
     {
-        IocType.Cve => false,
+        IocType.Cve or IocType.Email => false,
         IocType.Domain => !IndicatorPolicy.IsInsideNetwork(ioc.Value),
         IocType.Url => Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) && !IndicatorPolicy.IsInsideNetwork(uri.SafeHost()),
         _ => true
@@ -119,7 +124,7 @@ public sealed class CyberbroClient : ICyberbroClient
 
     /// <summary>
     /// Cyberbro ends a URL at a question mark and reads what follows as more indicators, for example the address of the
-    /// victim. It finds only the first half of a shortened IPv6 address, which is another one.
+    /// victim, which can also be behind a number sign. It finds only the first half of a shortened IPv6 address, which is another one.
     /// </summary>
     private static string AsAsked(ExtractedIoc ioc)
     {
@@ -133,7 +138,7 @@ public sealed class CyberbroClient : ICyberbroClient
         };
     }
 
-    private static readonly SearchValues<char> EndOfUrl = SearchValues.Create(" \t\r\n<>\"'?,;[]{}");
+    private static readonly SearchValues<char> EndOfUrl = SearchValues.Create(" \t\r\n<>\"'?#,;[]{}");
 
     /// <summary>Gives the answers back to the indicators that were asked about, and counts those that got none.</summary>
     private static CyberbroAnalysisReport Combine(List<Question> questions, CyberbroAnalysisReport[] reports)
@@ -144,18 +149,25 @@ public sealed class CyberbroClient : ICyberbroClient
             return reports[0];
         }
 
-        var known = questions.ToLookup(q => q.Asked, StringComparer.OrdinalIgnoreCase);
+        var known = questions.ToLookup(q => q.Asked, IndicatorComparer.Instance);
         IEnumerable<string> Named(string answered) => known.Contains(answered) ? known[answered].Select(q => q.Indicator) : [answered];
-        var indicators = completed.SelectMany(r => r.SubmittedIndicators).SelectMany(Named).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var indicators = completed.SelectMany(r => r.SubmittedIndicators).SelectMany(Named).Distinct(IndicatorComparer.Instance).ToList();
         var results = completed.SelectMany(r => r.EngineResults)
-            .SelectMany(r => Named(r.Indicator).Select(name => r with
+            .SelectMany(r => Named(r.Indicator).Select(name => (Result: r, Name: name, IsShortened: name.Length > r.Indicator.Length && name.Contains("://", StringComparison.Ordinal))))
+            .Select(a => a.Result with
             {
-                Indicator = name,
-                Summary = name.Length > r.Indicator.Length && name.Contains("://", StringComparison.Ordinal) ? $"{Truncate(r.Summary, MaxSummary - QueryLeftOut.Length)}{QueryLeftOut}" : r.Summary
-            }))
-            .DistinctBy(r => (r.EngineName, r.Indicator.ToUpperInvariant()))
+                Indicator = a.Name,
+
+                // Behind the question mark can be another address, to which a harmless one sends its visitors
+                Verdict = a.IsShortened && a.Result.Verdict == ThreatVerdict.Benign ? ThreatVerdict.Unknown : a.Result.Verdict,
+                Summary = a.IsShortened ? $"{Truncate(a.Result.Summary, MaxSummary - QueryLeftOut.Length)}{QueryLeftOut}" : a.Result.Summary
+            })
+
+            // It finds the host of a link as well, so an indicator can be in both analyses, and one of them without an answer
+            .OrderBy(r => r.Status == CyberbroAnalysisReport.NoAnswer)
+            .GroupBy(r => r.EngineName).SelectMany(engine => engine.DistinctBy(r => r.Indicator, IndicatorComparer.Instance))
             .ToList();
-        var answered = indicators.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var answered = indicators.ToHashSet(IndicatorComparer.Instance);
         return CyberbroAnalysisReport.FromResults(completed[0].AnalysisId, indicators, results, DateTimeOffset.UtcNow) with
         {
             // It also keeps no entry for one whose lookup crashed

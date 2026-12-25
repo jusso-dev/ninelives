@@ -28,7 +28,7 @@ internal static class DefenderHuntingQuery
         static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
         static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : url;
         var (pages, files) = (investigationCase.PhishingInspections, investigationCase.ArtifactAnalyses);
-        var bad = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var bad = new HashSet<string>(IndicatorComparer.Instance);
         bad.UnionWith((investigationCase.CyberbroReport?.EngineResults ?? []).Where(e => IsBad(e.Verdict)).Select(e => e.Indicator));
         bad.UnionWith(pages.Where(p => IsBad(p.Verdict)).SelectMany(p => p.RedirectChain.Append(p.OriginalUrl).Append(p.FinalUrl ?? p.OriginalUrl)));
         bad.UnionWith(files.Where(f => IsBad(f.Verdict)).SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }));
@@ -41,7 +41,7 @@ internal static class DefenderHuntingQuery
 
         // A picture can be the code that the email asks to scan
         var pictures = files.Any(f => f.Email is not null && f.Findings.Any(AnalysisGap.IsIn)) ? [] : files.Where(f => f is { Verdict: ThreatVerdict.Benign, DetectedFileType: "Image" }).SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 });
-        var harmless = pages.Where(p => p.Verdict == ThreatVerdict.Benign && IsUsedByAll(HostOf(p.OriginalUrl), indicatorPolicy)).Select(p => p.OriginalUrl).Concat(pictures).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var harmless = pages.Where(p => p.Verdict == ThreatVerdict.Benign && IsUsedByAll(HostOf(p.OriginalUrl), indicatorPolicy)).Select(p => p.OriginalUrl).Concat(pictures).ToHashSet(IndicatorComparer.Instance);
         harmless.ExceptWith(bad);
         return (ordered.Where(ioc => !harmless.Contains(ioc.Value)).ToList(), ordered.Where(ioc => harmless.Contains(ioc.Value)).ToList());
     }

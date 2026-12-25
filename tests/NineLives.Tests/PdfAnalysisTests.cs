@@ -232,9 +232,9 @@ public sealed class PdfAnalysisTests
 
         foreach (var file in files)
         {
-            var started = Environment.TickCount64;
+            var clock = TimeLimit.Start();
             var result = _analyzer.Analyze("a.pdf", file);
-            Assert.InRange(Environment.TickCount64 - started, 0, 10_000);
+            TimeLimit.Check(clock, 10);
             Assert.Contains(result.CarvedIocs, i => i.Value == Link);
         }
     }

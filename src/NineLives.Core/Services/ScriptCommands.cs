@@ -66,13 +66,19 @@ internal static partial class ScriptCommands
     {
         // In these languages, a backslash is only a backslash, so addresses are written as they are
         var hasPlainPaths = language is ScriptLanguage.Batch or ScriptLanguage.PowerShell or ScriptLanguage.VisualBasic;
-        var text = SeparatedArgument().Replace(Blanks().Replace(WithoutComments(script.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'), language), " "), " ");
+        script = script.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        script = WithoutComments(language == ScriptLanguage.UnixShell ? script.Replace("\\\n", " ", StringComparison.Ordinal) : script, language);
+        var text = SeparatedArgument().Replace(Blanks().Replace(script, " "), " ");
         var listing = new StringBuilder();
         var isComplete = true;
         var commands = Find(Loading(), LoadingWords, text, MaxListed, ref isComplete);
         var programs = Find(DownloadedProgram(), DownloadWords, text, MaxDownloads, ref isComplete);
         var downloads = Find(DownloadedFile(), DownloadWords, text, MaxDownloads, ref isComplete);
-        downloads.AddRange(Find(DownloadedByAddress(), DownloadWords, text, MaxDownloads - Math.Min(downloads.Count, MaxDownloads - 1), ref isComplete));
+        foreach (var pattern in new[] { DownloadedInto(), DownloadedByAddress() })
+        {
+            downloads.AddRange(Find(pattern, DownloadWords, text, MaxDownloads - Math.Min(downloads.Count, MaxDownloads - 1), ref isComplete));
+        }
+
         isComplete &= programs.Count < MaxDownloads && downloads.Count < MaxDownloads;
         foreach (var command in commands.Select(m => m.Value).Concat(FindStarted([.. downloads, .. programs], text, ref isComplete)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxListed))
         {
@@ -261,7 +267,7 @@ internal static partial class ScriptCommands
     private static List<string> FindStarted(List<Match> downloads, string text, ref bool isComplete)
     {
         const int maxFront = 60;
-        const int minName = 3;
+        const int minName = 2;
         var found = new List<string>();
         var names = new List<(string Name, Match Download)>();
         foreach (var download in downloads)
@@ -340,11 +346,15 @@ internal static partial class ScriptCommands
         @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Loading();
 
-    [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)?(?= )[^\r\n]{0,300}?(?: -OutFile | -\w{0,8}o | --output(?:-document)?[ =]| -Destination )|DownloadFile\w{0,9} ?\([^,\r\n]{1,300}, ?)[""']?(?<file>\$\{?[\w:]{1,60}\}?|%\w{1,60}%|[^\s""'(),;&|]{3,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)?(?= )[^\r\n]{0,300}?(?: -OutFile | -\w{0,8}o (?!-)|(?-i: -[a-zA-Z]{0,8}?o(?!ut|n\b))(?=[\w./~$""'])| --output(?:-document)?[ =]| -Destination )|DownloadFile\w{0,9} ?\([^,\r\n]{1,300}, ?)[""']?(?<file>\$\{?[\w:]{1,60}\}?|%\w{1,60}%|[^\s""'(),;&|]{2,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DownloadedFile();
 
+    /// <summary>What a command writes can also be sent into a file.</summary>
+    [GeneratedRegex(@"\G\b(?:curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod)(?:\.exe)?(?= )(?>(?:[0-9&]>{1,2} ?[^\s;&|]{0,100}|""[^""\r\n]{0,300}""|'[^'\r\n]{0,300}'|[^\r\n;&|""'>]){0,300})(?:>>? ?(?![&>]|/dev/)|\| ?(?:sudo )?(?:tee|Out-File) (?:-\w{1,20} ){0,2})[""']?(?<file>[^\s""'(),;&|]{2,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DownloadedInto();
+
     /// <summary>Without a name for the file, it gets that at the end of the address.</summary>
-    [GeneratedRegex(@"\G\b(?:wget|curl(?= [^\r\n;&|]{0,300}?-(?:\w{0,8}O\w{0,8}|-remote-name)\b))(?= )[^\r\n;&|]{0,300}? [""']?(?:https?|ftp)://[^\s""';&|?#]{1,300}/(?<file>[\w.\-]{3,100})(?=$|[\s""';&|?#])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\b(?:wget|curl(?= [^\r\n;&|]{0,300}?-(?:\w{0,8}O\w{0,8}|-remote-name)\b))(?= )[^\r\n;&|]{0,300}? [""']?(?:(?:https?|ftp)://)?[\w\-]{1,63}(?:\.[\w\-]{1,63}){1,10}(?::[0-9]{1,5})?/(?:[^\s""';&|?#]{0,300}/)?(?<file>[\w.\-]{2,100})(?=$|[\s""';&|?#])", RegexOptions.CultureInvariant)]
     private static partial Regex DownloadedByAddress();
 
     /// <summary>A program is fetched, whatever happens to it.</summary>
@@ -352,11 +362,12 @@ internal static partial class ScriptCommands
     private static partial Regex DownloadedProgram();
 
     /// <summary>What is in front of a program that is started.</summary>
-    [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|java -jar|cmd /c|-FilePath|chmod \+x)(?:\.exe)?(?: ""[^""]*"")?(?: [/\-][\w:]{1,20}){0,8}) ?&? ?[""'(]{0,2}(?:\./|\.\\)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|java -jar|cmd /c|-FilePath|chmod (?:\+x|[0-7]{3,4}|[ua]\+x)|nohup|sudo|exec|source|then|do|else|perl|ruby|node|php|osascript|open|eval|env|time|nice|setsid|xargs|command|zsh|dash|ksh)(?:\.exe)?(?![\w\-./\\])(?: ""[^""]*"")?(?: [/\-][\w:]{1,20}){0,8}|(?<![^\s;&|(])\.(?= )) ?&? ?[""'(]{0,2}(?:[^\s""'();&|<>]{0,200}[\\/])?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Starts();
 
     [GeneratedRegex(@"\bschtasks(?:\.exe)? [^\r\n]{0,40}?/create\b|\b(?:New|Register)-ScheduledTask\b|\breg(?:\.exe)? add [^\r\n]{0,200}?\\Run|\\Start Menu\\Programs\\Startup|\bsc(?:\.exe)? (?:\\\\\S+ )?create\b|\bNew-Service\b" +
-        @"|\bcrontab (?!-[lr]\b)|/etc/cron|/LaunchAgents/|/LaunchDaemons/|\blaunchctl (?:load|bootstrap|submit|enable)\b|\bsystemctl (?:--\w+ ){0,3}enable\b|/etc/systemd/system/|\.config/(?:autostart|systemd)/|>>? ?[""']?(?:~|\$\{?HOME\}?)/\.(?:bash|z|profile)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        @"|\bcrontab (?!-[lr]\b)|/etc/cron|/LaunchAgents/|/LaunchDaemons/|\blaunchctl (?:load|bootstrap|submit|enable)\b|\bsystemctl (?:--\w+ ){0,3}enable\b|/etc/systemd/system/|\.config/(?:autostart|systemd)/|(?:>>? ?|\btee (?:-a )?)[""']?(?:~|\$\{?HOME\}?)/\.(?:bash|z|profile)" +
+        @"|(?:>|\b(?:tee|cp|mv|ln|install)\b)[^\r\n;&|]{0,200}/etc/(?:rc\.local|init\.d/)|(?:^|[|;&\n] ?)at (?:-f |now\b|noon\b|midnight\b|[0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Persists();
 
     [GeneratedRegex(@"\b(?:iex|Invoke-Expression)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -372,6 +383,7 @@ internal static partial class ScriptCommands
     private static partial Regex TemporaryProgram();
 
     /// <summary>Programs of Unix have no ending, so only their place in a command tells them from other files.</summary>
-    [GeneratedRegex(@"(?:^|[;&|(\n]|\b(?:sh|bash|zsh|dash|sudo|exec|nohup|source|open|python3?|perl|then|do|else)(?: -\w{1,20}){0,3}|\bchmod [\w+,=]{1,20})[ \t]*[""']?(?:/private)?(?:/var)?/tmp/[\w.\-]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[;&|(\n]|\b(?:sh|bash|zsh|dash|sudo|exec|nohup|source|open|python3?|perl|then|do|else|env)(?: -\w{1,20}){0,3}|\bchmod [\w+,=]{1,20})[ \t]*[""']?(?:(?:/private)?(?:/var)?/tmp|/dev/shm)/[\w.\-]" +
+        @"|\bcd [""']?(?:(?:/private)?(?:/var)?/tmp|/dev/shm)\b[^\n;&|]{0,60}[;&|\n][^\0]{0,300}?(?:^|[;&|(\n ])\./[\w]", RegexOptions.CultureInvariant)]
     private static partial Regex TemporaryCommand();
 }

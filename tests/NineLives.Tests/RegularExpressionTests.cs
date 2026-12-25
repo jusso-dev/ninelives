@@ -47,12 +47,13 @@ public sealed class RegularExpressionTests
 
     private static IEnumerable<string> FindSlowTexts(string name, string pattern, RegexOptions options)
     {
-        var regex = new Regex(pattern, options | RegexOptions.Compiled, Limit);
+        // On a busy machine, much more time goes by than the expression works
+        var regex = new Regex(pattern, options | RegexOptions.Compiled, Limit * 10);
         var random = new Random(name.Length);
         foreach (var (front, repeated, end) in Enumerable.Range(0, TextsPerExpression).SelectMany(_ => NearMatch.Of(pattern, random)))
         {
             var text = new StringBuilder(front).Insert(front.Length, repeated, Length / repeated.Length).Append(end).ToString();
-            var clock = Stopwatch.StartNew();
+            var clock = TimeLimit.Start();
             var isSlow = false;
             try
             {
@@ -67,7 +68,7 @@ public sealed class RegularExpressionTests
 
             if (isSlow || clock.Elapsed >= Limit)
             {
-                yield return $"{name} needs {clock.ElapsedMilliseconds} ms for \"{front}\", \"{repeated}\" many times, and \"{end}\": {pattern}";
+                yield return $"{name} needs {clock.Elapsed.TotalMilliseconds:F0} ms for \"{front}\", \"{repeated}\" many times, and \"{end}\": {pattern}";
                 yield break;
             }
         }

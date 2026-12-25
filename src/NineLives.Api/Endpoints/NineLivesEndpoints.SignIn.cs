@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
@@ -313,7 +315,7 @@ public static partial class NineLivesEndpoints
                 statusCode: StatusCodes.Status400BadRequest);
         }
 
-        var form = await http.Request.ReadFormAsync(ct);
+        var form = await ReadFormAsync(http, ct);
         var samlResponse = form["SAMLResponse"].ToString();
         var relayState = form["RelayState"].ToString();
 
@@ -377,11 +379,25 @@ public static partial class NineLivesEndpoints
             resourceType: "Session",
             resourceId: principal.SessionId,
             outcome: "Success",
-            detailsJson: SerializeDetails("assertionId", validation.AssertionId ?? "unknown"),
+            // Some identity providers use the same number for the session, and whoever knows that can end it
+            detailsJson: SerializeDetails("assertionIdSha256", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(validation.AssertionId ?? "unknown")))),
             ct: ct);
 
         var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
         return Results.Redirect(redirectTarget, permanent: false);
+    }
+
+    /// <summary>Anyone can send a form that is damaged or has thousands of fields.</summary>
+    private static async Task<IFormCollection> ReadFormAsync(HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return await http.Request.ReadFormAsync(ct);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            throw new BadHttpRequestException("The form could not be read.", ex);
+        }
     }
 
     /// <summary>The identity provider sends a person here, so a browser gets a page with a way forward instead of JSON.</summary>
@@ -449,7 +465,7 @@ public static partial class NineLivesEndpoints
         }
 
         var isForm = HttpMethods.IsPost(http.Request.Method) && http.Request.HasFormContentType;
-        var form = isForm ? await http.Request.ReadFormAsync(ct) : null;
+        var form = isForm ? await ReadFormAsync(http, ct) : null;
         string Parameter(string name) => (form is null ? http.Request.Query[name] : form[name]).ToString();
         if (saml.ReadLogoutRequest(Parameter("SAMLRequest"), isCompressed: !isForm) is not { } request)
         {
@@ -460,7 +476,12 @@ public static partial class NineLivesEndpoints
         {
             foreach (var (sessionId, expiresAtUtc) in await revocations.FindIdpSessionsAsync(index, ct))
             {
-                await revocations.RevokeSessionAsync(sessionId, expiresAtUtc, ct);
+                if (!await revocations.RevokeSessionAsync(sessionId, expiresAtUtc, ct))
+                {
+                    // The identity provider can ask several times at once
+                    continue;
+                }
+
                 await store.AppendAuditAsync(
                     actor: "identity-provider",
                     actorRole: "None",

@@ -608,7 +608,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)
+    public async Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
 
@@ -631,7 +631,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
         // Only after the durable write: if it fails, the session still works and the user can sign out again.
-        _revokedSessions[sessionId] = expiresAtUtc;
+        var isNew = _revokedSessions.TryAdd(sessionId, expiresAtUtc);
 
         // Expired tokens are rejected on their own expiry, so their revocations no longer matter.
         var now = DateTimeOffset.UtcNow;
@@ -642,6 +642,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 _revokedSessions.TryRemove(id, out _);
             }
         }
+
+        return isNew;
     }
 
     public async Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)
