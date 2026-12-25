@@ -54,8 +54,8 @@ internal sealed class AnalysisBudget
     /// <summary>Pictures are far larger than their files, and most of an email can be pictures. They get an allowance of their own.</summary>
     public long PictureBytesLeft { get; private set; } = 400_000_000;
 
-    /// <summary>How many pictures were not read, or not completely, or show parts of a code that cannot be read.</summary>
-    public int UnclearPictures { get; set; }
+    /// <summary>What kept the pictures of the file that is read now from being searched completely.</summary>
+    public PictureProblem PictureProblems { get; set; }
 
     public bool TakePicture(long bytes)
     {
@@ -93,6 +93,21 @@ internal sealed class AnalysisBudget
         BytesLeft = (int)Math.Max(-1, BytesLeft - bytes);
         return BytesLeft >= 0;
     }
+}
+
+[Flags]
+internal enum PictureProblem
+{
+    None = 0,
+
+    /// <summary>A picture is of a kind that is not read.</summary>
+    Kind = 1,
+
+    /// <summary>There is more than is read.</summary>
+    Size = 2,
+
+    /// <summary>There are parts of a code that cannot be read.</summary>
+    Parts = 4
 }
 
 /// <summary>What the analysis could not see. A file with such a finding is never called benign.</summary>

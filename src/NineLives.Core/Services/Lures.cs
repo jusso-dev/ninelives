@@ -130,7 +130,7 @@ internal static partial class Lures
     private static partial Regex CodesOfCards();
 
     /// <summary>The sender's own account. Banks and shops write about the one of the reader.</summary>
-    [GeneratedRegex(@"\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,30}\b(?:accounts?|details?|information|instructions?)\b|\b(?:our|my) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,40}\b(?:has|have|is|are)\b[^.!?\n]{0,20}\b(?:changed|updated|new|different)\b|\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:changed|updated|moved|switched)\b[^.!?\n]{0,30}\bbank", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,30}\b(?:accounts?|details?|information|instructions?)\b|\b(?:our|my) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,40}\b(?:has|have|is|are)\b(?!\s{1,3}(?:not|never|always|still)\b)[^.!?\n]{0,20}\b(?:changed|updated|new|different)\b|\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:changed|updated|moved|switched)\b[^.!?\n]{0,30}\bbank", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewBankDetails();
 
     /// <summary>Written in the name of an employee, to get the next salary.</summary>

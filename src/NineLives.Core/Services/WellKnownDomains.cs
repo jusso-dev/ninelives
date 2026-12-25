@@ -81,6 +81,13 @@ public static partial class WellKnownDomains
         "forms.office.com", "sway.office.com", "customervoice.microsoft.com", "acrobat.adobe.com", "atlassian.net", "my.salesforce.com"
     ], StringComparer.OrdinalIgnoreCase);
 
+    private static readonly FrozenSet<string> MailingServices = FrozenSet.ToFrozenSet(
+    [
+        "list-manage.com", "mailchi.mp", "mcusercontent.com", "sendgrid.net", "hubspotlinks.com", "hubspotemail.net", "hs-sites.com", "hubspot.com", "rs6.net", "constantcontact.com", "exacttarget.com", "exct.net", "mandrillapp.com", "createsend.com",
+        "klaviyomail.com", "brevo.com", "sendinblue.com", "mjt.lu", "mailjet.com", "mailgun.org", "customeriomail.com", "awstrack.me", "emltrk.com", "getresponse.com", "activehosted.com", "mlsend.com", "mailerlite.com", "eloqua.com", "en25.com",
+        "marketo.com", "pardot.com", "sparkpostmail.com", "intercom-mail.com", "intercom-clicks.com", "beehiiv.com", "cleverreach.com", "rapidmail.de", "newsletter2go.com", "sendpulse.com", "mailpoet.com"
+    ], StringComparer.OrdinalIgnoreCase);
+
     // One of their links says nothing about the next one
     private static readonly FrozenSet<string> Shorteners = FrozenSet.ToFrozenSet(
     [
@@ -91,7 +98,7 @@ public static partial class WellKnownDomains
     // Named in almost every document, web page and signed program: XML schemas and certificate authorities
     private static readonly FrozenSet<string> Infrastructure = FrozenSet.ToFrozenSet(
     [
-        "w3.org", "xmlsoap.org", "openxmlformats.org", "purl.org", "schemas.microsoft.com", "ns.adobe.com", "iptc.org", "oasis-open.org", "openoffice.org",
+        "w3.org", "schema.org", "xmlsoap.org", "openxmlformats.org", "purl.org", "schemas.microsoft.com", "ns.adobe.com", "iptc.org", "oasis-open.org", "openoffice.org",
         "inkscape.org", "sodipodi.sourceforge.net", "creativecommons.org", "bohemiancoding.com",
         "verisign.com", "symcb.com", "symcd.com", "thawte.com", "sectigo.com", "usertrust.com", "comodoca.com",
         "globalsign.com", "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org", "digicert.com"
@@ -130,6 +137,19 @@ public static partial class WellKnownDomains
             : IsWithin(host, Hosters) && !IsSiteOfCustomer(host) && !NameOfCustomer().IsMatch(host) ? $"{host}{address.PathAndQuery}"
             : host;
     }
+
+    /// <summary>True for the services that send newsletters. They replace every link to count who opens it.</summary>
+    public static bool IsMailingService(string host) => IsWithin(host, MailingServices) || NumberedMailingService().IsMatch(host);
+
+    [GeneratedRegex(@"(?:^|\.)(?:cmail\d{1,3}\.com|klclick\d?\.com|sendib[tm]\d{0,2}\.com|mkto-[a-z0-9]{2,20}\.com)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NumberedMailingService();
+
+    /// <summary>
+    /// True for a site that nearly everybody uses, on which somebody else has no more to say than in the text of an email. Not
+    /// for hosters and short links, behind which anything can be.
+    /// </summary>
+    public static bool IsKnownService(string host) =>
+        Contains(host) || IsLinkOfApplication(host) || (IsUsedByMany(host) && !IsWithin(host, Hosters) && (!IsWithin(host, Shorteners) || IsWithin(host, ["aka.ms", "youtu.be", "g.page", "fb.me", "amzn.to", "lnkd.in"])));
 
     /// <summary>True for the services whose links open an application or the shop where it is, as companies print them next to theirs.</summary>
     public static bool IsLinkOfApplication(string host) =>

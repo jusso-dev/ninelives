@@ -67,8 +67,7 @@ internal static partial class PdfText
         private int _drawings;
         private int _pictureWorkLeft = MaxPictureWork;
         private readonly StringBuilder _parts = new();
-        private readonly int _unclearPictures = budget.UnclearPictures;
-        private bool _hasUnclearPicture;
+        private bool _hasText;
         private bool _isUnreadable;
 
         public void Run()
@@ -119,9 +118,9 @@ internal static partial class PdfText
             if (_parts.Length > 0 && _codes.Count == 0)
             {
                 // All of them on one sheet. That is no picture of anything when they belong to several pages.
-                var unclear = budget.UnclearPictures;
+                var problems = budget.PictureProblems;
                 AddCodes(PdfDrawing.Draw(_parts.ToString(), out _) is { } drawing ? [drawing] : []);
-                budget.UnclearPictures = unclear;
+                budget.PictureProblems = problems;
             }
 
             foreach (var (start, dictionary, source) in _media.OrderBy(m => SizeOf(m.Dictionary)))
@@ -147,10 +146,9 @@ internal static partial class PdfText
             budget.Take(text.Length + _scripts.Length);
             return new PdfContents(text, _scripts.ToString(),
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
-                : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !_hasFont ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
+                : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !(_hasFont && (_hasText || _isUnreadable)) ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
-                : _hasUnclearPicture || budget.UnclearPictures > _unclearPictures ? $"A picture in the PDF could not be read, or shows parts of a QR code, so the address in it {AnalysisGap.Marker}."
-                : null, _codes);
+                : StaticArtifactAnalyzer.DescribeProblems(budget.PictureProblems, "in the PDF").FirstOrDefault(), _codes);
         }
 
         private static int NumberIn(string dictionary, string name, string abbreviation, int otherwise)
@@ -168,7 +166,7 @@ internal static partial class PdfText
         {
             const int maxLength = 64 * 1024 * 1024;
             var (width, height) = (NumberIn(dictionary, "Width", "W", 0), NumberIn(dictionary, "Height", "H", 0));
-            _hasUnclearPicture |= width == 0 && SizeElsewhere().IsMatch(dictionary);
+            budget.PictureProblems |= width == 0 && SizeElsewhere().IsMatch(dictionary) ? PictureProblem.Kind : PictureProblem.None;
             if (width < 21 || height < 21 || _pictureWorkLeft <= 0 || (long)width * height > Picture.MaxPixels || !budget.TakePicture((long)width * height))
             {
                 return [];
@@ -198,7 +196,7 @@ internal static partial class PdfText
         private List<Picture> Unclear(int width, int height)
         {
             const int largest = 3000;
-            _hasUnclearPicture |= width * 3 >= height * 2 && height * 3 >= width * 2 && Math.Max(width, height) <= largest;
+            budget.PictureProblems |= width * 3 >= height * 2 && height * 3 >= width * 2 && Math.Max(width, height) <= largest ? PictureProblem.Kind : PictureProblem.None;
             return [];
         }
 
@@ -272,7 +270,7 @@ internal static partial class PdfText
             {
                 _drawings++;
                 AddCodes(PdfDrawing.Draw(Encoding.Latin1.GetString(page), out var isUnclear) is { } drawing ? [drawing] : []);
-                _hasUnclearPicture |= isUnclear;
+                budget.PictureProblems |= isUnclear ? PictureProblem.Size : PictureProblem.None;
             }
 
             if (shapes > 0 && _parts.Length + page.Length < maxParts)
@@ -280,6 +278,8 @@ internal static partial class PdfText
                 _parts.Append(Encoding.Latin1.GetString(page)).Append('\n');
             }
 
+            // A program can name a font and never write anything with it
+            _hasText |= ShownText().IsMatch(Encoding.Latin1.GetString(page));
             if (page.AsSpan().IndexOf("BI"u8) >= 0 && page.AsSpan().IndexOf("ID"u8) >= 0)
             {
                 AddCodes(ReadInlinePictures(page));
@@ -929,6 +929,9 @@ internal static partial class PdfText
 
     [GeneratedRegex(@"/(?<name>Width|Height|BitsPerComponent|W|H|BPC)\s*(?<value>\d{1,6})\b(?!\s+\d+\s+R)", RegexOptions.CultureInvariant)]
     private static partial Regex PictureNumber();
+
+    [GeneratedRegex(@"[)>\]]\s*(?:Tj|TJ|'|"")", RegexOptions.CultureInvariant)]
+    private static partial Regex ShownText();
 
     [GeneratedRegex(@"/Width\s+\d{1,9}\s+\d{1,5}\s+R\b", RegexOptions.CultureInvariant)]
     private static partial Regex SizeElsewhere();

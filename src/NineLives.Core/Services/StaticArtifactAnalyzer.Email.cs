@@ -51,11 +51,18 @@ public sealed partial class StaticArtifactAnalyzer
         var recipients = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}").Select(m => PhishingInspector.GetRegistrableDomain(DomainOf(m.Value))).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAttachments).ToList();
         recipients = recipients.Count == 1 ? recipients : [];
         string[] ours = [.. budget.OwnDomains, .. recipients];
+
+        // An attacker can write to an address at the site that the email leads to. Only what is configured is certain.
+        var certainlyOurs = budget.OwnDomains.Count > 0 ? budget.OwnDomains : ours;
         var shares = html.Shares.Concat(html.Links.Select(l => l.Target)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))
             .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
         var unclear = new List<string>();
-        var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
+        var isRequest = steps.Run(() => RunRequest().IsMatch(email.Html.Length > 0 ? html.Text : email.PlainText), true);
+        var named = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}").ToList(), []);
+        var matches = steps.Run(() => EvaluateRules([EmailType], fileName, rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
+            // Nothing in the text of an email runs. Colleagues and newsletters write about commands, and only some senders want them to be run.
+            .UnionBy(named.Where(m => isRequest || !IsAboutCommands(m.RuleId)), m => m.RuleId)
             .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), ours).ToList(), []))
             .Concat(steps.Run(() => CheckLinks(links, ours, authentication.Contains("dmarc=pass", StringComparison.Ordinal) ? DomainOf(sender.Address) : null, unclear).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
@@ -63,9 +70,9 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(CheckForm(html))
             .Concat(CheckShares(shares[true]))
             .ToList();
-        var unclearPictures = budget.UnclearPictures;
+        budget.PictureProblems = PictureProblem.None;
         var codesInPage = steps.Run(() => ReadCodesInPage(email.Html, budget).Concat(ReadCodes(CodeDrawing.InText(email.PlainText), budget)).Distinct(StringComparer.Ordinal).ToList(), []);
-        var hasUnclearPictures = budget.UnclearPictures > unclearPictures;
+        var pictureProblems = DescribeProblems(budget.PictureProblems, "in the email").ToList();
         var hasPicture = codesInPage.Count > 0 || email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
         var asSeen = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen), string.Empty) : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
@@ -78,11 +85,18 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
-        var isFromUs = authentication.Contains("dmarc=pass", StringComparison.Ordinal) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains);
+        // Exchange does not sign what stays in the organisation. It takes this header out of everything that comes from outside.
+        var isInternal = email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && !authentication.Contains("fail", StringComparison.Ordinal) && !authentication.Contains("pass", StringComparison.Ordinal);
+        var isFromUs = (isInternal || authentication.Contains("dmarc=pass", StringComparison.Ordinal)) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains);
         matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs).ToList(), []));
 
-        var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
+        var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
+        if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)
+        {
+            findings.Add($"The text names commands that attackers use ('{string.Join("', '", mentioned.Select(i => ArchiveInspector.Printable(i.Trim())))}'), but does not ask to run anything, and nothing in the text of an email runs by itself.");
+        }
+
         findings.AddRange(unclear.Distinct(StringComparer.Ordinal).Take(1));
         var ownScore = matches.Sum(match => ScoreOf(match.Severity));
         var reasons = new List<RiskReason>();
@@ -167,11 +181,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         findings.AddRange(DescribeCodes(codesInPage));
-        if (hasUnclearPictures)
-        {
-            findings.Add($"A picture in the email could not be read completely, or shows parts of a QR code, so the address in it {AnalysisGap.Marker}.");
-        }
-
+        findings.AddRange(pictureProblems);
         var linksInCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? []))
             .SelectMany(LinksOf).Distinct(StringComparer.Ordinal).ToList();
         var allCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? [])).ToList();
@@ -179,7 +189,7 @@ public sealed partial class StaticArtifactAnalyzer
                 "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High", "A QR code in the email adds another device to an account. Whoever sent it can read and write there, without a password.", [device])),
             .. Lures.InEmail(string.Empty, linksInCodes, DomainOf(sender.Address), isFromUs)]));
         var hasCode = codesInPage.Count > 0 || attachments.Exists(a => a.Email is null && a.WithAttachments().Any(b => b.QrCodes is not null));
-        if (linksInCodes.Select(HostOfLink).FirstOrDefault(host => !WellKnownDomains.Contains(host) && !WellKnownDomains.IsLinkOfApplication(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsWithin(host, ours)) is { Length: > 0 } foreignHost)
+        if (linksInCodes.Select(HostOfLink).FirstOrDefault(host => !WellKnownDomains.IsKnownService(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsWithin(host, certainlyOurs)) is { Length: > 0 } foreignHost)
         {
             matches.AddRange(AddRules([new YaraRuleMatch(
                 "NL-MAIL-016", "Email_Shows_A_Code_For_Another_Site", "Medium", "A QR code in the email opens a site of somebody else than its sender. A link in the text would have been checked on the way.", [foreignHost])]));
@@ -228,8 +238,15 @@ public sealed partial class StaticArtifactAnalyzer
         var origin = string.Join('\n', isForged ? string.Empty : $"{sender.Address}\n{ReadAddress(email.Header("Return-Path")).Address}", replyTo.Address,
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
+        var addressees = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}\n{email.Header("Delivered-To")}").Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool IsOfRecipient(ExtractedIoc ioc) => ioc.Type switch
+        {
+            IocType.Email => addressees.Contains(ioc.Value),
+            IocType.Domain => certainlyOurs.Contains(ioc.Value, StringComparer.OrdinalIgnoreCase),
+            _ => false
+        };
         var iocs = IndicatorLimits.Merge([
-            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Concat(codesInPage.SelectMany(LinksOf)).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
+            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Concat(codesInPage.SelectMany(LinksOf)).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)) && !IsOfRecipient(ioc)).ToList(), []),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -321,6 +338,13 @@ public sealed partial class StaticArtifactAnalyzer
 
     private static string HostOfLink(string link) => Uri.TryCreate(LinkWrappers.Unwrap(link), UriKind.Absolute, out var uri) ? LinkWrappers.Destination(uri).SafeHost() : string.Empty;
 
+    private static bool IsAboutCommands(string ruleId) =>
+        ruleId is "NL-YARA-001" or "NL-YARA-002" or MacroRule or "NL-YARA-004" or "NL-YARA-005" or "NL-YARA-006" or "NL-YARA-008" or "NL-YARA-009" or "NL-YARA-011" or "NL-YARA-012" or LoadingScript;
+
+    /// <summary>"Press Win+R and paste this", "run the following command", also in other languages.</summary>
+    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:key|taste))?\s?\+\s?[RX]\b|\b(?:run|execute|paste|type|enter|copy|launch|start|open)\b[^.\n]{0,80}\b(?:commands?|powershell|terminal|cmd|console|prompt|run (?:box|dialog|window)|script)\b|\b(?:run|execute|paste|launch)\s{1,3}(?:this|it|these|them|the (?:following|line|code|lines))\b|\bf(?:\u00FC|ue)hren Sie\b[^.\n]{0,60}\baus\b|\b(?:Befehl|commande|comando|opdracht|polecenie)\b[^.\n]{0,60}\b(?:ausf(?:\u00FC|ue)hren|einf(?:\u00FC|ue)gen|kopieren|ex\u00E9cute[rz]?|collez|copiez|ejecut\w{1,4}|peg\w{1,3}|eseg\w{1,5}|incoll\w{1,3}|uitvoeren|plakken|cole|execute|wklej|uruchom)\b|\b(?:f(?:\u00FC|ue)hren|kopieren|f(?:\u00FC|ue)gen|ex\u00E9cutez|collez|copiez|ejecute|pegue|esegua|incolli|copie|execute|cole|wklej|uruchom)\b[^.\n]{0,60}\b(?:Befehl|commande|comando|opdracht|polecenie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RunRequest();
+
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
@@ -353,11 +377,18 @@ public sealed partial class StaticArtifactAnalyzer
         // One letter turns shorter names into ordinary words, such as "health" and "healthy"
         const int minNameToImitate = 7;
 
+        // A service that writes for somebody names them, and answers go to them. For the names that attackers use, that is no excuse.
+        var writesFor = namedAddress.Length > 0 && (namedAddress.Equals(replyTo.Address, StringComparison.OrdinalIgnoreCase) || sender.Name.Contains(" via ", StringComparison.OrdinalIgnoreCase)) && DomainOf(namedAddress) is var namedDomain &&
+            !WellKnownDomains.IsWithin(namedDomain, ownDomains) && !BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(namedDomain));
+
+        // Teams of the organisation are called after the products that they look after
+        var isOurs = WellKnownDomains.IsWithin(domain, ownDomains) && !results.Any(r => r.EndsWith("fail", StringComparison.Ordinal));
+
         // "Microsoft Outlook" is the name with which Exchange says that an email was not delivered
         var isBounce = SystemMailbox().IsMatch(sender.Address) && ownDomains.Any(own => WellKnownDomains.IsWithin(domain, [own, PhishingInspector.GetRegistrableDomain(own).Split('.')[0] + BrandImpersonation.TenantEnding]));
-        var imitated = (isBounce ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
+        var imitated = (isBounce || isOurs ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
             ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || (match is { IsOwn: true, Match: BrandMatch.Typo } && match.Brand.IndexOf('.', StringComparison.Ordinal) >= minNameToImitate) ? match.Brand : null)
-            ?? (namedAddress.Length > 0 && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
+            ?? (namedAddress.Length > 0 && !writesFor && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
         {
             yield return new YaraRuleMatch(
@@ -372,7 +403,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         var replyDomain = DomainOf(replyTo.Address);
-        if (replyDomain.Length > 0 && PhishingInspector.GetRegistrableDomain(replyDomain) != root)
+        if (replyDomain.Length > 0 && PhishingInspector.GetRegistrableDomain(replyDomain) != root && !(WellKnownDomains.Contains(domain) && results.Contains("dmarc=pass")))
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-004", "Email_Replies_Go_Elsewhere", "Low",
@@ -420,7 +451,7 @@ public sealed partial class StaticArtifactAnalyzer
                 }
 
                 deceptive.Add($"{shown.Value} opens {host}");
-                namesKnownSite |= isOwnPage || WellKnownDomains.Contains(shown.Value);
+                namesKnownSite |= (isOwnPage || WellKnownDomains.Contains(shown.Value)) && !WellKnownDomains.IsMailingService(host);
                 break;
             }
         }
@@ -531,6 +562,7 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"(?:sender IP is |client-ip=|\bCIP:)(?<ip>[0-9a-f.:]{3,45})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SenderIpAddress();
 
-    [GeneratedRegex(@"(?<![\w.+\-])[\w.+\-]{1,64}@[\w.\-]{1,253}", RegexOptions.CultureInvariant)]
+    /// <summary>With an equals sign, because mailing services write the address of the recipient into their own.</summary>
+    [GeneratedRegex(@"(?<![\w.+\-=])[\w.+\-=]{1,128}@[\w.\-]{1,253}", RegexOptions.CultureInvariant)]
     private static partial Regex EmailAddress();
 }

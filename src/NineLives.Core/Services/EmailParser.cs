@@ -227,7 +227,8 @@ internal static partial class EmailParser
             return;
         }
 
-        parts.PlainText.Append(text).Append('\n');
+        // The lines of an invitation go on in the next one, in the middle of a link as well
+        parts.PlainText.Append(mediaType == "text/calendar" ? InvitationFile.Unfold(text) : text).Append('\n');
         parts.Attachments.AddRange(ReadUuencoded(text));
     }
 

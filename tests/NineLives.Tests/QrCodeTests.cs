@@ -206,6 +206,16 @@ public sealed class QrCodeTests
         Assert.Equal([Link], result.QrCodes);
     }
 
+    /// <summary>The sender decides who is named as the recipient, and that can be somebody at the site behind the code.</summary>
+    [Fact]
+    public void RecipientAtTheSiteOfTheCode_DoesNotExcuseIt()
+    {
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]);
+        var email = $"From: IT <it@flowers.example>\r\nTo: a@garden-club.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n<p>Hello</p><img src=\"data:image/png;base64,{Convert.ToBase64String(Sample("qr-interlaced.png"))}\">";
+
+        Assert.Contains(analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email)).MatchedRules, r => r.RuleId == "NL-MAIL-016");
+    }
+
     /// <summary>A part of the picture is enough for the part of the code that repairs itself, and nothing else may happen.</summary>
     [Theory]
     [InlineData("qr-steps.jpg")]

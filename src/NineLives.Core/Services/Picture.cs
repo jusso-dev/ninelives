@@ -22,12 +22,16 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
     /// <summary>Reads PNG, GIF, BMP and JPEG files. A damaged picture is read as far as possible, as programs show it.</summary>
     /// <returns>One for each frame of an animation, and two when what is behind a picture shows through.</returns>
     /// <param name="take">Whether that many bytes can be used.</param>
-    /// <param name="isComplete">False when the kind of the picture is not known, or when there is more in it than is read.</param>
-    public static List<Picture> Read(byte[] file, Func<long, bool> take, out bool isComplete)
+    /// <param name="problem">What kept the picture from being read completely. Not for a file that no program shows.</param>
+    public static List<Picture> Read(byte[] file, Func<long, bool> take, out PictureProblem problem)
     {
-        var hasTaken = true;
+        var found = IsUnknownPhoto(file) ? PictureProblem.Kind : PictureProblem.None;
         var counted = take;
-        take = bytes => (bytes <= MaxCost && counted(bytes)) || (hasTaken = false);
+        take = bytes =>
+        {
+            found |= bytes == NotRead ? PictureProblem.Kind : bytes > MaxCost || !counted(bytes) ? PictureProblem.Size : PictureProblem.None;
+            return found == PictureProblem.None;
+        };
         try
         {
             var pictures = file.Length > 8 && file[0] == 0x89 && file.AsSpan(1).StartsWith("PNG"u8) ? ReadPng(file, take)
@@ -37,24 +41,29 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
                 : [];
 
             // The other frames of an animated PNG are in parts that only browsers know
-            isComplete = hasTaken && !IsUnknownPhoto(file) && pictures.Count < MaxFrames && !(file[0] == 0x89 && file.AsSpan().IndexOf("acTL"u8) is > 0 and < 200);
+            problem = found | (pictures.Count >= MaxFrames ? PictureProblem.Size : PictureProblem.None) | (file[0] == 0x89 && file.AsSpan().IndexOf("acTL"u8) is > 0 and < 200 ? PictureProblem.Kind : PictureProblem.None);
             return [.. pictures.Select(p => p.Shrunk())];
         }
         catch (Exception ex) when (ex is InvalidDataException or IndexOutOfRangeException or ArgumentException or OverflowException or IOException)
         {
             // Nobody sees anything of it
-            isComplete = hasTaken;
+            problem = found;
             return [];
         }
     }
 
     /// <summary>TIFF and WebP can show a code. The icons and drawings of Windows are not read either, but nobody uses them for that.</summary>
-    private static bool IsUnknownPhoto(ReadOnlySpan<byte> file) => file.StartsWith("II*\0"u8) || file.StartsWith("MM\0*"u8) || file.StartsWith("RIFF"u8);
+    private static bool IsUnknownPhoto(ReadOnlySpan<byte> file) => file.StartsWith("II*\0"u8) || file.StartsWith("MM\0*"u8) || file.StartsWith("RIFF"u8) || IsPhotoOfPhone(file);
+
+    /// <summary>HEIC and AVIF, which are kept like films.</summary>
+    public static bool IsPhotoOfPhone(ReadOnlySpan<byte> file) =>
+        file.Length >= 12 && file.Slice(4, 4).SequenceEqual("ftyp"u8) && file.Slice(8, 4) is var brand &&
+        (brand.SequenceEqual("heic"u8) || brand.SequenceEqual("heix"u8) || brand.SequenceEqual("mif1"u8) || brand.SequenceEqual("msf1"u8) || brand.SequenceEqual("avif"u8) || brand.SequenceEqual("hevc"u8));
 
     /// <summary>Returns null when a file claims more than is read.</summary>
     public static Picture? Blank(long width, long height, Func<long, bool> take)
     {
-        if (width is <= 0 or > int.MaxValue || height is <= 0 or > int.MaxValue || !take(width * height > MaxPixels ? NotRead : width * height))
+        if (width is <= 0 or > int.MaxValue || height is <= 0 or > int.MaxValue || !take(width * height > MaxPixels ? MaxCost + 1 : width * height))
         {
             return null;
         }

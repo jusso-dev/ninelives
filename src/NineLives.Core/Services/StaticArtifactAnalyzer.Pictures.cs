@@ -12,11 +12,9 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>What the QR codes in a picture say, each once.</summary>
     internal static List<string> ReadCodes(byte[] picture, AnalysisBudget budget)
     {
-        var pictures = Picture.Read(picture, budget.TakePicture, out var isComplete);
-        var unclear = budget.UnclearPictures;
-        var codes = ReadCodes(pictures, budget);
-        budget.UnclearPictures = Math.Max(budget.UnclearPictures, isComplete ? 0 : unclear + 1);
-        return codes;
+        var pictures = Picture.Read(picture, budget.TakePicture, out var problem);
+        budget.PictureProblems |= problem;
+        return ReadCodes(pictures, budget);
     }
 
     internal static List<string> ReadCodes(IEnumerable<Picture> pictures, AnalysisBudget budget)
@@ -26,7 +24,7 @@ public sealed partial class StaticArtifactAnalyzer
         {
             var (texts, isUnclear) = QrCode.Read(picture, () => budget.IsOutOfTime);
             codes.AddRange(texts.Select(code => code[..Math.Min(code.Length, MaxCodeLength)]));
-            budget.UnclearPictures += isUnclear ? 1 : 0;
+            budget.PictureProblems |= isUnclear ? PictureProblem.Parts : PictureProblem.None;
         }
 
         return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
@@ -65,9 +63,9 @@ public sealed partial class StaticArtifactAnalyzer
         ArchiveFiles.ReadPictures(document).TakeWhile(_ => budget.PictureBytesLeft > 0).SelectMany(picture =>
         {
             // Presentations are full of photos. Those that are left when the allowance is used up are the largest ones.
-            var unclear = budget.UnclearPictures;
+            var problems = budget.PictureProblems;
             var codes = ReadCodes(picture, budget);
-            budget.UnclearPictures = budget.PictureBytesLeft < 0 ? unclear : budget.UnclearPictures;
+            budget.PictureProblems = budget.PictureBytesLeft < 0 ? problems : budget.PictureProblems;
             return codes;
         }).Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
 
@@ -96,14 +94,34 @@ public sealed partial class StaticArtifactAnalyzer
             }
 
             at += png < 0 ? jpeg : jpeg < 0 ? png : Math.Min(png, jpeg);
-            var unclear = budget.UnclearPictures;
+            var problems = budget.PictureProblems;
             codes.AddRange(ReadCodes(file.AsSpan(at, Math.Min(maxLength, file.Length - at)).ToArray(), budget));
 
             // The bytes can look like a picture by accident, or go on somewhere else in the file
-            budget.UnclearPictures = unclear;
+            budget.PictureProblems = problems;
         }
 
         return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
+    }
+
+    /// <param name="where">Empty for a file that is a picture itself.</param>
+    internal static IEnumerable<string> DescribeProblems(PictureProblem problems, string where)
+    {
+        var picture = where.Length == 0 ? "The picture" : $"A picture {where}";
+        if (problems.HasFlag(PictureProblem.Kind))
+        {
+            yield return $"{picture} is of a kind that is not read (WebP, TIFF, HEIC and some others), so a QR code in it {AnalysisGap.Marker}.";
+        }
+
+        if (problems.HasFlag(PictureProblem.Size))
+        {
+            yield return $"{picture} is larger or has more frames than is read, so a QR code in it {AnalysisGap.Marker}.";
+        }
+
+        if (problems.HasFlag(PictureProblem.Parts))
+        {
+            yield return $"{picture} shows parts of a QR code that cannot be read, so the address in it {AnalysisGap.Marker}.";
+        }
     }
 
     internal IEnumerable<string> DescribeCodes(IEnumerable<string> codes) => codes.Select(code =>

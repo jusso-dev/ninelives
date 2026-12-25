@@ -88,7 +88,7 @@ internal static partial class BrandImpersonation
         new("paypal", ["paypal.com", "paypalobjects.com", "paypal.me", "paypal-communication.com", "paypal-community.com", "paypal-corp.com"], MatchInsideWords: true, National: EverywhereBut("cn gr sk")),
         new("docusign", ["docusign.com", "docusign.net"], MatchInsideWords: true, National: EverywhereBut("cn com.ar com.cn com.hk com.tr co.id co.in co.jp co.kr co.th eu hu ie sa sk")),
         new("dropbox", ["dropbox.com", "dropboxusercontent.com", "dropboxstatic.com", "dropboxapi.com", "dropboxforum.com", "dropbox-dns.com"], MatchInsideWords: true, National: In("ae at ch com.hk com.tr com.tw co.id co.in co.jp co.kr co.th co.uk de es eu fr gr hu ie jp lu pt se uk")),
-        new("adobe", ["adobe.com", "adobe.io", "adobelogin.com"], National: EverywhereBut("ae cn com.cn com.tw co.id co.il co.th hu jp sa sk")),
+        new("adobe", ["adobe.com", "adobe.io", "adobelogin.com", "adobesign.com", "echosign.com"], National: EverywhereBut("ae cn com.cn com.tw co.id co.il co.th hu jp sa sk")),
         new("citrix", ["citrix.com", "citrixonline.com"], National: EverywhereBut("ae at ch cn com.ar com.cn com.hk co.id co.th cz eu gr hu pl pt sa sk uk")),
         new("linkedin", ["linkedin.com"], MatchInsideWords: true, National: EverywhereBut("com.cn com.sg com.tw co.il co.in co.kr co.za eu gr hu ro sa sk")),
         new("netflix", ["netflix.com", "netflix.net"], MatchInsideWords: true, National: EverywhereBut("co.th sa")),

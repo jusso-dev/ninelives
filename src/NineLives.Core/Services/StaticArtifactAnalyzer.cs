@@ -249,13 +249,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
+        budget.PictureProblems = PictureProblem.None;
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
-        var unclearPictures = budget.UnclearPictures;
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
             : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), [])
             : detectedType is RtfType or OleType ? steps.Run(() => ReadCodesInside(content, detectedType == RtfType, budget), []) : pdf.Codes;
 
+        var pictureProblems = detectedType == PdfType ? [] : DescribeProblems(budget.PictureProblems, detectedType == ImageType ? string.Empty : "in the file").ToList();
         var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType or ScriptFileType;
@@ -356,11 +357,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);
         findings.AddRange(office.Notes);
         findings.AddRange(DescribeCodes(codes));
-        if (budget.UnclearPictures > unclearPictures && detectedType != PdfType)
-        {
-            findings.Add($"{(detectedType == ImageType ? "The picture" : "A picture in the file")} could not be read completely, or shows parts of a QR code, so the address in it {AnalysisGap.Marker}.");
-        }
-
+        findings.AddRange(pictureProblems);
 
         // What is only there when the words are put together again was meant to stay unnoticed
         var disguised = plainCode.Text.Length == 0 ? [] : Evaluate(plainCode.Text, plainCommands.Text, plainCommands.Listing)
@@ -754,6 +751,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     {
         ArchiveFiles.OneNote when !OneNoteFile.IsLocalFormat(content) => "The document is in the format of OneNote on the web, which keeps files in pieces, so what is in them",
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
+        "Unknown Binary" or OleType when fileName.EndsWith(".rpmsg", StringComparison.OrdinalIgnoreCase) => "The message is protected by Microsoft Purview, and only its recipients can open it, so its content",
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
         "Plain Text" or HtmlType or UnixFile.AppleScript when OtherLanguage().IsMatch(fileName) => "The file is a program in a language that is only searched for known patterns, so what it does",
@@ -1003,7 +1001,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             (content.StartsWith("BM"u8) && content.Length > 26 && content.Slice(6, 4).SequenceEqual((ReadOnlySpan<byte>)[0, 0, 0, 0])) ||
             (content.Length > 22 && content[..2].SequenceEqual((ReadOnlySpan<byte>)[0, 0]) && content[2] is 1 or 2 && content[3] == 0 && content[4] > 0 && content[5] == 0) ||
             (content.Length > 44 && content.StartsWith((ReadOnlySpan<byte>)[1, 0, 0, 0]) && content.Slice(40, 4).SequenceEqual(" EMF"u8)) || content.StartsWith((ReadOnlySpan<byte>)[0xD7, 0xCD, 0xC6, 0x9A]) ||
-            (content.StartsWith("RIFF"u8) && content.Length >= 12 && content.Slice(8, 4).SequenceEqual("WEBP"u8)))
+            (content.StartsWith("RIFF"u8) && content.Length >= 12 && content.Slice(8, 4).SequenceEqual("WEBP"u8)) || Picture.IsPhotoOfPhone(content))
         {
             return ImageType;
         }

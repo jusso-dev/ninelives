@@ -33,9 +33,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **A link to an address inside your network is Unknown,** not Suspicious or Malicious. Intranet pages are in ordinary emails and shortcuts.
 - **Links to addresses inside a network are no longer published,** exported or offered for blocking. They are the same in every organisation.
 - **Threat intelligence is asked better questions.** Cyberbro passed over the domain of a link, so VirusTotal and Google Safe Browsing were only asked about the exact address, which nobody knows when it is new. It also asked about half of an IPv6 address. Names and links inside your network, and the part of a link that can name the victim, are no longer sent.
-- **Less is flagged:** ordinary programs, documents, signed files and login pages.
+- **Less is flagged:** ordinary programs, documents, signed files and login pages, and in emails: commands that nobody is asked to run, links of newsletters, services that write for somebody, notices of your own teams and of Adobe Sign, and bank details that have not changed.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
 - **A forwarded email is Unknown at best,** because its sender checks are about the user who forwarded it. So is an email or a shortcut with a link to a site that was not visited.
+- **A scanned document without readable text is Unknown,** also when the scanner names a font in it, and so is a photo in the format of an iPhone (HEIC).
 - What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.
 
 ### API

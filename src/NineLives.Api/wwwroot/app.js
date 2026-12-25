@@ -1142,8 +1142,10 @@
 
   /** What was left out or gave no answer, most useful first. Without this, silence reads as "checked and clean". */
   function listGaps(caseData) {
-    const gaps = (caseData.artifactAnalyses || [])
-      .flatMap((artifact) => (artifact.findings || []).filter((finding) => finding.includes("may have been missed")));
+    const perText = Map.groupBy((caseData.artifactAnalyses || [])
+      .flatMap((artifact) => (artifact.findings || []).filter((finding) => finding.includes("may have been missed"))), (finding) => finding);
+    // Thirty photos can have the same problem
+    const gaps = [...perText].map(([finding, all]) => all.length > 1 ? `${finding} (${all.length} times)` : finding);
     const report = caseData.cyberbroReport;
     if (!report) gaps.push("Threat intelligence was not asked.");
     else if (!report.completed) gaps.push(`Threat intelligence: ${report.errorMessage || "the lookup did not finish."}`);
