@@ -35,6 +35,11 @@ public sealed class SharedPlatformTests
     [InlineData("garden.free.fr")]
     [InlineData("c-24-1-2-3.hsd1.il.comcast.net")]
     [InlineData("evil.garden.gov.uk")]
+    [InlineData("evil-8080.app.github.dev")]
+    [InlineData("evil.secure.force.com")]
+    [InlineData("evil.statuspage.io")]
+    [InlineData("evil.crm.dynamics.com")]
+    [InlineData("evil.b2clogin.com")]
     [InlineData("evil.eastus.cloudapp.azure.com")]
     [InlineData("a1b2c3.execute-api.us-east-1.amazonaws.com")]
     [InlineData("evil.vercel.app")]
@@ -51,6 +56,7 @@ public sealed class SharedPlatformTests
     [InlineData("contoso.service-now.com")]
     [InlineData("contoso.onmicrosoft.com")]
     [InlineData("contoso-my.sharepoint.com")]
+    [InlineData("contoso.crm6.dynamics.com")]
     [InlineData("www.contoso.com")]
     public void OwnSite_IsNeitherBlockedNorSearched(string host)
     {
@@ -92,7 +98,6 @@ public sealed class SharedPlatformTests
     [InlineData("co.uk")]
     [InlineData("www.wordpress.com")]
     [InlineData("webmail.t-online.de")]
-    [InlineData("contoso.crm6.dynamics.com")]
     [InlineData("www.gov.uk")]
     [InlineData("my.gov.au")]
     public void SiteOfEverydayUse_IsNotBlocked(string host)
@@ -156,6 +161,10 @@ public sealed class SharedPlatformTests
     [InlineData("<!-- saved from url=(0032)https://www.paypal.com/signin?a=1 --><title>Hello</title>" + Password, 50)]
     [InlineData("<title>Staff</title><link rel=canonical href='https://sso.contoso.com/'>" + Password, 50)]
     [InlineData("<title>Our garden</title><link rel=canonical href='https://www.linkedin.com/pulse/our-garden'>", 0)]
+    [InlineData("<title>Our shop</title><meta property='og:url' content='https://www.facebook.com/our.garden'>" + Password, 0)]
+    [InlineData("<title>Help</title><link rel=canonical href='https://support.google.com/accounts/answer/1'>" + Password, 0)]
+    [InlineData("<title>How it works</title><pre>config['urlGetCredentialType'], config['urlPost']</pre>", 0)]
+    [InlineData("<title>How it works</title><pre>{\"urlGetCredentialType\":\"a\",\"urlPost\":\"b\"}</pre><script>show()</script>", 0)]
     [InlineData("<title>Members</title><link rel=canonical href='https://www.garden-club.org/login'>" + Password, 0)]
     public void PagePassedOnOrCopied_IsNoticed(string html, int score)
     {
@@ -165,11 +174,34 @@ public sealed class SharedPlatformTests
         Assert.Equal(score > 0, page.Findings.Any(f => f.Contains(PageInspector.AdversaryInTheMiddle)));
     }
 
+    /// <summary>For the customers of a company. The page is always Microsoft's, but its address is that of the company.</summary>
+    [Fact]
+    public void RealSignInPageForCustomers_IsNoPhishing() =>
+        Assert.Equal(0, PageInspector.Inspect("<title>Sign in to your account</title><script>$Config={\"urlGetCredentialType\":\"/a\",\"urlPost\":\"/b\"}</script>Microsoft", new Uri("https://garden.ciamlogin.com/a")).Score);
+
+    /// <summary>Another sign on the page must not lower what the strongest one counts.</summary>
+    [Fact]
+    public void WeakerSign_DoesNotHideAStrongerOne() =>
+        Assert.Equal(60, PageInspector.Inspect("<title>Sign in to your account</title>Microsoft<link rel=canonical href='https://www.paypal.com/signin'>" + Password, new Uri("https://garden.example/")).Score);
+
+    /// <summary>Companies have more than one address.</summary>
+    [Theory]
+    [InlineData("https://paypal.me/a", "https://www.paypal.com/signin")]
+    [InlineData("https://www.amazon.de/a", "https://www.amazon.com/ap/signin")]
+    [InlineData("https://microsoft365.com/a", "https://www.office.com/login")]
+    public void OtherAddressOfTheSameBrand_IsNoCopy(string address, string canonical) =>
+        Assert.Equal(0, PageInspector.Inspect($"<title>Hello</title><link rel=canonical href='{canonical}'>{Password}", new Uri(address)).Score);
+
+    /// <summary>Customers write their own pages there.</summary>
+    [Theory]
+    [InlineData("evil-portal.b2clogin.com")]
+    [InlineData("evil.blob.core.chinacloudapi.cn")]
+    public void CustomPageAtMicrosoft_IsJudgedLikeAnyOther(string host) =>
+        Assert.True(PageInspector.Inspect("<title>Sign in to your account</title>Microsoft" + Password, new Uri($"https://{host}/a")).Score >= 60);
+
     /// <summary>Microsoft lets customers have its sign-in page under a name of their own.</summary>
     [Theory]
     [InlineData("https://login.microsoftonline.com/a")]
-    [InlineData("https://garden.ciamlogin.com/a")]
-    [InlineData("https://garden.b2clogin.com/a")]
     [InlineData("https://login.contoso.com/a")]
     public void RealSignInPage_IsNoPhishing(string address) =>
         Assert.Equal(0, PageInspector.Inspect("<title>Sign in to your account</title><script>$Config={\"urlGetCredentialType\":\"/a\",\"urlPost\":\"/b\"}</script>Microsoft" + Password, new Uri(address), ["contoso.com"]).Score);

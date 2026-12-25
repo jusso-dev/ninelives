@@ -159,7 +159,7 @@ public sealed class AnalysisGapTests
             .Replace("MANY", $"b{string.Concat(Enumerable.Repeat(",b", 50_000))}", StringComparison.Ordinal)
             .Replace("ATTRIBUTES", string.Concat(Enumerable.Range(0, 3000).Select(i => $"a{i} CDATA 'x' ")), StringComparison.Ordinal);
         var file = Encoding.ASCII.GetBytes($"<?xml version='1.0'?><!DOCTYPE a [{definitions}]><a xmlns:x='http://www.w3.org/1999/xhtml'>{string.Concat(Enumerable.Repeat("<a/>", 3000))}<x:p/></a>");
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Assert.Equal(isComplete, XmlText.Read(file).IsComplete);
         Assert.Equal(isComplete, !Analyzer.Analyze("a.xml", file).Findings.Any(f => f.Contains("defines parts of itself")));

@@ -160,7 +160,7 @@ public sealed class CoreAnalysisTests
         // Quadratic matching took more than 20 seconds here, on input that any attached file can contain.
         var input = string.Concat(Enumerable.Repeat(unit, 1_000_000 / unit.Length)) + " real.person@evil-c2.net";
 
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var elapsed = TimeLimit.Start();
         var iocs = new IocExtractor().Extract(input);
 
         TimeLimit.Check(elapsed, seconds: 5);

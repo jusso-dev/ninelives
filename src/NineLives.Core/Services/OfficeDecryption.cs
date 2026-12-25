@@ -26,16 +26,21 @@ internal static class OfficeDecryption
 
     private static IEnumerable<string> Candidates(AnalysisBudget budget) => ArchivePasswords.Candidates(budget).Prepend(BuiltIn);
 
+    /// <summary>
+    /// The one that is built into Excel is always tried, so that other files in front cannot use up what there is for passwords.
+    /// </summary>
+    private static bool Take(AnalysisBudget budget, int rounds, bool isBuiltIn) => isBuiltIn ? budget.BuiltInTriesLeft-- > 0 && !budget.IsOutOfTime : budget.TakeHashRounds(rounds);
+
     /// <summary>Decrypts the document in an "EncryptedPackage". Returns null when it has another password.</summary>
-    /// <param name="opensWithoutAsking">It has the password that is built into Excel.</param>
-    public static byte[]? DecryptPackage(byte[] info, byte[] package, AnalysisBudget budget, out bool opensWithoutAsking)
+    /// <param name="password">Null when Excel opens it without asking.</param>
+    public static byte[]? DecryptPackage(byte[] info, byte[] package, AnalysisBudget budget, out string? password)
     {
-        opensWithoutAsking = false;
-        foreach (var password in Candidates(budget))
+        password = null;
+        foreach (var candidate in Candidates(budget))
         {
-            if (DecryptPackage(info, package, budget, Encoding.Unicode.GetBytes(password)) is { } document)
+            if (DecryptPackage(info, package, budget, candidate) is { } document)
             {
-                opensWithoutAsking = password == BuiltIn;
+                password = candidate == BuiltIn ? null : candidate;
                 return document;
             }
         }
@@ -43,7 +48,7 @@ internal static class OfficeDecryption
         return null;
     }
 
-    private static byte[]? DecryptPackage(byte[] info, byte[] package, AnalysisBudget budget, byte[] password)
+    private static byte[]? DecryptPackage(byte[] info, byte[] package, AnalysisBudget budget, string password)
     {
         const int sizeLength = 8;
         if (info.Length < 8 || package.Length < sizeLength)
@@ -69,11 +74,11 @@ internal static class OfficeDecryption
     /// <summary>Decrypts a legacy workbook. Returns null when it has another password.</summary>
     /// <param name="settings">The content of the FILEPASS record.</param>
     /// <param name="records">Where the content of each record begins, how long it is and how much of it is never encrypted.</param>
-    /// <param name="opensWithoutAsking">It has the password that is built into Excel.</param>
-    public static byte[]? DecryptWorkbook(byte[] workbook, ReadOnlySpan<byte> settings, IEnumerable<(int Start, int Length, int Plain)> records, AnalysisBudget budget, out bool opensWithoutAsking)
+    /// <param name="foundPassword">Null when Excel opens it without asking.</param>
+    public static byte[]? DecryptWorkbook(byte[] workbook, ReadOnlySpan<byte> settings, IEnumerable<(int Start, int Length, int Plain)> records, AnalysisBudget budget, out string? foundPassword)
     {
         const int rc4Settings = 54;
-        opensWithoutAsking = false;
+        foundPassword = null;
         if (settings.Length < rc4Settings || BinaryPrimitives.ReadUInt16LittleEndian(settings) != 1)
         {
             return null;
@@ -88,7 +93,7 @@ internal static class OfficeDecryption
                 : StandardSettings.Read(settings[2..]) is { Algorithm: Rc4Algorithm } standard ? FindRc4Key(standard, password) : null;
             if (keyOf is not null)
             {
-                opensWithoutAsking = candidate == BuiltIn;
+                foundPassword = candidate == BuiltIn ? null : candidate;
                 break;
             }
         }
@@ -144,14 +149,15 @@ internal static class OfficeDecryption
     }
 
     /// <summary>The way of Office 2007.</summary>
-    private static byte[]? DecryptStandard(ReadOnlySpan<byte> info, ReadOnlySpan<byte> encrypted, AnalysisBudget budget, byte[] password)
+    private static byte[]? DecryptStandard(ReadOnlySpan<byte> info, ReadOnlySpan<byte> encrypted, AnalysisBudget budget, string text)
     {
         const int spinCount = 50_000;
-        if (StandardSettings.Read(info) is not { Algorithm: 0x660E or 0x660F or 0x6610, KeyLength: 16 or 24 or 32 } settings || (budget.HashRoundsLeft -= spinCount) < 0)
+        if (StandardSettings.Read(info) is not { Algorithm: 0x660E or 0x660F or 0x6610, KeyLength: 16 or 24 or 32 } settings || !Take(budget, spinCount, text == BuiltIn))
         {
             return null;
         }
 
+        var password = Encoding.Unicode.GetBytes(text);
         var hash = SHA1.HashData([.. settings.Salt, .. password]);
         hash = SHA1.HashData([.. Spin(HashAlgorithmName.SHA1, hash, spinCount), 0, 0, 0, 0]);
         byte[] Derive(byte filler)
@@ -174,7 +180,7 @@ internal static class OfficeDecryption
     }
 
     /// <summary>The way of Office 2010 and later, whose settings are XML.</summary>
-    private static byte[]? DecryptAgile(byte[] info, ReadOnlySpan<byte> encrypted, AnalysisBudget budget, byte[] password)
+    private static byte[]? DecryptAgile(byte[] info, ReadOnlySpan<byte> encrypted, AnalysisBudget budget, string text)
     {
         AgileSettings? data = null, key = null;
         using var reader = XmlReader.Create(new MemoryStream(info), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
@@ -191,11 +197,12 @@ internal static class OfficeDecryption
         }
 
         // Whoever writes the file decides how long the key takes
-        if (data is null || key is null || key.SpinCount > MaxSpinCount || (budget.HashRoundsLeft -= key.SpinCount) < 0)
+        if (data is null || key is null || key.SpinCount > MaxSpinCount || !Take(budget, key.SpinCount, text == BuiltIn))
         {
             return null;
         }
 
+        var password = Encoding.Unicode.GetBytes(text);
         var hash = Spin(key.Hash, CryptographicOperations.HashData(key.Hash, [.. key.Salt, .. password]), key.SpinCount);
         byte[] Open(ReadOnlySpan<byte> purpose, string value)
         {

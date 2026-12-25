@@ -227,7 +227,7 @@ internal static class ArchiveFiles
                     var password = ArchivePasswords.FindFor(zip, budget);
                     if (password is not null)
                     {
-                        budget.OpenedWith[archive] = password;
+                        budget.NoteOpenedWith(archive, password);
                     }
 
                     foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0 || e.Length > 0))

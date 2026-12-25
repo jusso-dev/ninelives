@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
@@ -138,7 +137,7 @@ public sealed class ShortcutFileTests
         var failures = new List<Exception>();
         var analyzer = new StaticArtifactAnalyzer(new IocExtractor(), failures.Add);
         var random = new Random(1);
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         for (var round = 0; round < 5000; round++)
         {
             var damaged = (byte[])example.Clone();

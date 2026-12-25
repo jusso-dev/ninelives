@@ -411,7 +411,7 @@ public sealed class SamlAndSecurityTests
     [InlineData("<saml:Assertion ID='x'>secret", "[REDACTED_SAML_XML]")]
     public void Redactor_Sanitize_TakesLittleTimeAndHidesWhatHasNoEnd(string part, string expected)
     {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Assert.Equal($"a {expected}", Redactor.Sanitize($"a {string.Concat(Enumerable.Repeat(part, 200_000))}"));
         TimeLimit.Check(clock, seconds: 1);

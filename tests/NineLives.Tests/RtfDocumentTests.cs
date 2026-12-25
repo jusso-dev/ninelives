@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
@@ -208,7 +207,7 @@ public sealed class RtfDocumentTests
     [InlineData("}", 3_000_000)]
     public void HostileFiles_TakeLittleTime(string part, int count)
     {
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         Analyze($@"{{\field{{\*\fldinst HYPERLINK ""{Link}""}}}}{string.Concat(Enumerable.Repeat(part, count))}");
         TimeLimit.Check(clock, seconds: 5);
     }

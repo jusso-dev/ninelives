@@ -14,7 +14,8 @@ internal sealed class BrowserVisit(DateTimeOffset now)
     private const int FirstVersion = 143;
     private const int DaysBetweenReleases = 28;
 
-    private readonly CookieContainer _cookies = new();
+    private readonly CookieJar _cookies = new(now);
+    private readonly Dictionary<string, int> _reloads = new(StringComparer.Ordinal);
     private readonly string _version = (FirstVersion + Math.Max(0, (int)((now - FirstRelease).TotalDays / DaysBetweenReleases))).ToString(CultureInfo.InvariantCulture);
 
     /// <param name="previous">The page that has sent the visitor here itself, or null after a click or a redirect of the server.</param>
@@ -47,7 +48,7 @@ internal sealed class BrowserVisit(DateTimeOffset now)
 
         if (previous is not null && (isEncrypted || previous.Scheme != Uri.UriSchemeHttps))
         {
-            Add("Referer", IsSameOrigin(previous, address) ? previous.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped) : $"{previous.GetLeftPart(UriPartial.Authority)}/");
+            Add("Referer", IsSameOrigin(previous, address) ? $"{OriginOf(previous)}{previous.PathAndQuery}" : $"{OriginOf(previous)}/");
         }
 
         Add("Accept-Encoding", isEncrypted ? "gzip, deflate, br, zstd" : "gzip, deflate");
@@ -64,21 +65,24 @@ internal sealed class BrowserVisit(DateTimeOffset now)
     {
         foreach (var cookie in response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])
         {
-            try
-            {
-                _cookies.SetCookies(address, cookie);
-            }
-            catch (CookieException)
-            {
-                // A browser ignores it as well
-            }
+            _cookies.Keep(address, cookie);
         }
     }
 
     /// <summary>The same page can answer differently when it finds another cookie, so only the two together say where a visit has been.</summary>
     public string PlaceOf(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? $"{address}\n{CookiesFor(uri)}" : address;
 
-    private string CookiesFor(Uri address) => _cookies.GetCookieHeader(address);
+    /// <summary>A page can load itself once more to get a cookie back. One that does it again and again shows the state of something.</summary>
+    public bool IsReload(string address)
+    {
+        const int maxReloads = 1;
+        return (_reloads[address] = _reloads.GetValueOrDefault(address) + 1) > maxReloads;
+    }
 
-    private static bool IsSameOrigin(Uri one, Uri other) => one.GetLeftPart(UriPartial.Authority) == other.GetLeftPart(UriPartial.Authority);
+    private string CookiesFor(Uri address) => _cookies.For(address);
+
+    /// <summary>Without the name and password that an address can have, which browsers keep to themselves.</summary>
+    private static string OriginOf(Uri address) => $"{address.Scheme}://{address.IdnHost}{(address.IsDefaultPort ? string.Empty : string.Create(CultureInfo.InvariantCulture, $":{address.Port}"))}";
+
+    private static bool IsSameOrigin(Uri one, Uri other) => OriginOf(one) == OriginOf(other);
 }

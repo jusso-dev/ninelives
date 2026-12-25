@@ -1,3 +1,4 @@
+using System.Text;
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Net;
@@ -231,7 +232,7 @@ public sealed class PhishingInspector : IPhishingInspector
                     }
 
                     var nextUrl = nextUri.AbsoluteUri;
-                    if (visited.Contains(visit.PlaceOf(nextUrl)))
+                    if (visited.Contains(visit.PlaceOf(nextUrl)) || (!isRedirect && nextUrl == currentUrl && visit.IsReload(nextUrl)))
                     {
                         if (!isRedirect)
                         {
@@ -314,6 +315,10 @@ public sealed class PhishingInspector : IPhishingInspector
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
+
+            // A cookie can have any letters, and it has to come back as it was
+            RequestHeaderEncodingSelector = (_, _) => Encoding.Latin1,
+            ResponseHeaderEncodingSelector = (_, _) => Encoding.Latin1,
             ConnectTimeout = RequestTimeout,
             PooledConnectionLifetime = TimeSpan.FromSeconds(30),
             ConnectCallback = async (context, ct) =>

@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
@@ -49,7 +48,7 @@ public sealed class LegacyOfficeTests
     public void PasswordThatTakesForever_IsNotTried()
     {
         var file = Encoding.Latin1.GetString(Sample("builtin-password-2010.xlsx")).Replace("spinCount=\"100000\"", "spinCount=\"999999\"", StringComparison.Ordinal);
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.xlsx", Encoding.Latin1.GetBytes(file)).Verdict);
         TimeLimit.Check(clock, seconds: 1);
@@ -65,7 +64,7 @@ public sealed class LegacyOfficeTests
             byte[]? Decrypt(AnalysisBudget budget) => OfficeDecryption.DecryptPackage(file["EncryptionInfo"]!, file["EncryptedPackage"]!, budget, out _);
 
             Assert.NotNull(Decrypt(new AnalysisBudget()));
-            Assert.Null(Decrypt(new AnalysisBudget { HashRoundsLeft = 40_000 }));
+            Assert.Null(Decrypt(new AnalysisBudget { BuiltInTriesLeft = 0, HashRoundsLeft = 40_000 }));
         });
     }
 
@@ -354,7 +353,7 @@ public sealed class LegacyOfficeTests
     {
         var bomb = Convert.ToBase64String(Wrap(new byte[8 * 1024 * 1024]));
         var beginnings = Convert.ToBase64String([.. "ActiveMime"u8, .. new byte[40], .. Enumerable.Repeat(Deflate(new byte[4 * 1024 * 1024])[..^8], 5).SelectMany(b => b)]);
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         var before = GC.GetAllocatedBytesForCurrentThread();
 
         Assert.All([bomb, beginnings], data =>
@@ -405,7 +404,7 @@ public sealed class LegacyOfficeTests
         var empty = Enumerable.Repeat<byte[]>([0, 0xB0, 0], 9000).SelectMany(c => c);
         var beginnings = Enumerable.Repeat<byte[]>([1, 8, 0xB0, 0, .. "Attribut"u8], 2000).SelectMany(c => c);
         var sheets = Enumerable.Repeat(Record(0x85, [0, 0, 0, 0, 0, 1]), 5000).SelectMany(c => c);
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", [.. beginnings, .. empty])]));
         Analyze("a.xls", CompoundFileWriter.Write([new("Workbook", [.. sheets])]));
@@ -415,7 +414,7 @@ public sealed class LegacyOfficeTests
         Node[] package = [new("EncryptionInfo", agile["EncryptionInfo"]), new("EncryptedPackage", new byte[100])];
         Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", new byte[5000]), .. Enumerable.Range(0, 20).Select(i => new Node($"_{i}", Children: package))]));
         var budget = new AnalysisBudget();
-        Assert.All(Enumerable.Range(0, 200), _ => OfficeDecryption.DecryptPackage(agile["EncryptionInfo"]!, new byte[100], budget, out bool _));
+        Assert.All(Enumerable.Range(0, 200), _ => OfficeDecryption.DecryptPackage(agile["EncryptionInfo"]!, new byte[100], budget, out string? _));
 
         var random = new Random(1);
         foreach (var sample in new[] { "builtin-password.xls", "builtin-password-2002.xls", "builtin-password-2007.xlsx", "locked.doc" })

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -301,7 +300,7 @@ public sealed class EmailAnalysisTests
         const int size = 500_000;
         var header = "From: a@b.example\nSubject: x\nTo: c@d.example\n";
         var nested = string.Concat(Enumerable.Range(0, 200).Select(i => $"Content-Type: multipart/mixed; boundary=b{i}\n\n--b{i}\n"));
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         foreach (var mail in new[]
         {
             header + nested + Repeat("--b1\n", size),

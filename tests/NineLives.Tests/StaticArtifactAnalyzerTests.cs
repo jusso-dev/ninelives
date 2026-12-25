@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using NineLives.Core.Interfaces;
@@ -336,7 +335,7 @@ public sealed class StaticArtifactAnalyzerTests
     public void DamagedMarkup_IsReadQuickly()
     {
         var part = Encoding.ASCII.GetBytes("<!A" + new string(' ', 60_000));
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Analyze("a.docx", Office([.. Enumerable.Range(0, 300).Select(i => ($"word/p{i}.xml", part))]));
 
@@ -557,7 +556,7 @@ public sealed class StaticArtifactAnalyzerTests
         byte[] script = [.. ascii[..2_000_000], .. "\nvssadmin delete shadows /all"u8];
         Assert.Contains(Analyze("padded.bat", script).MatchedRules, r => r.RuleId == "NL-YARA-006");
 
-        var elapsed = Stopwatch.StartNew();
+        var elapsed = TimeLimit.Start();
         Analyze("largest.bin", [.. Enumerable.Repeat(ascii, 5).SelectMany(a => a).Take(25_000_000)]);
         TimeLimit.Check(elapsed, seconds: 5);
 
@@ -770,7 +769,7 @@ public sealed class StaticArtifactAnalyzerTests
         var pdfs = Zip(Enumerable.Range(0, 90).Select(i => ($"{i}.pdf", repeated)).ToArray());
 
         var entities = Office(("word/_rels/b.rels", "<!DOCTYPE r [<!ENTITY a \"aaaa\"><!ENTITY b \"&a;&a;&a;\">]><Relationships>&b;</Relationships>"u8.ToArray()));
-        var elapsed = Stopwatch.StartNew();
+        var elapsed = TimeLimit.Start();
 
         foreach (var content in new[] { bomb, documentBomb, truncated, entities, fileBombs, nested, Gzip(new byte[200_000_000]), deep, repeated, pdfs })
         {

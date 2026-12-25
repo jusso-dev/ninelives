@@ -87,7 +87,7 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | The page asks for a password and copies Microsoft's sign-in page | +60 |
 | The page copies a command and tells the visitor to paste it after Win+R, or to prove that they are human (ClickFix) | +60 |
 | The page copies a command and explains Win+R or the address bar of the File Explorer. When it only tells to paste the command into a terminal, as instructions for software do, the result is Unknown instead. | +30 |
-| The page has the code of Microsoft's sign-in page on a site that is not Microsoft's, as kits such as Evilginx show it. They pass the real page on and steal the session, so a second factor does not help. | +60 |
+| The page has the code of Microsoft's sign-in page on a site that is not Microsoft's, as kits such as Evilginx show it. They pass the real page on and steal the session, so a second factor does not help. Not on the domains in `Defender__ProtectedDomains`, because Microsoft lets an organisation have its page there. | +60 |
 | The page gives its address as that of a known site or of your organisation where people sign in, but is on another one | +50 |
 | The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
 | The page asks for a password right below the address of another sign-in page, as in a browser window that is only drawn (browser in the browser) | +50 |

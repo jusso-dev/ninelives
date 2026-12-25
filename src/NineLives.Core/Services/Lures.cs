@@ -18,7 +18,7 @@ internal static partial class Lures
     public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs)
     {
         text = ReadableText.Of(text[..Math.Min(text.Length, MaxText)]);
-        var targets = links.Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
+        var targets = links.Concat(AddressInText().Matches(text).Select(m => m.Value)).Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
         if (FindDeviceCode($"{text}\n{string.Join('\n', targets)}", text) is { } code)
         {
             yield return new YaraRuleMatch(
@@ -41,7 +41,8 @@ internal static partial class Lures
         }
 
         // Shops write about gift cards and codes as well, but not from a private mailbox
-        if (!isFromUs && (WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(text) is { Success: true } cards && CodesOfCards().IsMatch(text) ? cards : NewBankDetails().Match(text) is { Success: true } details && BankAccount().IsMatch(text) ? details : null) is { } money)
+        if (!isFromUs && (WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(text) is { Success: true } cards && CodesOfCards().IsMatch(text) ? cards : NewBankDetails().Match(text) is { Success: true } details && NamesBankAccount(text) ? details
+            : NewPayroll().Match(text) is { Success: true } payroll ? payroll : null) is { } money)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-014", "Email_Asks_For_Money", "High",
@@ -69,15 +70,21 @@ internal static partial class Lures
             return null;
         }
 
-        var query = Uri.UnescapeDataString(uri.Query.Replace('+', ' '));
-        return AccessToData().Match(query) is { Success: true } scope ? $"{scope.Value} at {uri.SafeHost()}"
+        // Only these say what the application gets. The address to return to can have any name in it.
+        var settings = uri.Query.TrimStart('?').Split('&').Select(pair => pair.Split('=', 2)).Where(pair => pair.Length == 2).ToLookup(pair => pair[0].ToLowerInvariant(), pair => Uri.UnescapeDataString(pair[1].Replace('+', ' ')));
+        var scopes = string.Join(' ', settings["scope"].Concat(settings["resource"]));
+        return uri.AbsolutePath.EndsWith("/adminconsent", StringComparison.OrdinalIgnoreCase) || settings["prompt"].Contains("admin_consent", StringComparer.OrdinalIgnoreCase) ? $"everything that it asks for, for the whole organisation, at {uri.SafeHost()}"
+            : AccessToData().Match(scopes) is { Success: true } scope ? $"{scope.Value} at {uri.SafeHost()}"
 
             // The visitor is told to copy the address of an empty page, which holds the key to the account
-            : LocalReturn().IsMatch(query) ? $"an answer to this computer at {uri.SafeHost()}"
+            : settings["redirect_uri"].Any(target => LocalAddress().IsMatch(target)) ? $"an answer to this computer at {uri.SafeHost()}"
             : null;
     }
 
-    [GeneratedRegex(@"\b(?:microsoft\.com/(?:devicelogin|link)|aka\.ms/devicelogin|login\.microsoftonline\.(?:com|us)/[\w./\-]{0,60}deviceauth|login\.microsoft\.com/device|google\.com/device|github\.com/login/device|[\w\-]{1,60}\.awsapps\.com/start/#/device|device\.sso\.[\w\-]{1,30}\.amazonaws\.com)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bhttps?://[^\s<>""']{8,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AddressInText();
+
+    [GeneratedRegex(@"(?<![\w.\-])(?:(?:www\.)?microsoft\.com/(?:devicelogin|link)|aka\.ms/devicelogin|login\.microsoftonline\.(?:com|us)/[\w./\-]{0,60}deviceauth|login\.microsoft\.com/device|(?:www\.)?google\.com/device|github\.com/login/device|[\w\-]{1,60}\.awsapps\.com/start/#/device|device\.sso\.[\w\-]{1,30}\.amazonaws\.com)(?![\w\-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DeviceSignIn();
 
     [GeneratedRegex(@"\b(?=[A-Z\-]{0,9}[0-9])(?=[0-9\-]{0,9}[A-Z])[A-Z0-9]{4}-?[A-Z0-9]{4,5}\b|\b[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}\b", RegexOptions.CultureInvariant)]
@@ -89,11 +96,11 @@ internal static partial class Lures
     [GeneratedRegex(@"^(?:login\.(?:microsoftonline\.(?:com|us)|microsoft\.com|windows\.net)/.*(?:/authorize|/adminconsent)|login\.live\.com/oauth20_authorize|accounts\.google\.com/(?:o/oauth2|signin/oauth))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ConsentPage();
 
-    [GeneratedRegex(@"\b(?:(?:Mail|MailboxSettings|Files|Sites|Notes|Contacts|Calendars|Chat|Channel\w{0,10}|Directory|Group|Application|RoleManagement|SecurityEvents)\.\w{4,20}(?:\.\w{2,20})?|User\.ReadWrite(?:\.All)?|EWS\.AccessAsUser\.All|full_access_as_user|IMAP\.AccessAsUser\.All|SMTP\.Send|POP\.AccessAsUser\.All|user_impersonation|https://mail\.google\.com/|https://www\.googleapis\.com/auth/(?:gmail|drive|contacts|calendar|admin)[\w.]{0,40})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?:Mail|MailboxSettings|Files|Sites|Notes|Contacts|Calendars|Chat|Channel\w{0,10}|Directory|Group|Application|RoleManagement|SecurityEvents)\.\w{4,20}(?:\.\w{2,20})?|User\.ReadWrite(?:\.All)?|EWS\.AccessAsUser\.All|full_access_as_user|IMAP\.AccessAsUser\.All|SMTP\.Send|POP\.AccessAsUser\.All|user_impersonation|https://graph\.microsoft\.com/\.default|https://mail\.google\.com/|https://www\.googleapis\.com/auth/(?:gmail|drive|contacts|calendar|admin)[\w.]{0,40})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AccessToData();
 
-    [GeneratedRegex(@"\bredirect_uri=https?://(?:localhost|127\.0\.0\.1|\[::1\])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex LocalReturn();
+    [GeneratedRegex(@"^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?![\w.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LocalAddress();
 
     [GeneratedRegex(@"(?:[$\u20AC\u00A3]|\b(?:USD|EUR|GBP|AUD|CAD|US\$|A\$))\s?\d{2,3}(?:,\d{3})?(?:[.,]\d{2})?\b|\b\d{2,3}[.,]\d{2}\s?(?:USD|EUR|GBP|AUD|CAD|\u20AC)", RegexOptions.CultureInvariant)]
     private static partial Regex Payment();
@@ -113,10 +120,32 @@ internal static partial class Lures
     [GeneratedRegex(@"\b(?:send|email|text|share|forward)\b[^.!?\n]{0,60}\b(?:codes?|pins?|photos?|pictures?|numbers?)\b|\bscratch\b|\bbetween (?:us|you and me)\b|\bconfidential\b|\breimburse", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CodesOfCards();
 
-    [GeneratedRegex(@"\b(?:new|changed|updated|different|revised)\b[^.!?\n]{0,40}\b(?:bank(?:ing)?|payment|wire|remittance|direct deposit)[^.!?\n]{0,20}\b(?:accounts?|details?|information|instructions?)\b|\b(?:bank(?:ing)?|payment|wire|remittance|direct deposit)[^.!?\n]{0,20}\b(?:accounts?|details?|information|instructions?)\b[^.!?\n]{0,40}\b(?:changed|updated|new|different|revised)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>The sender's own account. Banks and shops write about the one of the reader.</summary>
+    [GeneratedRegex(@"\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,30}\b(?:accounts?|details?|information|instructions?)\b|\b(?:our|my) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,40}\b(?:has|have|is|are)\b[^.!?\n]{0,20}\b(?:changed|updated|new|different)\b|\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:changed|updated|moved|switched)\b[^.!?\n]{0,30}\bbank", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewBankDetails();
 
-    /// <summary>A whole number. Banks only write the last digits of one.</summary>
-    [GeneratedRegex(@"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}|\b(?:BSB|sort code|routing|account)\b[^\d\n]{0,25}(?:\d[ \-]?){6,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex BankAccount();
+    /// <summary>Written in the name of an employee, to get the next salary.</summary>
+    [GeneratedRegex(@"\b(?:change|update|switch) my (?:direct deposit|payroll|salary|bank(?:ing)?)\b[^.!?\n]{0,60}\b(?:pay(?:roll|day|check|slip| period)?|salary|deposit|details|information|account)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NewPayroll();
+
+    private static bool NamesBankAccount(string text) => DomesticAccount().IsMatch(text) || InternationalAccount().Matches(text).Any(m => IsInternationalAccount(m.Value));
+
+    [GeneratedRegex(@"\b(?:BSB|sort code|routing (?:no|number)|ABA)\b[^\d\n]{0,25}\d(?:[ \-]?\d){5,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex DomesticAccount();
+
+    [GeneratedRegex(@"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b", RegexOptions.CultureInvariant)]
+    private static partial Regex InternationalAccount();
+
+    /// <summary>An IBAN proves itself: as one long number, with letters from 10 for "A", it leaves 1 when divided by 97.</summary>
+    private static bool IsInternationalAccount(string text)
+    {
+        var number = text.Replace(" ", string.Empty, StringComparison.Ordinal);
+        var rest = 0;
+        foreach (var sign in $"{number.AsSpan(4)}{number.AsSpan(0, 4)}")
+        {
+            rest = char.IsAsciiDigit(sign) ? ((rest * 10) + sign - '0') % 97 : ((rest * 100) + sign - 'A' + 10) % 97;
+        }
+
+        return number.Length >= 15 && rest == 1;
+    }
 }

@@ -22,7 +22,10 @@ internal sealed class AnalysisBudget
     public IReadOnlyCollection<string> OwnDomains { get; init; } = [];
 
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
-    public int HashRoundsLeft { get; set; } = 2_500_000;
+    public int HashRoundsLeft { get; set; } = 1_500_000;
+
+    /// <summary>How many Office files are tried with the password that is built into Excel, whatever the others have cost.</summary>
+    public int BuiltInTriesLeft { get; set; } = 20;
 
     /// <summary>What the analyst has entered with the file.</summary>
     public string? EnteredPassword { get; init; }
@@ -30,8 +33,8 @@ internal sealed class AnalysisBudget
     /// <summary>What the email with the file names as a password.</summary>
     public IReadOnlyList<string> Passwords { get; set; } = [];
 
-    /// <summary>The password that has opened a file, for each that needed one.</summary>
-    public Dictionary<byte[], string> OpenedWith { get; } = [];
+    /// <summary>The passwords that have opened a file, for each that needed one.</summary>
+    public Dictionary<byte[], List<string>> OpenedWith { get; } = [];
 
     public int IndicatorsLeft { get; set; } = IndicatorLimits.MaxPerUpload;
 
@@ -39,6 +42,27 @@ internal sealed class AnalysisBudget
     public bool IsOutOfTime => Stopwatch.GetElapsedTime(_started) > MaxDuration;
 
     public bool IsUsedUp => FilesLeft <= 0 || BytesLeft <= 0 || IsOutOfTime;
+
+    /// <returns>False when there are not enough left, and then none are taken.</returns>
+    public bool TakeHashRounds(int rounds)
+    {
+        if (rounds < 0 || rounds > HashRoundsLeft || IsOutOfTime)
+        {
+            return false;
+        }
+
+        HashRoundsLeft -= rounds;
+        return true;
+    }
+
+    public void NoteOpenedWith(byte[] file, string password)
+    {
+        var passwords = OpenedWith.TryGetValue(file, out var known) ? known : OpenedWith[file] = [];
+        if (!passwords.Contains(password, StringComparer.Ordinal))
+        {
+            passwords.Add(password);
+        }
+    }
 
     /// <returns>False when there was not enough left.</returns>
     public bool Take(long bytes)

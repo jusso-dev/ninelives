@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using NineLives.Core.Models;
@@ -90,7 +89,7 @@ public sealed class ProtectedArchiveTests
         var opened = Assert.Single(Email("The password is Garden#7", "plan.docx", Sample("protected.docx")).Attachments!);
 
         Assert.Contains(opened.CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/a");
-        Assert.Contains(opened.Findings, f => f.Contains("was opened with one"));
+        Assert.Contains(opened.Findings, f => f.Contains("was opened with 'Garden#7', which the email names."));
         Assert.Equal(ThreatVerdict.Unknown, Assert.Single(Email("The plan is attached.", "plan.docx", Sample("protected.docx")).Attachments!).Verdict);
     }
 
@@ -107,6 +106,80 @@ public sealed class ProtectedArchiveTests
             Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
             Assert.Contains(Assert.Single(result.Attachments!).Findings, f => f.Contains("without a password") && AnalysisGap.IsIn(f));
         }
+    }
+
+    /// <summary>
+    /// The parts of an archive can have different passwords. What is only stored comes out of every one, as something else, and
+    /// this can even look like a picture.
+    /// </summary>
+    [Fact]
+    public void ArchiveWithTwoPasswords_IsReadOrLeavesAGap()
+    {
+        var file = Sample("protected-two-passwords.7z");
+        var opened = Assert.Single(Email("The password is Rosebud9", "a.7z", file).Attachments!);
+        var closed = Analyzer.Analyze("a.7z", file);
+
+        Assert.Contains(opened.Findings, f => f.Contains("'infected' and 'Rosebud9', which the email names"));
+        Assert.True(opened.Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious, opened.Verdict.ToString());
+        Assert.Equal(ThreatVerdict.Unknown, closed.Verdict);
+        Assert.Contains(closed.Findings, f => f.Contains("without a password") && AnalysisGap.IsIn(f));
+    }
+
+    /// <summary>Behind the encryption, the files are only stored, or a filter for programs comes first.</summary>
+    [Theory]
+    [InlineData("protected-stored.7z", "Rosebud9")]
+    [InlineData("protected-filter.7z", "infected")]
+    public async Task OtherKindsOfArchives_AreOpened(string sample, string password)
+    {
+        var result = await Analyzer.AnalyzeInTurnAsync("a.7z", Sample(sample), password: password);
+
+        Assert.NotEmpty(result.Attachments!);
+        Assert.DoesNotContain(result.Findings, f => f.Contains("without a password") || f.Contains("could not be read"));
+    }
+
+    [Fact]
+    public void LargeSample_IsOpened()
+    {
+        var content = new byte[9 * 1024 * 1024];
+        new Random(1).NextBytes(content);
+        foreach (var method in new[] { ZipEncryptionMethod.ZipCrypto, ZipEncryptionMethod.Aes256 })
+        {
+            var archive = new MemoryStream();
+            using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using var stream = zip.CreateEntry("a.bin", CompressionLevel.NoCompression, "infected", method).Open();
+                stream.Write(content);
+            }
+
+            Assert.Contains(Analyzer.Analyze("a.zip", archive.ToArray()).Findings, f => f.Contains("was opened with 'infected'"));
+        }
+    }
+
+    /// <summary>Files in front that cost much must not keep the one with Excel's own password from being opened.</summary>
+    [Fact]
+    public void ManyProtectedFiles_ShareOneLimitWithoutHidingOthers()
+    {
+        var clock = TimeLimit.Start();
+        var decoys = Enumerable.Range(0, 15).Select(i => ($"a{i:00}.docx", Sample("protected.docx")));
+        var archive = new MemoryStream();
+        using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, file) in decoys.Append(("z.xlsx", Sample("builtin-password-2010.xlsx"))))
+            {
+                using var stream = zip.CreateEntry(name).Open();
+                stream.Write(file);
+            }
+        }
+
+        var result = Assert.Single(Email("password: a b c d e f g", "a.zip", archive.ToArray()).Attachments!);
+
+        Assert.Contains(result.Attachments!, a => a.FileName == "z.xlsx" && a.Verdict == ThreatVerdict.Suspicious);
+        TimeLimit.Check(clock, seconds: 10);
+
+        var budget = new AnalysisBudget { HashRoundsLeft = 100 };
+        Assert.False(budget.TakeHashRounds(int.MaxValue));
+        Assert.True(budget.TakeHashRounds(100));
+        Assert.False(budget.TakeHashRounds(1));
     }
 
     /// <summary>It is not written into the case, because it can be one that is used elsewhere as well.</summary>
@@ -140,7 +213,7 @@ public sealed class ProtectedArchiveTests
     [Fact]
     public void SlowKeysAndManyPasswords_TakeLimitedTime()
     {
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         var slow = Sample("protected-7z.7z");
         for (var i = 0; i < slow.Length - 4; i++)
         {

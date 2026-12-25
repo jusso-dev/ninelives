@@ -10,12 +10,31 @@ namespace NineLives.Core.Services;
 internal static partial class ArchivePasswords
 {
     private const int MaxFound = 40;
+    private const int MaxCandidates = 60;
     private const int MaxLength = 64;
 
     private static readonly string[] Usual = ["infected", "malware", "virus", "1234", "12345", "123456", "password"];
 
-    /// <summary>Those to try, the likeliest first.</summary>
-    public static IEnumerable<string> Candidates(AnalysisBudget budget) => (budget.EnteredPassword is { Length: > 0 } entered ? [entered] : Array.Empty<string>()).Concat(budget.Passwords).Concat(Usual).Distinct(StringComparer.Ordinal);
+    /// <summary>Those to try, the likeliest first. Emails in an email can name many.</summary>
+    public static IEnumerable<string> Candidates(AnalysisBudget budget) =>
+        (budget.EnteredPassword is { Length: > 0 } entered ? [entered] : Array.Empty<string>()).Concat(budget.Passwords.Take(MaxCandidates - Usual.Length)).Concat(Usual).Distinct(StringComparer.Ordinal);
+
+    /// <summary>What a finding says about the password of a file. The one that was entered can be in use elsewhere.</summary>
+    public static string Describe(string kind, IEnumerable<string> passwords, AnalysisBudget budget) =>
+        $"The {kind} is protected with a password and was opened with {string.Join(" and ", passwords.Select(p => p == budget.EnteredPassword ? "the one that was entered"
+            : $"'{ArchiveInspector.Printable(p)}'{(budget.Passwords.Contains(p) ? ", which the email names" : string.Empty)}"))}.";
+
+    /// <summary>The checksum of ZIP and 7-Zip files (CRC-32).</summary>
+    public static uint ChecksumOf(ReadOnlySpan<byte> data, uint checksum = 0)
+    {
+        checksum = ~checksum;
+        foreach (var value in data)
+        {
+            checksum = ChecksumTable[(byte)(checksum ^ value)] ^ (checksum >> 8);
+        }
+
+        return ~checksum;
+    }
 
     /// <summary>Finds what a text could mean as a password: the next few words after "password" and the like.</summary>
     public static List<string> FindIn(string text)
@@ -43,7 +62,7 @@ internal static partial class ArchivePasswords
     /// <summary>Returns the password that opens the smallest protected file in the archive, or null.</summary>
     public static string? FindFor(ZipArchive zip, AnalysisBudget budget)
     {
-        const int maxLength = 8 * 1024 * 1024;
+        const int maxLength = AnalysisBudget.MaxBytes;
         var file = zip.Entries.Where(e => e is { IsEncrypted: true, Length: > 0 and <= maxLength }).MinBy(e => e.Length);
         return file is null ? null : Candidates(budget).FirstOrDefault(password => !budget.IsOutOfTime && Opens(file, password));
     }
@@ -55,18 +74,20 @@ internal static partial class ArchivePasswords
         {
             using var stream = file.Open(password);
             var buffer = new byte[64 * 1024];
-            var checksum = uint.MaxValue;
+            if (file.EncryptionMethod != ZipEncryptionMethod.ZipCrypto)
+            {
+                // The newer one has a check of its own at the beginning, and another one that proves the whole content
+                return stream.Read(buffer, 0, buffer.Length) > 0;
+            }
+
+            var checksum = 0u;
             var length = 0L;
             for (int read; (read = stream.Read(buffer, 0, buffer.Length)) > 0; length += read)
             {
-                foreach (var value in buffer.AsSpan(0, read))
-                {
-                    checksum = ChecksumTable[(byte)(checksum ^ value)] ^ (checksum >> 8);
-                }
+                checksum = ChecksumOf(buffer.AsSpan(0, read), checksum);
             }
 
-            // Newer archives leave the checksum out, because their method proves the whole content
-            return length == file.Length && (file.Crc32 == ~checksum || (file.Crc32 == 0 && file.EncryptionMethod != ZipEncryptionMethod.ZipCrypto));
+            return length == file.Length && file.Crc32 == checksum;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException or InvalidOperationException)
         {

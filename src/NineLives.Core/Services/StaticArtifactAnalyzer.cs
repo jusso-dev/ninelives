@@ -463,10 +463,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         findings.AddRange(steps.Findings);
-        if (budget.OpenedWith.Remove(content, out var password))
+        if (budget.OpenedWith.Remove(content, out var passwords))
         {
-            findings.Add(password == budget.EnteredPassword ? "The file is protected with a password and was opened with the one that was entered."
-                : $"The file is protected with a password and was opened with '{ArchiveInspector.Printable(password)}'{(budget.Passwords.Contains(password) ? ", which the email names" : string.Empty)}.");
+            findings.Add(ArchivePasswords.Describe("file", passwords, budget));
         }
 
         findings.AddRange(contained.Findings);

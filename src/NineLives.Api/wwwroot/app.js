@@ -1493,7 +1493,11 @@
     const isMeant = (indicator) => {
       const seen = String(indicator || "").toLowerCase();
       if (option.type === "Domain") return hostOf(seen) === value || hostOf(seen).endsWith(`.${value}`);
-      return option.type === "Url" ? seen.startsWith(value) : seen === value;
+      if (option.type !== "Url") return seen === value;
+
+      // Defender often knows only the host of a connection, so that it may have been this page
+      const withoutScheme = (address) => address.replace(/^[a-z]+:\/\//, "");
+      return withoutScheme(seen).startsWith(withoutScheme(value)) || withoutScheme(seen).replace(/(?::\d{1,5})?\/?$/, "") === hostOf(value);
     };
     return new Set((exposure.sightings || []).filter((s) => hadContact(s) && isMeant(s.indicator)).map((s) => (s.user || s.device || "").toLowerCase()).filter(Boolean)).size;
   }

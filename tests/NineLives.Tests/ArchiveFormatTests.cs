@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
@@ -138,7 +137,7 @@ public sealed class ArchiveFormatTests
     public void ManySmallBlocks_TakeLittleTime()
     {
         byte[] Blocks(byte settings) => [.. Enumerable.Repeat<byte[]>([0xE0, 0, 0, 0, 4, settings, 0, 0, 0, 0, 0], 50_000).SelectMany(b => b), 0];
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         var before = GC.GetAllocatedBytesForCurrentThread();
 
         Assert.Throws<InvalidDataException>(() => LzmaDecoder.DecodeBlocks(Blocks((((4 * 5) + 4) * 9) + 8), 1_000_000));
@@ -192,7 +191,7 @@ public sealed class ArchiveFormatTests
         Assert.All([10, 20, 33, 100, file.Length / 2, file.Length - 30], length => Assert.NotEqual(ThreatVerdict.Benign, analyzer.Analyze(sample, file.AsSpan(0, length)).Verdict));
 
         var random = new Random(1);
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         for (var round = 0; round < 300; round++)
         {
             var damaged = (byte[])file.Clone();
@@ -215,7 +214,7 @@ public sealed class ArchiveFormatTests
     public void ArchiveBomb_IsUnpackedWithinTheLimits()
     {
         var file = Sample("archive-bomb.7z");
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         var before = GC.GetAllocatedBytesForCurrentThread();
 
         var result = Analyzer.Analyze("a.7z", file);

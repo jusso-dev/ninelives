@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using NineLives.Core.Models;
@@ -215,7 +214,7 @@ public sealed class OutlookMessageTests
     {
         var message = Write(Phish);
         var random = new Random(1);
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
         for (var round = 0; round < 1500; round++)
         {
             var damaged = (byte[])message.Clone();

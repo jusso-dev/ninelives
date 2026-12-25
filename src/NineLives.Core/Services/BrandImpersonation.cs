@@ -115,6 +115,9 @@ internal static partial class BrandImpersonation
         .. Brands
     ];
 
+    /// <summary>True for two sites of one company, such as "paypal.me" and "paypal.com".</summary>
+    public static bool HaveSameBrand(string site, string other) => Brands.Any(brand => IsOwnedBy(brand, site) && IsOwnedBy(brand, other));
+
     public static bool IsOfKnownBrand(string registrableDomain) => Brands.Any(brand => IsOwnedBy(brand, registrableDomain));
 
     /// <summary>Finds a brand in the display name of a sender whose address does not belong to it.</summary>

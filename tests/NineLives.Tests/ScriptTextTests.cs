@@ -235,7 +235,7 @@ public sealed class ScriptTextTests
     [Fact]
     public void ManyOpenBraces_AreReadInTime()
     {
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         ScriptCommands.Read(string.Concat(Enumerable.Repeat("${", 1_000_000)), ScriptLanguage.PowerShell);
 
@@ -247,7 +247,7 @@ public sealed class ScriptTextTests
     public void NamesOfDownloads_AreLookedForAtOnce()
     {
         var script = string.Concat(Enumerable.Range(0, 199).Select(i => $"curl https://garden.example/x -o {new string('a', 90)}b{i:000}{new string('a', 100)}\n")) + string.Concat(Enumerable.Repeat($"{new string('a', 5000)}\n", 200));
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Assert.DoesNotContain(ScriptCommands.Loads, ScriptCommands.Read(script, ScriptLanguage.UnixShell).Listing);
         TimeLimit.Check(clock, seconds: 3);
@@ -329,7 +329,7 @@ public sealed class ScriptTextTests
     public void HostileScripts_TakeLittleTime(string part, int count)
     {
         var script = $"set a={new string('x', 1_000_000)}\n" + string.Concat(Enumerable.Repeat(part, count));
-        var clock = Stopwatch.StartNew();
+        var clock = TimeLimit.Start();
 
         Assert.InRange(ScriptText.Read(script, isBatch: true, isPowerShell: false).Text.Length, 0, script.Length + 5_000_000);
         ScriptText.Read(script, isBatch: false, isPowerShell: true);

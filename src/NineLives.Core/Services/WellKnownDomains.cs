@@ -12,7 +12,7 @@ public static partial class WellKnownDomains
     private static readonly FrozenSet<string> Roots = FrozenSet.ToFrozenSet(
     [
         // Microsoft
-        "microsoft.com", "microsoftonline.com", "microsoftonline-p.com", "microsoftonline.us", "microsoftonline.cn", "chinacloudapi.cn", "b2clogin.com", "ciamlogin.com", "msftauth.net", "msauth.net", "office.com",
+        "microsoft.com", "microsoftonline.com", "microsoftonline-p.com", "microsoftonline.us", "microsoftonline.cn", "login.chinacloudapi.cn", "msftauth.net", "msauth.net", "office.com",
         "office365.com", "office.net", "live.com", "outlook.com", "sharepoint.com", "onedrive.com", "windows.com",
         "windows.net", "windowsupdate.com", "azure.com", "azure.net", "azureedge.net", "azurewebsites.net",
         "azurefd.net", "bing.com", "skype.com", "visualstudio.com", "onmicrosoft.com", "digicert.com",
@@ -47,9 +47,9 @@ public static partial class WellKnownDomains
         "trello.com", "evernote.com", "figma.com", "miro.com", "stackoverflow.com", "stackexchange.com", "npmjs.com", "npmjs.org", "pypi.org", "nuget.org", "docker.com", "docker.io", "hub.docker.com",
 
         // Services and networks behind other sites
-        "cloud.microsoft", "dynamics.com", "powerbi.com", "powerapps.com", "powerautomate.com", "onenote.com", "onenote.net", "svc.ms", "gfx.ms", "s-microsoft.com", "microsoftedge.com", "azureml.ms", "recaptcha.net", "googlevideo.com", "gvt2.com", "withgoogle.com",
-        "atlassian.com", "bitbucket.org", "statuspage.io", "force.com", "slack-edge.com", "slackb.com", "zoomgov.com", "mimecastprotect.com", "duosecurity.com", "crowdstrike.com", "okta-emea.com", "oktacdn.com", "servicenow.com", "workday.com",
-        "adobe.io", "dropboxusercontent.com", "github.dev", "microsoft.us", "azure.us", "windows365.com", "yammer.com", "sway.com", "msecnd.net", "aspnetcdn.com", "msidentity.com", "msedge.net", "msocdn.com", "msftauthimages.net", "sfx.ms", "aadcdn.ms",
+        "cloud.microsoft", "powerbi.com", "powerapps.com", "powerautomate.com", "onenote.com", "onenote.net", "svc.ms", "gfx.ms", "s-microsoft.com", "microsoftedge.com", "azureml.ms", "recaptcha.net", "googlevideo.com", "gvt2.com", "withgoogle.com",
+        "atlassian.com", "bitbucket.org", "slack-edge.com", "slackb.com", "zoomgov.com", "mimecastprotect.com", "duosecurity.com", "crowdstrike.com", "okta-emea.com", "oktacdn.com", "servicenow.com", "workday.com",
+        "adobe.io", "dropboxusercontent.com", "microsoft.us", "azure.us", "windows365.com", "yammer.com", "sway.com", "msecnd.net", "aspnetcdn.com", "msidentity.com", "msedge.net", "msocdn.com", "msftauthimages.net", "sfx.ms", "aadcdn.ms",
         "aadrm.com", "clarity.ms", "youtube-nocookie.com", "chrome.com", "android.com", "jira.com", "atl-paas.net", "tableau.com", "onelogin.com", "pingidentity.com", "1password.com", "lastpass.com", "bitwarden.com", "successfactors.com", "ariba.com",
         "concursolutions.com", "netsuite.com", "sage.com", "adp.com", "paychex.com", "gusto.com", "quickbooks.com", "datev.de", "asana.com", "monday.com", "airtable.com", "smartsheet.com", "mailgun.org", "barracudanetworks.com", "sophos.com", "trendmicro.com",
         "microsoft365.com", "sharepointonline.com", "live.net", "office365.us", "msftconnecttest.com", "msftncsi.com", "googletagmanager.com", "google-analytics.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
@@ -68,7 +68,7 @@ public static partial class WellKnownDomains
     [
         "medium.com", "substack.com", "wordpress.com", "tumblr.com", "weebly.com", "blogger.com", "notion.so", "canva.com", "typeform.com", "jotform.com", "sourceforge.net", "translate.goog", "list-manage.com", "sendgrid.net", "exacttarget.com",
         "awstrack.me", "hubspotemail.net", "shopify.com", "squarespace.com", "wix.com", "webex.com", "zoho.com", "t-online.de", "freenet.de", "orange.fr", "free.fr", "laposte.net", "libero.it", "bigpond.com", "optusnet.com.au", "btinternet.com",
-        "comcast.net", "verizon.net", "att.net", "zendesk.com", "service-now.com"
+        "comcast.net", "verizon.net", "att.net", "zendesk.com", "service-now.com", "dynamics.com", "statuspage.io", "force.com", "github.dev", "b2clogin.com", "ciamlogin.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // Anyone can put pages, files and programs there, and phishing pages often are
@@ -165,7 +165,7 @@ public static partial class WellKnownDomains
     [GeneratedRegex(@"^(?:www\d?|support|help|login|signin|signon|sso|auth|accounts?|my|status|developers?|docs|community|hi|admin|forms?|api|public-api|widgets|wp|s\d|i\d|v\d|assets?|static|cdn|files|images?|img|en|pages|app|web|mail|webmail|email|smtp|imap|pop3?|mx|secureimap|securesmtp|securepop|click|links?|track(?:ing)?|url\d+|fonts?|media|blog|news)\.[^.]+\.[^.]+(?:\.[^.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SiteOfPlatform();
 
-    [GeneratedRegex(@"^([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|onmicrosoft\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|(?:enterprise\.)?slack\.com|my\.salesforce\.com)\.?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|onmicrosoft\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|(?:enterprise\.)?slack\.com|my\.salesforce\.com|crm\d{0,2}\.dynamics\.com)\.?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NameOfTenant();
 
     /// <summary>Behind the name, SharePoint writes what the site is for, as in "contoso-my".</summary>

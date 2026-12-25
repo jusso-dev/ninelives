@@ -110,37 +110,54 @@ internal static partial class PageInspector
 
         var isTrusted = WellKnownDomains.HasOnlyOwnContent(address.SafeHost()) || WellKnownDomains.IsWithin(address.SafeHost(), ownDomains ?? []);
 
-        // The names of settings in the code of the page. It writes its fields itself, so at first it asks for nothing.
-        var isPassedOn = !isTrusted && html.Contains("urlGetCredentialType", StringComparison.Ordinal) && html.Contains("urlPost", StringComparison.Ordinal);
-        var origin = page.Origin ?? SavedFrom().Match(html).Groups[1].Value;
-        if (isPassedOn)
+        // Several of these can be true of one page. The strongest counts, so that adding a weaker sign does not help.
+        var copies = new List<(int Points, string Finding)>();
+
+        // It writes its fields itself, so at first it asks for nothing
+        if (!isTrusted && !WellKnownDomains.IsWithin(address.SafeHost(), ["ciamlogin.com"]) && HasSignInCode(html))
         {
-            Count(60, $"The page has the code of Microsoft's sign-in page, but {owner} does not belong to Microsoft. Kits that pass the real page on steal the session even with a second factor ({AdversaryInTheMiddle}).");
+            copies.Add((60, $"The page has the code of Microsoft's sign-in page, but {owner} does not belong to Microsoft. Kits that pass the real page on steal the session even with a second factor ({AdversaryInTheMiddle})."));
         }
-        else if (!isTrusted && Uri.TryCreate(origin, UriKind.Absolute, out var claimed) && PhishingInspector.GetRegistrableDomain(claimed.SafeHost()) is var claimedSite && claimedSite != site &&
-            (BrandImpersonation.IsOfKnownBrand(claimedSite) || WellKnownDomains.Contains(claimed.SafeHost()) || WellKnownDomains.IsWithin(claimed.SafeHost(), ownDomains ?? [])) && (page.AsksForPassword || SignInAddress().IsMatch(origin)))
+
+        var origin = page.Origin ?? SavedFrom().Match(html).Groups[1].Value;
+        if (!isTrusted && Uri.TryCreate(origin, UriKind.Absolute, out var claimed) && claimed.SafeHost() is var claimedHost && SignInAddress().IsMatch($"{claimedHost}{claimed.AbsolutePath}") &&
+            PhishingInspector.GetRegistrableDomain(claimedHost) is var claimedSite && claimedSite != site && !BrandImpersonation.HaveSameBrand(claimedSite, site) &&
+            (BrandImpersonation.IsOfKnownBrand(claimedSite) || WellKnownDomains.Contains(claimedHost) || WellKnownDomains.IsWithin(claimedHost, ownDomains ?? [])))
         {
-            isPassedOn = true;
-            Count(50, $"The page calls itself '{ArchiveInspector.Printable(claimed.SafeHost())}', where people sign in, but {owner} does not belong to that site. This is how copies and kits that pass the real page on ({AdversaryInTheMiddle}) look.");
+            copies.Add((50, $"The page calls itself '{ArchiveInspector.Printable(claimedHost)}', where people sign in, but {owner} does not belong to that site. This is how copies and kits that pass the real page on ({AdversaryInTheMiddle}) look."));
         }
 
         if (page.AsksForPassword)
         {
             var brand = BrandImpersonation.FindInDisplayName(title, site);
-            var copiesMicrosoft = !isPassedOn && !isTrusted &&
+            if (!isTrusted &&
                 (html.Contains("aadcdn.ms", StringComparison.OrdinalIgnoreCase) ||
-                 (SignInTitles.Contains(BrandImpersonation.ReadLetters(title)) && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase)));
-            if (copiesMicrosoft)
+                 (SignInTitles.Contains(BrandImpersonation.ReadLetters(title)) && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase))))
             {
-                Count(60, $"The page asks for a password and copies Microsoft's sign-in page, but {owner} does not belong to Microsoft.");
+                copies.Add((60, $"The page asks for a password and copies Microsoft's sign-in page, but {owner} does not belong to Microsoft."));
             }
-            else if (brand is not null && !isPassedOn)
+            else if (brand is not null)
             {
                 // Forums show a password field on every page, so a brand in the title alone is not enough
                 var isSignIn = SignInWords().IsMatch(title) || SignInWords().IsMatch(BrandImpersonation.ReadLetters(title));
-                Count(isSignIn ? 50 : 20, $"The page asks for a password and names '{brand}' in its title, but {owner} does not belong to it.");
+                copies.Add((isSignIn ? 50 : 20, $"The page asks for a password and names '{brand}' in its title, but {owner} does not belong to it."));
             }
-            else
+
+            if (!isTrusted && FindDrawnWindow(html) is { } window)
+            {
+                copies.Add((50, $"The page asks for a password below the text '{ArchiveInspector.Printable(window)}', although it is on another site. Phishing pages draw a whole browser window like this (browser in the browser)."));
+            }
+        }
+
+        foreach (var (points, finding) in copies.OrderByDescending(c => c.Points).Take(1))
+        {
+            Count(points, finding);
+        }
+
+        findings.AddRange(copies.OrderByDescending(c => c.Points).Skip(1).Select(c => c.Finding));
+        if (page.AsksForPassword)
+        {
+            if (copies.Count == 0)
             {
                 findings.Add("The page asks for a password.");
             }
@@ -182,11 +199,6 @@ internal static partial class PageInspector
             }
         }
 
-        if (page.AsksForPassword && !isTrusted && !isPassedOn && FindDrawnWindow(html) is { } window)
-        {
-            Count(50, $"The page asks for a password below the text '{ArchiveInspector.Printable(window)}', although it is on another site. Phishing pages draw a whole browser window like this (browser in the browser).");
-        }
-
         // Instructions for tools explain the same, but at length
         if (!isTrusted && visible <= MaxLurePageText && Lures.FindDeviceCode($"{ReadableText.Of(words)}\n{string.Join('\n', page.Links.Where(l => l.Target.Contains("device", StringComparison.OrdinalIgnoreCase)).Select(l => l.Target))}", ReadableText.Of(words)) is { } device)
         {
@@ -216,11 +228,11 @@ internal static partial class PageInspector
             {
                 Count(60, $"The page copies a command and tells the visitor to run it{(opensRunDialog ? " with Win+R" : string.Empty)}, a trick known as {ClickFix}.");
             }
-            else if (opensRunDialog || (tellsToPaste && (opensFolder || asksForProof)))
+            else if (opensRunDialog || (tellsToPaste && (opensFolder || asksForProof)) || (namesKeys && Says(Explorer())))
             {
                 Count(30, "The page copies a command and explains how to open something that runs it. Instructions for computers do this, too.");
             }
-            else if (asksForProof || (tellsToPaste && opensTerminal))
+            else if (asksForProof || (tellsToPaste && (opensTerminal || Says(Explorer()))))
             {
                 findings.Add($"The page copies a command for its visitor to run, so what that does {AnalysisGap.Marker}.");
             }
@@ -347,8 +359,11 @@ internal static partial class PageInspector
     [GeneratedRegex(@"\bwin(?:dows)?(?:<[^<>]{0,80}>|\s|&nbsp;|key|logo|button){0,8}(?:\+|and\b|&plus;|&#43;)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}X\b|\b(?:terminal|command prompt|command line|powershell window|console)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherPrompt();
 
+    [GeneratedRegex(@"\b(?:file|windows) explorer\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Explorer();
+
     /// <summary>The address bar of a folder starts programs as well.</summary>
-    [GeneratedRegex(@"\b(?:file|windows) explorer\b[^\r\n]{0,300}(?:\baddress bar\b|\b(?:ctrl|strg)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}L\b|\balt(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}D\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:file|windows) explorer\b[\s\S]{0,300}?(?:\baddress bar\b|\b(?:ctrl|strg)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}L\b|\balt(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}D\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FolderPrompt();
 
     /// <summary>Said to the visitor. Descriptions of such checks speak about "a visitor".</summary>
@@ -379,11 +394,31 @@ internal static partial class PageInspector
         })?.Groups[1].Value;
     }
 
+    /// <summary>Settings of the sign-in page of Microsoft, where a page has its code. A forum shows the same as text.</summary>
+    private static bool HasSignInCode(string html)
+    {
+        foreach (var name in SignInSetting().Matches(html).Select(m => m.Index))
+        {
+            var script = html.LastIndexOf("<script", name, StringComparison.OrdinalIgnoreCase);
+            var end = script < 0 ? -1 : html.IndexOf("</script", script, StringComparison.OrdinalIgnoreCase);
+            if (script >= 0 && (end < 0 || end > name))
+            {
+                return html.AsSpan(script, (end < 0 ? html.Length : end) - script).Contains("urlPost", StringComparison.Ordinal);
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"\burlGetCredentialType[""']?\s{0,3}:", RegexOptions.CultureInvariant)]
+    private static partial Regex SignInSetting();
+
     /// <summary>Browsers write this into a page that someone saves.</summary>
     [GeneratedRegex(@"<!-- saved from url=\(\d{1,6}\)(https?://[^\s<>]{4,500})", RegexOptions.CultureInvariant)]
     private static partial Regex SavedFrom();
 
-    [GeneratedRegex(@"[/.](?:log-?in|sign-?in|sign-?on|accounts?|auth|sso|idp?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>The address of a page where people sign in, as a host for it or as the end of a path.</summary>
+    [GeneratedRegex(@"^(?:login|signin|sign-in|accounts?|auth|sso|idp?|appleid|identity)\.|/(?:[\w\-]{1,40}[\-_])?(?:log-?in|sign-?in|sign-?on)(?:\.\w{2,5})?/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SignInAddress();
 
     [GeneratedRegex(@"clipboard\s*\.\s*write|execCommand\s*\(\s*['""]copy|clipboardData", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

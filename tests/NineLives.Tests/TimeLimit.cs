@@ -1,42 +1,48 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Xunit;
 
 namespace NineLives.Tests;
 
 /// <summary>
-/// Limits how long something may take, to find code whose time grows faster than its input. A machine that is busy with other
-/// things gets more time, as much as it is slower at that moment.
+/// Limits how long something may take, to find code whose time grows faster than its input. Counts only the time in which the
+/// processor worked for the test, because a machine that is busy with other things takes many times as long.
 /// </summary>
 internal static class TimeLimit
 {
-    private const int Steps = 40_000_000;
+    public static Clock Start() => new(Environment.CurrentManagedThreadId, Stopwatch.GetTimestamp(), ReadProcessorTime());
 
-    // What a current processor needs for these steps when it has nothing else to do
-    private static readonly TimeSpan Usual = TimeSpan.FromMilliseconds(40);
-
-    public static void Check(Stopwatch clock, double seconds)
+    public static void Check(Clock clock, double seconds)
     {
         var elapsed = clock.Elapsed;
-        if (elapsed.TotalSeconds <= seconds)
-        {
-            return;
-        }
-
-        var slowdown = Math.Max(1, Enumerable.Range(0, 5).Max(_ => Measure() / Usual));
-        Assert.True(elapsed.TotalSeconds <= seconds * slowdown, $"took {elapsed}, and this machine is {slowdown:0.0} times slower than usual");
+        Assert.True(elapsed.TotalSeconds <= seconds, $"took {elapsed}");
     }
 
-    private static TimeSpan Measure()
+    /// <summary>Returns null where the system cannot tell, and for this it is Windows.</summary>
+    private static TimeSpan? ReadProcessorTime()
     {
-        var clock = Stopwatch.StartNew();
-        var value = 1u;
-        for (var i = 0; i < Steps; i++)
-        {
-            // Each step needs the one before it
-            value = (value * 1664525) + 1013904223;
-        }
+        const int onMac = 16;
+        const int onLinux = 3;
+        return OperatingSystem.IsWindows() || clock_gettime(OperatingSystem.IsMacOS() ? onMac : onLinux, out var time) != 0
+            ? null : TimeSpan.FromSeconds((double)time.Seconds) + TimeSpan.FromMicroseconds(time.Nanoseconds / 1000.0);
+    }
 
-        GC.KeepAlive(value);
-        return clock.Elapsed;
+    [DllImport("libc")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+#pragma warning disable IDE1006, CA1707 // The name is that of the system
+    private static extern int clock_gettime(int clock, out Time time);
+#pragma warning restore IDE1006, CA1707
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct Time
+    {
+        public readonly nint Seconds;
+        public readonly nint Nanoseconds;
+    }
+
+    internal sealed record Clock(int Thread, long Started, TimeSpan? ProcessorTime)
+    {
+        /// <summary>Something that waits can go on in another thread, whose time says nothing about it.</summary>
+        public TimeSpan Elapsed => ProcessorTime is { } start && Thread == Environment.CurrentManagedThreadId && ReadProcessorTime() is { } now ? now - start : Stopwatch.GetElapsedTime(Started);
     }
 }
