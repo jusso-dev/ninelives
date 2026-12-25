@@ -1298,13 +1298,25 @@
     return section;
   }
 
+  const CONTACT_SOURCES = ["File on device", "Link clicked", "Network connection"];
+
   function buildExposureResult(exposure) {
     const sightings = exposure.sightings || [];
     const found = !exposure.errorMessage && sightings.length > 0;
     let summaryText = exposure.errorMessage;
     if (found) {
-      summaryText = `${exposure.truncated ? "At least " : ""}${pluralise(exposure.deviceCount, "device")} and ` +
-        `${pluralise(exposure.userCount, "user")} encountered these indicators in the last ${exposure.lookbackDays} days.`;
+      // Whoever only received an email can wait, but whoever opened it cannot
+      const contacts = sightings.filter((s) => CONTACT_SOURCES.includes(s.source));
+      const distinct = (rows, name) => new Set(rows.map((s) => s[name]).filter(Boolean).map((v) => v.toLowerCase()));
+      const users = distinct(contacts, "user");
+      const devices = distinct(contacts, "device");
+      const received = [...distinct(sightings, "user")].filter((user) => !users.has(user)).length;
+      const atLeast = exposure.truncated ? "at least " : "";
+      const sentences = [contacts.length > 0
+        ? `${pluralise(devices.size, "device")} and ${pluralise(users.size, "user")} had contact with these indicators in the last ${exposure.lookbackDays} days.`
+        : `Nobody opened a link, connected or has the file in the last ${exposure.lookbackDays} days.`];
+      if (received > 0) sentences.push(`${pluralise(received, "user")} only received an email.`);
+      summaryText = sentences.map((s) => (/^\d/.test(s) && atLeast ? `At least ${s}` : s)).join(" ");
     } else if (!summaryText) {
       summaryText = `No matches found in the last ${exposure.lookbackDays} days.`;
     }
@@ -1320,10 +1332,13 @@
 
     const skipped = exposure.notSearched || [];
     if (skipped.length > 0) {
-      nodes.push(createParagraph(
-        `Not searched: ${skipped.map((s) => `${s.defangedValue} (${s.reason})`).join(", ")}.`,
-        "cell-sub"
-      ));
+      const MAX_NAMED = 5;
+      const reasons = [...new Set(skipped.map((s) => s.reason))].map((reason) => {
+        const values = skipped.filter((s) => s.reason === reason).map((s) => s.defangedValue);
+        const more = values.length > MAX_NAMED ? ` and ${values.length - MAX_NAMED} more` : "";
+        return `${values.slice(0, MAX_NAMED).join(", ")}${more} (${reason})`;
+      });
+      nodes.push(createParagraph(`Not searched: ${reasons.join("; ")}.`, "cell-sub"));
     }
     nodes.push(createParagraph(
       `Searched ${formatUtcTimestamp(exposure.huntedAtUtc)} by ${exposure.huntedBy}, in the Defender data your organisation is licensed for.`,
@@ -1335,8 +1350,7 @@
   function buildSightingsTable(sightings) {
     const VISIBLE_ROWS = 10;
     // Contact with the threat matters more than having been sent it.
-    const priority = ["File on device", "Link clicked", "Network connection"];
-    const rank = (sighting) => (priority.indexOf(sighting.source) + priority.length + 1) % (priority.length + 1);
+    const rank = (sighting) => (CONTACT_SOURCES.indexOf(sighting.source) + CONTACT_SOURCES.length + 1) % (CONTACT_SOURCES.length + 1);
     const ordered = [...sightings].sort((a, b) =>
       rank(a) - rank(b) || String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || "")));
 

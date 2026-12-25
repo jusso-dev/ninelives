@@ -544,7 +544,22 @@ public sealed record DefenderExposure(
     bool Truncated,
     IReadOnlyList<DefenderSighting> Sightings,
     string? ErrorMessage = null,
-    IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null);
+    IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null)
+{
+    /// <summary>Opened a link, connected or has the file. Everybody else only received an email.</summary>
+    public static readonly IReadOnlyList<string> ContactSources = ["File on device", "Link clicked", "Network connection"];
+
+    /// <summary>Those with contact first, because they need help now.</summary>
+    public IEnumerable<DefenderSighting> MostUrgentFirst() => Sightings.OrderBy(s => ContactSources.Contains(s.Source) ? 0 : 1).ThenByDescending(s => s.LastSeenUtc);
+
+    public (int Devices, int Users, int OnlyReceived) CountContacts()
+    {
+        var contacts = Sightings.Where(s => ContactSources.Contains(s.Source)).ToList();
+        var users = contacts.Select(s => s.User).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (contacts.Select(s => s.Device).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count(), users.Count,
+            Sightings.Select(s => s.User).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count(user => !users.Contains(user)));
+    }
+}
 
 /// <summary>An indicator the hunt left out. Reported so that "no matches" is not mistaken for full coverage.</summary>
 public sealed record DefenderSkippedIndicator(string DefangedValue, string Reason);

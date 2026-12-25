@@ -146,7 +146,8 @@ internal static class DefenderHuntingQuery
             .Append("union isfuzzy=true\n")
             .AppendJoin(",\n", legs)
             .Append("\n| summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by Source, Device, User, Indicator")
-            .Append("\n| top ").Append(MaxRows + 1).Append(" by LastSeen desc")
+            .Append("\n| extend HadContact = Source in (").AppendJoin(", ", DefenderExposure.ContactSources.Select(s => $"\"{s}\"")).Append(')')
+            .Append("\n| sort by HadContact desc, LastSeen desc\n| take ").Append(MaxRows + 1).Append("\n| project-away HadContact")
             .ToString();
     }
 

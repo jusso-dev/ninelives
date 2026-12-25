@@ -109,6 +109,28 @@ public sealed class SentinelIntegrationTests
         Assert.True((await store.GetCaseAsync("CASE-1"))!.SentinelSync!.IndicatorsExpireAtUtc > DateTimeOffset.UtcNow.AddDays(29));
     }
 
+    /// <summary>Whoever opened the link needs help now. Everybody else only has an email to delete.</summary>
+    [Fact]
+    public void Comment_TellsContactFromReceipt()
+    {
+        static DefenderSighting Seen(string source, string? device, string user, int day) => new(source, device, user, "x", 1, null, new DateTimeOffset(2026, 12, day, 0, 0, 0, TimeSpan.Zero));
+        static string Comment(DefenderSighting[] sightings, DefenderSkippedIndicator[]? skipped = null) => SentinelSoarClient.BuildIncidentCommentMarkdown(
+            MaliciousCase() with { Exposure = new DefenderExposure(DateTimeOffset.UtcNow, "a", 30, 0, 0, false, sightings, NotSearched: skipped) }, "https://soar.contoso.net");
+        var received = Enumerable.Range(0, 20).Select(i => Seen("Link in email", null, $"user{i}@contoso.com", 20)).ToArray();
+
+        var comment = Comment([.. received, Seen("Link in email", null, "ANA@contoso.com", 20), Seen("Link clicked", null, "ana@contoso.com", 1), Seen("Network connection", "PC-1", "ana@contoso.com", 2)],
+            [new("a", "shared platform"), new("b", "shared platform"), new("c", "found harmless")]);
+
+        Assert.Contains("**1 device(s)** and **1 user(s)** had contact", comment);
+        Assert.Contains("**20 user(s)** only received an email", comment);
+        Assert.True(comment.IndexOf("Network connection: `PC-1", StringComparison.Ordinal) < comment.IndexOf("Link in email", StringComparison.Ordinal));
+        Assert.Contains("Link clicked: `ana@contoso.com`", comment);
+        Assert.Contains("Not searched: 2 (shared platform), 1 (found harmless)", comment);
+
+        Assert.Contains("Nobody opened a link", Comment(received));
+        Assert.Contains("No matches for the indicators that were searched.", Comment([]));
+    }
+
     [Fact]
     public void Comment_StaysBelowTheSentinelLimit()
     {

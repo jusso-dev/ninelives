@@ -512,17 +512,30 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             }
             else if (exposure.Sightings.Count == 0)
             {
-                sb.AppendLine("- No device, user or mailbox in the tenant has encountered these indicators.");
+                sb.AppendLine("- No matches for the indicators that were searched.");
             }
             else
             {
                 var atLeast = exposure.Truncated ? "at least " : string.Empty;
-                sb.AppendLine($"- **{atLeast}{exposure.DeviceCount} device(s)** and **{atLeast}{exposure.UserCount} user(s)** encountered these indicators.");
-                foreach (var sighting in exposure.Sightings.Take(10))
+                var (devices, users, onlyReceived) = exposure.CountContacts();
+                sb.AppendLine(devices + users > 0
+                    ? $"- **{atLeast}{devices} device(s)** and **{atLeast}{users} user(s)** had contact: opened a link, connected, or have the file."
+                    : "- Nobody opened a link, connected, or has the file.");
+                if (onlyReceived > 0)
+                {
+                    sb.AppendLine($"- **{atLeast}{onlyReceived} user(s)** only received an email with one of these indicators.");
+                }
+
+                foreach (var sighting in exposure.MostUrgentFirst().Take(10))
                 {
                     var subject = string.Join(" / ", new[] { sighting.Device, sighting.User }.Where(v => v is not null));
                     sb.AppendLine($"  - {sighting.Source}: `{SanitizeMarkdownCell(subject)}` ({sighting.Hits} event(s), last {sighting.LastSeenUtc:u})");
                 }
+            }
+
+            if (exposure.NotSearched is { Count: > 0 } notSearched)
+            {
+                sb.AppendLine($"- Not searched: {string.Join(", ", notSearched.GroupBy(s => s.Reason).Select(g => $"{g.Count()} ({SanitizeMarkdownCell(g.Key)})"))}");
             }
 
             sb.AppendLine();

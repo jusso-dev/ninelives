@@ -840,10 +840,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       huntedBy: 'response.admin@contoso.com',
       lookbackDays: 30,
       deviceCount: 1,
-      userCount: 2,
+      userCount: 3,
       truncated: false,
-      notSearched: [{ defangedValue: 'login[.]microsoftonline[.]com', reason: 'shared platform' }],
+      notSearched: [
+        { defangedValue: 'login[.]microsoftonline[.]com', reason: 'shared platform' },
+        ...Array.from({ length: 7 }, (_, i) => ({ defangedValue: `logo${i}[.]example`, reason: 'found harmless' }))
+      ],
       sightings: [
+        { source: 'Link in email', user: 'cara@contoso.com', indicator: 'https://invoice-update.example/login', hits: 1, lastSeenUtc: new Date().toISOString() },
+        { source: 'Link in email', user: 'Ana@contoso.com', indicator: 'https://invoice-update.example/login', hits: 1, lastSeenUtc: new Date().toISOString() },
         { source: 'Link clicked', user: 'ana@contoso.com', indicator: 'https://invoice-update.example/login', hits: 3, lastSeenUtc: new Date().toISOString() },
         { source: 'File on device', device: 'LAPTOP-7F2K', user: 'ben@contoso.com', indicator: 'a3f5c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b999', hits: 1, lastSeenUtc: new Date().toISOString() }
       ]
@@ -888,6 +893,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer.getByTestId('defender-exposure')).toContainText('hxxps://invoice-update[.]example/login');
     await expect(drawer.getByTestId('defender-exposure')).toContainText('login[.]microsoftonline[.]com (shared platform)');
     await expect(page.locator('#exposureSummary')).toBeFocused();
+    await expect(page.locator('#exposureSummary')).toHaveText('1 device and 2 users had contact with these indicators in the last 30 days. 1 user only received an email.');
+    await expect(drawer).toContainText('logo4[.]example and 2 more (found harmless)');
 
     // Blocking needs a selection, a reason and an explicit confirmation
     const form = drawer.getByTestId('defender-block-form');
