@@ -79,7 +79,7 @@ Entries written after the backup are gone from the ledger but remain in Sentinel
 
 These steps use a published [release](https://github.com/jusso-dev/ninelives/releases). If you build from source, check out the release tag and run `docker compose up -d --build` instead.
 
-1. Read the release notes, and take a backup.
+1. Read the release notes and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a backup.
 2. Set the version in `.env`, for example `NINELIVES_VERSION=1.1.0`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 

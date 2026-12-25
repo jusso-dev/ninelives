@@ -171,6 +171,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 
 - **Exhaustive GitHub Pages Documentation Site (All Roles, User Actions, Screenshots & API):** [https://jusso-dev.github.io/ninelives/](https://jusso-dev.github.io/ninelives/) *(source in [`docs-site/`](./docs-site/))*
 - **Operations Runbook (go-live checklist, monitoring, backup, restore, upgrades):** [`docs-site/getting-started/operations.md`](./docs-site/getting-started/operations.md)
+- **Changelog (what to know before you upgrade):** [`CHANGELOG.md`](./CHANGELOG.md)
 - **Enterprise Portal Design System:** [`design.md`](./design.md)
 - **System & Azure Hosting Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
 - **STRIDE Threat Model, DFD & Security Audit (`TM-01` to `TM-07`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)
