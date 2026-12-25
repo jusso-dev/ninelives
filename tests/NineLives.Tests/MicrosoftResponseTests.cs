@@ -71,31 +71,52 @@ public sealed class MicrosoftResponseTests
         Assert.DoesNotContain("\\\"]", literal); // the quote is \u0022, so the literal cannot be closed early
     }
 
+    private static PhishingInspectionResult Page(string url, ThreatVerdict verdict, params string[] chain) =>
+        new(url, null, chain, [], null, null, null, null, false, 200, [], verdict == ThreatVerdict.Malicious ? 80 : 0, verdict, DateTimeOffset.UnixEpoch);
+
     /// <summary>A link in the signature of a colleague, and the logo next to it, are in the mailbox of everybody.</summary>
     [Fact]
-    public async Task Hunt_LeavesOutWhatWasFoundHarmless()
+    public async Task Hunt_LeavesOutWhatIsHarmlessAndEverywhere()
     {
-        static PhishingInspectionResult Page(string url, ThreatVerdict verdict) =>
-            new(url, null, [], [], null, null, null, null, false, 200, [], verdict == ThreatVerdict.Malicious ? 80 : 0, verdict, DateTimeOffset.UnixEpoch);
         var microsoft = new FakeMicrosoft();
-        var logo = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("logo.txt", "Garden"u8.ToArray());
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor());
+        var logo = analyzer.Analyze("logo.gif", "GIF89a\u0001\0\u0001\0\0\0\0;"u8.ToArray());
+        var plan = analyzer.Analyze("plan.txt", "https://collect.sign-in.cfd/a"u8.ToArray());
         var harmless = NewCase(
-            new(IocType.Url, "https://www.garden-club.org/privacy", "a"), new(IocType.Domain, "www.garden-club.org", "b"), new(IocType.Sha256, logo.Sha256, "c"), new(IocType.Domain, "collect.sign-in.cfd", "d"), new(IocType.Domain, "never-opened.net", "e")) with
+            new(IocType.Url, "https://www.contoso.com/privacy", "a"), new(IocType.Url, "https://docs.google.com/document/1", "b"), new(IocType.Url, "https://docs.google.com/forms/evil", "c"),
+            new(IocType.Url, "https://portal.garden-club.org/", "d"), new(IocType.Url, "https://portal.garden-club.org/login", "e"), new(IocType.Sha256, logo.Sha256, "f"), new(IocType.Sha256, plan.Sha256, "g"), new(IocType.Url, "https://bit.ly/x", "h")) with
         {
-            PhishingInspections = [Page("https://www.garden-club.org/privacy", ThreatVerdict.Benign)],
-            ArtifactAnalyses = [logo]
+            PhishingInspections = [Page("https://www.contoso.com/privacy", ThreatVerdict.Benign), Page("https://docs.google.com/document/1", ThreatVerdict.Benign), Page("https://portal.garden-club.org/", ThreatVerdict.Benign), Page("https://bit.ly/x", ThreatVerdict.Benign)],
+            ArtifactAnalyses = [logo, plan]
         };
 
-        var exposure = await CreateClient(microsoft).HuntAsync(harmless with { PhishingInspections = [.. harmless.PhishingInspections, Page("https://collect.sign-in.cfd/a", ThreatVerdict.Malicious)] }, "analyst@contoso.com");
+        var exposure = await CreateClient(microsoft).HuntAsync(
+            harmless with { PhishingInspections = [.. harmless.PhishingInspections, Page("https://go.garden-club.org/a", ThreatVerdict.Malicious, "https://bit.ly/x", "https://collect.sign-in.cfd/a")] }, "analyst@contoso.com");
 
+        // Pages next to a harmless one, a step on the way to a bad one, and a file that leads there are all searched for
         var query = JsonDocument.Parse(microsoft.LastBody!).RootElement.GetProperty("Query").GetString()!;
-        Assert.Contains("let webTerms = dynamic([\"collect.sign-in.cfd\",\"never-opened.net\"]);", query);
-        Assert.Contains("let sha256s = dynamic([]);", query);
-        Assert.Equal([("a", "found harmless"), ("b", "found harmless"), ("c", "found harmless")], exposure.NotSearched!.Select(s => (s.DefangedValue, s.Reason)));
+        Assert.Equal(("Image", ThreatVerdict.Benign, ThreatVerdict.Benign), (logo.DetectedFileType, logo.Verdict, plan.Verdict));
+        Assert.Contains("let webTerms = dynamic([\"https://bit.ly/x\",\"https://docs.google.com/forms/evil\",\"portal.garden-club.org\"]);", query);
+        Assert.Contains($"let sha256s = dynamic([\"{plan.Sha256}\"]);", query);
+        Assert.Equal(["a", "b", "f"], exposure.NotSearched!.Where(s => s.Reason == "found harmless").Select(s => s.DefangedValue));
 
         // Without anything suspicious, the analyst wants to know about these
         await CreateClient(microsoft).HuntAsync(harmless, "analyst@contoso.com");
-        Assert.Contains("www.garden-club.org", microsoft.LastBody);
+        Assert.Contains("https://docs.google.com/document/1", microsoft.LastBody);
+        Assert.Contains(logo.Sha256, microsoft.LastBody);
+    }
+
+    /// <summary>One search takes a limited number of indicators. The bad ones come first, and the rest is reported.</summary>
+    [Fact]
+    public async Task Hunt_WithTooManyIndicators_SearchesTheBadOnesAndNamesTheRest()
+    {
+        var microsoft = new FakeMicrosoft();
+        ExtractedIoc[] iocs = [.. Enumerable.Range(0, 150).Select(i => new ExtractedIoc(IocType.Domain, $"site{i}.garden-club.org", $"{i}")), new(IocType.Url, "https://collect.sign-in.cfd/a", "bad")];
+
+        var exposure = await CreateClient(microsoft).HuntAsync(NewCase(iocs) with { PhishingInspections = [Page("https://collect.sign-in.cfd/a", ThreatVerdict.Malicious)] }, "analyst@contoso.com");
+
+        Assert.Contains("collect.sign-in.cfd", microsoft.LastBody);
+        Assert.Equal(51, exposure.NotSearched!.Count(s => s.Reason == "more than one search can take"));
     }
 
     [Fact]

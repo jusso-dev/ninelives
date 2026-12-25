@@ -1298,7 +1298,9 @@
     return section;
   }
 
-  const CONTACT_SOURCES = ["File on device", "Link clicked", "Network connection"];
+  // Everything else is contact with the threat, which matters more than having been sent it
+  const RECEIPT_SOURCES = ["Email attachment", "Link in email"];
+  const hadContact = (sighting) => !RECEIPT_SOURCES.includes(sighting.source);
 
   function buildExposureResult(exposure) {
     const sightings = exposure.sightings || [];
@@ -1306,17 +1308,25 @@
     let summaryText = exposure.errorMessage;
     if (found) {
       // Whoever only received an email can wait, but whoever opened it cannot
-      const contacts = sightings.filter((s) => CONTACT_SOURCES.includes(s.source));
+      const contacts = sightings.filter(hadContact);
       const distinct = (rows, name) => new Set(rows.map((s) => s[name]).filter(Boolean).map((v) => v.toLowerCase()));
       const users = distinct(contacts, "user");
       const devices = distinct(contacts, "device");
       const received = [...distinct(sightings, "user")].filter((user) => !users.has(user)).length;
-      const atLeast = exposure.truncated ? "at least " : "";
-      const sentences = [contacts.length > 0
-        ? `${pluralise(devices.size, "device")} and ${pluralise(users.size, "user")} had contact with these indicators in the last ${exposure.lookbackDays} days.`
-        : `Nobody opened a link, connected or has the file in the last ${exposure.lookbackDays} days.`];
-      if (received > 0) sentences.push(`${pluralise(received, "user")} only received an email.`);
-      summaryText = sentences.map((s) => (/^\d/.test(s) && atLeast ? `At least ${s}` : s)).join(" ");
+      const period = `in the last ${exposure.lookbackDays} days`;
+
+      // Those with contact come first, so the list is complete as soon as it has someone else
+      const isCut = exposure.truncated && contacts.length === sightings.length;
+      if (contacts.length === 0) {
+        summaryText = exposure.truncated
+          ? `No contact among the ${sightings.length} results that were kept.`
+          : `Nobody opened a link, connected or has the file ${period}.`;
+      } else if (users.size + devices.size === 0) {
+        summaryText = `Someone had contact with these indicators ${period}, but Defender names neither the device nor the user.`;
+      } else {
+        summaryText = `${isCut ? "At least " : ""}${pluralise(devices.size, "device")} and ${pluralise(users.size, "user")} had contact with these indicators ${period}.`;
+      }
+      if (received > 0) summaryText += ` ${exposure.truncated ? "At least " : ""}${pluralise(received, "user")} only received an email.`;
     } else if (!summaryText) {
       summaryText = `No matches found in the last ${exposure.lookbackDays} days.`;
     }
@@ -1349,15 +1359,13 @@
 
   function buildSightingsTable(sightings) {
     const MAX_VISIBLE_ROWS = 10;
-    const contacts = sightings.filter((s) => CONTACT_SOURCES.includes(s.source)).length;
+    const contacts = sightings.filter(hadContact).length;
 
     // The summary counts those who only received an email. Their names are in the way of whoever needs help now.
     const visibleRows = contacts > 0 ? Math.min(contacts, MAX_VISIBLE_ROWS) : MAX_VISIBLE_ROWS;
 
-    // Contact with the threat matters more than having been sent it.
-    const rank = (sighting) => (CONTACT_SOURCES.indexOf(sighting.source) + CONTACT_SOURCES.length + 1) % (CONTACT_SOURCES.length + 1);
     const ordered = [...sightings].sort((a, b) =>
-      rank(a) - rank(b) || String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || "")));
+      Number(hadContact(b)) - Number(hadContact(a)) || String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || "")));
 
     const container = document.createElement("div");
     const wrap = document.createElement("div");

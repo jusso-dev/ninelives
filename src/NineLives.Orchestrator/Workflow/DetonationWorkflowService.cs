@@ -337,7 +337,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             Chambers: []);
     }
 
-    /// <summary>Runs every automated check at once under one time limit and records what finished.</summary>
+    /// <summary>Runs every automated check under one time limit and records what finished.</summary>
     private async Task<InvestigationCase> TriageIncidentAsync(
         InvestigationCase investigationCase,
         SentinelIncidentWebhookPayload payload,
@@ -347,8 +347,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         using var limit = new CancellationTokenSource(_triageTimeLimit);
         var inspecting = InspectUrlsAsync(CollectDistinctUrls(primaryTargetUrl, investigationCase.ExtractedIocs), limit.Token);
         var enriching = EnrichIncidentAsync(investigationCase, limit.Token);
-        // Read-only, and done before write-back so the incident comment states who is already affected.
-        var hunting = HuntIncidentAsync(investigationCase, actor, limit.Token);
+
+        // Read-only, and done before write-back so the incident comment states who is already affected. It leaves out what
+        // turned out to be harmless, but does not wait forever for a link that never answers.
+        await Task.WhenAny(Task.WhenAll(inspecting, enriching), Task.Delay(_triageTimeLimit / 2, limit.Token)).ConfigureAwait(false);
+        var known = investigationCase with
+        {
+            PhishingInspections = inspecting.IsCompletedSuccessfully ? await inspecting.ConfigureAwait(false) : [],
+            CyberbroReport = enriching.IsCompletedSuccessfully ? await enriching.ConfigureAwait(false) : null
+        };
+        var hunting = HuntIncidentAsync(known, actor, limit.Token);
         await Task.WhenAll(inspecting, enriching, hunting).ConfigureAwait(false);
 
         var inspections = await inspecting.ConfigureAwait(false);

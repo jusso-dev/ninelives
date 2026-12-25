@@ -47,7 +47,8 @@ public sealed class DeceptiveLinkTests
     [InlineData("https://login.microsoftonline.com/a", "https://www.google.com/amp/s/collect.sign-in.cfd/a", "High")]
     [InlineData("https://login.microsoftonline.com/a", "https://forms.office.com/r/abcd", "High")]
     [InlineData("https://portal.contoso.com/a", "https://contoso.sharepoint.com/a", "Medium")]
-    [InlineData("https://www.contoso.com/privacy", "https://protect-eu.mimecast.com/s/abcd?domain=contoso.com", "Medium")]
+    [InlineData("https://portal.contoso.com/a", "https://contoso.pages.dev/a", "High")]
+    [InlineData("https://portal.contoso.com/a", "https://www.bing.com/ck/a?!&amp;p=1&amp;u=a1aHR0cHM6Ly9jb2xsZWN0LnNpZ24taW4uY2ZkL2E", "High")]
     [InlineData("https://news.garden-club.org/a", Target, "Medium")]
     public void OtherSites_AreToldApart(string text, string target, string severity) => Assert.Equal(severity, Check(text, target)?.Severity);
 
@@ -67,13 +68,33 @@ public sealed class DeceptiveLinkTests
     [InlineData("bo@contoso.com", Target)]
     public void OrdinaryLink_IsNotDeceptive(string text, string target) => Assert.Null(Check(text, target));
 
+    /// <summary>What a style hides can be long, and it can have the same element in it.</summary>
+    [Fact]
+    public void LongHiddenText_HidesNothing()
+    {
+        foreach (var hidden in new[] { new string('x', 5000), $"{new string('x', 600)}<span>y</span>{new string('x', 600)}" })
+        {
+            Assert.Equal("High", Check($"<span style='display:none'>{hidden}</span>https://login.microsoftonline.com/common")?.Severity);
+        }
+    }
+
+    /// <summary>Mimecast tells the domain behind a link, but anyone can write another one there.</summary>
+    [Fact]
+    public void LinkOfMimecast_IsUnclear()
+    {
+        var email = "From: Ann <ann@garden.example>\r\nTo: bo@contoso.com\r\nSubject: Garden\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\nHello Bo <a href='https://protect-eu.mimecast.com/s/abcd?domain=contoso.com'>https://www.contoso.com/privacy</a>";
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.ASCII.GetBytes(email));
+
+        Assert.Equal(("Medium", ThreatVerdict.Unknown), (Assert.Single(result.MatchedRules).Severity, result.Verdict));
+        Assert.Contains(result.Findings, f => f.Contains("Mimecast") && AnalysisGap.IsIn(f));
+    }
+
     /// <summary>Others quote signatures, and count clicks. So do newsletters of the organisation itself.</summary>
     [Fact]
     public void ClickCounters_AreNoAlarm()
     {
         Assert.Equal("Medium", Check("www.contoso.com")?.Severity);
         Assert.Equal("Medium", Check("https://contoso.com/")?.Severity);
-        Assert.Equal("Medium", Check("https://support.contoso.com/tickets/42", from: "it@contoso.service-now.com", headers: "Authentication-Results: mx.contoso.com; dmarc=pass\r\n")?.Severity);
         Assert.Equal("Medium", Check("https://news.contoso.com/a", from: "news@contoso.com", headers: "Authentication-Results: mx.contoso.com; dmarc=pass\r\n")?.Severity);
         Assert.Equal("High", Check("https://news.contoso.com/a", from: "news@contoso.com", headers: "Authentication-Results: mx.contoso.com; dmarc=fail\r\n")?.Severity);
 

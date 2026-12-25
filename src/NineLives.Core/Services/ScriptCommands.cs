@@ -110,8 +110,17 @@ internal static partial class ScriptCommands
             // Someone can want one way of reading to take a command for a comment, but hardly both
             var rest = WithoutPowerShellComments(script);
             var lines = rest.Split('\n').ToHashSet(StringComparer.Ordinal);
-            var others = WithoutLines(WithoutBlocks(script)).Split('\n').Where(line => !lines.Contains(line));
+            var others = WithoutLines(WithoutBlocks(script)).Split('\n').Where(line => !lines.Contains(line) && !IsCommented(line));
             return $"{rest}\n{string.Join('\n', others)}";
+
+            // The usual comment behind a command, with nothing in front of it that could be read in two ways. Windows PowerShell
+            // even takes a dash for a quote, when the file does not say that it is UTF-8.
+            bool IsCommented(string line)
+            {
+                var sign = line.IndexOf(" #", StringComparison.Ordinal);
+                var front = sign < 0 ? string.Empty : line[..(sign + 1)];
+                return front.Length > 0 && Ascii.IsValid(front) && !front.AsSpan().ContainsAny("`{}") && front.Count(ch => ch == '"') % 2 == 0 && front.Count(ch => ch == '\'') % 2 == 0 && lines.Contains(front);
+            }
         }
 
         return WithoutLines(script);
@@ -140,6 +149,7 @@ internal static partial class ScriptCommands
     internal static string WithoutPowerShellComments(string script)
     {
         // These count as quotes as well, and each one ends a text that another one of its kind began
+        const int maxName = 300;
         const string doubleQuotes = "\"\u201C\u201D\u201E";
         const string singleQuotes = "'\u2018\u2019\u201A\u201B";
         var rest = new StringBuilder(script.Length);
@@ -157,7 +167,7 @@ internal static partial class ScriptCommands
             var end = script[at] switch
             {
                 '`' => at + 2,
-                '$' => at + 1 < script.Length && script[at + 1] == '{' && script.IndexOf('}', at) is var close and > 0 ? close + 1 : at + 1,
+                '$' => at + 1 < script.Length && script[at + 1] == '{' && script.IndexOf('}', at, Math.Min(maxName, script.Length - at)) is var close and > 0 ? close + 1 : at + 1,
                 '#' => EndOfComment(at, before),
                 _ => EndOfText(at, before, doubleQuotes.Contains(script[at], StringComparison.Ordinal) ? doubleQuotes : singleQuotes)
             };

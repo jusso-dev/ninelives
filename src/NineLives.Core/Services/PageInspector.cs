@@ -155,14 +155,19 @@ internal static partial class PageInspector
             words = ReadableText.Of(words);
             bool Says(Regex pattern) => pattern.IsMatch(html) || pattern.IsMatch(words);
             var (opensRunDialog, namesKeys, asksForProof) = (Says(RunDialog()), Says(PasteKeys()), Says(HumanCheck()));
-            var opensPrompt = opensRunDialog || (namesKeys && Says(OtherPrompt()));
-            if ((opensRunDialog && (namesKeys || asksForProof || Says(PasteWord()))) || (namesKeys && asksForProof))
+            var tellsToPaste = namesKeys || Says(PasteWord());
+            var (opensTerminal, opensFolder) = (Says(OtherPrompt()), Says(FolderPrompt()));
+            if ((opensRunDialog && (tellsToPaste || asksForProof)) || (asksForProof && tellsToPaste && (opensTerminal || opensFolder)) || (namesKeys && (asksForProof || Says(CheckLabel()))))
             {
                 Count(60, $"The page copies a command and tells the visitor to run it{(opensRunDialog ? " with Win+R" : string.Empty)}, a trick known as {ClickFix}.");
             }
-            else if (opensPrompt)
+            else if (opensRunDialog || (tellsToPaste && (opensFolder || asksForProof)))
             {
                 Count(30, "The page copies a command and explains how to open something that runs it. Instructions for computers do this, too.");
+            }
+            else if (asksForProof || (tellsToPaste && opensTerminal))
+            {
+                findings.Add($"The page copies a command for its visitor to run, so what that does {AnalysisGap.Marker}.");
             }
         }
 
@@ -279,13 +284,20 @@ internal static partial class PageInspector
     [GeneratedRegex(@"\b(?:paste|pasting|einf\u00FCgen|f\u00FCge\b[^.<>]{0,60}\bein|pega(?:r|lo)?|p\u00E9guelo|peguen?|coller|collez|incolla(?:re|te|lo)?|colar|cole|plak(?:ken)?|wklej|\u0432\u0441\u0442\u0430\u0432(?:\u044C|\u044C\u0442\u0435|\u0438\u0442\u044C))\b|\u7C98\u8D34|\u8CBC\u4E0A|\u8CBC\u308A\u4ED8\u3051|\uBD99\uC5EC\uB123\uAE30", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasteWord();
 
-    /// <summary>The menu that has a terminal, and the address bar of a folder, which starts programs as well.</summary>
-    [GeneratedRegex(@"\bwin(?:dows)?(?:<[^<>]{0,80}>|\s|&nbsp;|key|logo|button){0,8}(?:\+|and\b|&plus;|&#43;)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}X\b|\b(?:file|windows) explorer\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bwin(?:dows)?(?:<[^<>]{0,80}>|\s|&nbsp;|key|logo|button){0,8}(?:\+|and\b|&plus;|&#43;)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}X\b|\b(?:terminal|command prompt|command line|powershell window|console)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherPrompt();
 
+    /// <summary>The address bar of a folder starts programs as well.</summary>
+    [GeneratedRegex(@"\b(?:file|windows) explorer\b[^\r\n]{0,300}(?:\baddress bar\b|\b(?:ctrl|strg)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}L\b|\balt(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}D\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FolderPrompt();
+
     /// <summary>Said to the visitor. Descriptions of such checks speak about "a visitor".</summary>
-    [GeneratedRegex(@"\b(?:verify|prove|confirm)(?:ing)?\b(?: that)? you(?: are|'re|\u2019re|&#39;re)(?: not)?(?: an?)? (?:real )?(?:human|person|robot|bot)\b|\bI(?: am|'m|\u2019m|&#39;m) not a robot\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:verify|prove|confirm|check)(?:ing)?\b(?: that| if| whether)? you(?: are|'re|\u2019re|&#39;re)(?: not)?(?: an?)? (?:real )?(?:human|person|robot|bot)\b|\bhuman verification\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HumanCheck();
+
+    /// <summary>Also in the documentation of the check that shows it.</summary>
+    [GeneratedRegex(@"\bI(?: am|'m|\u2019m|&#39;m) not a robot\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CheckLabel();
 
     [GeneratedRegex(@"clipboard\s*\.\s*write|execCommand\s*\(\s*['""]copy|clipboardData", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ClipboardWrite();

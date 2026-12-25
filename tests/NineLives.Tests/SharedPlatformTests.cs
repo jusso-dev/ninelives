@@ -31,6 +31,12 @@ public sealed class SharedPlatformTests
     [InlineData("evil.onmicrosoft.com")]
     [InlineData("evil.zendesk.com")]
     [InlineData("evil.wordpress.com")]
+    [InlineData("garden.squarespace.com")]
+    [InlineData("garden.free.fr")]
+    [InlineData("c-24-1-2-3.hsd1.il.comcast.net")]
+    [InlineData("evil.garden.gov.uk")]
+    [InlineData("evil.eastus.cloudapp.azure.com")]
+    [InlineData("a1b2c3.execute-api.us-east-1.amazonaws.com")]
     [InlineData("evil.vercel.app")]
     [InlineData("google.evil.example")]
     public void SiteOfOneCustomer_CanBeBlocked(string host)
@@ -59,6 +65,21 @@ public sealed class SharedPlatformTests
         Assert.Contains($"https://{host}/a", DefenderHuntingQuery.Build([new(IocType.Url, $"https://{host}/a?b=1", host)], new SsrfGuard(), policy));
     }
 
+    /// <summary>Anyone can have the name of the organisation at a hoster, and a short name is that of something else there.</summary>
+    [Theory]
+    [InlineData("contoso.com.au", "contoso.pages.dev")]
+    [InlineData("contoso.com.au", "contoso-my.workers.dev")]
+    [InlineData("contoso.com.au", "contoso.azurewebsites.net")]
+    [InlineData("contoso.com.au", "contoso.s3.amazonaws.com")]
+    [InlineData("drive.com.au", "drive.google.com/file/d/abc")]
+    public void OwnNameAtAHoster_CanBeBlocked(string own, string site)
+    {
+        var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions { ProtectedDomains = [own] }), Options.Create(new SentinelOptions()));
+
+        Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, $"https://{site}{(site.Contains('/') ? string.Empty : "/")}", site)));
+        Assert.NotNull(DefenderHuntingQuery.Build([new(IocType.Url, $"https://{site}{(site.Contains('/') ? string.Empty : "/login")}", site)], new SsrfGuard(), policy));
+    }
+
     /// <summary>They get into a case with the address of a sender or with a link at the end of an email.</summary>
     [Theory]
     [InlineData("gmail.com")]
@@ -70,6 +91,10 @@ public sealed class SharedPlatformTests
     [InlineData("vercel.app")]
     [InlineData("co.uk")]
     [InlineData("www.wordpress.com")]
+    [InlineData("webmail.t-online.de")]
+    [InlineData("contoso.crm6.dynamics.com")]
+    [InlineData("www.gov.uk")]
+    [InlineData("my.gov.au")]
     public void SiteOfEverydayUse_IsNotBlocked(string host)
     {
         Assert.NotNull(Policy.GetRefusal(new ExtractedIoc(IocType.Domain, host, host)));

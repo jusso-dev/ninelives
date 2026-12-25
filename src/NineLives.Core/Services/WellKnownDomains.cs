@@ -33,22 +33,38 @@ public static partial class WellKnownDomains
     [
         // Mailboxes
         "gmail.com", "googlemail.com", "hotmail.com", "hotmail.co.uk", "hotmail.fr", "outlook.de", "outlook.fr", "msn.com", "yahoo.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.de", "yahoo.fr", "ymail.com", "icloud.com", "me.com", "mac.com",
-        "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "gmx.com", "web.de", "t-online.de", "freenet.de", "mail.com", "mail.ru", "yandex.ru", "yandex.com", "zoho.com", "fastmail.com", "tutanota.com",
-        "orange.fr", "free.fr", "laposte.net", "libero.it", "bigpond.com", "optusnet.com.au", "btinternet.com", "comcast.net", "verizon.net", "att.net", "qq.com", "163.com", "naver.com",
+        "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "gmx.com", "web.de", "mail.com", "mail.ru", "yandex.ru", "yandex.com", "fastmail.com", "tutanota.com",
+        "qq.com", "163.com", "naver.com",
 
         // Pages, forms, files and short links of many authors
-        "medium.com", "substack.com", "wordpress.com", "wordpress.org", "tumblr.com", "weebly.com", "blogger.com", "notion.so", "canva.com", "typeform.com", "jotform.com", "surveymonkey.com", "forms.gle", "goo.gl", "youtu.be", "maps.app.goo.gl",
+        "wordpress.org", "surveymonkey.com", "forms.gle", "goo.gl", "youtu.be", "maps.app.goo.gl",
         "tinyurl.com", "t.co", "lnkd.in", "ow.ly", "buff.ly", "is.gd", "cutt.ly", "rebrand.ly", "t.ly", "aka.ms", "1drv.ms", "linktr.ee", "wetransfer.com", "we.tl", "mediafire.com", "mega.nz", "scribd.com", "issuu.com", "docsend.com",
-        "pastebin.com", "archive.org", "archive.ph", "translate.goog", "reddit.com", "redd.it", "quora.com", "pinterest.com", "tiktok.com", "vimeo.com", "flickr.com", "imgur.com", "telegram.org", "t.me", "discord.com", "discordapp.com",
-        "trello.com", "evernote.com", "figma.com", "miro.com", "sourceforge.net", "stackoverflow.com", "stackexchange.com", "npmjs.com", "npmjs.org", "pypi.org", "nuget.org", "docker.com", "docker.io", "hub.docker.com",
+        "pastebin.com", "archive.org", "archive.ph", "reddit.com", "redd.it", "quora.com", "pinterest.com", "tiktok.com", "vimeo.com", "flickr.com", "imgur.com", "telegram.org", "t.me", "discord.com", "discordapp.com",
+        "trello.com", "evernote.com", "figma.com", "miro.com", "stackoverflow.com", "stackexchange.com", "npmjs.com", "npmjs.org", "pypi.org", "nuget.org", "docker.com", "docker.io", "hub.docker.com",
 
         // Services and networks behind other sites
-        "cloud.microsoft", "microsoft365.com", "sharepointonline.com", "live.net", "office365.us", "msftconnecttest.com", "msftncsi.com", "googletagmanager.com", "google-analytics.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "cloud.microsoft", "dynamics.com", "powerbi.com", "powerapps.com", "powerautomate.com", "onenote.com", "onenote.net", "svc.ms", "gfx.ms", "s-microsoft.com", "microsoftedge.com", "azureml.ms", "recaptcha.net", "googlevideo.com", "gvt2.com", "withgoogle.com",
+        "atlassian.com", "bitbucket.org", "statuspage.io", "force.com", "slack-edge.com", "slackb.com", "zoomgov.com", "mimecastprotect.com", "duosecurity.com", "crowdstrike.com", "okta-emea.com", "oktacdn.com", "servicenow.com", "workday.com",
+        "adobe.io", "dropboxusercontent.com", "github.dev", "microsoft.us", "azure.us", "windows365.com", "yammer.com", "sway.com", "msecnd.net", "aspnetcdn.com", "msidentity.com", "msedge.net", "msocdn.com", "msftauthimages.net", "sfx.ms", "aadcdn.ms",
+        "aadrm.com", "clarity.ms", "youtube-nocookie.com", "chrome.com", "android.com", "jira.com", "atl-paas.net", "tableau.com", "onelogin.com", "pingidentity.com", "1password.com", "lastpass.com", "bitwarden.com", "successfactors.com", "ariba.com",
+        "concursolutions.com", "netsuite.com", "sage.com", "adp.com", "paychex.com", "gusto.com", "quickbooks.com", "datev.de", "asana.com", "monday.com", "airtable.com", "smartsheet.com", "mailgun.org", "barracudanetworks.com", "sophos.com", "trendmicro.com",
+        "microsoft365.com", "sharepointonline.com", "live.net", "office365.us", "msftconnecttest.com", "msftncsi.com", "googletagmanager.com", "google-analytics.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "mzstatic.com", "gravatar.com", "typekit.net", "fontawesome.com", "jquery.com", "bootstrapcdn.com", "unpkg.com", "akamaized.net", "edgekey.net", "edgesuite.net", "fbcdn.net", "twimg.com", "licdn.com", "ytimg.com", "ggpht.com", "gvt1.com",
-        "sendgrid.net", "sendgrid.com", "list-manage.com", "mailchimp.com", "mandrillapp.com", "mailchimpapp.net", "hubspot.com", "hubspotemail.net", "constantcontact.com", "rs6.net", "exacttarget.com", "awstrack.me", "mimecast.com",
-        "proofpoint.com", "urldefense.com", "stripe.com", "shopify.com", "squarespace.com", "wix.com", "godaddy.com", "webex.com", "cisco.com", "zoom.com", "teamviewer.com", "oracle.com", "sap.com", "ibm.com", "vmware.com", "intuit.com",
+        "sendgrid.com", "mailchimp.com", "mandrillapp.com", "mailchimpapp.net", "hubspot.com", "constantcontact.com", "rs6.net", "mimecast.com",
+        "proofpoint.com", "urldefense.com", "stripe.com", "godaddy.com", "cisco.com", "zoom.com", "teamviewer.com", "oracle.com", "sap.com", "ibm.com", "vmware.com", "intuit.com",
         "xero.com", "mozilla.org", "mozilla.com", "firefox.com", "ubuntu.com", "debian.org", "python.org", "spotify.com", "ebay.com", "ebay.co.uk", "ebay.de", "booking.com", "airbnb.com", "uber.com", "ups.com", "visa.com", "mastercard.com",
+        "www.gov.uk", "hmrc.gov.uk", "tax.service.gov.uk", "www.nhs.uk", "nhs.net", "my.gov.au", "ato.gov.au", "servicesaustralia.gov.au", "asic.gov.au", "abr.gov.au", "irs.gov", "usa.gov", "login.gov", "elster.de",
+        "commbank.com.au", "westpac.com.au", "anz.com", "anz.com.au", "nab.com.au", "hsbc.com", "hsbc.co.uk", "barclays.co.uk", "lloydsbank.co.uk", "natwest.com", "sparkasse.de", "deutsche-bank.de", "commerzbank.de", "bankofamerica.com",
+        "citi.com", "americanexpress.com", "service.gov.uk", "service.nsw.gov.au", "business.gov.au", "health.gov.au", "bom.gov.au", "auspost.com.au", "royalmail.com", "deutschepost.de", "telstra.com", "telstra.com.au", "myob.com", "deepl.com", "openai.com", "chatgpt.com", "claude.ai", "anthropic.com",
         "bbc.co.uk", "bbc.com", "cnn.com", "nytimes.com", "theguardian.com"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    // Here, the sites in front of the name belong to customers and authors, apart from a few
+    private static readonly FrozenSet<string> WithCustomers = FrozenSet.ToFrozenSet(
+    [
+        "medium.com", "substack.com", "wordpress.com", "tumblr.com", "weebly.com", "blogger.com", "notion.so", "canva.com", "typeform.com", "jotform.com", "sourceforge.net", "translate.goog", "list-manage.com", "sendgrid.net", "exacttarget.com",
+        "awstrack.me", "hubspotemail.net", "shopify.com", "squarespace.com", "wix.com", "webex.com", "zoho.com", "t-online.de", "freenet.de", "orange.fr", "free.fr", "laposte.net", "libero.it", "bigpond.com", "optusnet.com.au", "btinternet.com",
+        "comcast.net", "verizon.net", "att.net", "zendesk.com", "service-now.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // Anyone can put pages, files and programs there, and phishing pages often are
@@ -81,8 +97,8 @@ public static partial class WellKnownDomains
     public static bool IsUsedByMany(string host)
     {
         host = host.Trim().TrimEnd('.');
-        return Contains(host) || (!IsSiteOfCustomer(host) && (IsWithin(host, Everyday) || BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(host)))) ||
-            (host.Count(ch => ch == '.') == 1 && PublicSuffixes.Contains(host));
+        return Contains(host) || IsWithin(host, Everyday) || BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(host)) && !IsSiteOfCustomer(host) ||
+            WithCustomers.Contains(host) || (SiteOfPlatform().IsMatch(host) && IsWithin(host, WithCustomers)) || (host.Count(ch => ch == '.') == 1 && PublicSuffixes.Contains(host));
     }
 
     /// <summary>True for a site that many use and whose owner answers for what is there.</summary>
@@ -102,11 +118,11 @@ public static partial class WellKnownDomains
     }
 
     /// <summary>True for a site whose first part was chosen by a customer of the platform.</summary>
-    public static bool IsSiteOfCustomer(string host) => SiteOfCustomer().IsMatch(host) && !SiteOfPlatform().IsMatch(host);
+    public static bool IsSiteOfCustomer(string host) => SiteOfCustomer().IsMatch(host) && !(SiteOfPlatform().IsMatch(host) && IsWithin(host, WithCustomers));
 
     /// <summary>
     /// True for the domains of the organisation and for its sites on platforms, such as "contoso.zendesk.com" and
-    /// "contoso-my.sharepoint.com" when "contoso.com" is one of its domains.
+    /// "contoso-my.sharepoint.com" when "contoso.com" is one of its domains. Not at hosters, where attackers use such names.
     /// </summary>
     public static bool IsOfOrganisation(string host, IReadOnlyCollection<string> ownDomains)
     {
@@ -115,7 +131,7 @@ public static partial class WellKnownDomains
             return true;
         }
 
-        var name = IsWithin(host, Roots) && !IsInfrastructure(host) ? NameOnPlatform().Match(host).Groups[1].Value : string.Empty;
+        var name = NameOfTenant().Match(host).Groups[1].Value;
         return name.Length > 0 && ownDomains.Any(domain => name.Equals(PhishingInspector.GetRegistrableDomain(domain.Trim().Trim('.')).Split('.')[0], StringComparison.OrdinalIgnoreCase));
     }
 
@@ -135,15 +151,15 @@ public static partial class WellKnownDomains
         });
     }
 
-    [GeneratedRegex(@"[\w-]\.(?:pages\.dev|workers\.dev|github\.io|azurewebsites\.net|azurefd\.net|cloudfront\.net|onmicrosoft\.com|zendesk\.com|service-now\.com|wordpress\.com|tumblr\.com|substack\.com|weebly\.com|typeform\.com|translate\.goog|(?:blob|z\d{1,3}\.web)\.core\.windows\.net|s3(?:-[\w-]{1,40})?(?:\.[\w-]{1,40}){0,2}\.amazonaws\.com)\.?$",
+    [GeneratedRegex(@"[\w-]\.(?:pages\.dev|workers\.dev|github\.io|azurewebsites\.net|azurefd\.net|cloudfront\.net|onmicrosoft\.com|zendesk\.com|service-now\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net|[\w-]{1,40}\.cloudapp\.azure\.com|execute-api\.[\w-]{1,40}\.amazonaws\.com|s3(?:-[\w-]{1,40})?(?:\.[\w-]{1,40}){0,2}\.amazonaws\.com)\.?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SiteOfCustomer();
 
-    [GeneratedRegex(@"^(?:www|support|help|login|signon|status|developer|docs|community|hi|admin|form|api|public-api|widgets|wp|s\d|i\d|v\d|assets|static|files|en|pages)\.(?:zendesk|service-now|wordpress|tumblr|substack|weebly|typeform)\.com\.?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:www\d?|support|help|login|signin|signon|sso|auth|accounts?|my|status|developers?|docs|community|hi|admin|forms?|api|public-api|widgets|wp|s\d|i\d|v\d|assets?|static|cdn|files|images?|img|en|pages|app|web|mail|webmail|email|smtp|imap|pop3?|mx|secureimap|securesmtp|securepop|click|links?|track(?:ing)?|url\d+|fonts?|media|blog|news)\.[^.]+\.[^.]+(?:\.[^.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SiteOfPlatform();
 
-    [GeneratedRegex(@"^([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.", RegexOptions.CultureInvariant)]
-    private static partial Regex NameOnPlatform();
+    [GeneratedRegex(@"^([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|onmicrosoft\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|(?:enterprise\.)?slack\.com|my\.salesforce\.com)\.?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NameOfTenant();
 
     /// <summary>Behind the name, SharePoint writes what the site is for, as in "contoso-my".</summary>
     [GeneratedRegex(@"^(?!(?:www|login|help|support|status|app|docs|developer|community|api|files|join|my)\.)(?:[\w-]+\.)*?([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|(?:enterprise\.)?slack\.com|my\.salesforce\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net)\.?$",

@@ -114,8 +114,8 @@ public sealed class SentinelIntegrationTests
     public void Comment_TellsContactFromReceipt()
     {
         static DefenderSighting Seen(string source, string? device, string user, int day) => new(source, device, user, "x", 1, null, new DateTimeOffset(2026, 12, day, 0, 0, 0, TimeSpan.Zero));
-        static string Comment(DefenderSighting[] sightings, DefenderSkippedIndicator[]? skipped = null) => SentinelSoarClient.BuildIncidentCommentMarkdown(
-            MaliciousCase() with { Exposure = new DefenderExposure(DateTimeOffset.UtcNow, "a", 30, 0, 0, false, sightings, NotSearched: skipped) }, "https://soar.contoso.net");
+        static string Comment(DefenderSighting[] sightings, DefenderSkippedIndicator[]? skipped = null, bool isTruncated = false) => SentinelSoarClient.BuildIncidentCommentMarkdown(
+            MaliciousCase() with { Exposure = new DefenderExposure(DateTimeOffset.UtcNow, "a", 30, 0, 0, isTruncated, sightings, NotSearched: skipped) }, "https://soar.contoso.net");
         var received = Enumerable.Range(0, 20).Select(i => Seen("Link in email", null, $"user{i}@contoso.com", 20)).ToArray();
 
         var comment = Comment([.. received, Seen("Link in email", null, "ANA@contoso.com", 20), Seen("Link clicked", null, "ana@contoso.com", 1), Seen("Network connection", "PC-1", "ana@contoso.com", 2)],
@@ -128,6 +128,11 @@ public sealed class SentinelIntegrationTests
         Assert.Contains("Not searched: 2 (shared platform), 1 (found harmless)", comment);
 
         Assert.Contains("Nobody opened a link", Comment(received));
+        Assert.Contains("No contact among the 20 results", Comment(received, isTruncated: true));
+        Assert.Contains("- **1 device(s)** and **1 user(s)** had contact", Comment([.. received, Seen("Network connection", "PC-1", "ana@contoso.com", 2)], isTruncated: true));
+        Assert.Contains("**at least 20 user(s)** only received", Comment(received, isTruncated: true));
+        Assert.Contains("names neither the device nor the user", Comment([.. received, new DefenderSighting("Link clicked", null, null, "x", 1, null, null)]));
+        Assert.Contains("**1 device(s)** and **0 user(s)** had contact", Comment([new DefenderSighting("Something new", "PC-1", null, "x", 1, null, null)]));
         Assert.Contains("No matches for the indicators that were searched.", Comment([]));
     }
 

@@ -516,14 +516,16 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             }
             else
             {
-                var atLeast = exposure.Truncated ? "at least " : string.Empty;
-                var (devices, users, onlyReceived) = exposure.CountContacts();
-                sb.AppendLine(devices + users > 0
-                    ? $"- **{atLeast}{devices} device(s)** and **{atLeast}{users} user(s)** had contact: opened a link, connected, or have the file."
-                    : "- Nobody opened a link, connected, or has the file.");
+                var (rows, devices, users, onlyReceived) = exposure.CountContacts();
+
+                // Those with contact come first, so the list is complete as soon as it has someone else
+                var atLeast = exposure.Truncated && rows == exposure.Sightings.Count ? "at least " : string.Empty;
+                sb.AppendLine(rows == 0 ? exposure.Truncated ? $"- No contact among the {exposure.Sightings.Count} results that were kept." : "- Nobody opened a link, connected, or has the file, as far as Defender shows."
+                    : devices + users == 0 ? "- Someone opened a link, connected, or has the file, but Defender names neither the device nor the user."
+                    : $"- **{atLeast}{devices} device(s)** and **{atLeast}{users} user(s)** had contact: opened a link, connected, or have the file.");
                 if (onlyReceived > 0)
                 {
-                    sb.AppendLine($"- **{atLeast}{onlyReceived} user(s)** only received an email with one of these indicators.");
+                    sb.AppendLine($"- **{(exposure.Truncated ? "at least " : string.Empty)}{onlyReceived} user(s)** only received an email with one of these indicators.");
                 }
 
                 foreach (var sighting in exposure.MostUrgentFirst().Take(10))

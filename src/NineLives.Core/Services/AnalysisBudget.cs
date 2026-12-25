@@ -40,7 +40,7 @@ internal sealed class AnalysisBudget
 }
 
 /// <summary>What the analysis could not see. A file with such a finding is never called benign.</summary>
-internal static class AnalysisGap
+public static class AnalysisGap
 {
     /// <summary>Every such finding ends like this. The console also looks for it to list what was not checked.</summary>
     public const string Marker = "may have been missed";

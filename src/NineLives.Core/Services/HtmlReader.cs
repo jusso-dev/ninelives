@@ -49,6 +49,7 @@ internal static partial class HtmlReader
         string? openLink = null;
         string? hiddenElement = null;
         var hiddenDepth = 0;
+        var hasHiddenText = false;
         var styles = new StringBuilder();
         var inner = new StringBuilder();
         var innerLimit = MaxInnerLength + 2L * html.Length;
@@ -58,13 +59,14 @@ internal static partial class HtmlReader
         {
             if (openLink is not null)
             {
-                Add(openLink, linkText.ToString(), fullLinkText.Length > linkText.Length ? fullLinkText.ToString() : null);
+                Add(openLink, linkText.ToString(), hasHiddenText ? fullLinkText.ToString() : null);
                 openLink = null;
             }
 
             linkText.Clear();
             fullLinkText.Clear();
             hiddenElement = null;
+            hasHiddenText = false;
         }
 
         // An address with something invisible in the middle still looks like one
@@ -159,10 +161,11 @@ internal static partial class HtmlReader
                     {
                         text.Append(run);
                     }
-                    else if (fullLinkText.Length < MaxLinkText)
+                    else
                     {
-                        fullLinkText.Append(run);
-                        linkText.Append(hiddenElement is null ? run : string.Empty);
+                        hasHiddenText |= hiddenElement is not null;
+                        linkText.Append(hiddenElement is null && linkText.Length < MaxLinkText ? run : string.Empty);
+                        fullLinkText.Append(fullLinkText.Length < MaxLinkText ? run : string.Empty);
                     }
                 }
 

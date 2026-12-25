@@ -59,8 +59,7 @@ public sealed class DefenderClient : IDefenderClient
     {
         EnsureEnabled();
         var lookbackDays = Math.Clamp(_options.HuntLookbackDays, 1, 30);
-        var harmless = DefenderHuntingQuery.FindHarmless(investigationCase);
-        var searched = investigationCase.ExtractedIocs.Except(harmless).ToList();
+        var (searched, harmless) = DefenderHuntingQuery.Choose(investigationCase, _indicatorPolicy);
         DefenderExposure Result(IReadOnlyList<DefenderSighting> sightings, bool truncated = false, string? error = null) => new(
             HuntedAtUtc: DateTimeOffset.UtcNow,
             HuntedBy: actor,

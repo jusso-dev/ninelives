@@ -13,43 +13,44 @@ namespace NineLives.Orchestrator.Defender;
 /// </summary>
 internal static class DefenderHuntingQuery
 {
+    private const string OverTheLimit = "more than one search can take";
     private const string OwnSite = "belongs to your organisation";
     public const int MaxRows = 200;
     private const int MaxTermsPerKind = 100;
 
     /// <summary>
-    /// The indicators that were found to be harmless, as soon as there is something else to search for. Everybody has opened a
-    /// link in the signature of a colleague and has the picture in it, and these would count as people who are affected.
+    /// The indicators in the order in which they matter, and those to leave out because they are harmless and everybody has
+    /// them, such as a page of the organisation that a signature links to and the logo next to it. All others stay, because
+    /// what looks harmless can be a page that was not ready yet, or one that shows something else to a scanner.
     /// </summary>
-    public static IReadOnlyList<ExtractedIoc> FindHarmless(InvestigationCase investigationCase)
+    public static (IReadOnlyList<ExtractedIoc> Searched, IReadOnlyList<ExtractedIoc> Harmless) Choose(InvestigationCase investigationCase, IIndicatorPolicy indicatorPolicy)
     {
-        static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : url;
         static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
+        static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : url;
         var (pages, files) = (investigationCase.PhishingInspections, investigationCase.ArtifactAnalyses);
-        var reported = (investigationCase.CyberbroReport?.EngineResults ?? []).Where(e => IsBad(e.Verdict)).Select(e => e.Indicator).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (reported.Count == 0 && !pages.Any(p => IsBad(p.Verdict)) && !files.Any(f => IsBad(f.Verdict)))
+        var bad = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bad.UnionWith((investigationCase.CyberbroReport?.EngineResults ?? []).Where(e => IsBad(e.Verdict)).Select(e => e.Indicator));
+        bad.UnionWith(pages.Where(p => IsBad(p.Verdict)).SelectMany(p => p.RedirectChain.Append(p.OriginalUrl).Append(p.FinalUrl ?? p.OriginalUrl)));
+        bad.UnionWith(files.Where(f => IsBad(f.Verdict)).SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }));
+        bad.UnionWith(bad.Select(HostOf).ToList());
+        var ordered = investigationCase.ExtractedIocs.OrderBy(ioc => bad.Contains(ioc.Value) || (ioc.Type == IocType.Url && bad.Contains(HostOf(ioc.Value))) ? 0 : 1).ToList();
+        if (bad.Count == 0)
         {
-            return [];
+            return (ordered, []);
         }
 
-        static HashSet<string> HostsOf(IEnumerable<PhishingInspectionResult> pages) => pages.SelectMany(p => new[] { p.OriginalUrl, p.FinalUrl ?? p.OriginalUrl }).Select(HostOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var hosts = HostsOf(pages.Where(p => p.Verdict == ThreatVerdict.Benign));
-        hosts.ExceptWith(HostsOf(pages.Where(p => p.Verdict != ThreatVerdict.Benign)));
-        static HashSet<string> HashesOf(IEnumerable<StaticArtifactAnalysisResult> files) => files.SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var hashes = HashesOf(files.Where(f => f.Verdict == ThreatVerdict.Benign));
-        hashes.ExceptWith(HashesOf(files.Where(f => f.Verdict != ThreatVerdict.Benign)));
-        return investigationCase.ExtractedIocs.Where(ioc => !reported.Contains(ioc.Value) && ioc.Type switch
-        {
-            IocType.Url or IocType.Domain => hosts.Contains(HostOf(ioc.Value)),
-            IocType.Sha256 or IocType.Sha1 or IocType.Md5 => hashes.Contains(ioc.Value),
-            _ => false
-        }).ToList();
+        // A picture can be the code that the email asks to scan
+        var pictures = files.Any(f => f.Email is not null && f.Findings.Any(AnalysisGap.IsIn)) ? [] : files.Where(f => f is { Verdict: ThreatVerdict.Benign, DetectedFileType: "Image" }).SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 });
+        var harmless = pages.Where(p => p.Verdict == ThreatVerdict.Benign && IsUsedByAll(HostOf(p.OriginalUrl), indicatorPolicy)).Select(p => p.OriginalUrl).Concat(pictures).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        harmless.ExceptWith(bad);
+        return (ordered.Where(ioc => !harmless.Contains(ioc.Value)).ToList(), ordered.Where(ioc => harmless.Contains(ioc.Value)).ToList());
     }
 
     /// <summary>Lists the indicators <see cref="Build"/> leaves out, with the reason.</summary>
     public static List<DefenderSkippedIndicator> Skipped(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy, IIndicatorPolicy indicatorPolicy)
     {
         var skipped = new List<DefenderSkippedIndicator>();
+        var taken = new[] { IocType.Sha256, IocType.Sha1, IocType.Md5, IocType.IpAddress }.SelectMany(type => Values([.. iocs.Where(ioc => ioc.Type != IocType.IpAddress || IsPublicAddress(ioc.Value, addressPolicy))], type)).Concat(WebTerms(iocs, indicatorPolicy)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var ioc in iocs)
         {
             var reason = ioc.Type switch
@@ -59,6 +60,8 @@ internal static class DefenderHuntingQuery
                 IocType.Domain when indicatorPolicy.IsProtectedHost(ioc.Value) => OwnSite,
                 IocType.Domain when WellKnownDomains.IsUsedByMany(ioc.Value) => "shared platform",
                 IocType.Url when WebTerm(ioc.Value, indicatorPolicy) is null => Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) && indicatorPolicy.IsProtectedHost(uri.SafeHost()) ? OwnSite : "shared platform",
+                IocType.Url when !taken.Contains(WebTerm(ioc.Value, indicatorPolicy)!) => OverTheLimit,
+                not IocType.Url when !taken.Contains(ioc.Value.Trim()) => OverTheLimit,
                 _ => null
             };
             if (reason is not null)
@@ -76,9 +79,7 @@ internal static class DefenderHuntingQuery
         var sha256 = Values(iocs, IocType.Sha256);
         var sha1 = Values(iocs, IocType.Sha1);
         var md5 = Values(iocs, IocType.Md5);
-        var ips = Values(iocs, IocType.IpAddress)
-            .Where(ip => IsPublicAddress(ip, addressPolicy))
-            .ToList();
+        var ips = Values([.. iocs.Where(ioc => ioc.Type == IocType.IpAddress && IsPublicAddress(ioc.Value, addressPolicy))], IocType.IpAddress);
         var webTerms = WebTerms(iocs, indicatorPolicy);
 
         var legs = new List<string>();
@@ -146,7 +147,7 @@ internal static class DefenderHuntingQuery
             .Append("union isfuzzy=true\n")
             .AppendJoin(",\n", legs)
             .Append("\n| summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by Source, Device, User, Indicator")
-            .Append("\n| extend HadContact = Source in (").AppendJoin(", ", DefenderExposure.ContactSources.Select(s => $"\"{s}\"")).Append(')')
+            .Append("\n| extend HadContact = Source !in (").AppendJoin(", ", DefenderExposure.ReceiptSources.Select(s => $"\"{s}\"")).Append(')')
             .Append("\n| sort by HadContact desc, LastSeen desc\n| take ").Append(MaxRows + 1).Append("\n| project-away HadContact")
             .ToString();
     }
@@ -167,8 +168,8 @@ internal static class DefenderHuntingQuery
     private static bool IsUsedByAll(string host, IIndicatorPolicy indicatorPolicy) => WellKnownDomains.IsUsedByMany(host) || indicatorPolicy.IsProtectedHost(host);
 
     private static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
-        Values(iocs, IocType.Domain).Where(domain => !IsUsedByAll(domain, indicatorPolicy))
-            .Concat(Values(iocs, IocType.Url).Select(url => WebTerm(url, indicatorPolicy)).OfType<string>())
+        iocs.Where(ioc => ioc.Type is IocType.Domain or IocType.Url).Select(ioc => ioc.Value.Trim())
+            .Select(value => value.Contains("://", StringComparison.Ordinal) ? WebTerm(value, indicatorPolicy) : value.Length == 0 || IsUsedByAll(value, indicatorPolicy) ? null : value).OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(MaxTermsPerKind)
             .ToList();

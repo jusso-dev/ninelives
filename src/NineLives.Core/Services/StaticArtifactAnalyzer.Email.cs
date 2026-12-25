@@ -51,9 +51,10 @@ public sealed partial class StaticArtifactAnalyzer
         var shares = html.Shares.Concat(html.Links.Select(l => l.Target)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))
             .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
+        var unclear = new List<string>();
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), ours).ToList(), []))
-            .Concat(steps.Run(() => CheckLinks(links, ours, authentication.Contains("dmarc=pass", StringComparison.Ordinal) ? DomainOf(sender.Address) : null).ToList(), []))
+            .Concat(steps.Run(() => CheckLinks(links, ours, authentication.Contains("dmarc=pass", StringComparison.Ordinal) ? DomainOf(sender.Address) : null, unclear).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
             .Concat(CheckForm(html))
@@ -71,6 +72,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
+        findings.AddRange(unclear.Distinct(StringComparer.Ordinal).Take(1));
         var ownScore = matches.Sum(match => ScoreOf(match.Severity));
         var reasons = new List<RiskReason>();
         if (matches.Count(match => match.RuleId.StartsWith("NL-MAIL-", StringComparison.Ordinal) && match.Severity == "High") > 1)
@@ -248,7 +250,8 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     /// <param name="confirmedSender">The domain of the sender, when the receiving server found that the message is from there.</param>
-    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links, IReadOnlyCollection<string> ownDomains, string? confirmedSender)
+    /// <param name="unclear">Gets what cannot be found out about a link.</param>
+    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links, IReadOnlyCollection<string> ownDomains, string? confirmedSender, List<string> unclear)
     {
         const int maxText = 300;
         const int maxAddress = 500;
@@ -276,9 +279,15 @@ public sealed partial class StaticArtifactAnalyzer
                 // The address of the organisation alone is in the signatures that others quote, with links that count clicks. Its
                 // newsletters count them as well, and some of its pages are on a platform.
                 var isOwnPage = WellKnownDomains.IsWithin(shown.Value, ownDomains) && !ownDomains.Contains(HomePage().Replace(address, "$1"), StringComparer.OrdinalIgnoreCase) &&
-                    !(confirmedSender is not null && WellKnownDomains.IsOfOrganisation(confirmedSender, [PhishingInspector.GetRegistrableDomain(shown.Value)])) &&
-                    !WellKnownDomains.IsOfOrganisation(host, ownDomains) &&
-                    !(LinkWrappers.NamedDomain(target) is { } named && WellKnownDomains.HaveSameOwner(shown.Value, named));
+                    !(confirmedSender is not null && WellKnownDomains.HaveSameOwner(confirmedSender, shown.Value)) &&
+                    !WellKnownDomains.IsOfOrganisation(host, ownDomains);
+                if (isOwnPage && LinkWrappers.NamedDomain(target) is { } named && WellKnownDomains.HaveSameOwner(shown.Value, named))
+                {
+                    // Anyone can write another domain there
+                    isOwnPage = false;
+                    unclear.Add($"Mimecast has replaced a link to '{shown.Value}' and tells only the domain behind it, so where it leads {AnalysisGap.Marker}.");
+                }
+
                 deceptive.Add($"{shown.Value} opens {host}");
                 namesKnownSite |= isOwnPage || WellKnownDomains.Contains(shown.Value);
                 break;

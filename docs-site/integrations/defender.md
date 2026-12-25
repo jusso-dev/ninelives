@@ -40,7 +40,7 @@ Open a case, choose **Response**, then **Search Defender** (`defender:hunt`). Ni
 Incidents ingested from Sentinel are searched automatically, and the incident comment states how many devices and users had contact, because they opened a link, connected or have the file, and how many only received an email.
 
 ::: warning "No matches found" is not proof of safety
-Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. As soon as a case has something suspicious, links and files that were found harmless are left out, such as the logo in a signature. The result lists anything that was not searched.
+Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. As soon as a case has something suspicious, pages found harmless on these sites are left out, and so are harmless pictures, because signatures have both. Everything else is searched, also what looks harmless, because a phishing page can show something else to a scanner. The result lists anything that was not searched.
 :::
 
 ## 4. Block an indicator

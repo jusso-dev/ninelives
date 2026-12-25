@@ -336,7 +336,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return matches;
         }
 
-        AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null).ToList(), [])]);
+        AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);
         findings.AddRange(office.Notes);
 
         // What is only there when the words are put together again was meant to stay unnoticed
