@@ -31,7 +31,7 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 Active cases are ordered by unassigned, highest risk, severity, then oldest, so an untouched case does not sink. Closed cases show the latest change first.
 
 ### Table Columns Explained
-- **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also shows the indicator or file that it found. On a phone, the number is shown only in the open case.
+- **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also looks at the senders and subjects of emails, and at who reported them, and shows the indicator, sender or file that it found. On a phone, the number is shown only in the open case.
 - **Severity**: `High`, `Medium`, `Low` or `Informational`, from Sentinel or the analyst.
 - **Verdict**: Colour-coded semantic pill (`Malicious` red, `Suspicious` amber, `Benign` green, `Unknown` neutral).
 - **Risk Score**: Inline progress meter (`0/100` to `100/100`: red ≥ 60, amber ≥ 25, neutral below, like the verdict).

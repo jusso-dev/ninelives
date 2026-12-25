@@ -101,7 +101,7 @@ public sealed record CaseSummary(
     /// <summary>The newest note of a person, shortened.</summary>
     public string? LastNote { get; init; }
 
-    /// <summary>The indicator that the search found, exactly or as a part of it.</summary>
+    /// <summary>The indicator, or the sender of an email, that the search found, exactly or as a part of it.</summary>
     public string? MatchedIndicator { get; init; }
 
     /// <summary>The name of a file in the case that the search found.</summary>

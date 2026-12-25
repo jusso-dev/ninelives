@@ -194,6 +194,11 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(2, (await SameEmailAsync(analyst, written.CaseId)).Cases.Count);
         Assert.All((await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery())).Cases, c => Assert.Equal(4, c.OpenReportCount));
 
+        // "What happened to the email that I reported?"
+        async Task<IEnumerable<string>> FindAsync(string text) => (await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery { Search = text })).Cases.Select(c => c.CaseId);
+        Assert.Equal([second.CaseId], await FindAsync("bo@CONTOSO.example"));
+        Assert.Equal(4, (await FindAsync("hr@garden-club.org")).Count());
+
         // Only what looks the same and has not changed since the analyst has seen it
         async Task<(string[] Closed, string[] Left)> CloseAsync(params SeenCase[] cases)
         {

@@ -377,6 +377,23 @@ public sealed class SentinelIntegrationTests
                 Assert.Equal(2, (await Find(store, "flowers.org")).Count);
                 Run("DELETE FROM cases WHERE case_id = 'CASE-1';");
                 Assert.Equal("CASE-2", Assert.Single(await Find(store, "flowers.org")).CaseId);
+                var email = file with { Email = new EmailSummary("Bo Übel <Bo@contoso.example>", null, "Lunch on Friday", string.Empty) };
+                await store.SaveCaseAsync(MaliciousCase(new ExtractedIoc(IocType.Domain, "contoso.example", "")) with { CaseId = "CASE-3", ArtifactAnalyses = [email] });
+            }
+
+            // The table is made once, and again when another version has put something else into it
+            Run("DELETE FROM case_values WHERE value = 'lunch on friday';");
+            using (var store = Open())
+            {
+                Assert.Empty(await Find(store, "lunch"));
+                Assert.Equal("contoso.example", Assert.Single(await Find(store, "contoso")).MatchedIndicator);
+            }
+
+            Run("DROP TRIGGER case_values_added; CREATE TRIGGER case_values_added AFTER INSERT ON cases BEGIN DELETE FROM case_values WHERE 0; END;");
+            using (var store = Open())
+            {
+                Assert.Null(Assert.Single(await Find(store, "LUNCH on")).MatchedIndicator);
+                Assert.Equal("Bo Übel <Bo@contoso.example>", Assert.Single(await Find(store, "übel")).MatchedIndicator);
             }
         }
         finally

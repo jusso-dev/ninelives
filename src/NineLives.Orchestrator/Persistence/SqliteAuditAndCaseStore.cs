@@ -905,7 +905,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         var anywhere = 0;
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            // Matches the case's own fields, its indicators and the names of its files, so "have we seen this before?" is one search
+            // Matches the case's own fields, its indicators, emails and the names of its files, so "have we seen this before?" is one search
             const int maxWords = 20;
             var words = CaseIndex.WordsOf(query.Search.Trim()).Take(maxWords).ToList();
             var forms = words.SelectMany((word, w) => word.Select((form, i) => ($"$word{w}_{i}", form))).Append(("$typed", query.Search.Trim())).ToList();
@@ -913,7 +913,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await using var search = connection.CreateCommand();
             search.CommandText = $"""
                 SELECT DISTINCT case_id FROM case_values
-                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND {Has("value")})
+                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}, {CaseIndex.Sender}, {CaseIndex.Subject}) AND {Has("value")})
                    OR (kind = {CaseIndex.File} AND {Has("lower(shown)")})
                    OR (kind = {CaseIndex.IncidentNumber} AND value = $typed);
                 """;
@@ -932,7 +932,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"case_id IN (SELECT value FROM json_each({Bind(JsonSerializer.Serialize(found, OrchestratorJsonContext.Default.ListString))}))");
             matchedIndicator = $"""
                 (SELECT iif(shown = '', value, shown) FROM case_values v
-                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND {Has("value")} ORDER BY length(value) LIMIT 1)
+                 WHERE v.case_id = cases.case_id AND kind IN ({CaseIndex.Indicator}, {CaseIndex.Sender}) AND {Has("value")} ORDER BY kind, length(value) LIMIT 1)
                 """;
             matchedFile = $"""
                 (SELECT shown FROM case_values v

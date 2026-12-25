@@ -14,6 +14,8 @@ internal static class CaseIndex
     public const int File = 1;
     public const int Text = 2;
     public const int IncidentNumber = 3;
+    public const int Sender = 4;
+    public const int Subject = 5;
 
     // Few enough that the changes stay small and nothing is sorted in a temporary file, for which containers have little room
     private const int CasesAtOnce = 200;
@@ -37,6 +39,10 @@ internal static class CaseIndex
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT new.case_id, 3, CAST(n.value AS TEXT), ''
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.sentinelIncidentNumber'))) n WHERE n.value IS NOT NULL;
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 4 + e.key, lower(substr(e.value, 1, 500)), iif(lower(substr(e.value, 1, 500)) = substr(e.value, 1, 500), '', substr(e.value, 1, 500))
+        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'))) e WHERE e.value <> '';
         """;
 
     /// <summary>
@@ -64,14 +70,22 @@ internal static class CaseIndex
     /// <summary>Creates and fills the table when the database is from a version that did not have it.</summary>
     public static async Task EnsureCreatedAsync(SqliteConnection connection, ILogger logger, CancellationToken ct)
     {
-        // The triggers come last, so without them the table is not complete, and other versions may have changed cases since
-        if (Convert.ToInt64(await RunAsync(connection, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'case_values_added');", ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1)
+        // The triggers come last, so without them the table is not complete, and other versions may have changed cases since.
+        // Those of a version that put something else into the table do not count either.
+        var added = Rows.Replace("{source}", string.Empty, StringComparison.Ordinal);
+        await using (var check = connection.CreateCommand())
         {
-            return;
+            check.CommandText = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'case_values_added' AND instr(sql, $added) > 0);";
+            check.Parameters.AddWithValue("$added", added);
+            if (Convert.ToInt64(await check.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1)
+            {
+                return;
+            }
         }
 
         await RunAsync(connection, """
             BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS case_values_added;
             DROP TRIGGER IF EXISTS case_values_changed;
             DROP TRIGGER IF EXISTS case_values_removed;
             DROP TABLE IF EXISTS case_values;
@@ -112,7 +126,6 @@ internal static class CaseIndex
 
         await RunAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA cache_size=-2000; PRAGMA synchronous=FULL;", ct).ConfigureAwait(false);
 
-        var added = Rows.Replace("{source}", string.Empty, StringComparison.Ordinal);
         var changed = string.Join(" OR ", Fields.Select(f => $"json_extract(old.payload_json, '$.{f}') IS NOT json_extract(new.payload_json, '$.{f}')"));
         await RunAsync(connection, $"""
             BEGIN IMMEDIATE;
