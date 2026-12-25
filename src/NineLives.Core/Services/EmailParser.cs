@@ -15,6 +15,7 @@ internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail?
 /// <param name="Unread">Names of attachments whose content is somewhere else, or in a form that is not known.</param>
 /// <param name="RichText">What the formatted text of an Outlook message does, when it was not made from HTML.</param>
 /// <param name="ReminderSound">The file that Outlook plays when the message arrives.</param>
+/// <param name="IsContradictory">A part is described in two ways, of which every mail program picks another one.</param>
 internal sealed record ParsedEmail(
     IReadOnlyList<(string Name, string Value)> Headers,
     string PlainText,
@@ -23,7 +24,8 @@ internal sealed record ParsedEmail(
     bool IsIncomplete = false,
     IReadOnlyList<string>? Unread = null,
     OfficeContents? RichText = null,
-    string? ReminderSound = null)
+    string? ReminderSound = null,
+    bool IsContradictory = false)
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
@@ -40,7 +42,7 @@ internal static partial class EmailParser
 
     // A saved page has a part for each of its pictures
     private const int MaxPartsOfPage = 1000;
-    private const int MaxHeaders = 500;
+    private const int MaxHeaders = 5000;
     private const int MaxHeaderLength = 8192;
 
     /// <summary>True for text that starts with a header block that only an email has.</summary>
@@ -73,11 +75,18 @@ internal static partial class EmailParser
 
     private static ParsedEmail Parse(string raw, int start, int maxParts)
     {
-        var parts = new Parts(maxParts);
+        // Lines can end in the way of old computers, and nothing in front of the headers does not make them text
+        raw = raw.Contains('\r', StringComparison.Ordinal) && !raw.Contains('\n', StringComparison.Ordinal) ? raw.Replace('\r', '\n') : raw;
+        while (start < raw.Length && raw[start] is '\r' or '\n')
+        {
+            start++;
+        }
+
+        var parts = new Parts(maxParts, raw.Length);
         var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
         return new ParsedEmail(
             headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value)))).ToList(),
-            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep);
+            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory);
     }
 
     /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
@@ -91,14 +100,35 @@ internal static partial class EmailParser
 
     internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;
 
-    private sealed class Parts(int limit)
+    /// <param name="length">The length of the email. With more than one boundary, it can be read more than once.</param>
+    private sealed class Parts(int limit, long length)
     {
+        private const int MaxReads = 3;
+        private const int MaxSearches = 32;
+        private long _contentLeft = length * MaxReads;
+        private long _searchLeft = length * MaxSearches;
+
         public bool IsFull => Count >= limit;
+
+        /// <summary>False when the parts together are far longer than the email.</summary>
+        public bool TryRead(long content) => Try(ref _contentLeft, content);
+
+        public bool TrySearch(long content) => Try(ref _searchLeft, content);
+
+        private bool Try(ref long left, long content)
+        {
+            left -= content;
+            IsTooDeep |= left < 0;
+            return left >= 0;
+        }
+
         public StringBuilder PlainText { get; } = new();
         public StringBuilder Html { get; } = new();
         public List<EmailAttachment> Attachments { get; } = [];
         public int Count { get; set; }
         public bool IsTooDeep { get; set; }
+        public bool IsContradictory { get; set; }
+        public List<string> Unread { get; } = [];
     }
 
     private static List<(string Name, string Value)> ReadPart(string raw, int start, int end, int depth, Parts parts)
@@ -106,20 +136,43 @@ internal static partial class EmailParser
         var headers = ReadHeaders(raw, start, end, out var bodyStart);
         parts.Count++;
 
-        string Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
-        var contentType = Value("Content-Type");
-        var mediaType = contentType.Split(';')[0].Trim().ToLowerInvariant();
+        List<string> Values(string name) => headers.Where(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        string Value(string name) => Values(name).FirstOrDefault() ?? string.Empty;
+        var contentTypes = Values("Content-Type");
+        var encodings = Values("Content-Transfer-Encoding").Select(EncodingName).Distinct(StringComparer.Ordinal).ToList();
+        var contentType = contentTypes.FirstOrDefault(IsMultipart) ?? contentTypes.FirstOrDefault() ?? string.Empty;
+        var mediaType = Comment().Replace(contentType, string.Empty).Split(';')[0].Trim(' ', '\t', '"').ToLowerInvariant();
         var disposition = Value("Content-Disposition");
 
-        parts.IsTooDeep |= depth >= MaxDepth;
-        if (mediaType.StartsWith("multipart/", StringComparison.Ordinal) && depth < MaxDepth &&
-            Parameter(contentType, "boundary") is { Length: > 0 } boundary &&
-            ReadMultipart(raw, bodyStart, end, boundary, depth, parts))
+        parts.IsTooDeep |= depth >= MaxDepth || headers.Count >= MaxHeaders || contentType.Length >= MaxHeaderLength;
+        parts.IsContradictory |= contentTypes.Count > 1 || encodings.Count > 1 || Values("Content-Disposition").Count > 1;
+        var body = raw.AsSpan(bodyStart, end - bodyStart);
+        if (IsMultipart(contentType) && depth < MaxDepth)
+        {
+            if (ReadMultipart(raw, bodyStart, end, contentType, depth, parts))
+            {
+                return headers;
+            }
+
+            // Not allowed, but some programs decode the parts as a whole
+            if (encodings.Any(e => e is "base64" or "quoted-printable"))
+            {
+                var decoded = Encoding.Latin1.GetString(Decode(body, encodings[0]));
+                if (ReadMultipart(decoded, 0, decoded.Length, contentType, depth, parts))
+                {
+                    return headers;
+                }
+            }
+        }
+
+        if (!parts.TryRead(end - bodyStart))
         {
             return headers;
         }
 
-        var content = Decode(raw.AsSpan(bodyStart, end - bodyStart), Value("Content-Transfer-Encoding").Trim());
+        // The content shows which of two descriptions was meant for it
+        var encoding = encodings.Count > 1 ? (encodings.Contains("base64", StringComparer.Ordinal) && IsBase64(body) ? "base64" : encodings[0]) : encodings.FirstOrDefault() ?? string.Empty;
+        var content = Decode(body, encoding);
         var name = DecodeWords(Parameter(disposition, "filename") ?? Parameter(contentType, "name") ?? string.Empty);
         var isAttachment = disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase) || name.Length > 0;
 
@@ -127,7 +180,13 @@ internal static partial class EmailParser
         var location = Value("Content-Location").Split('?', '#')[0];
         location = location[(location.LastIndexOfAny(['/', '\\']) + 1)..];
 
-        if (mediaType == "message/rfc822")
+        if (mediaType == "message/external-body")
+        {
+            // Only the address of a file, which some programs load
+            parts.Unread.Add(name.Length > 0 ? name : Parameter(contentType, "URL") ?? "a file somewhere else");
+            parts.PlainText.Append(Parameter(contentType, "URL")).Append('\n');
+        }
+        else if (mediaType == "message/rfc822")
         {
             // How people report phishing: the original is forwarded as an attachment
             parts.Attachments.Add(new EmailAttachment(name.Length > 0 ? name : "forwarded-message.eml", content));
@@ -211,8 +270,46 @@ internal static partial class EmailParser
     private static string DecodeUtf7(string text) => Utf7Run().Replace(text, match =>
         match.Groups[1].Length == 0 ? "+" : Encoding.BigEndianUnicode.GetString(DecodeBase64(match.Groups[1].Value) is var bytes ? bytes[..(bytes.Length / 2 * 2)] : []));
 
-    private static bool ReadMultipart(string raw, int start, int end, string boundary, int depth, Parts parts)
+    private static bool IsMultipart(string contentType) => Comment().Replace(contentType, string.Empty).TrimStart(' ', '\t', '"').StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
+
+    private static string EncodingName(string value) => Comment().Replace(value, string.Empty).Trim(' ', '\t', '"', '\'', ';').ToLowerInvariant();
+
+    private static bool IsBase64(ReadOnlySpan<char> body)
     {
+        const int minLength = 16;
+        var text = body.Trim();
+        foreach (var ch in text)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('+' or '/' or '=' or '\r' or '\n' or ' ' or '\t'))
+            {
+                return false;
+            }
+        }
+
+        return text.Length >= minLength;
+    }
+
+    /// <summary>Reads the parts with the boundary that is in the header, or with the one that is really used.</summary>
+    private static bool ReadMultipart(string raw, int start, int end, string contentType, int depth, Parts parts)
+    {
+        const int maxBoundaries = 10;
+        var boundaries = HeaderParameter().Matches(contentType).Where(m => m.Groups["name"].Value.Equals("boundary", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.Groups["quoted"].Success ? m.Groups["quoted"].Value : m.Groups["bare"].Value).Append(Parameter(contentType, "boundary") ?? string.Empty).Where(b => b.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        var used = boundaries.Take(maxBoundaries).Count(boundary => ReadMultipart(raw, start, end, boundary, isExact: true, depth, parts));
+        parts.IsContradictory |= used > 1 || boundaries.Count > maxBoundaries;
+        return used > 0 || (UsedBoundary().Match(raw, start, end - start) is { Success: true } line && ReadMultipart(raw, start, end, line.Groups[1].Value, isExact: false, depth, parts));
+    }
+
+    /// <param name="isExact">False when the boundary was guessed.</param>
+    private static bool ReadMultipart(string raw, int start, int end, string boundary, bool isExact, int depth, Parts parts)
+    {
+        parts.IsContradictory |= !isExact;
+        if (!parts.TrySearch(end - start))
+        {
+            return false;
+        }
+
+        var isRead = false;
         var delimiter = "--" + boundary;
         var partStart = -1;
         for (var line = start; line < end;)
@@ -238,9 +335,12 @@ internal static partial class EmailParser
                 ReadPart(raw, partStart, partEnd, depth + 1, parts);
             }
 
+            isRead |= partStart >= 0;
             if (next + 1 < end && raw[next] == '-' && raw[next + 1] == '-')
             {
-                return true;
+                // The end, but not every program stops here when there are more parts
+                partStart = -1;
+                continue;
             }
 
             var newline = raw.IndexOf('\n', next, end - next);
@@ -254,7 +354,7 @@ internal static partial class EmailParser
             ReadPart(raw, partStart, end, depth + 1, parts);
         }
 
-        return partStart >= 0;
+        return isRead || partStart >= 0;
     }
 
     private static List<(string Name, string Value)> ReadHeaders(string raw, int start, int end, out int bodyStart)
@@ -281,11 +381,11 @@ internal static partial class EmailParser
                     headers[^1] = (headers[^1].Name, headers[^1].Value + " " + line.Trim().ToString());
                 }
             }
-            else if (colon > 0 && !line[..colon].Contains(' '))
+            else if (colon > 0 && !line[..colon].TrimEnd(" \t").Contains(' '))
             {
                 if (headers.Count < MaxHeaders)
                 {
-                    headers.Add((line[..colon].ToString(), line[(colon + 1)..Math.Min(line.Length, MaxHeaderLength)].Trim().ToString()));
+                    headers.Add((line[..colon].TrimEnd(" \t").ToString(), line[(colon + 1)..Math.Min(line.Length, MaxHeaderLength)].Trim().ToString()));
                 }
             }
             else if (position > start || !line.StartsWith("From "))
@@ -340,14 +440,13 @@ internal static partial class EmailParser
 
     private static byte[] Decode(ReadOnlySpan<char> body, string transferEncoding)
     {
-        if (transferEncoding.Equals("base64", StringComparison.OrdinalIgnoreCase))
+        return transferEncoding switch
         {
-            return DecodeBase64(body);
-        }
-
-        return transferEncoding.Equals("quoted-printable", StringComparison.OrdinalIgnoreCase)
-            ? DecodeQuotedPrintable(body, underscoreIsSpace: false)
-            : Encoding.Latin1.GetBytes(body.ToArray());
+            "base64" => DecodeBase64(body),
+            "quoted-printable" => DecodeQuotedPrintable(body, underscoreIsSpace: false),
+            "x-uuencode" or "uuencode" or "x-uue" or "uue" when ReadUuencoded(body.ToString()).FirstOrDefault() is { } file => file.Content,
+            _ => Encoding.Latin1.GetBytes(body.ToArray())
+        };
     }
 
     /// <summary>Ignores everything that is not Base64, as mail clients do. A strict decoder would miss what they show.</summary>
@@ -390,6 +489,7 @@ internal static partial class EmailParser
 
     private static byte[] DecodeQuotedPrintable(ReadOnlySpan<char> body, bool underscoreIsSpace)
     {
+        const int maxBlanks = 100;
         var bytes = new byte[body.Length];
         var length = 0;
         for (var i = 0; i < body.Length; i++)
@@ -399,10 +499,11 @@ internal static partial class EmailParser
                 bytes[length++] = byte.Parse(body.Slice(i + 1, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
                 i += 2;
             }
-            else if (body[i] == '=' && i + 1 < body.Length && body[i + 1] is '\r' or '\n')
+            else if (body[i] == '=' && !underscoreIsSpace && body[(i + 1)..Math.Min(body.Length, i + maxBlanks)].IndexOfAnyExcept(' ', '\t') is var blanks and >= 0 && body[i + 1 + blanks] is '\r' or '\n')
             {
-                // A line that was only broken to keep it short
-                i += body[i + 1] == '\r' && i + 2 < body.Length && body[i + 2] == '\n' ? 2 : 1;
+                // A line that was only broken to keep it short. Servers can add blanks to its end.
+                i += 1 + blanks;
+                i += body[i] == '\r' && i + 1 < body.Length && body[i + 1] == '\n' ? 1 : 0;
             }
             else
             {
@@ -450,6 +551,14 @@ internal static partial class EmailParser
 
     [GeneratedRegex(@"(?:^|;)\s*(?<name>[A-Za-z][A-Za-z0-9*\-]*)\s*=\s*(?:""(?<quoted>(?:[^""\\]|\\.)*)""?|(?<bare>[^;""\s]*))", RegexOptions.CultureInvariant)]
     private static partial Regex HeaderParameter();
+
+    /// <summary>Explanations in brackets, which are allowed nearly everywhere.</summary>
+    [GeneratedRegex(@"\([^()]{0,500}\)", RegexOptions.CultureInvariant)]
+    private static partial Regex Comment();
+
+    /// <summary>The first line that begins a part, with a header behind it.</summary>
+    [GeneratedRegex(@"^--([^\r\n]{0,200}?)[ \t]*\r?\nContent-[A-Za-z\-]{2,40}[ \t]*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex UsedBoundary();
 
     [GeneratedRegex(@"^MIME-Version[ \t]*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex MimeVersion();

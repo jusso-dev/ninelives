@@ -62,7 +62,7 @@ internal static partial class HtmlReader
         // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
         string Resolve(string target)
         {
-            var address = Normalize(string.Concat(target.Where(ch => !char.IsControl(ch))).Trim());
+            var address = BrowserAddress.Normalize(string.Concat(target.Where(ch => !char.IsControl(ch))).Trim());
             return address.Length > 0 && baseAddress is not null && Uri.TryCreate(baseAddress, address, out var resolved) ? resolved.AbsoluteUri : address;
         }
 
@@ -77,6 +77,8 @@ internal static partial class HtmlReader
                 links.Add(new HtmlLink(address, Words(shown)));
             }
         }
+
+        FindBaseAddress();
 
         // A frame can have its page in an attribute, which can have frames again
         pages.Enqueue(html);
@@ -94,6 +96,28 @@ internal static partial class HtmlReader
 
         shares.AddRange(NetworkShare.InText().Matches(StyleEscape().Replace(styles.ToString(), ReadStyleEscape)).Select(m => m.Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
         return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, inner.ToString(), hasMoreLinks);
+
+        // It counts for the whole page, also in front of it, but not in a comment
+        void FindBaseAddress()
+        {
+            const int maxElements = 20;
+            var elements = 0;
+            for (var at = 0; baseAddress is null && elements < maxElements && (at = html.IndexOf('<', at)) >= 0; at++)
+            {
+                if (string.CompareOrdinal(html, at, "<!--", 0, 4) == 0 && string.CompareOrdinal(html, at, "<!--[if", 0, 7) != 0)
+                {
+                    at = html.IndexOf("-->", at + 4, StringComparison.Ordinal) is var end and >= 0 ? end : html.Length - 1;
+                }
+                else if (string.Compare(html, at, "<base", 0, 5, StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    elements++;
+                    var tag = Tag.Read(html, at + 1, out _);
+                    var address = tag.Name == "base" ? tag["href"] : null;
+                    hasMoreLinks |= address?.Length > MaxBaseAddress;
+                    baseAddress = address?.Length <= MaxBaseAddress && Uri.TryCreate(BrowserAddress.Normalize(address), UriKind.Absolute, out var absolute) ? absolute : null;
+                }
+            }
+        }
 
         void ReadPage(string html)
         {
@@ -150,16 +174,14 @@ internal static partial class HtmlReader
                 {
                     case "a" or "area":
                         CloseLink();
-                        openLink = tag["href"];
+                        openLink = tag["href"] ?? tag["xlink:href"];
                         break;
                     case "/a":
                         CloseLink();
                         break;
-                    case "base" when tag["href"] is { Length: > MaxBaseAddress }:
-                        hasMoreLinks = true;
-                        break;
-                    case "base" when Uri.TryCreate(tag["href"], UriKind.Absolute, out var address):
-                        baseAddress ??= address;
+                    case ['v', ':', ..] when tag["href"] is { } shape:
+                        // Outlook draws the buttons of many emails with these
+                        Add(shape, string.Empty);
                         break;
                     case "title" or "/title":
                         // Only the first one is the title of the page. Drawings inside the page have titles as well.
@@ -208,25 +230,6 @@ internal static partial class HtmlReader
             shares.AddRange(StyleAddress().Matches(html).Select(m => m.Groups[1].Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
         }
     }
-
-    /// <summary>
-    /// Browsers accept any number of slashes behind the protocol, also backslashes, and none at all. Filters that look for
-    /// "https://" do not.
-    /// </summary>
-    public static string Normalize(string address)
-    {
-        if (Protocol().Match(address) is not { Success: true } protocol)
-        {
-            return address;
-        }
-
-        var rest = address[protocol.Length..];
-        var path = rest.AsSpan().IndexOfAny('?', '#') is var end and >= 0 ? rest[..end] : rest;
-        return $"{protocol.Groups[1].Value}://{path.Replace('\\', '/')}{rest[path.Length..]}";
-    }
-
-    [GeneratedRegex(@"^(https?|wss?):[\\/]*(?=[^\\/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Protocol();
 
     [GeneratedRegex(@"(?:\burl\(\s*[""']?\s*|@import\s+[""']\s*)([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleAddress();

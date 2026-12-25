@@ -105,10 +105,9 @@ internal static partial class PageInspector
                 findings.Add("The page asks for a password.");
             }
 
-            // In a file, an address without a protocol would lead nowhere, so the page was made for a site
-            string HostOf(string target) => Uri.TryCreate(address, address.IsFile && target.StartsWith("//", StringComparison.Ordinal) ? $"https:{target}" : target, out var uri) && uri.Scheme is "http" or "https" or "ws" or "wss" ? uri.SafeHost() : string.Empty;
+            string HostOf(string target) => Uri.TryCreate(address, target, out var uri) && uri.Scheme is "http" or "https" or "ws" or "wss" ? uri.SafeHost() : string.Empty;
             bool IsElsewhere(string host) => host.Length > 0 && PhishingInspector.GetRegistrableDomain(host) != site;
-            var recipient = page.FormTargets.Concat(ScriptedForm().Matches(html).Select(m => HtmlReader.Normalize(m.Groups[1].Value))).Select(HostOf).FirstOrDefault(IsElsewhere);
+            var recipient = page.FormTargets.Concat(ScriptedForm().Matches(html).Select(m => BrowserAddress.Normalize(m.Groups[1].Value))).Select(HostOf).FirstOrDefault(IsElsewhere);
             var isKnown = recipient is not null && WellKnownDomains.Contains(recipient);
             if (recipient is not null && !isKnown)
             {
@@ -125,7 +124,7 @@ internal static partial class PageInspector
             else if (address.IsFile && !isKnown && (html.Contains("<script", StringComparison.OrdinalIgnoreCase) || EventHandler().IsMatch(html)))
             {
                 // On a site, scripts talk to many others. A file that someone sent has little reason to ask for a password at all.
-                var other = ScriptedRequest().Matches(html).Select(m => HostOf(HtmlReader.Normalize(m.Groups[1].Value))).FirstOrDefault(host => IsElsewhere(host) && !WellKnownDomains.Contains(host));
+                var other = ScriptedRequest().Matches(html).Select(m => HostOf(BrowserAddress.Normalize(m.Groups[1].Value))).FirstOrDefault(host => IsElsewhere(host) && !WellKnownDomains.Contains(host));
                 if (other is not null)
                 {
                     Count(25, $"A script on the page sends something to another site, '{other}', and the page asks for a password.");

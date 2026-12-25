@@ -83,12 +83,24 @@ public sealed partial class StaticArtifactAnalyzer
             reasons.Add(new RiskReason(25, evasion));
         }
 
+        // Mail programs do not open these, but whoever wrote one had a reason to
+        var hiddenPages = steps.Run(() => EncodedText.Decode(string.Join('\n', links.Select(l => l.Target).Where(t => t.StartsWith("data:", StringComparison.OrdinalIgnoreCase)))), new HiddenText(string.Empty, true));
+        if (hiddenPages.HoldsPage)
+        {
+            reasons.Add(new RiskReason(20, "A link in the email holds a whole page in encoded text, which keeps its address from filters."));
+        }
+
         ownScore += reasons.Sum(r => r.Points);
         findings.AddRange(reasons.Select(r => r.Text));
 
         if (shares[false].FirstOrDefault() is { } ownShare)
         {
             findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
+        }
+
+        if (email.IsContradictory)
+        {
+            findings.Add($"The email describes one of its parts in two ways, and every mail program picks another one, so what its recipient sees {AnalysisGap.Marker}.");
         }
 
         if (rich.Gap is { } richGap)
@@ -155,7 +167,7 @@ public sealed partial class StaticArtifactAnalyzer
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var iocs = IndicatorLimits.Merge([
-            steps.Run(() => _iocExtractor.Extract($"{email.PlainText}\n{html.Text}\n{rich.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
+            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -312,6 +324,17 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     private static string DomainOf(string address) => address[(address.LastIndexOf('@') + 1)..].ToLowerInvariant();
+
+    /// <summary>In angle brackets, an address can go on in the next line.</summary>
+    [GeneratedRegex(@"<https?://[^\s<>]{1,1000}(?:\r?\n[^\s<>]{1,1000}){1,10}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WrappedAddress();
+
+    [GeneratedRegex(@"\r?\n", RegexOptions.CultureInvariant)]
+    private static partial Regex LineEnd();
+
+    /// <summary>A bounced message names its recipients there, who are no indicators.</summary>
+    [GeneratedRegex(@"\bhttps?:[\\/]{1,4}\S{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AddressInSubject();
 
     [GeneratedRegex(@"\.(?:png|jpe?g|gif|bmp|tiff?|webp|ico)$|^[^.]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PictureName();
