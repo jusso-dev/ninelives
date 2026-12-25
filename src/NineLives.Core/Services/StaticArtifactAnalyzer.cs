@@ -404,7 +404,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"The signature contains more text than one needs, so something in it {AnalysisGap.Marker}.");
         }
 
-        if (isScript && !IsPredominantlyText(content))
+        // Installers for Linux and macOS are a script with an archive behind it
+        if ((isScript && !IsPredominantlyText(content)) || (detectedType == ShellType && (content.Contains((byte)0) || !IsPredominantlyText(content))))
         {
             findings.Add($"The script contains data that is not text, so what it does {AnalysisGap.Marker}.");
         }
@@ -1726,11 +1727,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^office field: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex OfficeDdeRegex();
 
-    [GeneratedRegex(@"^archive entry: .*\.(?:js|jse|vbs|vbe|ws|wsf|wsh|wsc|sct|hta|lnk|ps1|bat|cmd|scr|pif|com|cpl|chm|url|website|scf|msc|reg|rdp|iqy|slk|pyw|jnlp|diagcab|library-ms|search-ms|searchconnector-ms|settingcontent-ms|appref-ms|application|appinstaller)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^archive entry: .*\.(?:js|jse|vbs|vbe|ws|wsf|wsh|wsc|sct|hta|lnk|ps1|bat|cmd|scr|pif|com|cpl|chm|url|website|scf|msc|reg|rdp|iqy|slk|pyw|jnlp|diagcab|library-ms|search-ms|searchconnector-ms|settingcontent-ms|appref-ms|application|appinstaller|ahk|a3x|shb|shs|gadget|terminal|inetloc|fileloc|mobileconfig)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ArchivedScriptRegex();
 
-    [GeneratedRegex(@"^archive entry: .*\.(?:exe|dll|msi|msix|appx|jar|iso|img|vhdx?|xll|one)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^archive entry: .*\.(?:exe|dll|ocx|msi|msp|msix|msixbundle|appx|appxbundle|jar|iso|img|vhdx?|xll|wll|one|onepkg|dmg|pkg|mpkg|apk|xapk|ipa)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ArchivedProgramRegex();
+
+    /// <summary>In the archive of a program, all of these are ordinary. Nobody has a reason to send one on its own.</summary>
+    [GeneratedRegex(@"^archive entry: .*\.(?:au3|command|tool|csh|ksh|scptd?|applescript|workflow|webloc|desktop|vb|psc[12]|msh[12]?|vsmacros|pyzw?|py[co]|hlp|inf|ins|isp|job|prf|xbap)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex AttachedScriptRegex();
+
+    /// <summary>Also databases and projects, which can start programs as soon as they are opened.</summary>
+    [GeneratedRegex(@"^archive entry: .*\.(?:ms[tu]|cab|sys|drv|class|deb|rpm|flatpak|snap|appimage|run|crx|xpi|vsix|air|aab|md[abew]|mdz|accd[abe]|ad[ep]|(?:cs|vb|fs|vcx)proj|sln)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex AttachedProgramRegex();
 
     [GeneratedRegex(@"(?:\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)|\uFFFD[^.\uFFFD]{0,300})\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DoubleExtensionRegex();

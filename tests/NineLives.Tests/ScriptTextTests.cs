@@ -219,6 +219,16 @@ public sealed class ScriptTextTests
     [InlineData("${a #b} = 1 # c", "${a #b} = 1 ")]
     public void CommentsOfPowerShell_AreLeftOut(string script, string rest) => Assert.Equal(rest, ScriptCommands.WithoutPowerShellComments(script));
 
+    /// <summary>Installers are a script with an archive behind it, which the script unpacks.</summary>
+    [Fact]
+    public void DataBehindAShellScript_LeavesAGap()
+    {
+        byte[] script = [.. "#!/bin/sh\necho Hello\ntail -n +4 $0 | tar x\n"u8];
+
+        Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze("setup.sh", script).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, Analyzer.Analyze("setup.sh", [.. script, 1, 2, 0, 3]).Verdict);
+    }
+
     /// <summary>A command that is only the comment behind another one is not run.</summary>
     [Fact]
     public void CommentBehindACommand_IsNoCommand()

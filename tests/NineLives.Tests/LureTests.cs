@@ -74,6 +74,21 @@ public sealed class LureTests
         Assert.Contains(Email(body, "finance@contoso.com", headers: "Authentication-Results: mx; dmarc=none\r\n").MatchedRules, r => r.RuleId == "NL-MAIL-014");
     }
 
+    /// <summary>Mail programs of companies block these for good reasons, whatever is in them.</summary>
+    [Theory]
+    [InlineData("NL-MAIL-005", "wifi.mobileconfig profile.terminal open.inetloc plan.webloc plan.command run.scpt notes.ahk notes.a3x plan.pyzw old.shs plan.inf")]
+    [InlineData("NL-MAIL-006", "setup.dmg setup.pkg update.msp update.msixbundle app.apk app.ipa plan.accde plan.mdb game.csproj tool.vsix tool.appimage")]
+    public void AttachmentThatStartsSomething_IsNamed(string rule, string names)
+    {
+        foreach (var name in names.Split(' '))
+        {
+            var email = $"From: Ann <ann@garden-club.org>\r\nTo: bo@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello Bo\r\n" +
+                $"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\r\nOur garden opens in March.\r\n--b--\r\n";
+
+            Assert.Contains(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).MatchedRules, r => r.RuleId == rule && r.MatchedIndicators.Contains(name));
+        }
+    }
+
     /// <summary>A link would do the same, but filters see it.</summary>
     [Theory]
     [InlineData("<html><meta http-equiv=refresh content='0;url=https://collect.sign-in.cfd/#bo@contoso.com'></html>", true)]

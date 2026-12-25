@@ -330,20 +330,20 @@ public sealed partial class StaticArtifactAnalyzer
     {
         // In the form in which the rules for archives read names
         var listing = string.Join('\n', attachments.Select(a => $"archive entry: {a.Name.TrimEnd(' ', '.')}"));
-        List<string> Named(Regex names) => names.Matches(listing).Select(m => m.Value["archive entry: ".Length..]).Take(5).ToList();
+        List<string> Named(Regex names, Regex others) => names.Matches(listing).Concat(others.Matches(listing)).Select(m => m.Value["archive entry: ".Length..]).Take(5).ToList();
 
-        if (Named(ArchivedScriptRegex()) is { Count: > 0 } scripts)
+        if (Named(ArchivedScriptRegex(), AttachedScriptRegex()) is { Count: > 0 } scripts)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-005", "Email_Attaches_Script_Or_Shortcut", "High",
-                "The email delivers a script, shortcut or HTML application, which opens with a double click.", scripts);
+                "The email delivers a script, shortcut or settings file, which does something as soon as it is opened.", scripts);
         }
 
-        if (Named(ArchivedProgramRegex()) is { Count: > 0 } programs)
+        if (Named(ArchivedProgramRegex(), AttachedProgramRegex()) is { Count: > 0 } programs)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-006", "Email_Attaches_Program", "Medium",
-                "The email delivers a program, installer or disk image.", programs);
+                "The email delivers a program, an installer, an application for a phone, a disk image, or a database or project that can start programs.", programs);
         }
     }
 
