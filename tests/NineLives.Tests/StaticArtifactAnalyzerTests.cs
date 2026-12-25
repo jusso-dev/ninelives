@@ -358,6 +358,16 @@ public sealed class StaticArtifactAnalyzerTests
             Assert.Contains(result.Attachments!, a => a.FileName == "run.js");
         });
 
+        // A file that the directory does not list, and content under the name of a folder
+        var two = Zip(("notes.txt", "Meeting at ten"u8.ToArray()), ("run.js", "x=1"u8.ToArray()));
+        var second = two.AsSpan().LastIndexOf("PK\u0001\u0002"u8);
+        var end = two.AsSpan().LastIndexOf("PK\u0005\u0006"u8);
+        byte[] unlisted = [.. two.AsSpan(0, second), .. two.AsSpan(end)];
+        unlisted[second + 8] = unlisted[second + 10] = 1;
+        BitConverter.TryWriteBytes(unlisted.AsSpan(second + 12), BitConverter.ToUInt32(two, end + 12) - (uint)(end - second));
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.zip", unlisted).Verdict);
+        Assert.Contains(Analyze("a.zip", Zip(("run.js/", "new ActiveXObject('WScript.Shell')"u8.ToArray()))).Attachments!, a => a.FileName == "run.js");
+
         // A program that reads from the beginning finds the script, but the directory of it is out of reach here
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.zip", [.. Zip(("run.txt", "x"u8.ToArray())), .. new byte[70_000], .. empty]).Verdict);
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.zip", [.. Enumerable.Repeat(harmless, 30).SelectMany(z => z)]).Verdict);

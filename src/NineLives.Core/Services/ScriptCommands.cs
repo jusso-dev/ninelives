@@ -11,6 +11,17 @@ internal sealed record CommandsOfScript(string Text, string Listing, string? Gap
     public static readonly CommandsOfScript None = new(string.Empty, string.Empty, null);
 }
 
+internal enum ScriptLanguage
+{
+    Batch,
+    PowerShell,
+    VisualBasic,
+    UnixShell,
+
+    /// <summary>JavaScript, or several in one file.</summary>
+    Other
+}
+
 /// <summary>
 /// Finds the commands with which a script fetches something and starts it. A few words are enough for that, and none of
 /// them is unusual on its own.
@@ -36,10 +47,12 @@ internal static partial class ScriptCommands
             ? string.Empty : block.Value;
     });
 
-    /// <param name="hasPlainPaths">In this language, a backslash is only a backslash, so addresses are written as they are.</param>
-    /// <param name="comment">What a line that is a comment begins with.</param>
-    public static CommandsOfScript Read(string script, bool hasPlainPaths, string? comment)
+    public static CommandsOfScript Read(string script, ScriptLanguage language)
     {
+        var comment = language switch { ScriptLanguage.Batch => "rem ", ScriptLanguage.PowerShell or ScriptLanguage.UnixShell => "#", ScriptLanguage.VisualBasic => "'", _ => null };
+
+        // In these languages, a backslash is only a backslash, so addresses are written as they are
+        var hasPlainPaths = language is ScriptLanguage.Batch or ScriptLanguage.PowerShell or ScriptLanguage.VisualBasic;
         var text = SeparatedArgument().Replace(Blanks().Replace(script, " "), " ");
         text = comment is null ? text : string.Join('\n', text.Split('\n').Where(line => !line.AsSpan().TrimStart(" @").StartsWith(comment, StringComparison.OrdinalIgnoreCase) || line.StartsWith("#!", StringComparison.Ordinal)));
         var listing = new StringBuilder();
@@ -56,6 +69,7 @@ internal static partial class ScriptCommands
 
         return new CommandsOfScript(text, listing.ToString(),
             Persists().IsMatch(text) ? $"The script arranges that something is started later, so what that does {AnalysisGap.Marker}."
+            : (language == ScriptLanguage.PowerShell && RunsText().IsMatch(text)) || (language == ScriptLanguage.VisualBasic && RunsVisualBasic().IsMatch(text)) ? $"The script runs text that it gets or puts together while it runs, so what that does {AnalysisGap.Marker}."
             : !isComplete ? $"The script fetches more files than are followed, so what it does with them {AnalysisGap.Marker}."
             : FtpScript().IsMatch(text) ? $"The script takes commands for FTP from another file, so what these do {AnalysisGap.Marker}."
             : TemporaryProgram().IsMatch(text) ? $"The script uses a program in a folder for temporary files, which is not part of it, so what that does {AnalysisGap.Marker}."
@@ -114,7 +128,7 @@ internal static partial class ScriptCommands
         @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?\| ?(?:& ?)?(?:sudo )?(?:iex|Invoke-Expression|cmd|sh|bash|zsh|powershell|pwsh|python3?|perl|osascript)\b" +
         @"|(?:\b(?:iex|Invoke-Expression|eval|source)\b|\[scriptblock\]::Create|Assembly\]::Load\w*|\b(?:ba|z)?sh -c)[^\r\n]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
         @"|\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? |(?:DownloadFile\w{0,9}|URLDownloadToFile\w?) ?\()[^\r\n]{0,300}?\.(?:exe|scr|pif|msi|msix|appx|bat|cmd|ps1|vbs|vbe|jse|wsf|hta|dll|cpl|lnk|jar)\b" +
-        @"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]{0,300}?[ ""'][\-/\u2013-\u2015]e(?:c|n(?:c(?:o\w{0,12})?)?)?[: ][""']?[A-Za-z0-9+/=]{12,}" +
+        @"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]{0,300}?[ ""'][\-/\u2013-\u2015]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?)?)?[: ][""']?[A-Za-z0-9+/=]{12,}" +
         @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|\bconhost(?:\.exe)? [^\r\n]{1,100}|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command\b[^\r\n]{0,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
         @"|\bcmstp(?:\.exe)?\b[^\r\n]{0,200}?\.inf\b|\binstallutil(?:\.exe)?\b[^\r\n]{0,200}? /u\b[^\r\n]{0,60}|\bfinger(?:\.exe)? [^\r\n]{0,200}?\|[^\r\n]{0,60}|\bregsvr32(?:\.exe)?\b[^\r\n]{0,200}? /i:[^\r\n]{0,60}" +
         @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -129,6 +143,12 @@ internal static partial class ScriptCommands
 
     [GeneratedRegex(@"\bschtasks(?:\.exe)? [^\r\n]{0,40}?/create\b|\b(?:New|Register)-ScheduledTask\b|\breg(?:\.exe)? add [^\r\n]{0,200}?\\Run|\\Start Menu\\Programs\\Startup|\bsc(?:\.exe)? (?:\\\\\S+ )?create\b|\bNew-Service\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Persists();
+
+    [GeneratedRegex(@"\b(?:iex|Invoke-Expression)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RunsText();
+
+    [GeneratedRegex(@"\bExecute(?:Global)?[ (]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RunsVisualBasic();
 
     [GeneratedRegex(@"\bftp(?:\.exe)? [^\r\n]{0,60}?-s:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FtpScript();

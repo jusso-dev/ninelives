@@ -70,6 +70,7 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Reads the objects of a PDF the way a PDF reader does, including compressed object streams, escaped names such as `/J#61vaScript` and encoded addresses. A PDF that is encrypted but opens without a password, such as one that may not be printed, is decrypted first. One that asks for a password cannot be read, and the case says so under **Not Checked**.
    - Opens the wrapper that Office puts around macros and objects in web archives and XML files, and reads the parts of a web archive (`.mht`, or a `.doc` that is one) like attachments. In presentations (`.ppt`), it reads the macros and objects that PowerPoint compresses.
    - Reads Windows shortcuts (`.lnk`): the program in every place where it can be, what it is told to do, the icon, and the name of the computer on which the shortcut was made. A shortcut that hides its command behind blanks, or carries more data behind its end, is **Suspicious**. One that starts a program is at least **Unknown**, because the program is not part of it.
+   - Reads digital signatures (`.p7s`, `.p7m`) and certificates. The signature of an ordinary signed email is **Benign**. A message or document inside a signature is analysed like an attachment, because Outlook shows it whoever signed it.
    - Reads a file as everything that it is. One can be a rich text document and a PDF, or a picture and a ZIP file, and then the program that opens it decides what happens. That makes it **Suspicious**.
    - Goes by the extension for scripts, settings and tables, as Windows and Excel do, whatever the file begins with or mentions.
    - Reads web pages in any XML file, with any prefix and with the abbreviations (entities) that the file defines, as a browser does.
@@ -94,15 +95,15 @@ A file that could only be read in part is **Unknown**, not Benign, unless what w
 
 | Rule ID | Rule Name | Severity | Weight | Detection Scope |
 | :--- | :--- | :---: | :---: | :--- |
-| `NL-YARA-001` | `PowerShell_Encoded_Or_DownloadCradle` | **High** | +25 | `-EncodedCommand`, `-enc `, `DownloadString`, `DownloadFile`, `Invoke-Expression`, `Invoke-WebRequest`, `IEX(`, `FromBase64String`, `-ExecutionPolicy Bypass`, `Net.WebClient`, `-w hidden` |
+| `NL-YARA-001` | `PowerShell_Encoded_Or_DownloadCradle` | **High** | +25 | `-EncodedCommand`, `-enc` with a command, `DownloadString`, `DownloadFile`, `Invoke-WebRequest`, `IEX(`, `FromBase64String`, `-ExecutionPolicy Bypass`, `Net.WebClient`, `-w hidden`. The names of functions do not count in compiled programs, because many ordinary ones use them. |
 | `NL-YARA-002` | `LOLBin_Proxy_Execution` | **High** | +25 | `mshta.exe`, `certutil.exe`, `bitsadmin.exe`, `rundll32.exe`, `regsvr32 /s /n /u`, `wmic process call create` |
-| `NL-YARA-003` | `Office_VBA_Macro_AutoExecution` | **High** | +25 | `AutoOpen`, `Auto_Open`, `Document_Open`, `Workbook_Open`, `AutoExec`, `WScript.Shell`, `CreateObject("WScript` |
-| `NL-YARA-004` | `Credential_Stealer_LSASS_Mimikatz` | **Critical** | +35 | `mimikatz`, `sekurlsa`, `logonpasswords`, `lsass.exe`, `comsvcs.dll`, `MiniDump`, `ntds.dit`, `procdump` |
+| `NL-YARA-003` | `Office_VBA_Macro_AutoExecution` | **High** | +25 | Macros that run by themselves (`AutoOpen`, `Document_Open`, `Workbook_Open`, `AutoExec`), `WScript.Shell`, `CreateObject("WScript` |
+| `NL-YARA-004` | `Credential_Stealer_LSASS_Mimikatz` | **Critical** | +35 | `mimikatz`, `sekurlsa`, `logonpasswords`, `lsass.exe`, `comsvcs.dll`, `ntds.dit`, and `procdump` or `MiniDump` when they are used on `lsass` |
 | `NL-YARA-005` | `C2_Framework_CobaltStrike_Meterpreter` | **Critical** | +35 | `ReflectiveLoader`, `beacon.dll`, `beacon.x64.dll`, `meterpreter`, `metasploit`, `metsrv`, `spawnto_x64` |
 | `NL-YARA-006` | `Ransomware_Recovery_Inhibition` | **Critical** | +35 | `vssadmin delete shadows`, `wbadmin delete catalog`, `wmic shadowcopy delete`, `bcdedit /set`, `recoveryenabled no` |
 | `NL-YARA-007` | `HTML_Smuggling_Dropper` | **High** | +25 | Web pages and SVG pictures with ≥2 matches of `atob(`, `Blob(`, `createObjectURL`, `msSaveOrOpenBlob`, `Uint8Array` |
-| `NL-YARA-008` | `PE_Process_Injection_APIs` | **High** | +25 | ≥2 matches of `VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`, `NtUnmapViewOfSection`, `QueueUserAPC`, `SetThreadContext` |
-| `NL-YARA-009` | `Reverse_Shell_Payload` | **Critical** | +35 | `/dev/tcp/`, `nc -e `, `ncat -e `, `bash -i >&`, `mkfifo /tmp/`, `System.Net.Sockets.TCPClient`, `socat exec:` |
+| `NL-YARA-008` | `PE_Process_Injection_APIs` | **High** | +25 | ≥2 matches of `VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`, `NtUnmapViewOfSection`, `QueueUserAPC`, `SetThreadContext`, one of which writes into the other program or starts code there |
+| `NL-YARA-009` | `Reverse_Shell_Payload` | **Critical** | +35 | `/dev/tcp/`, `bash -i >&`, `mkfifo /tmp/`, `socat exec:`, `nc` or `ncat` with `-e` or `-c` and a command line, and a `Sockets.TCPClient` whose input is run |
 | `NL-YARA-010` | `Double_Extension_Lure_Filename` | **High** | +25 | Filename regex matching deceptive double extensions (e.g., `.pdf.exe`, `.docx.lnk`, `.jpg.scr`, `.xlsx.hta`, `.txt.ps1`, `.png.iso`) |
 | `NL-YARA-011` | `Defense_Evasion_AMSI_ETW_Tampering` | **Critical** | +35 | `AmsiScanBuffer`, `amsiInitFailed`, `EtwEventWrite`, `DisableRealtimeMonitoring`, `Set-MpPreference`, `Add-MpPreference` |
 | `NL-YARA-012` | `Persistence_ScheduledTask_Or_RunKey` | **Medium** | +15 | `schtasks /create`, `CurrentVersion\Run`, `New-ScheduledTask`, `CurrentVersion\RunOnce` |

@@ -42,7 +42,7 @@ internal static class ArchiveFiles
     private const int TarBlock = 512;
     private const int MaxTarNameLength = 64 * 1024;
 
-    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or OfficeDocument;
+    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or OfficeDocument or SignedFile.Signature;
 
     public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget) =>
         Read(Open(type, archiveName, archive, budget), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
@@ -123,6 +123,7 @@ internal static class ArchiveFiles
     public static IEnumerable<ZipArchive> OpenZips(byte[] content)
     {
         var length = content.Length;
+        var hasUnlistedFiles = false;
         for (var count = 0; count == 0 || EndsLikeAZip(content.AsSpan(0, length)); count++)
         {
             if (count == MaxJoinedZips)
@@ -130,15 +131,15 @@ internal static class ArchiveFiles
                 throw new InvalidDataException("Too many archives are joined.");
             }
 
-            var (start, firstFile) = LocateZip(content.AsSpan(0, length));
+            var (start, firstFile) = LocateZip(content.AsSpan(0, length), ref hasUnlistedFiles);
             using var zip = new ZipArchive(new MemoryStream(content, start, length - start, writable: false), ZipArchiveMode.Read);
             yield return zip;
             length = firstFile;
         }
 
-        if (content.AsSpan(0, length).StartsWith("PK\u0003\u0004"u8))
+        if (hasUnlistedFiles || content.AsSpan(0, length).StartsWith("PK\u0003\u0004"u8))
         {
-            throw new InvalidDataException("The archive begins with files that its directory does not list.");
+            throw new InvalidDataException("The archive has files that its directory does not list.");
         }
     }
 
@@ -152,7 +153,8 @@ internal static class ArchiveFiles
     /// Finds where the last ZIP file begins, and the first file in it. Positions in it count from its own beginning, which
     /// .NET takes for the beginning of everything, while other programs allow for what is in front.
     /// </summary>
-    private static (int Start, int FirstFile) LocateZip(ReadOnlySpan<byte> content)
+    /// <param name="hasUnlistedFiles">Becomes true when there is a file behind another one that the directory does not list.</param>
+    private static (int Start, int FirstFile) LocateZip(ReadOnlySpan<byte> content, ref bool hasUnlistedFiles)
     {
         const int entryLength = 46;
         var end = IndexOfZipEnd(content);
@@ -176,11 +178,31 @@ internal static class ArchiveFiles
         }
 
         var firstFile = directory;
+        var files = new Dictionary<long, long>();
         for (var entry = directory; entry + entryLength <= end && IsZipEntry(content, entry);)
         {
             var header = content.Slice((int)entry, entryLength);
-            firstFile = Math.Min(firstFile, start + BinaryPrimitives.ReadUInt32LittleEndian(header[42..]));
+            var file = start + BinaryPrimitives.ReadUInt32LittleEndian(header[42..]);
+            firstFile = Math.Min(firstFile, file);
+            files[file] = BinaryPrimitives.ReadUInt32LittleEndian(header[20..]);
             entry += entryLength + BinaryPrimitives.ReadUInt16LittleEndian(header[28..]) + BinaryPrimitives.ReadUInt16LittleEndian(header[30..]) + BinaryPrimitives.ReadUInt16LittleEndian(header[32..]);
+        }
+
+        foreach (var (file, packedLength) in files)
+        {
+            const int fileHeader = 30;
+            if (file < 0 || file + fileHeader > directory)
+            {
+                continue;
+            }
+
+            var names = content[((int)file + 26)..];
+            var next = file + fileHeader + BinaryPrimitives.ReadUInt16LittleEndian(names) + BinaryPrimitives.ReadUInt16LittleEndian(names[2..]) + packedLength;
+            foreach (var checksum in (ReadOnlySpan<int>)[0, 12, 16, 20, 24])
+            {
+                // The lengths and the checksum can be behind the content, in several forms
+                hasUnlistedFiles |= next + checksum + 4 <= directory && content[(int)(next + checksum)..].StartsWith("PK\u0003\u0004"u8) && !files.ContainsKey(next + checksum);
+            }
         }
 
         return ((int)start, firstFile < end ? (int)firstFile : 0);
@@ -202,7 +224,7 @@ internal static class ArchiveFiles
                 {
                     var isDocument = OfficeText.IsDocument(zip);
                     var parts = 0;
-                    foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0))
+                    foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0 || e.Length > 0))
                     {
                         // Each part is opened to see what it is, and a list can name the same one again and again
                         if (isDocument && (++parts > MaxParts || budget.IsOutOfTime))
@@ -213,7 +235,8 @@ internal static class ArchiveFiles
                         // The parts of a document are read as a whole elsewhere. Anything else in it is a file of its own.
                         if (entry.IsEncrypted || !isDocument || !IsDocumentPart(entry))
                         {
-                            yield return (entry.Name, entry.IsEncrypted ? null : entry.Open);
+                            // A folder has no content, whatever its name ends with
+                            yield return (entry.Name.Length > 0 ? entry.Name : entry.FullName.Trim('/', '\\'), entry.IsEncrypted ? null : entry.Open);
                         }
                     }
                 }
@@ -238,6 +261,7 @@ internal static class ArchiveFiles
                     SevenZip => SevenZipFile.Read(archive),
                     Rar => RarFile.Read(archive),
                     Cabinet => CabinetFile.Read(archive),
+                    SignedFile.Signature => SignedFile.Read(archiveName, archive),
                     _ => TnefFile.Read(archive)
                 })
                 {
