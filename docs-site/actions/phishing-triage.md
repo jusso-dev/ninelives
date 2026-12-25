@@ -43,7 +43,9 @@ NineLives automatically parses `Raw Input` and `Target URL`, refanging the notat
 - `Email` (`attacker[@]example[.]com`)
 - `Cve` (`CVE-2026-1337`)
 
-A name such as `invoice.zip` could be a file or a site. It only counts as a `Domain` in an address or when a dot is in brackets. Addresses that every computer has, such as `127.0.0.1`, are left out. An address that is a part of another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own.
+Mail and chat programs also make a link out of `www.example.com` and `example.com/page`. In an email and in the text of a case, NineLives reads both as `https://…`.
+
+A name such as `invoice.zip` could be a file or a site. It only counts as a `Domain` in an address or when a dot is in brackets. Addresses that every computer has, such as `127.0.0.1`, are left out. An address that is a part of another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own. So is the one behind a link that Google, Bing, Facebook, LinkedIn or YouTube passes on.
 
 ## SSRF-Guarded Pre-Flight Phishing Inspection (`PhishingInspector` & `SsrfGuard`)
 
@@ -54,6 +56,7 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
    - Resolves DNS **before** connecting and blocks RFC1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`, `::1`), cloud metadata IMDS (`169.254.169.254`), link-local, CGNAT/Tailnet (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and multicast ranges.
    - **Re-validates every HTTP 3xx redirect hop** against `SsrfGuard` to defeat open-redirect / DNS-rebinding SSRF attacks.
    - A host that no longer resolves is reported as such and is not treated as an attack on your network. Phishing domains are often taken down within hours.
+   - **A link to an address inside a network is Unknown.** Emails and shortcuts in an organisation lead to its own servers every day. This concerns private addresses, names such as `intranet` or `files.local`, and hosts of your `Defender__ProtectedDomains`. NineLives does not open them.
    - Blocked probes return `BlockedReason` and log `phishing.inspect.blocked_ssrf` (`Outcome: Denied`) to the audit ledger (monitored by Sentinel KQL Rule #1).
 2. **Telemetry Collected**:
    - Complete redirect chain (`OriginalUrl` → intermediate hops → `FinalUrl`)
@@ -97,7 +100,7 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | The page sends the password to another site, or by email. Another site at the same hoster, such as `onrender.com`, makes the result Unknown instead, because it is often the other half of the same application. | +25 |
 | The page asks for a password and its title only mentions such a brand | +20 |
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
-| The target or a redirect is refused by the SSRF guard | +40 |
+| A redirect leads into a private network, or the link to the service of a cloud that gives out passwords | +40 |
 | The link asks to give an application access to emails or files at Microsoft or Google. When only a redirect leads there, +15. | +35 |
 | The link is a page where a code signs in another device, such as `microsoft.com/devicelogin` | +30 |
 | The host uses the name of a brand that does not own it, such as `microsoft-login.sbs` | +30 |

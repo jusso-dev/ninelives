@@ -80,11 +80,11 @@ Every assignment, status change, closing comment and note, newest first. Add a n
 ### Tab 3: `Indicators (N)`
 Dedicated focused view of every extracted and carved indicator (`Url`, `Domain`, `IpAddress`, `Sha256`, `Sha1`, `Md5`, `Email`, `Cve`), displayed in safe **defanged** form (`203[.]0[.]113[.]77`, `hxxp://evil-c2[.]example/stage2`):
 - **Copy**: Copies the defanged indicator safely to your clipboard.
-- **Enrich** *(requires `enrich:cyberbro` and `cases:update`)*: Asks the threat intelligence engines about this indicator. The answers stay with the case and count towards its verdict.
+- **Enrich** *(not for email addresses and CVEs, requires `enrich:cyberbro` and `cases:update`)*: Asks the threat intelligence engines about this indicator. The answers stay with the case and count towards its verdict.
 - **Inspect** *(links only, requires `inspect:url` and `cases:update`)*: Follows the link from the server and adds what it found to the case.
-- **Open Isolated** *(links only, requires `chambers:launch`)*: Fills in the form for a [detonation chamber](/actions/detonation-chambers) with this case and link.
+- **Open Isolated** *(links only, requires `chambers:launch`)*: Closes the case and fills in the form for a [detonation chamber](/actions/detonation-chambers) with this case and link. Other roles see whom to ask.
 
-Both keep the case open, and each indicator shows its strongest opinions, for example `VirusTotal: 9/94 vendors flagged it`.
+**Enrich** and **Inspect** keep the case open, and each indicator shows its strongest opinions, for example `VirusTotal: 9/94 vendors flagged it`.
 
 ### Tab 4: `Evidence (N)`
 Every file, email, link and chamber of the case, each with its own verdict and the reasons before the technical details:

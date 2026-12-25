@@ -61,7 +61,7 @@ public static partial class NineLivesEndpoints
             }
 
             // The console and most colleagues pass links on in a form that nobody can click
-            var target = string.IsNullOrWhiteSpace(request.TargetUrl) ? null : iocExtractor.Refang(request.TargetUrl.Trim());
+            var target = string.IsNullOrWhiteSpace(request.TargetUrl) ? null : iocExtractor.CompleteLink(request.TargetUrl);
             try
             {
                 var chamber = await orchestrator.LaunchChamberAsync(

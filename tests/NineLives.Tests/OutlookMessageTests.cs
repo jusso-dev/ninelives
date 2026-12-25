@@ -32,7 +32,7 @@ public sealed class OutlookMessageTests
         var result = Analyzer.Analyze("report.msg", Write(Phish));
 
         Assert.Equal(("Outlook Email Message", ThreatVerdict.Malicious), (result.DetectedFileType, result.Verdict));
-        Assert.Equal(new EmailSummary("\"PayPal Support\" <support@paypal.com>", null, "Your account is limited", "spf=fail dmarc=fail") { Text = "Grüße {x} https://www.paypal.com/" }, result.Email);
+        Assert.Equal(new EmailSummary("\"PayPal Support\" <support@paypal.com>", null, "Your account is limited", "spf=fail dmarc=fail") { Text = "https://www.paypal.com/ Grüße {x}" }, result.Email);
         Assert.Equal(["NL-MAIL-001", "NL-MAIL-003", "NL-MAIL-005"], result.MatchedRules.Select(r => r.RuleId));
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://paypal-login.invalid/verify?a=1&b=2");
         Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("ignored") || i.Value.Contains("contoso"));

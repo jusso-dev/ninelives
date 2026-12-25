@@ -103,7 +103,7 @@ services:
       # Its services inside this stack are asked directly
       HTTP_PROXY: ${OUTBOUND_PROXY_URL:-}
       HTTPS_PROXY: ${OUTBOUND_PROXY_URL:-}
-      NO_PROXY: cyberbro,docker-proxy,kasm,${OUTBOUND_PROXY_BYPASS:-localhost}
+      NO_PROXY: localhost,127.0.0.1,169.254.169.254,cyberbro,docker-proxy,kasm,${OUTBOUND_PROXY_BYPASS:-}
 
       # --- Core Security ---
       Security__SessionEncryptionKeyBase64: ${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:?Set a 32-byte Base64 AES-256-GCM key in .env}

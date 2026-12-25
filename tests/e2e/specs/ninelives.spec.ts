@@ -350,6 +350,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#standaloneCaseId')).toHaveValue(/^CASE-/);
     await expect(page.locator('#standaloneLaunchBtn')).toBeFocused();
 
+    // The next launch is not for that case any more
+    await page.click('#cancelStandaloneChamberBtn');
+    await page.click('#toggleLaunchChamberBtn');
+    await expect(page.locator('#standaloneCaseId')).toHaveValue('CASE-ADHOC');
+    await expect(page.locator('#standaloneTargetUrl')).toHaveValue('');
+    await page.click('#cancelStandaloneChamberBtn');
+
     // 1. Submit triage case with Launch Neko Chamber checked (Firefox, 15m TTL)
     // Use a public IP literal with pre-flight phishing probe unchecked so SsrfGuard validates
     // deterministically with zero external DNS or network dependency in CI.
@@ -1220,7 +1227,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await drawer.getByTestId('ioc-row').getByRole('button', { name: 'Inspect' }).click();
     await expect(drawer.getByTestId('verdict-reasons')).not.toContainText('link not opened');
     await expect(drawer.locator('input[name="assignee"]')).toHaveValue('night.shift@contoso.com');
-    await page.getByTestId('case-save-btn').click();
+    await page.getByTestId('case-save-btn').dblclick();
 
     // Nobody with that address has signed in, so it could be a typing error
     await expect(page.getByTestId('unknown-assignee')).toContainText('Nobody called night.shift@contoso.com has signed in');
@@ -1234,6 +1241,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(link).toContainText('Link: ');
     await expect(inspect).toBeFocused();
     await expect(drawer.getByTestId('ioc-row').filter({ hasText: 'CVE-2026-1337' }).getByRole('button')).toHaveText(['Copy']);
+    await expect(drawer).toContainText('ask a colleague with the role DetonationOperator');
 
     // Threat intelligence is turned off in this environment, and the case says so instead of looking clean
     await link.getByRole('button', { name: 'Enrich' }).click();

@@ -410,8 +410,10 @@ public sealed class StaticArtifactAnalyzerTests
 
         public string Refang(string value) => _extractor.Refang(value);
 
-        public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false) =>
-            rawText?.Contains("fail here", StringComparison.Ordinal) == true ? throw new InvalidOperationException("Nobody thought of this.") : _extractor.Extract(rawText, isProgramCode);
+        public string CompleteLink(string link) => _extractor.CompleteLink(link);
+
+        public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false, bool isMessage = false) =>
+            rawText?.Contains("fail here", StringComparison.Ordinal) == true ? throw new InvalidOperationException("Nobody thought of this.") : _extractor.Extract(rawText, isProgramCode, isMessage);
     }
 
     /// <summary>The list of parts says what each of them is. Its name and that of the main part can be written in any way.</summary>

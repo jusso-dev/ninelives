@@ -1013,14 +1013,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return new CaseQueueResponse(cases, total, verdictCounts) { MatchesElsewhere = Math.Max(0, anywhere - total) };
     }
 
-    public async Task<IReadOnlyList<RelatedCase>> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default)
+    public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default)
     {
-        const int maxMatches = 2000;
+        const int maxMatches = 50_000;
         const int maxCases = 20;
         const int maxShared = 5;
         if (indicators.Count + fileHashes.Count == 0)
         {
-            return [];
+            return new RelatedCases([], 0);
         }
 
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -1038,7 +1038,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 FROM cases c, json_each(c.payload_json, '$.artifactAnalyses') a
                 WHERE lower(json_extract(a.value, '$.sha256')) IN (SELECT value FROM json_each($hashes))) ON id = case_id
             WHERE case_id <> $case_id
-            ORDER BY updated_at_utc DESC LIMIT {maxMatches};
+            ORDER BY hashes IS NULL, updated_at_utc DESC LIMIT {maxMatches};
             """;
         cmd.Parameters.AddWithValue("$case_id", caseId);
         cmd.Parameters.AddWithValue("$indicators", JsonSerializer.Serialize(indicators.Select(i => i.ToLowerInvariant()).Distinct().ToList(), OrchestratorJsonContext.Default.ListString));
@@ -1060,13 +1060,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
         }
 
-        return found.GroupBy(f => f.Case.CaseId).Select(group =>
+        var related = found.GroupBy(f => f.Case.CaseId).Select(group =>
         {
             var hashes = group.Where(f => f.Hashes is not null).SelectMany(f => f.Hashes!.Split(' ')).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var files = group.Where(f => f.Hashes is not null).Select(f => f.Shared).Distinct(StringComparer.Ordinal).ToList();
             var shared = group.Where(f => f.Hashes is null && !hashes.Contains(f.Shared)).Select(f => f.Shared).Distinct(IndicatorComparer.Instance).ToList();
             return group.First().Case with { SharedFiles = [.. files.Take(maxShared)], SharedIndicators = [.. shared.Take(maxShared)], SharedCount = files.Count + shared.Count };
-        }).OrderByDescending(c => c.SharedFiles.Count > 0).ThenByDescending(c => c.SharedCount).ThenByDescending(c => c.UpdatedAtUtc).Take(maxCases).ToList();
+        }).OrderByDescending(c => c.SharedFiles.Count > 0).ThenByDescending(c => c.SharedCount).ThenByDescending(c => c.UpdatedAtUtc).ToList();
+        return new RelatedCases(related.GetRange(0, Math.Min(related.Count, maxCases)), related.Count);
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)

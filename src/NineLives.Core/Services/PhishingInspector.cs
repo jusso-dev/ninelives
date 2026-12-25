@@ -32,6 +32,7 @@ public sealed class PhishingInspector : IPhishingInspector
     private readonly ISsrfGuard _ssrfGuard;
     private readonly AnswerReader _answers;
     private readonly IReadOnlyList<Brand> _brands;
+    private readonly IReadOnlyCollection<string> _ownDomains;
     private readonly Func<TlsCaptureState, List<string>, HttpMessageHandler>? _customHandlerFactory;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolveHost = Dns.GetHostAddressesAsync;
 
@@ -42,13 +43,18 @@ public sealed class PhishingInspector : IPhishingInspector
     /// <param name="ownDomains">The domains of the organisation, whose name attackers imitate first of all.</param>
     public PhishingInspector(ISsrfGuard ssrfGuard, IStaticArtifactAnalyzer? analyzer = null, IReadOnlyCollection<string>? ownDomains = null)
     {
-        _brands = BrandImpersonation.WithNamesOf(ownDomains ?? []);
+        _ownDomains = ownDomains ?? [];
+        _brands = BrandImpersonation.WithNamesOf(_ownDomains);
         _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
         _answers = new AnswerReader(analyzer, ownDomains);
     }
 
     internal PhishingInspector(ISsrfGuard ssrfGuard, Func<string, CancellationToken, Task<IPAddress[]>> resolveHost)
-        : this(ssrfGuard) => _resolveHost = resolveHost;
+        : this(ssrfGuard)
+    {
+        _resolveHost = resolveHost;
+        Proxy = new WebProxy();
+    }
 
     internal PhishingInspector(
         ISsrfGuard ssrfGuard,
@@ -95,6 +101,15 @@ public sealed class PhishingInspector : IPhishingInspector
         if (!initialValidation.IsAllowed)
         {
             var reason = initialValidation.Reason ?? "Blocked by SSRF Guard.";
+            if (LeadsIntoNetwork(url))
+            {
+                // Emails and shortcuts inside an organisation lead to its own servers every day, and nobody outside can answer there
+                findings.Add($"The link leads to an address inside a network, so it was not opened and what is there {AnalysisGap.Marker}. {reason}");
+                return new PhishingInspectionResult(
+                    url, FinalUrl: null, redirectChain, resolvedIps, TlsSubject: null, TlsIssuer: null, TlsValidFromUtc: null, TlsValidToUtc: null,
+                    IsPunycode: false, HttpStatusCode: 0, findings, RiskScore: 0, ThreatVerdict.Unknown, inspectedAt, BlockedReason: reason);
+            }
+
             findings.Add($"SSRF Guard blocked target URL: {reason}");
 
             var blockedHeuristics = EvaluateHeuristics(
@@ -124,6 +139,11 @@ public sealed class PhishingInspector : IPhishingInspector
                 BlockedReason: reason);
         }
 
+        // The operator chose the proxy, so its address may be inside the network. For HTTPS, the connection to it does not say
+        // which site it is for.
+        var proxies = new HashSet<(string Host, int Port)>();
+        bool IsProxy(DnsEndPoint endPoint) => proxies.Contains((endPoint.Host.ToLowerInvariant(), endPoint.Port));
+
         string? blockedReason = null;
         string currentUrl = url.Trim();
         string? finalUrl = currentUrl;
@@ -131,7 +151,7 @@ public sealed class PhishingInspector : IPhishingInspector
 
         using var handler = _customHandlerFactory is not null
             ? _customHandlerFactory(tlsState, resolvedIps)
-            : CreateHardenedHandler(tlsState, RecordIps);
+            : CreateHardenedHandler(tlsState, RecordIps, IsProxy);
 
         using var httpClient = new HttpClient(handler, disposeHandler: false)
         {
@@ -170,6 +190,11 @@ public sealed class PhishingInspector : IPhishingInspector
             finalUrl = currentUrl;
 
             var address = new Uri(currentUrl);
+            if (!Proxy.IsBypassed(address) && Proxy.GetProxy(address) is { } proxy)
+            {
+                proxies.Add((proxy.IdnHost.ToLowerInvariant(), proxy.Port));
+            }
+
             using var request = visit.Request(address, previousPage);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(RequestTimeout);
@@ -305,13 +330,23 @@ public sealed class PhishingInspector : IPhishingInspector
             Download: page?.Download);
     }
 
+    /// <summary>
+    /// True for private addresses, for names that nobody can register, and for servers of the organisation. Not for the service
+    /// of a cloud that gives out passwords, which only an attack names.
+    /// </summary>
+    private bool LeadsIntoNetwork(string url) =>
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 && uri.SafeHost().TrimEnd('.') is { Length: > 0 } host &&
+        !host.StartsWith("metadata.", StringComparison.OrdinalIgnoreCase) && !(IPAddress.TryParse(host, out var address) && (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString().StartsWith("169.254.", StringComparison.Ordinal)) &&
+        (WellKnownDomains.IsWithin(host, _ownDomains) || IndicatorPolicy.IsInsideNetwork(host));
+
     /// <summary>The address alone can be suspicious, but a site that was not seen, or not all of it, was not seen to be harmless.</summary>
     private static ThreatVerdict WithoutResponse(ThreatVerdict verdict) =>
         verdict == ThreatVerdict.Benign ? ThreatVerdict.Unknown : verdict;
 
     private SocketsHttpHandler CreateHardenedHandler(
         TlsCaptureState tlsState,
-        Action<IEnumerable<string>> recordIps)
+        Action<IEnumerable<string>> recordIps,
+        Func<DnsEndPoint, bool> isProxyAt)
     {
         var handler = new SocketsHttpHandler
         {
@@ -328,11 +363,8 @@ public sealed class PhishingInspector : IPhishingInspector
             ConnectCallback = async (context, ct) =>
             {
                 var host = context.DnsEndPoint.Host;
+                var isProxy = isProxyAt(context.DnsEndPoint);
                 IPAddress[] addresses;
-
-                // The operator chose the proxy, so its address may be inside the network. The site itself was checked before.
-                var isProxy = context.InitialRequestMessage.RequestUri is { } target && !Proxy.IsBypassed(target) && Proxy.GetProxy(target) is { } proxy &&
-                    proxy.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase) && proxy.Port == context.DnsEndPoint.Port;
 
                 if (IPAddress.TryParse(host, out var literalIp))
                 {

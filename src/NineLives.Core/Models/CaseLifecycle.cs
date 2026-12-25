@@ -111,6 +111,10 @@ public sealed record CaseQueueResponse(
     public long MatchesElsewhere { get; init; }
 }
 
+/// <param name="Cases">Those with the same file first, then those that share the most.</param>
+/// <param name="Total">How many there are, also when only some of them are listed.</param>
+public sealed record RelatedCases(IReadOnlyList<RelatedCase> Cases, int Total);
+
 /// <summary>Another case with the same file, or with an indicator that says something.</summary>
 /// <param name="SharedFiles">What the first few of the same files are called in the other case.</param>
 /// <param name="SharedIndicators">The first few of the other indicators, without the hashes of those files.</param>

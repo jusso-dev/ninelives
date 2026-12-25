@@ -24,6 +24,8 @@ using NineLives.Security.Saml;
 // All expressions are meant to be fast on any input. Should one not be, it must not hold a processor for good.
 AppContext.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromSeconds(10));
 
+HttpClient.DefaultProxy = new OutboundProxy(HttpClient.DefaultProxy);
+
 // Container health probe: the chiseled image has no shell or curl, so the binary checks itself.
 if (args is ["--healthcheck"])
 {

@@ -2397,6 +2397,11 @@ th {
   .ioc-row-left {
     flex: 1 1 100%;
   }
+
+  .ioc-row .btn-group {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 
 .output-summary {
@@ -2512,6 +2517,8 @@ th {
   font: inherit;
   font-weight: 600;
   text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 

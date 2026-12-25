@@ -24,7 +24,7 @@ Includes all **11** `SocAnalyst` permissions plus **3** detonation chamber permi
 
 | Permission | What It Unlocks |
 | :--- | :--- |
-| `chambers:launch` | Provision disposable Kasm CE (or legacy Neko) browser sessions via: (1) the **Kasm CE Profile Launcher Shelf** (`Firefox`, `Chromium`, `TorBrowser`), (2) the **Custom Launch** inline form (`#standaloneChamberForm`), (3) checking **Launch Detonation Chamber** inside **Phishing & IoC Triage**, or (4) **`⌘K` Command Palette** quick-launch actions. |
+| `chambers:launch` | Provision disposable Kasm CE (or legacy Neko) browser sessions via: (1) the **Kasm CE Profile Launcher Shelf** (`Firefox`, `Chromium`, `TorBrowser`), (2) the **Custom Launch** inline form (`#standaloneChamberForm`), (3) checking **Launch Detonation Chamber** inside **Phishing & IoC Triage**, (4) **`⌘K` Command Palette** quick-launch actions, or (5) **Open Isolated** next to a link of a case. |
 | `chambers:access` | Click **Open Chamber** on any `Running` chamber to mint a short-lived **AES-256-GCM ephemeral access token** (`POST /api/v1/chambers/{id}/token`, max 5 min or remaining chamber TTL), receive a scoped `HttpOnly` chamber cookie, pass reverse-proxy `forward_auth` (`GET /api/v1/chambers/{id}/authorize`), and open the live KasmVNC browser session in a new tab. |
 | `chambers:burn` | Click **Burn Life** (`POST /api/v1/chambers/{id}/burn`) on any `Running` or `Quarantined` chamber to immediately call Kasm CE `destroy_kasm` (`force: true`)—or force-remove the legacy container—destroying all ephemeral browser state and logging `chamber.burn`. |
 

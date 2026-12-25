@@ -140,6 +140,7 @@ internal sealed partial class PdfDecryption
             }
         }
 
+        budget.NeedsPassword = true;
         return null;
     }
 

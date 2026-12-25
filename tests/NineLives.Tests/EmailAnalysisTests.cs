@@ -437,6 +437,13 @@ public sealed class EmailAnalysisTests
     [InlineData("FW: Payroll", "text/html", "<div><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Sent:</b> Friday<br><b>To:</b> Lena<br><b>Subject:</b> Payroll</div><p>Please</p>", true)]
     [InlineData("RE: Payroll", "text/plain", "ok\r\n\r\nFrom: Payroll <hr@garden-club.org>\r\nSent: Friday\r\nTo: Lena\r\nSubject: Payroll\r\n\r\nPlease", false)]
     [InlineData("FW: my notes", "text/plain", "nothing is quoted here", false)]
+    [InlineData("[EXTERNAL] FW: Payroll", "text/plain", "From: Payroll <hr@garden-club.org>\r\nSubject: Payroll\r\n\r\nPlease", true)]
+    [InlineData("Fwd: Payroll", "text/html", "<table><tr><th>Subject: </th><td>Payroll</td></tr><tr><th>From: </th><td>Payroll &lt;hr@garden-club.org&gt;</td></tr></table><p>Please</p>", true)]
+    [InlineData("转发: Payroll", "text/plain", "发件人：Payroll <hr@garden-club.org>\r\n主题：Payroll\r\n\r\nPlease", true)]
+    [InlineData("VS: Payroll", "text/plain", "Lähettäjä: Payroll <hr@garden-club.org>\r\nAihe: Payroll\r\n\r\nPlease", false)]
+    [InlineData("VS: Payroll", "text/plain", "Fra: Payroll <hr@garden-club.org>\r\nEmne: Payroll\r\n\r\nPlease", true)]
+    [InlineData("YNT: Payroll", "text/plain", "Kimden: Payroll <hr@garden-club.org>\r\nKonu: Payroll\r\n\r\nPlease", false)]
+    [InlineData("RE: Payroll", "text/plain", "yes\r\n\r\n---------- Forwarded message ---------\r\nFrom: Payroll <hr@garden-club.org>\r\nSubject: Payroll\r\n\r\nPlease", false)]
     public void ForwardedEmail_SaysThatTheSenderWasNotChecked(string subject, string type, string body, bool isForward)
     {
         var result = Read($"From: Lena <lena@contoso.example>\r\nTo: soc@contoso.example\r\nSubject: {subject}\r\nContent-Type: {type}; charset=utf-8\r\n\r\n{body}");
@@ -444,6 +451,30 @@ public sealed class EmailAnalysisTests
         Assert.Equal(isForward ? ThreatVerdict.Unknown : ThreatVerdict.Benign, result.Verdict);
         Assert.Equal(isForward, result.Findings.Any(f => f.Contains("not about the original sender 'Payroll <hr@garden-club.org>'", StringComparison.Ordinal) && AnalysisGap.IsIn(f)));
     }
+
+    /// <summary>Templates bring a long style, and a forward to a whole team has a long list between the sender and the subject.</summary>
+    [Fact]
+    public void ForwardBehindAStyleAndWithManyRecipients_IsFound()
+    {
+        var people = string.Join("; ", Enumerable.Range(0, 40).Select(i => $"Colleague {i} &lt;colleague.{i}@contoso.example&gt;"));
+        var body = $"<style>{new string('a', 60_000)}</style><p>see below</p><div><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>To:</b> {people}<br><b>Subject:</b> Payroll</div>";
+
+        Assert.Contains(Read(Message(body, "text/html").Replace("Subject: ", "Subject: FW: ", StringComparison.Ordinal)).Findings, f => f.Contains("The email is a forward.", StringComparison.Ordinal));
+    }
+
+    /// <summary>Whoever reads the case has to see what the recipient saw, and not what was put there for filters.</summary>
+    [Theory]
+    [InlineData("<p>Please <a href='https://a.example.org'>pay the fee</a> today.</p>", "Please pay the fee today.")]
+    [InlineData("<style>p { color: red }</style><script>var a = 1;</script><title>x</title><p>Pay</p>", "Pay")]
+    [InlineData("<div style='display:none;font-size:0'>Garden <span style='font-size:9px'>news</span></div><p>Pay</p>", "Pay")]
+    [InlineData("<div style='font-size:0px'> . <div style='font-size:13px'>Pay</div></div>", "Pay")]
+    [InlineData("<p style='display: none'>Garden<p>Pay", "Pay")]
+    [InlineData("<div style='display:none'><div>a</div>b</div>Pay", "Pay")]
+    [InlineData("<!-- Garden --><!--[if mso]>Outlook<![endif]--><!--[if !mso]><!-->Pay<!--<![endif]-->", "Pay")]
+    [InlineData("<table><tr><td>Sum</td><td>9 &euro;</td></tr><tr><td>Due</td><td>today</td></tr></table>", "Sum 9 €\nDue today")]
+    [InlineData("Dear\r\n Ana,<br><br><br><br><br>pay", "Dear Ana,\n\npay")]
+    public void TextOfAnHtmlEmail_IsWhatIsShown(string html, string expected) =>
+        Assert.Equal(expected, Read(Message(html, "text/html")).Email!.Text);
 
     [Fact]
     public void TextOfTheEmail_IsKeptAsItsReaderSeesIt()

@@ -98,6 +98,7 @@ internal static partial class LegacyOffice
                         isUnderstood = true;
                         (var isEncrypted, decrypted) = ReadWorkbook(content, listing, budget, out password);
                         isLocked |= isEncrypted && decrypted is null;
+                        budget.NeedsPassword |= isEncrypted && decrypted is null;
                         break;
                     case "_VBA_PROJECT":
                         isUnderstood = true;
@@ -115,16 +116,21 @@ internal static partial class LegacyOffice
                         FindCommands(content, listing);
 
                         // The flag for encryption in the header of the file
-                        isLocked |= content.Length > 11 && (content[11] & 1) != 0;
+                        var isProtected = content.Length > 11 && (content[11] & 1) != 0;
+                        budget.HasUnusablePassword |= isProtected;
+                        isLocked |= isProtected;
                         break;
                     case "CURRENT USER":
-                        isLocked |= content.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(content.AsSpan(12)) == 0xF3D1_C4DF;
+                        var isProtectedShow = content.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(content.AsSpan(12)) == 0xF3D1_C4DF;
+                        budget.HasUnusablePassword |= isProtectedShow;
+                        isLocked |= isProtectedShow;
                         break;
                     case "ENCRYPTEDPACKAGE":
                         isUnderstood = true;
                         var package = depth == 0 && storage["EncryptionInfo"] is { } info ? OfficeDecryption.DecryptPackage(info, content, budget, out password) : null;
                         hasOpened |= package is not null && password is null;
                         isLocked |= package is null;
+                        budget.NeedsPassword |= package is null;
                         Add("decrypted document", package);
                         break;
                     case "\u0001OLE10NATIVE":
@@ -148,7 +154,12 @@ internal static partial class LegacyOffice
                 }
 
                 hasOpened |= decrypted is not null && password is null;
-                unlockedWith ??= password;
+                if (password is not null)
+                {
+                    budget.NotePassword(password);
+                    unlockedWith ??= password;
+                }
+
                 if (decrypted is not null || (isSearchedHere && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
                 {
                     textLength += content.Length;

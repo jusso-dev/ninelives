@@ -246,6 +246,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             InspectUrlRequest request,
             IPhishingInspector inspector,
+            IIocExtractor iocExtractor,
             IDetonationWorkflowService workflow,
             IAuditAndCaseStore store,
             CancellationToken ct) =>
@@ -266,7 +267,7 @@ public static partial class NineLivesEndpoints
                 return CaseNotFound(request.CaseId);
             }
 
-            var result = await inspector.InspectAsync(request.Url, ct);
+            var result = await inspector.InspectAsync(iocExtractor.CompleteLink(request.Url), ct);
             if (!string.IsNullOrWhiteSpace(request.CaseId))
             {
                 await workflow.AddCheckToCaseAsync(request.CaseId, principal!, inspection: result);

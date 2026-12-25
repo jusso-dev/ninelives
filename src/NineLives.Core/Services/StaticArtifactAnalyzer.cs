@@ -78,8 +78,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             var result = Analyze(fileName, content, depth: 0, budget);
 
             // Without this, a typing error looks like a file that nobody can open
-            return password is { Length: > 0 } && budget.NeedsPassword && !budget.OpenedWith.Values.Any(used => used.Contains(password, StringComparer.Ordinal))
-                ? result with { Findings = [$"The password that was entered does not open the file, so its content {AnalysisGap.Marker}.", .. result.Findings] }
+            return password is not { Length: > 0 } || budget.EnteredPasswordFits ? result
+                : budget.HasUnusablePassword ? result with { Findings = [$"The password that was entered was not used, because files of this kind are not decrypted, so the content {AnalysisGap.Marker}.", .. result.Findings] }
+                : budget.NeedsPassword ? result with { Findings = [$"The password that was entered does not open the file, so its content {AnalysisGap.Marker}.", .. result.Findings] }
                 : result;
         }
         finally

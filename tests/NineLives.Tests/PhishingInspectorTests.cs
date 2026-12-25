@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Globalization;
 using System.IO.Compression;
@@ -85,6 +86,93 @@ public sealed class PhishingInspectorTests
             Assert.StartsWith($"GET {url} ", Assert.Single(asked));
             Assert.DoesNotContain("127.0.0.1", result.ResolvedIpAddresses);
         }
+    }
+
+    /// <summary>
+    /// For HTTPS, the connection to the proxy does not say which site it is for. The operator can name a user and a password
+    /// in the address of the proxy, and what the inspection finds is for everybody to read.
+    /// </summary>
+    [Fact]
+    public async Task ProxyThatRefuses_IsNoAttackAndKeepsItsPassword()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var asked = new ConcurrentQueue<string>();
+        var serving = Task.Run(async () =>
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                await using var stream = client.GetStream();
+                using var reader = new StreamReader(stream);
+                for (var line = await reader.ReadLineAsync(); line is { Length: > 0 }; line = await reader.ReadLineAsync())
+                {
+                    asked.Enqueue(line);
+                }
+
+                await stream.WriteAsync(i == 0 ? "HTTP/1.1 407 Sign in\r\nProxy-Authenticate: Basic realm=\"p\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray() : "HTTP/1.1 403 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+            }
+        });
+        Task<IPAddress[]> Resolve(string host, CancellationToken ct) => Task.FromResult<IPAddress[]>([IPAddress.Parse(host == "site.garden-club.org" ? "93.184.216.34" : "127.0.0.1")]);
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var environment = new ProxyOfTheEnvironment(new Uri($"http://service:garden7@proxy.contoso.example:{port}"), "contoso.example");
+        var inspector = new PhishingInspector(new SsrfGuard(Resolve), Resolve) { Proxy = new OutboundProxy(environment) };
+
+        var result = await inspector.InspectAsync("https://site.garden-club.org/a");
+        await serving;
+
+        Assert.Equal((null, ThreatVerdict.Unknown), (result.BlockedReason, result.Verdict));
+        Assert.Contains("CONNECT site.garden-club.org:443 HTTP/1.1", asked);
+        Assert.Contains($"Proxy-Authorization: Basic {Convert.ToBase64String("service:garden7"u8)}", asked);
+        Assert.Contains(result.Findings, f => f.Contains("403", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Findings, f => f.Contains("garden7", StringComparison.Ordinal));
+    }
+
+    /// <summary>The health check of the container and the service that knows its identity are on this computer.</summary>
+    [Theory]
+    [InlineData("http://127.0.0.1:8080/healthz", true)]
+    [InlineData("http://localhost/a", true)]
+    [InlineData("http://169.254.169.254/metadata/identity", true)]
+    [InlineData("https://kasm.contoso.example/api", true)]
+    [InlineData("https://login.microsoftonline.com/a", false)]
+    public void OutboundProxy_IsNotAskedForThisComputer(string address, bool isDirect)
+    {
+        var proxy = new OutboundProxy(new ProxyOfTheEnvironment(new Uri("http://service:garden7@proxy.contoso.example:3128"), "contoso.example"));
+
+        Assert.Equal(isDirect, proxy.IsBypassed(new Uri(address)));
+        Assert.Equal(isDirect ? null : "http://proxy.contoso.example:3128/", proxy.GetProxy(new Uri(address))?.AbsoluteUri);
+    }
+
+    /// <summary>As .NET reads HTTPS_PROXY and NO_PROXY.</summary>
+    private sealed class ProxyOfTheEnvironment(Uri address, string direct) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; } = new NetworkCredential("service", "garden7");
+        public Uri? GetProxy(Uri destination) => address;
+        public bool IsBypassed(Uri host) => host.Host.EndsWith($".{direct}", StringComparison.Ordinal);
+    }
+
+    /// <summary>Emails and shortcuts inside an organisation lead to its own servers, and only attacks name the passwords of a cloud.</summary>
+    [Theory]
+    [InlineData("http://10.1.1.1/wiki", true)]
+    [InlineData("http://intranet/wiki", true)]
+    [InlineData("https://files.local/a", true)]
+    [InlineData("https://wiki.contoso.com/login", true)]
+    [InlineData("http://127.0.0.1:32400/web", true)]
+    [InlineData("http://169.254.169.254/latest/meta-data", false)]
+    [InlineData("http://[::ffff:169.254.169.254]/latest", false)]
+    [InlineData("http://metadata.google.internal/computeMetadata", false)]
+    [InlineData("https://wiki.garden-club.org/login", false)]
+    [InlineData("http://admin@10.1.1.1/wiki", false)]
+    public async Task LinkIntoTheNetwork_IsNotSeenButNoAttack(string url, bool isOrdinary)
+    {
+        var guard = new SsrfGuard((_, _) => Task.FromResult(new[] { IPAddress.Parse("10.1.1.1") }));
+
+        var result = await new PhishingInspector(guard, ownDomains: ["contoso.com"]).InspectAsync(url);
+
+        Assert.NotNull(result.BlockedReason);
+        Assert.Equal(isOrdinary, result is { Verdict: ThreatVerdict.Unknown, RiskScore: 0 });
+        Assert.Equal(isOrdinary, result.Findings.Any(AnalysisGap.IsIn));
+        Assert.Equal(!isOrdinary, result.Verdict is ThreatVerdict.Suspicious or ThreatVerdict.Malicious);
     }
 
     [Fact]

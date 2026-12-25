@@ -301,11 +301,11 @@ public sealed class CaseLifecycleTests : IDisposable
         var related = await GetRelatedAsync(client, id);
         var files = await GetRelatedAsync(client, second);
 
-        Assert.Equal([same, capitals], related.Select(r => r.CaseId));
-        Assert.Contains("https://files.garden-club.org/Ab", related[0].SharedIndicators);
-        Assert.Equal(["files.garden-club.org"], related[1].SharedIndicators);
-        Assert.Equal(first, Assert.Single(files).CaseId);
-        Assert.Equal((1, 0, 1), (files[0].SharedFiles.Count, files[0].SharedIndicators.Count, files[0].SharedCount));
+        Assert.Equal([same, capitals], related.Cases.Select(r => r.CaseId));
+        Assert.Contains("https://files.garden-club.org/Ab", related.Cases[0].SharedIndicators);
+        Assert.Equal(["files.garden-club.org"], related.Cases[1].SharedIndicators);
+        Assert.Equal(first, Assert.Single(files.Cases).CaseId);
+        Assert.Equal((1, 0, 1), (files.Cases[0].SharedFiles.Count, files.Cases[0].SharedIndicators.Count, files.Cases[0].SharedCount));
         using var missing = await client.GetAsync("/api/v1/cases/CASE-0/related");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
@@ -326,8 +326,27 @@ public sealed class CaseLifecycleTests : IDisposable
     private static async Task<CaseQueueResponse> GetQueueAsync(HttpClient client, string query) =>
         (await client.GetFromJsonAsync($"/api/v1/cases/queue?{query}", NineLivesJsonContext.Default.CaseQueueResponse))!;
 
-    private static async Task<IReadOnlyList<RelatedCase>> GetRelatedAsync(HttpClient client, string id) =>
-        (await client.GetFromJsonAsync($"/api/v1/cases/{id}/related", NineLivesJsonContext.Default.IReadOnlyListRelatedCase))!;
+    /// <summary>In a large wave, the case with the same file is the one that counts, however many newer ones share a link.</summary>
+    [Fact]
+    public async Task RelatedCases_OfALargeWave_AreCountedAndTheSameFileComesFirst()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var links = string.Join('\n', Enumerable.Range(0, 120).Select(i => $"https://files.garden-club.org/{i}"));
+        var older = await UploadAsync(client, "plan.txt", links);
+        for (var i = 0; i < 25; i++)
+        {
+            await CreateAsync(client, $"Wave {i}", links);
+        }
+
+        var related = await GetRelatedAsync(client, await UploadAsync(client, "copy.txt", links));
+
+        Assert.Equal((26, 20, older), (related.Total, related.Cases.Count, related.Cases[0].CaseId));
+        Assert.Equal("plan.txt", Assert.Single(related.Cases[0].SharedFiles));
+        Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
+    }
+
+    private static async Task<RelatedCases> GetRelatedAsync(HttpClient client, string id) =>
+        (await client.GetFromJsonAsync($"/api/v1/cases/{id}/related", NineLivesJsonContext.Default.RelatedCases))!;
 
     [Fact]
     public async Task UrgentOrder_KeepsUntouchedHighRiskCasesOnTop()

@@ -57,6 +57,7 @@ Every control plane deck, sidebar item, action button, and `⌘K` Command Palett
 | **Static Artefact Triage Form (25 MiB)** | `artifacts:analyze` | Hidden | Visible | Visible | Visible | Visible |
 | **Detonation Chambers Table & Status Filter** | `chambers:read` | Visible | Visible | Visible | Visible | Visible |
 | **Kasm CE Browser Profile Launcher Shelf & Custom Launch** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
+| **Case Inspector Action: `Open Isolated`** *(links)* | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
 | **Chamber Row Button: `Open Chamber`** | `chambers:access` | Hidden | Hidden | Visible | **Hidden** | Visible |
 | **Chamber Row Button: `Burn Life`** | `chambers:burn` | Hidden | Hidden | Visible | Visible | Visible |
 | **Admin Workspace Quarantine Bar (`Quarantine All Running`)** | `chambers:quarantine` | Hidden | Hidden | Hidden | Hidden | **Visible** |

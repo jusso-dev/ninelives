@@ -5,7 +5,12 @@ namespace NineLives.Core.Interfaces;
 public interface IIocExtractor
 {
     /// <param name="isProgramCode">Leaves out names such as "shell.run" that only look like domains.</param>
-    IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false);
+    /// <param name="isMessage">Also takes "www.example.com" and "example.com/path" for links, as mail and chat programs do.</param>
+    IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false, bool isMessage = false);
+
+    /// <summary>Returns a link that somebody has typed or copied, in its usual form and with a protocol.</summary>
+    string CompleteLink(string link);
+
     string Defang(string indicator);
     string Refang(string indicator);
 }
@@ -135,7 +140,7 @@ public interface IAuditAndCaseStore
 
     /// <summary>Other cases with one of these indicators or files, the ones with the same file and most in common first.</summary>
     /// <param name="fileHashes">SHA-256 hashes.</param>
-    Task<IReadOnlyList<RelatedCase>> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default);
+    Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);

@@ -345,7 +345,8 @@ public sealed class AnalysisGapTests
     {
         public string Refang(string indicator) => throw new OutOfMemoryException();
         public string Defang(string indicator) => throw new OutOfMemoryException();
-        public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false) => throw new OutOfMemoryException();
+        public string CompleteLink(string link) => throw new OutOfMemoryException();
+        public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false, bool isMessage = false) => throw new OutOfMemoryException();
     }
 
     private static void AssertGap(string name, byte[] file, string? reason)

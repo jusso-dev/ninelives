@@ -38,6 +38,7 @@
   let loadedAt = {};
   let drawerRequest = 0;
   let drawerRow = -1;
+  let wasCaseChanged = false;
   let knownPeople = new Set();
   let cachedAuditEntries = [];
   let auditMatching = 0;
@@ -502,10 +503,10 @@
   function closeCaseDrawer() {
     const caseId = activeDrawerCase?.caseId;
     closeDialog("caseDetailDrawer", "caseDrawerBackdrop", () => {
-      // A case that was taken moves down the queue. Whoever works through it goes on with the next one.
+      // A case that was taken or closed here moves down the queue. Whoever works through it goes on with the next one.
       const rows = [...document.querySelectorAll("#casesBody [data-case-id]")];
       const at = rows.findIndex((btn) => btn.dataset.caseId === caseId);
-      return at < 0 || (drawerRow >= 0 && at > drawerRow) ? rows[Math.min(Math.max(drawerRow, 0), rows.length - 1)] : rows[at];
+      return at < 0 || (wasCaseChanged && drawerRow >= 0 && at > drawerRow) ? rows[Math.min(Math.max(drawerRow, 0), rows.length - 1)] : rows[at];
     });
     activeDrawerCase = null;
     drawerRequest++;
@@ -624,6 +625,7 @@
   /** Fills in the form, so that the analyst still chooses the browser and the time. */
   function prepareChamber(caseId, url) {
     closeCaseDrawer();
+    el("standaloneChamberForm").reset();
     el("standaloneCaseId").value = caseId;
     el("standaloneTargetUrl").value = url;
     setVisible("standaloneChamberFormWrap", true);
@@ -737,6 +739,7 @@
     try {
       const updated = await apiFetch(caseUrl, { method: "PATCH", body: JSON.stringify(body) });
       clearDrafts(caseData.caseId, ...drafts);
+      wasCaseChanged ||= activeDrawerCase?.caseId === updated.caseId;
       showUpdatedCase(updated, focusId);
       showToast(message, "ok");
       await loadCases();
@@ -872,8 +875,8 @@
   }
 
   /** Offers the colleagues who have signed in or worked on a case. */
-  async function loadKnownPeople() {
-    if (knownPeople.size) return;
+  async function loadKnownPeople(isAgain = false) {
+    if (knownPeople.size && !isAgain) return;
     const people = await apiFetch("/api/v1/cases/people").catch(() => []);
     knownPeople = new Set(people.map((person) => person.toLowerCase()));
     el("knownPeople").replaceChildren(...people.map((person) => Object.assign(document.createElement("option"), { value: person })));
@@ -898,6 +901,8 @@
     if (caseData.severity && !severities.includes(caseData.severity)) severities.unshift(caseData.severity);
     const severity = createSelect("severity", severities.map((s) => [s, s]), caseData.severity);
     const save = createButton("Save", "btn-secondary", null, "case-save-btn");
+    // The first click of two can ask a question, and the second one must not answer it
+    save.addEventListener("click", (evt) => { if (evt.detail > 1) evt.preventDefault(); });
     const changes = () => ({
       ...(assignee.value.trim() !== (caseData.assignedTo || "") && { assignedTo: assignee.value.trim() }),
       ...(severity.value !== caseData.severity && { severity: severity.value })
@@ -914,7 +919,14 @@
       evt.preventDefault();
       if (save.disabled) return;
       const { assignedTo } = changes();
-      if (assignedTo && knownPeople.size && !knownPeople.has(assignedTo.toLowerCase()) && unknown.classList.contains("hidden")) {
+      const isUnknown = () => assignedTo && knownPeople.size && !knownPeople.has(assignedTo.toLowerCase()) && unknown.classList.contains("hidden");
+      if (isUnknown()) {
+        // Somebody can have signed in for the first time since the list was loaded
+        save.disabled = true;
+        await loadKnownPeople(true);
+        save.disabled = false;
+      }
+      if (isUnknown()) {
         // Nobody would find the case in their list
         unknown.textContent = `Nobody called ${assignedTo} has signed in to NineLives. Check the spelling, or save anyway.`;
         unknown.classList.remove("hidden");
@@ -1028,7 +1040,7 @@
       byline.className = "cell-sub";
       byline.textContent = `${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`;
       item.append(summary, byline);
-      if (entry.comment) item.appendChild(createParagraph(entry.comment, "activity-comment"));
+      if (entry.comment) item.appendChild(createParagraph(defangText(entry.comment), "activity-comment"));
       list.appendChild(item);
     }
     const created = document.createElement("li");
@@ -1076,9 +1088,14 @@
     return String(value || "").replace(/^http/i, "hxxp").replace(/\./g, "[.]");
   }
 
-  /** The same for every address in a longer text, which is otherwise shown as it is. */
+  /** The same for every address in a longer text, which is otherwise shown as it is. Chat programs also know links without "https://". */
   function defangText(text) {
-    return text.replace(/\bhttps?:\/\/[^\s<>"']+/gi, defang);
+    return text.replace(/\b(?:https?|ftp):\/\/[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]+\.)+[a-z]{2,24}(?=\/))[^\s<>"']*/gi, defang);
+  }
+
+  /** The sender of an email decides how long a link in it is. Both ends say the most about it. */
+  function shorten(text, start = 90, end = 25) {
+    return text.length <= start + end + 1 ? text : `${text.slice(0, start)}…${text.slice(-end)}`;
   }
 
   const SEVERITY_ORDER = ["Critical", "High", "Medium", "Low"];
@@ -1212,7 +1229,7 @@
     if (!entry || caseData.status === "Closed") return [];
     const section = createDrawerSection("Latest Note");
     section.dataset.testid = "latest-note";
-    section.append(createParagraph(entry.comment, "activity-comment"), createParagraph(`${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`, "cell-sub"));
+    section.append(createParagraph(defangText(entry.comment), "activity-comment"), createParagraph(`${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`, "cell-sub"));
     return [section];
   }
 
@@ -1221,26 +1238,26 @@
     const section = createDrawerSection("Seen Before");
     section.dataset.testid = "related-cases";
     section.classList.add("hidden");
-    apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/related`).then((related) => {
-      if (!related.length) return;
+    apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/related`).then(({ cases, total }) => {
+      if (!total) return;
       const shown = 5;
       const list = document.createElement("ul");
       list.className = "related-list";
-      for (const other of related.slice(0, shown)) {
+      for (const other of cases.slice(0, shown)) {
         const item = document.createElement("li");
         const open = createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId));
         const state = other.classification ? `closed as ${CLASSIFICATION_LABELS[other.classification].toLowerCase()}` : (STATUS_LABELS[other.status] || other.status).toLowerCase();
         const more = other.sharedCount - other.sharedFiles.length - other.sharedIndicators.length;
         const shared = [
           ...(other.sharedFiles.length ? [`Same file: ${other.sharedFiles.join(", ")}`] : []),
-          ...(other.sharedIndicators.length ? [`In both: ${other.sharedIndicators.map(defang).join(", ")}`] : []),
+          ...(other.sharedIndicators.length ? [`In both: ${other.sharedIndicators.map((value) => shorten(defang(value))).join(", ")}`] : []),
           ...(more > 0 ? [`${more} more`] : [])
         ];
         item.append(open, createCellNote(`${other.caseId}, ${state}. ${shared.join(". ")}`));
         list.appendChild(item);
       }
       section.appendChild(list);
-      if (related.length > shown) section.appendChild(createParagraph(`${related.length - shown} more. Search the queue for one of the indicators to see them.`));
+      if (total > shown) section.appendChild(createParagraph(`${pluralise(total - shown, "more case")}. Search the queue for one of the indicators to see them.`));
       section.classList.remove("hidden");
     }).catch(() => { /* The case itself is complete without it */ });
     return section;
@@ -1981,6 +1998,9 @@
       iocHeading.className = "drawer-section-title";
       iocHeading.textContent = `Extracted Indicators (${iocs.length})`;
       iocSection.append(iocHeading, buildIocListElement(caseData, iocs));
+      if (iocs.some((ioc) => ioc.type === "Url") && !hasPerm("chambers:launch")) {
+        iocSection.appendChild(createParagraph("To see a page as its visitors do, ask a colleague with the role DetonationOperator to open the link in an isolated browser.", "cell-sub"));
+      }
       body.appendChild(iocSection);
     } else if (activeDrawerTab === "evidence") {
       if (artifacts.length > 0) {
@@ -2061,6 +2081,7 @@
     // The queue only knows the outline of a case
     const outline = cachedCases.find((c) => c.caseId === caseId);
     drawerRow = cachedCases.indexOf(outline);
+    wasCaseChanged = false;
     activeDrawerCase = { caseId };
     setText("caseDrawerMeta", outline ? `${caseId} · ${outline.source}` : caseId);
     setText("caseDrawerTitle", outline?.title || caseId);
@@ -2263,6 +2284,8 @@
     setVisible("cyberbroEmptyState", true);
     setVisible("demoBanner", false);
 
+    // The next person at this computer can be somebody else
+    for (const form of document.querySelectorAll("#socWorkspace form")) form.reset();
     for (const inputId of ["caseFilter", "auditFilter", "quickIntelInput", "rbacFilter"]) {
       const input = el(inputId);
       if (input) input.value = "";
@@ -2778,8 +2801,8 @@
       idText.className = "cell-sub mono queue-id";
       idText.textContent = `${c.caseId} · ${c.source}`;
       titleTd.append(titleText, idText);
-      if (c.matchedIndicator) titleTd.appendChild(createCellNote(`Contains ${defang(c.matchedIndicator)}`));
-      if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${c.lastNote}`));
+      if (c.matchedIndicator) titleTd.appendChild(createCellNote(`Contains ${shorten(defang(c.matchedIndicator))}`));
+      if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
       const severityTd = document.createElement("td");
       severityTd.textContent = c.severity || "Medium";
@@ -2797,8 +2820,9 @@
 
       const assigneeTd = document.createElement("td");
       assigneeTd.className = c.assignedTo ? "" : "muted";
-      const [person, domain] = (c.assignedTo || "Unassigned").split(/(?<=@)/);
-      assigneeTd.append(person, ...(domain ? [document.createElement("wbr"), domain] : []));
+      const assignee = c.assignedTo || "Unassigned";
+      const domainAt = assignee.lastIndexOf("@") + 1;
+      assigneeTd.append(assignee.slice(0, domainAt), document.createElement("wbr"), assignee.slice(domainAt));
 
       const iocTd = document.createElement("td");
       iocTd.className = "mono";
@@ -2872,7 +2896,7 @@
       }
       updateCaseFacetCounts();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
-      const content = JSON.stringify([page, caseFiltersAreDefault()]);
+      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value]);
       if (content !== drawnCaseTable) {
         renderCasesTable();
         drawnCaseTable = content;
@@ -3315,6 +3339,8 @@
     const wrap = el("standaloneChamberFormWrap");
     if (!wrap) return;
     const isHidden = wrap.classList.contains("hidden");
+    // The last launch was for another case
+    if (isHidden) el("standaloneChamberForm").reset();
     setVisible("standaloneChamberFormWrap", isHidden);
     if (isHidden) el("standaloneCaseId")?.focus();
   });
@@ -3339,7 +3365,6 @@
       });
       showToast(`Chamber ${created.chamberId} provisioned (${created.browserProfile}).`, "ok");
       setVisible("standaloneChamberFormWrap", false);
-      if (el("standaloneTargetUrl")) el("standaloneTargetUrl").value = "";
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
       showToast(`Chamber provisioning failed: ${err.message}`, "danger");

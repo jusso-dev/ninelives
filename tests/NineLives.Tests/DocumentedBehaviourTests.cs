@@ -41,7 +41,10 @@ public sealed class DocumentedBehaviourTests
             entries.Where(e => e.Outcome == "Denied").OrderBy(e => e.SequenceId).Select(e => (e.Action, e.Actor, e.ResourceId, e.Outcome)));
     }
 
-    /// <summary>A link to an address inside the network arrives in emails and incidents, and seldom in the form for one address.</summary>
+    /// <summary>
+    /// What somebody enters is an attempt, and so is a link to the passwords of a cloud. A link to the own wiki in an email is
+    /// neither, and an alert for each would bury the others.
+    /// </summary>
     [Fact]
     public async Task BlockedLinksOfACase_AreInTheLedger()
     {
@@ -49,7 +52,7 @@ public sealed class DocumentedBehaviourTests
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
 
         var created = await CreateAsync(analyst, new CreateCaseRequest("a", "http://10.1.1.1/a and http://192.168.7.7/share", null, null) { RunCyberbro = false });
-        var email = $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n<a href=\"http://10.2.2.2/a\">Plan</a>";
+        var email = $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n<a href=\"http://169.254.169.254/latest\">Plan</a><a href=\"http://10.2.2.2/wiki\">Wiki</a>";
         using var analysed = await analyst.PostAsJsonAsync(
             "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("a.eml", Encoding.UTF8.GetBytes(email), null) { RunCyberbroHashLookup = false }, NineLivesJsonContext.Default.AnalyzeSampleRequest);
 
@@ -57,7 +60,8 @@ public sealed class DocumentedBehaviourTests
         var entries = await EntriesAsync(factory, "phishing.inspect.blocked_ssrf", expected: 3);
         Assert.Equal(3, entries.Count);
         Assert.Equal(2, entries.Count(e => e.ResourceId == created.CaseId));
-        Assert.All(["http://10.1.1.1/a", "http://192.168.7.7/share", "http://10.2.2.2/a"], url => Assert.Contains(entries, e => e.DetailsJson.Contains(url, StringComparison.Ordinal)));
+        Assert.DoesNotContain(entries, e => e.DetailsJson.Contains("wiki", StringComparison.Ordinal));
+        Assert.All(["http://10.1.1.1/a", "http://192.168.7.7/share", "http://169.254.169.254/latest"], url => Assert.Contains(entries, e => e.DetailsJson.Contains(url, StringComparison.Ordinal)));
     }
 
     /// <summary>An email or a shortcut is as harmless as the pages behind its links, and a page that nobody opened can be anything.</summary>
@@ -69,6 +73,11 @@ public sealed class DocumentedBehaviourTests
     [InlineData("a.webloc", "https://garden-club.org/a", true, ThreatVerdict.Benign, 1)]
     [InlineData("a.desktop", "https://garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
     [InlineData("a.txt", "https://garden-club.org/a", true, ThreatVerdict.Benign, 0)]
+    [InlineData("a.eml", "https://www.google.com/url?q=https://garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
+    [InlineData("a.eml", "https://www.google.com/maps", false, ThreatVerdict.Benign, 0)]
+    [InlineData("text.eml", "www.garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
+    [InlineData("text.eml", "garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
+    [InlineData("text.eml", "www.garden-club.org/a", true, ThreatVerdict.Benign, 1)]
     public async Task EmailOrShortcut_IsAsHarmlessAsItsLinks(string name, string link, bool visits, ThreatVerdict expected, int visited)
     {
         var inspector = new CalmInspector();
@@ -76,6 +85,7 @@ public sealed class DocumentedBehaviourTests
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
         var text = Path.GetExtension(name) switch
         {
+            ".eml" when name.StartsWith("text", StringComparison.Ordinal) => $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\n\r\nThe plan is at {link} today.",
             ".eml" => $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n<a href=\"{link}\">Plan</a>",
             ".url" => $"[InternetShortcut]\r\nURL={link}\r\n",
             ".webloc" => $"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>URL</key><string>{link}</string></dict></plist>",
@@ -103,6 +113,76 @@ public sealed class DocumentedBehaviourTests
 
         Assert.Equal(10, inspector.Asked.Count);
         Assert.Equal(expected, stored.Verdict);
+    }
+
+    /// <summary>Anyone can put pages at a hoster, so one of them says nothing about the others.</summary>
+    [Fact]
+    public async Task PagesOfAHoster_AreLookedAtOneByOne()
+    {
+        var inspector = new CalmInspector();
+        using var factory = new ApiFactory() { Inspector = inspector };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        string Email(int count) => "From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n" +
+            string.Concat(Enumerable.Range(1, count).Select(i => $"<a href=\"https://storage.googleapis.com/garden-{i}/index.html\">Plan</a>"));
+
+        Assert.Equal(ThreatVerdict.Benign, (await UploadAsync(analyst, factory, "a.eml", Email(10), visits: true)).Verdict);
+        Assert.Equal(ThreatVerdict.Unknown, (await UploadAsync(analyst, factory, "b.eml", Email(11), visits: true)).Verdict);
+    }
+
+    /// <summary>A shortcut that a link downloads is opened by whoever clicked, like one in an email.</summary>
+    [Fact]
+    public async Task DownloadedShortcut_LeadsToAPageThatNobodyHasSeen()
+    {
+        var shortcut = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("plan.url", "[InternetShortcut]\r\nURL=https://flowers.example.org/login\r\n"u8);
+        using var factory = new ApiFactory() { Inspector = new CalmInspector { Download = shortcut } };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+
+        var created = await CreateAsync(analyst, new CreateCaseRequest("a", "https://garden-club.org/plan.url", null, null) { RunCyberbro = false });
+
+        Assert.Equal(ThreatVerdict.Unknown, created.Verdict);
+    }
+
+    /// <summary>Automation reads the answer and not the case.</summary>
+    [Theory]
+    [InlineData(ThreatVerdict.Malicious, true, ThreatVerdict.Malicious, "Its links and threat intelligence make this Malicious.")]
+    [InlineData(ThreatVerdict.Benign, false, ThreatVerdict.Unknown, "Not every link was opened")]
+    [InlineData(ThreatVerdict.Benign, true, ThreatVerdict.Benign, "")]
+    public async Task AnswerToAnUpload_KnowsWhatTheCaseKnows(ThreatVerdict page, bool visits, ThreatVerdict expected, string finding)
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector { Verdict = page } };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var existing = await CreateAsync(analyst, new CreateCaseRequest("a", "text", null, null) { RunCyberbro = false });
+        foreach (var caseId in new[] { null, existing.CaseId })
+        {
+            using var response = await analyst.PostAsJsonAsync(
+                "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("a.url", "[InternetShortcut]\r\nURL=https://garden-club.org/a\r\n"u8.ToArray(), caseId) { RunCyberbroHashLookup = false, RunPhishingInspection = visits },
+                NineLivesJsonContext.Default.AnalyzeSampleRequest);
+            var result = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult);
+
+            Assert.Equal((expected, true), (result!.Verdict, result.Findings.Any(f => f.Contains(finding, StringComparison.Ordinal))));
+            Assert.Contains(await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetAuditEntriesAsync(1), e => e.Action == "sample.analyze" && e.DetailsJson.Contains($"\"{expected}\"", StringComparison.Ordinal));
+        }
+
+        var stored = await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(existing.CaseId);
+        Assert.Contains(stored!.Activity!, a => a.Summary == $"Analysed a.url: {expected}");
+    }
+
+    /// <summary>People leave out what a browser adds. Without it, a harmless address looked like an attack.</summary>
+    [Theory]
+    [InlineData("suspicious-login[.]example/verify", "https://suspicious-login.example/verify")]
+    [InlineData("garden-club.org", "https://garden-club.org")]
+    [InlineData("hxxp://garden-club[.]org", "http://garden-club.org")]
+    [InlineData("ask Lena about it", null)]
+    public async Task TargetLink_CanBeWrittenAsPeopleDo(string target, string? opened)
+    {
+        var inspector = new CalmInspector();
+        using var factory = new ApiFactory() { Inspector = inspector };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+
+        using var response = await analyst.PostAsJsonAsync("/api/v1/cases", new CreateCaseRequest("a", null, target, null) { RunCyberbro = false }, NineLivesJsonContext.Default.CreateCaseRequest);
+
+        Assert.Equal(opened is null ? HttpStatusCode.BadRequest : HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(opened is null ? [] : [opened], inspector.Asked);
     }
 
     /// <summary>The console shows links in a form that nobody can click, and that is what an analyst copies.</summary>
@@ -247,11 +327,13 @@ public sealed class DocumentedBehaviourTests
     private sealed class CalmInspector : IPhishingInspector
     {
         public ConcurrentBag<string> Asked { get; } = [];
+        public StaticArtifactAnalysisResult? Download { get; init; }
+        public ThreatVerdict Verdict { get; init; } = ThreatVerdict.Benign;
 
         public Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default)
         {
             Asked.Add(url);
-            return Task.FromResult(new PhishingInspectionResult(url, url, [url], ["203.0.113.9"], null, null, null, null, false, 200, [], 0, ThreatVerdict.Benign, DateTimeOffset.UtcNow));
+            return Task.FromResult(new PhishingInspectionResult(url, url, [url], ["203.0.113.9"], null, null, null, null, false, 200, [], Verdict == ThreatVerdict.Benign ? 0 : 90, Verdict, DateTimeOffset.UtcNow, Download: Download));
         }
     }
 

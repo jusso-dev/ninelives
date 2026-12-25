@@ -204,6 +204,25 @@ public sealed class ProtectedArchiveTests
         var analyzer = new StaticArtifactAnalyzer(new IocExtractor());
         var file = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Samples", "protected-7z.7z"));
         const string Wrong = "The password that was entered does not open the file";
+        foreach (var sample in new[] { "protected-aes-256.pdf", "protected.docx" })
+        {
+            var other = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Samples", sample));
+            Assert.StartsWith(Wrong, (await analyzer.AnalyzeInTurnAsync(sample, other, password: "gardn")).Findings[0]);
+            Assert.DoesNotContain((await analyzer.AnalyzeInTurnAsync(sample, other, password: "Garden#7")).Findings, f => f.StartsWith(Wrong, StringComparison.Ordinal));
+        }
+
+        // The right one for one of two files is no typing error
+        using var two = new MemoryStream();
+        using (var zip = new ZipArchive(two, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var number in new[] { 7, 8 })
+            {
+                using var entry = zip.CreateEntry($"{number}.zip").Open();
+                entry.Write(Zip($"Garden#{number}", ZipEncryptionMethod.Aes256, ("a.txt", "Garden")));
+            }
+        }
+
+        Assert.DoesNotContain((await analyzer.AnalyzeInTurnAsync("two.zip", two.ToArray(), password: "Garden#7")).Findings, f => f.StartsWith(Wrong, StringComparison.Ordinal));
 
         Assert.StartsWith(Wrong, (await analyzer.AnalyzeInTurnAsync("a.7z", file, password: "gardn")).Findings[0]);
         Assert.DoesNotContain((await analyzer.AnalyzeInTurnAsync("a.7z", file)).Findings, f => f.StartsWith(Wrong, StringComparison.Ordinal));

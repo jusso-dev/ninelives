@@ -111,6 +111,18 @@ public static partial class WellKnownDomains
     /// <summary>True for a site that many use and whose owner answers for what is there.</summary>
     public static bool HasOnlyOwnContent(string host) => Contains(host) && !IsWithin(host, Hosters);
 
+    /// <summary>
+    /// The place at a link for which one party answers: a site, or one page where anyone can put pages, as at a hoster. Empty
+    /// for a site that answers for all of its pages.
+    /// </summary>
+    public static string PlaceOf(Uri address)
+    {
+        var host = address.SafeHost();
+        return HasOnlyOwnContent(host) ? string.Empty
+            : IsWithin(host, Hosters) && !IsSiteOfCustomer(host) && !NameOfCustomer().IsMatch(host) ? $"{host}{address.AbsolutePath}"
+            : host;
+    }
+
     /// <summary>False for two customers of a platform, such as "contoso.sharepoint.com" and "fabrikam.sharepoint.com".</summary>
     public static bool HaveSameOwner(string host, string other)
     {

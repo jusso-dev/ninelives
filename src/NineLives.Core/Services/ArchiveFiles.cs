@@ -264,6 +264,7 @@ internal static class ArchiveFiles
             case Tar or Iso or Rar:
                 // Whatever is behind a damaged place, what is in front of it was read
                 var (known, damage) = UntilDamage(type == Tar ? OpenTar(archive) : type == Iso ? IsoImage.Read(archive) : RarFile.Read(archive));
+                budget.HasUnusablePassword |= type == Rar && known.Exists(f => f.Open is null);
                 foreach (var (path, open) in MostUrgentFirst(known, f => f.Name))
                 {
                     yield return (type == Tar ? Path.GetFileName(path) : path, open);

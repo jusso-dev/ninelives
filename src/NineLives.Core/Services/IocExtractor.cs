@@ -125,7 +125,13 @@ public sealed partial class IocExtractor : IIocExtractor
         }
     }
 
-    public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false)
+    public string CompleteLink(string link)
+    {
+        var refanged = Refang(link.Trim());
+        return HostInFront().IsMatch(refanged) ? $"https://{refanged}" : refanged;
+    }
+
+    public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false, bool isMessage = false)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
@@ -133,6 +139,12 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         var refanged = Refang(rawText);
+        if (isMessage)
+        {
+            // "www." is a sign of a link for every program, and a path behind the name for some of them
+            refanged = LinkWithoutProtocol().Replace(refanged, link => IsValidDomain(link.Groups["host"].Value, isAddress: link.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) ? $"https://{link.Value}" : link.Value);
+        }
+
         var results = new List<ExtractedIoc>();
         var seen = new HashSet<(IocType Type, string Value)>();
         var counts = new Dictionary<IocType, int>();
@@ -176,6 +188,12 @@ public sealed partial class IocExtractor : IIocExtractor
             }
 
             AddIoc(IocType.Url, url);
+            if (LinkWrappers.Destination(uri) is var destination && destination != uri && UrlRegex().Match(destination.OriginalString) is { Success: true } passedOn)
+            {
+                // The well-known site in front only passes its visitor on
+                AddUrl(TrimTrailingUrlPunctuation(passedOn.Value));
+            }
+
             if (IPAddress.TryParse(host, out var hostIp))
             {
                 AddIp(hostIp);
@@ -400,6 +418,13 @@ public sealed partial class IocExtractor : IIocExtractor
 
         return true;
     }
+
+    [GeneratedRegex(@"^[\w-]{1,63}(?:\.[\w-]{1,63}){1,20}\.?(?::[0-9]{1,5})?(?:[/?#]\S*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex HostInFront();
+
+    /// <summary>The name of a site at the beginning of a word, when it starts with "www." or a path follows.</summary>
+    [GeneratedRegex(@"(?<![\w@/\\.:=%&?#+~-])(?<host>www\.(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}|(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?=/[\w?#%~-]))(?![\w.@-]{0,64}@|[\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LinkWithoutProtocol();
 
     /// <summary>"[.]", "(dot)", "[://]" and "[at]", also with blanks around it.</summary>
     [GeneratedRegex(@"(?<=\w) ?[\[({] ?(?<sign>\.|dot|@|at) ?[\])}] ?(?=\w)|[\[({](?<sign>\.|://|:|/|@)[\])}]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

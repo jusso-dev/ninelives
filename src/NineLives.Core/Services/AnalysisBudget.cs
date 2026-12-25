@@ -30,8 +30,13 @@ internal sealed class AnalysisBudget
     /// <summary>What the analyst has entered with the file.</summary>
     public string? EnteredPassword { get; init; }
 
-    /// <summary>True when something could not be opened without a password.</summary>
+    /// <summary>True when something could not be opened with any of the passwords.</summary>
     public bool NeedsPassword { get; set; }
+
+    /// <summary>True when something has a password, and files of its kind are not decrypted.</summary>
+    public bool HasUnusablePassword { get; set; }
+
+    public bool EnteredPasswordFits { get; private set; }
 
     /// <summary>What the email with the file names as a password.</summary>
     public IReadOnlyList<string> Passwords { get; set; } = [];
@@ -60,12 +65,15 @@ internal sealed class AnalysisBudget
 
     public void NoteOpenedWith(byte[] file, string password)
     {
+        NotePassword(password);
         var passwords = OpenedWith.TryGetValue(file, out var known) ? known : OpenedWith[file] = [];
         if (!passwords.Contains(password, StringComparer.Ordinal))
         {
             passwords.Add(password);
         }
     }
+
+    public void NotePassword(string password) => EnteredPasswordFits |= password == EnteredPassword;
 
     /// <returns>False when there was not enough left.</returns>
     public bool Take(long bytes)

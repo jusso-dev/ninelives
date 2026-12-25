@@ -18,6 +18,9 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>True for the source of an email, judging by its first lines.</summary>
     public static bool LooksLikeEmail(string text) => EmailParser.LooksLikeEmail(text.Length > TypeProbeLength ? text[..TypeProbeLength] : text);
 
+    /// <summary>How much of a text is read as its reader sees it. Whoever forwards something writes a few words above it at most.</summary>
+    private const int MaxSeen = 20_000;
+
     private StaticArtifactAnalysisResult AnalyzeEmail(
         string fileName,
         string detectedType,
@@ -62,6 +65,7 @@ public sealed partial class StaticArtifactAnalyzer
             .ToList();
         var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
+        var asSeen = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen), string.Empty) : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
         var asksToScan = hasPicture ? ScanRequest().Match(ReadableText.Of($"{email.Header("Subject")}\n{shown}")) : Match.Empty;
         if (asksToScan.Success)
         {
@@ -104,7 +108,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
         }
 
-        if (steps.Run(() => FindOriginalSender(email.Header("Subject"), shown), null) is { } original)
+        if (steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen), null) is { } original)
         {
             // Someone who reports an email this way passes every check
             findings.Add($"The email is a forward. The checks are about {(sender.Address.Length > 0 ? ArchiveInspector.Printable(sender.Address) : "whoever sent it on")}, not about the original sender{(original.Length > 0 ? $" '{original}'" : string.Empty)}, so a forged one {AnalysisGap.Marker}. Ask for the original as an attachment.");
@@ -190,7 +194,7 @@ public sealed partial class StaticArtifactAnalyzer
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var iocs = IndicatorLimits.Merge([
-            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}").Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
+            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -205,7 +209,7 @@ public sealed partial class StaticArtifactAnalyzer
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
-            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication) { Text = BeginningOf(shown) },
+            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication) { Text = BeginningOf(asSeen) },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null);
     }
@@ -222,27 +226,60 @@ public sealed partial class StaticArtifactAnalyzer
     {
         const int maxLength = 100;
 
-        // Whoever forwards something writes a few words above it at most
-        const int maxFront = 20_000;
-        text = text[..Math.Min(text.Length, maxFront)];
-        var isForward = ForwardedSubject().IsMatch(subject) || ForwardedText().IsMatch(text);
-        return isForward && QuotedHeaders().Match(text) is { Success: true } headers
-            ? ArchiveInspector.Printable(headers.Groups[1].Value.Trim() is var from && from.Length > maxLength ? $"{from[..maxLength]}…" : from) : null;
+        // A long list of recipients can be between the two
+        const int maxLinesBetween = 80;
+        if (!ForwardedSubject().IsMatch(subject) && (ReplySubject().IsMatch(subject) || !ForwardedText().IsMatch(text)))
+        {
+            return null;
+        }
+
+        (int Line, string Label, string Sender)? from = null;
+        int? about = null;
+        var number = 0;
+        foreach (var line in text.AsSpan().EnumerateLines())
+        {
+            number++;
+            var start = line[..Math.Min(line.Length, 2 * maxLength)].ToString();
+            if (from is null && QuotedSender().Match(start) is { Success: true } sender)
+            {
+                from = (number, sender.Groups["label"].Value, sender.Groups["sender"].Value.Trim(' ', '*'));
+            }
+            else if (QuotedSubject().IsMatch(start))
+            {
+                about = number;
+            }
+
+            if (from is { } found && about is { } subjectLine && Math.Abs(found.Line - subjectLine) <= maxLinesBetween)
+            {
+                // Finns write this in front of a reply, and Danes and Norwegians in front of a forward
+                var isReply = subject.TrimStart().StartsWith("VS", StringComparison.OrdinalIgnoreCase) && found.Label.StartsWith("Lähettäjä", StringComparison.OrdinalIgnoreCase);
+                return isReply ? null : ArchiveInspector.Printable(found.Sender.Length > maxLength ? $"{found.Sender[..maxLength]}…" : found.Sender);
+            }
+        }
+
+        return null;
     }
 
     [GeneratedRegex(@"[ \t\u00A0]*\n(?:[ \t\u00A0]*\n)+", RegexOptions.CultureInvariant)]
     private static partial Regex EmptyLines();
 
-    /// <summary>What mail programs write in front of the subject of a forwarded email, in some 20 languages.</summary>
-    [GeneratedRegex(@"^\s*(?:FW|FWD|WG|TR|RV|I|ENC|DOORST|VS|VB|VL|PD|ПД|TRS|YNT|İLT|ΠΡΘ|转发|轉寄|転送|전달)\s{0,3}[::]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>What mail programs write in front of the subject of a forwarded email, in some 20 languages, also behind the mark that a gateway adds.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:[\[(*{<][^\])*}>\r\n]{1,40}[\])*}>]{1,3}|EXT(?:ERN(?:AL)?)?\s?[:-])[\s:-]{0,5}){0,3}(?:FW|FWD|WG|TR|RV|I|ENC|DOORST|VS|VB|VL|PD|ПД|TRS|İLT|ΠΡΘ|转发|轉寄|転送|전달)\s{0,3}[:\uFF1A]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ForwardedSubject();
+
+    /// <summary>An older email further down in a conversation can have been forwarded, but this one was written to its recipient.</summary>
+    [GeneratedRegex(@"^\s*(?:[\[(*{<][^\])*}>\r\n]{1,40}[\])*}>]{1,3}\s{0,5}){0,3}(?:RE|AW|SV|ANTW|RES|RIF|R|ODP|YNT|ΑΠ|回复|答复|回覆|返信)(?:\[\d{1,3}\])?\s{0,3}[:\uFF1A]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReplySubject();
 
     [GeneratedRegex(@"--\s?(?:Forwarded message|Weitergeleitete Nachricht|Message transféré|Mensaje reenviado|Messaggio inoltrato|Doorgestuurd bericht|Mensagem encaminhada)\s?--|\bBegin forwarded message:|\bAnfang der weitergeleiteten Nachricht:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ForwardedText();
 
-    /// <summary>The sender and the subject of the email that is quoted.</summary>
-    [GeneratedRegex(@"\b(?:From|Von|De|Da|Van|Från|Fra|Od|Kimden|Lähettäjä|От|Από|发件人|寄件者|差出人|보낸 사람)\*?\s?[::]\*?\s?([^\r\n\s][^\r\n]{0,300}?)(?=[\r\n]|\s(?:Sent|Date|Gesendet|Datum|Envoyé|Enviado|Inviato|Verzonden|Skickat|Sendt|To|An)\b).{0,600}?\b(?:Subject|Betreff|Objet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Assunto|Temat|Konu|Aihe|Тема|Θέμα|主题|主旨|件名|제목)\*?\s?[::]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    private static partial Regex QuotedHeaders();
+    /// <summary>The line of a quoted email that names its sender.</summary>
+    [GeneratedRegex(@"^[\s>|*]{0,20}(?<label>From|Von|De|Da|Van|Från|Fra|Od|Kimden|Gönderen|Lähettäjä|От|Από|发件人|寄件者|寄件人|差出人|送信者|보낸 사람)\s?\*?\s?[:\uFF1A]\s?\*?\s?(?<sender>\S.*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedSender();
+
+    [GeneratedRegex(@"^[\s>|*]{0,20}(?:Subject|Betreff|Objet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Assunto|Temat|Konu|Aihe|Тема|Θέμα|主题|主題|主旨|件名|제목)\s?\*?\s?[:\uFF1A]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedSubject();
 
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
