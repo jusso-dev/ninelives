@@ -33,21 +33,29 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>A page can have its pictures in itself, encoded as text, or draw a code with letters or a table.</summary>
     private static List<string> ReadCodesInPage(string page, AnalysisBudget budget)
     {
-        const int maxPictures = 100;
+        const int maxPictures = 1000;
         const int maxShown = 200_000;
-        var codes = ReadCodes(HtmlReader.ReadDrawnTables(page).Concat(HtmlReader.ReadDrawings(page)), budget);
-        if (HtmlReader.ReadVectors(page) is { } shapes && PdfDrawing.Draw(shapes, out _) is { } drawing)
+        var codes = ReadCodes(HtmlReader.ReadDrawnTables(page, budget).Concat(HtmlReader.ReadDrawings(page, budget)), budget);
+        if (HtmlReader.ReadVectors(page, budget) is { } shapes)
         {
-            codes.AddRange(ReadCodes([drawing], budget));
+            codes.AddRange(ReadCodes(PdfDrawing.Draw(shapes, out var isUnclear) is { } drawing ? [drawing] : [], budget));
+            budget.PictureProblems |= isUnclear ? PictureProblem.Size : PictureProblem.None;
         }
 
         if (BlockLetter().IsMatch(page))
         {
-            codes.AddRange(ReadCodes(CodeDrawing.InText(HtmlReader.ReadShown(page, maxShown)), budget));
+            codes.AddRange(ReadCodes(CodeDrawing.InText(HtmlReader.ReadShown(page, maxShown), budget), budget));
         }
 
-        foreach (var encoded in PictureInPage().Matches(page).Take(maxPictures).Select(m => m.Groups[1].Value))
+        var count = 0;
+        foreach (var encoded in PictureInPage().Matches(page).Select(m => m.Groups[1].Value))
         {
+            if (++count > maxPictures || budget.PictureBytesLeft < 0)
+            {
+                budget.PictureProblems |= PictureProblem.Size;
+                break;
+            }
+
             var text = encoded.Contains('%') ? Uri.UnescapeDataString(encoded) : encoded;
             var bytes = new byte[text.Length];
             if (Convert.TryFromBase64String(text, bytes, out var length))

@@ -419,12 +419,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     /// Inspects URLs in parallel. One that fails or runs out of time is reported as not assessed, because leaving it out
     /// would read as if nothing was wrong with it.
     /// </summary>
-    private async Task<IReadOnlyList<PhishingInspectionResult>> InspectUrlsAsync(IEnumerable<string> urls, CancellationToken ct) =>
-        await Task.WhenAll(urls.Select(async url =>
+    private async Task<IReadOnlyList<PhishingInspectionResult>> InspectUrlsAsync(IEnumerable<string> urls, CancellationToken ct)
+    {
+        // A site can take its time at every step, and whoever asked, such as a playbook, stops waiting after two minutes
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(_triageTimeLimit);
+        return await Task.WhenAll(urls.Select(async url =>
         {
             try
             {
-                return await _phishingInspector.InspectAsync(url, ct).ConfigureAwait(false);
+                return await _phishingInspector.InspectAsync(url, limit.Token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -435,6 +439,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     RiskScore: 0, ThreatVerdict.Unknown, DateTimeOffset.UtcNow);
             }
         })).ConfigureAwait(false);
+    }
 
     private async Task<CyberbroAnalysisReport?> EnrichIncidentAsync(InvestigationCase investigationCase, CancellationToken ct)
     {

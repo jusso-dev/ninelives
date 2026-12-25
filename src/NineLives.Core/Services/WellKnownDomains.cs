@@ -83,9 +83,23 @@ public static partial class WellKnownDomains
 
     private static readonly FrozenSet<string> MailingServices = FrozenSet.ToFrozenSet(
     [
-        "list-manage.com", "mailchi.mp", "mcusercontent.com", "sendgrid.net", "hubspotlinks.com", "hubspotemail.net", "hs-sites.com", "hubspot.com", "rs6.net", "constantcontact.com", "exacttarget.com", "exct.net", "mandrillapp.com", "createsend.com",
-        "klaviyomail.com", "brevo.com", "sendinblue.com", "mjt.lu", "mailjet.com", "mailgun.org", "customeriomail.com", "awstrack.me", "emltrk.com", "getresponse.com", "activehosted.com", "mlsend.com", "mailerlite.com", "eloqua.com", "en25.com",
-        "marketo.com", "pardot.com", "sparkpostmail.com", "intercom-mail.com", "intercom-clicks.com", "beehiiv.com", "cleverreach.com", "rapidmail.de", "newsletter2go.com", "sendpulse.com", "mailpoet.com"
+        "list-manage.com", "sendgrid.net", "hubspotlinks.com", "hubspotemail.net", "rs6.net", "exacttarget.com", "exct.net", "mandrillapp.com", "klaviyomail.com", "mjt.lu", "mailgun.org", "customeriomail.com", "awstrack.me", "emltrk.com", "mlsend.com",
+        "en25.com", "sparkpostmail.com", "intercom-mail.com", "intercom-clicks.com", "cleverreach.com", "rapidmail.de", "newsletter2go.com"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    // Among the sites of everyday use, those where the page behind a link is somebody else's, or that send their visitors on
+    private static readonly FrozenSet<string> Carriers = FrozenSet.ToFrozenSet(
+    [
+        "wetransfer.com", "mediafire.com", "mega.nz", "scribd.com", "issuu.com", "docsend.com", "pastebin.com", "archive.org", "archive.ph", "discord.com", "discordapp.com", "dropboxusercontent.com", "adobe.io", "svc.ms",
+        "googletagmanager.com", "doubleclick.net", "googleadservices.com", "googlesyndication.com", "google-analytics.com", "clarity.ms", "sendgrid.com", "mailchimp.com", "mailchimpapp.net", "hubspot.com", "constantcontact.com",
+        "translate.goog", "canva.com", "notion.so", "typeform.com", "jotform.com", "weebly.com", "wordpress.com", "blogger.com", "tumblr.com", "wix.com", "squarespace.com", "shopify.com", "sourceforge.net", "force.com"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    // Forms, notes and boards of others, which surveys and colleagues also use
+    private static readonly FrozenSet<string> Workplaces = FrozenSet.ToFrozenSet(
+    [
+        "surveymonkey.com", "trello.com", "evernote.com", "figma.com", "miro.com", "sway.com", "powerapps.com", "powerautomate.com", "powerbi.com", "onenote.com", "airtable.com", "smartsheet.com", "monday.com", "asana.com", "medium.com", "substack.com",
+        "dynamics.com", "zoho.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // One of their links says nothing about the next one
@@ -138,7 +152,10 @@ public static partial class WellKnownDomains
             : host;
     }
 
-    /// <summary>True for the services that send newsletters. They replace every link to count who opens it.</summary>
+    /// <summary>
+    /// True for the services that send newsletters and replace every link to count who opens it. Not for those of their sites on
+    /// which a customer can put a page.
+    /// </summary>
     public static bool IsMailingService(string host) => IsWithin(host, MailingServices) || NumberedMailingService().IsMatch(host);
 
     [GeneratedRegex(@"(?:^|\.)(?:cmail\d{1,3}\.com|klclick\d?\.com|sendib[tm]\d{0,2}\.com|mkto-[a-z0-9]{2,20}\.com)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -146,14 +163,18 @@ public static partial class WellKnownDomains
 
     /// <summary>
     /// True for a site that nearly everybody uses, on which somebody else has no more to say than in the text of an email. Not
-    /// for hosters and short links, behind which anything can be.
+    /// for hosters, short links and services that count clicks, behind which anything can be.
     /// </summary>
     public static bool IsKnownService(string host) =>
-        Contains(host) || IsLinkOfApplication(host) || (IsUsedByMany(host) && !IsWithin(host, Hosters) && (!IsWithin(host, Shorteners) || IsWithin(host, ["aka.ms", "youtu.be", "g.page", "fb.me", "amzn.to", "lnkd.in"])));
+        IsWithin(host, ["apps.apple.com", "play.google.com", "itunes.apple.com", "appgallery.huawei.com"]) ||
+        (IsUsedByMany(host) && !HoldsWorkOfOthers(host) && !IsWithin(host, Hosters) && !IsWithin(host, Carriers) && !IsMailingService(host) && (!IsWithin(host, Shorteners) || IsWithin(host, ["aka.ms", "youtu.be", "g.page", "fb.me", "amzn.to"])));
 
-    /// <summary>True for the services whose links open an application or the shop where it is, as companies print them next to theirs.</summary>
-    public static bool IsLinkOfApplication(string host) =>
-        IsWithin(host, ["onelink.me", "app.link", "page.link", "adj.st", "go.link", "apps.apple.com", "play.google.com", "itunes.apple.com", "appgallery.huawei.com", "smart.link", "sng.link", "branch.link"]);
+    /// <summary>
+    /// True for the forms and shared files of the large platforms, and for the links that open an application or the shop where
+    /// it is. Companies print them on everything, and attackers use them as well.
+    /// </summary>
+    public static bool HoldsWorkOfOthers(string host) =>
+        IsWithin(host, ["onelink.me", "app.link", "page.link", "adj.st", "go.link", "smart.link", "sng.link", "branch.link"]) || IsWithin(host, Workplaces) || (Contains(host) && IsWithin(host, Hosters) && !IsWithin(host, Shorteners));
 
     /// <summary>False for two customers of a platform, such as "contoso.sharepoint.com" and "fabrikam.sharepoint.com".</summary>
     public static bool HaveSameOwner(string host, string other)

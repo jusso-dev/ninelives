@@ -505,7 +505,8 @@ public sealed partial class IocExtractor : IIocExtractor
 
     // Starting only at the beginning of a run, and stopping at the 64-character limit of RFC 5321, keeps this linear.
     // Without both, a long dotted string without an "@" is rescanned from every position.
-    [GeneratedRegex(@"(?<![a-zA-Z0-9._%+\-*/])(?:[a-zA-Z0-9._%+\-]{1,64}=(?:[a-zA-Z0-9\-]{1,63}\.){1,5}[a-zA-Z]{2,24}|[a-zA-Z0-9._%+\-]{1,64})@(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}\b", RegexOptions.CultureInvariant)]
+    // A few letters and stars in front of it are what is left of a hidden address, and what is behind a slash belongs to a link or to the number of a message.
+    [GeneratedRegex(@"(?<![a-zA-Z0-9._%+\-]|[\w*]\*|<[^\s<>@]{0,200}/|://[^\s<>""]{0,500}/)(?:[a-zA-Z0-9._%+\-]{1,64}=(?:[a-zA-Z0-9\-]{1,63}\.){1,5}[a-zA-Z]{2,24}|[a-zA-Z0-9._%+\-]{1,64})@(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}\b", RegexOptions.CultureInvariant)]
     private static partial Regex EmailRegex();
 
     [GeneratedRegex(@"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])", RegexOptions.CultureInvariant)]

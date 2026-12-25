@@ -19,7 +19,7 @@ An existing database is read as it is. Going back to the version before was test
 - **`Cyberbro__DefaultEngines` and `Security__TrustedProxyCidrs` replace the defaults.** Before, your entries were added to them, so a service that you left out still got your indicators. If you set either, name everything that you need.
 - **A sign-in ends in the browser that started it.** If yours moves between browsers, set `SAML2_REQUIRE_SAME_BROWSER=false`.
 
-- **The first start prepares the database for faster searches.** This takes a minute or so for 50,000 cases and needs about half as much disk space again. The log says so, and the service answers when it is done. A search now also finds the names of files.
+- **The first start prepares the database for faster searches.** This takes a minute or so for 50,000 cases and needs about half as much disk space again. The log says so, and the service answers when it is done. A search now also finds the names of files, and capital and small letters no longer matter in words such as "Übersicht".
 
 ### Verdicts
 
@@ -33,7 +33,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **A link to an address inside your network is Unknown,** not Suspicious or Malicious. Intranet pages are in ordinary emails and shortcuts.
 - **Links to addresses inside a network are no longer published,** exported or offered for blocking. They are the same in every organisation.
 - **Threat intelligence is asked better questions.** Cyberbro passed over the domain of a link, so VirusTotal and Google Safe Browsing were only asked about the exact address, which nobody knows when it is new. It also asked about half of an IPv6 address. Names and links inside your network, and the part of a link that can name the victim, are no longer sent.
-- **Less is flagged:** ordinary programs, documents, signed files and login pages, and in emails: commands that nobody is asked to run, links of newsletters, services that write for somebody, notices of your own teams and of Adobe Sign, and bank details that have not changed.
+- **Less is flagged:** ordinary programs, documents, signed files and login pages, and in emails: names of commands that nobody is asked to run, links of newsletters, services that write for somebody, notices of your own teams and of Adobe Sign, and bank details that have not changed. Your own teams are recognised by `Defender__ProtectedDomains`, so set your domains there.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
 - **A forwarded email is Unknown at best,** because its sender checks are about the user who forwarded it. So is an email or a shortcut with a link to a site that was not visited.
 - **A scanned document without readable text is Unknown,** also when the scanner names a font in it, and so is a photo in the format of an iPhone (HEIC).
@@ -41,12 +41,14 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Microsoft Sentinel and Outlook
 
-- **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only. See the [guide](docs-site/integrations/sentinel-soar.md).
-- The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident. Deploy it again to get this.
+- **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only, and a mailbox that is used for nothing else. See the [guide](docs-site/integrations/sentinel-soar.md).
+- The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident, and raises the severity when the same incident comes a second time. Deploy it again to get this.
 - A case for a reported email is named after that email, and its history says who reported it.
 
 ### API
 
+- `POST /api/v1/artifacts/analyze` also takes a file as it is, with the type `message/rfc822` or `application/octet-stream`.
+- Opening the links of an upload or a new case ends after `Sentinel__TriageTimeoutSeconds` (75), as it did for incidents.
 - `GET /api/v1/cases/queue` returns summaries with an `indicatorCount`. Get indicators and evidence from `GET /api/v1/cases/{caseId}`.
 - With a `caseId`, `POST /api/v1/inspect/url` and `POST /api/v1/enrich/cyberbro` add their result to that case. This needs `cases:update`, and the case has to exist.
 - `POST /api/v1/artifacts/analyze` also opens the links of an uploaded shortcut, document or QR code, unless `runPhishingInspection` is `false`. The console has a checkbox for this now. `email.text` has the beginning of the text of an email. `verdict` and `riskScore` now include the links and threat intelligence, as the case does. Before, they were about the file alone.

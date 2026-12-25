@@ -76,6 +76,17 @@ Configure scoped automation keys in `Security:ApiKeys` (stored in Azure Key Vaul
 
 Pass the key via the `X-Api-Key` header on any permitted REST endpoint (no CSRF cookie check is required for API-key-authenticated requests).
 
+## Example: Send an Email as It Is
+
+A script can send an email file without encoding it. The answer has the `verdict`, the `riskScore` and the findings, and a case is created:
+
+```bash
+curl -sS -X POST "https://soar.example.com/api/v1/artifacts/analyze?fileName=report.eml&runPhishingInspection=false" \
+  -H "X-Api-Key: $NINELIVES_API_KEY" \
+  -H "Content-Type: message/rfc822" \
+  --data-binary @report.eml | jq '{verdict, riskScore, findings}'
+```
+
 ## Example: Signed Sentinel Incident Ingestion Call
 
 ```bash

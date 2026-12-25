@@ -24,17 +24,25 @@ internal static partial class HtmlReader
     /// Boxes and letters that stand next to each other in light and dark, as pictures. A QR code can be put together from
     /// elements of any kind.
     /// </summary>
-    public static IEnumerable<Picture> ReadDrawings(string html)
+    public static IEnumerable<Picture> ReadDrawings(string html, AnalysisBudget budget)
     {
-        const int maxItems = 200_000;
-        const int maxDepth = 500;
-        var styles = ReadClasses(html);
+        const int maxItems = 500_000;
+        const int maxDepth = 100_000;
+        const int maxClassesOfElement = 10;
+        var classes = ReadClasses(html, budget);
         var looks = new Stack<Look>();
         looks.Push(new Look(string.Empty, "black", string.Empty, false));
+        var openNames = new Dictionary<string, int>(StringComparer.Ordinal);
         var (drawings, rows, row) = (new List<List<List<Cell>>>(), new List<List<Cell>>(), new List<Cell>());
-        var (x, items, shadows) = (0.0, 0, new List<Picture>());
-        for (var position = 0; position < html.Length && items < maxItems;)
+        var (x, items, drawnShadows) = (0.0, 0, new HashSet<object>(ReferenceEqualityComparer.Instance));
+        for (var position = 0; position < html.Length;)
         {
+            if (items >= maxItems || looks.Count >= maxDepth)
+            {
+                budget.PictureProblems |= PictureProblem.Size;
+                break;
+            }
+
             var start = html.IndexOf('<', position);
             var end = start < 0 ? html.Length : start;
             if (end > position && !looks.Peek().IsItem)
@@ -58,12 +66,12 @@ internal static partial class HtmlReader
             if (tag.Name.StartsWith('/'))
             {
                 var name = tag.Name[1..];
-                if (looks.Any(l => l.Name == name))
+                if (openNames.GetValueOrDefault(name) > 0)
                 {
-                    var closed = looks.Pop();
+                    var closed = Close();
                     while (closed.Name != name)
                     {
-                        closed = looks.Pop();
+                        closed = Close();
                     }
 
                     if (!closed.IsItem && name is "div" or "p" or "tr" or "li" or "pre")
@@ -81,25 +89,27 @@ internal static partial class HtmlReader
             }
 
             // A cell also ends where the next one or a new row begins
-            while (tag.Name is "td" or "th" && looks.Peek().Name is "td" or "th" || tag.Name == "tr" && looks.Peek().Name is "td" or "th" or "tr")
+            while (tag.Name is "td" or "th" && looks.Peek().Name is "td" or "th" || tag.Name == "tr" && looks.Peek().Name is "td" or "th" or "tr" || tag.Name is "p" or "li" or "option" or "dt" or "dd" && looks.Peek().Name == tag.Name)
             {
-                looks.Pop();
+                Close();
             }
 
-            var style = $"{string.Concat((tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(10).Select(c => styles.GetValueOrDefault(c)))};{tag["style"]}";
-            var own = tag["bgcolor"] is { Length: > 0 } color ? color : BackgroundColor().Match(style).Groups[1].Value;
-            if (style.Length > 1000 && LastValueOf(style, "box-shadow") is { } shadow && CodeDrawing.OfRectangles(ReadShadows(shadow)) is { } drawn)
+            var styles = (tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(maxClassesOfElement).Select(c => classes.GetValueOrDefault(c)).Append(ReadStyle(tag["style"] ?? string.Empty)).OfType<Dictionary<string, StyleValue>>().ToList();
+            var own = tag["bgcolor"] is { Length: > 0 } color ? color : BackgroundColor().Match($"background:{ValueOf(styles, "background-color") ?? ValueOf(styles, "background")}").Groups[1].Value;
+
+            // Many elements can have the same one
+            if (ValueOf(styles, "box-shadow") is { Length: > 1000 } shadow && drawnShadows.Add(shadow) && CodeDrawing.OfRectangles(ReadShadows(shadow), budget) is { } drawn)
             {
-                shadows.Add(drawn);
+                yield return drawn;
             }
 
-            if (tag.IsAlwaysEmpty || looks.Count >= maxDepth)
+            if (tag.IsAlwaysEmpty)
             {
                 continue;
             }
 
             var background = own.Length > 0 ? own : looks.Peek().Background;
-            var (width, height) = (NumberOf(LastValueOf(style, "width") ?? tag["width"]), NumberOf(LastValueOf(style, "height") ?? tag["height"]));
+            var (width, height) = (NumberOf(ValueOf(styles, "width") ?? tag["width"]), NumberOf(ValueOf(styles, "height") ?? tag["height"]));
 
             // Only what is about as small as a module can be a part of a code
             const int largest = 60;
@@ -113,14 +123,22 @@ internal static partial class HtmlReader
                 EndRow();
             }
 
-            looks.Push(new Look(tag.Name, LastValueOf(style, "color") ?? tag["color"] ?? looks.Peek().Color, background, isItem));
+            looks.Push(new Look(tag.Name, ValueOf(styles, "color") ?? tag["color"] ?? looks.Peek().Color, background, isItem));
+            openNames[tag.Name] = openNames.GetValueOrDefault(tag.Name) + 1;
         }
 
         EndRow();
         EndDrawing();
-        foreach (var picture in drawings.Select(Draw).Concat(shadows).OfType<Picture>())
+        foreach (var picture in drawings.Select(rowsOfDrawing => Draw(rowsOfDrawing, budget)).OfType<Picture>())
         {
             yield return picture;
+        }
+
+        Look Close()
+        {
+            var closed = looks.Pop();
+            openNames[closed.Name]--;
+            return closed;
         }
 
         void Add(double width, double height, byte gray)
@@ -177,7 +195,7 @@ internal static partial class HtmlReader
         }
     }
 
-    private static Picture? Draw(List<List<Cell>> rows)
+    private static Picture? Draw(List<List<Cell>> rows, AnalysisBudget budget)
     {
         var (cells, y) = (new List<(double, double, double, double, byte)>(), 0.0);
         foreach (var row in rows)
@@ -187,7 +205,7 @@ internal static partial class HtmlReader
             y += height;
         }
 
-        return CodeDrawing.OfRectangles(cells);
+        return CodeDrawing.OfRectangles(cells, budget);
     }
 
     /// <summary>One element can throw a thousand shadows, each a square of the code.</summary>
@@ -201,33 +219,97 @@ internal static partial class HtmlReader
         static double NumberIn(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : 0;
     }
 
-    /// <summary>What a page says about the looks of its classes.</summary>
-    private static Dictionary<string, string> ReadClasses(string html)
+    private readonly record struct StyleValue(string Value, bool IsImportant);
+
+    private static readonly FrozenSet<string> StylesOfDrawings = FrozenSet.ToFrozenSet(["width", "height", "color", "background", "background-color", "box-shadow"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What a style says about the looks of a box, or null when it says nothing about that.</summary>
+    private static Dictionary<string, StyleValue>? ReadStyle(string style)
     {
-        const int maxClasses = 2000;
-        var classes = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, StyleValue>? known = null;
+        foreach (var range in style.AsSpan().Split(';'))
+        {
+            var part = style.AsSpan()[range];
+            var colon = part.IndexOf(':');
+            if (colon > 0 && StylesOfDrawings.TryGetValue(part[..colon].Trim().ToString(), out var name))
+            {
+                var value = part[(colon + 1)..];
+                var important = value.IndexOf('!');
+                known ??= [];
+                if (important >= 0 || !known.TryGetValue(name, out var before) || !before.IsImportant)
+                {
+                    known[name] = new StyleValue((important < 0 ? value : value[..important]).Trim().ToString().ToLowerInvariant(), important >= 0);
+                }
+            }
+        }
+
+        return known;
+    }
+
+    /// <summary>The last one counts, unless one before it is important.</summary>
+    private static string? ValueOf(List<Dictionary<string, StyleValue>> styles, string name)
+    {
+        StyleValue? found = null;
+        foreach (var style in styles)
+        {
+            if (style.TryGetValue(name, out var value) && (value.IsImportant || found is not { IsImportant: true }))
+            {
+                found = value;
+            }
+        }
+
+        return found?.Value;
+    }
+
+    /// <summary>What a page says about the looks of its classes.</summary>
+    private static Dictionary<string, Dictionary<string, StyleValue>> ReadClasses(string html, AnalysisBudget budget)
+    {
+        const int maxClasses = 20_000;
+        const int maxSelector = 500;
+        var classes = new Dictionary<string, Dictionary<string, StyleValue>>(StringComparer.Ordinal);
         for (var at = 0; (at = html.IndexOf("<style", at, StringComparison.OrdinalIgnoreCase)) >= 0;)
         {
             var end = html.IndexOf("</style", at, StringComparison.OrdinalIgnoreCase) is var close and >= 0 ? close : html.Length;
-            foreach (var rule in StyleRule().Matches(html[at..end]).Take(maxClasses))
+            for (int start = at, open = Next(at, "{"); open < end; open = Next(open + 1, "{"))
             {
-                foreach (var name in ClassName().Matches(rule.Groups[1].Value).Select(m => m.Groups[1].Value))
+                // A group of rules, such as those for telephones, has others in it
+                var next = Next(open + 1, "{}");
+                if (next < end && html[next] == '{')
                 {
-                    if (classes.Count < maxClasses)
+                    start = open + 1;
+                    continue;
+                }
+
+                var selector = html[Math.Max(start, open - maxSelector)..open];
+                var rule = ReadStyle(html[(open + 1)..next]);
+                foreach (var name in rule is null ? [] : ClassName().Matches(selector).Select(m => m.Groups[1].Value))
+                {
+                    if (classes.Count >= maxClasses)
                     {
-                        classes[name] = $"{classes.GetValueOrDefault(name)};{rule.Groups[2].Value};";
+                        budget.PictureProblems |= PictureProblem.Size;
+                        return classes;
+                    }
+
+                    var known = classes.TryGetValue(name, out var before) ? before : classes[name] = [];
+                    foreach (var (property, value) in rule!)
+                    {
+                        known[property] = value.IsImportant || !known.TryGetValue(property, out var old) || !old.IsImportant ? value : old;
                     }
                 }
+
+                (start, open) = (next + 1, next);
             }
 
             at = end;
+
+            int Next(int from, string signs) => from < end && html.AsSpan(from, end - from).IndexOfAny(signs) is var found and >= 0 ? from + found : end;
         }
 
         return classes;
     }
 
     /// <summary>The shapes of the drawings in a page or an SVG file, as the commands of a PDF page.</summary>
-    public static string? ReadVectors(string html)
+    public static string? ReadVectors(string html, AnalysisBudget budget)
     {
         const int maxLength = 4 * 1024 * 1024;
         var commands = new StringBuilder();
@@ -276,6 +358,7 @@ internal static partial class HtmlReader
             double? Length(string side) => NumberOf(tag[side]?.Trim());
         }
 
+        budget.PictureProblems |= commands.Length >= maxLength ? PictureProblem.Size : PictureProblem.None;
         return commands.Length > 0 ? commands.ToString() : null;
 
         static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
@@ -340,9 +423,6 @@ internal static partial class HtmlReader
 
     [GeneratedRegex(@"[A-Za-z]|[-+]?(?:\d{1,10}(?:\.\d{0,10})?|\.\d{1,10})(?:[eE][-+]?\d{1,2})?", RegexOptions.CultureInvariant)]
     private static partial Regex PathWord();
-
-    [GeneratedRegex(@"([^{}<>]{1,500})\{([^{}]{0,1000})\}", RegexOptions.CultureInvariant)]
-    private static partial Regex StyleRule();
 
     [GeneratedRegex(@"\.([\w-]{1,60})\s*(?:,|$)", RegexOptions.CultureInvariant)]
     private static partial Regex ClassName();

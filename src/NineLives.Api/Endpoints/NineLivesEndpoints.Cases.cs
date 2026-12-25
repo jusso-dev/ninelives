@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
@@ -379,15 +380,27 @@ public static partial class NineLivesEndpoints
         JsonOptions json,
         CancellationToken ct)
     {
+        if (MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var type) && type.MediaType.Value?.ToLowerInvariant() is "message/rfc822" or "application/octet-stream")
+        {
+            // The file as it is, for tools that cannot encode one of that size, with everything else in the address
+            bool Is(string name) => !http.Request.Query.TryGetValue(name, out var value) || (bool.TryParse(value, out var given) ? given : throw new ArgumentException($"{name} must be true or false."));
+            return await workflow.AnalyzeSampleAsync(new AnalyzeSampleRequest(
+                http.Request.Query["fileName"].ToString() is { Length: > 0 } name ? name : type.MediaType.Value.StartsWith('m') ? "email.eml" : string.Empty,
+                await ReadBodyAsync(http, ct),
+                http.Request.Query["caseId"].ToString() is { Length: > 0 } caseId ? caseId : null,
+                Is("runCyberbroHashLookup"),
+                Is("runPhishingInspection")), ct);
+        }
+
         if (!http.Request.HasJsonContentType())
         {
-            throw new BadHttpRequestException("The sample must be sent as JSON.", StatusCodes.Status415UnsupportedMediaType);
+            throw new BadHttpRequestException("The sample must be sent as JSON, or as it is with the type message/rfc822 or application/octet-stream.", StatusCodes.Status415UnsupportedMediaType);
         }
 
         try
         {
-            var type = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
-            var request = JsonSerializer.Deserialize(ToUtf8(await ReadBodyAsync(http, ct), http.Request.ContentType).Span, type) ?? throw new BadHttpRequestException("The request body is empty.");
+            var contract = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
+            var request = JsonSerializer.Deserialize(ToUtf8(await ReadBodyAsync(http, ct), http.Request.ContentType).Span, contract) ?? throw new BadHttpRequestException("The request body is empty.");
             return await workflow.AnalyzeSampleAsync(request, ct);
         }
         catch (JsonException ex) when (ex.Path == "$.contentBase64")

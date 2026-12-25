@@ -74,8 +74,11 @@ When somebody chooses **Report** in Outlook, Exchange Online can send the untouc
 
 An incident only names links and addresses of an email. This way, NineLives gets the email itself. It works without Defender for Office 365 Plan 2 and without Sentinel incidents, and the only mail that it can read is that of the reporting mailbox.
 
-1. **Choose the reporting mailbox.** In the Defender portal, open **Settings → Email & collaboration → User reported settings**, and send reported messages to *My reporting mailbox only* or to *Microsoft and my reporting mailbox*. Microsoft recommends [configuring it as a SecOps mailbox](https://learn.microsoft.com/defender-office-365/submissions-user-reported-messages-custom-mailbox), so that reports are not filtered.
-2. **Deploy the playbook:**
+You need the role **Exchange Administrator** (or *Organization Management* in Exchange Online), **Security Administrator** for the Defender portal, and **Owner** or **User Access Administrator** for the key vault.
+
+1. **Choose a mailbox that is used for nothing else.** The playbook sends **every message in its inbox** to NineLives, and marks it. A shared mailbox is enough. In the Defender portal, open **Settings → Email & collaboration → User reported settings**, and send reported messages to *My reporting mailbox only* or to *Microsoft and my reporting mailbox*. Without a mailbox of your choice, Exchange uses that of the global administrator.
+2. **Keep filters away from it.** Microsoft [requires](https://learn.microsoft.com/defender-office-365/submissions-user-reported-messages-custom-mailbox) two things, or reports arrive changed or not at all: configure it as a **SecOps mailbox** in the advanced delivery policy, and exclude it from data loss prevention. Because nothing is filtered there, let only people in your organisation send to it.
+3. **Deploy the playbook:**
 
    ```bash
    az deployment group create \
@@ -87,7 +90,18 @@ An incident only names links and addresses of an email. This way, NineLives gets
        ReportingMailbox=phishing-reports@example.com
    ```
 
-3. **Give it access to this one mailbox** with [RBAC for Applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) in Exchange Online PowerShell. Take the object ID from the output `playbookPrincipalId`, and the application ID from `az ad sp show --id <object-id> --query appId`:
+   Take the **object ID** from its output `playbookPrincipalId`, and the **application ID** from `az ad sp show --id <object-id> --query appId`. The runs fail until the next two steps are done, which does no harm.
+
+4. **Let it read the API key:**
+
+   ```bash
+   az role assignment create \
+     --role "Key Vault Secrets User" \
+     --assignee-object-id <object-id> --assignee-principal-type ServicePrincipal \
+     --scope "$(az keyvault show --name kv-sentinel-soc --query id --output tsv)"
+   ```
+
+5. **Give it access to this one mailbox** with [RBAC for Applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) in Exchange Online PowerShell:
 
    ```powershell
    New-ServicePrincipal -AppId <application-id> -ObjectId <object-id> -DisplayName "NineLives-Reported-Email"
@@ -99,14 +113,29 @@ An incident only names links and addresses of an email. This way, NineLives gets
    Test-ServicePrincipalAuthorization -Identity <object-id> -Resource somebody.else@example.com
    ```
 
-   **Do not grant `Mail.ReadWrite` in Entra ID as well.** That permission is for all mailboxes, and Exchange adds the two together. A new assignment can take up to two hours to work.
+   If Exchange says that the organisation has to be customised first, run `Enable-OrganizationCustomization` once. A new assignment can take up to two hours to work.
 
-The playbook marks a report as read before it analyses it, so that a slow answer never leads to two cases. When NineLives cannot be reached, the report becomes unread again and is tried in the next run. One that NineLives refuses, for example because it is too large, gets the category **NineLives: not analysed**. In both cases the run is marked as *Failed*, so set an alert on failed runs of the Logic App.
+   **Do not grant `Mail.ReadWrite` in Entra ID as well.** That permission is for all mailboxes, and Exchange adds the two together.
+
+6. **Set an alert on failed runs** of the Logic App. A run is *Failed* whenever a report was not analysed, NineLives did not answer, or the mailbox could not be read.
+
+The categories show where each report is. The playbook goes by them, so it does not matter whether somebody has already read a report:
+
+| Category | Meaning |
+| :--- | :--- |
+| none | New. It is analysed in the next run. |
+| **NineLives: Malicious**, **Suspicious**, **Unknown** or **Benign** | Analysed, and marked as read. |
+| **NineLives: in progress (1)** | An attempt has started. If it stays for more than a few minutes, that attempt failed, and the next run makes another one, up to three. |
+| **NineLives: not analysed** | Refused, for example because it is too large, or without an answer three times. Upload it by hand. |
+
+Remove the category to have a report analysed again. While NineLives is down or does not accept the key, no report is touched and no attempt counts. Reports of the last seven days are picked up afterwards, and older ones are not, so nothing happens to what is in the mailbox from before.
+
+A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *The sender is not confirmed* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
 
 NineLives opens up to 10 links of each reported email, and their owner can see that. Deploy with `VisitLinks=false` if you do not want this.
 
 ::: warning Not yet tried in a real tenant
-The expressions of all playbooks are tested with stand-ins for Microsoft's services on every change (`scripts/test-sentinel-playbooks.py`), and this one also ran against a real NineLives. Try it with a test report before you announce it.
+The expressions of all playbooks are tested with stand-ins for Microsoft's services on every change (`scripts/test-sentinel-playbooks.py`), and this one also ran against a real NineLives. Try it before you announce it, also with an email that has an attachment of some megabytes.
 :::
 
 ### Let Sentinel run them

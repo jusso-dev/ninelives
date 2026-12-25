@@ -58,20 +58,28 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
         var unclear = new List<string>();
-        var isRequest = steps.Run(() => RunRequest().IsMatch(email.Html.Length > 0 ? html.Text : email.PlainText), true);
+
+        // Exchange does not sign what stays in the organisation. It takes this header out of everything that comes from outside,
+        // and other servers leave it as the sender wrote it. The first line about the way of the email is the receiving server's.
+        var isInternal = email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && ReceivingServer().Matches(email.Header("Received")).LastOrDefault() is { } server && ServerOfExchange().IsMatch(server.Value) &&
+            !authentication.Contains("fail", StringComparison.Ordinal) && !authentication.Contains("pass", StringComparison.Ordinal);
+        var isConfirmed = isInternal || authentication.Contains("dmarc=pass", StringComparison.Ordinal);
+        var isFromUs = isConfirmed && (WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) || (isInternal && budget.OwnDomains.Count == 0));
+        var words = steps.Run(() => string.Join('\n', ((string[])[email.Header("Subject"), html.Text, email.PlainText]).Select(text => ReadableText.Of(text[..Math.Min(text.Length, Lures.MaxText)]))), string.Empty);
+        var isRequest = steps.Run(() => RunRequest().IsMatch(LineEnd().Replace(words, " ")), true);
         var named = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}").ToList(), []);
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             // Nothing in the text of an email runs. Colleagues and newsletters write about commands, and only some senders want them to be run.
             .UnionBy(named.Where(m => isRequest || !IsAboutCommands(m.RuleId)), m => m.RuleId)
-            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), ours).ToList(), []))
-            .Concat(steps.Run(() => CheckLinks(links, ours, authentication.Contains("dmarc=pass", StringComparison.Ordinal) ? DomainOf(sender.Address) : null, unclear).ToList(), []))
+            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, isConfirmed, isFromUs).ToList(), []))
+            .Concat(steps.Run(() => CheckLinks(links, ours, isConfirmed ? DomainOf(sender.Address) : null, unclear).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
             .Concat(CheckForm(html))
             .Concat(CheckShares(shares[true]))
             .ToList();
         budget.PictureProblems = PictureProblem.None;
-        var codesInPage = steps.Run(() => ReadCodesInPage(email.Html, budget).Concat(ReadCodes(CodeDrawing.InText(email.PlainText), budget)).Distinct(StringComparer.Ordinal).ToList(), []);
+        var codesInPage = steps.Run(() => ReadCodesInPage(email.Html, budget).Concat(ReadCodes(CodeDrawing.InText(email.PlainText, budget), budget)).Distinct(StringComparer.Ordinal).ToList(), []);
         var pictureProblems = DescribeProblems(budget.PictureProblems, "in the email").ToList();
         var hasPicture = codesInPage.Count > 0 || email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
@@ -85,16 +93,15 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
-        // Exchange does not sign what stays in the organisation. It takes this header out of everything that comes from outside.
-        var isInternal = email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && !authentication.Contains("fail", StringComparison.Ordinal) && !authentication.Contains("pass", StringComparison.Ordinal);
-        var isFromUs = (isInternal || authentication.Contains("dmarc=pass", StringComparison.Ordinal)) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains);
         matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs).ToList(), []));
 
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
         if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)
         {
-            findings.Add($"The text names commands that attackers use ('{string.Join("', '", mentioned.Select(i => ArchiveInspector.Printable(i.Trim())))}'), but does not ask to run anything, and nothing in the text of an email runs by itself.");
+            // Somebody can ask for it in a picture, or in words that are not known here
+            var canBeRun = !isFromUs && steps.Run(() => mentioned.Exists(command => IsReadyToRun(words, command)), true);
+            findings.Add($"The text names commands that attackers use ('{string.Join("', '", mentioned.Select(i => ArchiveInspector.Printable(i.Trim())))}'). Nothing in the text of an email runs by itself, and no request to run them was recognised{(canBeRun ? $", so one {AnalysisGap.Marker}" : string.Empty)}.");
         }
 
         findings.AddRange(unclear.Distinct(StringComparer.Ordinal).Take(1));
@@ -189,7 +196,13 @@ public sealed partial class StaticArtifactAnalyzer
                 "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High", "A QR code in the email adds another device to an account. Whoever sent it can read and write there, without a password.", [device])),
             .. Lures.InEmail(string.Empty, linksInCodes, DomainOf(sender.Address), isFromUs)]));
         var hasCode = codesInPage.Count > 0 || attachments.Exists(a => a.Email is null && a.WithAttachments().Any(b => b.QrCodes is not null));
-        if (linksInCodes.Select(HostOfLink).FirstOrDefault(host => !WellKnownDomains.IsKnownService(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsWithin(host, certainlyOurs)) is { Length: > 0 } foreignHost)
+        var foreignHosts = linksInCodes.Select(HostOfLink).Where(host => host.Length > 0 && !WellKnownDomains.IsKnownService(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsOfOrganisation(host, certainlyOurs)).ToList();
+        if (foreignHosts.Find(WellKnownDomains.HoldsWorkOfOthers) is { } platform && !isFromUs)
+        {
+            findings.Add($"A QR code in the email opens a page at '{ArchiveInspector.Printable(platform)}', where anyone can put something or send visitors on, so what is behind it {AnalysisGap.Marker}.");
+        }
+
+        if (foreignHosts.Find(host => !WellKnownDomains.HoldsWorkOfOthers(host)) is { } foreignHost)
         {
             matches.AddRange(AddRules([new YaraRuleMatch(
                 "NL-MAIL-016", "Email_Shows_A_Code_For_Another_Site", "Medium", "A QR code in the email opens a site of somebody else than its sender. A link in the text would have been checked on the way.", [foreignHost])]));
@@ -239,10 +252,15 @@ public sealed partial class StaticArtifactAnalyzer
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var addressees = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}\n{email.Header("Delivered-To")}").Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // An email to many people can name its own sender as the recipient
+        string[] senders = [.. ((string[])[sender.Address, replyTo.Address]).Where(a => a.Length > 0 && !WellKnownDomains.IsWithin(DomainOf(a), budget.OwnDomains))];
+        addressees.ExceptWith(senders);
+        var notIndicators = certainlyOurs.Except(senders.Select(a => PhishingInspector.GetRegistrableDomain(DomainOf(a))), StringComparer.OrdinalIgnoreCase).ToList();
         bool IsOfRecipient(ExtractedIoc ioc) => ioc.Type switch
         {
             IocType.Email => addressees.Contains(ioc.Value),
-            IocType.Domain => certainlyOurs.Contains(ioc.Value, StringComparer.OrdinalIgnoreCase),
+            IocType.Domain => notIndicators.Contains(ioc.Value, StringComparer.OrdinalIgnoreCase),
             _ => false
         };
         var iocs = IndicatorLimits.Merge([
@@ -261,7 +279,12 @@ public sealed partial class StaticArtifactAnalyzer
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
-            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication) { Text = BeginningOf(asSeen) },
+            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication)
+            {
+                Text = BeginningOf(asSeen),
+                IsReport = attachments is [{ Email: not null }] && !SystemMailbox().IsMatch(sender.Address) && !email.Header("Content-Type").Contains("multipart/report", StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(asSeen) || SubjectOfReport().IsMatch(email.Header("Subject"))),
+                IsFromColleague = isFromUs
+            },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
         {
@@ -342,27 +365,61 @@ public sealed partial class StaticArtifactAnalyzer
     /// The email that a user has reported: Outlook and other tools send it to the security team as the only attachment of a
     /// message of their own, which says nothing itself. Not for the notice that an email was not delivered.
     /// </summary>
-    public static StaticArtifactAnalysisResult? FindReportedEmail(StaticArtifactAnalysisResult result) =>
-        result is { Email: { } report, Attachments: [{ Email: not null } original] } && !SystemMailbox().IsMatch(ReadAddress(report.From).Address) ? original : null;
+    public static StaticArtifactAnalysisResult? FindReportedEmail(StaticArtifactAnalysisResult result) => result is { Email.IsReport: true, Attachments: [{ Email: not null } original] } ? original : null;
 
-    /// <summary>Who has reported it, or null when this is no report.</summary>
+    /// <summary>Who has reported it, or null when this is no report. Anyone can write to a mailbox, and with any name.</summary>
     public static string? FindReporter(StaticArtifactAnalysisResult result)
     {
         const int maxLength = 200;
-        return FindReportedEmail(result) is null ? null : ArchiveInspector.Printable(result.Email!.From[..Math.Min(result.Email.From.Length, maxLength)]);
+        return FindReportedEmail(result) is null ? null : $"{ArchiveInspector.Printable(result.Email!.From[..Math.Min(result.Email.From.Length, maxLength)])}{(result.Email.IsFromColleague ? string.Empty : " (the sender is not confirmed)")}";
     }
+
+    /// <summary>What Outlook and other tools write in front: 1 for junk, 2 for something harmless and 3 for phishing, with numbers behind it.</summary>
+    [GeneratedRegex(@"^\s*(?:[123]\s?\||(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?\s?:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SubjectOfReport();
+
+    /// <summary>True for a command in a line of its own or with something to work on, and not for a name in a sentence.</summary>
+    private static bool IsReadyToRun(string text, string command)
+    {
+        const int maxPlaces = 100;
+        var name = command.Trim().Split((char[]?)null, 2)[0];
+        for (int at = 0, count = 0; name.Length > 0 && count < maxPlaces && (at = text.IndexOf(name, at, StringComparison.OrdinalIgnoreCase)) >= 0; at += name.Length, count++)
+        {
+            var start = text.LastIndexOf('\n', Math.Max(0, at - 1)) + 1;
+            var before = text.AsSpan(Math.Min(start, at)..at).Trim(" \t\r\u00A0>$#\"'`\u201C\u201E\u2018");
+            var end = at + name.Length;
+            var rest = text.AsSpan(end, Math.Min(100, text.Length - end));
+            if (before.IsEmpty || before.EndsWith(":") || Parameter().IsMatch(rest))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>An option, a path, an address or the name of a file behind a command.</summary>
+    [GeneratedRegex(@"^(?:\.exe)?[""']?[ \t\u00A0]{1,5}(?:[-/\\""'$(%~@&|{]|https?:|\S{0,60}[^\s.,;:!?)][.,\\/:]\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Parameter();
+
+    /// <summary>What the line says about the server that wrote it.</summary>
+    [GeneratedRegex(@"\bby\s+[^\s;]+(?:\s*\([^)]{0,200}\))?(?:\s+with\s+[^;(]{1,40})?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReceivingServer();
+
+    [GeneratedRegex(@"\.(?:prod\.outlook\.com|protection\.outlook\.com|outlook\.office365\.com|prod\.outlook\.cn|office365\.us)\b|\bwith\s+(?:Microsoft\s+SMTP\s+Server|mapi)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ServerOfExchange();
 
     private static bool IsAboutCommands(string ruleId) =>
         ruleId is "NL-YARA-001" or "NL-YARA-002" or MacroRule or "NL-YARA-004" or "NL-YARA-005" or "NL-YARA-006" or "NL-YARA-008" or "NL-YARA-009" or "NL-YARA-011" or "NL-YARA-012" or LoadingScript;
 
     /// <summary>"Press Win+R and paste this", "run the following command", also in other languages.</summary>
-    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:key|taste))?\s?\+\s?[RX]\b|\b(?:run|execute|paste|type|enter|copy|launch|start|open)\b[^.\n]{0,80}\b(?:commands?|powershell|terminal|cmd|console|prompt|run (?:box|dialog|window)|script)\b|\b(?:run|execute|paste|launch)\s{1,3}(?:this|it|these|them|the (?:following|line|code|lines))\b|\bf(?:\u00FC|ue)hren Sie\b[^.\n]{0,60}\baus\b|\b(?:Befehl|commande|comando|opdracht|polecenie)\b[^.\n]{0,60}\b(?:ausf(?:\u00FC|ue)hren|einf(?:\u00FC|ue)gen|kopieren|ex\u00E9cute[rz]?|collez|copiez|ejecut\w{1,4}|peg\w{1,3}|eseg\w{1,5}|incoll\w{1,3}|uitvoeren|plakken|cole|execute|wklej|uruchom)\b|\b(?:f(?:\u00FC|ue)hren|kopieren|f(?:\u00FC|ue)gen|ex\u00E9cutez|collez|copiez|ejecute|pegue|esegua|incolli|copie|execute|cole|wklej|uruchom)\b[^.\n]{0,60}\b(?:Befehl|commande|comando|opdracht|polecenie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste))?\s?\+\s?[RX]\b|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste)\b[^.\n]{0,40}\bR\b|\bC(?:on)?tr(?:o)?l\s?\+\s?V\b|\bStrg\s?\+\s?V\b|\b(?:run|execute|paste|type|enter|copy|launch|start|open)\b[^.\n]{0,80}\b(?:commands?|powershell|terminal|cmd|console|prompt|run (?:box|dialog|window)|script)\b|\b(?:run|execute|paste|launch)\s{1,3}(?:this|it|these|them|the (?:following|line|code|lines))\b|\bf(?:\u00FC|ue)hren Sie\b[^.\n]{0,60}\baus\b|\b(?:Befehl|commande|comando|opdracht|polecenie)\b[^.\n]{0,60}\b(?:ausf(?:\u00FC|ue)hren|einf(?:\u00FC|ue)gen|kopieren|ex\u00E9cute[rz]?|collez|copiez|ejecut\w{1,4}|peg\w{1,3}|eseg\w{1,5}|incoll\w{1,3}|uitvoeren|plakken|cole|execute|wklej|uruchom)\b|\b(?:f(?:\u00FC|ue)hren|kopieren|f(?:\u00FC|ue)gen|ex\u00E9cutez|collez|copiez|ejecute|pegue|esegua|incolli|copie|execute|cole|wklej|uruchom)\b[^.\n]{0,60}\b(?:Befehl|commande|comando|opdracht|polecenie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RunRequest();
 
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
-        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication, IReadOnlyList<Brand> brands, IReadOnlyCollection<string> ownDomains)
+        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication, IReadOnlyList<Brand> brands, IReadOnlyCollection<string> ownDomains, bool isConfirmed, bool isFromUs)
     {
         var domain = DomainOf(sender.Address);
         if (domain.Length == 0)
@@ -392,15 +449,14 @@ public sealed partial class StaticArtifactAnalyzer
         const int minNameToImitate = 7;
 
         // A service that writes for somebody names them, and answers go to them. For the names that attackers use, that is no excuse.
-        var writesFor = namedAddress.Length > 0 && (namedAddress.Equals(replyTo.Address, StringComparison.OrdinalIgnoreCase) || sender.Name.Contains(" via ", StringComparison.OrdinalIgnoreCase)) && DomainOf(namedAddress) is var namedDomain &&
+        var writesFor = isConfirmed && namedAddress.Length > 0 && (namedAddress.Equals(replyTo.Address, StringComparison.OrdinalIgnoreCase) || sender.Name.Contains(" via ", StringComparison.OrdinalIgnoreCase)) && DomainOf(namedAddress) is var namedDomain &&
             !WellKnownDomains.IsWithin(namedDomain, ownDomains) && !BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(namedDomain));
 
-        // Teams of the organisation are called after the products that they look after
-        var isOurs = WellKnownDomains.IsWithin(domain, ownDomains) && !results.Any(r => r.EndsWith("fail", StringComparison.Ordinal));
-
         // "Microsoft Outlook" is the name with which Exchange says that an email was not delivered
-        var isBounce = SystemMailbox().IsMatch(sender.Address) && ownDomains.Any(own => WellKnownDomains.IsWithin(domain, [own, PhishingInspector.GetRegistrableDomain(own).Split('.')[0] + BrandImpersonation.TenantEnding]));
-        var imitated = (isBounce || isOurs ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
+        var isBounce = isConfirmed && SystemMailbox().IsMatch(sender.Address) && ownDomains.Any(own => WellKnownDomains.IsWithin(domain, [PhishingInspector.GetRegistrableDomain(own).Split('.')[0] + BrandImpersonation.TenantEnding]));
+
+        // Teams of the organisation are called after the products that they look after
+        var imitated = (isBounce || isFromUs ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
             ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || (match is { IsOwn: true, Match: BrandMatch.Typo } && match.Brand.IndexOf('.', StringComparison.Ordinal) >= minNameToImitate) ? match.Brand : null)
             ?? (namedAddress.Length > 0 && !writesFor && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
@@ -408,6 +464,12 @@ public sealed partial class StaticArtifactAnalyzer
             yield return new YaraRuleMatch(
                 "NL-MAIL-002", "Email_Sender_Imitates_Someone", "High",
                 "The sender's name or domain names a brand or an address that the message does not come from.", [$"{imitated} from {domain}"]);
+        }
+        else if (writesFor && !isFromUs && !WellKnownDomains.IsUsedByMany(domain) && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-017", "Email_Sender_Writes_For_Someone", "Medium",
+                "The sender's name has the address of somebody else in it, as services do that write for others. Anyone can write that.", [$"{namedAddress} from {domain}"]);
         }
         else if (match.Match is BrandMatch.Typo or BrandMatch.Host)
         {
@@ -465,7 +527,15 @@ public sealed partial class StaticArtifactAnalyzer
                 }
 
                 deceptive.Add($"{shown.Value} opens {host}");
-                namesKnownSite |= (isOwnPage || WellKnownDomains.Contains(shown.Value)) && !WellKnownDomains.IsMailingService(host);
+                if ((isOwnPage || WellKnownDomains.Contains(shown.Value)) && !(confirmedSender is not null && WellKnownDomains.HaveSameOwner(confirmedSender, shown.Value) && WellKnownDomains.IsMailingService(host)))
+                {
+                    namesKnownSite |= !WellKnownDomains.IsMailingService(host);
+                    if (WellKnownDomains.IsMailingService(host))
+                    {
+                        unclear.Add($"A link that names '{shown.Value}' goes through a service that counts clicks ('{host}'), and whoever pays for it decides where it leads, so another site behind it {AnalysisGap.Marker}.");
+                    }
+                }
+
                 break;
             }
         }

@@ -12,6 +12,9 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
     /// <summary>What to ask for when a picture is of a form that is not read, which nobody can have.</summary>
     public const long NotRead = long.MaxValue;
 
+    /// <summary>What to ask for when there is more to a picture than is read.</summary>
+    public const long TooMuch = MaxCost + 1;
+
     private const long MaxCost = 8L * MaxPixels;
 
     // A code does not get easier to read with more than this

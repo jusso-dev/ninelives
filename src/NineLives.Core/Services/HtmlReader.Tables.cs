@@ -6,15 +6,22 @@ namespace NineLives.Core.Services;
 internal static partial class HtmlReader
 {
     /// <summary>Tables whose cells are light and dark, as pictures. A QR code can be put together from them.</summary>
-    public static IEnumerable<Picture> ReadDrawnTables(string html)
+    public static IEnumerable<Picture> ReadDrawnTables(string html, AnalysisBudget budget)
     {
-        const int maxTables = 200;
-        const int maxCells = 100_000;
+        // Emails nest their tables, and few of these are large
+        const int maxNested = 200;
+        const int maxCells = 1_000_000;
         var tables = new List<List<(double X, double Y, double Width, double Height, byte Gray)>>();
         var open = new Stack<(List<(double X, double Y, double Width, double Height, byte Gray)> Cells, double X, double Y, double RowHeight, string Color, string RowColor)>();
         var count = 0;
-        for (var position = 0; (position = html.IndexOf('<', position)) >= 0 && count < maxCells;)
+        for (var position = 0; (position = html.IndexOf('<', position)) >= 0;)
         {
+            if (count >= maxCells || open.Count > maxNested)
+            {
+                budget.PictureProblems |= PictureProblem.Size;
+                break;
+            }
+
             // Everything else is passed over quickly
             if (position + 2 >= html.Length || (html[position + 1] | 0x20) is not 't' && (html[position + 1] != '/' || (html[position + 2] | 0x20) is not 't'))
             {
@@ -25,11 +32,15 @@ internal static partial class HtmlReader
             var tag = Tag.Read(html, position + 1, out position);
             switch (tag.Name)
             {
-                case "table" when tables.Count < maxTables:
+                case "table":
                     open.Push((new List<(double, double, double, double, byte)>(), 0, 0, 0, ColorOf(tag), string.Empty));
                     break;
-                case "/table" when open.Count > 0:
-                    tables.Add(open.Pop().Cells);
+                case "/table" when open.TryPop(out var closed):
+                    if (closed.Cells.Count >= CodeDrawing.MinSquares)
+                    {
+                        tables.Add(closed.Cells);
+                    }
+
                     break;
                 case "tr" when open.TryPop(out var row):
                     open.Push((row.Cells, 0, row.Y + row.RowHeight, SizeOf(tag, "height") ?? 0, row.Color, ColorOf(tag)));
@@ -48,13 +59,13 @@ internal static partial class HtmlReader
         foreach (var cells in tables.Concat(open.Select(t => t.Cells)))
         {
             // Without a size of its own, a cell is as high as the others are wide
-            if (CodeDrawing.OfRectangles(cells) is { } picture)
+            if (CodeDrawing.OfRectangles(cells, budget) is { } picture)
             {
                 yield return picture;
             }
 
             if (cells.Count > 0 && cells.TrueForAll(c => c.Height == cells[0].Height) && cells.Where(c => c.Width > 0).Select(c => c.Width).DefaultIfEmpty(1).Min() is var unit && unit != cells[0].Height &&
-                CodeDrawing.OfRectangles([.. cells.Select(c => (c.X, c.Y / cells[0].Height * unit, c.Width, unit, c.Gray))]) is { } square)
+                CodeDrawing.OfRectangles([.. cells.Select(c => (c.X, c.Y / cells[0].Height * unit, c.Width, unit, c.Gray))], budget) is { } square)
             {
                 yield return square;
             }

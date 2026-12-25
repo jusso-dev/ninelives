@@ -889,18 +889,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             // Matches the case's own fields, its indicators and the names of its files, so "have we seen this before?" is one search
-            var term = Bind(query.Search.Trim().ToLowerInvariant());
+            var forms = CaseIndex.FormsOf(query.Search.Trim());
+            string Has(string column) => $"({string.Join(" OR ", forms.Select((_, i) => $"instr({column}, $form{i})"))})";
             await using var search = connection.CreateCommand();
-
-            // SQLite only lowercases ASCII, so a title such as "Überweisung" also has to match as typed
             search.CommandText = $"""
                 SELECT DISTINCT case_id FROM case_values
-                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND (instr(value, $term) OR instr(value, $typed) OR instr(shown, $typed)))
-                   OR (kind = {CaseIndex.File} AND (instr(lower(shown), $term) OR instr(shown, $typed)))
-                   OR (kind = {CaseIndex.IncidentNumber} AND value = $term);
+                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND {Has("value")})
+                   OR (kind = {CaseIndex.File} AND {Has("lower(shown)")})
+                   OR (kind = {CaseIndex.IncidentNumber} AND value = $form0);
                 """;
-            search.Parameters.AddWithValue("$term", query.Search.Trim().ToLowerInvariant());
-            search.Parameters.AddWithValue("$typed", query.Search.Trim());
+            parameters.AddRange(forms.Select((form, i) => new SqliteParameter($"$form{i}", form)));
+            search.Parameters.AddRange(forms.Select((form, i) => new SqliteParameter($"$form{i}", form)));
             var found = new List<string>();
             await using (var reader = await search.ExecuteReaderAsync(ct).ConfigureAwait(false))
             {
@@ -914,11 +913,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"case_id IN (SELECT value FROM json_each({Bind(JsonSerializer.Serialize(found, OrchestratorJsonContext.Default.ListString))}))");
             matchedIndicator = $"""
                 (SELECT iif(shown = '', value, shown) FROM case_values v
-                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND instr(value, {term}) ORDER BY length(value) LIMIT 1)
+                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND {Has("value")} ORDER BY length(value) LIMIT 1)
                 """;
             matchedFile = $"""
                 (SELECT shown FROM case_values v
-                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.File} AND instr(lower(shown), {term}) ORDER BY length(shown) LIMIT 1)
+                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.File} AND {Has("lower(shown)")} ORDER BY length(shown) LIMIT 1)
                 """;
         }
 

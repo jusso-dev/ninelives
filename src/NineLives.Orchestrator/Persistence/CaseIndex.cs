@@ -39,6 +39,21 @@ internal static class CaseIndex
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.sentinelIncidentNumber'))) n WHERE n.value IS NOT NULL;
         """;
 
+    /// <summary>
+    /// How the database can have written what somebody types. It only knows the small letters of English, so a title such as
+    /// "Rechnung Übersicht" is there as "rechnung Übersicht".
+    /// </summary>
+    public static IReadOnlyList<string> FormsOf(string typed)
+    {
+        string With(Func<char, int, char> form) => string.Concat(typed.Select((ch, i) => char.IsAscii(ch) ? char.ToLowerInvariant(ch) : form(ch, i)));
+        return [.. new[]
+        {
+            typed.ToLowerInvariant(), With((ch, _) => ch), With((ch, _) => char.ToUpperInvariant(ch)),
+            With((ch, i) => i == 0 ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch)),
+            With((ch, i) => i == 0 || !char.IsLetter(typed[i - 1]) ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch))
+        }.Distinct(StringComparer.Ordinal)];
+    }
+
     private static readonly string[] Fields = ["extractedIocs", "artifactAnalyses", "title", "source", "createdBy", "assignedTo", "sentinelIncidentNumber"];
 
     /// <summary>Creates and fills the table when the database is from a version that did not have it.</summary>
@@ -115,7 +130,7 @@ internal static class CaseIndex
             await using var transaction = connection.BeginTransaction(deferred: false);
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
-            cmd.CommandText = Rows.Replace("{source}", "(SELECT * FROM cases WHERE case_id BETWEEN $first AND $last AND json_valid(payload_json)) AS new, ", StringComparison.Ordinal);
+            cmd.CommandText = Rows.Replace("{source}", "(SELECT * FROM cases WHERE case_id BETWEEN $first AND $last) AS new, ", StringComparison.Ordinal);
             cmd.Parameters.AddWithValue("$first", cases[0]);
             cmd.Parameters.AddWithValue("$last", cases[^1]);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

@@ -58,8 +58,13 @@ internal static class FaxPicture
         var above = new List<int> { width, width };
         for (var y = 0; y < height; y++)
         {
+            if (!take(0))
+            {
+                return null;
+            }
+
             var row = new List<int>();
-            var (position, isBlack) = (-1, false);
+            var (position, isBlack, next) = (-1, false, 0);
             while (position < width)
             {
                 if (Next(Modes, 7) is not { } mode)
@@ -67,8 +72,12 @@ internal static class FaxPicture
                     return picture;
                 }
 
-                // The first change above behind this position that is to the other color
-                var next = 0;
+                // The first change above behind this position that is to the other color. It can be one before the last one.
+                while (next > 0 && above[next - 1] > position)
+                {
+                    next--;
+                }
+
                 while (next < above.Count - 1 && (above[next] <= position || next % 2 == 1 != isBlack))
                 {
                     next++;

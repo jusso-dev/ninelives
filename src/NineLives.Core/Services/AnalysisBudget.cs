@@ -52,7 +52,7 @@ internal sealed class AnalysisBudget
     public bool IsUsedUp => FilesLeft <= 0 || BytesLeft <= 0 || IsOutOfTime;
 
     /// <summary>Pictures are far larger than their files, and most of an email can be pictures. They get an allowance of their own.</summary>
-    public long PictureBytesLeft { get; private set; } = 400_000_000;
+    public long PictureBytesLeft { get; private set; } = 1_000_000_000;
 
     /// <summary>What kept the pictures of the file that is read now from being searched completely.</summary>
     public PictureProblem PictureProblems { get; set; }
@@ -61,6 +61,14 @@ internal sealed class AnalysisBudget
     {
         PictureBytesLeft -= bytes;
         return PictureBytesLeft >= 0 && !IsOutOfTime;
+    }
+
+    /// <summary>For what a page or a file draws by itself. There is a note when it does not fit.</summary>
+    public bool TakeDrawing(long pixels)
+    {
+        var isTaken = TakePicture(pixels);
+        PictureProblems |= isTaken ? PictureProblem.None : PictureProblem.Size;
+        return isTaken;
     }
 
     /// <returns>False when there are not enough left, and then none are taken.</returns>

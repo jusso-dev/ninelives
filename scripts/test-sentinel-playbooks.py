@@ -5,7 +5,6 @@ Azure reports a mistake in an expression only when a playbook runs, which is whe
 interpreter knows the parts of the workflow language that the playbooks use, and fails on everything else.
 """
 
-import base64
 import json
 import pathlib
 import re
@@ -94,6 +93,14 @@ class Flow:
         self.outputs, self.variables, self.loops, self.filtered, self.status = {}, {}, {}, [], {}
 
     def call(self, name, arguments):
+        def typed(kinds, function):
+            """Azure refuses null and other types, where Python would find a way."""
+            def checked(*values):
+                if not all(isinstance(value, kinds) for value in values):
+                    raise ExpressionFailed(f"{name}() does not take {values!r}")
+                return function(*values)
+            return checked
+
         functions = {
             "parameters": lambda key: self.parameters[key],
             "variables": lambda key: self.variables[key],
@@ -103,17 +110,26 @@ class Flow:
             "items": lambda loop: self.loops[loop],
             "item": lambda: self.filtered[-1],
             "coalesce": lambda *values: next((v for v in values if v is not None), None),
-            "createArray": lambda *values: list(values),
-            "concat": lambda *values: "".join(str(v) for v in values),
-            "join": lambda values, separator: separator.join(str(v) for v in values),
+            "concat": typed(str, lambda *values: "".join(values)),
+            "join": lambda values, separator: separator.join(str(v) for v in typed(list, lambda v: v)(values)),
+            "reverse": typed(list, lambda values: values[::-1]),
+            "union": typed(list, lambda left, right: left + [v for v in right if v not in left]),
+            "take": lambda values, count: typed(list, lambda v: v)(values)[:count],
+            "contains": lambda where, what: what in typed((str, list, dict), lambda v: v)(where),
             "equals": lambda left, right: left == right,
-            "toLower": lambda value: value.lower(),
+            "add": typed(int, lambda left, right: left + right),
+            "string": lambda value: value if isinstance(value, str) else json.dumps(value),
+            "json": typed(str, json.loads),
+            "toLower": typed(str, str.lower),
             "empty": lambda value: not value,
-            "not": lambda value: not value,
+            "not": typed(bool, lambda value: not value),
+            "or": typed(bool, lambda *values: any(values)),
             "if": lambda condition, yes, no: yes if condition else no,
             "guid": lambda: "00000000-0000-0000-0000-000000000000",
-            "encodeURIComponent": lambda value: urllib.parse.quote(value, safe="!'()*-._~"),
-            "base64": lambda value: base64.b64encode(value.encode()).decode() if isinstance(value, str) else value["$content"],
+            "utcNow": lambda: "2026-12-26T10:00:00.0000000Z",
+            "addDays": lambda time, days, form: "2026-12-19T10:00:00Z" if (days, form) == (-7, "yyyy-MM-ddTHH:mm:ssZ") else None,
+            "actions": lambda action: {"status": self.status[action]},
+            "encodeURIComponent": typed(str, lambda value: urllib.parse.quote(value, safe="!'()*-._~")),
         }
         if name not in functions:
             raise SyntaxError(f"the function {name}() is not known to this test")
@@ -148,6 +164,7 @@ class Flow:
             if not ready:
                 raise SyntaxError("actions wait for each other")
             for name in ready:
+                self.status.update(done)
                 wanted = actions[name]["runAfter"]
                 try:
                     done[name] = self.act(name, actions[name]) if all(done[other] in states for other, states in wanted.items()) else "Skipped"
@@ -156,9 +173,12 @@ class Flow:
                     done[name] = "Failed"
         self.status.update(done)
 
-        # A failure counts unless another action has waited for it and run
-        handled = {other for name, a in actions.items() if done[name] != "Skipped" for other in a["runAfter"]}
-        return "Failed" if any(state == "Failed" and name not in handled for name, state in done.items()) else "Succeeded"
+        # The last action of each branch decides, or the ones before it when it was skipped
+        def has_failed(name):
+            return done[name] == "Failed" or (done[name] == "Skipped" and any(has_failed(other) for other in actions[name]["runAfter"]))
+
+        waited_for = {other for a in actions.values() for other in a["runAfter"]}
+        return "Failed" if any(has_failed(name) for name in actions if name not in waited_for) else "Succeeded"
 
     def act(self, name, action):
         kind, inputs = action["type"], action.get("inputs", {})
@@ -187,12 +207,15 @@ class Flow:
         elif kind == "Compose":
             self.outputs[name] = self.resolve(inputs)
         elif kind == "ParseJson":
-            self.outputs[name] = {"body": self.resolve(inputs["content"])}
+            content = self.resolve(inputs["content"])
+            check_schema(content, inputs["schema"], name)
+            self.outputs[name] = {"body": content}
         elif kind == "Terminate":
             raise Terminated(f"{inputs['runStatus']}: {self.resolve(inputs['runError']['message'])}")
         elif kind == "ApiConnection":
             self.outputs[name] = {"body": self.connection(self.resolve(inputs))}
         elif kind == "Http":
+            self.outputs.pop(name, None)
             request = self.resolve(inputs)
             status, body = self.http(request)
             self.outputs[name] = {"statusCode": status, "body": body} if status else {}
@@ -208,33 +231,96 @@ class Flow:
         if name == "not":
             return not self.holds(value)
         left, right = self.resolve(value)
-        return {"equals": lambda: left == right, "greater": lambda: left > right, "greaterOrEquals": lambda: left >= right}[name]()
+        return {"equals": lambda: left == right, "greater": lambda: left > right, "less": lambda: left < right, "contains": lambda: self.call("contains", [left, right])}[name]()
 
 
-def reported_email(answer, source="From: Ana\r\n\r\nGr\u00fc\u00dfe"):
-    """One run with one unread report. Returns how it ended, what became of the report and what NineLives got."""
-    report, received = {"isRead": False, "categories": []}, []
+def check_schema(value, schema, where):
+    kinds = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "null": type(None)}
+    allowed = schema.get("type", list(kinds))
+    allowed = [allowed] if isinstance(allowed, str) else allowed
+    if not isinstance(value, tuple(kinds[k] for k in allowed)) or (isinstance(value, bool) and "boolean" not in allowed):
+        raise ExpressionFailed(f"{where} expects {allowed} and not {value!r}")
+    for key, inner in schema.get("properties", {}).items():
+        if isinstance(value, dict) and key in value:
+            check_schema(value[key], inner, f"{where}.{key}")
+    for item in value if isinstance(value, list) else []:
+        check_schema(item, schema.get("items", {}), where)
 
-    def http(request):
+
+class Mailbox:
+    """A stand-in for Graph and NineLives. Reports are named by letters, the newest first in the answer of Graph."""
+
+    def __init__(self, reports, answers=None, ready=(200, {"permissions": ["cases:read", "artifacts:analyze"]})):
+        self.reports = {name: dict(report) for name, report in reports.items()}
+        self.answers, self.ready, self.received, self.refused = answers or {}, ready, [], set()
+
+    def http(self, request):
         address = urllib.parse.urlsplit(request["uri"])
         if address.netloc == "soar.example.com":
-            assert request["headers"]["X-Api-Key"] == KEY and address.path == "/api/v1/artifacts/analyze"
-            received.append(request["body"])
-            return answer
+            assert request["headers"]["X-Api-Key"] == KEY
+            if address.path == "/api/v1/auth/status":
+                return self.ready
+            assert address.path == "/api/v1/artifacts/analyze" and request["headers"]["Content-Type"] == "message/rfc822"
+            assert request["queries"] == {"fileName": "user-report.eml", "runPhishingInspection": "true"}
+            self.received.append(request["body"])
+            return self.answers.get(request["body"], (200, {"verdict": "Benign"}))
         assert address.netloc == "graph.microsoft.com" and request["authentication"] == {"type": "ManagedServiceIdentity", "audience": "https://graph.microsoft.com"}
-        mailbox = "/v1.0/users/phishing-reports%40contoso.com"
-        if address.path == f"{mailbox}/mailFolders/inbox/messages":
-            assert request["queries"]["$filter"].endswith("and isRead eq false") and request["queries"]["$top"] == 10
-            return 200, {"value": [] if report["isRead"] else [{"id": "AA/Mk=", "subject": "3|a|b"}]}
-        if address.path == f"{mailbox}/messages/AA%2FMk%3D/$value":
-            assert report["isRead"], "a report has to be marked before it is analysed, or a slow answer analyses it twice"
-            return (200, source) if source is not None else (404, {})
-        assert (request["method"], address.path) == ("PATCH", f"{mailbox}/messages/AA%2FMk%3D"), request
-        report.update(request["body"])
+        user = "/v1.0/users/phishing-reports%40contoso.com"
+        if address.path == f"{user}/mailFolders/inbox/messages":
+            assert request["queries"] == {"$filter": "receivedDateTime ge 2026-12-19T10:00:00Z", "$orderby": "receivedDateTime desc", "$select": "id,categories", "$top": "1000"}
+            return 200, {"value": [{"id": f"{name}/k=", "categories": list(report["categories"])} for name, report in reversed(self.reports.items())]}
+        name = urllib.parse.unquote(address.path.removeprefix(f"{user}/messages/").removesuffix("/$value")).removesuffix("/k=")
+        if request["method"] == "GET":
+            assert "in progress" in self.reports[name]["categories"][0], "a report has to be marked before it is analysed, or a slow answer analyses it for ever"
+            return (404, {}) if "gone" in self.reports[name] else (200, f"source of {name}")
+        if name in self.refused:
+            return 403, {}
+        self.reports[name].update(request["body"])
         return 200, {}
 
-    flow = Flow("NineLives-Reported-Email.json", {"KeyVaultName": "vault", "ReportingMailbox": "phishing-reports@contoso.com"}, http, vault_and_sentinel)
-    return flow.run(), report, received
+    def run(self):
+        return Flow("NineLives-Reported-Email.json", {"KeyVaultName": "vault", "ReportingMailbox": "phishing-reports@contoso.com"}, self.http, vault_and_sentinel).run()
+
+    def state(self):
+        return " ".join(f"{name}:{','.join(report['categories']).removeprefix('NineLives: ')}{'' if report.get('isRead') else '*'}" for name, report in self.reports.items())
+
+
+NEW = {"categories": []}
+
+
+def reported_emails():
+    box = Mailbox({"a": NEW, "b": {"categories": ["Green"], "isRead": True}, "c": {"categories": ["NineLives: Malicious"], "isRead": True}}, {"source of a": (200, {"verdict": "Suspicious"})})
+    yield check("new reports are analysed, also when somebody has read them", (box.run(), box.state(), box.received), ("Succeeded", "a:Suspicious b:Benign c:Malicious", ["source of a", "source of b"]))
+
+    for reason, ready in {"is down": (0, None), "does not know the key": (200, {"permissions": []}), "has another address": (404, "<html>")}.items():
+        box = Mailbox({"a": NEW}, ready=ready)
+        end = [box.run() for _ in range(5)][-1]
+        yield check(f"reports are left alone while NineLives {reason}", (end[:7].rstrip(":"), box.state(), box.received), ("Failed", "a:*", []))
+
+    for reason, answer in {"is busy": (503, {}), "is asked too often": (429, {})}.items():
+        box = Mailbox({"a": NEW, "b": {"categories": ["NineLives: in progress (2)"]}}, {"source of a": answer, "source of b": answer})
+        end = [box.run() for _ in range(5)][-1]
+        yield check(f"no attempt counts while NineLives {reason}", (end[:7], box.state(), len(box.received)), ("Failed:", "a:* b:in progress (2)*", 10))
+
+    box = Mailbox({"a": NEW, "b": NEW}, {"source of a": (0, None)})
+    states = [(box.run().split(':')[0], box.state()) for _ in range(5)]
+    yield check("a report that never gets an answer is given up", (states, box.received.count("source of a")),
+                ([("Failed", "a:in progress (1)* b:Benign"), ("Failed", "a:in progress (2)* b:Benign"), ("Failed", "a:in progress (3)* b:Benign"), ("Failed", "a:not analysed* b:Benign"), ("Succeeded", "a:not analysed* b:Benign")], 3))
+
+    box = Mailbox({**{f"old{i}": {"categories": ["NineLives: in progress (1)"]} for i in range(12)}, "new": NEW}, {f"source of old{i}": (0, None) for i in range(12)})
+    box.run()
+    yield check("new reports do not wait for those that fail", (box.received[0], len(box.received), box.state()[-11:]), ("source of new", 10, " new:Benign"))
+
+    for status in (400, 413, 415):
+        box = Mailbox({"a": NEW}, {"source of a": (status, {})})
+        yield check(f"a report that NineLives refuses with {status} is marked", (box.run()[:7], box.state()), ("Failed:", "a:not analysed*"))
+
+    box = Mailbox({"a": {**NEW, "gone": True}, "b": NEW})
+    yield check("a report that cannot be read does not stop the others", (box.run()[:7], box.state()), ("Failed:", "a:in progress (1)* b:Benign"))
+
+    box = Mailbox({"a": NEW, "b": NEW})
+    box.refused = {"a", "b"}
+    yield check("a run without access to the mailbox fails", (box.run()[:7], box.state(), box.received), ("Failed:", "a:* b:*", []))
 
 
 def vault_and_sentinel(request):
@@ -245,12 +331,12 @@ def vault_and_sentinel(request):
     return {"/entities/url": {"URLs": [{"Url": "https://a.example.org/x"}]}, "/entities/filehash": {"FileHashes": [{"Value": "ab" * 32}]}, "/entities/ip": {"IPs": [{"Address": "203.0.113.9"}]}}.get(request["path"], {})
 
 
-def incident(entities, verdict="Unknown"):
+def incident(entities, verdict="Unknown", write_back=None):
     received = []
 
     def http(request):
         received.append(request["body"])
-        return 200, {"case": {"caseId": "CASE-1", "verdict": verdict, "riskScore": 90}, "sentinelWriteBack": {"commentPosted": True}}
+        return 200, {"case": {"caseId": "CASE-1", "verdict": verdict, "riskScore": 90}, "sentinelWriteBack": write_back}
 
     trigger = {"object": {"id": "/incidents/1", "name": "guid", "properties": {"title": "Reported", "incidentNumber": 7, "relatedEntities": entities}}, "workspaceInfo": {"SubscriptionId": "s"}}
     flow = Flow("NineLives-AutoTriage-Phishing.json", {"KeyVaultName": "vault"}, http, vault_and_sentinel, trigger)
@@ -275,27 +361,18 @@ def check(name, actual, expected):
 
 
 def main():
-    results = []
-    end, report, received = reported_email((200, {"verdict": "Malicious", "caseId": "CASE-1"}))
-    results.append(check("a report is analysed and gets the verdict", (end, report), ("Succeeded", {"isRead": True, "categories": ["NineLives: Malicious"]})))
-    results.append(check("NineLives gets the source of the message", (base64.b64decode(received[0]["contentBase64"]).decode(), received[0]["runPhishingInspection"]), ("From: Ana\r\n\r\nGr\u00fc\u00dfe", True)))
-
-    for reason, answer in {"is down": (0, None), "does not accept the key": (401, {}), "is busy": (503, {}), "is asked too often": (429, {})}.items():
-        end, report, received = reported_email(answer)
-        results.append(check(f"a report waits when NineLives {reason}", (end.startswith("Failed: 1 reports were not analysed"), report, len(received)), (True, {"isRead": False, "categories": []}, 1)))
-
-    end, report, _ = reported_email((413, {}))
-    results.append(check("a report that NineLives refuses is marked", (end[:7], report), ("Failed:", {"isRead": True, "categories": ["NineLives: not analysed"]})))
-    end, report, received = reported_email((200, {}), source=None)
-    results.append(check("a report that cannot be read waits", (end[:7], report, received), ("Failed:", {"isRead": False, "categories": []}, [])))
-
+    results = list(reported_emails())
+    submission = {"kind": "SubmissionMail", "properties": {"subject": "Your salary", "sender": "hr@b.example.org", "senderIp": "203.0.113.5", "submitter": "ana@contoso.com"}}
     mail = {"kind": "MailMessage", "properties": {"subject": "Your salary", "p2Sender": "hr@b.example.org", "senderIP": "203.0.113.5", "urls": ["https://c.example.org/1", "https://c.example.org/2"]}}
-    end, entities, status = incident([mail, {"kind": "Mailbox", "properties": {}}, {"kind": "MailMessage", "properties": {}}], "Malicious")
+    end, entities, status = incident([mail, {"kind": "Mailbox", "properties": {}}, {"kind": "MailMessage", "properties": {}}], "Malicious", {"commentPosted": True})
     results.append(check("an incident passes on links, addresses and reported emails", (end, [(e["kind"], e["value"]) for e in entities]),
                          ("Succeeded", [("Url", "https://a.example.org/x"), ("Ip", "203.0.113.9"), ("Reported email", "Your salary"), ("Reported email", "without a subject")])))
     results.append(check("the sender and the links of the email are named", entities[2]["additionalData"], "Sender: hr@b.example.org (203.0.113.5). Links: https://c.example.org/1 https://c.example.org/2"))
     results.append(check("a malicious case raises the severity", status["Update_Sentinel_Incident_High_Severity"], "Succeeded"))
     results.append(check("an incident without entities is triaged", incident(None)[0], "Succeeded"))
+
+    results.append(check("an incident that was sent before is updated as well", incident([mail], "Malicious", None)[2]["Update_Sentinel_Incident_High_Severity"], "Succeeded"))
+    results.append(check("a submission of a user is passed on", incident([submission])[1][-1], {"kind": "Reported email", "value": "Your salary", "additionalData": "Sender: hr@b.example.org (203.0.113.5). Links: "}))
 
     end, sent = alert()
     results.append(check("an alert passes on hashes and links of its incident", (end, sent["incidentId"], sent["incidentNumber"], sorted(e["value"] for e in sent["entities"])),

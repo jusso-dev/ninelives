@@ -251,12 +251,12 @@
               },
               "type": "Query",
               "inputs": {
-                "from": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], createArray())",
-                "where": "@equals(toLower(coalesce(item()?['kind'], '')), 'mailmessage')"
+                "from": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], json('[]'))",
+                "where": "@contains(json('[\"mailmessage\", \"submissionmail\"]'), toLower(coalesce(item()?['kind'], '')))"
               }
             },
             "Append_URL_Entities": {
-              "foreach": "@coalesce(body('Entities_Get_URLs')?['URLs'], createArray())",
+              "foreach": "@coalesce(body('Entities_Get_URLs')?['URLs'], json('[]'))",
               "actions": {
                 "Append_URL_Item": {
                   "runAfter": {},
@@ -279,7 +279,7 @@
               "type": "Foreach"
             },
             "Append_IP_Entities": {
-              "foreach": "@coalesce(body('Entities_Get_IPs')?['IPs'], createArray())",
+              "foreach": "@coalesce(body('Entities_Get_IPs')?['IPs'], json('[]'))",
               "actions": {
                 "Append_IP_Item": {
                   "runAfter": {},
@@ -318,7 +318,7 @@
                     "value": {
                       "kind": "Reported email",
                       "value": "@{coalesce(items('Append_Mail_Entities')?['properties']?['subject'], 'without a subject')}",
-                      "additionalData": "Sender: @{coalesce(items('Append_Mail_Entities')?['properties']?['p2Sender'], items('Append_Mail_Entities')?['properties']?['p1Sender'], 'not known')} (@{coalesce(items('Append_Mail_Entities')?['properties']?['senderIP'], 'address not known')}). Links: @{join(coalesce(items('Append_Mail_Entities')?['properties']?['urls'], createArray()), ' ')}"
+                      "additionalData": "Sender: @{coalesce(items('Append_Mail_Entities')?['properties']?['p2Sender'], items('Append_Mail_Entities')?['properties']?['p1Sender'], items('Append_Mail_Entities')?['properties']?['sender'], 'not known')} (@{coalesce(items('Append_Mail_Entities')?['properties']?['senderIP'], items('Append_Mail_Entities')?['properties']?['senderIp'], 'address not known')}). Links: @{join(coalesce(items('Append_Mail_Entities')?['properties']?['urls'], json('[]')), ' ')}"
                     }
                   }
                 }
@@ -429,7 +429,10 @@
                       }
                     },
                     "sentinelWriteBack": {
-                      "type": "object",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
                       "properties": {
                         "succeeded": {
                           "type": "boolean"

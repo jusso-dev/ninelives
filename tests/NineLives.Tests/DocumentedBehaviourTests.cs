@@ -150,18 +150,32 @@ public sealed class DocumentedBehaviourTests
     /// see what was reported and by whom.
     /// </summary>
     [Theory]
-    [InlineData("3|0ffdb402-ec03-42c8-5d32-08d4f37bb517|203.0.113.5|hr@garden-club.org|(Plan)", "Ana <ana@contoso.example>", "Reported email: Your plan", "Reported by Ana <ana@contoso.example>")]
-    [InlineData("Undeliverable: Your plan", "Postmaster <postmaster@contoso.example>", "Reported email: Undeliverable: Your plan", null)]
-    public async Task ReportOfAnEmail_IsNamedAfterTheOriginal(string subject, string from, string title, string? activity)
+    [InlineData("3|0ffdb402-ec03-42c8-5d32-08d4f37bb517|203.0.113.5|hr@garden-club.org|(Plan)", "Ana <ana@contoso.example>", "mixed", "See below", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed)")]
+    [InlineData("Look at this", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed)")]
+    [InlineData("Your invoice", "Bo <bo@contoso.example>", "mixed", "Please pay the invoice. The old email is attached.", "Reported email: Your invoice", null)]
+    [InlineData("Undeliverable: Your plan", "Postmaster <postmaster@contoso.example>", "mixed", "", "Reported email: Undeliverable: Your plan", null)]
+    [InlineData("Undeliverable: Your plan", "Mail <noreply@mta.example.net>", "report; report-type=delivery-status", "", "Reported email: Undeliverable: Your plan", null)]
+    public async Task ReportOfAnEmail_IsNamedAfterTheOriginal(string subject, string from, string type, string text, string title, string? activity)
     {
         using var factory = new ApiFactory() { Inspector = new CalmInspector() };
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
-        var email = $"From: {from}\r\nTo: reports@contoso.example\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n\r\n" +
+        var email = $"From: {from}\r\nTo: reports@contoso.example\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/{type}; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n{text}\r\n" +
             "--b\r\nContent-Type: message/rfc822\r\n\r\nFrom: hr@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Your plan\r\n\r\nHello\r\n--b--\r\n";
 
         var stored = await UploadAsync(analyst, factory, "user-report.eml", email, visits: true);
 
         Assert.Equal((title, activity), (stored.Title, stored.Activity?.SingleOrDefault()?.Summary));
+    }
+
+    [Fact]
+    public void ReporterFromTheOwnOrganisation_IsConfirmed()
+    {
+        const string email = "Received: from a by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000\r\nX-MS-Exchange-Organization-AuthAs: Internal\r\nFrom: Ana <ana@contoso.com>\r\nTo: reports@contoso.com\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: message/rfc822\r\n\r\n" +
+            "From: hr@garden-club.org\r\nTo: ana@contoso.com\r\nSubject: Your plan\r\n\r\nHello";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(("Your plan", "Ana <ana@contoso.com>"), (StaticArtifactAnalyzer.FindReportedEmail(result)?.Email?.Subject, StaticArtifactAnalyzer.FindReporter(result)));
     }
 
     /// <summary>Automation reads the answer and not the case.</summary>

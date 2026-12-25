@@ -270,6 +270,76 @@ public sealed class QrCodeTests
         TimeLimit.Check(clock, 5);
     }
 
+    /// <summary>What a sender puts in front of a code must not make the reader stop before it without saying so.</summary>
+    [Theory]
+    [InlineData("150 drawings", true)]
+    [InlineData("300 drawings", false)]
+    [InlineData("1000 tables", true)]
+    [InlineData("a shape with 400,001 points", false)]
+    [InlineData("600 open elements", true)]
+    [InlineData("shadows in a class", true)]
+    public void CodeBehindOtherThings_IsReadOrNamed(string before, bool isRead)
+    {
+        var modules = Modules(Sample("qr-interlaced.png"));
+        var letters = string.Join("<br>", Letters(modules)).Replace(" ", "&nbsp;", StringComparison.Ordinal);
+        string Many(int count, string text) => string.Concat(Enumerable.Repeat(text, count));
+        var page = before switch
+        {
+            "150 drawings" or "300 drawings" => $"{Many(before.StartsWith('1') ? 150 : 300, $"{Many(11, "██████████<br>")}or<br>")}<br>{letters}",
+            "1000 tables" => $"{Many(1000, "<table><tr><td>a</td></tr></table>")}<table>{string.Concat(modules.Select(row => $"<tr>{string.Concat(row.Select(m => $"<td bgcolor={(m ? "#000" : "#fff")}></td>"))}</tr>"))}</table>",
+            "600 open elements" => $"{Many(600, "<span>")}{string.Concat(modules.Select(row => $"<div>{string.Concat(row.Select(m => $"<i style='width:4px;height:4px;background:{(m ? "black" : "white")}'></i>"))}</div>"))}",
+            "shadows in a class" => $"<style>@media screen {{ .c {{ box-shadow: {string.Join(',', modules.SelectMany((row, y) => row.Select((m, x) => m ? $"{x * 4}px {y * 4}px 0 #000" : string.Empty)).Where(p => p.Length > 0))} }} }}</style><b class=c></b>",
+            _ => $"<svg><path fill=white d='M0 0L{Many(400_001, "0 0 ")}'/>{string.Concat(modules.SelectMany((row, y) => row.Select((m, x) => m ? $"<rect x='{x}' y='{y}' width='1' height='1'/>" : string.Empty)))}</svg>"
+        };
+
+        var result = Analyzer.Analyze("a.html", Encoding.UTF8.GetBytes($"<html><meta charset=utf-8><p>Hello</p>{page}</html>"));
+
+        Assert.Equal((isRead, !isRead), (result.QrCodes is [Link], result.Findings.Any(f => f.Contains("larger or has more frames than is read", StringComparison.Ordinal) && AnalysisGap.IsIn(f))));
+    }
+
+    /// <summary>A few kilobytes can ask for hours of drawing.</summary>
+    [Theory]
+    [InlineData("shadows of 400 paragraphs")]
+    [InlineData("long style of 2500 paragraphs")]
+    [InlineData("a line of quotation marks")]
+    [InlineData("a wide fax")]
+    [InlineData("a shape with long edges")]
+    [InlineData("cells on top of each other")]
+    public void DrawingThatCostsTooMuch_IsGivenUp(string form)
+    {
+        static string Many(int count, string text) => string.Concat(Enumerable.Repeat(text, count));
+        static byte[] Pdf(string dictionary, byte[] data)
+        {
+            using var packed = new MemoryStream();
+            using (var zlib = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+            {
+                zlib.Write(data);
+            }
+
+            return [.. Encoding.ASCII.GetBytes($"%PDF-1.4\n1 0 obj\n<< /Type /Page /Resources << /Font << /F 9 0 R >> >> >>\nendobj\n2 0 obj\n<< {dictionary} /Length {packed.Length} >>\nstream\n"), .. packed.ToArray(), .. "\nendstream\nendobj\n%%EOF"u8];
+        }
+
+        const int width = 100_000;
+        var (name, content) = form switch
+        {
+            "shadows of 400 paragraphs" => ("a.html", Encoding.ASCII.GetBytes($"<html><style>.a{{box-shadow:{string.Join(',', Enumerable.Range(0, 120).Select(i => i == 119 ? "740 740" : $"{i} {i % 9}"))}{Many(100, "     ")}}}</style>{Many(400, "<p class=a>")}")),
+            "long style of 2500 paragraphs" => ("a.html", Encoding.ASCII.GetBytes($"<html><style>{Many(500, $".a{{{Many(240, "a:b;")}}}")}</style>{Many(2500, "<p class='a a a a a a a a a a'>")}")),
+            "a line of quotation marks" => ("a.html", Encoding.UTF8.GetBytes($"<html><meta charset=utf-8>█<br>{new string('>', 1_000_000)}")),
+
+            // One white and one black pixel in turn, and then the same in every row
+            "a wide fax" => ("a.pdf", Pdf($"/Subtype /Image /Width {width} /Height 100 /BitsPerComponent 1 /Filter [/FlateDecode /CCITTFaxDecode] /DecodeParms [null << /K -1 /Columns {width} /Rows 100 >>]",
+                [.. Enumerable.Repeat((byte[])[0x23, 0xA2, 0x3A], width / 4).SelectMany(b => b), .. Enumerable.Repeat((byte)0xFF, width / 8 * 100)])),
+            "a shape with long edges" => ("a.pdf", Pdf("/Filter /FlateDecode", Encoding.ASCII.GetBytes($"0 g {string.Concat(Enumerable.Range(0, 100).Select(i => $"{i * 7} 0 1 1 re f\n"))}0 0 m {string.Concat(Enumerable.Range(0, 100_000).Select(i => $"{i % 700} {(i % 2 == 0 ? 700 : 0)} l "))}f"))),
+            _ => ("a.html", Encoding.ASCII.GetBytes($"<html><table>{Many(200, "<tr><td width=1 height=1 bgcolor=#000></td></tr>")}{Many(50_000, "<tr height=0><td width=700 height=700 bgcolor=#000></td></tr>")}</table>"))
+        };
+        var (clock, before) = (TimeLimit.Start(), GC.GetAllocatedBytesForCurrentThread());
+
+        Analyzer.Analyze(name, content);
+
+        TimeLimit.Check(clock, 5);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 700_000_000);
+    }
+
     private static List<string> Read(byte[] picture) => StaticArtifactAnalyzer.ReadCodes(picture, new AnalysisBudget());
 
     private static byte[] Sample(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", name));

@@ -56,7 +56,7 @@ internal static partial class PdfDrawing
         long work = 0;
         foreach (var shape in shapes)
         {
-            work += Fill(picture, shape, p => new Point(((p.X - left) * scale) + margin, ((p.Y - top) * scale) + margin));
+            work += Fill(picture, shape, p => new Point(((p.X - left) * scale) + margin, ((p.Y - top) * scale) + margin), MaxWork - work);
             if (work > MaxWork)
             {
                 isUnclear = true;
@@ -68,8 +68,11 @@ internal static partial class PdfDrawing
     }
 
     /// <summary>Fills the pixels whose middle is in the shape, row by row between its edges.</summary>
-    private static long Fill(Picture picture, Shape shape, Func<Point, Point> place)
+    /// <returns>What it has cost. More than allowed when the shape is not finished.</returns>
+    private static long Fill(Picture picture, Shape shape, Func<Point, Point> place, long allowed)
     {
+        // Each takes some memory
+        const int costOfCrossing = 32;
         long work = 0;
         var crossings = new Dictionary<int, List<(double X, int Direction)>>();
         foreach (var outline in shape.Outlines)
@@ -87,12 +90,17 @@ internal static partial class PdfDrawing
                     }
 
                     row.Add((upper.X + ((y + 0.5 - upper.Y) * (lower.X - upper.X) / (lower.Y - upper.Y)), a.Y <= b.Y ? 1 : -1));
-                    work += 8;
+                    work += costOfCrossing;
+                }
+
+                if (work > allowed)
+                {
+                    return work;
                 }
             }
         }
 
-        foreach (var (y, row) in crossings)
+        foreach (var (y, row) in crossings.TakeWhile(_ => work <= allowed))
         {
             row.Sort((a, b) => a.X.CompareTo(b.X));
             var inside = 0;

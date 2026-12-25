@@ -29,6 +29,8 @@ public sealed class LureTests
     [InlineData("NL-MAIL-014", "dana.ceo@gmail.com", "I need you to buy some gift cards for a client. Send me photos of the codes and keep it between us.")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Please note our new bank details for all invoices: DE89 3704 0044 0532 0130 00")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our banking information has changed. BSB 062-000, account number 1234 5678")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details are still being updated, so use the new account below. BSB 062-000, account number 1234 5678")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details have not changed for old invoices. For this one, use our new account: BSB 062-000, account number 1234 5678")]
     public void EmailWithALure_IsSuspicious(string rule, string from, string body)
     {
         var result = Email(body, from);
@@ -52,6 +54,8 @@ public sealed class LureTests
     [InlineData("hr@fabrikam.net", "Our new bank account form is on the intranet. FY25 plan will need your input")]
     [InlineData("security@garden-mail.net", "Check your devices at https://myaccount.google.com/device-activity and sign in with your backup code.")]
     [InlineData("ann@garden-club.org", "<a href='" + Consent + "https%3A%2F%2Fmail.fabrikam.example%2Fcb&amp;scope=openid%20profile'>Sign in</a>")]
+    [InlineData("accounts@fabrikam.net", "Our bank details have not changed: BSB 062-000, account 12345678")]
+    [InlineData("accounts@fabrikam.net", "Our bank details are still the same, updated prices are attached. BSB 062-000, account 12345678")]
     [InlineData("billing@garden-video.net", "Please update your payment details to keep your subscription.")]
     [InlineData("ann@garden-club.org", "I cannot find the code for the shed. Is it F7QKX2M9P?")]
     [InlineData("ann@garden-club.org", "<a href='" + Consent + "https%3A%2F%2Fapp.example.net&amp;scope=openid%20profile%20email'>Sign in</a>")]

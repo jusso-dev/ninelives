@@ -54,7 +54,7 @@ internal sealed class JpegPicture
     private int _bitCount;
     private int _emptyBlocks;
     private int _missingBits;
-    private int _scans;
+    private long _blocksRead;
 
     private readonly int _ink;
 
@@ -129,10 +129,12 @@ internal sealed class JpegPicture
                     take(Picture.NotRead);
                     return null;
                 case 0xDA when _light is not null:
-                    // A picture that gets sharper step by step has about ten
-                    if (++_scans > MaxScans)
+                    // A picture that gets sharper step by step has about ten. Those without data cost nothing.
+                    if (_blocksRead > MaxScans * (_values.LongLength / BlockSize))
                     {
-                        return Draw(take);
+                        var drawn = Draw(take);
+                        take(Picture.TooMuch);
+                        return drawn;
                     }
 
                     try
@@ -270,6 +272,7 @@ internal sealed class JpegPicture
         var untilRestart = _restartInterval;
         for (var unit = 0; unit < unitsAcross * unitsDown; unit++)
         {
+            _blocksRead++;
             if (_restartInterval > 0 && untilRestart-- == 0)
             {
                 Restart();

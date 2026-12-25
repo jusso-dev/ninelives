@@ -8,17 +8,22 @@ internal static class CodeDrawing
 {
     // The smallest code has 21 rows, and one line of text can have two of them
     private const int MinLines = 11;
-    private const int MinSquares = 100;
+    public const int MinSquares = 100;
     private const int MaxSide = 3000;
+
+    // The largest code has 177 modules in a row, and one of them can take two letters
+    private const int MaxLetters = 400;
+    private const int MinLetters = 10;
 
     // Which quarters of the letter are filled: upper left 1, upper right 2, lower left 4, lower right 8
     private const string Blocks = "\u2580\u2584\u2588\u258C\u2590\u2596\u2597\u2598\u2599\u259A\u259B\u259C\u259D\u259E\u259F\u2593\u25A0\u2B1B\u2589\u258A\u258B";
     private static readonly byte[] Quarters = [3, 12, 15, 5, 10, 4, 8, 1, 13, 9, 7, 11, 2, 6, 14, 15, 15, 15, 15, 15, 15];
 
     /// <summary>Lines of block letters, as programs for the command line draw codes.</summary>
-    public static IEnumerable<Picture> InText(string text)
+    public static IEnumerable<Picture> InText(string text, AnalysisBudget budget)
     {
-        const int maxDrawings = 10;
+        const int maxDrawings = 200;
+        const int maxLines = 370;
         if (!text.AsSpan().ContainsAny(Blocks))
         {
             yield break;
@@ -29,14 +34,15 @@ internal static class CodeDrawing
         foreach (var quoted in text.Split('\n').Append(string.Empty))
         {
             // Whoever sends the drawing on puts a mark in front of each line
-            var line = quoted;
-            while (line.StartsWith('>') || line.StartsWith('|'))
+            var marks = 0;
+            while (marks < quoted.Length && quoted[marks] is '>' or '|')
             {
-                line = line[(line.StartsWith("> ", StringComparison.Ordinal) || line.StartsWith("| ", StringComparison.Ordinal) ? 2 : 1)..];
+                marks += marks + 1 < quoted.Length && quoted[marks + 1] == ' ' ? 2 : 1;
             }
 
-            var isDrawn = line.AsSpan().ContainsAny(Blocks) && line.All(ch => Blocks.Contains(ch) || char.IsWhiteSpace(ch) || ch is '\u2B1C' or '\u25A1');
-            if (isDrawn)
+            var line = quoted[Math.Min(marks, quoted.Length)..].TrimEnd();
+            var isDrawn = line.Length <= MaxLetters && line.AsSpan().ContainsAny(Blocks) && line.All(ch => Blocks.Contains(ch) || char.IsWhiteSpace(ch) || ch is '\u2B1C' or '\u25A1');
+            if (isDrawn && lines.Count < maxLines)
             {
                 lines.Add(line);
                 continue;
@@ -48,16 +54,24 @@ internal static class CodeDrawing
                 continue;
             }
 
-            if (lines.Count >= MinLines && drawings++ < maxDrawings && Draw(lines) is { } picture)
+            if (lines.Count >= MinLines && lines.Exists(l => l.Length >= MinLetters))
             {
-                yield return picture;
+                if (++drawings > maxDrawings || isDrawn)
+                {
+                    budget.PictureProblems |= PictureProblem.Size;
+                }
+
+                if (drawings <= maxDrawings && Draw(lines, budget) is { } picture)
+                {
+                    yield return picture;
+                }
             }
 
             lines.Clear();
         }
     }
 
-    private static Picture? Draw(List<string> lines)
+    private static Picture? Draw(List<string> lines, AnalysisBudget budget)
     {
         // A letter is about twice as high as it is wide
         const int width = 4;
@@ -68,7 +82,7 @@ internal static class CodeDrawing
         var isWide = lines.Exists(line => line.Contains('\u2B1B'));
         var letter = isWide ? 2 * width : width;
         var longest = lines.Max(line => line.Length) * letter;
-        if (longest > MaxSide || lines.Count * height > MaxSide || Picture.Blank(longest + (2 * margin), (lines.Count * height) + (2 * margin), _ => true) is not { } picture)
+        if (longest > 2 * MaxSide || Picture.Blank(longest + (2 * margin), (lines.Count * height) + (2 * margin), budget.TakeDrawing) is not { } picture)
         {
             return null;
         }
@@ -91,7 +105,7 @@ internal static class CodeDrawing
         return picture;
     }
 
-    private static void Fill(Picture picture, int left, int top, int width, int height, byte gray)
+    private static long Fill(Picture picture, int left, int top, int width, int height, byte gray)
     {
         var (right, bottom) = (Math.Min(picture.Width, left + width), Math.Min(picture.Height, top + height));
         (left, top) = (Math.Max(0, left), Math.Max(0, top));
@@ -99,11 +113,14 @@ internal static class CodeDrawing
         {
             Array.Fill(picture.Gray, gray, (y * picture.Width) + left, right - left);
         }
+
+        return right > left ? (long)(right - left) * Math.Max(0, bottom - top) : 0;
     }
 
     /// <summary>Rectangles of one size, or a whole number of them side by side, which are drawn in the order of the list.</summary>
-    public static Picture? OfRectangles(IReadOnlyList<(double X, double Y, double Width, double Height, byte Gray)> all)
+    public static Picture? OfRectangles(IReadOnlyList<(double X, double Y, double Width, double Height, byte Gray)> all, AnalysisBudget budget)
     {
+        const long maxWork = 200_000_000;
         const int pixels = 4;
         const int margin = 4;
         var dark = all.Where(r => r.Gray < 128 && r.Width > 0 && r.Height > 0).ToList();
@@ -123,15 +140,23 @@ internal static class CodeDrawing
         var (left, top) = (squares.Min(r => r.X), squares.Min(r => r.Y));
         var scale = pixels / module;
         var (width, height) = ((squares.Max(r => r.X + r.Width) - left) * scale, (squares.Max(r => r.Y + r.Height) - top) * scale);
-        if (width > MaxSide || height > MaxSide || Picture.Blank((long)width + (2 * margin * pixels), (long)height + (2 * margin * pixels), _ => true) is not { } picture)
+        if (width > MaxSide || height > MaxSide || Picture.Blank((long)width + (2 * margin * pixels), (long)height + (2 * margin * pixels), budget.TakeDrawing) is not { } picture)
         {
             return null;
         }
 
+        // A code needs a few of them at each place. More than that only cost time.
+        var work = 0L;
         foreach (var (x, y, w, h, gray) in all)
         {
+            if (work > maxWork)
+            {
+                budget.PictureProblems |= PictureProblem.Size;
+                break;
+            }
+
             var (startX, startY) = ((int)Math.Round((x - left) * scale) + (margin * pixels), (int)Math.Round((y - top) * scale) + (margin * pixels));
-            Fill(picture, startX, startY, (int)Math.Round((x + w - left) * scale) + (margin * pixels) - startX, (int)Math.Round((y + h - top) * scale) + (margin * pixels) - startY, gray);
+            work += Fill(picture, startX, startY, (int)Math.Round((x + w - left) * scale) + (margin * pixels) - startX, (int)Math.Round((y + h - top) * scale) + (margin * pixels) - startY, gray);
         }
 
         return picture;

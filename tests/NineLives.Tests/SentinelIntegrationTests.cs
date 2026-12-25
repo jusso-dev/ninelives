@@ -358,6 +358,9 @@ public sealed class SentinelIntegrationTests
                 Assert.Equal("https://files.garden-club.org/Ab", Assert.Single(await Find(store, "files.garden-club.org/AB")).MatchedIndicator);
                 Assert.Equal(file.FileName, Assert.Single(await Find(store, "rechnung-")).MatchedFile);
                 Assert.Single(await Find(store, "Übersicht"));
+                Assert.Equal(file.FileName, Assert.Single(await Find(store, "RECHNUNG-übersicht")).MatchedFile);
+                Assert.Single(await Find(store, "счёт"));
+                Assert.Single(await Find(store, "СЧЁТ НА"));
                 Assert.Single(await Find(store, "Счёт"));
                 Assert.Single(await Find(store, "4711"));
                 Assert.Empty(await Find(store, "471"));

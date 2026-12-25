@@ -167,7 +167,7 @@ internal static partial class PdfText
             const int maxLength = 64 * 1024 * 1024;
             var (width, height) = (NumberIn(dictionary, "Width", "W", 0), NumberIn(dictionary, "Height", "H", 0));
             budget.PictureProblems |= width == 0 && SizeElsewhere().IsMatch(dictionary) ? PictureProblem.Kind : PictureProblem.None;
-            if (width < 21 || height < 21 || _pictureWorkLeft <= 0 || (long)width * height > Picture.MaxPixels || !budget.TakePicture((long)width * height))
+            if (width < 21 || height < 21 || IsTooLarge(width, height) || _pictureWorkLeft <= 0 || !budget.TakePicture((long)width * height))
             {
                 return [];
             }
@@ -189,7 +189,14 @@ internal static partial class PdfText
                 return Unclear(width, height);
             }
 
-            return FromRows(data, dictionary, width, height) ?? Unclear(width, height);
+            return FromRows(data, dictionary, width, height, budget) ?? Unclear(width, height);
+        }
+
+        private bool IsTooLarge(int width, int height)
+        {
+            var isTooLarge = (long)width * height > Picture.MaxPixels;
+            budget.PictureProblems |= isTooLarge ? PictureProblem.Size : PictureProblem.None;
+            return isTooLarge;
         }
 
         /// <summary>A code is about as wide as it is high. A page that was scanned is not, and nobody expects one in every photo.</summary>
@@ -201,11 +208,11 @@ internal static partial class PdfText
         }
 
         /// <summary>Makes a picture of the plain rows of its pixels, or of what a fax machine makes of them. Returns null when that is not possible.</summary>
-        private static List<Picture>? FromRows(byte[] data, string dictionary, int width, int height)
+        private static List<Picture>? FromRows(byte[] data, string dictionary, int width, int height, AnalysisBudget budget)
         {
             if (FaxFilter().IsMatch(dictionary))
             {
-                return FaxPicture.Read(data, width, height, _ => true) is { } fax && GroupFour().IsMatch(dictionary) ? [fax] : null;
+                return FaxPicture.Read(data, width, height, _ => !budget.IsOutOfTime) is { } fax && GroupFour().IsMatch(dictionary) ? [fax] : null;
             }
 
             var depth = ImageMask().IsMatch(dictionary) ? 1 : NumberIn(dictionary, "BitsPerComponent", "BPC", 1);
@@ -290,18 +297,25 @@ internal static partial class PdfText
             _codes.AddRange(StaticArtifactAnalyzer.ReadCodes(pictures, budget).Except(_codes, StringComparer.Ordinal).ToList());
 
         /// <summary>A page can have a small picture between its commands.</summary>
-        private List<Picture> ReadInlinePictures(byte[] page)
+        private IEnumerable<Picture> ReadInlinePictures(byte[] page)
         {
-            const int maxPictures = 50;
-            var pictures = new List<Picture>();
+            // A page that was scanned can have each of its letters as a picture
+            const int maxPictures = 5000;
+            var count = 0;
             var text = Encoding.Latin1.GetString(page);
-            foreach (var start in InlinePicture().Matches(text).Take(maxPictures))
+            foreach (Match start in InlinePicture().Matches(text))
             {
                 var dictionary = DecodeNames(start.Groups[1].Value);
                 var (width, height) = (NumberIn(dictionary, "Width", "W", 0), NumberIn(dictionary, "Height", "H", 0));
-                if (width < 21 || height < 21 || (long)width * height > Picture.MaxPixels || !budget.TakePicture((long)width * height))
+                if (width < 21 || height < 21 || IsTooLarge(width, height))
                 {
                     continue;
+                }
+
+                if (++count > maxPictures || !budget.TakeDrawing((long)width * height))
+                {
+                    budget.PictureProblems |= PictureProblem.Size;
+                    yield break;
                 }
 
                 var from = start.Index + start.Length;
@@ -330,12 +344,13 @@ internal static partial class PdfText
                     }
                 }
 
-                pictures.AddRange(!isKnown ? Unclear(width, height)
+                foreach (var picture in !isKnown ? Unclear(width, height)
                     : data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8]) ? Picture.Read([.. data], budget.TakePicture, out _)
-                    : FromRows([.. data], dictionary, width, height) ?? Unclear(width, height));
+                    : FromRows([.. data], dictionary, width, height, budget) ?? Unclear(width, height))
+                {
+                    yield return picture;
+                }
             }
-
-            return pictures;
         }
 
         /// <summary>

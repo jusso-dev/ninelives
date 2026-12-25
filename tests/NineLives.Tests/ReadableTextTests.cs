@@ -72,9 +72,13 @@ public sealed class ReadableTextTests
     [InlineData("support@contoso.onmicrosoft.com", true)]
     public void Bounce_IsNoImitation(string address, bool isImitation)
     {
+        const string fromExchange = "Received: from a.eurprd04.prod.outlook.com (2001:db8::1)\r\n by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000\r\nX-MS-Exchange-Organization-AuthAs: Internal\r\n";
         var email = $"From: Microsoft Outlook <{address}>\r\nTo: bo@contoso.com\r\nSubject: Undeliverable\r\nMIME-Version: 1.0\r\n\r\nHello Bo";
+        bool IsImitation(string text) => new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(text)).MatchedRules.Any(r => r.RuleId == "NL-MAIL-002");
 
-        Assert.Equal(isImitation, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).MatchedRules.Any(r => r.RuleId == "NL-MAIL-002"));
+        // Anyone can write this name, so it only counts in what comes from the own Exchange
+        Assert.True(IsImitation(email));
+        Assert.Equal(isImitation, IsImitation(fromExchange + email));
     }
 
     /// <summary>One that is put together from many of these words must not take the process down.</summary>

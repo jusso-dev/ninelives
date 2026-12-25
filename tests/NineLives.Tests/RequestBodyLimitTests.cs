@@ -97,6 +97,47 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
         }
     }
 
+    /// <summary>A playbook cannot encode a large email, and a script does not want to.</summary>
+    [Theory]
+    [InlineData("message/rfc822", "", "email.eml", HttpStatusCode.OK)]
+    [InlineData("message/rfc822; charset=utf-8", "?fileName=user-report.eml&runPhishingInspection=False", "user-report.eml", HttpStatusCode.OK)]
+    [InlineData("application/octet-stream", "?fileName=plan.txt&runCyberbroHashLookup=false", "plan.txt", HttpStatusCode.OK)]
+    [InlineData("application/octet-stream", "", null, HttpStatusCode.BadRequest)]
+    [InlineData("message/rfc822", "?runPhishingInspection=perhaps", null, HttpStatusCode.BadRequest)]
+    [InlineData("message/rfc822", "?caseId=CASE-NONE", null, HttpStatusCode.NotFound)]
+    public async Task Upload_CanBeTheFileItself(string type, string query, string? name, HttpStatusCode expected)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(NineLivesAuthKeys.ApiKeyHeaderName, ProductionHardeningTests.SoarApiKey);
+        var email = "From: ana@contoso.example\r\nTo: bo@contoso.example\r\nSubject: Gr\u00FC\u00DFe\r\nMIME-Version: 1.0\r\n\r\nHello"u8.ToArray();
+        using var content = new ByteArrayContent(email);
+        content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(type);
+
+        using var response = await client.PostAsync(RequestBodyLimitMiddleware.SampleUploadPath + query, content);
+
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.OK)
+        {
+            var result = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!;
+            Assert.Equal((name, email.Length), (result.FileName, (int)result.SizeBytes));
+        }
+    }
+
+    [Theory]
+    [InlineData(0, HttpStatusCode.OK)]
+    [InlineData(1, HttpStatusCode.BadRequest)]
+    public async Task FileItself_HasTheSameLimitAsAnyOther(int more, HttpStatusCode expected)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(NineLivesAuthKeys.ApiKeyHeaderName, ProductionHardeningTests.SoarApiKey);
+        using var content = new ByteArrayContent(new byte[(25 * Megabyte) + more]);
+        content.Headers.ContentType = new("application/octet-stream");
+
+        using var response = await client.PostAsync(RequestBodyLimitMiddleware.SampleUploadPath + "?fileName=a.bin&runCyberbroHashLookup=false", content);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     /// <summary>Encoders differ in how they write Base64 into JSON, and in what they do with nothing.</summary>
     [Theory]
     [InlineData("\"aGk+Pw==\"", "68693e3f")]
