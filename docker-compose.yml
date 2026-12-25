@@ -99,6 +99,12 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
 
+      # --- Outbound proxy of the organisation (optional) ---
+      # Its services inside this stack are asked directly
+      HTTP_PROXY: ${OUTBOUND_PROXY_URL:-}
+      HTTPS_PROXY: ${OUTBOUND_PROXY_URL:-}
+      NO_PROXY: cyberbro,docker-proxy,kasm,${OUTBOUND_PROXY_BYPASS:-localhost}
+
       # --- Core Security ---
       Security__SessionEncryptionKeyBase64: ${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:?Set a 32-byte Base64 AES-256-GCM key in .env}
       Security__SessionCookieName: ${SECURITY_SESSION_COOKIE_NAME:-__Host-ninelives_session}

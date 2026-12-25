@@ -104,6 +104,12 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
         }
 
+        if (steps.Run(() => FindOriginalSender(email.Header("Subject"), shown), null) is { } original)
+        {
+            // Someone who reports an email this way passes every check
+            findings.Add($"The email is a forward. The checks are about {(sender.Address.Length > 0 ? ArchiveInspector.Printable(sender.Address) : "whoever sent it on")}, not about the original sender{(original.Length > 0 ? $" '{original}'" : string.Empty)}, so a forged one {AnalysisGap.Marker}. Ask for the original as an attachment.");
+        }
+
         if (email.IsContradictory)
         {
             findings.Add($"The email describes one of its parts in two ways, and every mail program picks another one, so what its recipient sees {AnalysisGap.Marker}.");
@@ -199,10 +205,44 @@ public sealed partial class StaticArtifactAnalyzer
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
-            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication),
+            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication) { Text = BeginningOf(shown) },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null);
     }
+
+    private static string? BeginningOf(string text)
+    {
+        const int maxLength = 4000;
+        var trimmed = EmptyLines().Replace(string.Concat(text.AsSpan(0, Math.Min(text.Length, maxLength * 2)).ToString().Where(ch => ch == '\n' || !char.IsControl(ch))), "\n\n").Trim();
+        return trimmed.Length == 0 ? null : trimmed.Length > maxLength ? $"{trimmed[..maxLength]}…" : trimmed;
+    }
+
+    /// <summary>Returns who wrote an email that somebody has forwarded as text, or null for any other email.</summary>
+    private static string? FindOriginalSender(string subject, string text)
+    {
+        const int maxLength = 100;
+
+        // Whoever forwards something writes a few words above it at most
+        const int maxFront = 20_000;
+        text = text[..Math.Min(text.Length, maxFront)];
+        var isForward = ForwardedSubject().IsMatch(subject) || ForwardedText().IsMatch(text);
+        return isForward && QuotedHeaders().Match(text) is { Success: true } headers
+            ? ArchiveInspector.Printable(headers.Groups[1].Value.Trim() is var from && from.Length > maxLength ? $"{from[..maxLength]}…" : from) : null;
+    }
+
+    [GeneratedRegex(@"[ \t\u00A0]*\n(?:[ \t\u00A0]*\n)+", RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyLines();
+
+    /// <summary>What mail programs write in front of the subject of a forwarded email, in some 20 languages.</summary>
+    [GeneratedRegex(@"^\s*(?:FW|FWD|WG|TR|RV|I|ENC|DOORST|VS|VB|VL|PD|ПД|TRS|YNT|İLT|ΠΡΘ|转发|轉寄|転送|전달)\s{0,3}[::]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ForwardedSubject();
+
+    [GeneratedRegex(@"--\s?(?:Forwarded message|Weitergeleitete Nachricht|Message transféré|Mensaje reenviado|Messaggio inoltrato|Doorgestuurd bericht|Mensagem encaminhada)\s?--|\bBegin forwarded message:|\bAnfang der weitergeleiteten Nachricht:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ForwardedText();
+
+    /// <summary>The sender and the subject of the email that is quoted.</summary>
+    [GeneratedRegex(@"\b(?:From|Von|De|Da|Van|Från|Fra|Od|Kimden|Lähettäjä|От|Από|发件人|寄件者|差出人|보낸 사람)\*?\s?[::]\*?\s?([^\r\n\s][^\r\n]{0,300}?)(?=[\r\n]|\s(?:Sent|Date|Gesendet|Datum|Envoyé|Enviado|Inviato|Verzonden|Skickat|Sendt|To|An)\b).{0,600}?\b(?:Subject|Betreff|Objet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Assunto|Temat|Konu|Aihe|Тема|Θέμα|主题|主旨|件名|제목)\*?\s?[::]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex QuotedHeaders();
 
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 

@@ -57,6 +57,8 @@ internal static partial class UnixFile
     /// <summary>Addresses that Finder, Mail and other programs save as a file.</summary>
     private static bool IsLocation(string extension) => extension is ".webloc" or ".inetloc" or ".fileloc" or ".afploc" or ".ftploc" or ".atloc" or ".nslloc" or ".vncloc" or ".mailloc";
 
+    public static bool IsOnlyALink(string type, string extension) => type == DesktopEntry || (type == PropertyList && IsLocation(extension));
+
     public static bool IsBinaryList(ReadOnlySpan<byte> content) => content.StartsWith("bplist"u8);
 
     /// <summary>What a list has in it, without the numbers and dates.</summary>

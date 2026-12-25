@@ -800,8 +800,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             PhishingInspections = allInspections,
             CyberbroReport = report,
             RiskScore = riskScore,
-            Verdict = verdict
+            Verdict = verdict == ThreatVerdict.Benign && allArtifacts.Any(a => a.Email is not null || StaticArtifactAnalyzer.IsOnlyALink(a)) && LeadsToUnseenSite(investigationCase.ExtractedIocs, allInspections) ? ThreatVerdict.Unknown : verdict
         };
+    }
+
+    /// <summary>
+    /// An email or a shortcut is as harmless as the pages that it leads to. A newsletter has dozens of links to the same few
+    /// sites, so one page of each is enough.
+    /// </summary>
+    private static bool LeadsToUnseenSite(IReadOnlyList<ExtractedIoc> iocs, IReadOnlyList<PhishingInspectionResult> inspections)
+    {
+        static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : string.Empty;
+        var seen = inspections.SelectMany(i => i.RedirectChain.Append(i.OriginalUrl)).Select(HostOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return iocs.Where(i => i.Type == IocType.Url).Select(i => HostOf(i.Value)).Any(host => host.Length > 0 && !seen.Contains(host) && !WellKnownDomains.HasOnlyOwnContent(host));
     }
 
     private static PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later) =>
@@ -914,7 +925,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ? string.Join('\n', artifacts.Select(a => a.Sha256).Where(h => h.Length > 0))
             : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Where(h => h.Length > 0).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
         var lookingUp = sample.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
-        var inspections = sample.RunPhishingInspection && analysisResult.Email is not null
+        var inspections = sample.RunPhishingInspection && (analysisResult.Email is not null || StaticArtifactAnalyzer.IsOnlyALink(analysisResult))
             ? await InspectUrlsAsync(CollectDistinctUrls(null, sampleIocs), ct).ConfigureAwait(false)
             : [];
         var cyberbroReport = lookingUp is null ? null : await lookingUp.ConfigureAwait(false);

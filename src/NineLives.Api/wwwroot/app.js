@@ -385,13 +385,16 @@
       analysisId: caseData.cyberbroReport?.analysisId || null,
       caseId: caseData.caseId,
       extraText: note,
-      reasons: explainVerdict(caseData).slice(0, 3)
+      reasons: explainVerdict(caseData),
+      gaps: listGaps(caseData)
     });
     const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
     showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
   }
 
-  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [] }) {
+  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [] }) {
+    const shownReasons = 3;
+    const shownGaps = 2;
     const card = el(containerId);
     if (!card) return;
     card.replaceChildren();
@@ -419,7 +422,14 @@
     }
 
     card.appendChild(meta);
-    if (reasons.length) card.appendChild(buildReasonList(reasons));
+    if (reasons.length) card.appendChild(buildReasonList(reasons.slice(0, shownReasons)));
+    if (reasons.length > shownReasons) card.appendChild(createParagraph(`${pluralise(reasons.length - shownReasons, "more reason")} in the case.`, "cell-sub"));
+    if (gaps.length) {
+      const more = gaps.length > shownGaps ? ` And ${gaps.length - shownGaps} more in the case.` : "";
+      const note = createParagraph(`Not checked: ${gaps.slice(0, shownGaps).join(" ")}${more}`, "cell-sub");
+      note.dataset.testid = "summary-gaps";
+      card.appendChild(note);
+    }
 
     const actions = document.createElement("div");
     actions.className = "btn-group";
@@ -611,6 +621,16 @@
     if (wasInList) el(buttonId)?.focus();
   }
 
+  /** Fills in the form, so that the analyst still chooses the browser and the time. */
+  function prepareChamber(caseId, url) {
+    closeCaseDrawer();
+    el("standaloneCaseId").value = caseId;
+    el("standaloneTargetUrl").value = url;
+    setVisible("standaloneChamberFormWrap", true);
+    scrollToSection("standaloneChamberFormWrap");
+    el("standaloneLaunchBtn").focus({ preventScroll: true });
+  }
+
   function buildIocListElement(caseData, iocs) {
     if (!iocs.length) {
       const empty = document.createElement("p");
@@ -673,7 +693,13 @@
       if (ioc.type === "Url" && canUpdate && hasPerm("inspect:url")) {
         addCheck("inspectIoc", "Inspect", "Follow the link from the server and add the result to this case", "/api/v1/inspect/url", { url: ioc.value });
       }
-      if (ioc.type !== "Cve" && canUpdate && hasPerm("enrich:cyberbro")) {
+      if (ioc.type === "Url" && hasPerm("chambers:launch")) {
+        const button = createButton("Open Isolated", "btn-secondary btn-xs", () => prepareChamber(caseData.caseId, ioc.defangedValue || ioc.value), "open-isolated-btn");
+        button.classList.remove("btn-sm");
+        button.title = "Open the link in a disposable browser";
+        rowActions.appendChild(button);
+      }
+      if (!["Cve", "Email"].includes(ioc.type) && canUpdate && hasPerm("enrich:cyberbro")) {
         addCheck("enrichIoc", "Enrich", "Ask the threat intelligence engines and add the answers to this case", "/api/v1/enrich/cyberbro", { rawText: ioc.value });
       }
 
@@ -1050,6 +1076,11 @@
     return String(value || "").replace(/^http/i, "hxxp").replace(/\./g, "[.]");
   }
 
+  /** The same for every address in a longer text, which is otherwise shown as it is. */
+  function defangText(text) {
+    return text.replace(/\bhttps?:\/\/[^\s<>"']+/gi, defang);
+  }
+
   const SEVERITY_ORDER = ["Critical", "High", "Medium", "Low"];
 
   /** Everything that counts against the case, in plain words and strongest first. */
@@ -1092,9 +1123,10 @@
     return reasons.sort((a, b) => rank(a) - rank(b));
   }
 
-  /** What was left out or gave no answer. Without this, silence reads as "checked and clean". */
+  /** What was left out or gave no answer, most useful first. Without this, silence reads as "checked and clean". */
   function listGaps(caseData) {
-    const gaps = [];
+    const gaps = (caseData.artifactAnalyses || [])
+      .flatMap((artifact) => (artifact.findings || []).filter((finding) => finding.includes("may have been missed")));
     const report = caseData.cyberbroReport;
     if (!report) gaps.push("Threat intelligence was not asked.");
     else if (!report.completed) gaps.push(`Threat intelligence: ${report.errorMessage || "the lookup did not finish."}`);
@@ -1111,9 +1143,6 @@
     if (links > inspections.length) gaps.push(`${links - inspections.length} of ${pluralise(links, "link")} not opened.`);
     const unreachable = inspections.filter((inspection) => !inspection.httpStatusCode).length;
     if (unreachable) gaps.push(`${pluralise(unreachable, "link")} did not answer, so the page itself was not seen.`);
-    for (const artifact of caseData.artifactAnalyses || []) {
-      gaps.push(...(artifact.findings || []).filter((finding) => finding.includes("may have been missed")));
-    }
     for (const inspection of inspections) {
       gaps.push(...(inspection.findings || [])
         .filter((finding) => finding.includes("may have been missed") || finding.endsWith("This was not followed."))
@@ -1201,8 +1230,13 @@
         const item = document.createElement("li");
         const open = createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId));
         const state = other.classification ? `closed as ${CLASSIFICATION_LABELS[other.classification].toLowerCase()}` : (STATUS_LABELS[other.status] || other.status).toLowerCase();
-        const more = other.sharedCount - other.sharedIndicators.length;
-        item.append(open, createCellNote(`${other.caseId}, ${state}. ${other.hasSameFile ? "Same file: " : "In both: "}${other.sharedIndicators.map(defang).join(", ")}${more > 0 ? ` and ${more} more` : ""}`));
+        const more = other.sharedCount - other.sharedFiles.length - other.sharedIndicators.length;
+        const shared = [
+          ...(other.sharedFiles.length ? [`Same file: ${other.sharedFiles.join(", ")}`] : []),
+          ...(other.sharedIndicators.length ? [`In both: ${other.sharedIndicators.map(defang).join(", ")}`] : []),
+          ...(more > 0 ? [`${more} more`] : [])
+        ];
+        item.append(open, createCellNote(`${other.caseId}, ${state}. ${shared.join(". ")}`));
         list.appendChild(item);
       }
       section.appendChild(list);
@@ -1244,7 +1278,7 @@
     return buildEvidenceItem(
       artifact.containedIn ? `${artifact.fileName} (${/^https?:/i.test(artifact.containedIn) ? `from ${defang(artifact.containedIn)}` : `in ${artifact.containedIn}`})` : artifact.fileName,
       artifact.verdict,
-      [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : [])],
+      [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : []), ...buildEmailText(email)],
       [
         ...(email ? [
           ["From", email.from], ["Subject", email.subject], ["Replies Go To", email.replyTo || "The sender"],
@@ -1254,6 +1288,20 @@
         ["Shannon Entropy", artifact.isHighEntropy ? `${Number(artifact.shannonEntropy).toFixed(2)} (High)` : "", true],
         ["SHA-256", artifact.sha256, true]
       ]);
+  }
+
+  /** What the reader of the email saw. It is plain text, and nothing in it can be clicked. */
+  function buildEmailText(email) {
+    if (!email?.text) return [];
+    const details = document.createElement("details");
+    details.className = "email-text";
+    const summary = document.createElement("summary");
+    summary.textContent = "Text of the Email";
+    const text = document.createElement("pre");
+    text.className = "email-text-body";
+    text.textContent = defangText(email.text);
+    details.append(summary, text);
+    return [details];
   }
 
   function buildLinkEvidence(inspection) {
@@ -2296,6 +2344,10 @@
     setVisible("launchNekoWrap", canLaunchChambers);
     setVisible("toggleLaunchChamberBtn", canLaunchChambers);
     setVisible("kasmLauncherShelf", canLaunchChambers);
+    setVisible("chamberRoleHint", !canLaunchChambers);
+    setText("chamberTileText", canLaunchChambers
+      ? "Launch Kasm CE browser profiles, quarantine suspect workspaces, or burn active sandboxes."
+      : "See which isolated browsers are running, and for which case.");
     setVisible("adminQuarantineBar", canQuarantineChambers);
     if (!canLaunchChambers) {
       const launchNeko = el("launchNeko");
@@ -3529,7 +3581,8 @@
           fileName: file.name,
           contentBase64,
           password: el("samplePassword").value || null,
-          runCyberbroHashLookup: el("sampleCyberbro").checked
+          runCyberbroHashLookup: el("sampleCyberbro").checked,
+          runPhishingInspection: el("sampleInspect").checked
         })
       });
 

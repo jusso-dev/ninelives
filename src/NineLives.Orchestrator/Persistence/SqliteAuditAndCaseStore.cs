@@ -1028,13 +1028,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = $"""
             SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'),
-                   verdict, updated_at_utc, shared, is_file
+                   verdict, updated_at_utc, shared, hashes
             FROM cases JOIN (
-                SELECT c.case_id AS id, json_extract(i.value, '$.value') AS shared, 0 AS is_file
+                SELECT c.case_id AS id, json_extract(i.value, '$.value') AS shared, NULL AS hashes
                 FROM cases c, json_each(c.payload_json, '$.extractedIocs') i
                 WHERE lower(json_extract(i.value, '$.value')) IN (SELECT value FROM json_each($indicators))
                 UNION ALL
-                SELECT c.case_id, json_extract(a.value, '$.fileName'), 1
+                SELECT c.case_id, json_extract(a.value, '$.fileName'), concat_ws(' ', json_extract(a.value, '$.sha256'), json_extract(a.value, '$.sha1'), json_extract(a.value, '$.md5'))
                 FROM cases c, json_each(c.payload_json, '$.artifactAnalyses') a
                 WHERE lower(json_extract(a.value, '$.sha256')) IN (SELECT value FROM json_each($hashes))) ON id = case_id
             WHERE case_id <> $case_id
@@ -1045,27 +1045,28 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         cmd.Parameters.AddWithValue("$hashes", JsonSerializer.Serialize(fileHashes.Select(h => h.ToLowerInvariant()).Distinct().ToList(), OrchestratorJsonContext.Default.ListString));
 
         var known = indicators.ToHashSet(IndicatorComparer.Instance);
-        var found = new List<(RelatedCase Case, string Shared, bool IsFile)>();
+        var found = new List<(RelatedCase Case, string Shared, string? Hashes)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            var (shared, isFile) = (reader.IsDBNull(6) ? string.Empty : reader.GetString(6), reader.GetInt32(7) == 1);
+            var (shared, hashes) = (reader.IsDBNull(6) ? string.Empty : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7));
 
             // SQLite does not know that capitals matter in the path of a URL
-            if (isFile || known.Contains(shared))
+            if (hashes is not null || known.Contains(shared))
             {
                 found.Add((new RelatedCase(
                     reader.GetString(0), reader.GetString(1), Enum.Parse<CaseStatus>(reader.GetString(2)), reader.IsDBNull(3) ? null : Enum.Parse<CaseClassification>(reader.GetString(3)),
-                    Enum.Parse<ThreatVerdict>(reader.GetString(4)), DateTimeOffset.ParseExact(reader.GetString(5), "O", CultureInfo.InvariantCulture), [], 0, HasSameFile: false), shared, isFile));
+                    Enum.Parse<ThreatVerdict>(reader.GetString(4)), DateTimeOffset.ParseExact(reader.GetString(5), "O", CultureInfo.InvariantCulture), [], [], 0), shared, hashes));
             }
         }
 
         return found.GroupBy(f => f.Case.CaseId).Select(group =>
         {
-            var shared = group.Where(f => !f.IsFile).Select(f => f.Shared).Distinct(IndicatorComparer.Instance).ToList();
-            var files = group.Where(f => f.IsFile).Select(f => f.Shared).Distinct(StringComparer.Ordinal).ToList();
-            return group.First().Case with { SharedIndicators = [.. files.Concat(shared).Take(maxShared)], SharedCount = files.Count + shared.Count, HasSameFile = files.Count > 0 };
-        }).OrderByDescending(c => c.HasSameFile).ThenByDescending(c => c.SharedCount).ThenByDescending(c => c.UpdatedAtUtc).Take(maxCases).ToList();
+            var hashes = group.Where(f => f.Hashes is not null).SelectMany(f => f.Hashes!.Split(' ')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var files = group.Where(f => f.Hashes is not null).Select(f => f.Shared).Distinct(StringComparer.Ordinal).ToList();
+            var shared = group.Where(f => f.Hashes is null && !hashes.Contains(f.Shared)).Select(f => f.Shared).Distinct(IndicatorComparer.Instance).ToList();
+            return group.First().Case with { SharedFiles = [.. files.Take(maxShared)], SharedIndicators = [.. shared.Take(maxShared)], SharedCount = files.Count + shared.Count };
+        }).OrderByDescending(c => c.SharedFiles.Count > 0).ThenByDescending(c => c.SharedCount).ThenByDescending(c => c.UpdatedAtUtc).Take(maxCases).ToList();
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)

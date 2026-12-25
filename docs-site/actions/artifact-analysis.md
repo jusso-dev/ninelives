@@ -19,18 +19,24 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 
 1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
 2. Optionally toggle **Look up file hashes and email links in threat intelligence** (`#sampleCyberbro`, enabled by default). For a file this looks up its SHA-256 hash, for an email its links and the hashes of its attachments.
-3. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
-4. Review the **Verdict Summary Card** (`#sampleSummaryCard`), which gives the strongest reasons, and click **Open Case**. The case is also listed in **Investigation Cases** (`Source: SampleUpload`).
+3. **Visit the links of an email or a shortcut** (`#sampleInspect`) is enabled, too. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. The case is then **Unknown** unless something else in it is suspicious.
+4. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
+5. Review the **Verdict Summary Card** (`#sampleSummaryCard`), which gives the strongest reasons and what was not checked, and click **Open Case**. The case is also listed in **Investigation Cases** (`Source: SampleUpload`).
 
 ## Reported Emails
 
 Upload a reported email as an **`.eml`** file, which new Outlook, Outlook on the web, Gmail and Apple Mail save, or as an **`.msg`** file from classic Outlook. When a user forwarded the original as an attachment, upload the forwarded email: NineLives analyses the original inside it.
 
+::: tip Ask for the original as an attachment
+When a user simply forwards an email, the sender checks are about that user and always pass. NineLives notices this in the languages it knows, names the sender whom the text quotes, and rates the email **Unknown** at best. Ask your users to forward suspicious emails as an attachment, or to use the report button of Outlook.
+:::
+
 NineLives reads the email the way its recipient sees it:
 
 - **Text and links** are decoded first, so a Base64 or quoted-printable body hides nothing. Links rewritten by Microsoft Safe Links, Proofpoint or Barracuda are turned back into the original address. Addresses are read as a browser reads them, so `https:\\host`, letters written as numbers and dots or letters in other forms lead to the same indicator.
 - **Contradictions** are not resolved by a guess. When an email describes one of its parts in two ways, mail programs show different things, so all of them are read and the email is **Unknown** at best.
-- **Links are inspected** like those of a [phishing triage](/actions/phishing-triage), up to 10 per email. Links to different, little-known sites come first.
+- **Links are inspected** like those of a [phishing triage](/actions/phishing-triage), up to 10 per email. Links to different, little-known sites come first. When one of the sites was not seen, the email is **Unknown** instead of Benign. The same goes for a shortcut, such as a `.url`, `.webloc` or `.desktop` file.
+- **The text** is kept with the case, up to 4,000 characters. Read it under **Evidence** → **Text of the Email**, where nothing can be clicked.
 - **Attachments** are analysed as files of their own, up to 50 per email, and listed in the case with their hashes. That includes emails attached to the email, and web pages that imitate a sign-in form. An email with more than that is at least `Suspicious`, because something may have been missed.
 - **Indicators** leave out the recipients, your own mail servers, and the sender's address when it was forged, because a forged address belongs to another victim.
 

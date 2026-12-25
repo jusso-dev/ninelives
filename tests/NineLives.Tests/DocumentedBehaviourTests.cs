@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -57,6 +58,68 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(3, entries.Count);
         Assert.Equal(2, entries.Count(e => e.ResourceId == created.CaseId));
         Assert.All(["http://10.1.1.1/a", "http://192.168.7.7/share", "http://10.2.2.2/a"], url => Assert.Contains(entries, e => e.DetailsJson.Contains(url, StringComparison.Ordinal)));
+    }
+
+    /// <summary>An email or a shortcut is as harmless as the pages behind its links, and a page that nobody opened can be anything.</summary>
+    [Theory]
+    [InlineData("a.eml", "https://garden-club.org/a", true, ThreatVerdict.Benign, 1)]
+    [InlineData("a.eml", "https://garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
+    [InlineData("a.url", "https://garden-club.org/a", true, ThreatVerdict.Benign, 1)]
+    [InlineData("a.url", "https://garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
+    [InlineData("a.webloc", "https://garden-club.org/a", true, ThreatVerdict.Benign, 1)]
+    [InlineData("a.desktop", "https://garden-club.org/a", false, ThreatVerdict.Unknown, 0)]
+    [InlineData("a.txt", "https://garden-club.org/a", true, ThreatVerdict.Benign, 0)]
+    public async Task EmailOrShortcut_IsAsHarmlessAsItsLinks(string name, string link, bool visits, ThreatVerdict expected, int visited)
+    {
+        var inspector = new CalmInspector();
+        using var factory = new ApiFactory() { Inspector = inspector };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var text = Path.GetExtension(name) switch
+        {
+            ".eml" => $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n<a href=\"{link}\">Plan</a>",
+            ".url" => $"[InternetShortcut]\r\nURL={link}\r\n",
+            ".webloc" => $"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>URL</key><string>{link}</string></dict></plist>",
+            ".desktop" => $"[Desktop Entry]\nType=Link\nName=Plan\nURL={link}\n",
+            _ => $"The plan is at {link}"
+        };
+
+        var stored = await UploadAsync(analyst, factory, name, text, visits);
+
+        Assert.Equal((expected, visited), (stored.Verdict, inspector.Asked.Count));
+    }
+
+    /// <summary>A newsletter has more links than are visited. One page of a site stands for the others, and not for another site.</summary>
+    [Theory]
+    [InlineData(5, ThreatVerdict.Benign)]
+    [InlineData(15, ThreatVerdict.Unknown)]
+    public async Task ManyLinks_AreSeenWithOnePageOfEverySite(int sites, ThreatVerdict expected)
+    {
+        var inspector = new CalmInspector();
+        using var factory = new ApiFactory() { Inspector = inspector };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var links = string.Concat(Enumerable.Range(1, 30).Select(i => $"<a href=\"https://garden-{i % sites}.org/plan/{i}\">Plan</a>"));
+
+        var stored = await UploadAsync(analyst, factory, "a.eml", $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n{links}", visits: true);
+
+        Assert.Equal(10, inspector.Asked.Count);
+        Assert.Equal(expected, stored.Verdict);
+    }
+
+    /// <summary>The console shows links in a form that nobody can click, and that is what an analyst copies.</summary>
+    [Fact]
+    public async Task ChamberForACopiedLink_OpensItAndIsPartOfTheHistory()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+        var created = await CreateAsync(analyst, new CreateCaseRequest("a", "text", null, null) { RunCyberbro = false });
+
+        using var response = await analyst.PostAsJsonAsync(
+            "/api/v1/chambers/launch", new LaunchChamberRequest(created.CaseId, " hxxps://1[.]1[.]1[.]1/login ", null, NekoBrowserProfile.Firefox, 10), NineLivesJsonContext.Default.LaunchChamberRequest);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("https://1.1.1.1/login", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.TargetUrl);
+        var stored = await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(created.CaseId);
+        Assert.Contains(stored!.Activity!, a => a is { Actor: "ana@contoso.example", Summary: "Opened hxxps://1[.]1[.]1[.]1/login in an isolated Firefox" });
     }
 
     [Fact]
@@ -139,6 +202,15 @@ public sealed class DocumentedBehaviourTests
         Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, "http://45.13.7.9/a", "http://45.13.7.9/a")));
     }
 
+    private static async Task<InvestigationCase> UploadAsync(HttpClient client, ApiFactory factory, string name, string text, bool visits)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/artifacts/analyze", new AnalyzeSampleRequest(name, Encoding.UTF8.GetBytes(text)) { RunCyberbroHashLookup = false, RunPhishingInspection = visits }, NineLivesJsonContext.Default.AnalyzeSampleRequest);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult);
+        return (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(result!.CaseId!))!;
+    }
+
     private static async Task<InvestigationCase> CreateAsync(HttpClient client, CreateCaseRequest request)
     {
         using var response = await client.PostAsJsonAsync("/api/v1/cases", request, NineLivesJsonContext.Default.CreateCaseRequest);
@@ -171,8 +243,22 @@ public sealed class DocumentedBehaviourTests
         return client;
     }
 
+    /// <summary>Every page is harmless, and nothing is really asked for.</summary>
+    private sealed class CalmInspector : IPhishingInspector
+    {
+        public ConcurrentBag<string> Asked { get; } = [];
+
+        public Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default)
+        {
+            Asked.Add(url);
+            return Task.FromResult(new PhishingInspectionResult(url, url, [url], ["203.0.113.9"], null, null, null, null, false, 200, [], 0, ThreatVerdict.Benign, DateTimeOffset.UtcNow));
+        }
+    }
+
     private sealed class ApiFactory(params (string Key, string Value)[] settings) : WebApplicationFactory<Program>
     {
+        public IPhishingInspector? Inspector { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
@@ -187,6 +273,10 @@ public sealed class DocumentedBehaviourTests
                 ["Security:ApiKeys:0:Secret"] = ApiKey,
                 ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation
             }.Concat(settings.Select(s => KeyValuePair.Create(s.Key, (string?)s.Value)))));
+            if (Inspector is not null)
+            {
+                builder.ConfigureServices(services => services.AddSingleton(Inspector));
+            }
         }
     }
 }

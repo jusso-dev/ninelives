@@ -20,7 +20,7 @@ The **Phishing & IoC Triage** workbench (`#triageCard`) is the primary manual in
 | Field | Element ID | Required | Description |
 | :--- | :--- | :---: | :--- |
 | **Case Title** | `#caseTitle` | Yes | Short descriptive incident title (e.g., `Credential Harvest Lure — Finance Portal`). |
-| **Target URL** | `#targetUrl` | No | Suspicious URL to inspect (SSRF-guarded) and/or pre-load in a detonation chamber. |
+| **Target URL** | `#targetUrl` | No | Suspicious URL to inspect (SSRF-guarded) and/or pre-load in a detonation chamber. A defanged one, such as `hxxps://example[.]com`, can be pasted as it is. |
 | **Raw Threat Text / Defanged IoCs / Email Headers** | `#rawInput` | No | Free-form email body, headers, chat alert, or logs containing URLs (`hxxps://...`), defanged domains (`example[.]com`), IPs (`198[.]51[.]100[.]42`), MD5/SHA-1/SHA-256 hashes, email addresses, or CVE IDs. |
 | **Inspect URL** | `#runPhishing` | Default: On | Inspects the `Target URL` and the links found in `Raw Input`, up to 10 together. |
 | **Threat Intel Enrichment** | `#runCyberbro` | Default: On | Submits extracted IoCs to the internal Cyberbro CTI sidecar. |
@@ -66,7 +66,7 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
 ## Post-Triage Actions
 
 Once **Run Triage** (`#runTriageBtn`) completes:
-1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, Case ID, and the three strongest reasons.
+1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, Case ID, the three strongest reasons, and what was not checked.
 2. Click **Open Case** to open the **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
 3. Click **Open Report in Live Preview**, when threat intelligence was asked, to jump to the Cyberbro workbench for that analysis.
 4. Open **Raw Result (JSON)** and click **Copy JSON** (`#copyTriageJsonBtn`) to copy the complete `InvestigationCase` payload to your clipboard.
@@ -79,7 +79,7 @@ NineLives judges the address, the certificate and the page itself. It opens the 
 A link can also lead to a **file**. NineLives downloads up to 10 MB of it into memory, analyses it like an [uploaded file](/actions/artifact-analysis), and keeps it with the case as evidence with its own verdict and hashes.
 
 ::: info When a link is Unknown
-A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, when the redirects lead nowhere or are too many, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked** and stays Unknown itself unless something else in it is suspicious. Open such a link in a detonation chamber.
+A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, when the redirects lead nowhere or are too many, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked** and stays Unknown itself unless something else in it is suspicious. Open such a link in a detonation chamber: **Open Isolated** next to the link in the case fills in the form.
 :::
 
 | Signal | Points |

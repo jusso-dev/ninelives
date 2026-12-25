@@ -197,6 +197,19 @@ public sealed class ProtectedArchiveTests
     }
 
     /// <summary>The older method accepts every 256th password at first.</summary>
+    /// <summary>A typing error must not look like a file that nobody can open.</summary>
+    [Fact]
+    public async Task WrongPassword_IsNamedAsTheReason()
+    {
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor());
+        var file = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Samples", "protected-7z.7z"));
+        const string Wrong = "The password that was entered does not open the file";
+
+        Assert.StartsWith(Wrong, (await analyzer.AnalyzeInTurnAsync("a.7z", file, password: "gardn")).Findings[0]);
+        Assert.DoesNotContain((await analyzer.AnalyzeInTurnAsync("a.7z", file)).Findings, f => f.StartsWith(Wrong, StringComparison.Ordinal));
+        Assert.DoesNotContain((await analyzer.AnalyzeInTurnAsync("a.txt", "garden"u8.ToArray(), password: "not needed")).Findings, f => f.StartsWith(Wrong, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void PasswordThatOnlySeemsToFit_IsNotTaken()
     {

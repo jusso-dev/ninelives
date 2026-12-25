@@ -429,6 +429,42 @@ public sealed class EmailAnalysisTests
     private static string Message(string body, string type = "multipart/mixed; boundary=b") =>
         $"From: Ana <ana@contoso.example>\r\nTo: bo@contoso.example\r\nSubject: Garden\r\nMIME-Version: 1.0\r\nContent-Type: {type}\r\n\r\n{body}";
 
+    /// <summary>Whoever reports an email by sending it on passes every check, whoever wrote it.</summary>
+    [Theory]
+    [InlineData("FW: Payroll", "text/plain", "see below\r\n\r\n-----Original Message-----\r\nFrom: Payroll <hr@garden-club.org>\r\nSent: Friday\r\nTo: Lena\r\nSubject: Payroll\r\n\r\nPlease", true)]
+    [InlineData("WG: Gehalt", "text/plain", "Von: Payroll <hr@garden-club.org>\r\nGesendet: Freitag\r\nAn: Lena\r\nBetreff: Gehalt\r\n\r\nBitte", true)]
+    [InlineData("Payroll", "text/plain", "---------- Forwarded message ---------\r\nFrom: Payroll <hr@garden-club.org>\r\nDate: Friday\r\nSubject: Payroll\r\n\r\nPlease", true)]
+    [InlineData("FW: Payroll", "text/html", "<div><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Sent:</b> Friday<br><b>To:</b> Lena<br><b>Subject:</b> Payroll</div><p>Please</p>", true)]
+    [InlineData("RE: Payroll", "text/plain", "ok\r\n\r\nFrom: Payroll <hr@garden-club.org>\r\nSent: Friday\r\nTo: Lena\r\nSubject: Payroll\r\n\r\nPlease", false)]
+    [InlineData("FW: my notes", "text/plain", "nothing is quoted here", false)]
+    public void ForwardedEmail_SaysThatTheSenderWasNotChecked(string subject, string type, string body, bool isForward)
+    {
+        var result = Read($"From: Lena <lena@contoso.example>\r\nTo: soc@contoso.example\r\nSubject: {subject}\r\nContent-Type: {type}; charset=utf-8\r\n\r\n{body}");
+
+        Assert.Equal(isForward ? ThreatVerdict.Unknown : ThreatVerdict.Benign, result.Verdict);
+        Assert.Equal(isForward, result.Findings.Any(f => f.Contains("not about the original sender 'Payroll <hr@garden-club.org>'", StringComparison.Ordinal) && AnalysisGap.IsIn(f)));
+    }
+
+    [Fact]
+    public void TextOfTheEmail_IsKeptAsItsReaderSeesIt()
+    {
+        Assert.Equal("Dear Ana,\n\nthe plan\u0020is ready.", Read(Message("Dear Ana,\r\n\r\n\r\n\r\nthe plan\u0007 is ready.\r\n", "text/plain")).Email!.Text);
+        Assert.InRange(Read(Message(new string('a', 50_000), "text/plain")).Email!.Text!.Length, 1000, 4100);
+        Assert.Null(Read(Message(string.Empty, "text/plain")).Email!.Text);
+    }
+
+    /// <summary>An analyst who reads of a macro tells the user to look for a document.</summary>
+    [Fact]
+    public void Script_IsNotCalledADocument()
+    {
+        var script = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("plan.js", "var a = new ActiveXObject('WScript.Shell'); a.Run('calc.exe');"u8);
+
+        var rule = Assert.Single(script.MatchedRules, r => r.RuleId == "NL-YARA-003");
+        Assert.Equal("The script can start other programs.", rule.Description);
+        Assert.Contains(AttackTechniqueMapper.Map([], [script]), t => t.Id == "T1059.007");
+        Assert.DoesNotContain(AttackTechniqueMapper.Map([], [script]), t => t.Id == "T1059.005");
+    }
+
     /// <summary>Attackers write headers that every program reads in another way. What one of them shows has to be found.</summary>
     [Theory]
     [InlineData("Content-Transfer-Encoding: base64 (a comment)")]

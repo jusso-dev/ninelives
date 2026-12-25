@@ -112,9 +112,9 @@ public sealed record CaseQueueResponse(
 }
 
 /// <summary>Another case with the same file, or with an indicator that says something.</summary>
-/// <param name="SharedIndicators">The first few of them.</param>
-/// <param name="SharedCount">How many there are.</param>
-/// <param name="HasSameFile">True when one of the files is the same.</param>
+/// <param name="SharedFiles">What the first few of the same files are called in the other case.</param>
+/// <param name="SharedIndicators">The first few of the other indicators, without the hashes of those files.</param>
+/// <param name="SharedCount">How many of both there are.</param>
 public sealed record RelatedCase(
     string CaseId,
     string Title,
@@ -122,9 +122,9 @@ public sealed record RelatedCase(
     CaseClassification? Classification,
     ThreatVerdict Verdict,
     DateTimeOffset UpdatedAtUtc,
+    IReadOnlyList<string> SharedFiles,
     IReadOnlyList<string> SharedIndicators,
-    int SharedCount,
-    bool HasSameFile);
+    int SharedCount);
 
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)

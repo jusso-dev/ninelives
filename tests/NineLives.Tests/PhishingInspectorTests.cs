@@ -50,6 +50,43 @@ public sealed class PhishingInspectorTests
         Assert.Contains(result.Findings, f => f.Contains($"'{brand}'"));
     }
 
+    /// <summary>Some networks let servers out only through a proxy, and that has an address inside the network.</summary>
+    [Theory]
+    [InlineData("http://site.example.org/a", "OK", false)]
+    [InlineData("http://inside.example.org/a", null, true)]
+    public async Task ProxyOfTheOrganisation_IsNoAttack(string url, string? answer, bool isBlocked)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var asked = new List<string>();
+        var serving = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            await using var stream = client.GetStream();
+            using var reader = new StreamReader(stream);
+            asked.Add(await reader.ReadLineAsync() ?? string.Empty);
+            while (await reader.ReadLineAsync() is { Length: > 0 })
+            {
+            }
+
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 45\r\nConnection: close\r\n\r\n<title>Garden</title><p>The plan of the club."u8.ToArray());
+        });
+        Task<IPAddress[]> Resolve(string host, CancellationToken ct) => Task.FromResult<IPAddress[]>(
+            [IPAddress.Parse(host == "site.example.org" ? "93.184.216.34" : host == "inside.example.org" ? "10.1.1.1" : "127.0.0.1")]);
+        var inspector = new PhishingInspector(new SsrfGuard(Resolve), Resolve) { Proxy = new WebProxy("proxy.example.org", ((IPEndPoint)listener.LocalEndpoint).Port) };
+
+        var result = await inspector.InspectAsync(url);
+
+        Assert.Equal(isBlocked, result.BlockedReason is not null);
+        if (answer is not null)
+        {
+            await serving;
+            Assert.Equal((200, ThreatVerdict.Benign), (result.HttpStatusCode, result.RiskScore <= 15 ? ThreatVerdict.Benign : result.Verdict));
+            Assert.StartsWith($"GET {url} ", Assert.Single(asked));
+            Assert.DoesNotContain("127.0.0.1", result.ResolvedIpAddresses);
+        }
+    }
+
     [Fact]
     public async Task UnresolvedHost_IsNotReportedAsAnAttackOnTheInternalNetwork()
     {

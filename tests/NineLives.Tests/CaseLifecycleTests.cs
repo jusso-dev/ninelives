@@ -304,7 +304,8 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal([same, capitals], related.Select(r => r.CaseId));
         Assert.Contains("https://files.garden-club.org/Ab", related[0].SharedIndicators);
         Assert.Equal(["files.garden-club.org"], related[1].SharedIndicators);
-        Assert.Equal((first, true), (Assert.Single(files).CaseId, files[0].HasSameFile));
+        Assert.Equal(first, Assert.Single(files).CaseId);
+        Assert.Equal((1, 0, 1), (files[0].SharedFiles.Count, files[0].SharedIndicators.Count, files[0].SharedCount));
         using var missing = await client.GetAsync("/api/v1/cases/CASE-0/related");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }

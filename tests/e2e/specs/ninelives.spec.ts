@@ -170,6 +170,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('cases-card')).toBeVisible();
     await expect(page.getByTestId('chambers-card')).toBeVisible();
+    await expect(page.getByTestId('chamber-role-hint')).toContainText('Ask a colleague with the role DetonationOperator');
     await expect(page.getByTestId('audit-card')).toBeVisible();
 
     // Write / triage / export / admin UI surfaces MUST be hidden
@@ -340,7 +341,14 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#triageSummaryCard')).toContainText('The case is stored, but its chamber was not launched');
     await page.locator('#triageSummaryCard').getByRole('button', { name: 'Open Case' }).click();
     await expect(page.locator('#caseDetailDrawer')).toContainText('E2E Refused Detonation');
-    await page.keyboard.press('Escape');
+
+    // From a link in a case to an isolated browser. The form is filled in, and the analyst still decides.
+    await page.getByTestId('drawer-tab-indicators').click();
+    await page.getByTestId('ioc-row').filter({ hasText: 'hxxp://10' }).getByTestId('open-isolated-btn').click();
+    await expect(page.locator('#caseDetailDrawer')).not.toBeVisible();
+    await expect(page.locator('#standaloneTargetUrl')).toHaveValue('hxxp://10[.]1[.]1[.]1/a');
+    await expect(page.locator('#standaloneCaseId')).toHaveValue(/^CASE-/);
+    await expect(page.locator('#standaloneLaunchBtn')).toBeFocused();
 
     // 1. Submit triage case with Launch Neko Chamber checked (Firefox, 15m TTL)
     // Use a public IP literal with pre-flight phishing probe unchecked so SsrfGuard validates
@@ -1106,6 +1114,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await drawer.getByTestId('drawer-tab-evidence').click();
     await expect(page.getByTestId('case-drawer-verdict')).toContainText('Malicious');
     await expect(drawer).toContainText('"PayPal Support" <support@paypal.com>');
+    await drawer.getByText('Text of the Email').click();
+    await expect(drawer.locator('.email-text-body')).toHaveText('hxxps://www[.]paypal[.]com/');
     await expect(drawer.getByRole('heading', { name: 'invoice.pdf.js (in report.eml)' })).toBeVisible();
     // A phishing address is never shown in a form that can be opened by accident
     await expect(drawer.getByRole('heading', { name: 'hxxps://paypal-login[.]invalid/verify' })).toBeVisible();

@@ -82,6 +82,7 @@ Dedicated focused view of every extracted and carved indicator (`Url`, `Domain`,
 - **Copy**: Copies the defanged indicator safely to your clipboard.
 - **Enrich** *(requires `enrich:cyberbro` and `cases:update`)*: Asks the threat intelligence engines about this indicator. The answers stay with the case and count towards its verdict.
 - **Inspect** *(links only, requires `inspect:url` and `cases:update`)*: Follows the link from the server and adds what it found to the case.
+- **Open Isolated** *(links only, requires `chambers:launch`)*: Fills in the form for a [detonation chamber](/actions/detonation-chambers) with this case and link.
 
 Both keep the case open, and each indicator shows its strongest opinions, for example `VirusTotal: 9/94 vendors flagged it`.
 

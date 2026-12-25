@@ -327,7 +327,7 @@
             <button class="action-tile action-tile-ember" id="quickLaunchChamberBtn" type="button">
               <span class="tile-tag tile-tag-ember">Browser Sandbox</span>
               <strong class="tile-title">Manage Detonation Chambers</strong>
-              <span class="tile-desc">Launch Kasm CE browser profiles, quarantine suspect workspaces, or burn active sandboxes.</span>
+              <span class="tile-desc" id="chamberTileText">Launch Kasm CE browser profiles, quarantine suspect workspaces, or burn active sandboxes.</span>
             </button>
           </div>
 
@@ -434,7 +434,7 @@
 
               <label class="field">
                 <span class="field-label">Target URL <span class="label-optional">(optional)</span></span>
-                <input type="url" id="targetUrl" placeholder="https://suspicious-login.example/verify">
+                <input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" id="targetUrl" placeholder="hxxps://suspicious-login[.]example/verify">
               </label>
 
               <label class="field">
@@ -508,6 +508,14 @@
                 <span>Look up file hashes and email links in threat intelligence</span>
               </label>
 
+              <div>
+                <label class="checkbox">
+                  <input type="checkbox" id="sampleInspect" checked aria-describedby="sampleInspectHint">
+                  <span>Visit the links of an email or a shortcut</span>
+                </label>
+                <span class="cell-sub checkbox-hint" id="sampleInspectHint">The server opens up to 10 of them, so their owner can see that somebody has read the email.</span>
+              </div>
+
               <div class="form-action-row">
                 <button class="btn btn-primary" type="submit" id="analyzeArtifactBtn">Analyse Artefact</button>
               </div>
@@ -568,6 +576,8 @@
             </div>
           </div>
 
+          <p class="muted hidden" id="chamberRoleHint" data-testid="chamber-role-hint">Your role can see chambers, but not launch them. Ask a colleague with the role DetonationOperator to open a link in one.</p>
+
           <!-- KASM-INSPIRED ONE-CLICK WORKSPACE PROFILE LAUNCHER -->
           <div class="kasm-shelf hidden" id="kasmLauncherShelf" data-testid="kasm-launcher-shelf">
             <article class="profile-card">
@@ -627,7 +637,7 @@
               </label>
               <label class="field">
                 <span class="field-label">Target URL <span class="label-optional">(optional)</span></span>
-                <input type="url" id="standaloneTargetUrl" placeholder="https://example.org/login">
+                <input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" id="standaloneTargetUrl" placeholder="hxxps://example[.]org/login">
               </label>
               <label class="field">
                 <span class="field-label">Profile</span>

@@ -30,6 +30,9 @@ internal sealed class AnalysisBudget
     /// <summary>What the analyst has entered with the file.</summary>
     public string? EnteredPassword { get; init; }
 
+    /// <summary>True when something could not be opened without a password.</summary>
+    public bool NeedsPassword { get; set; }
+
     /// <summary>What the email with the file names as a password.</summary>
     public IReadOnlyList<string> Passwords { get; set; } = [];
 

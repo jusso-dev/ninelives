@@ -1637,6 +1637,7 @@ input.containment-reason-input {
    INLINE STANDALONE CHAMBER PROVISIONING PANEL
    ========================================================================== */
 .inline-form-drawer {
+  scroll-margin-top: calc(var(--topbar-height) + var(--space-md));
   margin-bottom: var(--space-sm);
   padding: var(--space-sm);
   background-color: var(--color-surface-subtle);
@@ -2467,6 +2468,31 @@ th {
 
 .severity-high {
   font-weight: 600;
+}
+
+.checkbox-hint {
+  display: block;
+  margin-left: 1.6rem;
+}
+
+.email-text summary {
+  cursor: pointer;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.email-text-body {
+  max-height: 20rem;
+  margin: var(--space-2xs) 0 0;
+  padding: var(--space-xs);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-subtle);
+  font: inherit;
+  font-size: 0.83rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .related-list {

@@ -35,6 +35,9 @@ public sealed class PhishingInspector : IPhishingInspector
     private readonly Func<TlsCaptureState, List<string>, HttpMessageHandler>? _customHandlerFactory;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolveHost = Dns.GetHostAddressesAsync;
 
+    /// <summary>The proxy of the system (HTTPS_PROXY and the like), through which some servers have to go.</summary>
+    internal IWebProxy Proxy { get; init; } = HttpClient.DefaultProxy;
+
     /// <param name="analyzer">For files that a link downloads. Without one, they are reported as not analysed.</param>
     /// <param name="ownDomains">The domains of the organisation, whose name attackers imitate first of all.</param>
     public PhishingInspector(ISsrfGuard ssrfGuard, IStaticArtifactAnalyzer? analyzer = null, IReadOnlyCollection<string>? ownDomains = null)
@@ -319,12 +322,17 @@ public sealed class PhishingInspector : IPhishingInspector
             // A cookie can have any letters, and it has to come back as it was
             RequestHeaderEncodingSelector = (_, _) => Encoding.Latin1,
             ResponseHeaderEncodingSelector = (_, _) => Encoding.Latin1,
+            Proxy = Proxy,
             ConnectTimeout = RequestTimeout,
             PooledConnectionLifetime = TimeSpan.FromSeconds(30),
             ConnectCallback = async (context, ct) =>
             {
                 var host = context.DnsEndPoint.Host;
                 IPAddress[] addresses;
+
+                // The operator chose the proxy, so its address may be inside the network. The site itself was checked before.
+                var isProxy = context.InitialRequestMessage.RequestUri is { } target && !Proxy.IsBypassed(target) && Proxy.GetProxy(target) is { } proxy &&
+                    proxy.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase) && proxy.Port == context.DnsEndPoint.Port;
 
                 if (IPAddress.TryParse(host, out var literalIp))
                 {
@@ -344,7 +352,7 @@ public sealed class PhishingInspector : IPhishingInspector
                 for (var i = 0; i < addresses.Length; i++)
                 {
                     ipStrings[i] = addresses[i].ToString();
-                    if (_ssrfGuard.IsBlockedIpAddress(addresses[i]))
+                    if (!isProxy && _ssrfGuard.IsBlockedIpAddress(addresses[i]))
                     {
                         recordIps(ipStrings[..(i + 1)]);
                         throw new SsrfBlockedException(
@@ -352,7 +360,10 @@ public sealed class PhishingInspector : IPhishingInspector
                     }
                 }
 
-                recordIps(ipStrings);
+                if (!isProxy)
+                {
+                    recordIps(ipStrings);
+                }
 
                 var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
                 {

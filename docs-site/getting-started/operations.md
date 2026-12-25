@@ -22,6 +22,27 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Large uploads wait for their turn so that they stay within it. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when analysts wait too long.
 - `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only, and you can delete the volume at any time.
 
+## Behind an outbound proxy
+
+Some networks let servers out through a proxy only. Set these in `.env`:
+
+```bash
+OUTBOUND_PROXY_URL=http://proxy.example.com:3128
+# Reached without the proxy. A leading dot stands for every host below the name.
+OUTBOUND_PROXY_BYPASS=kasm.example.com
+```
+
+NineLives then opens links, and asks Sentinel and Defender, through the proxy. Cyberbro and the legacy chambers have their own way out, the `egress-proxy` of the stack. Pass it on with two lines at the end of `deploy/squid/squid.conf`:
+
+```text
+cache_peer proxy.example.com parent 3128 0 no-query no-digest default
+never_direct allow all
+```
+
+- **The proxy has to refuse addresses inside your network.** NineLives checks where a name leads before it opens a link, but the proxy looks the name up again and could get another answer.
+- **NineLives needs a DNS server that knows public names,** because it does not open a link whose address it cannot check. Such a link is Unknown.
+- A proxy that opens TLS connections replaces their certificates, so NineLives has to [trust its certificate authority](/getting-started/quickstart#trusting-the-certificate-of-kasm), as it does with that of Kasm. It cannot judge the certificate of a site any more.
+
 ## Monitoring
 
 `/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken. `/metrics` needs `audit:read`.

@@ -31,12 +31,15 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Threat intelligence is asked better questions.** Cyberbro passed over the domain of a link, so VirusTotal and Google Safe Browsing were only asked about the exact address, which nobody knows when it is new. It also asked about half of an IPv6 address. Names and links inside your network, and the part of a link that can name the victim, are no longer sent.
 - **Less is flagged:** ordinary programs, documents, signed files and login pages.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
+- **A forwarded email is Unknown at best,** because its sender checks are about the user who forwarded it. So is an email or a shortcut with a link to a site that was not visited.
 - What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.
 
 ### API
 
 - `GET /api/v1/cases/queue` returns summaries with an `indicatorCount`. Get indicators and evidence from `GET /api/v1/cases/{caseId}`.
 - With a `caseId`, `POST /api/v1/inspect/url` and `POST /api/v1/enrich/cyberbro` add their result to that case. This needs `cases:update`, and the case has to exist.
+- `POST /api/v1/artifacts/analyze` also opens the link of an uploaded shortcut, unless `runPhishingInspection` is `false`. The console has a checkbox for this now. `email.text` has the beginning of the text of an email.
+- `POST /api/v1/chambers/launch` takes a defanged `targetUrl`, too.
 - `POST /api/v1/artifacts/analyze` answers `503` with `Retry-After` when there is no memory for another file.
 - `POST /api/v1/auth/logout` returns `identityProviderLogoutUrl` when `SAML2_IDP_SLO_URL` is set. The console offers it after **Sign Out**.
 

@@ -51,6 +51,8 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             LaunchChamberRequest request,
             INekoChamberOrchestrator orchestrator,
+            IIocExtractor iocExtractor,
+            IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersLaunch))
@@ -58,16 +60,24 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
+            // The console and most colleagues pass links on in a form that nobody can click
+            var target = string.IsNullOrWhiteSpace(request.TargetUrl) ? null : iocExtractor.Refang(request.TargetUrl.Trim());
             try
             {
                 var chamber = await orchestrator.LaunchChamberAsync(
                     caseId: request.CaseId,
-                    targetUrl: request.TargetUrl,
+                    targetUrl: target,
                     sampleSha256: request.SampleSha256,
                     profile: request.BrowserProfile,
                     ttlMinutes: request.TtlMinutes,
                     actor: AuditActor.From(principal!, http.GetClientIp()),
                     ct: ct);
+
+                // Whoever goes on with the case sees that somebody has looked, and at what
+                await store.UpdateCaseAsync(
+                    request.CaseId,
+                    c => c.WithActivity(principal!.Email, target is null ? $"Started an isolated {chamber.BrowserProfile}" : $"Opened {iocExtractor.Defang(target)} in an isolated {chamber.BrowserProfile}"),
+                    CancellationToken.None);
 
                 return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber.WithoutAccessUrl());
             }

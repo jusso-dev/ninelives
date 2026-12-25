@@ -30,6 +30,8 @@ Roles holding `chambers:launch` see the Kasm-inspired **3-card Browser Profile L
 
 You can also launch any of the three profiles instantly from anywhere using **`⌘K`** → `Launch Isolated Firefox/Chromium/Tor Browser Chamber`.
 
+From a case, click **Open Isolated** next to a link under **Indicators**. That fills in the custom launch form below with the case and the link. A role that cannot launch chambers sees whom to ask instead.
+
 ## 2. Custom Launch Inline Drawer (`#standaloneChamberFormWrap`)
 
 Need to bind a chamber to a specific `CaseId`, pre-load a `TargetUrl`, or set a custom TTL (`1–60` minutes)? Click **Custom Launch** (`#toggleLaunchChamberBtn`) in the Detonation Chambers toolbar:
@@ -43,9 +45,9 @@ Need to bind a chamber to a specific `CaseId`, pre-load a `TargetUrl`, or set a 
 />
 
 1. Enter **Case Reference** (default `CASE-ADHOC`, or paste a real `CASE-...` ID).
-2. Optionally enter **Target URL** (validated against `ISsrfGuard` and stripped of control/newline characters to prevent env-var injection `TM-03`).
+2. Optionally enter **Target URL**, also a defanged one (validated against `ISsrfGuard` and stripped of control/newline characters to prevent env-var injection `TM-03`).
 3. Choose **Profile** (`Firefox`, `Chromium`, `TorBrowser`) and **TTL (min)** (`1–60`, clamped to `Kasm:MaxTtlMinutes`).
-4. Click **Provision** (`POST /api/v1/chambers/launch`). NineLives auto-discovers enabled Kasm CE images via `POST /api/public/get_images`, requests a new session via `POST /api/public/request_kasm`, polls `POST /api/public/get_kasm_status` until `operational_status == running`, checks `MaxConcurrentChambers` (default `5` to align with Kasm CE), and appends `chamber.launch` to the audit ledger.
+4. Click **Provision** (`POST /api/v1/chambers/launch`). NineLives auto-discovers enabled Kasm CE images via `POST /api/public/get_images`, requests a new session via `POST /api/public/request_kasm`, polls `POST /api/public/get_kasm_status` until `operational_status == running`, checks `MaxConcurrentChambers` (default `5` to align with Kasm CE), and appends `chamber.launch` to the audit ledger. The history of the case names who opened which link.
 
 ## 3. Filtering, Live TTLs & Chamber Lifecycle States
 

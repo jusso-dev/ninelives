@@ -96,6 +96,14 @@ public static class AttackTechniqueMapper
         {
             foreach (var rule in artifact.MatchedRules)
             {
+                // The same commands in another language
+                if (rule.RuleId == "NL-YARA-003" && artifact.DetectedFileType == "JavaScript File")
+                {
+                    Add("T1204.002", "Malicious File", $"{artifact.FileName}: {rule.RuleId} {rule.RuleName}");
+                    Add("T1059.007", "JavaScript", $"{artifact.FileName}: {rule.RuleId} {rule.RuleName}");
+                    continue;
+                }
+
                 foreach (var (id, name) in RuleTechniques.GetValueOrDefault(rule.RuleId, []))
                 {
                     Add(id, name, $"{artifact.FileName}: {rule.RuleName}");

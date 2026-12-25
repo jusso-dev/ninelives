@@ -481,6 +481,7 @@ internal static class ArchiveFiles
     {
         if (open is null)
         {
+            budget.NeedsPassword = true;
             return new ArchivedFile(name, null, ArchiveProblem.Password);
         }
 

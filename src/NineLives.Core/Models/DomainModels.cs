@@ -334,7 +334,11 @@ public sealed record StaticArtifactAnalysisResult(
 public sealed record RiskReason(int Points, string Text);
 
 /// <param name="Authentication">What the receiving server found out about the sender, for example "spf=fail dmarc=fail".</param>
-public sealed record EmailSummary(string From, string? ReplyTo, string Subject, string Authentication);
+public sealed record EmailSummary(string From, string? ReplyTo, string Subject, string Authentication)
+{
+    /// <summary>The beginning of what its reader sees, without pictures and links.</summary>
+    public string? Text { get; init; }
+}
 
 public sealed record CyberbroEngineResult(
     string EngineName,

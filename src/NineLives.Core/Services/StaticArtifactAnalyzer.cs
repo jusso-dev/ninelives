@@ -39,6 +39,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string ScriptFileType = "Windows Script File (XML)";
     private const string ShellType = "POSIX Shell Script";
     private const string LoadingScript = "NL-YARA-027";
+    private const string MacroRule = "NL-YARA-003";
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
@@ -73,7 +74,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         await Slots.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return Analyze(fileName, content, depth: 0, new AnalysisBudget { OwnDomains = _ownDomains, EnteredPassword = password });
+            var budget = new AnalysisBudget { OwnDomains = _ownDomains, EnteredPassword = password };
+            var result = Analyze(fileName, content, depth: 0, budget);
+
+            // Without this, a typing error looks like a file that nobody can open
+            return password is { Length: > 0 } && budget.NeedsPassword && !budget.OpenedWith.Values.Any(used => used.Contains(password, StringComparer.Ordinal))
+                ? result with { Findings = [$"The password that was entered does not open the file, so its content {AnalysisGap.Marker}.", .. result.Findings] }
+                : result;
         }
         finally
         {
@@ -494,6 +501,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Reasons: reasons.Count > 0 ? reasons : null);
     }
 
+    /// <summary>True for a file that is nothing but a link, so that only the page behind it says anything.</summary>
+    public static bool IsOnlyALink(StaticArtifactAnalysisResult result) =>
+        result.DetectedFileType is ShortcutType || UnixFile.IsOnlyALink(result.DetectedFileType, ExtensionOf(result.FileName));
+
     /// <summary>Internet shortcuts, whose icons are loaded without a click.</summary>
     private static OfficeContents ReadAddresses(string text, AnalysisBudget budget)
     {
@@ -660,7 +671,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 where rule.OnlyForTypes is null || rule.OnlyForTypes.Any(types.Contains)
                 let indicators = EvaluateRule(rule, fileName, texts, present, IsCompiled(types[0]))
                 where indicators.Count > 0
-                select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators)).DistinctBy(match => match.RuleId);
+                select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity,
+
+                    // An analyst who reads of a document tells the user something wrong
+                    rule.RuleId == MacroRule && types[0] is JavaScriptType or VbScriptType or ScriptFileType ? "The script can start other programs." : rule.Description, indicators)).DistinctBy(match => match.RuleId);
     }
 
     /// <summary>
@@ -1417,7 +1431,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             MinimumMatches: 1),
 
         new StaticYaraRule(
-            "NL-YARA-003",
+            MacroRule,
             "Office_VBA_Macro_AutoExecution",
             "High",
             "It contains macro code that runs as soon as the document is opened, or that starts other programs.",
