@@ -1,0 +1,10 @@
+# The container of a chamber that a hostile page has taken over. Only for scripts/smoke-container.sh.
+:8080 {
+	header Set-Cookie "planted=1; Path=/"
+	header Clear-Site-Data `"cookies"`
+	header Refresh "0; url=/"
+	header Content-Security-Policy "default-src * 'unsafe-inline'"
+	@away path */away
+	redir @away /api/v1/cases
+	respond "I am the chamber and see these cookies: {http.request.header.Cookie}"
+}

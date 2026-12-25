@@ -13,6 +13,8 @@ SESSION_KEY="$(openssl rand -base64 32)"
 CADDY_IMAGE="$(awk '$1 == "image:" && $2 ~ /^caddy:/ { print $2 }' "$ROOT/docker-compose.yml")"
 SQUID_IMAGE="$(awk '$1 == "image:" && $2 ~ /^ubuntu\/squid:/ { print $2 }' "$ROOT/docker-compose.yml")"
 
+COMPOSE=(docker compose -p "$ID" --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" --env-file "$ROOT/.env.example" --profile neko)
+
 cleanup() {
   local status=$?
   if [ "$status" -ne 0 ]; then
@@ -21,7 +23,8 @@ cleanup() {
     docker logs --tail 20 "$ID-caddy" 2>&1 || true
     docker logs --tail 20 "$ID-squid" 2>&1 || true
   fi
-  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" >/dev/null 2>&1 || true
+  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" "$ID-chamber" "$ID-docker" >/dev/null 2>&1 || true
+  SECURITY_SESSION_ENCRYPTION_KEY_BASE64=x "${COMPOSE[@]}" down >/dev/null 2>&1 || true
   docker volume rm "$ID-data" "$ID-restored" >/dev/null 2>&1 || true
   docker network rm "$ID-net" >/dev/null 2>&1 || true
 }
@@ -161,6 +164,23 @@ grep -q "token=REDACTED" <<<"$LOG" || fail "Caddy did not log the chamber reques
 if grep -q "smoke-secret" <<<"$LOG"; then fail "Caddy logs chamber access tokens"; fi
 pass "Caddy keeps chamber access tokens out of its log"
 
+# --- A chamber that a hostile page has taken over ---------------------------------------------------------------
+CHAMBER="$(curl -sf -X POST "${AUTH[@]}" "${JSON[@]}" "$API/api/v1/chambers/launch" -d '{"caseId":"CASE-SMOKE"}' | grep -o 'chm-[a-z0-9]*' | head -1)"
+docker create --name "$ID-chamber" --network "$ID-net" --network-alias "ninelives-$CHAMBER" "$CADDY_IMAGE" >/dev/null
+docker cp -q "$ROOT/scripts/hostile-chamber.Caddyfile" "$ID-chamber:/etc/caddy/Caddyfile"
+docker start "$ID-chamber" >/dev/null
+BASE="http://localhost:$PORT/chambers/$CHAMBER"
+VISIT=(-s --max-time 5 -H "Host: localhost" "${AUTH[@]}" -H "Cookie: session-of-the-analyst=1")
+for _ in $(seq 1 20); do ANSWER="$(curl "${VISIT[@]}" -D - "$BASE/" | tr -d '\r')"; grep -q "I am the chamber" <<<"$ANSWER" && break; sleep 0.5; done
+grep -q "I am the chamber" <<<"$ANSWER" || fail "the chamber did not answer: $ANSWER"
+if grep -q "session-of-the-analyst" <<<"$ANSWER"; then fail "a chamber sees the cookies of the console"; fi
+if grep -qiE "^(set-cookie|clear-site-data|refresh):" <<<"$ANSWER"; then fail "a chamber can change the cookies of the console: $ANSWER"; fi
+CSP="$(grep -i "^content-security-policy:" <<<"$ANSWER")"
+[ "$(wc -l <<<"$CSP")" -eq 1 ] || fail "a chamber has a policy of its own: $CSP"
+grep -q "default-src 'none'.*connect-src localhost/chambers/$CHAMBER/ " <<<"$CSP" || fail "the page of a chamber can call the API: $CSP"
+expect_status "a chamber cannot redirect to the API" 502 "${VISIT[@]}" "$BASE/away"
+pass "a hostile chamber stays away from the console"
+
 # --- Production egress proxy ----------------------------------------------------------------------------------
 docker create --name "$ID-squid" --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \
   --security-opt no-new-privileges:true -p 127.0.0.1::3128 "$SQUID_IMAGE" >/dev/null
@@ -180,5 +200,11 @@ pass "the egress proxy refuses internal addresses, metadata services and other p
 code="$(via_proxy http://1.1.1.1/)"
 [ "$code" != 403 ] && [ "$code" != 000 ] || fail "the egress proxy answered $code for a public site"
 pass "the egress proxy lets ordinary web traffic through"
+
+# --- Proxy in front of Docker, for the Neko backend -------------------------------------------------------------
+SECURITY_SESSION_ENCRYPTION_KEY_BASE64="$SESSION_KEY" "${COMPOSE[@]}" run -d --no-deps --name "$ID-docker" docker-proxy >/dev/null 2>&1 || fail "the Docker proxy was not created"
+sleep 3
+[ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$ID-docker")" = "true 0" ] || fail "the Docker proxy does not run: $(docker logs --tail 3 "$ID-docker" 2>&1)"
+pass "the Docker proxy starts with a read-only filesystem"
 
 echo "All container smoke checks passed."
