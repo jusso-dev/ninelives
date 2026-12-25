@@ -45,6 +45,8 @@ internal static partial class HtmlReader
         string? refresh = null;
         Uri? baseAddress = null;
         string? openLink = null;
+        string? hiddenElement = null;
+        var hiddenDepth = 0;
         var styles = new StringBuilder();
         var inner = new StringBuilder();
         var innerLimit = MaxInnerLength + 2L * html.Length;
@@ -59,6 +61,21 @@ internal static partial class HtmlReader
             }
 
             linkText.Clear();
+            hiddenElement = null;
+        }
+
+        // An address with something invisible in the middle still looks like one
+        void TrackHidden(Tag tag)
+        {
+            if (hiddenElement is null)
+            {
+                (hiddenElement, hiddenDepth) = tag.IsHidden ? (tag.Name, 1) : (null, 0);
+            }
+            else
+            {
+                hiddenDepth += tag.Name == hiddenElement ? 1 : tag.Name.Length == hiddenElement.Length + 1 && tag.Name[0] == '/' && tag.Name.EndsWith(hiddenElement, StringComparison.Ordinal) ? -1 : 0;
+                hiddenElement = hiddenDepth > 0 ? hiddenElement : null;
+            }
         }
 
         // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
@@ -139,7 +156,7 @@ internal static partial class HtmlReader
                     {
                         text.Append(run);
                     }
-                    else if (linkText.Length < MaxLinkText)
+                    else if (linkText.Length < MaxLinkText && hiddenElement is null)
                     {
                         linkText.Append(run);
                     }
@@ -151,6 +168,15 @@ internal static partial class HtmlReader
                 }
 
                 var tag = Tag.Read(html, tagStart + 1, out position);
+                if (openLink is not null)
+                {
+                    TrackHidden(tag);
+                    if (tag.Name == "!--" && string.CompareOrdinal(html, position, "[if", 0, 3) != 0 && html.IndexOf("-->", position, Math.Min(MaxLinkText, html.Length - position), StringComparison.Ordinal) is var end and >= 0)
+                    {
+                        position = end + 3;
+                    }
+                }
+
                 hasMoreLinks |= shares.Count >= MaxShares;
                 shares.AddRange(tag.LoadedAddresses.Where(a => shares.Count < MaxShares && NetworkShare.IsShare(a, isPage: true)));
                 styles.Append(tag["style"]).Append('\n');
@@ -259,19 +285,24 @@ internal static partial class HtmlReader
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>
-        string.Join(' ', string.Concat(text.Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        string.Join(' ', string.Concat(text.Where(ch => char.GetUnicodeCategory(ch) != UnicodeCategory.Format).Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Also decodes the names that HTML 5 added for characters of an address, which .NET does not know.</summary>
     private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(UnfinishedNumber().Replace(value, "$0;")
         .Replace("&colon;", ":").Replace("&sol;", "/").Replace("&period;", ".").Replace("&quest;", "?").Replace("&equals;", "=")
         .Replace("&commat;", "@").Replace("&percnt;", "%").Replace("&num;", "#").Replace("&Tab;", "").Replace("&NewLine;", ""));
 
+    [GeneratedRegex(@"\b(?:display ?: ?none|visibility ?: ?hidden|mso-hide ?: ?all|(?:font-size|opacity|max-width|max-height) ?: ?0(?![.\d]*[1-9]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HidingStyle();
+
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed partial record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
+
+        public bool IsHidden => Attributes.ContainsKey("hidden") || (this["style"] is { } style && HidingStyle().IsMatch(style));
 
         /// <summary>What an element does, when it is written with numbers for letters.</summary>
         public List<string> Scripts { get; } = [];
@@ -350,6 +381,11 @@ internal static partial class HtmlReader
                 SkipSpace();
                 if (!At('='))
                 {
+                    if (name.Equals("hidden", StringComparison.OrdinalIgnoreCase))
+                    {
+                        attributes.TryAdd("hidden", string.Empty);
+                    }
+
                     continue;
                 }
 

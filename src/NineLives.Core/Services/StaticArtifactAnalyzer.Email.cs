@@ -47,12 +47,13 @@ public sealed partial class StaticArtifactAnalyzer
         // All of them have to be in one organisation, so an additional one does not help
         var recipients = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}").Select(m => PhishingInspector.GetRegistrableDomain(DomainOf(m.Value))).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAttachments).ToList();
         recipients = recipients.Count == 1 ? recipients : [];
+        string[] ours = [.. budget.OwnDomains, .. recipients];
         var shares = html.Shares.Concat(html.Links.Select(l => l.Target)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))
             .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains)).ToList(), []))
-            .Concat(steps.Run(() => CheckLinks(links).ToList(), []))
+            .Concat(steps.Run(() => CheckLinks(links, ours, isFromUs: WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) && authentication.Contains("dmarc=pass", StringComparison.Ordinal)).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
             .Concat(CheckForm(html))
@@ -243,23 +244,31 @@ public sealed partial class StaticArtifactAnalyzer
         }
     }
 
-    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links)
+    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links, IReadOnlyCollection<string> ownDomains, bool isFromUs)
     {
+        const int maxText = 300;
+        const int maxAddress = 500;
         var deceptive = new List<string>();
         var namesKnownSite = false;
         foreach (var link in links)
         {
-            // A single word that is an address. "Read more at contoso.com" is not a promise about where the link goes.
-            if (link.Text.Length is 0 or > 300 || link.Text.Contains(' ') || link.Text.Contains('@') ||
-                !Uri.TryCreate(link.Target, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") ||
-                _iocExtractor.Extract(link.Text).FirstOrDefault(i => i.Type == IocType.Domain) is not { } shown ||
-                PhishingInspector.GetRegistrableDomain(shown.Value) == PhishingInspector.GetRegistrableDomain(target.SafeHost()))
+            // A single word that is an address, or a full address between a few others. "Read more at contoso.com" is not a
+            // promise about where the link goes.
+            var address = link.Text.Contains(' ') || link.Text.Contains('@') ? link.Text.Length <= maxText ? FullAddress().Match(link.Text).Value : string.Empty : link.Text;
+            if (address.Length == 0 || !Uri.TryCreate(link.Target, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") ||
+                _iocExtractor.Extract(address[..Math.Min(address.Length, maxAddress)]).FirstOrDefault(i => i.Type == IocType.Domain) is not { } shown ||
+                WellKnownDomains.HaveSameOwner(shown.Value, target.SafeHost()) ||
+                LinkWrappers.Destination(target).SafeHost() is not { } host || WellKnownDomains.HaveSameOwner(shown.Value, host))
             {
                 continue;
             }
 
-            deceptive.Add($"{shown.Value} opens {target.SafeHost()}");
-            namesKnownSite |= WellKnownDomains.Contains(shown.Value);
+            // The address of the organisation alone is in the signatures that others quote, with links that count clicks
+            var isOwnPage = !isFromUs && WellKnownDomains.IsWithin(shown.Value, ownDomains) &&
+                !ownDomains.Contains(HomePage().Replace(address, "$1"), StringComparer.OrdinalIgnoreCase);
+            var isKnownTarget = WellKnownDomains.HasOnlyOwnContent(host) && PhishingInspector.GetRegistrableDomain(shown.Value) != PhishingInspector.GetRegistrableDomain(host);
+            deceptive.Add($"{shown.Value} opens {host}");
+            namesKnownSite |= !isKnownTarget && (isOwnPage || WellKnownDomains.Contains(shown.Value));
         }
 
         if (deceptive.Count > 0)
@@ -270,6 +279,12 @@ public sealed partial class StaticArtifactAnalyzer
                 deceptive.Distinct(StringComparer.Ordinal).Take(5).ToList());
         }
     }
+
+    [GeneratedRegex(@"\bhttps?://[^\s<>""']{4,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FullAddress();
+
+    [GeneratedRegex(@"^(?:https?://)?(?:www\.)?([^/]+)/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HomePage();
 
     private static IEnumerable<YaraRuleMatch> CheckAttachmentNames(IReadOnlyList<EmailAttachment> attachments)
     {

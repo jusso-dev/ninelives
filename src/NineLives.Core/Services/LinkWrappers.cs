@@ -27,6 +27,17 @@ internal static partial class LinkWrappers
         return url;
     }
 
+    /// <summary>
+    /// Where a link to a well-known site leads when that site passes its visitors on, as "https://www.google.com/url?q=..."
+    /// does. For all others, the address itself.
+    /// </summary>
+    public static Uri Destination(Uri address) =>
+        !WellKnownDomains.Contains(address.SafeHost()) ? address
+        : address.Query.TrimStart('?').Split('&').Select(pair => WebUtility.UrlDecode(pair[(pair.IndexOf('=') + 1)..]))
+            .Where(value => value.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .Select(value => Uri.TryCreate(value, UriKind.Absolute, out var target) && target.Scheme is "http" or "https" ? target : null)
+            .FirstOrDefault(target => target is not null) ?? address;
+
     private static string? Original(Uri uri, string url)
     {
         var host = uri.SafeHost();

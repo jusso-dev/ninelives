@@ -52,6 +52,19 @@ public static partial class WellKnownDomains
     /// <summary>True for a site that many use and whose owner answers for what is there.</summary>
     public static bool HasOnlyOwnContent(string host) => Contains(host) && !IsWithin(host, Hosters);
 
+    /// <summary>False for two customers of a platform, such as "contoso.sharepoint.com" and "fabrikam.sharepoint.com".</summary>
+    public static bool HaveSameOwner(string host, string other)
+    {
+        if (PhishingInspector.GetRegistrableDomain(host) != PhishingInspector.GetRegistrableDomain(other))
+        {
+            return false;
+        }
+
+        // Each of them also has sites of the platform itself
+        var (customer, second) = (NameOfCustomer().Match(host), NameOfCustomer().Match(other));
+        return !customer.Success || !second.Success || customer.Groups[1].Value.Equals(second.Groups[1].Value, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>True for a site whose first part was chosen by a customer of the platform.</summary>
     public static bool IsSiteOfCustomer(string host) => SiteOfCustomer().IsMatch(host);
 
@@ -74,4 +87,9 @@ public static partial class WellKnownDomains
     [GeneratedRegex(@"[\w-]\.(?:pages\.dev|workers\.dev|github\.io|azurewebsites\.net|azurefd\.net|cloudfront\.net|onmicrosoft\.com|zendesk\.com|service-now\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net|s3(?:-[\w-]{1,40})?(?:\.[\w-]{1,40}){0,2}\.amazonaws\.com)\.?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SiteOfCustomer();
+
+    /// <summary>Behind the name, SharePoint writes what the site is for, as in "contoso-my".</summary>
+    [GeneratedRegex(@"^(?!(?:www|login|help|support|status|app|docs|developer|community|api|files|join|my)\.)(?:[\w-]+\.)*?([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|slack\.com|my\.salesforce\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net)\.?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NameOfCustomer();
 }
