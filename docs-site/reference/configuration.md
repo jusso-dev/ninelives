@@ -21,7 +21,6 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |
 | `RateLimitRequestsPerMinute` | `120` | Per-client-IP API rate limit window. |
 | `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. To raise it, also raise `max_size` in the Caddyfile to at least one and a half times this size, and give the container at least 60 times this size as memory. All other requests are limited to 8 MB, or 1 MB without credentials. |
-| `AllowedCorsOrigins` | `[]` | Explicit CORS origin allowlist (empty by default for same-origin portal). |
 
 ## `Saml2` (`Saml2Options`)
 
@@ -33,7 +32,7 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `SingleLogoutUrl` | `https://ninelives.local/saml/slo` | SAML Single Logout URL. |
 | `IdpEntityId` | `""` | Identity Provider Entity ID (e.g., `https://sts.windows.net/<TENANT-GUID>/`). |
 | `IdpSsoUrl` | `""` | Identity Provider SSO Redirect URL. |
-| `IdpSloUrl` | `""` | Identity Provider Single Logout URL. |
+| `IdpSloUrl` | `""` | Where the identity provider signs people out. When it is set, the console offers after **Sign Out** to end that session, too. The requests are not signed, so leave it empty for a provider that insists on a signature. |
 | `IdpSigningCertificatesPem__0` *(list)* | `[]` | One or more pinned X.509 PEM/Base64 IdP signing certificates (supports zero-downtime cert rotation). |
 | `ClockSkewSeconds` | `120` | Allowed clock skew when validating `NotBefore` / `NotOnOrAfter`. |
 | `AuthnRequestTtlMinutes` | `10` | Expiry window for pending SP-initiated `InResponseTo` request IDs. |

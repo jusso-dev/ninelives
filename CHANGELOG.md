@@ -12,6 +12,7 @@ An existing database is read as it is. Going back to the version before was test
 - **`/metrics` needs an API key or a session with `audit:read`.** The Compose stack already required it. Elsewhere, give Prometheus a key, or set `Security__RequireAuthForMetrics=false` if nobody else can reach the port.
 - **Your threat intelligence keys now reach Cyberbro.** They had names that it does not read, so its engines answered without them or not at all. Its requests also go through the egress proxy now. `CYBERBRO_URLHAUS_API_KEY` is not used any more.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
+- **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.
 - **A sign-in ends in the browser that started it.** If yours moves between browsers, set `SAML2_REQUIRE_SAME_BROWSER=false`.
 
 ### Verdicts
@@ -31,3 +32,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - `GET /api/v1/cases/queue` returns summaries with an `indicatorCount`. Get indicators and evidence from `GET /api/v1/cases/{caseId}`.
 - With a `caseId`, `POST /api/v1/inspect/url` and `POST /api/v1/enrich/cyberbro` add their result to that case. This needs `cases:update`, and the case has to exist.
 - `POST /api/v1/artifacts/analyze` answers `503` with `Retry-After` when there is no memory for another file.
+- `POST /api/v1/auth/logout` returns `identityProviderLogoutUrl` when `SAML2_IDP_SLO_URL` is set. The console offers it after **Sign Out**.
+
+### Sign-out
+
+- **A sign-out at the identity provider now ends the NineLives session.** Register `https://<your-domain>/saml/slo` as its logout URL. Before, browsers did not send the cookie with that request, so nothing happened.
+- **After Sign Out, the console offers to sign out at the identity provider, too.** Otherwise the next person at a shared computer could continue with one click. Empty `SAML2_IDP_SLO_URL` if your provider only accepts signed requests.

@@ -23,10 +23,10 @@ Every endpoint is documented below along with its exact required permission, all
 | `GET /saml/metadata` *(alias `/api/auth/saml/metadata`)* | Public | `200 OK` (`application/samlmetadata+xml`) | Returns SAML 2.0 Service Provider Metadata XML for Microsoft Entra ID / IdP import. |
 | `GET /saml/login` *(alias `/api/auth/saml/login`)* | Public | `302 Found`, `503` | Generates SP-initiated `AuthnRequest` (optional safe relative `?relayState=/`), logs `saml.authn_request.issued`, and redirects to `Saml2:IdpSsoUrl`. |
 | `POST /saml/acs` *(alias `/api/auth/saml/acs`)* | SAML Assertion (`application/x-www-form-urlencoded`) | `302 Found`, `400`, `401` | Verifies XMLDSig against pinned IdP certs, prevents XXE/XSW/replay, enforces `RequireMappedRole`, issues AES-256-GCM `__Host-ninelives_session` cookie, and redirects. |
-| `GET`/`POST /saml/slo` *(alias `/api/auth/saml/slo`)* | Any | `302 Found` | Clears session cookie, logs `saml.slo.completed`, and redirects to `/`. |
+| `GET`/`POST /saml/slo` *(alias `/api/auth/saml/slo`)* | Any | `302 Found` | Ends the session of the browser, and with a `SAMLRequest` of the identity provider also the sessions that it names by their `SessionIndex`. Logs `saml.slo.completed` for each, and redirects to `/`, or to `Saml2:IdpSloUrl` with a `SAMLResponse`. |
 | `GET /api/v1/auth/status` | Public / Session | `200 OK` | Returns SAML SP config, `authenticated` state, active `principal`, `devBootstrapEnabled`, and resolved `permissions`. |
 | `POST /api/v1/auth/dev-login` | Dev Only (`EnableDevBootstrapAuth=true`) | `200 OK`, `400`, `403` | Local dev session bootstrap accepting `{ email, displayName?, roles? }`. Strictly `403 Forbidden` in production. |
-| `POST /api/v1/auth/logout` | Any | `200 OK` | Clears session cookie and appends `auth.logout` audit entry. |
+| `POST /api/v1/auth/logout` | Any | `200 OK` | Ends the session and appends an `auth.logout` audit entry. Returns `{ status, identityProviderLogoutUrl? }`. Open that address in the browser to sign out at the identity provider, too. |
 
 ## RBAC & Identity Governance
 

@@ -2192,6 +2192,7 @@
     setVisible("navItemRbac", false);
     setVisible("adminQuarantineBar", false);
     setVisible("devAuthSection", Boolean(devBootstrapEnabled));
+    setVisible("providerSignOut", false);
     el("samlLoginBtn")?.setAttribute(
       "href",
       linkedCaseId ? `/saml/login?relayState=${encodeURIComponent(`/cases/${linkedCaseId}`)}` : "/saml/login"
@@ -3349,13 +3350,18 @@
     for (const key of Object.keys(window.sessionStorage)) {
       if (key.startsWith(draftPrefix())) window.sessionStorage.removeItem(key);
     }
+    let providerUrl;
     try {
-      await apiFetch("/api/v1/auth/logout", { method: "POST" });
+      providerUrl = (await apiFetch("/api/v1/auth/logout", { method: "POST" }))?.identityProviderLogoutUrl;
     } catch {
       // Proceed to clear local UI state even if session already expired
     } finally {
       applyUnauthenticatedView(false);
       await loadAuthStatus();
+      if (/^https?:\/\//i.test(providerUrl || "")) {
+        el("providerSignOutLink").href = providerUrl;
+        setVisible("providerSignOut", true);
+      }
     }
   });
 

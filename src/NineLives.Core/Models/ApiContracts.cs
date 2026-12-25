@@ -178,7 +178,15 @@ public sealed record SamlAssertionValidationResult(
     string? Email,
     IReadOnlyList<string> RawGroups,
     IReadOnlyList<string> MappedRoles,
-    DateTimeOffset? NotOnOrAfterUtc);
+    DateTimeOffset? NotOnOrAfterUtc)
+{
+    public string? NameIdFormat { get; init; }
+
+    public string? SessionIndex { get; init; }
+}
+
+/// <summary>The identity provider says that these sessions have ended.</summary>
+public sealed record SamlLogoutRequest(string Id, IReadOnlyList<string> SessionIndexes);
 
 public sealed record SamlAuthnRequestResult(
     string RequestId,

@@ -143,6 +143,12 @@ public interface ISessionRevocationStore
 {
     Task RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
     bool IsSessionRevoked(string sessionId);
+
+    /// <summary>Notes which session came from a sign-in at the identity provider, so that it can end the session.</summary>
+    Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
+
+    /// <summary>The sessions that came from a sign-in at the identity provider and can still be used.</summary>
+    Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default);
 }
 
 public interface INekoChamberOrchestrator
@@ -302,6 +308,16 @@ public interface ISaml2ServiceProvider
     string BuildServiceProviderMetadataXml();
     SamlAuthnRequestResult CreateAuthnRequest(string? relayState = null);
     SamlAssertionValidationResult ValidateSamlResponse(string samlResponseBase64);
+
+    /// <summary>Returns the address that signs the user out at the identity provider, or null when there is none.</summary>
+    string? CreateLogoutRequest(AuthenticatedPrincipal principal);
+
+    /// <summary>Returns null for anything but a request of the identity provider.</summary>
+    /// <param name="isCompressed">True for a request in an address, false for one in a form.</param>
+    SamlLogoutRequest? ReadLogoutRequest(string samlRequestBase64, bool isCompressed);
+
+    /// <summary>Returns the address that tells the identity provider that a session has ended, or null when there is none.</summary>
+    string? CreateLogoutResponse(string requestId, string? relayState);
 }
 
 public interface ISessionTokenService

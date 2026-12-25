@@ -45,7 +45,7 @@ For all production deployments, set **`Saml2__RequireMappedRole=true`**:
    - **Identifier (Entity ID)**: `https://<your-ninelives-domain>/saml/metadata`
    - **Reply URL (ACS URL)**: `https://<your-ninelives-domain>/saml/acs`
    - **Sign on URL (Optional)**: `https://<your-ninelives-domain>/saml/login`
-   - **Logout URL (Optional)**: `https://<your-ninelives-domain>/saml/slo`
+   - **Logout URL (Recommended)**: `https://<your-ninelives-domain>/saml/slo`. With it, a sign-out at Microsoft also ends the NineLives session, and `SAML2_IDP_SLO_URL` offers the same in the other direction.
 
 ### Step 3A: Configure Entra ID App Roles (`NineLives.*`, Recommended)
 1. Open **App registrations → NineLives Cyber SOAR → App roles → Create app role**.

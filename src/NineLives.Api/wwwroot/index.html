@@ -129,6 +129,14 @@
           </p>
         </div>
 
+        <div class="response-notice response-notice-warn provider-signout hidden" id="providerSignOut" data-testid="provider-signout" role="status">
+          <p>
+            You are signed out of NineLives, but not of your organisation's sign-in. Anyone at this computer could
+            continue with your account.
+          </p>
+          <a class="btn btn-secondary" id="providerSignOutLink" href="/saml/login">Sign Out There Too</a>
+        </div>
+
         <div class="auth-gate-actions">
           <a class="btn btn-primary btn-lg" href="/saml/login" id="samlLoginBtn" data-testid="saml-login-btn">
             Sign in with SSO

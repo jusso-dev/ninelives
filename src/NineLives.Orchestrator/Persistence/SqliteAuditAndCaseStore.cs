@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -182,6 +183,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     session_id TEXT PRIMARY KEY,
                     expires_at_unix INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS idp_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    index_hash TEXT NOT NULL,
+                    expires_at_unix INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_idp_sessions_index ON idp_sessions (index_hash);
                 """;
 
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -634,6 +643,51 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
         }
     }
+
+    public async Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO idp_sessions (session_id, index_hash, expires_at_unix)
+            VALUES ($session_id, $index_hash, $expires_at_unix)
+            ON CONFLICT(session_id) DO UPDATE SET index_hash = excluded.index_hash, expires_at_unix = excluded.expires_at_unix;
+
+            DELETE FROM idp_sessions WHERE expires_at_unix <= $now_unix;
+            """;
+        cmd.Parameters.AddWithValue("$session_id", sessionId);
+        cmd.Parameters.AddWithValue("$index_hash", HashOfIndex(sessionIndex));
+        cmd.Parameters.AddWithValue("$expires_at_unix", expiresAtUtc.ToUnixTimeSeconds() + 1);
+        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT session_id, expires_at_unix FROM idp_sessions WHERE index_hash = $index_hash AND expires_at_unix > $now_unix;";
+        cmd.Parameters.AddWithValue("$index_hash", HashOfIndex(sessionIndex));
+        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+        var sessions = new List<(string, DateTimeOffset)>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var id = reader.GetString(0);
+            if (!IsSessionRevoked(id))
+            {
+                sessions.Add((id, DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(1))));
+            }
+        }
+
+        return sessions;
+    }
+
+    // Whoever knows an index can end the session, so a copy of the database must not give them away
+    private static string HashOfIndex(string sessionIndex) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sessionIndex)));
 
     public bool IsSessionRevoked(string sessionId) => _revokedSessions.ContainsKey(sessionId);
 

@@ -170,6 +170,108 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         Assert.Contains("the signed assertion does not", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task SignOut_OffersToSignOutAtTheIdentityProvider()
+    {
+        using var browser = Browser();
+        var index = $"_{Guid.NewGuid():N}";
+        using var signedIn = await PostResponseAsync(browser, await StartAsync(browser), sessionIndex: index);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout") { Headers = { { "X-Requested-With", "NineLives" } } };
+
+        Assert.DoesNotContain(index, await browser.GetStringAsync("/api/v1/auth/status"));
+
+        using var signedOut = await browser.SendAsync(request);
+        var address = new Uri(System.Text.Json.JsonDocument.Parse(await signedOut.Content.ReadAsStringAsync()).RootElement.GetProperty("identityProviderLogoutUrl").GetString()!);
+        var message = Decode(address, "SAMLRequest");
+
+        Assert.StartsWith($"{IdentityProvider}slo?tenant=1&", address.ToString());
+        Assert.Equal(Saml2ServiceProvider.SamlpNamespace + "LogoutRequest", message.Name);
+        Assert.Equal([$"{Portal}/saml/metadata", "ana@contoso.example", index], message.Elements().Select(e => e.Value));
+
+        // The identity provider answers with a message of its own, and there is nothing left to do
+        using var back = await browser.GetAsync("/saml/slo?SAMLResponse=PGEvPg%3D%3D");
+        Assert.Equal((HttpStatusCode.Redirect, "/"), (back.StatusCode, back.Headers.Location!.ToString()));
+    }
+
+    /// <summary>It asks from a frame in its own page, and the browser does not send the cookie of the session there.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignOutAtTheIdentityProvider_EndsTheSessionWithoutItsCookie(bool isForm)
+    {
+        using var browser = Browser();
+        using var other = Browser();
+        using var frame = Browser();
+        var index = $"_{Guid.NewGuid():N}";
+        using var signedIn = await PostResponseAsync(browser, await StartAsync(browser), sessionIndex: index);
+        using var otherSignedIn = await PostResponseAsync(other, await StartAsync(other), sessionIndex: $"_{Guid.NewGuid():N}");
+
+        using var response = await SendLogoutRequestAsync(frame, IdentityProvider, index, isForm);
+        var answer = Decode(response.Headers.Location!, "SAMLResponse");
+
+        Assert.Equal((HttpStatusCode.Redirect, "state 1"), (response.StatusCode, HttpUtility.ParseQueryString(response.Headers.Location!.Query)["RelayState"]));
+        Assert.Equal((Saml2ServiceProvider.SamlpNamespace + "LogoutResponse", "_request"), (answer.Name, answer.Attribute("InResponseTo")!.Value));
+        Assert.Contains("\"authenticated\":false", await browser.GetStringAsync("/api/v1/auth/status"));
+        Assert.Contains("\"authenticated\":true", await other.GetStringAsync("/api/v1/auth/status"));
+        var audited = (await _factory.Services.GetRequiredService<IAuditAndCaseStore>().GetAuditEntriesAsync(5)).First(a => a.Actor == "identity-provider");
+        Assert.Equal("saml.slo.completed", audited.Action);
+    }
+
+    [Theory]
+    [InlineData("https://other.example/", null)]
+    [InlineData(IdentityProvider, "_00000000000000000000000000000000")]
+    [InlineData(IdentityProvider, "ana@contoso.example")]
+    [InlineData(IdentityProvider, "")]
+    public async Task RequestToSignOut_OfSomeoneWhoDoesNotKnowTheSession_DoesNothing(string issuer, string? index)
+    {
+        using var browser = Browser();
+        using var attacker = Browser();
+        var known = $"_{Guid.NewGuid():N}";
+        using var signedIn = await PostResponseAsync(browser, await StartAsync(browser), sessionIndex: known);
+
+        using var response = await SendLogoutRequestAsync(attacker, issuer, index ?? known, isForm: false);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Contains("\"authenticated\":true", await browser.GetStringAsync("/api/v1/auth/status"));
+    }
+
+    /// <summary>Anyone can send these. The last one stands for 100 MB of text.</summary>
+    [Fact]
+    public async Task DamagedRequestToSignOut_IsIgnored()
+    {
+        using var browser = Browser();
+        foreach (var message in new[] { "x", Compress("<a"), Compress("<!DOCTYPE a [<!ENTITY b 'c'>]><a>&b;</a>"), Compress($"<p:LogoutRequest xmlns:p='{Saml2ServiceProvider.SamlpNamespace}' ID='a'>{new string(' ', 60_000_000)}") })
+        {
+            using var response = await browser.GetAsync($"/saml/slo?SAMLRequest={Uri.EscapeDataString(message)}");
+            Assert.Equal((HttpStatusCode.Redirect, "/"), (response.StatusCode, response.Headers.Location!.ToString()));
+        }
+    }
+
+    private static Task<HttpResponseMessage> SendLogoutRequestAsync(HttpClient browser, string issuer, string index, bool isForm)
+    {
+        var xml = $"<p:LogoutRequest xmlns:p=\"{Saml2ServiceProvider.SamlpNamespace}\" ID=\"_request\" Version=\"2.0\"><Issuer xmlns=\"{Saml2ServiceProvider.SamlNamespace}\">{issuer}</Issuer><NameID xmlns=\"{Saml2ServiceProvider.SamlNamespace}\">ana@contoso.example</NameID><p:SessionIndex>{index}</p:SessionIndex></p:LogoutRequest>";
+        return isForm
+            ? browser.PostAsync("/saml/slo", new FormUrlEncodedContent([new("SAMLRequest", Convert.ToBase64String(Encoding.UTF8.GetBytes(xml))), new("RelayState", "state 1")]))
+            : browser.GetAsync($"/saml/slo?SAMLRequest={Uri.EscapeDataString(Compress(xml))}&RelayState=state%201");
+    }
+
+    private static string Compress(string xml)
+    {
+        using var output = new MemoryStream();
+        using (var deflate = new DeflateStream(output, CompressionLevel.SmallestSize, leaveOpen: true))
+        {
+            deflate.Write(Encoding.UTF8.GetBytes(xml));
+        }
+
+        return Convert.ToBase64String(output.ToArray());
+    }
+
+    private static XElement Decode(Uri address, string parameter)
+    {
+        using var inflated = new DeflateStream(new MemoryStream(Convert.FromBase64String(HttpUtility.ParseQueryString(address.Query)[parameter]!)), CompressionMode.Decompress);
+        return XElement.Load(inflated);
+    }
+
     private HttpClient Browser() => _factory.CreateClient(new WebApplicationFactoryClientOptions
     {
         BaseAddress = new Uri(Portal),
@@ -195,7 +297,8 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         string method = "urn:oasis:names:tc:SAML:2.0:cm:bearer",
         bool withRecipient = true,
         bool assertionNamesRequest = true,
-        bool likeKeycloak = false)
+        bool likeKeycloak = false,
+        string? sessionIndex = null)
     {
         var saml = Saml2ServiceProvider.SamlNamespace;
         var samlp = Saml2ServiceProvider.SamlpNamespace;
@@ -228,6 +331,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
                 new XAttribute("NotBefore", At(-1)),
                 new XAttribute("NotOnOrAfter", At(5)),
                 new XElement(saml + "AudienceRestriction", new XElement(saml + "Audience", $"{Portal}/saml/metadata"))),
+            new XElement(saml + "AuthnStatement", new XAttribute("AuthnInstant", At(0)), sessionIndex is null ? null : new XAttribute("SessionIndex", sessionIndex)),
             new XElement(
                 saml + "AttributeStatement",
                 new XElement(
@@ -285,6 +389,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
                 ["Saml2:AssertionConsumerServiceUrl"] = $"{Portal}/saml/acs",
                 ["Saml2:IdpEntityId"] = IdentityProvider,
                 ["Saml2:IdpSsoUrl"] = $"{IdentityProvider}sso",
+                ["Saml2:IdpSloUrl"] = $"{IdentityProvider}slo?tenant=1",
                 ["Saml2:IdpSigningCertificatesPem:0"] = Certificate.ExportCertificatePem(),
                 ["Saml2:RequireMappedRole"] = "true"
             }));

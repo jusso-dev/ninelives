@@ -34,8 +34,6 @@ public sealed class NineLivesSecurityOptions
     public long MaxSampleSizeBytes { get; set; } = DefaultMaxSampleSizeBytes;
 
     public long EffectiveMaxSampleSizeBytes => MaxSampleSizeBytes > 0 ? MaxSampleSizeBytes : DefaultMaxSampleSizeBytes;
-
-    public List<string> AllowedCorsOrigins { get; set; } = [];
 }
 
 public sealed class ScopedApiKeyConfig
@@ -55,6 +53,11 @@ public sealed class Saml2Options
     public string SingleLogoutUrl { get; set; } = "https://ninelives.local/saml/slo";
     public string IdpEntityId { get; set; } = string.Empty;
     public string IdpSsoUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Where the identity provider signs people out. The console offers to go there after a sign-out, and sessions that
+    /// the identity provider ends are confirmed there. Empty for one that only takes signed requests.
+    /// </summary>
     public string IdpSloUrl { get; set; } = string.Empty;
 
     /// <summary>

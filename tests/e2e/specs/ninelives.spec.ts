@@ -470,6 +470,10 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('soc-workspace')).not.toBeVisible();
     await expect(page.getByTestId('auth-gate')).toBeVisible();
 
+    // The identity provider still knows the user, so the console offers to sign out there as well
+    await expect(page.getByTestId('provider-signout')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign Out There Too' })).toHaveAttribute('href', /^https:\/\/[^/]+\/.*SAMLRequest=/);
+
     const postLogoutCasesResp = await page.request.get('/api/v1/cases');
     expect(postLogoutCasesResp.status(), 'GET /api/v1/cases after Sign Out must return 401').toBe(401);
   });

@@ -156,27 +156,134 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         PruneIfNeeded(_pendingRequests, now);
         _pendingRequests[requestId] = now.AddMinutes(ttlMinutes);
 
-        // RFC 1951 raw DEFLATE + Base64 + URL-encode for SAML HTTP-Redirect binding
-        var deflatedBase64 = DeflateAndBase64Encode(rawXml);
-        var encodedSamlRequest = Uri.EscapeDataString(deflatedBase64);
-
         var baseUrl = opts.IdpSsoUrl ?? string.Empty;
-        var separator = baseUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-        var sb = new StringBuilder(baseUrl.Length + encodedSamlRequest.Length + 64);
-        sb.Append(baseUrl);
-        sb.Append(separator);
-        sb.Append("SAMLRequest=");
-        sb.Append(encodedSamlRequest);
+        SecurityLogMessages.SamlAuthnRequestCreated(_logger, requestId, Redactor.Sanitize(baseUrl));
+        return new SamlAuthnRequestResult(requestId, AddressWith(baseUrl, "SAMLRequest", rawXml, relayState), rawXml);
+    }
 
-        if (!string.IsNullOrWhiteSpace(relayState))
+    /// <summary>Puts a message into an address: compressed (raw DEFLATE), in Base64, and escaped.</summary>
+    private static string AddressWith(string baseUrl, string parameter, string xml, string? relayState)
+    {
+        var separator = baseUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+        var state = string.IsNullOrWhiteSpace(relayState) ? string.Empty : $"&RelayState={Uri.EscapeDataString(relayState)}";
+        return $"{baseUrl}{separator}{parameter}={Uri.EscapeDataString(DeflateAndBase64Encode(xml))}{state}";
+    }
+
+    public string? CreateLogoutRequest(AuthenticatedPrincipal principal)
+    {
+        var opts = _options.Value;
+        if (string.IsNullOrWhiteSpace(opts.IdpSloUrl) || principal.AuthMethod != "SAML2")
         {
-            sb.Append("&RelayState=");
-            sb.Append(Uri.EscapeDataString(relayState));
+            return null;
         }
 
-        SecurityLogMessages.SamlAuthnRequestCreated(_logger, requestId, Redactor.Sanitize(baseUrl));
-        return new SamlAuthnRequestResult(requestId, sb.ToString(), rawXml);
+        var name = new XElement(SamlNamespace + "NameID", principal.Subject);
+        if (!string.IsNullOrWhiteSpace(principal.NameIdFormat))
+        {
+            name.Add(new XAttribute("Format", principal.NameIdFormat));
+        }
+
+        var request = LogoutMessage("LogoutRequest", opts);
+        request.Add(name);
+        if (!string.IsNullOrWhiteSpace(principal.IdpSessionIndex))
+        {
+            request.Add(new XElement(SamlpNamespace + "SessionIndex", principal.IdpSessionIndex));
+        }
+
+        return AddressWith(opts.IdpSloUrl, "SAMLRequest", request.ToString(SaveOptions.DisableFormatting), relayState: null);
     }
+
+    public string? CreateLogoutResponse(string requestId, string? relayState)
+    {
+        const int maxState = 1000;
+        var opts = _options.Value;
+        if (string.IsNullOrWhiteSpace(opts.IdpSloUrl))
+        {
+            return null;
+        }
+
+        var response = LogoutMessage("LogoutResponse", opts);
+        response.SetAttributeValue("InResponseTo", requestId);
+        response.Add(new XElement(SamlpNamespace + "Status", new XElement(SamlpNamespace + "StatusCode", new XAttribute("Value", StatusSuccessUri))));
+        return AddressWith(opts.IdpSloUrl, "SAMLResponse", response.ToString(SaveOptions.DisableFormatting), relayState?.Length <= maxState ? relayState : null);
+    }
+
+    private XElement LogoutMessage(string name, Saml2Options opts) => new(
+        SamlpNamespace + name,
+        new XAttribute(XNamespace.Xmlns + "samlp", SamlpNamespace.NamespaceName),
+        new XAttribute(XNamespace.Xmlns + "saml", SamlNamespace.NamespaceName),
+        new XAttribute("ID", "_nl_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))),
+        new XAttribute("Version", "2.0"),
+        new XAttribute("IssueInstant", _timeProvider.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)),
+        new XAttribute("Destination", opts.IdpSloUrl),
+        new XElement(SamlNamespace + "Issuer", opts.EntityId));
+
+    public SamlLogoutRequest? ReadLogoutRequest(string samlRequestBase64, bool isCompressed)
+    {
+        const int maxInput = 64 * 1024;
+        const int maxSessions = 100;
+        var opts = _options.Value;
+        if (string.IsNullOrWhiteSpace(samlRequestBase64) || samlRequestBase64.Length > maxInput)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var message = new MemoryStream(Convert.FromBase64String(samlRequestBase64.Trim()), writable: false);
+            using var content = isCompressed ? new DeflateStream(message, CompressionMode.Decompress) : (Stream)message;
+            using var reader = XmlReader.Create(content, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = maxInput });
+            var (id, issuer, sessions) = (string.Empty, string.Empty, new List<string>());
+            while (reader.Read())
+            {
+                if (reader.NodeType != XmlNodeType.Element)
+                {
+                    continue;
+                }
+
+                if (reader.Depth == 0)
+                {
+                    if (reader.LocalName != "LogoutRequest" || reader.NamespaceURI != SamlpNamespace.NamespaceName)
+                    {
+                        return null;
+                    }
+
+                    id = reader.GetAttribute("ID") ?? string.Empty;
+                }
+                else if (reader.Depth == 1 && reader.LocalName == "Issuer" && reader.NamespaceURI == SamlNamespace.NamespaceName)
+                {
+                    issuer = ReadText(reader);
+                }
+                else if (reader.Depth == 1 && reader.LocalName == "SessionIndex" && reader.NamespaceURI == SamlpNamespace.NamespaceName && sessions.Count < maxSessions)
+                {
+                    sessions.Add(ReadText(reader));
+                }
+            }
+
+            var isFromProvider = string.IsNullOrWhiteSpace(opts.IdpEntityId) || issuer == opts.IdpEntityId.Trim();
+            return id.Length is > 0 and <= 256 && isFromProvider ? new SamlLogoutRequest(id, [.. sessions.Where(IsUsableIndex)]) : null;
+        }
+        catch (Exception ex) when (ex is FormatException or XmlException or InvalidDataException or IOException)
+        {
+            return null;
+        }
+
+        // Leaves the reader at the end of the element, so that the loop goes on with the next one
+        static string ReadText(XmlReader reader)
+        {
+            var text = new StringBuilder();
+            var (depth, isEmpty) = (reader.Depth, reader.IsEmptyElement);
+            while (!isEmpty && reader.Read() && reader.Depth > depth)
+            {
+                text.Append(reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA ? reader.Value : string.Empty);
+            }
+
+            return text.ToString().Trim();
+        }
+    }
+
+    /// <summary>Whoever knows the index of a session can end it, so one that can be guessed is not used.</summary>
+    private static bool IsUsableIndex(string? index) => index?.Length is >= 16 and <= 256;
 
     public SamlAssertionValidationResult ValidateSamlResponse(string samlResponseBase64)
     {
@@ -493,6 +600,8 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             return Fail("SAML Assertion Subject is missing a NameID.");
         }
 
+        var format = subjectEl?.Element(SamlNamespace + "NameID")?.Attribute("Format")?.Value.Trim();
+        var sessionIndex = assertionEl.Element(SamlNamespace + "AuthnStatement")?.Attribute("SessionIndex")?.Value.Trim();
         var (displayName, email, rawGroups) = ExtractAttributes(assertionEl, opts.RoleAttributeNames);
         var mappedRoles = MapGroupsToRoles(rawGroups, opts.GroupToRoleMap, opts.AppRolePrefix);
         if (mappedRoles.Count == 0)
@@ -537,7 +646,11 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             Email: string.IsNullOrWhiteSpace(email) ? nameId : email,
             RawGroups: rawGroups,
             MappedRoles: mappedRoles,
-            NotOnOrAfterUtc: effectiveNotOnOrAfter);
+            NotOnOrAfterUtc: effectiveNotOnOrAfter)
+        {
+            NameIdFormat = format?.Length is > 0 and <= 256 ? format : null,
+            SessionIndex = IsUsableIndex(sessionIndex) ? sessionIndex : null
+        };
     }
 
     private SamlAssertionValidationResult Fail(string reason)

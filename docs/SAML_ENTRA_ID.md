@@ -59,7 +59,7 @@ For production Entra ID deployments, set **`Saml2__RequireMappedRole=true`**. Wh
    - **Identifier (Entity ID):** `https://<your-ninelives-domain>/saml/metadata`
    - **Reply URL (Assertion Consumer Service URL):** `https://<your-ninelives-domain>/saml/acs`
    - **Sign on URL (Optional):** `https://<your-ninelives-domain>/saml/login`
-   - **Logout Url (Optional):** `https://<your-ninelives-domain>/saml/slo`
+   - **Logout Url (Recommended):** `https://<your-ninelives-domain>/saml/slo`
 
 ### Step 3A: Configure Entra ID App Roles (`NineLives.*`, Recommended)
 1. Open **App registrations** -> select **NineLives Cyber SOAR** -> **App roles** -> **Create app role**.

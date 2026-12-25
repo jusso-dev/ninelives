@@ -94,7 +94,11 @@ Click **Sign Out** (`#logoutBtn`) in the top-right corner at any time to termina
 3. Clears **all** in-memory client state (cached cases, chambers, audit rows, RBAC matrix, active drawer/modals, Live Threat Intel iframe `src`, and filter inputs).
 4. Immediately returns the browser to the Zero-Leak SSO Gate; subsequent API requests return `401 Unauthorized`.
 
-For SAML Single Logout (IdP-initiated or SP-initiated), NineLives also exposes `GET`/`POST /saml/slo` (alias `/api/auth/saml/slo`), which clears the session cookie, logs `saml.slo.completed`, and redirects to `/`.
+### At the identity provider, too
+
+Signing out of NineLives does not sign you out of Microsoft or another identity provider, so on a shared computer the next person could continue with one click. When `SAML2_IDP_SLO_URL` is set, the sign-in page says so after **Sign Out** and offers **Sign Out There Too**. In Entra ID, that ends the session of all Microsoft applications in this browser.
+
+It also works the other way round. When someone signs out at the identity provider, it calls `/saml/slo` (alias `/api/auth/saml/slo`), and NineLives ends the sessions that began with that sign-in. For this, register the address as **Logout URL**. The request names the session by its `SessionIndex`, which nobody else knows, so it needs no signature, and it also works when the browser sends no cookie with it.
 
 ## CSRF Protection on Cookie-Authenticated Actions (`TM-04`)
 

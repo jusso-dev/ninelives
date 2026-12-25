@@ -103,6 +103,7 @@ export default defineConfig({
       Saml2__AssertionConsumerServiceUrl: E2E_ACS_URL,
       Saml2__IdpEntityId: E2E_IDP_ENTITY_ID,
       Saml2__IdpSsoUrl: E2E_IDP_SSO_URL,
+      Saml2__IdpSloUrl: E2E_IDP_SSO_URL,
       Saml2__IdpSigningCertificatesPem__0: idpCert.certDerBase64
     }
   }

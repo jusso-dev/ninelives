@@ -643,6 +643,11 @@ public sealed record AuthenticatedPrincipal(
     DateTimeOffset IssuedAtUtc,
     DateTimeOffset ExpiresAtUtc)
 {
+    /// <summary>What the identity provider calls this sign-in, and the kind of name it gave the user. It needs both to sign out.</summary>
+    public string? IdpSessionIndex { get; init; }
+
+    public string? NameIdFormat { get; init; }
+
     public bool HasRole(params string[] allowedRoles)
     {
         if (Roles.Contains(NineLivesRoles.PlatformAdmin, StringComparer.OrdinalIgnoreCase))

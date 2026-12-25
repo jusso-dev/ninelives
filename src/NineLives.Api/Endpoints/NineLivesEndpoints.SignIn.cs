@@ -56,7 +56,7 @@ public static partial class NineLivesEndpoints
                 MetadataUrl: "/saml/metadata",
                 IdpEntityId: string.IsNullOrWhiteSpace(opts.IdpEntityId) ? null : opts.IdpEntityId,
                 Authenticated: true,
-                Principal: principal,
+                Principal: principal with { IdpSessionIndex = null, NameIdFormat = null },
                 DevBootstrapEnabled: secOpts.EnableDevBootstrapAuth,
                 Permissions: NineLivesRbacPolicy.ResolvePermissions(principal.Roles)));
         });
@@ -136,6 +136,7 @@ public static partial class NineLivesEndpoints
             IOptions<NineLivesSecurityOptions> securityOptions,
             IAuditAndCaseStore store,
             ISessionRevocationStore revocations,
+            ISaml2ServiceProvider saml,
             CancellationToken ct) =>
         {
             var principal = http.GetPrincipal();
@@ -156,7 +157,14 @@ public static partial class NineLivesEndpoints
                     ct: ct);
             }
 
-            return Results.Ok(new Dictionary<string, string> { ["status"] = "signed_out" });
+            // The identity provider still knows the user, so the next person at this computer could sign in with one click
+            var result = new Dictionary<string, string> { ["status"] = "signed_out" };
+            if (principal is not null && saml.CreateLogoutRequest(principal) is { } address)
+            {
+                result["identityProviderLogoutUrl"] = address;
+            }
+
+            return Results.Ok(result);
         });
     }
 
@@ -283,6 +291,7 @@ public static partial class NineLivesEndpoints
         HttpContext http,
         ISaml2ServiceProvider saml,
         ISessionTokenService sessionService,
+        ISessionRevocationStore revocations,
         IOptions<Saml2Options> samlOptions,
         IOptions<NineLivesSecurityOptions> securityOptions,
         IAuditAndCaseStore store,
@@ -337,7 +346,16 @@ public static partial class NineLivesEndpoints
             AuthMethod: "SAML2",
             SessionId: $"sess-{Guid.NewGuid():N}"[..20],
             IssuedAtUtc: now,
-            ExpiresAtUtc: sessionExpiry);
+            ExpiresAtUtc: sessionExpiry)
+        {
+            IdpSessionIndex = validation.SessionIndex,
+            NameIdFormat = validation.NameIdFormat
+        };
+
+        if (validation.SessionIndex is not null)
+        {
+            await revocations.RememberIdpSessionAsync(validation.SessionIndex, principal.SessionId, sessionExpiry, ct);
+        }
 
         var token = sessionService.IssueSessionToken(principal);
         AppendSessionCookie(http, secOpts, token, sessionExpiry);
@@ -391,8 +409,14 @@ public static partial class NineLivesEndpoints
         return Results.Text(page, "text/html; charset=utf-8", statusCode: StatusCodes.Status401Unauthorized);
     }
 
+    /// <summary>
+    /// Ends the session of this browser, and those that the identity provider names. It often asks from a frame in its own
+    /// page, and then the browser does not send the cookie of the session. Whoever knows the index of a session was
+    /// there when it began, so the request needs no signature, which Entra ID does not add.
+    /// </summary>
     private static async Task<IResult> HandleSamlSlo(
         HttpContext http,
+        ISaml2ServiceProvider saml,
         IOptions<NineLivesSecurityOptions> securityOptions,
         IAuditAndCaseStore store,
         ISessionRevocationStore revocations,
@@ -416,6 +440,33 @@ public static partial class NineLivesEndpoints
                 ct: ct);
         }
 
-        return Results.Redirect("/", permanent: false);
+        var isForm = HttpMethods.IsPost(http.Request.Method) && http.Request.HasFormContentType;
+        var form = isForm ? await http.Request.ReadFormAsync(ct) : null;
+        string Parameter(string name) => (form is null ? http.Request.Query[name] : form[name]).ToString();
+        if (saml.ReadLogoutRequest(Parameter("SAMLRequest"), isCompressed: !isForm) is not { } request)
+        {
+            return Results.Redirect("/", permanent: false);
+        }
+
+        foreach (var index in request.SessionIndexes.Distinct(StringComparer.Ordinal))
+        {
+            foreach (var (sessionId, expiresAtUtc) in await revocations.FindIdpSessionsAsync(index, ct))
+            {
+                await revocations.RevokeSessionAsync(sessionId, expiresAtUtc, ct);
+                await store.AppendAuditAsync(
+                    actor: "identity-provider",
+                    actorRole: "None",
+                    authMethod: "SAML2",
+                    sourceIp: http.GetClientIp(),
+                    action: "saml.slo.completed",
+                    resourceType: "Session",
+                    resourceId: sessionId,
+                    outcome: "Success",
+                    detailsJson: "{}",
+                    ct: ct);
+            }
+        }
+
+        return Results.Redirect(saml.CreateLogoutResponse(request.Id, Parameter("RelayState")) ?? "/", permanent: false);
     }
 }
