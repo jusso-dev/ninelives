@@ -18,7 +18,6 @@ An existing database is read as it is. Going back to the version before was test
 - **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.
 - **`Cyberbro__DefaultEngines` and `Security__TrustedProxyCidrs` replace the defaults.** Before, your entries were added to them, so a service that you left out still got your indicators. If you set either, name everything that you need.
 - **A sign-in ends in the browser that started it.** If yours moves between browsers, set `SAML2_REQUIRE_SAME_BROWSER=false`.
-
 - **The first start prepares the database for faster searches.** This takes a minute or so for 50,000 cases and needs about half as much disk space again. The log says so, and the service answers when it is done. A search now also finds the names of files, and capital and small letters no longer matter in words such as "Übersicht".
 
 ### Verdicts
@@ -35,6 +34,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Threat intelligence is asked better questions.** Cyberbro passed over the domain of a link, so VirusTotal and Google Safe Browsing were only asked about the exact address, which nobody knows when it is new. It also asked about half of an IPv6 address. Names and links inside your network, and the part of a link that can name the victim, are no longer sent.
 - **Less is flagged:** ordinary programs, documents, signed files and login pages, and in emails: names of commands that nobody is asked to run, links of newsletters, services that write for somebody, notices of your own teams and of Adobe Sign, and bank details that have not changed. Your own teams are recognised by `Defender__ProtectedDomains`, so set your domains there.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
+- **The sender checks of an attached email** only count when one of your people has attached or reported it. Anyone else can have written them, so the email is Unknown at best when it says that it is from your organisation.
 - **A forwarded email is Unknown at best,** because its sender checks are about the user who forwarded it. So is an email or a shortcut with a link to a site that was not visited.
 - **A scanned document without readable text is Unknown,** also when the scanner names a font in it, and so is a photo in the format of an iPhone (HEIC).
 - What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.
@@ -42,12 +42,13 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 ### Microsoft Sentinel and Outlook
 
 - **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only, and a mailbox that is used for nothing else. See the [guide](docs-site/integrations/sentinel-soar.md).
-- The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident, and raises the severity when the same incident comes a second time. Deploy it again to get this.
+- The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident, and raises the severity when the same incident comes a second time. Deploy both older playbooks again: they also relied on an expression that Microsoft does not document.
 - A case for a reported email is named after that email, and its history says who reported it. The queue says how many open reports have the same subject, and those with the same email can be closed together.
 
 ### API
 
 - `POST /api/v1/artifacts/analyze` also takes a file as it is, with the type `message/rfc822` or `application/octet-stream`.
+- `GET /api/v1/cases/{caseId}/same-email` lists other open reports of the same email, and `POST /api/v1/cases/{caseId}/same-email/close` closes them with one finding.
 - Opening the links of an upload or a new case ends after `Sentinel__TriageTimeoutSeconds` (75), as it did for incidents.
 - `GET /api/v1/cases/queue` returns summaries with an `indicatorCount`. Get indicators and evidence from `GET /api/v1/cases/{caseId}`.
 - With a `caseId`, `POST /api/v1/inspect/url` and `POST /api/v1/enrich/cyberbro` add their result to that case. This needs `cases:update`, and the case has to exist.
@@ -55,13 +56,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - `POST /api/v1/chambers/launch`, `/inspect/url` and `/cases` take a defanged link and one without `https://`. `/cases` answers `400` when `targetUrl` is no link.
 - `POST /api/v1/artifacts/analyze` answers `503` with `Retry-After` when there is no memory for another file.
 - `POST /api/v1/auth/logout` returns `identityProviderLogoutUrl` when `SAML2_IDP_SLO_URL` is set. The console offers it after **Sign Out**.
-
 - Every error of the API has the body `{ error, message, correlationId, caseId? }`. `caseId` names the case when it was stored before the launch of its chamber failed.
 - The ledger has new actions: `auth.permission.denied` and `auth.api_key.rejected`. `phishing.inspect.blocked_ssrf` is now also written for the links of a case, and for attacks in uploaded emails and Sentinel incidents. A link to your own intranet in an email is none.
-
-### Backup and restore
-
-- `--restore` is refused as long as NineLives runs, also when it has been idle for some minutes. Before, it could replace the database under a running service at a quiet hour.
 
 ### Sign-out
 
