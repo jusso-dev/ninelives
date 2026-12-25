@@ -268,11 +268,12 @@ internal sealed class JpegPicture
         var isAlone = parts.Count == 1;
         var (unitsAcross, unitsDown) = isAlone ? (parts[0].Columns, parts[0].Rows)
             : (parts[0].AllColumns / parts[0].Across, _values.Length / BlockSize / _light!.AllColumns / _light.Down);
+        var blocksInUnit = isAlone ? 1 : parts.Sum(part => part.Across * part.Down);
         var ignored = new short[BlockSize];
         var untilRestart = _restartInterval;
         for (var unit = 0; unit < unitsAcross * unitsDown; unit++)
         {
-            _blocksRead++;
+            _blocksRead += blocksInUnit;
             if (_restartInterval > 0 && untilRestart-- == 0)
             {
                 Restart();

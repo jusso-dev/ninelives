@@ -28,7 +28,7 @@ internal static partial class HtmlReader
     {
         const int maxItems = 500_000;
         const int maxDepth = 100_000;
-        const int maxClassesOfElement = 10;
+        const int maxClassesOfElement = 100;
         var classes = ReadClasses(html, budget);
         var looks = new Stack<Look>();
         looks.Push(new Look(string.Empty, "black", string.Empty, false));
@@ -37,7 +37,7 @@ internal static partial class HtmlReader
         var (x, items, drawnShadows) = (0.0, 0, new HashSet<object>(ReferenceEqualityComparer.Instance));
         for (var position = 0; position < html.Length;)
         {
-            if (items >= maxItems || looks.Count >= maxDepth)
+            if (items >= maxItems || looks.Count >= maxDepth || budget.IsOutOfTime)
             {
                 budget.PictureProblems |= PictureProblem.Size;
                 break;
@@ -58,6 +58,12 @@ internal static partial class HtmlReader
             var tag = Tag.Read(html, start + 1, out position);
             if (tag.Name is "!--" or "style" or "script" or "title")
             {
+                if (tag.Name == "!--" && (string.CompareOrdinal(html, position, ">", 0, 1) == 0 || string.CompareOrdinal(html, position, "->", 0, 2) == 0))
+                {
+                    // Such a comment is over before it has begun
+                    continue;
+                }
+
                 var close = tag.Name == "!--" ? "-->" : $"</{tag.Name}";
                 position = html.IndexOf(close, position, StringComparison.OrdinalIgnoreCase) is var next and >= 0 ? next + (tag.Name == "!--" ? 3 : 0) : html.Length;
                 continue;
@@ -95,12 +101,15 @@ internal static partial class HtmlReader
             }
 
             var styles = (tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(maxClassesOfElement).Select(c => classes.GetValueOrDefault(c)).Append(ReadStyle(tag["style"] ?? string.Empty)).OfType<Dictionary<string, StyleValue>>().ToList();
-            var own = tag["bgcolor"] is { Length: > 0 } color ? color : BackgroundColor().Match($"background:{ValueOf(styles, "background-color") ?? ValueOf(styles, "background")}").Groups[1].Value;
+            var own = ColorIn(ValueOf(styles, "background")) ?? tag["bgcolor"] ?? string.Empty;
 
             // Many elements can have the same one
-            if (ValueOf(styles, "box-shadow") is { Length: > 1000 } shadow && drawnShadows.Add(shadow) && CodeDrawing.OfRectangles(ReadShadows(shadow), budget) is { } drawn)
+            if (ValueOf(styles, "box-shadow") is { Length: > 1000 } shadow && drawnShadows.Add(shadow))
             {
-                yield return drawn;
+                foreach (var drawn in CodeDrawing.OfRectangles(ReadShadows(shadow, budget), budget))
+                {
+                    yield return drawn;
+                }
             }
 
             if (tag.IsAlwaysEmpty)
@@ -129,7 +138,7 @@ internal static partial class HtmlReader
 
         EndRow();
         EndDrawing();
-        foreach (var picture in drawings.Select(rowsOfDrawing => Draw(rowsOfDrawing, budget)).OfType<Picture>())
+        foreach (var picture in drawings.SelectMany(rowsOfDrawing => Draw(rowsOfDrawing, budget)))
         {
             yield return picture;
         }
@@ -195,7 +204,7 @@ internal static partial class HtmlReader
         }
     }
 
-    private static Picture? Draw(List<List<Cell>> rows, AnalysisBudget budget)
+    private static IEnumerable<Picture> Draw(List<List<Cell>> rows, AnalysisBudget budget)
     {
         var (cells, y) = (new List<(double, double, double, double, byte)>(), 0.0);
         foreach (var row in rows)
@@ -209,9 +218,12 @@ internal static partial class HtmlReader
     }
 
     /// <summary>One element can throw a thousand shadows, each a square of the code.</summary>
-    private static List<(double X, double Y, double Width, double Height, byte Gray)> ReadShadows(string value)
+    private static List<(double X, double Y, double Width, double Height, byte Gray)> ReadShadows(string value, AnalysisBudget budget)
     {
-        var places = ShadowOfBox().Matches(value).Select(m => (X: NumberIn(m.Groups["x"].Value), Y: NumberIn(m.Groups["y"].Value), Gray: LightnessOf(m.Groups["color"].Value is { Length: > 0 } color ? color : "black"))).ToList();
+        // The largest code has 31,329 modules
+        const int maxShadows = 100_000;
+        budget.PictureProblems |= value.AsSpan().Count(',') > maxShadows ? PictureProblem.Size : PictureProblem.None;
+        var places = ShadowOfBox().Matches(value).Take(maxShadows).Select(m => (X: NumberIn(m.Groups["x"].Value), Y: NumberIn(m.Groups["y"].Value), Gray: LightnessOf(m.Groups["color"].Value is { Length: > 0 } color ? color : "black"))).ToList();
         var steps = places.Select(p => p.X).Distinct().Order().ToList();
         var size = steps.Zip(steps.Skip(1), (a, b) => b - a).Where(d => d > 0.01).DefaultIfEmpty(1).Min();
         return [.. places.Select(p => (p.X, p.Y, size, size, p.Gray))];
@@ -234,6 +246,9 @@ internal static partial class HtmlReader
             if (colon > 0 && StylesOfDrawings.TryGetValue(part[..colon].Trim().ToString(), out var name))
             {
                 var value = part[(colon + 1)..];
+
+                // Both set the color, and the later one counts
+                name = name == "background-color" ? "background" : name;
                 var important = value.IndexOf('!');
                 known ??= [];
                 if (important >= 0 || !known.TryGetValue(name, out var before) || !before.IsImportant)
@@ -261,11 +276,21 @@ internal static partial class HtmlReader
         return found?.Value;
     }
 
+    /// <summary>The color among the other things that a background can have, or null.</summary>
+    private static string? ColorIn(string? background)
+    {
+        const int longest = 500;
+        return background is null || background.Length > longest ? null : ColorInBackground().Match(background) is { Success: true } color ? color.Value : null;
+    }
+
+    [GeneratedRegex(@"#[0-9a-f]{3,8}\b|\brgba?\([^)]{1,60}\)|(?<![\w(/.-])(?:black|white|navy|(?:dark|medium|midnight|rebecca|royal|steel|blue|forest|sea|fire|saddle|dim|slate)[a-z]{2,16}|blue|indigo|purple|maroon|brown|crimson|red|green|teal|sienna|transparent|yellow|silver|gray|grey|ivory|snow|beige|pink|orange|gold|lime|cyan|aqua|light[a-z]{3,20})(?![\w(/.-])", RegexOptions.CultureInvariant)]
+    private static partial Regex ColorInBackground();
+
     /// <summary>What a page says about the looks of its classes.</summary>
     private static Dictionary<string, Dictionary<string, StyleValue>> ReadClasses(string html, AnalysisBudget budget)
     {
         const int maxClasses = 20_000;
-        const int maxSelector = 500;
+        const int maxSelector = 20_000;
         var classes = new Dictionary<string, Dictionary<string, StyleValue>>(StringComparer.Ordinal);
         for (var at = 0; (at = html.IndexOf("<style", at, StringComparison.OrdinalIgnoreCase)) >= 0;)
         {

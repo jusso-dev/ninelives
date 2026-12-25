@@ -6,7 +6,7 @@ namespace NineLives.Core.Services;
 
 public sealed partial class StaticArtifactAnalyzer
 {
-    private const int MaxCodes = 20;
+    private const int MaxCodes = 200;
     private const int MaxCodeLength = 2000;
 
     /// <summary>What the QR codes in a picture say, each once.</summary>
@@ -27,6 +27,7 @@ public sealed partial class StaticArtifactAnalyzer
             budget.PictureProblems |= isUnclear ? PictureProblem.Parts : PictureProblem.None;
         }
 
+        budget.PictureProblems |= codes.Count > MaxCodes ? PictureProblem.Size : PictureProblem.None;
         return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
     }
 
@@ -34,17 +35,18 @@ public sealed partial class StaticArtifactAnalyzer
     private static List<string> ReadCodesInPage(string page, AnalysisBudget budget)
     {
         const int maxPictures = 1000;
-        const int maxShown = 200_000;
+        const int maxShown = 4_000_000;
         var codes = ReadCodes(HtmlReader.ReadDrawnTables(page, budget).Concat(HtmlReader.ReadDrawings(page, budget)), budget);
         if (HtmlReader.ReadVectors(page, budget) is { } shapes)
         {
-            codes.AddRange(ReadCodes(PdfDrawing.Draw(shapes, out var isUnclear) is { } drawing ? [drawing] : [], budget));
-            budget.PictureProblems |= isUnclear ? PictureProblem.Size : PictureProblem.None;
+            codes.AddRange(ReadCodes(PdfDrawing.Draw(shapes, budget), budget));
         }
 
         if (BlockLetter().IsMatch(page))
         {
-            codes.AddRange(ReadCodes(CodeDrawing.InText(HtmlReader.ReadShown(page, maxShown), budget), budget));
+            var shown = HtmlReader.ReadShown(page, maxShown);
+            codes.AddRange(ReadCodes(CodeDrawing.InText(shown, budget), budget));
+            budget.PictureProblems |= shown.Length >= maxShown ? PictureProblem.Size : PictureProblem.None;
         }
 
         var count = 0;
@@ -80,13 +82,20 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>RTF files write their pictures in numbers, and old Office files have them as they are in one of their parts.</summary>
     private static List<string> ReadCodesInside(byte[] file, bool isRichText, AnalysisBudget budget)
     {
-        const int maxPictures = 100;
+        const int maxPictures = 1000;
         const int maxLength = 20 * 1024 * 1024;
         var codes = new List<string>();
         if (isRichText)
         {
-            foreach (var picture in PictureInRichText().Matches(Encoding.Latin1.GetString(file)).Take(maxPictures))
+            var number = 0;
+            foreach (Match picture in PictureInRichText().Matches(Encoding.Latin1.GetString(file)))
             {
+                if (++number > maxPictures || budget.PictureBytesLeft < 0)
+                {
+                    budget.PictureProblems |= PictureProblem.Size;
+                    break;
+                }
+
                 codes.AddRange(ReadCodes(PdfText.DecodeHex(Encoding.Latin1.GetBytes(picture.Groups[1].Value)), budget));
             }
 

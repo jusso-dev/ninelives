@@ -16,7 +16,7 @@ internal static partial class HtmlReader
         var count = 0;
         for (var position = 0; (position = html.IndexOf('<', position)) >= 0;)
         {
-            if (count >= maxCells || open.Count > maxNested)
+            if (count >= maxCells || open.Count > maxNested || budget.IsOutOfTime)
             {
                 budget.PictureProblems |= PictureProblem.Size;
                 break;
@@ -59,20 +59,23 @@ internal static partial class HtmlReader
         foreach (var cells in tables.Concat(open.Select(t => t.Cells)))
         {
             // Without a size of its own, a cell is as high as the others are wide
-            if (CodeDrawing.OfRectangles(cells, budget) is { } picture)
+            foreach (var picture in CodeDrawing.OfRectangles(cells, budget))
             {
                 yield return picture;
             }
 
-            if (cells.Count > 0 && cells.TrueForAll(c => c.Height == cells[0].Height) && cells.Where(c => c.Width > 0).Select(c => c.Width).DefaultIfEmpty(1).Min() is var unit && unit != cells[0].Height &&
-                CodeDrawing.OfRectangles([.. cells.Select(c => (c.X, c.Y / cells[0].Height * unit, c.Width, unit, c.Gray))], budget) is { } square)
+            if (cells.Count > 0 && cells.TrueForAll(c => c.Height == cells[0].Height) && cells.Where(c => c.Width > 0).Select(c => c.Width).DefaultIfEmpty(1).Min() is var unit && unit != cells[0].Height)
             {
-                yield return square;
+                foreach (var square in CodeDrawing.OfRectangles([.. cells.Select(c => (c.X, c.Y / cells[0].Height * unit, c.Width, unit, c.Gray))], budget))
+                {
+                    yield return square;
+                }
             }
         }
     }
 
-    private static string ColorOf(Tag tag) => tag["bgcolor"] ?? BackgroundColor().Match(tag["style"] ?? string.Empty).Groups[1].Value;
+    /// <summary>The style counts more than the attribute, and the last color of a style more than those before it.</summary>
+    private static string ColorOf(Tag tag) => BackgroundColor().Matches(tag["style"] ?? string.Empty).LastOrDefault()?.Groups[1].Value ?? tag["bgcolor"] ?? string.Empty;
 
     private static double? SizeOf(Tag tag, string side) =>
         double.TryParse(tag[side]?.Trim().TrimEnd('p', 'x', 'P', 'X'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) && value is > 0 and < 10_000 ? value
@@ -87,6 +90,12 @@ internal static partial class HtmlReader
 
     private static byte LightnessOf(string color)
     {
+        const int longest = 100;
+        if (color.Length > longest)
+        {
+            return 255;
+        }
+
         color = color.Trim().TrimStart('#').ToLowerInvariant();
         if (DarkColors.Contains(color))
         {

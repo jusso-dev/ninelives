@@ -278,8 +278,14 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // 4. Emails (mask matched emails before bare domain extraction)
+        var textWithEmails = maskedForBareDomains;
         maskedForBareDomains = EmailRegex().Replace(maskedForBareDomains, match =>
         {
+            if (IsPartOfPath(textWithEmails, match.Index))
+            {
+                return match.Value;
+            }
+
             var email = match.Value.ToLowerInvariant();
             var atIndex = email.LastIndexOf('@');
             if (atIndex > 0 && atIndex < email.Length - 1)
@@ -503,10 +509,24 @@ public sealed partial class IocExtractor : IIocExtractor
     [GeneratedRegex(@"\bhttps?%(?:25){0,2}3A(?:%(?:25){0,2}2F){2}[^\s<>""'`()\]\},;&|]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EncodedUrlRegex();
 
+    /// <summary>What is behind a slash can belong to a link, or to the number of a message in angle brackets.</summary>
+    private static bool IsPartOfPath(string text, int index)
+    {
+        const int longest = 500;
+        if (index == 0 || text[index - 1] != '/')
+        {
+            return false;
+        }
+
+        var before = text.AsSpan(Math.Max(0, index - longest)..index);
+        before = before[(before.LastIndexOfAny(" \t\r\n\"") + 1)..];
+        return before.LastIndexOf('<') > before.LastIndexOf('>') || before.Contains("://", StringComparison.Ordinal);
+    }
+
     // Starting only at the beginning of a run, and stopping at the 64-character limit of RFC 5321, keeps this linear.
     // Without both, a long dotted string without an "@" is rescanned from every position.
-    // A few letters and stars in front of it are what is left of a hidden address, and what is behind a slash belongs to a link or to the number of a message.
-    [GeneratedRegex(@"(?<![a-zA-Z0-9._%+\-]|[\w*]\*|<[^\s<>@]{0,200}/|://[^\s<>""]{0,500}/)(?:[a-zA-Z0-9._%+\-]{1,64}=(?:[a-zA-Z0-9\-]{1,63}\.){1,5}[a-zA-Z]{2,24}|[a-zA-Z0-9._%+\-]{1,64})@(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}\b", RegexOptions.CultureInvariant)]
+    // A few letters and stars in front of it are what is left of a hidden address.
+    [GeneratedRegex(@"(?<![a-zA-Z0-9._%+\-]|[\w*]\*)(?:[a-zA-Z0-9._%+\-]{1,64}=(?:[a-zA-Z0-9\-]{1,63}\.){1,5}[a-zA-Z]{2,24}|[a-zA-Z0-9._%+\-]{1,64})@(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}\b", RegexOptions.CultureInvariant)]
     private static partial Regex EmailRegex();
 
     [GeneratedRegex(@"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])", RegexOptions.CultureInvariant)]

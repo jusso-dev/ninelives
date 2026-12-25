@@ -13,7 +13,6 @@ internal static partial class PdfDrawing
     public const int MinShapes = 60;
 
     private const int MaxPoints = 400_000;
-    private const int MaxSide = 3000;
     private const int MaxWork = 100_000_000;
 
     private readonly record struct Point(double X, double Y);
@@ -21,50 +20,72 @@ internal static partial class PdfDrawing
     /// <param name="Outlines">Several can belong together: one in another one is a hole.</param>
     private sealed record Shape(List<List<Point>> Outlines, byte Gray, bool IsEvenOdd);
 
-    /// <param name="isUnclear">There was more to draw than is drawn.</param>
-    public static Picture? Draw(string commands, out bool isUnclear)
+    /// <summary>One picture for each place where a code can be.</summary>
+    public static IEnumerable<Picture> Draw(string commands, AnalysisBudget budget)
     {
-        var shapes = Read(commands, out isUnclear);
-        var edges = new List<double>();
-        var (left, top, right, bottom) = (double.MaxValue, double.MaxValue, double.MinValue, double.MinValue);
+        const int minEdges = 4 * MinShapes;
+        const int pixels = 4;
+        const int margin = 16;
+        var shapes = Read(commands, out var isUnclear);
+        budget.PictureProblems |= isUnclear ? PictureProblem.Size : PictureProblem.None;
+        var edges = new List<(CodePlaces.Box Box, double Length)>();
         foreach (var outline in shapes.Where(s => s.Gray < 128).SelectMany(s => s.Outlines))
         {
             for (var i = 0; i < outline.Count; i++)
             {
                 var (a, b) = (outline[i], outline[(i + 1) % outline.Count]);
-                (left, top, right, bottom) = (Math.Min(left, a.X), Math.Min(top, a.Y), Math.Max(right, a.X), Math.Max(bottom, a.Y));
-                edges.Add(Math.Round(Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)), 2));
+                var box = new CodePlaces.Box(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+                if (Math.Round(Math.Max(box.Right - box.Left, box.Bottom - box.Top), 2) is > 0 and < double.MaxValue and var length)
+                {
+                    edges.Add((box, length));
+                }
             }
         }
 
         // Most edges are as long as a module
-        const int minEdges = 4 * MinShapes;
-        const int pixels = 4;
-        const int margin = 16;
-        var module = edges.Count < minEdges ? 0 : edges.Where(e => e > 0).GroupBy(e => e).Select(g => (Length: g.Key, Count: g.Count())).DefaultIfEmpty().MaxBy(g => g.Count).Length;
-        if (module <= 0)
+        var module = edges.Count < minEdges ? 0 : edges.GroupBy(e => e.Length).Select(g => (Length: g.Key, Count: g.Count())).MaxBy(g => g.Count).Length;
+        foreach (var place in module <= 0 ? [] : CodePlaces.Find([.. edges.Select(e => e.Box)], module, minEdges, budget))
         {
-            return null;
-        }
-
-        var scale = Math.Min(pixels / module, (MaxSide - (2 * margin)) / Math.Max(right - left, bottom - top));
-        if (!double.IsFinite(scale) || Picture.Blank((long)((right - left) * scale) + (2 * margin), (long)((bottom - top) * scale) + (2 * margin), _ => true) is not { } picture)
-        {
-            return null;
-        }
-
-        long work = 0;
-        foreach (var shape in shapes)
-        {
-            work += Fill(picture, shape, p => new Point(((p.X - left) * scale) + margin, ((p.Y - top) * scale) + margin), MaxWork - work);
-            if (work > MaxWork)
+            if (!LooksLikeCode(edges, place, module))
             {
-                isUnclear = true;
-                break;
+                continue;
             }
+
+            var scale = pixels / module;
+            if (!double.IsFinite(scale) || Picture.Blank((long)((place.Right - place.Left) * scale) + (2 * margin), (long)((place.Bottom - place.Top) * scale) + (2 * margin), budget.TakeDrawing) is not { } picture)
+            {
+                yield break;
+            }
+
+            long work = 0;
+            foreach (var shape in shapes)
+            {
+                work += Fill(picture, shape, p => new Point(((p.X - place.Left) * scale) + margin, ((p.Y - place.Top) * scale) + margin), MaxWork - work);
+                if (work > MaxWork)
+                {
+                    budget.PictureProblems |= PictureProblem.Size;
+                    break;
+                }
+            }
+
+            yield return picture;
+        }
+    }
+
+    /// <summary>Charts, tables and logos are on many pages, and drawing each of them takes time. The edges of a code are in a grid.</summary>
+    private static bool LooksLikeCode(List<(CodePlaces.Box Box, double Length)> edges, CodePlaces.Box place, double module)
+    {
+        const int minLines = 15;
+        var (columns, rows, all, inGrid) = (new HashSet<double>(), new HashSet<double>(), 0, 0);
+        foreach (var (box, length) in edges.Where(e => e.Box.Left >= place.Left - module && e.Box.Top >= place.Top - module && e.Box.Right <= place.Right + module && e.Box.Bottom <= place.Bottom + module))
+        {
+            all++;
+            inGrid += Math.Abs((length / module) - Math.Round(length / module)) < 0.15 ? 1 : 0;
+            columns.Add(Math.Round((box.Left - place.Left) / module));
+            rows.Add(Math.Round((box.Top - place.Top) / module));
         }
 
-        return picture;
+        return inGrid * 2 >= all && columns.Count >= minLines && rows.Count >= minLines;
     }
 
     /// <summary>Fills the pixels whose middle is in the shape, row by row between its edges.</summary>

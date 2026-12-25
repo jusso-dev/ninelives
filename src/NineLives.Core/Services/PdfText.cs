@@ -32,7 +32,7 @@ internal static partial class PdfText
     private const int MaxDictionaryLength = 64 * 1024;
     private const int MaxStringLength = 64 * 1024;
 
-    private const int MaxDrawings = 100;
+    private const int MaxDrawings = 5000;
 
     // For all pictures together. Several objects can share the same data.
     private const int MaxPictureWork = 256 * 1024 * 1024;
@@ -119,7 +119,7 @@ internal static partial class PdfText
             {
                 // All of them on one sheet. That is no picture of anything when they belong to several pages.
                 var problems = budget.PictureProblems;
-                AddCodes(PdfDrawing.Draw(_parts.ToString(), out _) is { } drawing ? [drawing] : []);
+                AddCodes(PdfDrawing.Draw(_parts.ToString(), budget));
                 budget.PictureProblems = problems;
             }
 
@@ -194,8 +194,9 @@ internal static partial class PdfText
 
         private bool IsTooLarge(int width, int height)
         {
+            // A code is a square, and a page or a poster that was scanned is not
             var isTooLarge = (long)width * height > Picture.MaxPixels;
-            budget.PictureProblems |= isTooLarge ? PictureProblem.Size : PictureProblem.None;
+            budget.PictureProblems |= isTooLarge && Math.Max(width, height) < 1.1 * Math.Min(width, height) ? PictureProblem.Size : PictureProblem.None;
             return isTooLarge;
         }
 
@@ -273,11 +274,13 @@ internal static partial class PdfText
         {
             const int maxParts = 1024 * 1024;
             var shapes = page.AsSpan().Count(" re"u8) + page.AsSpan().Count(" l"u8);
-            if (shapes >= PdfDrawing.MinShapes)
+            if (shapes >= PdfDrawing.MinShapes && ++_drawings <= MaxDrawings)
             {
-                _drawings++;
-                AddCodes(PdfDrawing.Draw(Encoding.Latin1.GetString(page), out var isUnclear) is { } drawing ? [drawing] : []);
-                budget.PictureProblems |= isUnclear ? PictureProblem.Size : PictureProblem.None;
+                AddCodes(PdfDrawing.Draw(Encoding.Latin1.GetString(page), budget));
+            }
+            else if (shapes >= PdfDrawing.MinShapes)
+            {
+                budget.PictureProblems |= PictureProblem.Size;
             }
 
             if (shapes > 0 && _parts.Length + page.Length < maxParts)
@@ -302,6 +305,7 @@ internal static partial class PdfText
             // A page that was scanned can have each of its letters as a picture
             const int maxPictures = 5000;
             var count = 0;
+            var isLast = false;
             var text = Encoding.Latin1.GetString(page);
             foreach (Match start in InlinePicture().Matches(text))
             {
@@ -319,8 +323,12 @@ internal static partial class PdfText
                 }
 
                 var from = start.Index + start.Length;
-                var end = InlineEnd().Match(text, from);
-                var data = new ArraySegment<byte>(page, from, (end.Success ? end.Index : page.Length) - from);
+                var end = isLast ? Match.Empty : InlineEnd().Match(text, from);
+                isLast = !end.Success;
+
+                // Several can name the same end, and none needs more than a few bytes for each of its pixels
+                const int spare = 64 * 1024;
+                var data = new ArraySegment<byte>(page, from, (int)Math.Min((end.Success ? end.Index : page.Length) - from, (4L * width * height) + spare));
                 var isKnown = true;
                 foreach (var filter in FilterName().Matches(dictionary).Select(m => m.Groups[1].Value))
                 {
@@ -445,7 +453,7 @@ internal static partial class PdfText
                 ? Decode(start, dictionary, source, Math.Min(_outputLeft, MaxStreamBytes), out isComplete)
                 : [];
             _isUnreadable |= !isComplete;
-            if (!isObjectStream && _drawings < MaxDrawings && !budget.IsOutOfTime)
+            if (!isObjectStream && !budget.IsOutOfTime)
             {
                 ReadDrawing(decoded);
             }

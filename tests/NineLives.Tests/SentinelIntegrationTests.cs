@@ -361,6 +361,8 @@ public sealed class SentinelIntegrationTests
                 Assert.Equal(file.FileName, Assert.Single(await Find(store, "RECHNUNG-übersicht")).MatchedFile);
                 Assert.Single(await Find(store, "счёт"));
                 Assert.Single(await Find(store, "СЧЁТ НА"));
+                Assert.Single(await Find(store, "Оплату счёт"));
+                Assert.Empty(await Find(store, "счёт garden"));
                 Assert.Single(await Find(store, "Счёт"));
                 Assert.Single(await Find(store, "4711"));
                 Assert.Empty(await Find(store, "471"));

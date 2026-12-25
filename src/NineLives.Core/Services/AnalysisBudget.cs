@@ -21,6 +21,12 @@ internal sealed class AnalysisBudget
     /// <summary>The domains of the organisation. Its own servers are nothing unusual in a file.</summary>
     public IReadOnlyCollection<string> OwnDomains { get; init; } = [];
 
+    /// <summary>
+    /// False inside an email that somebody else has attached. The headers of the server that received it are proof, and whoever
+    /// attaches an email can have written them.
+    /// </summary>
+    public bool TrustsHeaders { get; set; } = true;
+
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
     public int HashRoundsLeft { get; set; } = 1_500_000;
 
@@ -52,7 +58,7 @@ internal sealed class AnalysisBudget
     public bool IsUsedUp => FilesLeft <= 0 || BytesLeft <= 0 || IsOutOfTime;
 
     /// <summary>Pictures are far larger than their files, and most of an email can be pictures. They get an allowance of their own.</summary>
-    public long PictureBytesLeft { get; private set; } = 1_000_000_000;
+    public long PictureBytesLeft { get; private set; } = 600_000_000;
 
     /// <summary>What kept the pictures of the file that is read now from being searched completely.</summary>
     public PictureProblem PictureProblems { get; set; }

@@ -29,6 +29,9 @@ public sealed class LureTests
     [InlineData("NL-MAIL-014", "dana.ceo@gmail.com", "I need you to buy some gift cards for a client. Send me photos of the codes and keep it between us.")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Please note our new bank details for all invoices: DE89 3704 0044 0532 0130 00")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our banking information has changed. BSB 062-000, account number 1234 5678")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details are not the same as before, please use the new ones. BSB 062-000, account number 1234 5678")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "The bank details are no longer valid, please use the ones below. BSB 062-000, account number 1234 5678")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "We have a new bank account. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details are still being updated, so use the new account below. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details have not changed for old invoices. For this one, use our new account: BSB 062-000, account number 1234 5678")]
     public void EmailWithALure_IsSuspicious(string rule, string from, string body)
@@ -39,6 +42,16 @@ public sealed class LureTests
         Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
         Assert.NotEmpty(AttackTechniqueMapper.Map([], [result]));
     }
+
+    /// <summary>In other words or another language, somebody has to look at it.</summary>
+    [Theory]
+    [InlineData("Unsere Bankverbindung hat sich ge\u00E4ndert. IBAN: DE89 3704 0044 0532 0130 00", ThreatVerdict.Unknown)]
+    [InlineData("Nos coordonn\u00E9es bancaires ont chang\u00E9 : DE89 3704 0044 0532 0130 00", ThreatVerdict.Unknown)]
+    [InlineData("Please pay into the account below from now on. BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
+    [InlineData("Please pay the invoice. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("Unsere Bankverbindung hat sich ge\u00E4ndert. Wir rufen Sie an.", ThreatVerdict.Benign)]
+    public void OtherBankAccount_IsUnknownAtBest(string body, ThreatVerdict verdict) =>
+        Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes($"From: accounts@fabrikam.net\r\nTo: bo@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}")).Verdict);
 
     /// <summary>What people, shops, banks and tools really write.</summary>
     [Theory]

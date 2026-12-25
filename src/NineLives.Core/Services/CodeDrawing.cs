@@ -41,7 +41,7 @@ internal static class CodeDrawing
             }
 
             var line = quoted[Math.Min(marks, quoted.Length)..].TrimEnd();
-            var isDrawn = line.Length <= MaxLetters && line.AsSpan().ContainsAny(Blocks) && line.All(ch => Blocks.Contains(ch) || char.IsWhiteSpace(ch) || ch is '\u2B1C' or '\u25A1');
+            var isDrawn = line.AsSpan().TrimStart().Length <= MaxLetters && line.AsSpan().ContainsAny(Blocks) && line.All(ch => Blocks.Contains(ch) || char.IsWhiteSpace(ch) || ch is '\u2B1C' or '\u25A1');
             if (isDrawn && lines.Count < maxLines)
             {
                 lines.Add(line);
@@ -68,6 +68,10 @@ internal static class CodeDrawing
             }
 
             lines.Clear();
+            if (isDrawn)
+            {
+                lines.Add(line);
+            }
         }
     }
 
@@ -77,6 +81,10 @@ internal static class CodeDrawing
         const int width = 4;
         const int height = 8;
         const int margin = 4 * height;
+
+        // What is in front of all lines moves the drawing to the right and is no part of it
+        var indent = lines.Min(line => line.Length - line.AsSpan().TrimStart().Length);
+        lines = [.. lines.Select(line => line[indent..])];
 
         // Squares are as wide as they are high, so two ordinary letters or one of these make a module
         var isWide = lines.Exists(line => line.Contains('\u2B1B'));
@@ -118,47 +126,46 @@ internal static class CodeDrawing
     }
 
     /// <summary>Rectangles of one size, or a whole number of them side by side, which are drawn in the order of the list.</summary>
-    public static Picture? OfRectangles(IReadOnlyList<(double X, double Y, double Width, double Height, byte Gray)> all, AnalysisBudget budget)
+    public static IEnumerable<Picture> OfRectangles(IReadOnlyList<(double X, double Y, double Width, double Height, byte Gray)> all, AnalysisBudget budget)
     {
         const long maxWork = 200_000_000;
         const int pixels = 4;
-        const int margin = 4;
+        const int margin = 4 * pixels;
         var dark = all.Where(r => r.Gray < 128 && r.Width > 0 && r.Height > 0).ToList();
         if (dark.Count < MinSquares)
         {
-            return null;
+            yield break;
         }
 
         // Most of them are as high as a module, whether they are one or many wide
         var module = dark.GroupBy(r => Math.Round(Math.Min(r.Width, r.Height), 2)).MaxBy(g => g.Count())!.Key;
-        var squares = dark.Where(r => module > 0 && Math.Min(r.Width, r.Height) < 8 * module && Math.Max(r.Width, r.Height) < 180 * module).ToList();
-        if (squares.Count < MinSquares)
+        var squares = dark.Where(r => module > 0 && Math.Min(r.Width, r.Height) < 8 * module && Math.Max(r.Width, r.Height) < 180 * module)
+            .Select(r => new CodePlaces.Box(r.X, r.Y, r.X + r.Width, r.Y + r.Height)).ToList();
+        foreach (var place in squares.Count < MinSquares ? [] : CodePlaces.Find(squares, module, MinSquares, budget))
         {
-            return null;
-        }
-
-        var (left, top) = (squares.Min(r => r.X), squares.Min(r => r.Y));
-        var scale = pixels / module;
-        var (width, height) = ((squares.Max(r => r.X + r.Width) - left) * scale, (squares.Max(r => r.Y + r.Height) - top) * scale);
-        if (width > MaxSide || height > MaxSide || Picture.Blank((long)width + (2 * margin * pixels), (long)height + (2 * margin * pixels), budget.TakeDrawing) is not { } picture)
-        {
-            return null;
-        }
-
-        // A code needs a few of them at each place. More than that only cost time.
-        var work = 0L;
-        foreach (var (x, y, w, h, gray) in all)
-        {
-            if (work > maxWork)
+            var scale = pixels / module;
+            if (Picture.Blank((long)((place.Right - place.Left) * scale) + (2 * margin), (long)((place.Bottom - place.Top) * scale) + (2 * margin), budget.TakeDrawing) is not { } picture)
             {
-                budget.PictureProblems |= PictureProblem.Size;
-                break;
+                yield break;
             }
 
-            var (startX, startY) = ((int)Math.Round((x - left) * scale) + (margin * pixels), (int)Math.Round((y - top) * scale) + (margin * pixels));
-            work += Fill(picture, startX, startY, (int)Math.Round((x + w - left) * scale) + (margin * pixels) - startX, (int)Math.Round((y + h - top) * scale) + (margin * pixels) - startY, gray);
-        }
+            // A code needs a few of them at each place. More than that only cost time.
+            var work = 0L;
+            foreach (var (x, y, w, h, gray) in all)
+            {
+                if (work > maxWork)
+                {
+                    budget.PictureProblems |= PictureProblem.Size;
+                    break;
+                }
 
-        return picture;
+                var (startX, startY) = (At(x - place.Left), At(y - place.Top));
+                work += 1 + Fill(picture, startX, startY, At(x + w - place.Left) - startX, At(y + h - place.Top) - startY, gray);
+            }
+
+            yield return picture;
+
+            int At(double distance) => (int)Math.Round(Math.Clamp(distance * scale, -margin, MaxSide * 2.0)) + margin;
+        }
     }
 }

@@ -41,15 +41,19 @@ internal static class CaseIndex
 
     /// <summary>
     /// How the database can have written what somebody types. It only knows the small letters of English, so a title such as
-    /// "Rechnung Übersicht" is there as "rechnung Übersicht".
+    /// "Rechnung Übersicht" is there as "rechnung Übersicht". Each word of a text with such letters is searched for by itself,
+    /// because any of them can have a capital.
     /// </summary>
-    public static IReadOnlyList<string> FormsOf(string typed)
+    public static IReadOnlyList<IReadOnlyList<string>> WordsOf(string typed) =>
+        typed.All(char.IsAscii) ? [[typed.ToLowerInvariant()]] : [.. typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(FormsOf)];
+
+    /// <summary>The ways to write one word.</summary>
+    private static IReadOnlyList<string> FormsOf(string typed)
     {
         string With(Func<char, int, char> form) => string.Concat(typed.Select((ch, i) => char.IsAscii(ch) ? char.ToLowerInvariant(ch) : form(ch, i)));
         return [.. new[]
         {
             typed.ToLowerInvariant(), With((ch, _) => ch), With((ch, _) => char.ToUpperInvariant(ch)),
-            With((ch, i) => i == 0 ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch)),
             With((ch, i) => i == 0 || !char.IsLetter(typed[i - 1]) ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch))
         }.Distinct(StringComparer.Ordinal)];
     }

@@ -278,18 +278,37 @@ public sealed class QrCodeTests
     [InlineData("a shape with 400,001 points", false)]
     [InlineData("600 open elements", true)]
     [InlineData("shadows in a class", true)]
+    [InlineData("a shadow far away", true)]
+    [InlineData("a square far away", true)]
+    [InlineData("a comment that is over at once", true)]
+    [InlineData("white in the attribute", true)]
+    [InlineData("black in the last class", true)]
+    [InlineData("blanks in front of each line", true)]
+    [InlineData("500 lines of one letter", true)]
+    [InlineData("a text of 300,000 letters", true)]
     public void CodeBehindOtherThings_IsReadOrNamed(string before, bool isRead)
     {
         var modules = Modules(Sample("qr-interlaced.png"));
         var letters = string.Join("<br>", Letters(modules)).Replace(" ", "&nbsp;", StringComparison.Ordinal);
         string Many(int count, string text) => string.Concat(Enumerable.Repeat(text, count));
+        string Shadows() => string.Join(',', modules.SelectMany((row, y) => row.Select((m, x) => m ? $"{x * 4}px {y * 4}px 0 #000" : string.Empty)).Where(p => p.Length > 0));
+        string Boxes(Func<bool, string> attributes) => string.Concat(modules.Select(row => $"<div>{string.Concat(row.Select(m => $"<i {attributes(m)}></i>"))}</div>"));
+        string Squares() => string.Concat(modules.SelectMany((row, y) => row.Select((m, x) => m ? $"<rect x='{x}' y='{y}' width='1' height='1'/>" : string.Empty)));
         var page = before switch
         {
+            "a shadow far away" => $"<b style='box-shadow:{Shadows()},99999px 5px 0 #000'></b>",
+            "a square far away" => $"<svg><rect x='90000' y='0' width='1' height='1'/>{Squares()}</svg>",
+            "a comment that is over at once" => $"<!-->{Boxes(m => $"style='width:4px;height:4px;background:{(m ? "black" : "white")}'")}",
+            "white in the attribute" => $"<table>{string.Concat(modules.Select(row => $"<tr>{string.Concat(row.Select(m => $"<td bgcolor=#fff style='background:url(a.png) no-repeat;background-color:{(m ? "#000" : "#fff")}'></td>"))}</tr>"))}</table>",
+            "black in the last class" => $"<style>.w {{ width:4px; height:4px; background-color:white }} {string.Join(',', Enumerable.Range(0, 200).Select(i => $".n{i}"))}, .d {{ background: #000 }}</style>{Boxes(m => $"class='w a b c e f g h i j k{(m ? " d" : string.Empty)}'")}",
+            "blanks in front of each line" => $"<pre>{string.Join('\n', Letters(modules).Select(line => new string(' ', 380) + line))}</pre>",
+            "500 lines of one letter" => $"<pre>{Many(370, "█\n")}{string.Join('\n', Letters(modules))}</pre>",
+            "a text of 300,000 letters" => $"<p>{Many(60_000, "word ")}</p><pre>{string.Join('\n', Letters(modules))}</pre>",
             "150 drawings" or "300 drawings" => $"{Many(before.StartsWith('1') ? 150 : 300, $"{Many(11, "██████████<br>")}or<br>")}<br>{letters}",
             "1000 tables" => $"{Many(1000, "<table><tr><td>a</td></tr></table>")}<table>{string.Concat(modules.Select(row => $"<tr>{string.Concat(row.Select(m => $"<td bgcolor={(m ? "#000" : "#fff")}></td>"))}</tr>"))}</table>",
             "600 open elements" => $"{Many(600, "<span>")}{string.Concat(modules.Select(row => $"<div>{string.Concat(row.Select(m => $"<i style='width:4px;height:4px;background:{(m ? "black" : "white")}'></i>"))}</div>"))}",
             "shadows in a class" => $"<style>@media screen {{ .c {{ box-shadow: {string.Join(',', modules.SelectMany((row, y) => row.Select((m, x) => m ? $"{x * 4}px {y * 4}px 0 #000" : string.Empty)).Where(p => p.Length > 0))} }} }}</style><b class=c></b>",
-            _ => $"<svg><path fill=white d='M0 0L{Many(400_001, "0 0 ")}'/>{string.Concat(modules.SelectMany((row, y) => row.Select((m, x) => m ? $"<rect x='{x}' y='{y}' width='1' height='1'/>" : string.Empty)))}</svg>"
+            _ => $"<svg><path fill=white d='M0 0L{Many(400_001, "0 0 ")}'/>{Squares()}</svg>"
         };
 
         var result = Analyzer.Analyze("a.html", Encoding.UTF8.GetBytes($"<html><meta charset=utf-8><p>Hello</p>{page}</html>"));
@@ -305,6 +324,9 @@ public sealed class QrCodeTests
     [InlineData("a wide fax")]
     [InlineData("a shape with long edges")]
     [InlineData("cells on top of each other")]
+    [InlineData("a long color")]
+    [InlineData("small pictures without an end")]
+    [InlineData("millions of shadows")]
     public void DrawingThatCostsTooMuch_IsGivenUp(string form)
     {
         static string Many(int count, string text) => string.Concat(Enumerable.Repeat(text, count));
@@ -329,6 +351,9 @@ public sealed class QrCodeTests
             // One white and one black pixel in turn, and then the same in every row
             "a wide fax" => ("a.pdf", Pdf($"/Subtype /Image /Width {width} /Height 100 /BitsPerComponent 1 /Filter [/FlateDecode /CCITTFaxDecode] /DecodeParms [null << /K -1 /Columns {width} /Rows 100 >>]",
                 [.. Enumerable.Repeat((byte[])[0x23, 0xA2, 0x3A], width / 4).SelectMany(b => b), .. Enumerable.Repeat((byte)0xFF, width / 8 * 100)])),
+            "a long color" => ("a.html", Encoding.ASCII.GetBytes($"<html><style>.a{{background:1{new string('A', 1_000_000)}}}</style><table bgcolor={new string('A', 1_000_000)}><tr>{Many(100_000, "<td>")}</table>{Many(50_000, "<p class=a>")}")),
+            "small pictures without an end" => ("a.pdf", Pdf("/Filter /FlateDecode", [.. Encoding.ASCII.GetBytes(Many(2000, "BI /W 30 /H 30 /BPC 8 ID abc ")), .. new byte[8_000_000]])),
+            "millions of shadows" => ("a.html", Encoding.ASCII.GetBytes($"<html><p style='box-shadow:{Many(2_000_000, "0 0,")}1 0'>")),
             "a shape with long edges" => ("a.pdf", Pdf("/Filter /FlateDecode", Encoding.ASCII.GetBytes($"0 g {string.Concat(Enumerable.Range(0, 100).Select(i => $"{i * 7} 0 1 1 re f\n"))}0 0 m {string.Concat(Enumerable.Range(0, 100_000).Select(i => $"{i % 700} {(i % 2 == 0 ? 700 : 0)} l "))}f"))),
             _ => ("a.html", Encoding.ASCII.GetBytes($"<html><table>{Many(200, "<tr><td width=1 height=1 bgcolor=#000></td></tr>")}{Many(50_000, "<tr height=0><td width=700 height=700 bgcolor=#000></td></tr>")}</table>"))
         };

@@ -41,7 +41,7 @@ public static partial class WellKnownDomains
     private static readonly FrozenSet<string> Everyday = FrozenSet.ToFrozenSet(
     [
         // Pages, forms, files and short links of many authors
-        "wordpress.org", "surveymonkey.com", "forms.gle", "goo.gl", "youtu.be", "maps.app.goo.gl",
+        "wordpress.org", "surveymonkey.com", "surveymonkeyuser.com", "forms.gle", "goo.gl", "youtu.be", "maps.app.goo.gl",
         "tinyurl.com", "t.co", "lnkd.in", "ow.ly", "buff.ly", "is.gd", "cutt.ly", "rebrand.ly", "t.ly", "aka.ms", "1drv.ms", "linktr.ee", "wetransfer.com", "we.tl", "mediafire.com", "mega.nz", "scribd.com", "issuu.com", "docsend.com",
         "pastebin.com", "archive.org", "archive.ph", "reddit.com", "redd.it", "quora.com", "pinterest.com", "tiktok.com", "vimeo.com", "flickr.com", "imgur.com", "telegram.org", "t.me", "discord.com", "discordapp.com",
         "trello.com", "evernote.com", "figma.com", "miro.com", "stackoverflow.com", "stackexchange.com", "npmjs.com", "npmjs.org", "pypi.org", "nuget.org", "docker.com", "docker.io", "hub.docker.com",
@@ -91,15 +91,15 @@ public static partial class WellKnownDomains
     private static readonly FrozenSet<string> Carriers = FrozenSet.ToFrozenSet(
     [
         "wetransfer.com", "mediafire.com", "mega.nz", "scribd.com", "issuu.com", "docsend.com", "pastebin.com", "archive.org", "archive.ph", "discord.com", "discordapp.com", "dropboxusercontent.com", "adobe.io", "svc.ms",
-        "googletagmanager.com", "doubleclick.net", "googleadservices.com", "googlesyndication.com", "google-analytics.com", "clarity.ms", "sendgrid.com", "mailchimp.com", "mailchimpapp.net", "hubspot.com", "constantcontact.com",
-        "translate.goog", "canva.com", "notion.so", "typeform.com", "jotform.com", "weebly.com", "wordpress.com", "blogger.com", "tumblr.com", "wix.com", "squarespace.com", "shopify.com", "sourceforge.net", "force.com"
+        "googletagmanager.com", "doubleclick.net", "googleadservices.com", "googlesyndication.com", "google-analytics.com", "clarity.ms", "sendgrid.com", "mailchimp.com", "mailchimpapp.net", "constantcontact.com", "drive.proton.me", "files.slack.com",
+        "translate.goog", "notion.so", "weebly.com", "wordpress.com", "blogger.com", "tumblr.com", "wix.com", "squarespace.com", "shopify.com", "sourceforge.net", "force.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // Forms, notes and boards of others, which surveys and colleagues also use
     private static readonly FrozenSet<string> Workplaces = FrozenSet.ToFrozenSet(
     [
         "surveymonkey.com", "trello.com", "evernote.com", "figma.com", "miro.com", "sway.com", "powerapps.com", "powerautomate.com", "powerbi.com", "onenote.com", "airtable.com", "smartsheet.com", "monday.com", "asana.com", "medium.com", "substack.com",
-        "dynamics.com", "zoho.com"
+        "dynamics.com", "zoho.com", "typeform.com", "jotform.com", "canva.com", "hubspot.com", "forms.microsoft.com", "forms.cloud.microsoft", "sway.cloud.microsoft", "onedrive.live.com", "icloud.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // One of their links says nothing about the next one
@@ -168,6 +168,9 @@ public static partial class WellKnownDomains
     public static bool IsKnownService(string host) =>
         IsWithin(host, ["apps.apple.com", "play.google.com", "itunes.apple.com", "appgallery.huawei.com"]) ||
         (IsUsedByMany(host) && !HoldsWorkOfOthers(host) && !IsWithin(host, Hosters) && !IsWithin(host, Carriers) && !IsMailingService(host) && (!IsWithin(host, Shorteners) || IsWithin(host, ["aka.ms", "youtu.be", "g.page", "fb.me", "amzn.to"])));
+
+    /// <summary>True for short links, services that count clicks and hosters. What is behind one says nothing about the next one.</summary>
+    public static bool SendsOn(string host) => IsWithin(host, Shorteners) || IsMailingService(host) || IsWithin(host, Hosters) || IsWithin(host, Carriers);
 
     /// <summary>
     /// True for the forms and shared files of the large platforms, and for the links that open an application or the shop where

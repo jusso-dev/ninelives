@@ -895,17 +895,19 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             // Matches the case's own fields, its indicators and the names of its files, so "have we seen this before?" is one search
-            var forms = CaseIndex.FormsOf(query.Search.Trim());
-            string Has(string column) => $"({string.Join(" OR ", forms.Select((_, i) => $"instr({column}, $form{i})"))})";
+            const int maxWords = 20;
+            var words = CaseIndex.WordsOf(query.Search.Trim()).Take(maxWords).ToList();
+            var forms = words.SelectMany((word, w) => word.Select((form, i) => ($"$word{w}_{i}", form))).Append(("$typed", query.Search.Trim())).ToList();
+            string Has(string column) => $"({string.Join(" AND ", words.Select((word, w) => $"({string.Join(" OR ", word.Select((_, i) => $"instr({column}, $word{w}_{i})"))})"))})";
             await using var search = connection.CreateCommand();
             search.CommandText = $"""
                 SELECT DISTINCT case_id FROM case_values
                 WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND {Has("value")})
                    OR (kind = {CaseIndex.File} AND {Has("lower(shown)")})
-                   OR (kind = {CaseIndex.IncidentNumber} AND value = $form0);
+                   OR (kind = {CaseIndex.IncidentNumber} AND value = $typed);
                 """;
-            parameters.AddRange(forms.Select((form, i) => new SqliteParameter($"$form{i}", form)));
-            search.Parameters.AddRange(forms.Select((form, i) => new SqliteParameter($"$form{i}", form)));
+            parameters.AddRange(forms.Select(form => new SqliteParameter(form.Item1, form.Item2)));
+            search.Parameters.AddRange(forms.Select(form => new SqliteParameter(form.Item1, form.Item2)));
             var found = new List<string>();
             await using (var reader = await search.ExecuteReaderAsync(ct).ConfigureAwait(false))
             {
