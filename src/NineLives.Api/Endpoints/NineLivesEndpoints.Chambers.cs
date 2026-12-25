@@ -166,7 +166,7 @@ public static partial class NineLivesEndpoints
 
             return Results.Ok(new ChamberAccessTokenResponse(
                 ChamberId: chamber.ChamberId,
-                AccessUrl: AppendTokenPreservingFragment(cleanAccessUrl, token),
+                AccessUrl: AppendTokenPreservingFragment(cleanAccessUrl, token) + SignInToRoom(principal.Email, roomPassword),
                 EphemeralToken: token,
                 ExpiresAtUtc: tokenExpiry,
                 CleanAccessUrl: cleanAccessUrl,
@@ -415,6 +415,10 @@ public static partial class NineLivesEndpoints
             NineLivesJsonContext.Default.ErrorResponse,
             statusCode: StatusCodes.Status401Unauthorized);
     }
+
+    /// <summary>Neko asks for a name and a password. It takes both from the address, and then takes them out of it.</summary>
+    private static string SignInToRoom(string email, string? password) =>
+        password is null ? string.Empty : $"&usr={Uri.EscapeDataString(email.Split('@')[0])}&pwd={Uri.EscapeDataString(password)}";
 
     private static string AppendTokenPreservingFragment(string accessUrl, string token)
     {

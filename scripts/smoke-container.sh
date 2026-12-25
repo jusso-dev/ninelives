@@ -152,7 +152,7 @@ grep -qi "SAMEORIGIN" <<<"$(header /cyberbro X-Frame-Options)" || fail "Caddy bl
 [ -z "$(header / Server)" ] || fail "Server header is exposed"
 pass "Caddy keeps the application's security headers"
 
-for path in "/chambers/chm-smoke?token=smoke-secret" "/chambers/chm-smoke/?token=smoke-secret&x=1"; do
+for path in "/chambers/chm-smoke?token=smoke-secret" "/chambers/chm-smoke/?token=smoke-secret&usr=ana&pwd=smoke-secret"; do
   curl -s -o /dev/null -H "Host: localhost" "http://localhost:$PORT$path"
 done
 sleep 1

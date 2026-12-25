@@ -167,7 +167,7 @@ public sealed class ChamberLifecycleTests
     public async Task ChamberThatIsHeldOrBurned_IsLockedBeforeKasmAnswers(string action, bool terminate)
     {
         var kasm = new FakeKasm();
-        await using var factory = new Factory(kasm, TimeSpan.FromSeconds(2));
+        await using var factory = new Factory(kasm.HandleAsync, TimeSpan.FromSeconds(2));
         using var alice = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
         using var root = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
         using var launched = await alice.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-1", "https://1.1.1.1/", null), NineLivesJsonContext.Default.LaunchChamberRequest);
@@ -191,7 +191,7 @@ public sealed class ChamberLifecycleTests
     [Fact]
     public async Task ChamberThatHasExpired_GivesNoLink()
     {
-        await using var factory = new Factory(new FakeKasm(), TimeSpan.FromSeconds(2));
+        await using var factory = new Factory(new FakeKasm().HandleAsync, TimeSpan.FromSeconds(2));
         var now = DateTimeOffset.UtcNow;
         await factory.Services.GetRequiredService<IAuditAndCaseStore>().SaveChamberAsync(new DetonationChamber(
             "chm-expired", "CASE-1", "kasm-77", "u", NekoBrowserProfile.Firefox, null, null, 0, 0, "http://internal", "https://kasm.corp.example/#/connect/kasm/kasm-77/u/live-token",
@@ -296,6 +296,24 @@ public sealed class ChamberLifecycleTests
         Assert.InRange(password!.Length, 20, 64);
         Assert.Equal(password, await after.GetRoomPasswordAsync(chamber));
         Assert.DoesNotContain(password, JsonSerializer.Serialize(await store.GetChamberAsync(chamber.ChamberId), NineLivesJsonContext.Default.DetonationChamber));
+    }
+
+    /// <summary>Neko asks for a name and a password, which nobody was told.</summary>
+    [Fact]
+    public async Task LinkToAContainer_SignsTheAnalystIn()
+    {
+        var docker = new FakeDocker();
+        await using var factory = new Factory(docker.HandleAsync, TimeSpan.FromSeconds(5), isKasm: false);
+        using var alice = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+        using var launched = await alice.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-1", null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+        var chamber = (await launched.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!;
+
+        using var response = await alice.PostAsync($"/api/v1/chambers/{chamber.ChamberId}/token", null);
+        var access = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ChamberAccessTokenResponse))!;
+
+        Assert.EndsWith($"&usr=DetonationOperator&pwd={access.RoomPassword}", access.AccessUrl);
+        Assert.InRange(access.RoomPassword!.Length, 20, 64);
+        Assert.DoesNotContain("pwd=", access.CleanAccessUrl);
     }
 
     [Fact]
@@ -586,7 +604,7 @@ public sealed class ChamberLifecycleTests
         }
     }
 
-    private sealed class Factory(FakeKasm kasm, TimeSpan timeout) : WebApplicationFactory<Program>
+    private sealed class Factory(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> product, TimeSpan timeout, bool isKasm = true) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -595,6 +613,7 @@ public sealed class ChamberLifecycleTests
             {
                 ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
                 ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:Enabled"] = isKasm ? "true" : "false",
                 ["Kasm:ApiKey"] = "key",
                 ["Kasm:ApiKeySecret"] = "secret",
                 ["Kasm:FirefoxImageId"] = "img-firefox",
@@ -604,7 +623,7 @@ public sealed class ChamberLifecycleTests
                 ["Security:EnableDevBootstrapAuth"] = "true",
                 ["Security:RateLimitRequestsPerMinute"] = "1000"
             }));
-            builder.ConfigureTestServices(services => services.AddSingleton<IHttpClientFactory>(new Http(kasm.HandleAsync, timeout)));
+            builder.ConfigureTestServices(services => services.AddSingleton<IHttpClientFactory>(new Http(product, timeout)));
         }
     }
 }

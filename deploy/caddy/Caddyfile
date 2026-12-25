@@ -26,12 +26,15 @@
 			wrap json
 			request>uri query {
 				replace token REDACTED
+				replace pwd REDACTED
 			}
 			request>headers>Referer query {
 				replace token REDACTED
+				replace pwd REDACTED
 			}
 			resp_headers>Location query {
 				replace token REDACTED
+				replace pwd REDACTED
 			}
 		}
 	}
