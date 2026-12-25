@@ -2425,6 +2425,11 @@ th {
 }
 
 .technique-evidence,
+/* The number of a case is one word */
+.queue-id {
+  white-space: nowrap;
+}
+
 .cell-sub {
   display: block;
   font-family: var(--font-sans);
@@ -2665,6 +2670,10 @@ th {
     display: block;
     grid-column: 1 / -1;
     font-weight: 600;
+  }
+
+  .queue-table .queue-id {
+    display: none;
   }
 
   .queue-table tr.is-clickable :is(.queue-verdict, .queue-risk, .queue-status, .queue-assignee, .queue-action) {
@@ -2944,8 +2953,40 @@ th {
 }
 
 @media (max-width: 40rem) {
+  /* The bar stays in view, so it must leave room for the page. Both figures are in the overview as well. */
+  :root {
+    --topbar-height: 6.25rem;
+  }
+
   .topbar {
     padding: 0.45rem var(--space-sm);
+  }
+
+  .topbar .topbar-meta:not(.status-warn, .status-danger) {
+    display: none;
+  }
+
+  .topbar .status-bar {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+
+  .topbar .account-menu-wrap {
+    min-width: 0;
+    margin-right: auto;
+  }
+
+  .topbar .topbar-account {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar .topbar-account::before {
+    display: inline-block;
+    margin-right: 0.45rem;
+    vertical-align: middle;
   }
 
   .product-divider,

@@ -2557,7 +2557,7 @@
     if (!cachedCases.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 10;
+      td.colSpan = 9;
       td.className = "muted";
       td.textContent = caseFiltersAreDefault()
         ? "No active cases. New incidents and triage results appear here."
@@ -2572,16 +2572,15 @@
       tr.className = "is-clickable";
       tr.addEventListener("click", () => openCaseDrawer(c.caseId));
 
-      const idTd = document.createElement("td");
-      idTd.className = "mono";
-      idTd.textContent = c.caseId;
-
       const titleTd = document.createElement("td");
       const titleText = document.createElement("span");
       titleText.className = "title-clamp";
       titleText.textContent = c.title;
       titleText.title = c.title;
-      titleTd.appendChild(titleText);
+      const idText = document.createElement("span");
+      idText.className = "cell-sub mono queue-id";
+      idText.textContent = c.caseId;
+      titleTd.append(titleText, idText);
 
       const srcTd = document.createElement("td");
       srcTd.textContent = c.source;
@@ -2623,10 +2622,10 @@
       });
       actionTd.appendChild(inspectBtn);
 
-      for (const [cell, name] of [[idTd, "id"], [titleTd, "title"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"], [actionTd, "action"]]) {
+      for (const [cell, name] of [[titleTd, "title"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"], [actionTd, "action"]]) {
         cell.classList.add(`queue-${name}`);
       }
-      tr.append(idTd, titleTd, srcTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd, actionTd);
+      tr.append(titleTd, srcTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd, actionTd);
       tbody.appendChild(tr);
     }
   }
