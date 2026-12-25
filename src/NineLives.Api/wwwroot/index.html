@@ -176,6 +176,8 @@
   </main>
 
   <!-- AUTHENTICATED FULL-BLEED ENTERPRISE CONTROL PLANE (SERVICENOW / CLOUDFLARE / JIRA SHELL) -->
+  <datalist id="knownPeople"></datalist>
+
   <div id="socWorkspace" class="app-shell hidden" data-testid="soc-workspace">
     <aside class="side-rail" id="sideNav" aria-label="Control plane navigation">
       <div class="rail-scroll">
@@ -277,7 +279,7 @@
             <span class="kpi-sub" id="kpiActiveChambersSub">0 total provisioned</span>
           </article>
           <article class="kpi-card">
-            <span class="kpi-label">Investigation Cases</span>
+            <span class="kpi-label">Active Cases</span>
             <strong class="kpi-value" id="kpiTotalCases">0</strong>
             <span class="kpi-sub" id="kpiCasesSub">0 high-priority findings</span>
           </article>
@@ -682,6 +684,13 @@
                 <option value="InProgress">In progress</option>
                 <option value="Closed">Closed</option>
                 <option value="all">All statuses</option>
+                <option value="changed">Changed in the last 12 hours</option>
+                <optgroup label="Closed as">
+                  <option value="Closed/TruePositive">True positive</option>
+                  <option value="Closed/BenignPositive">Benign positive</option>
+                  <option value="Closed/FalsePositive">False positive</option>
+                  <option value="Closed/Undetermined">Undetermined</option>
+                </optgroup>
               </select>
               <select id="caseAssigneeFilter" class="filter-select" aria-label="Filter cases by assignee">
                 <option value="all">Anyone</option>
@@ -714,7 +723,7 @@
               <thead>
                 <tr>
                   <th>Case</th>
-                  <th>Source</th>
+                  <th>Severity</th>
                   <th>Verdict</th>
                   <th>Risk Score</th>
                   <th>Status</th>
@@ -729,6 +738,7 @@
           </div>
           <div class="table-foot">
             <span class="cell-sub" id="casesPageInfo" role="status"></span>
+            <button class="btn btn-secondary btn-sm hidden" id="showElsewhereBtn" data-testid="show-elsewhere-btn" type="button"></button>
             <button class="btn btn-secondary btn-sm hidden" id="loadMoreCasesBtn" type="button">Load More</button>
           </div>
         </section>

@@ -37,6 +37,8 @@
   let chamberRequest = 0;
   let loadedAt = {};
   let drawerRequest = 0;
+  let drawerRow = -1;
+  let knownPeople = new Set();
   let cachedAuditEntries = [];
   let auditMatching = 0;
   let auditPageSize = AUDIT_PAGE_SIZE;
@@ -489,8 +491,12 @@
 
   function closeCaseDrawer() {
     const caseId = activeDrawerCase?.caseId;
-    closeDialog("caseDetailDrawer", "caseDrawerBackdrop", () =>
-      [...document.querySelectorAll("#casesBody [data-case-id]")].find((btn) => btn.dataset.caseId === caseId));
+    closeDialog("caseDetailDrawer", "caseDrawerBackdrop", () => {
+      // A case that was taken moves down the queue. Whoever works through it goes on with the next one.
+      const rows = [...document.querySelectorAll("#casesBody [data-case-id]")];
+      const at = rows.findIndex((btn) => btn.dataset.caseId === caseId);
+      return at < 0 || (drawerRow >= 0 && at > drawerRow) ? rows[Math.min(Math.max(drawerRow, 0), rows.length - 1)] : rows[at];
+    });
     activeDrawerCase = null;
     drawerRequest++;
     showCaseInAddressBar(null);
@@ -839,6 +845,14 @@
     return [...sections, section];
   }
 
+  /** Offers the colleagues who have signed in or worked on a case. */
+  async function loadKnownPeople() {
+    if (knownPeople.size) return;
+    const people = await apiFetch("/api/v1/cases/people").catch(() => []);
+    knownPeople = new Set(people.map((person) => person.toLowerCase()));
+    el("knownPeople").replaceChildren(...people.map((person) => Object.assign(document.createElement("option"), { value: person })));
+  }
+
   function buildCaseFieldsForm(caseData) {
     const form = document.createElement("form");
     form.className = "case-controls";
@@ -849,6 +863,11 @@
     assignee.autocomplete = "off";
     assignee.placeholder = "Unassigned";
     assignee.value = caseData.assignedTo || "";
+    assignee.setAttribute("list", "knownPeople");
+    loadKnownPeople();
+    const unknown = createParagraph("", "response-notice response-notice-warn hidden");
+    unknown.setAttribute("role", "alert");
+    unknown.dataset.testid = "unknown-assignee";
     const severities = ["High", "Medium", "Low", "Informational"];
     if (caseData.severity && !severities.includes(caseData.severity)) severities.unshift(caseData.severity);
     const severity = createSelect("severity", severities.map((s) => [s, s]), caseData.severity);
@@ -857,13 +876,25 @@
       ...(assignee.value.trim() !== (caseData.assignedTo || "") && { assignedTo: assignee.value.trim() }),
       ...(severity.value !== caseData.severity && { severity: severity.value })
     });
-    const refresh = () => { save.disabled = Object.keys(changes()).length === 0; };
+    const refresh = () => {
+      save.disabled = Object.keys(changes()).length === 0;
+      save.textContent = "Save";
+      unknown.classList.add("hidden");
+    };
     form.addEventListener("input", refresh);
     refresh();
-    form.append(createField("Assignee", assignee), createField("Severity", severity), save);
+    form.append(createField("Assignee", assignee), createField("Severity", severity), save, unknown);
     form.addEventListener("submit", async (evt) => {
       evt.preventDefault();
       if (save.disabled) return;
+      const { assignedTo } = changes();
+      if (assignedTo && knownPeople.size && !knownPeople.has(assignedTo.toLowerCase()) && unknown.classList.contains("hidden")) {
+        // Nobody would find the case in their list
+        unknown.textContent = `Nobody called ${assignedTo} has signed in to NineLives. Check the spelling, or save anyway.`;
+        unknown.classList.remove("hidden");
+        save.textContent = "Save Anyway";
+        return;
+      }
       save.disabled = true;
       await updateCase(caseData, changes(), { message: "Case updated.", focusId: "caseWorkHeading" });
       refresh();
@@ -1143,6 +1174,41 @@
       list.append(...gaps.map((gap) => Object.assign(document.createElement("li"), { textContent: gap })));
       section.append(heading, list);
     }
+    return section;
+  }
+
+  /** What a colleague left for whoever goes on with the case. */
+  function buildLatestNote(caseData) {
+    const entry = [...(caseData.activity || [])].reverse().find((e) => e.comment);
+    if (!entry || caseData.status === "Closed") return [];
+    const section = createDrawerSection("Latest Note");
+    section.dataset.testid = "latest-note";
+    section.append(createParagraph(entry.comment, "activity-comment"), createParagraph(`${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`, "cell-sub"));
+    return [section];
+  }
+
+  /** Whether the same file, link or address was in another case, and what became of it. Empty until the answer is there. */
+  function buildRelatedSection(caseData) {
+    const section = createDrawerSection("Seen Before");
+    section.dataset.testid = "related-cases";
+    section.classList.add("hidden");
+    apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/related`).then((related) => {
+      if (!related.length) return;
+      const shown = 5;
+      const list = document.createElement("ul");
+      list.className = "related-list";
+      for (const other of related.slice(0, shown)) {
+        const item = document.createElement("li");
+        const open = createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId));
+        const state = other.classification ? `closed as ${CLASSIFICATION_LABELS[other.classification].toLowerCase()}` : (STATUS_LABELS[other.status] || other.status).toLowerCase();
+        const more = other.sharedCount - other.sharedIndicators.length;
+        item.append(open, createCellNote(`${other.caseId}, ${state}. ${other.hasSameFile ? "Same file: " : "In both: "}${other.sharedIndicators.map(defang).join(", ")}${more > 0 ? ` and ${more} more` : ""}`));
+        list.appendChild(item);
+      }
+      section.appendChild(list);
+      if (related.length > shown) section.appendChild(createParagraph(`${related.length - shown} more. Search the queue for one of the indicators to see them.`));
+      section.classList.remove("hidden");
+    }).catch(() => { /* The case itself is complete without it */ });
     return section;
   }
 
@@ -1845,7 +1911,7 @@
       }
 
       metaSection.appendChild(actionBar);
-      body.append(...buildCaseWorkSections(caseData), buildVerdictSection(caseData));
+      body.append(...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildVerdictSection(caseData), buildRelatedSection(caseData));
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {
@@ -1946,6 +2012,7 @@
 
     // The queue only knows the outline of a case
     const outline = cachedCases.find((c) => c.caseId === caseId);
+    drawerRow = cachedCases.indexOf(outline);
     activeDrawerCase = { caseId };
     setText("caseDrawerMeta", outline ? `${caseId} · ${outline.source}` : caseId);
     setText("caseDrawerTitle", outline?.title || caseId);
@@ -2157,6 +2224,8 @@
       const sel = el(selectId);
       if (sel) sel.value = "all";
     }
+    knownPeople = new Set();
+    el("knownPeople")?.replaceChildren();
     const statusFilter = el("caseStatusFilter");
     if (statusFilter) statusFilter.value = "active";
 
@@ -2574,7 +2643,7 @@
       if (request !== chamberRequest) return true;
       cachedChambers = chambers;
       noteListLoaded("chambers");
-      setText("navChambersCount", chamberTotal());
+      setText("navChambersCount", String(chambers.filter((ch) => ch.status !== "Burned" && ch.status !== "Failed").length));
       renderChambersTable();
       updateKpiStrip();
       return true;
@@ -2607,6 +2676,13 @@
     });
   }
 
+  function createCellNote(text) {
+    const note = document.createElement("span");
+    note.className = "cell-sub cell-note";
+    note.textContent = text;
+    return note;
+  }
+
   function renderCasesTable() {
     const tbody = el("casesBody");
     if (!tbody) return;
@@ -2618,6 +2694,9 @@
       ? `Showing ${cachedCases.length} of ${pluralise(caseQueue.total, "case")}, ${order}.${more}`
       : "");
     setVisible("loadMoreCasesBtn", cachedCases.length < Math.min(caseQueue.total, MAX_CASES_SHOWN));
+    const elsewhere = caseQueue.matchesElsewhere || 0;
+    setText("showElsewhereBtn", `Show ${elsewhere} More Outside These Filters`);
+    setVisible("showElsewhereBtn", elsewhere > 0);
 
     tbody.replaceChildren();
     if (!cachedCases.length) {
@@ -2645,11 +2724,14 @@
       titleText.title = c.title;
       const idText = document.createElement("span");
       idText.className = "cell-sub mono queue-id";
-      idText.textContent = c.caseId;
+      idText.textContent = `${c.caseId} · ${c.source}`;
       titleTd.append(titleText, idText);
+      if (c.matchedIndicator) titleTd.appendChild(createCellNote(`Contains ${defang(c.matchedIndicator)}`));
+      if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${c.lastNote}`));
 
-      const srcTd = document.createElement("td");
-      srcTd.textContent = c.source;
+      const severityTd = document.createElement("td");
+      severityTd.textContent = c.severity || "Medium";
+      if (c.severity === "High") severityTd.classList.add("severity-high");
 
       const verdictTd = document.createElement("td");
       verdictTd.appendChild(renderVerdictBadge(c.verdict));
@@ -2659,10 +2741,12 @@
 
       const statusTd = document.createElement("td");
       statusTd.appendChild(renderCaseStatusBadge(c.status));
+      if (c.classification) statusTd.appendChild(createCellNote(CLASSIFICATION_LABELS[c.classification]));
 
       const assigneeTd = document.createElement("td");
       assigneeTd.className = c.assignedTo ? "" : "muted";
-      assigneeTd.textContent = c.assignedTo || "Unassigned";
+      const [person, domain] = (c.assignedTo || "Unassigned").split(/(?<=@)/);
+      assigneeTd.append(person, ...(domain ? [document.createElement("wbr"), domain] : []));
 
       const iocTd = document.createElement("td");
       iocTd.className = "mono";
@@ -2671,7 +2755,8 @@
       const timeTd = document.createElement("td");
       timeTd.className = "mono col-time";
       timeTd.title = c.createdAtUtc || "";
-      timeTd.textContent = formatUtcTimestamp(c.createdAtUtc);
+      // The heading says that it is UTC, and nobody works through a queue by the second
+      timeTd.textContent = formatUtcTimestamp(c.createdAtUtc).replace(/:\d\d UTC$/, "");
 
       const actionTd = document.createElement("td");
       actionTd.className = "col-actions";
@@ -2688,10 +2773,10 @@
       });
       actionTd.appendChild(inspectBtn);
 
-      for (const [cell, name] of [[titleTd, "title"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"], [actionTd, "action"]]) {
+      for (const [cell, name] of [[titleTd, "title"], [severityTd, "severity"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"], [actionTd, "action"]]) {
         cell.classList.add(`queue-${name}`);
       }
-      tr.append(titleTd, srcTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd, actionTd);
+      tr.append(titleTd, severityTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd, actionTd);
       tbody.appendChild(tr);
     }
   }
@@ -2708,8 +2793,9 @@
   /** Filtering happens on the server, so a search covers every case rather than only the ones already loaded. */
   async function loadCases() {
     const request = ++caseRequest;
+    const [status, classification] = el("caseStatusFilter").value.split("/");
     const query = new URLSearchParams({
-      status: el("caseStatusFilter").value,
+      status: status === "changed" ? "all" : status,
       assignedTo: el("caseAssigneeFilter").value,
       verdict: el("caseVerdictFilter").value,
       q: el("caseFilter").value.trim(),
@@ -2717,6 +2803,8 @@
       limit: String(casePageSize)
     });
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
+    if (classification) query.set("classification", classification);
+    if (status === "changed") query.set("changedWithinHours", "12");
     try {
       const page = await apiFetch(`/api/v1/cases/queue?${query}`);
       // A slower, older request must not overwrite the result of a newer one.
@@ -3309,6 +3397,7 @@
     casePageSize = Math.min(casePageSize + CASE_PAGE_SIZE, MAX_CASES_SHOWN);
     return loadCases();
   });
+  el("showElsewhereBtn")?.addEventListener("click", () => searchCases(el("caseFilter").value.trim()));
   el("chamberStatusFilter")?.addEventListener("change", renderChambersTable);
   const applyAuditFilters = () => {
     auditPageSize = AUDIT_PAGE_SIZE;

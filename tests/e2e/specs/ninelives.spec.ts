@@ -1211,6 +1211,10 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer.getByTestId('verdict-reasons')).not.toContainText('link not opened');
     await expect(drawer.locator('input[name="assignee"]')).toHaveValue('night.shift@contoso.com');
     await page.getByTestId('case-save-btn').click();
+
+    // Nobody with that address has signed in, so it could be a typing error
+    await expect(page.getByTestId('unknown-assignee')).toContainText('Nobody called night.shift@contoso.com has signed in');
+    await page.getByRole('button', { name: 'Save Anyway' }).click();
     await expect(page.locator('#toastRegion')).toContainText('Case updated.');
     await page.getByTestId('drawer-tab-indicators').click();
 

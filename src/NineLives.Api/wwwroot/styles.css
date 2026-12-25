@@ -718,8 +718,9 @@ body {
   width: 100%;
 }
 
+/* The hidden menu takes no column, so the content is in the first one */
 .app-shell.is-sidebar-collapsed {
-  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .app-shell.is-sidebar-collapsed .side-rail {
@@ -2441,6 +2442,57 @@ th {
 }
 
 /* The number of a case is one word */
+.cell-note {
+  display: block;
+  max-width: 34rem;
+  overflow-wrap: anywhere;
+}
+
+.case-controls .response-notice {
+  grid-column: 1 / -1;
+}
+
+.queue-table .queue-id {
+  white-space: normal;
+}
+
+.queue-table .queue-assignee {
+  min-width: 8.5rem;
+  overflow-wrap: anywhere;
+}
+
+.queue-table .cell-note {
+  max-width: 24rem;
+}
+
+.severity-high {
+  font-weight: 600;
+}
+
+.related-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.btn-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.btn-link:hover {
+  text-decoration: underline;
+}
+
 .queue-id {
   white-space: nowrap;
 }
@@ -2697,7 +2749,7 @@ th {
     display: none;
   }
 
-  .queue-table tr.is-clickable :is(.queue-verdict, .queue-risk, .queue-status, .queue-assignee, .queue-action) {
+  .queue-table tr.is-clickable :is(.queue-verdict, .queue-severity, .queue-risk, .queue-status, .queue-assignee, .queue-action) {
     display: block;
   }
 
@@ -2706,7 +2758,13 @@ th {
   }
 
   .queue-table tr.is-clickable .queue-risk {
-    grid-column: 2 / -1;
+    grid-row: 2;
+    grid-column: 2;
+  }
+
+  .queue-table tr.is-clickable .queue-severity {
+    grid-row: 2;
+    grid-column: 3;
   }
 
   .queue-table tr.is-clickable .queue-assignee {

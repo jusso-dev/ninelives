@@ -20,8 +20,8 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 
 | Control | Element ID | Functionality |
 | :--- | :--- | :--- |
-| **Search** | `#caseFilter` | Searches every case by ID, title, source, Sentinel incident, person or indicator. Indicators can be pasted defanged. |
-| **Status** | `#caseStatusFilter` | `Active` (open and in progress, the default), a single status, or all. |
+| **Search** | `#caseFilter` | Searches every case by ID, title, source, Sentinel incident, person or indicator. Indicators can be pasted defanged, and an exact match comes first. When the other filters hide matches, for example a closed case, **Show … More Outside These Filters** finds them. |
+| **Status** | `#caseStatusFilter` | `Active` (open and in progress, the default), a single status, or all. **Closed as** counts, for example, the true positives for a report. **Changed in the last 12 hours** is for the handover: it shows the latest note of each case. |
 | **Assignee** | `#caseAssigneeFilter` | Anyone, assigned to you, or unassigned. |
 | **Verdict** | `#caseVerdictFilter`, `#caseFacetBar` | Filter by verdict. The pills show how many cases match the other filters. |
 | **Load More** | `#loadMoreCasesBtn` | Shows 50 more, up to 200. |
@@ -31,11 +31,11 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 Active cases are ordered by unassigned, highest risk, severity, then oldest, so an untouched case does not sink. Closed cases show the latest change first.
 
 ### Table Columns Explained
-- **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number below it (e.g., `CASE-20261218-93BAB8C9`). On a phone, the number is shown only in the open case.
-- **Source**: Origin (`Manual`, `SampleUpload`, or `MicrosoftSentinel`).
+- **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also shows the indicator that it found. On a phone, the number is shown only in the open case.
+- **Severity**: `High`, `Medium`, `Low` or `Informational`, from Sentinel or the analyst.
 - **Verdict**: Colour-coded semantic pill (`Malicious` red, `Suspicious` amber, `Benign` green, `Unknown` neutral).
 - **Risk Score**: Inline progress meter (`0/100` to `100/100`: red ≥ 60, amber ≥ 25, neutral below, like the verdict).
-- **Status** and **Assignee**: Where the case stands and who is working on it.
+- **Status** and **Assignee**: Where the case stands, what a closed one turned out to be, and who is working on it.
 - **IoCs**: Total count of extracted and carved indicators attached to the case.
 - **Created (UTC)**: Formatted UTC timestamp with full ISO-8601 tooltip on hover.
 
@@ -49,11 +49,13 @@ The verdict and the risk score stay visible above the tabs.
 
 ### Tab 1: `Overview`
 Answers three questions in order: is this malicious, why, and what was not checked?
+- **Latest Note** shows what a colleague left for whoever goes on with the case.
 - **Why This Verdict** lists what counts against the case in plain words, strongest first: detection rules, suspicious links and threat intelligence. For a reported email it also names the sender and the results of the sender checks.
 - **Not Checked** lists what was left out or gave no answer, for example links that could not be opened, engines without an API key, or more attachments than are analysed. A short list here is as important as a good verdict.
+- **Seen Before** lists other cases with the same file, link or address, and what became of them. It leaves out what connects nothing, such as your own domains, shared platforms and logos.
 - **Work This Case** *(requires `cases:update`)*:
   - **Take Case** assigns the case to you and starts it. If a colleague owns it, the button names them.
-  - **Assignee** and **Severity** can be changed together with **Save**.
+  - **Assignee** and **Severity** can be changed together with **Save**. The field suggests the people who have signed in, and asks again before it takes a name that nobody has.
   - **Close Case** asks for a classification, the same four Sentinel uses, and what you found. A case closed as a false or benign positive no longer publishes or exports its indicators. Remove any that Sentinel already received there.
   - **Reopen Case** returns a closed case to you.
   - If a colleague changed the case while you had it open, NineLives saves nothing, says who changed what, and shows the current case.

@@ -130,6 +130,13 @@ public interface IAuditAndCaseStore
 
     Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 
+    /// <summary>The people who have signed in or worked on a case.</summary>
+    Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default);
+
+    /// <summary>Other cases with one of these indicators or files, the ones with the same file and most in common first.</summary>
+    /// <param name="fileHashes">SHA-256 hashes.</param>
+    Task<IReadOnlyList<RelatedCase>> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default);
+
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);
     /// <summary>Lists active chambers first, then the newest. Without a limit, returns every chamber ever launched.</summary>

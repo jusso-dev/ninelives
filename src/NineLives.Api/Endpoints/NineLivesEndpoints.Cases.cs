@@ -59,19 +59,22 @@ public static partial class NineLivesEndpoints
             string? verdict,
             string? q,
             string? sort,
+            string? classification,
+            int? changedWithinHours,
             int? limit,
             int? offset,
             CancellationToken ct) =>
         {
+            const int maxHours = 24 * 366;
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
 
-            if (!TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict))
+            if (!TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification))
             {
                 return Results.Json(
-                    new ErrorResponse("ValidationError", "Unknown status or verdict filter."),
+                    new ErrorResponse("ValidationError", "Unknown status, verdict or classification filter."),
                     NineLivesJsonContext.Default.ErrorResponse,
                     statusCode: StatusCodes.Status400BadRequest);
             }
@@ -86,7 +89,44 @@ public static partial class NineLivesEndpoints
                     Search: q is null ? null : iocExtractor.Refang(q),
                     MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase),
                     Limit: limit ?? 50,
-                    Offset: offset ?? 0),
+                    Offset: offset ?? 0)
+                {
+                    Classification = parsedClassification,
+                    ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, maxHours)) : null
+                },
+                ct));
+        });
+
+        // Who can be given a case. A name with a typing error belongs to nobody, and the case would be in no one's list.
+        app.MapGet("/api/v1/cases/people", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesUpdate) ? errorResult! : Results.Ok(await store.GetPeopleAsync(ct)));
+
+        app.MapGet("/api/v1/cases/{caseId}/related", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            IIndicatorPolicy indicatorPolicy,
+            CancellationToken ct) =>
+        {
+            const int maxIndicators = 500;
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } investigationCase)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            // What belongs to the organisation, to everybody or to no one is in many cases and connects none of them. So is
+            // the logo below every email of a company.
+            var pictures = investigationCase.ArtifactAnalyses.Where(a => a is { Verdict: ThreatVerdict.Benign, DetectedFileType: "Image" } or { SizeBytes: 0 })
+                .SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Results.Ok(await store.FindRelatedCasesAsync(
+                caseId,
+                [.. investigationCase.ExtractedIocs.Where(ioc => indicatorPolicy.GetRefusal(ioc) is null).Select(ioc => ioc.Value).Where(value => !pictures.Contains(value)).Take(maxIndicators)],
+                [.. investigationCase.ArtifactAnalyses.Select(a => a.Sha256).Where(hash => hash.Length > 0 && !pictures.Contains(hash))],
                 ct));
         });
 

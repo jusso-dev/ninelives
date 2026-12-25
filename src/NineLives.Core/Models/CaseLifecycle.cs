@@ -63,7 +63,14 @@ public sealed record CaseQuery(
     string? Search = null,
     bool MostUrgentFirst = false,
     int Limit = 50,
-    int Offset = 0);
+    int Offset = 0)
+{
+    /// <summary>Only cases that were closed as this.</summary>
+    public CaseClassification? Classification { get; init; }
+
+    /// <summary>Only cases that something happened to since then, for whoever takes over the shift.</summary>
+    public DateTimeOffset? ChangedSince { get; init; }
+}
 
 /// <summary>What the queue shows of a case. The whole case can hold megabytes of input, indicators and evidence.</summary>
 public sealed record CaseSummary(
@@ -80,7 +87,17 @@ public sealed record CaseSummary(
     DateTimeOffset UpdatedAtUtc,
     ThreatVerdict Verdict,
     int RiskScore,
-    int IndicatorCount);
+    int IndicatorCount)
+{
+    /// <summary>What a closed case turned out to be.</summary>
+    public CaseClassification? Classification { get; init; }
+
+    /// <summary>The newest note of a person, shortened.</summary>
+    public string? LastNote { get; init; }
+
+    /// <summary>The indicator that the search found, exactly or as a part of it.</summary>
+    public string? MatchedIndicator { get; init; }
+}
 
 /// <param name="Cases">One page.</param>
 /// <param name="Total">Matches across all pages.</param>
@@ -88,7 +105,26 @@ public sealed record CaseSummary(
 public sealed record CaseQueueResponse(
     IReadOnlyList<CaseSummary> Cases,
     long Total,
-    IReadOnlyDictionary<string, long> VerdictCounts);
+    IReadOnlyDictionary<string, long> VerdictCounts)
+{
+    /// <summary>Cases that the search would find without the other filters. An indicator can be in one that is closed.</summary>
+    public long MatchesElsewhere { get; init; }
+}
+
+/// <summary>Another case with the same file, or with an indicator that says something.</summary>
+/// <param name="SharedIndicators">The first few of them.</param>
+/// <param name="SharedCount">How many there are.</param>
+/// <param name="HasSameFile">True when one of the files is the same.</param>
+public sealed record RelatedCase(
+    string CaseId,
+    string Title,
+    CaseStatus Status,
+    CaseClassification? Classification,
+    ThreatVerdict Verdict,
+    DateTimeOffset UpdatedAtUtc,
+    IReadOnlyList<string> SharedIndicators,
+    int SharedCount,
+    bool HasSameFile);
 
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)

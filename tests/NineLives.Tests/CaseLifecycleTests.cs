@@ -236,6 +236,98 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(id, Assert.Single((await Store.QueryCasesAsync(new CaseQuery(Search: "prüfen"))).Cases).CaseId);
     }
 
+    /// <summary>"Have we seen this before?" is asked about closed cases, too.</summary>
+    [Fact]
+    public async Task Search_SaysWhatTheOtherFiltersHide_AndShowsTheExactIndicatorFirst()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var part = await CreateAsync(client, "Part", "https://other-files.garden-club.org/a");
+        var exact = await CreateAsync(client, "Exact", "https://files.garden-club.org/a");
+        await CreateAsync(client, "Later part", "https://my-files.garden-club.org/a");
+        await PatchAsync(client, part, new(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Blocked."));
+
+        var active = await GetQueueAsync(client, "status=active&q=files[.]garden-club[.]org");
+        var all = await GetQueueAsync(client, "status=all&q=files.garden-club.org");
+
+        Assert.Equal((2, 1), (active.Total, active.MatchesElsewhere));
+        Assert.Equal((3, 0), (all.Total, all.MatchesElsewhere));
+        Assert.Equal((exact, "files.garden-club.org"), (all.Cases[0].CaseId, all.Cases[0].MatchedIndicator));
+        Assert.Equal(CaseClassification.TruePositive, all.Cases.Single(c => c.CaseId == part).Classification);
+        Assert.Equal([part], (await GetQueueAsync(client, "status=Closed&classification=TruePositive")).Cases.Select(c => c.CaseId));
+        Assert.Empty((await GetQueueAsync(client, "status=Closed&classification=FalsePositive")).Cases);
+    }
+
+    [Fact]
+    public async Task NextShift_SeesWhatChangedAndTheLatestNote()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Payroll lure");
+        await PatchAsync(client, id, new(Comment: "First."));
+        await PatchAsync(client, id, new(Comment: $"Call the user back. {new string('a', 1000)}"));
+        await PatchAsync(client, id, new(Severity: "Low"));
+
+        var changed = Assert.Single((await GetQueueAsync(client, "changedWithinHours=12")).Cases);
+
+        Assert.StartsWith("Call the user back.", changed.LastNote);
+        Assert.InRange(changed.LastNote!.Length, 100, 300);
+        Assert.Empty((await Store.QueryCasesAsync(new CaseQuery { ChangedSince = DateTimeOffset.UtcNow.AddMinutes(1) })).Cases);
+    }
+
+    [Fact]
+    public async Task People_AreThoseWhoSignedInOrWorkedOnACase()
+    {
+        using var ana = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var viewer = await SignInAsync("Tom@corp.local", NineLivesRoles.SocViewer);
+        await PatchAsync(ana, await SeedAsync("a"), new(AssignedTo: "typo@corp.local"));
+
+        using var response = await ana.GetAsync("/api/v1/cases/people");
+        using var refused = await viewer.GetAsync("/api/v1/cases/people");
+
+        Assert.Equal(["ana@corp.local", "Tom@corp.local"], await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.IReadOnlyListString));
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+    }
+
+    [Fact]
+    public async Task RelatedCases_ShareAFileOrAnIndicatorThatSaysSomething()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await CreateAsync(client, "New", "https://files.garden-club.org/Ab https://www.microsoft.com/ 192.168.1.1");
+        var same = await CreateAsync(client, "Same link", "https://files.garden-club.org/Ab");
+        var capitals = await CreateAsync(client, "Same site", "https://files.garden-club.org/aB");
+        await CreateAsync(client, "Only what everybody has", "https://www.microsoft.com/ 192.168.1.1");
+        var first = await UploadAsync(client, "plan.txt", "The plan of the garden");
+        var second = await UploadAsync(client, "copy.txt", "The plan of the garden");
+
+        var related = await GetRelatedAsync(client, id);
+        var files = await GetRelatedAsync(client, second);
+
+        Assert.Equal([same, capitals], related.Select(r => r.CaseId));
+        Assert.Contains("https://files.garden-club.org/Ab", related[0].SharedIndicators);
+        Assert.Equal(["files.garden-club.org"], related[1].SharedIndicators);
+        Assert.Equal((first, true), (Assert.Single(files).CaseId, files[0].HasSameFile));
+        using var missing = await client.GetAsync("/api/v1/cases/CASE-0/related");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    private static async Task<string> CreateAsync(HttpClient client, string title, string text)
+    {
+        using var response = await client.PostAsJsonAsync("/api/v1/cases", new CreateCaseRequest(title, text, null, null, RunCyberbro: false, RunPhishingInspection: false), NineLivesJsonContext.Default.CreateCaseRequest);
+        return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.CaseId;
+    }
+
+    private static async Task<string> UploadAsync(HttpClient client, string name, string text)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/artifacts/analyze", new AnalyzeSampleRequest(name, System.Text.Encoding.UTF8.GetBytes(text), RunCyberbroHashLookup: false, RunPhishingInspection: false), NineLivesJsonContext.Default.AnalyzeSampleRequest);
+        return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!.CaseId!;
+    }
+
+    private static async Task<CaseQueueResponse> GetQueueAsync(HttpClient client, string query) =>
+        (await client.GetFromJsonAsync($"/api/v1/cases/queue?{query}", NineLivesJsonContext.Default.CaseQueueResponse))!;
+
+    private static async Task<IReadOnlyList<RelatedCase>> GetRelatedAsync(HttpClient client, string id) =>
+        (await client.GetFromJsonAsync($"/api/v1/cases/{id}/related", NineLivesJsonContext.Default.IReadOnlyListRelatedCase))!;
+
     [Fact]
     public async Task UrgentOrder_KeepsUntouchedHighRiskCasesOnTop()
     {
