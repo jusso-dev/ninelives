@@ -42,6 +42,8 @@ internal static partial class HtmlReader
         string? refresh = null;
         Uri? baseAddress = null;
         string? openLink = null;
+        var styles = new StringBuilder();
+        var styleEnd = 0;
 
         void CloseLink()
         {
@@ -101,7 +103,8 @@ internal static partial class HtmlReader
 
             var tag = Tag.Read(html, tagStart + 1, out position);
             hasMoreLinks |= shares.Count >= MaxShares;
-            shares.AddRange(tag.Name is "a" or "area" ? [] : tag.Attributes.Where(a => a.Key is "href" or "src" or "background" or "xlink:href" or "data" or "poster" && shares.Count < MaxShares && NetworkShare.IsShare(a.Value, isPage: true)).Select(a => a.Value));
+            shares.AddRange(tag.LoadedAddresses.Where(a => shares.Count < MaxShares && NetworkShare.IsShare(a, isPage: true)));
+            styles.Append(tag["style"]).Append('\n');
             switch (tag.Name)
             {
                 case "a" or "area":
@@ -145,6 +148,11 @@ internal static partial class HtmlReader
                     }
 
                     break;
+                case "style" when position >= styleEnd:
+                    // In a drawing, this element can end right away, so what follows is read like the rest, too
+                    styleEnd = html.IndexOf("</style", position, StringComparison.OrdinalIgnoreCase) is var end and >= 0 ? end : html.Length;
+                    styles.Append(html, position, styleEnd - position).Append('\n');
+                    break;
                 case "noscript" or "/noscript":
                     // Only for browsers without scripts, which nobody uses
                     inNoScript = tag.Name == "noscript";
@@ -155,13 +163,25 @@ internal static partial class HtmlReader
             }
         }
 
-        shares.AddRange(StyleAddress().Matches(html).Select(m => m.Groups[1].Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
+        // Scripts can write styles as well
+        shares.AddRange(StyleAddress().Matches(html).Select(m => m.Groups[1].Value)
+            .Concat(NetworkShare.InText().Matches(StyleEscape().Replace(styles.ToString(), ReadStyleEscape)).Select(m => m.Value))
+            .Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
         CloseLink();
         return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, hasMoreLinks);
     }
 
-    [GeneratedRegex(@"(?:\burl\(\s*[""']?|@import\s+[""']|\bsrcset\s*=\s*[""']?\s*)([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\burl\(\s*[""']?\s*|@import\s+[""']\s*)([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleAddress();
+
+    /// <summary>In a style, a backslash is followed by the number of a character or by one that is taken as it is.</summary>
+    [GeneratedRegex(@"\\(?:(?<hex>[0-9A-Fa-f]{1,6})[ \t\r\n]?|(?<sign>[^\r\n]))", RegexOptions.CultureInvariant)]
+    private static partial Regex StyleEscape();
+
+    private static string ReadStyleEscape(Match escape) =>
+        !escape.Groups["hex"].Success ? escape.Groups["sign"].Value
+        : int.Parse(escape.Groups["hex"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is var code && Rune.IsValid(code) ? new Rune(code).ToString()
+        : string.Empty;
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>
@@ -175,14 +195,25 @@ internal static partial class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
+
+        /// <summary>What a browser or a mail client loads without a click.</summary>
+        public IEnumerable<string> LoadedAddresses => Attributes.SelectMany(a => a.Key switch
+        {
+            "href" or "xlink:href" when Name is "a" or "area" => [],
+            "href" or "src" or "background" or "xlink:href" or "data" or "poster" or "lowsrc" or "dynsrc" or "codebase" or "archive" or "manifest" => [a.Value],
+
+            // Several pictures for different screens, each with its size
+            "srcset" or "imagesrcset" => a.Value.Split(',').Select(picture => picture.TrimStart().Split(' ', 2)[0]),
+            _ => (IEnumerable<string>)[]
+        });
 
         /// <summary>Reads a tag by the rules of the HTML standard, because attackers rely on filters that read it differently.</summary>
         public static Tag Read(string html, int start, out int next)
         {
-            var attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
             if (string.CompareOrdinal(html, start, "!--", 0, 3) == 0)
             {
                 // Outlook shows what is in some comments, so their content is read like the rest
@@ -256,7 +287,7 @@ internal static partial class HtmlReader
                     valueEnd = position;
                 }
 
-                if (name.Length <= 12 && name.ToString() is var key && Wanted.Contains(key))
+                if (name.Length <= 12 && name.ToString().ToLowerInvariant() is var key && Wanted.Contains(key))
                 {
                     attributes.TryAdd(key, Decode(html[valueStart..valueEnd]));
                 }

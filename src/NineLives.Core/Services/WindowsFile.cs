@@ -126,6 +126,12 @@ internal static partial class WindowsFile
             }
 
             count++;
+            if (listing.Length < MaxListed * MaxShown)
+            {
+                // The desktop and other programs load what a setting names. Whether they do is not known here.
+                OfficeText.AddFormula(line[equals..].Replace(@"\\", @"\", StringComparison.Ordinal), listing);
+            }
+
             if (listed < MaxListed && !line.EndsWith("=-", StringComparison.Ordinal) && (startsPrograms || StartsProgram().IsMatch(line) || WindowsProgram.IsStartedBy(line[equals..])))
             {
                 listed++;
@@ -181,9 +187,13 @@ internal static partial class WindowsFile
     /// <summary>Excel calculates the cells of a text file that begin like a formula.</summary>
     public static string? ReadCells(string text, StringBuilder listing)
     {
-        foreach (Match cell in CalculatedCell().Matches(text).Where(c => c.Value.Contains('|', StringComparison.Ordinal) || c.Value.Contains("DDE", StringComparison.OrdinalIgnoreCase)).Take(MaxListed))
+        foreach (Match cell in CalculatedCell().Matches(text).Where(c => c.Value.Contains('|', StringComparison.Ordinal) || NetworkShare.InText().IsMatch(c.Value) || LoadingFunction().IsMatch(c.Value)).Take(MaxListed))
         {
             OfficeText.AddFormula(cell.Value, listing);
+            if (WebAddress().Match(cell.Value) is { Success: true } address && LoadingFunction().IsMatch(cell.Value))
+            {
+                listing.Append("external query: ").Append(ArchiveInspector.Printable(address.Value)).Append('\n');
+            }
         }
 
         return null;
@@ -197,7 +207,10 @@ internal static partial class WindowsFile
         var isDamaged = values is null && text.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal);
 
         // A picture or a name from another computer is loaded, too, although it starts nothing
-        var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(values ?? text).Select(m => m.Value), budget.OwnDomains, listing);
+        // As a whole value, it can also be written with two ordinary slashes.
+        var opensShare = NetworkShare.Add(
+            NetworkShare.InText().Matches(values ?? text).Select(m => m.Value).Concat((values ?? SettingName().Replace(text, "\n")).Split('\n').Select(v => v.TrimStart(' ', '\t', '@', '"')).Where(v => v.StartsWith("//", StringComparison.Ordinal))),
+            budget.OwnDomains, listing);
         var web = WebAddress().Matches(values ?? text).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.Contains(uri.SafeHost())).Take(MaxListed).ToList();
         if (extension is ".library-ms" or ".searchconnector-ms" or ".search-ms")
         {
@@ -240,6 +253,10 @@ internal static partial class WindowsFile
     [GeneratedRegex(@"https?://[^\s""'<>]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WebAddress();
 
+    /// <summary>Functions that send or get something. No one needs them in a list that is exchanged as text.</summary>
+    [GeneratedRegex(@"\b(?:DDE|WEBSERVICE|IMAGE|IMPORT(?:XML|DATA|HTML|FEED|RANGE))\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LoadingFunction();
+
     [GeneratedRegex(@"^[^=\n]{1,100}=", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex SettingName();
 
@@ -264,6 +281,6 @@ internal static partial class WindowsFile
     /// The rest of a line behind the beginning of a formula, because it depends on the computer which sign ends the cell.
     /// In quotes, a cell can have several lines. Tables of a web page have an element around it.
     /// </summary>
-    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""[=+\-@][^""]{1,4000}|(?<=^|[,;\t]|<t[dh][^<>\n]{0,500}>)[ ]{0,20}""?[=+\-@][^\n<]{1,4000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""[=+\-@](?:[^""]|""""){1,4000}|(?<=^|[,;\t]|<t[dh][^<>\n]{0,500}>)[ ]{0,20}""?[=+\-@][^\n<]{1,4000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex CalculatedCell();
 }

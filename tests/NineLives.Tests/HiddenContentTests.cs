@@ -258,14 +258,18 @@ public sealed class HiddenContentTests
         string[] files =
         [
             new('A', 4_000_000), B64(new string('<', 3_000_000)), string.Concat(Enumerable.Repeat("%41", 1_300_000)), string.Concat(Enumerable.Repeat("\\x41'", 800_000)),
-            string.Concat(Enumerable.Repeat("String.fromCharCode(1,2,3,4,5", 130_000)), $"\"{nested}\"", string.Concat(Enumerable.Repeat("location='", 1500))
+            string.Concat(Enumerable.Repeat("String.fromCharCode(1,2,3,4,5", 130_000)), $"\"{nested}\"", string.Concat(Enumerable.Repeat("location='", 1500)),
+            string.Concat(Enumerable.Repeat("<style>", 500_000)), string.Concat(Enumerable.Repeat("<a style='\\a \\\\'>", 200_000)), $"<img srcset='{new string(',', 3_900_000)}'>"
         ];
 
         foreach (var file in files)
         {
             var started = Environment.TickCount64;
-            Analyze("a.html", $"<html><script>{file}</script></html>");
+            var result = Analyze("a.html", $"<html><script>{file}</script></html>");
             Assert.InRange(Environment.TickCount64 - started, 0, 10_000);
+
+            // An error, such as a lack of memory, only ends the step it is in
+            Assert.DoesNotContain(result.Findings, f => f.Contains("Exception", StringComparison.Ordinal));
         }
     }
 

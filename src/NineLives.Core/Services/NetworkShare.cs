@@ -90,6 +90,12 @@ internal static partial class NetworkShare
         }
 
         var server = Server().Match(rest).Value;
+        if (isFile && server.ToLowerInvariant() is "localhost" or "127.0.0.1" or "[::1]" && rest[server.Length..] is ['/' or '\\', '/' or '\\', ..] path2)
+        {
+            // Another address behind the name of the own computer
+            return ServerOf(path2, isPage: false);
+        }
+
         return server.Length == 0 || LocalDrive().IsMatch(server) || server.Equals("localhost", StringComparison.OrdinalIgnoreCase) ? string.Empty : server;
     }
 
@@ -120,6 +126,6 @@ internal static partial class NetworkShare
     private static partial Regex LocalDrive();
 
     /// <summary>Finds the addresses in a text.</summary>
-    [GeneratedRegex(@"(?:\bfile:[\\/]{2,}|(?<![\\\w])(?<!\b[A-Za-z]:)(?:\\\\|\\\?\?\\UNC\\))[^\\/\s""'<>][^\s""'<>]{2,300}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\bfile:[\\/]{2,}|(?<![\\\w/])(?<!\b[A-Za-z]:)(?:\\\\|\\\?\?\\UNC\\|\\/))[^\\/\s""'<>][^\s""'<>]{2,300}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     public static partial Regex InText();
 }

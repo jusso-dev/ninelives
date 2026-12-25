@@ -157,6 +157,11 @@ internal static partial class OfficeText
                         break;
 
                     case XmlNodeType.EndElement:
+                        if (reader.LocalName == "f")
+                        {
+                            AddFormula(paragraph.ToString(), listing);
+                        }
+
                         if (reader.LocalName is "p" or "si" or "c" or "tr" or "f")
                         {
                             AddField(field, listing, text);
@@ -212,6 +217,7 @@ internal static partial class OfficeText
 
     private static void ReadAttributes(XmlReader reader, StringBuilder listing, StringBuilder text)
     {
+        var element = reader.LocalName;
         while (reader.MoveToNextAttribute())
         {
             if (reader.LocalName == "instr")
@@ -222,6 +228,11 @@ internal static partial class OfficeText
             {
                 AddFormula(reader.Value, listing);
             }
+            else if (element is not ("Relationship" or "absPath" or "attachedTemplate" or "sourceFileName") && listing.Length <= MaxListing && NetworkShare.IsShare(reader.Value))
+            {
+                // Pictures are loaded, data only when someone agrees. Excel also notes where it has saved the file.
+                listing.Append(element is "imagedata" or "fill" or "image" or "object" or "plugin" or "template" or "script" ? LoadedAddress : LinkedAddress).Append(ArchiveInspector.Printable(reader.Value)).Append('\n');
+            }
             else if (reader.Prefix != "xmlns" && reader.Name != "xmlns" && reader.Value.Contains("://", StringComparison.Ordinal))
             {
                 text.Append(reader.Value).Append('\n');
@@ -231,12 +242,25 @@ internal static partial class OfficeText
         reader.MoveToElement();
     }
 
-    /// <summary>Lists a formula that gets its value from another program, which Excel starts when it is not running.</summary>
+    /// <summary>
+    /// Lists a formula that gets its value from another program, which Excel starts when it is not running, or from a file on
+    /// another computer, before which it asks.
+    /// </summary>
     public static void AddFormula(string formula, StringBuilder listing)
     {
         if (listing.Length <= MaxListing && DdeFormula().IsMatch(formula))
         {
             listing.Append("office field: DDE ").Append(ArchiveInspector.Printable(formula.Trim())).Append('\n');
+        }
+
+        foreach (Match share in NetworkShare.InText().Matches(formula))
+        {
+            if (listing.Length > MaxListing)
+            {
+                break;
+            }
+
+            listing.Append(LinkedAddress).Append(ArchiveInspector.Printable(share.Value)).Append('\n');
         }
     }
 
@@ -294,7 +318,7 @@ internal static partial class OfficeText
     [GeneratedRegex(@"(?<![\w.|])[A-Za-z_][\w.\\:]{0,60}'?\|(?:'[^'\n]{0,1000}'!|[^\s'|,;!""]{1,200}!(?=\S))|\bDDE\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DdeFormula();
 
-    [GeneratedRegex(@"^\W*(?:(?<link>HYPERLINK)|INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|LINK|RD)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\W*(?:(?<link>HYPERLINK)|INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|LINK|RD|DATABASE)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LoadingField();
 
     /// <summary>In quotes, which Word also accepts in their printed form, or one word.</summary>

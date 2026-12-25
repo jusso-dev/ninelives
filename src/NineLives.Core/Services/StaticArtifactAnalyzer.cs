@@ -191,7 +191,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
             : types.Contains(LnkType) ? ShortcutFile.Read(content, budget)
             : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
-            : detectedType == ShortcutType ? ReadAddresses(rawText, budget)
+            : detectedType == ShortcutType ? ReadAddresses(DecodeText(content), budget)
             : detectedType == CalendarType ? InvitationFile.Read(DecodeText(content), budget)
             : detectedType == ScriptFileType ? WindowsScriptFile.Read(file, DecodeText(content))
             : detectedType == ArchiveFiles.OneNote ? OfficeContents.None with { Listing = OneNoteFile.List(content, budget) }
@@ -210,7 +210,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             carvedText = $"{carvedText}\n{archivedPage}";
         }
 
-        var pageText = archivedPage ?? carvedText;
+        var pageText = archivedPage ?? (detectedType is HtmlType or SvgType || office.HoldsPage ? DecodeText(content).Replace("\0", string.Empty, StringComparison.Ordinal) : carvedText);
         var areEntitiesReplaced = true;
         if (detectedType is HtmlType or SvgType or OfficeXmlType && extension is not (".html" or ".htm" or ".shtml" or ".hta") && PlainXmlPart().IsMatch(pageText))
         {
@@ -236,7 +236,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // a link needs a click, so without a list of the own domains it only says that something was not read.
         var shares = new StringBuilder();
         var listed = $"{archive.Listing}\n{office.Listing}";
-        var linked = steps.Run(() => ListedAddresses(listed, OfficeText.LinkedAddress).Concat(office.Links.Select(l => l.Target)).Concat(NetworkShare.InText().Matches(pdf.Text).Select(m => m.Value))
+        var linked = steps.Run(() => ListedAddresses(listed, OfficeText.LinkedAddress).Concat(office.Links.Select(l => l.Target)).Concat(NetworkShare.InText().Matches(pdf.Text).Select(m => m.Value)).Concat(pdf.Text.Split('\n').Where(line => line.StartsWith("//", StringComparison.Ordinal)))
             .Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)).Concat((pageContents?.Links ?? []).Select(l => l.Target).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), []);
         steps.Run(() => NetworkShare.Add((pageContents?.Shares ?? []).Concat(StyleSheet().Matches(pageText).Select(m => m.Groups[1].Value)), budget.OwnDomains, shares, isPage: true) |
             NetworkShare.Add(ListedAddresses(listed, OfficeText.LoadedAddress).Concat(budget.OwnDomains.Count > 0 ? linked : []), budget.OwnDomains, shares), false);
@@ -1567,8 +1567,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^shortcut to a file share: [^\r\n]{0,200}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutTargetRegex();
 
-    /// <summary>A browser loads the style of an XML file as soon as it opens it.</summary>
-    [GeneratedRegex(@"<\?xml-stylesheet\b[^>]{0,500}?\bhref\s*=\s*[""']([^""']{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>A browser loads the style of an XML file as soon as it opens it, and other programs its document type.</summary>
+    [GeneratedRegex(@"(?:<\?xml-stylesheet\b[^>]{0,500}?\bhref\s*=\s*|<!DOCTYPE\s+[^\s>\[]{1,200}\s+(?:SYSTEM|PUBLIC\s+(?:""[^""<]{0,500}""|'[^'<]{0,500}'))\s*)[""']([^""']{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleSheet();
 
     /// <summary>What only XML has: other prefixes, letters as numbers, abbreviations and text that is taken as it is.</summary>

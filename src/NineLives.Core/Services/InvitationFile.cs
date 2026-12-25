@@ -32,8 +32,9 @@ internal static partial class InvitationFile
             var name = line.AsSpan(0, line.AsSpan().IndexOfAny(';', ':') is var end and >= 0 ? end : line.Length).Trim().ToString();
             if (Texts.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
-                // The place of a meeting can be nothing but an address
-                linked.AddRange(SharesIn(plain).Concat(SharesIn(line).Where(a => line.Equals($"LOCATION:{a}", StringComparison.OrdinalIgnoreCase))));
+                // The place of a meeting can be nothing but an address, and a parameter can have the address of another form of the text
+                linked.AddRange(SharesIn(plain).Concat(SharesIn(line).Where(a => line.Equals($"LOCATION:{a}", StringComparison.OrdinalIgnoreCase)))
+                    .Concat(NetworkShare.InText().Matches(line).Where(m => line.AsSpan(0, m.Index).TrimEnd().EndsWith("=\"", StringComparison.Ordinal)).Select(m => m.Value)));
             }
             else
             {
