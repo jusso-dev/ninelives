@@ -126,7 +126,7 @@ internal static partial class ScriptCommands
     private static List<Match> Find(Regex pattern, SearchValues<string> words, string text, int maxMatches, ref bool isComplete)
     {
         const int maxFront = 3;
-        const int maxTries = 50_000;
+        const int maxTries = 10_000;
         var found = new List<Match>();
         var tries = 0;
         for (var at = 0; at < text.Length && found.Count < maxMatches && text.AsSpan(at).IndexOfAny(words) is var next and >= 0; at++)

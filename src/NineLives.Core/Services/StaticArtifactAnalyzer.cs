@@ -146,8 +146,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <param name="embedded">An object that is spread over the container it is in, so there is no file and no hash.</param>
     private StaticArtifactAnalysisResult AnalyzeFile(string fileName, byte[] file, int depth, AnalysisBudget budget, CompoundFile.Storage? embedded)
     {
-        // A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible.
-        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "unknown.bin" : string.Concat(fileName.Trim().Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
+        var safeFileName = SafeName(fileName);
         var analyzedAt = DateTimeOffset.UtcNow;
 
         var sha256 = embedded is null ? Convert.ToHexStringLower(SHA256.HashData(file)) : string.Empty;
@@ -504,6 +503,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Files = [.. archive.Attachments.Select(a => (a.Name, (Func<Stream>?)ArchiveFiles.InMemory(a.Content)))],
             Gap = archive.IsIncomplete ? $"The web archive has more parts than are read, so something in it {AnalysisGap.Marker}." : null
         };
+    }
+
+    /// <summary>
+    /// A right-to-left override makes "invoice[...]fdp.exe" read as a PDF, so hidden characters are made visible. The name of
+    /// an attachment can have any length, and a very long one would push everything else out of the view of an analyst.
+    /// </summary>
+    private static string SafeName(string fileName)
+    {
+        const int maxName = 255;
+        const int maxEnd = 60;
+        var name = fileName.Trim();
+        name = name.Length > maxName ? $"{name[..(maxName - maxEnd - 1)]}\u2026{name[^maxEnd..]}" : name;
+        return name.Length == 0 ? "unknown.bin" : string.Concat(name.Select(ch => EmailParser.IsVisible(ch) ? ch : '\uFFFD'));
     }
 
     /// <summary>The whole text, with letters outside of ASCII. Like everything else, long ones are read at both ends.</summary>

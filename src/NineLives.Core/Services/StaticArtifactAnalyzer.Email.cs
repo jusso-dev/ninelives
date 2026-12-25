@@ -123,7 +123,7 @@ public sealed partial class StaticArtifactAnalyzer
             var result = attachment.Message is null
                 // An object is no file, so what is in it counts as one level like any attachment
                 ? Analyze(attachment.Name, attachment.Content, attachment.Object is null ? depth + 1 : depth, budget, attachment.Object)
-                : AnalyzeEmail(attachment.Name, OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1, budget);
+                : AnalyzeEmail(SafeName(attachment.Name), OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1, budget);
             if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign } && PictureName().IsMatch(result.FileName))
             {
                 // Logos and signatures. A script can start like a picture, so one with another name is listed.

@@ -343,6 +343,19 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
     }
 
+    /// <summary>No system has names that long, and the ending is what counts.</summary>
+    [Fact]
+    public void LongName_IsShortenedInTheMiddle()
+    {
+        var name = $"{new string('b', 5000)}.pdf.js";
+        var result = Analyze(name, "new ActiveXObject('WScript.Shell')"u8.ToArray());
+
+        Assert.Equal(255, result.FileName.Length);
+        Assert.Equal("JavaScript File", result.DetectedFileType);
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-010");
+        Assert.InRange(Analyze("a.zip", Zip((name, "x"u8.ToArray()))).Attachments![0].FileName.Length, 1, 255);
+    }
+
     /// <summary>Programs disagree about which of several joined archives they show, so each of them counts.</summary>
     [Fact]
     public void JoinedArchives_AreAllOpened()

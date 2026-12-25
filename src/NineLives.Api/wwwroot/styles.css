@@ -2159,6 +2159,9 @@ th {
   line-height: 1.25;
   color: var(--color-ink);
   overflow-wrap: anywhere;
+  /* The subject of an email can be long, and the tabs have to stay in view */
+  max-height: calc(3 * 1.25em);
+  overflow-y: auto;
 }
 
 .drawer-tabs {

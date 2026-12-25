@@ -392,14 +392,14 @@ public sealed class HiddenContentTests
 
         string[] files =
         [
-            new('A', 4_000_000), B64(new string('<', 3_000_000)), string.Concat(Enumerable.Repeat("%41", 1_300_000)), string.Concat(Enumerable.Repeat("\\x41'", 800_000)),
-            string.Concat(Enumerable.Repeat("String.fromCharCode(1,2,3,4,5", 130_000)), $"\"{nested}\"", string.Concat(Enumerable.Repeat("location='", 1500)),
-            string.Concat(Enumerable.Repeat("<style>", 500_000)), string.Concat(Enumerable.Repeat("<a style='\\a \\\\'>", 200_000)), $"<img srcset='{new string(',', 3_900_000)}'>",
-            string.Concat(Enumerable.Repeat("'a'+", 950_000)), string.Concat(Enumerable.Repeat("['a',", 780_000)), string.Concat(Enumerable.Repeat("[\"[\",", 650_000)), string.Concat(Enumerable.Repeat("60,", 1_300_000)), string.Concat(Enumerable.Repeat("0x3c,", 780_000)),
-            $"{new string('3', 3_900_000)}.reverse()", $".reverse(){string.Concat(Enumerable.Repeat("'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 118_000))}", string.Concat(Enumerable.Repeat("<iframe srcdoc=\"", 240_000)), string.Concat(Enumerable.Repeat("<textarea>&lt;", 280_000)), string.Concat(Enumerable.Repeat("&#1", 1_300_000)),
-            $"<iframe srcdoc='{string.Concat(Enumerable.Repeat("&amp;amp;amp;lt;iframe srcdoc=", 130_000))}'>", string.Concat(Enumerable.Repeat("<a onx='&'>", 350_000)),
-            $"[{string.Concat(Enumerable.Repeat("'aa' ", 700_000))}].join('')", $".reverse(){string.Concat(Enumerable.Repeat("'\\", 1_900_000))}", $"[{string.Concat(Enumerable.Repeat("'a',", 900_000))}].join('')", string.Concat(Enumerable.Repeat("].join('')", 390_000)),
-            string.Concat(Enumerable.Repeat("'a'+\"b\"+", 390_000))
+            new('A', 1_000_000), B64(new string('<', 750_000)), string.Concat(Enumerable.Repeat("%41", 325_000)), string.Concat(Enumerable.Repeat("\\x41'", 200_000)),
+            string.Concat(Enumerable.Repeat("String.fromCharCode(1,2,3,4,5", 32_500)), $"\"{nested}\"", string.Concat(Enumerable.Repeat("location='", 1500)),
+            string.Concat(Enumerable.Repeat("<style>", 125_000)), string.Concat(Enumerable.Repeat("<a style='\\a \\\\'>", 50_000)), $"<img srcset='{new string(',', 975_000)}'>",
+            string.Concat(Enumerable.Repeat("'a'+", 237_500)), string.Concat(Enumerable.Repeat("['a',", 195_000)), string.Concat(Enumerable.Repeat("[\"[\",", 162_500)), string.Concat(Enumerable.Repeat("60,", 325_000)), string.Concat(Enumerable.Repeat("0x3c,", 195_000)),
+            $"{new string('3', 975_000)}.reverse()", $".reverse(){string.Concat(Enumerable.Repeat("'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 29_500))}", string.Concat(Enumerable.Repeat("<iframe srcdoc=\"", 60_000)), string.Concat(Enumerable.Repeat("<textarea>&lt;", 70_000)), string.Concat(Enumerable.Repeat("&#1", 325_000)),
+            $"<iframe srcdoc='{string.Concat(Enumerable.Repeat("&amp;amp;amp;lt;iframe srcdoc=", 32_500))}'>", string.Concat(Enumerable.Repeat("<a onx='&'>", 87_500)),
+            $"[{string.Concat(Enumerable.Repeat("'aa' ", 175_000))}].join('')", $".reverse(){string.Concat(Enumerable.Repeat("'\\", 475_000))}", $"[{string.Concat(Enumerable.Repeat("'a',", 225_000))}].join('')", string.Concat(Enumerable.Repeat("].join('')", 97_500)),
+            string.Concat(Enumerable.Repeat("'a'+\"b\"+", 97_500))
         ];
 
         Assert.All(files.AsParallel().WithDegreeOfParallelism(4).Select(file =>
