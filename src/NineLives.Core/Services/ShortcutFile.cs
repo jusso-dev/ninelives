@@ -142,6 +142,10 @@ internal static partial class ShortcutFile
                     var name = LongName(item);
                     path.Add(name.Length > 0 ? name : (item[kindOffset] & 4) != 0 ? WideText(item[shortNameOffset..]) : Text(item[shortNameOffset..]));
                     break;
+                case 0x70 when item[kindOffset] == 0x74 && LongName(item) is { Length: > 0 } inner:
+                    // A folder of the user, around an ordinary item
+                    path.Add(inner);
+                    break;
                 case 0x40:
                     path.Add(Text(item[Math.Min(item.Length, 5)..]));
                     break;

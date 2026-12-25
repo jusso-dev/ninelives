@@ -10,6 +10,18 @@ namespace NineLives.Core.Services;
 /// <param name="IsComplete">False when there are more abbreviations than are replaced, or some of a kind that is not known.</param>
 internal sealed record XmlContents(string Text, bool IsComplete);
 
+/// <summary>How far an XML file could be read.</summary>
+internal enum XmlEnd
+{
+    Whole,
+
+    /// <summary>It is not well-formed. A browser shows what comes before the error.</summary>
+    Error,
+
+    /// <summary>It is nested too deeply.</summary>
+    Limit
+}
+
 /// <summary>
 /// Turns an XML file into text that any reader understands. A document type can define abbreviations (entities), which
 /// hide words from everything that only looks at the file. .NET replaces them too, but it also builds a model of the
@@ -58,11 +70,12 @@ internal static partial class XmlText
         return new XmlContents(replaced.ToString(), isComplete);
     }
 
-    public static XmlReader Open(string xml) => XmlReader.Create(new StringReader(xml), Settings);
+    /// <summary>.NET refuses other versions of XML, which only allow a few more characters.</summary>
+    public static XmlReader Open(string xml) => XmlReader.Create(new StringReader(VersionOnly().Replace(xml, string.Empty, 1)), Settings);
 
-    /// <summary>Calls a function for each node. Returns false when the text is not well-formed or nested too deeply.</summary>
+    /// <summary>Calls a function for each node.</summary>
     /// <param name="read">Returns true to stop.</param>
-    public static bool ForEach(string xml, Func<XmlReader, bool> read)
+    public static XmlEnd ForEach(string xml, Func<XmlReader, bool> read)
     {
         try
         {
@@ -71,7 +84,7 @@ internal static partial class XmlText
             {
                 if (reader.Depth > MaxDepth)
                 {
-                    return false;
+                    return XmlEnd.Limit;
                 }
 
                 if (read(reader))
@@ -80,11 +93,11 @@ internal static partial class XmlText
                 }
             }
 
-            return true;
+            return XmlEnd.Whole;
         }
         catch (Exception ex) when (ex is XmlException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
-            return false;
+            return XmlEnd.Error;
         }
     }
 
@@ -92,7 +105,7 @@ internal static partial class XmlText
     public static string? Values(string xml)
     {
         var values = new StringBuilder();
-        var isXml = ForEach(xml, reader =>
+        var end = ForEach(xml, reader =>
         {
             if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
             {
@@ -106,7 +119,7 @@ internal static partial class XmlText
 
             return values.Length > MaxLength;
         });
-        return isXml ? values.ToString() : null;
+        return end == XmlEnd.Whole ? values.ToString() : null;
     }
 
     private static string Decode(byte[] file)
@@ -119,8 +132,15 @@ internal static partial class XmlText
         }
 
         var declaration = Encoding.Latin1.GetString(content[..Math.Min(content.Length, maxDeclaration)]);
-        content = content.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? content[3..] : content;
-        return EmailParser.EncodingOf(Declaration().Match(declaration).Groups[1].Value).GetString(content);
+        if (content.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        {
+            return Encoding.UTF8.GetString(content[3..]);
+        }
+
+        // Text with one byte for a letter is not in UTF-16, whatever it says
+        var name = Declaration().Match(declaration).Groups[1].Value;
+        var isWide = name.StartsWith("utf-16", StringComparison.OrdinalIgnoreCase) || name.StartsWith("utf-32", StringComparison.OrdinalIgnoreCase) || name.StartsWith("ucs-", StringComparison.OrdinalIgnoreCase) || name.Equals("unicode", StringComparison.OrdinalIgnoreCase);
+        return EmailParser.EncodingOf(isWide ? null : name).GetString(content);
     }
 
     /// <summary>Goes past declarations and comments. Returns null when an element comes first.</summary>
@@ -160,6 +180,9 @@ internal static partial class XmlText
             {
                 case '"' or '\'':
                     at = text.IndexOf(text[at], at + 1) is var quote and >= 0 ? quote : text.Length;
+                    break;
+                case '<' when string.CompareOrdinal(text, at, "<?", 0, 2) == 0:
+                    at = text.IndexOf("?>", at, StringComparison.Ordinal) is var instruction and >= 0 ? instruction + 1 : text.Length;
                     break;
                 case '<' when string.CompareOrdinal(text, at, "<!--", 0, 4) == 0:
                     at = text.IndexOf("-->", at, StringComparison.Ordinal) is var comment and >= 0 ? comment + 2 : text.Length;
@@ -247,10 +270,13 @@ internal static partial class XmlText
     [GeneratedRegex(@"&#(?:x(?<hex>[0-9A-Fa-f]{1,6})|(?<number>[0-9]{1,7}));", RegexOptions.CultureInvariant)]
     private static partial Regex CharacterReference();
 
+    [GeneratedRegex(@"^\uFEFF?\s*<\?xml\s[^>]{0,200}\?>", RegexOptions.CultureInvariant)]
+    private static partial Regex VersionOnly();
+
     /// <summary>
-    /// Definitions that are used in other definitions, and attributes that every element of a kind gets. Those for the
-    /// spelling of names say nothing about the content.
+    /// Definitions that are used in other definitions, and attributes with a value that every element of a kind gets.
+    /// Those for the spelling of names say nothing about the content.
     /// </summary>
-    [GeneratedRegex(@"<!ENTITY\s+%|%[\w.\-]{1,200};|<!ATTLIST\s+[^\s>]{1,200}\s+(?!xmlns|xml:|id\s)[^\s>]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<!ENTITY\s+%|%[\w.\-]{1,200};|\s(?!xmlns|xml:|id\s)[A-Za-z_:][\w:.\-]{0,200}\s+(?:CDATA|ID|IDREFS?|ENTITY|ENTITIES|NMTOKENS?|(?:NOTATION\s*)?\([^()]{0,2000}\))\s+(?:#FIXED\s+)?[""']", RegexOptions.CultureInvariant)]
     private static partial Regex UnknownDefinition();
 }

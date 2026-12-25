@@ -66,10 +66,15 @@ internal static partial class OneNoteFile
     /// <summary>The names and links in a form that the detection rules can match.</summary>
     public static string List(ReadOnlySpan<byte> file, AnalysisBudget budget)
     {
-        var listing = new StringBuilder(string.Concat(FindNames(file).Select(ArchiveInspector.Entry)));
+        // Without a file in it, a text that looks like a name is only that
+        var listing = new StringBuilder();
+        listing.AppendJoin(string.Empty, file.IndexOf(FileMark) >= 0 ? FindNames(file).Select(ArchiveInspector.Entry) : []);
         foreach (var text in Texts(file))
         {
-            NetworkShare.Add(LinkTarget().Matches(text).Select(m => m.Groups[1].Value).Append(text), budget.OwnDomains, listing);
+            foreach (Match link in LinkTarget().Matches(text))
+            {
+                listing.Append(OfficeText.LinkedAddress).Append(ArchiveInspector.Printable(link.Groups[1].Value)).Append('\n');
+            }
         }
 
         return listing.ToString();
@@ -95,7 +100,7 @@ internal static partial class OneNoteFile
     {
         const int minLength = 3;
         const int maxLength = 2000;
-        const int maxTexts = 20_000;
+        const int maxTexts = 200_000;
         var texts = new List<string>();
         for (var offset = 0; offset < 2 && offset < file.Length; offset++)
         {
@@ -117,7 +122,8 @@ internal static partial class OneNoteFile
         return texts;
     }
 
-    [GeneratedRegex(@"^[^\\/:*?""<>|]{1,200}\.[A-Za-z][\w\-]{0,19}$", RegexOptions.CultureInvariant)]
+    /// <summary>Not an email address or a site, which end like a program.</summary>
+    [GeneratedRegex(@"^(?!\S*@|[\w.\-]+\.com$)[^\\/:*?""<>|]{1,200}\.[A-Za-z][\w\-]{0,19}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FileName();
 
     [GeneratedRegex(@"HYPERLINK\s+""([^""]{3,500})""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

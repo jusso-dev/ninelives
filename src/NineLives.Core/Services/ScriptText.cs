@@ -74,6 +74,14 @@ internal static partial class ScriptText
             Expand(source, variables, onlyWholeWords, line, ref workLeft);
             var plain = line.ToString();
             plain = onlyWholeWords ? plain : QuoteInWord().Replace(plain, string.Empty);
+            if (plain.TrimStart(' ', '\t', '@', '(').StartsWith("call ", StringComparison.OrdinalIgnoreCase))
+            {
+                // This command reads its line a second time
+                line.Clear();
+                Expand(plain, variables, onlyWholeWords, line, ref workLeft);
+                plain = line.ToString();
+            }
+
             foreach (Match assignment in Assignment().Matches(plain))
             {
                 var name = assignment.Groups["name"].Value.Trim();
@@ -85,10 +93,21 @@ internal static partial class ScriptText
 
                 var value = assignment.Groups["value"].Value;
                 value = assignment.Groups["quote"].Success && value.LastIndexOf('"') is var quote and >= 0 ? value[..quote] : value;
+
+                // The end of a group in brackets does not belong to the last command in it
+                value = value.EndsWith(')') && value.Count(ch => ch == ')') > value.Count(ch => ch == '(') ? value[..^1] : value;
                 variables[name] = value.Length > MaxValue ? value[..MaxValue] : value;
             }
 
             output.Append(plain).Append('\n');
+            if (plain.Contains('!', StringComparison.Ordinal) && Assignment().IsMatch(plain))
+            {
+                // With exclamation marks, a line can use what it has set itself
+                line.Clear();
+                Expand(plain, variables, onlyWholeWords, line, ref workLeft);
+                output.Append(line).Append('\n');
+            }
+
             if (output.Length > MaxOutput || workLeft <= 0)
             {
                 isComplete = false;
@@ -197,6 +216,10 @@ internal static partial class ScriptText
 
         if (change.IndexOf('=', StringComparison.Ordinal) is var equals and > 0)
         {
+            // Every occurrence is looked for and replaced, which costs far more than a copy
+            const int costOfReplacing = 8;
+            workLeft -= value.Length * costOfReplacing;
+
             // An asterisk stands for everything up to the text
             var (old, other) = (change[..equals], change[(equals + 1)..]);
             var changed = old.Length > 1 && old[0] == '*'
@@ -248,7 +271,7 @@ internal static partial class ScriptText
     [GeneratedRegex(@"\^\r?\n", RegexOptions.CultureInvariant)]
     private static partial Regex Continuation();
 
-    [GeneratedRegex(@"(?:^|[\s&|(@])set\s+(?<quote>"")?(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[\s&|(@""])set\s+(?:(?<quote>"")(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|]*)|(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|<>]*))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Assignment();
 
     /// <summary>An argument of the script, such as %~dp0 for its folder.</summary>

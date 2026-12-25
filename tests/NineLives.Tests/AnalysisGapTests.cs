@@ -151,6 +151,8 @@ public sealed class AnalysisGapTests
     [InlineData("<!ENTITY % p '<!ELEMENT a (NESTED)>'>%p;", false)]
     [InlineData("<!ATTLIST svg xmlns:x CDATA #FIXED 'http://www.w3.org/1999/xlink' id ID #IMPLIED>", true)]
     [InlineData("<!ATTLIST svg onload CDATA 'go()'>", false)]
+    [InlineData("<!ATTLIST svg xmlns:x CDATA 'http://www.w3.org/1999/xlink' onload CDATA #FIXED 'go()'>", false)]
+    [InlineData("<!ATTLIST svg width CDATA #IMPLIED kind (a|b) #REQUIRED>", true)]
     public void DocumentType_IsNeverGivenToDotNet(string definitions, bool isComplete)
     {
         definitions = definitions.Replace("NESTED", $"{new string('(', 30_000)}b{string.Concat(Enumerable.Repeat(")*", 30_000))}", StringComparison.Ordinal)
@@ -160,7 +162,7 @@ public sealed class AnalysisGapTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
         Assert.Equal(isComplete, XmlText.Read(file).IsComplete);
-        Assert.Equal(isComplete, !Analyzer.Analyze("a.xml", file).Findings.Any(f => f.Contains("abbreviations")));
+        Assert.Equal(isComplete, !Analyzer.Analyze("a.xml", file).Findings.Any(f => f.Contains("defines parts of itself")));
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
     }
 
@@ -172,6 +174,7 @@ public sealed class AnalysisGapTests
     [InlineData("<!DOCTYPE a [<!ENTITY b '&c;'><!ENTITY c \"]>'\">]><a>&b;</a>", "<a>]>'</a>")]
     [InlineData("<!DOCTYPE a PUBLIC 'x' 'y'><a>&nbsp;&amp;&lt;&unknown;</a>", "<a>\u00A0&amp;&lt;&unknown;</a>")]
     [InlineData("<?x?><!-- <!DOCTYPE --><a>&b;</a>", "<?x?><!-- <!DOCTYPE --><a>&b;</a>")]
+    [InlineData("<!DOCTYPE a [<?x it's ?><!ENTITY b 'c'>]><a>&b;</a>", "<a>c</a>")]
     [InlineData("<!DOCTYPE a [<!ENTITY b '&b;'>]><a>&b;</a>", "<a></a>")]
     public void Abbreviations_AreReplaced(string xml, string expected) => Assert.Equal(expected, XmlText.Read(Encoding.ASCII.GetBytes(xml)).Text);
 
@@ -181,7 +184,41 @@ public sealed class AnalysisGapTests
         const string xml = "<?xml version='1.0' encoding='windows-1252'?><a>\u20AC</a>";
         Assert.Equal(xml, XmlText.Read(EmailParser.EncodingOf("windows-1252").GetBytes(xml)).Text);
         Assert.Equal("<a>\u20AC</a>", XmlText.Read(Encoding.UTF8.GetBytes("\uFEFF<a>\u20AC</a>")).Text);
+        const string wide = "<?xml version='1.0' encoding='UTF-16'?><a>\u20AC</a>";
+        Assert.Equal(wide, XmlText.Read([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(wide)]).Text);
+        Assert.Equal(wide, XmlText.Read(Encoding.BigEndianUnicode.GetBytes(wide)).Text);
+        Assert.Equal(wide, XmlText.Read(Encoding.UTF8.GetBytes(wide)).Text);
         Assert.Equal("<a>\u20AC</a>", XmlText.Read([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("<a>\u20AC</a>")]).Text);
+    }
+
+    /// <summary>A browser goes further than this reader when a page is nested deeply, and stops at the same error.</summary>
+    [Fact]
+    public void PageThatIsNotReadToItsEnd_IsReported()
+    {
+        static byte[] Page(string content, string declaration = "") => Encoding.ASCII.GetBytes($"{declaration}<svg xmlns='http://www.w3.org/2000/svg' xmlns:s='http://www.w3.org/2000/svg'>{content}</svg>");
+        var deep = $"{string.Concat(Enumerable.Repeat("<g>", 1100))}<s:script>a()</s:script>{string.Concat(Enumerable.Repeat("</g>", 1100))}";
+
+        Assert.All(["a.svg", "a.xml"], name =>
+        {
+            AssertGap(name, Page("<g/>&#120;<g"), "damaged");
+            Assert.Contains(Analyzer.Analyze(name, Page(deep)).Findings, f => f.Contains("defines parts of itself") && AnalysisGap.IsIn(f));
+            Assert.Equal(ThreatVerdict.Benign, Analyzer.Analyze(name, Page("<g/>")).Verdict);
+        });
+        Assert.Contains(Analyzer.Analyze("a.svg", Page("<s:script>a()</s:script>", "<?xml version='1.1'?>")).MatchedRules, r => r.RuleId == "NL-YARA-021");
+    }
+
+    /// <summary>An error in an archive must not cost the files that were read before it.</summary>
+    [Fact]
+    public void ErrorInAnArchive_KeepsTheFilesInFrontOfIt()
+    {
+        var errors = new List<Exception>();
+        var file = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", "archive-5.rar"));
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), errors.Add).Analyze("a.rar", file.AsSpan(0, file.Length - 30));
+
+        Assert.NotEmpty(result.Attachments!);
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+        Assert.Empty(errors);
     }
 
     /// <summary>An error that a crafted part causes must not hide what is known already.</summary>
@@ -217,8 +254,7 @@ public sealed class AnalysisGapTests
     }
 
     /// <summary>
-    /// An analyst sees the rules and the other reasons as the explanation of the verdict, so nothing else may count. Links in
-    /// a file are the one exception, which can never decide on their own.
+    /// An analyst sees the rules and the other reasons as the explanation of the verdict, so nothing else may count.
     /// </summary>
     [Theory]
     [InlineData("a.html", "<!doctype html><title>Microsoft - Sign in</title><form action='https://collect.sign-in.cfd/p'><input type=password></form>")]
@@ -227,6 +263,7 @@ public sealed class AnalysisGapTests
     [InlineData("a.bat", "@echo off\r\nset a=msh\r\n%a%ta.exe b\r\n")]
     [InlineData("a.txt", "<html><script>var a = 1;</script></html>")]
     [InlineData("a.vbe", "#@~^AAAA==abc^#~@")]
+    [InlineData("a.ps1", "schtasks /create https://files.sign-in.cfd/a")]
     [InlineData("a.eml", "From: \"PayPal\" <a@b.example>\nTo: c@d.example\nSubject: x\nAuthentication-Results: dmarc=fail\n\nHello")]
     [InlineData("a.zip", "")]
     public void EveryPointOfTheRisk_IsExplained(string name, string content)
@@ -236,8 +273,9 @@ public sealed class AnalysisGapTests
 
         Assert.All(result.WithAttachments(), file =>
         {
-            var links = file.CarvedIocs.Any(i => i.Type is IocType.Url or IocType.IpAddress) && file.Email is null ? 10 : 0;
-            Assert.InRange(file.RiskScore, 0, Math.Min(100, file.MatchedRules.Sum(r => points[r.Severity]) + (file.Reasons ?? []).Sum(r => r.Points) + links));
+            // Links in a file alone are no reason
+            var isLinkOnly = file.RiskScore == 10 && file.MatchedRules.Count == 0;
+            Assert.InRange(file.RiskScore, 0, isLinkOnly ? 10 : Math.Min(100, file.MatchedRules.Sum(r => points[r.Severity]) + (file.Reasons ?? []).Sum(r => r.Points)));
             Assert.All(file.Reasons ?? [], reason => Assert.Contains(reason.Text, file.Findings));
         });
         Assert.True(name == "a.zip" || result.RiskScore >= 25);

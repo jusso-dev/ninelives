@@ -31,15 +31,16 @@ internal static partial class WindowsFile
     {
         ".rdp" => RemoteDesktop,
         ".reg" when beginning.StartsWith("Windows Registry Editor", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("REGEDIT4", StringComparison.OrdinalIgnoreCase) => Registry,
-        ".iqy" or ".oqy" or ".dqy" or ".rqy" => Query,
+        ".iqy" or ".oqy" or ".dqy" or ".rqy" or ".odc" => Query,
         ".library-ms" or ".searchconnector-ms" or ".search-ms" or ".settingcontent-ms" or ".scf" or ".theme" or ".website" or ".msc" or
-            ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" or
+            ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" or ".vsto" or ".wsh" or
             // Lists of music are loaded like settings
             ".asx" or ".wax" or ".wvx" or ".m3u" or ".m3u8" or ".pls" or ".wpl" or ".xspf" => Settings,
         ".slk" => Sylk,
         // Excel goes by these letters whatever the name of the spreadsheet is
         ".csv" or ".tsv" or ".xls" or ".xlsx" or ".txt" when beginning.StartsWith("ID;P", StringComparison.Ordinal) => Sylk,
         ".csv" or ".tsv" => Table,
+        ".xls" or ".xlt" when !beginning.StartsWith("<?xml") && !beginning.Contains("<html", StringComparison.OrdinalIgnoreCase) && !beginning.StartsWith("MIME", StringComparison.OrdinalIgnoreCase) => Table,
         ".ini" when fileName.TrimEnd(' ', '.').EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase) => Settings,
         _ => null
     };
@@ -132,7 +133,7 @@ internal static partial class WindowsFile
 
     private static string? ReadQuery(string text, StringBuilder listing)
     {
-        foreach (Match address in WebAddress().Matches(text).Take(MaxListed))
+        foreach (var address in WebAddress().Matches(text).Where(m => !Uri.TryCreate(m.Value, UriKind.Absolute, out var uri) || !WellKnownDomains.IsInfrastructure(uri.SafeHost())).Take(MaxListed))
         {
             listing.Append("external query: ").Append(ArchiveInspector.Printable(address.Value)).Append('\n');
         }
@@ -165,7 +166,7 @@ internal static partial class WindowsFile
     }
 
     /// <summary>Excel calculates the cells of a text file that begin like a formula.</summary>
-    private static string? ReadCells(string text, StringBuilder listing)
+    public static string? ReadCells(string text, StringBuilder listing)
     {
         foreach (Match cell in CalculatedCell().Matches(text).Where(c => c.Value.Contains('|', StringComparison.Ordinal) || c.Value.Contains("DDE", StringComparison.OrdinalIgnoreCase)).Take(MaxListed))
         {
@@ -180,7 +181,7 @@ internal static partial class WindowsFile
         // In XML, any sign can be written as a number
         var values = OfficeText.IsMarkup(Encoding.UTF8.GetBytes(text[..Math.Min(text.Length, 100)])) ? XmlText.Values(XmlText.Read(Encoding.UTF8.GetBytes(WithoutDeclaration().Replace(text, string.Empty))).Text) : null;
         var isDamaged = values is null && text.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal);
-        values ??= SettingName().Replace(text, "\n");
+        values ??= SettingName().Replace(IconSetting().Replace(text, "$1"), "\n");
 
         var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(values).Select(m => m.Value), budget.OwnDomains, listing);
         var web = WebAddress().Matches(values).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.Contains(uri.SafeHost())).Take(MaxListed).ToList();
@@ -199,7 +200,7 @@ internal static partial class WindowsFile
             listing.Append(Command).Append(Shorten(command)).Append('\n');
         }
 
-        var isInstaller = extension is ".application" or ".appref-ms" or ".appinstaller" or ".jnlp";
+        var isInstaller = extension is ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" or ".vsto";
         if (isInstaller && web.Count > 0)
         {
             notes.Add($"The file installs a program from '{Shorten(web[0])}'.");
@@ -218,7 +219,7 @@ internal static partial class WindowsFile
     private static partial Regex StartsPrograms();
 
     /// <summary>The same for single settings, in keys with many others.</summary>
-    [GeneratedRegex(@"^""(?:AppInit_DLLs|UserInitMprLogonScript|AutoRun|Load|Run|ImagePath|BootExecute|SCRNSAVE\.EXE)""=(?!""""$)|^""EnableLUA""=dword:0+$|^""(?:VBAWarnings|AccessVBOM)""=dword:0*1$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^""(?:AppInit_DLLs|UserInitMprLogonScript|AutoRun|Load|Run|ImagePath|BootExecute)""=(?:""[^""]|hex\()|^""EnableLUA""=dword:0+$|^""(?:VBAWarnings|AccessVBOM)""=dword:0*1$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StartsProgram();
 
     [GeneratedRegex(@"https?://[^\s""'<>]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -227,13 +228,20 @@ internal static partial class WindowsFile
     [GeneratedRegex(@"^[^=\n]{1,100}=", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex SettingName();
 
+    /// <summary>A picture in a program does not start it. The address of a picture on another computer stays.</summary>
+    [GeneratedRegex(@"^((?:Icon\w*|LocalizedResourceName|InfoTip|DisplayName|BrandImage|Logo)[ ]*=[ ]*(?:\\\\[^\n]*)?)[^\n]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex IconSetting();
+
     [GeneratedRegex(@"^\s*<\?xml[^>]{0,200}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WithoutDeclaration();
 
     [GeneratedRegex(@"\b(?:java|vb)script:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScriptAddress();
 
-    /// <summary>The rest of a line behind the beginning of a formula. Which sign ends the cell depends on the computer.</summary>
-    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""?[=+\-@][^\n]{1,4000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    /// <summary>
+    /// The rest of a line behind the beginning of a formula, because it depends on the computer which sign ends the cell.
+    /// In quotes, a cell can have several lines. Tables of a web page have an element around it.
+    /// </summary>
+    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""[=+\-@][^""]{1,4000}|(?<=^|[,;\t]|<t[dh][^<>\n]{0,500}>)[ ]{0,20}""?[=+\-@][^\n<]{1,4000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex CalculatedCell();
 }

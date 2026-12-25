@@ -60,7 +60,7 @@ public sealed class HiddenContentTests
         var page = $"<base href='https://a.example/{new string('a', 1_000_000)}/'>{string.Concat(Enumerable.Repeat("<a href='x'>y</a>", 1900))}";
         var before = GC.GetAllocatedBytesForCurrentThread();
 
-        Assert.Equal(ThreatVerdict.Benign, Analyze("a.html", $"<!doctype html>{page}").Verdict);
+        Assert.Contains(Analyze("a.html", $"<!doctype html>{page}").Findings, f => f.Contains("more links") && AnalysisGap.IsIn(f));
         Assert.Contains(Analyze("a.eml", $"From: a@b.example\nTo: c@d.example\nSubject: x\nContent-Type: text/html\n\n{page}").Findings, f => f.Contains("more links") && AnalysisGap.IsIn(f));
 
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 300_000_000);

@@ -231,6 +231,38 @@ public sealed class LegacyOfficeTests
     public void DocumentAsText_IsReadLikeADocument(string name, string content, string rule) =>
         Assert.Contains(Analyze(name, Encoding.ASCII.GetBytes(content)).MatchedRules, r => r.RuleId == rule);
 
+    /// <summary>The address in a field does not need quotes, and a picture is loaded without a click.</summary>
+    [Theory]
+    [InlineData(@"INCLUDEPICTURE ""\\\\files.sign-in.cfd\\share\\a.png"" \d", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE ""\\files.sign-in.cfd\a.png""", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE \d \\files.sign-in.cfd\\a.png", ThreatVerdict.Suspicious)]
+    [InlineData(@"LINK Excel.Sheet.8 \\files.sign-in.cfd\\a.xls ""A1"" \a", ThreatVerdict.Suspicious)]
+    [InlineData(@"HYPERLINK \o ""a tip"" ""\\files.sign-in.cfd\\a""", ThreatVerdict.Unknown)]
+    [InlineData(@"HYPERLINK \\files.sign-in.cfd\\a", ThreatVerdict.Unknown)]
+    [InlineData(@"HYPERLINK \l ""a bookmark""", ThreatVerdict.Benign)]
+    [InlineData(@"INCLUDEPICTURE ""C:\\pictures\\a.png""", ThreatVerdict.Benign)]
+    public void ShareInAField_IsFound(string field, ThreatVerdict verdict)
+    {
+        var xml = $"<w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:p><w:instrText>{field}</w:instrText></w:p></w:wordDocument>";
+        var rtf = $"{{\\rtf1 {{\\field{{\\*\\fldinst {field.Replace(@"\", @"\\", StringComparison.Ordinal)}}}}}}}";
+
+        Assert.All([("a.doc", xml), ("a.rtf", rtf)], ((string Name, string Content) file) =>
+        {
+            var result = Analyze(file.Name, Encoding.ASCII.GetBytes(file.Content));
+            Assert.Equal((verdict, verdict == ThreatVerdict.Suspicious), (result.Verdict, result.MatchedRules.Any(r => r.RuleId == "NL-YARA-022")));
+        });
+    }
+
+    /// <summary>Office installs the program that a property of the document names.</summary>
+    [Fact]
+    public void RemoteAddIn_IsFound()
+    {
+        static StaticArtifactAnalysisResult With(string location) => Analyze("a.xml", Encoding.ASCII.GetBytes($"<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><property name='_AssemblyLocation'><lpwstr>{location}</lpwstr></property></p:package>"));
+
+        Assert.Contains(With("https://files.sign-in.cfd/a.vsto|4712").MatchedRules, r => r.RuleId == "NL-YARA-016");
+        Assert.Equal(ThreatVerdict.Benign, With("a.vsto|vstolocal").Verdict);
+    }
+
     [Fact]
     public void TemplateOnTheOwnComputer_IsNothingUnusual() =>
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.doc", @"<w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docPr><w:attachedTemplate w:val='C:\Templates\Normal.dot'/></w:docPr></w:wordDocument>"u8.ToArray()).Verdict);

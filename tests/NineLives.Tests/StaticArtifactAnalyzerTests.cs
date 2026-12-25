@@ -174,7 +174,8 @@ public sealed class StaticArtifactAnalyzerTests
         // Windows allows nearly every character in a name
         Assert.All(["Invoice #12.js", "Ana's notes.hta", "\u8BF7\u6C42.library-ms", "a%1.scr"], name =>
             Assert.Contains(Analyze("a.one", Section($"\0{name}\0", Embedded(script))).MatchedRules, r => r.RuleId == "NL-YARA-017"));
-        Assert.Contains(Analyze("a.one", Section("\0HYPERLINK \"file://files.sign-in.cfd/a\"\0")).MatchedRules, r => r.RuleId == "NL-YARA-022");
+        Assert.Contains(Analyze("a.one", Section("\0HYPERLINK \"file://files.sign-in.cfd/a\"\0")).Findings, f => f.Contains("files.sign-in.cfd") && AnalysisGap.IsIn(f));
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.one", Section("\0anna@contoso.com\0www.contoso.com\0We use Node.js\0run.cmd\0")).Verdict);
         Assert.Contains(Analyze("a.one", Section("\0no name\0", Embedded("hello"u8.ToArray()))).Findings, AnalysisGap.IsIn);
 
         // It is not known which of the names belongs to which file when there are more of them
@@ -281,6 +282,15 @@ public sealed class StaticArtifactAnalyzerTests
 
         Assert.NotEqual(ThreatVerdict.Benign, result.Verdict);
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://files.sign-in.cfd/run.php?id=4711");
+    }
+
+    /// <summary>Text on a page that shows code is no code.</summary>
+    [Fact]
+    public void MarkupThatIsShown_IsNoMarkup()
+    {
+        const string book = "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='x'><p>A form has the element &lt;input type=\"password\"&gt; and a target such as &lt;form action=\"https://files.example.org/\"&gt;. Scripts begin with &lt;script&gt;.</p></html>";
+
+        Assert.All(["a.xhtml", "a.xml"], name => Assert.Equal(ThreatVerdict.Benign, Analyze(name, Encoding.ASCII.GetBytes(book)).Verdict));
     }
 
     /// <summary>Program code and notes can mention the marks of Office files.</summary>

@@ -92,7 +92,7 @@ Used only when `Kasm__Enabled=false`:
 | `Defender__Enabled` | `false` | Enables [Defender XDR](/integrations/defender) hunting and blocking with the Sentinel identity. |
 | `Defender__HuntLookbackDays` | `30` | How far back to search (clamped `1–30`, the advanced hunting retention period). |
 | `Defender__IndicatorExpiryDays` | `30` | Days until a block expires (clamped `1–365`). |
-| `Defender__ProtectedDomains__0` *(list)* | `[]` | Your own domains. They and their subdomains are never blocked in Defender, published to Sentinel or exported as STIX, even when Defender is disabled. |
+| `Defender__ProtectedDomains__0` *(list)* | `[]` | Your own domains. They and their subdomains are never blocked in Defender, published to Sentinel or exported as STIX, even when Defender is disabled. The file analysis also uses them to tell your own file and Remote Desktop servers from those of an attacker. |
 | `Storage__SqliteConnectionString` | `Data Source=/data/ninelives.db;Cache=Shared` | SQLite WAL store for cases, chambers, and hash-chained audit ledger. |
 | `Storage__AuditLogExportPath` | `/data/audit.jsonl` | Optional local append-only JSONL copy of the ledger. Set it to an empty value to turn it off. |
 | `Storage__RetentionDays` | `90` | Advisory only. NineLives never deletes cases, chambers or audit entries automatically. |

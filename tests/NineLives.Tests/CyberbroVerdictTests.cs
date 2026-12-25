@@ -113,7 +113,7 @@ public sealed class CyberbroVerdictTests
             ("/api/is_analysis_complete/a1", 5) => """{"complete":false}""",
             ("/api/is_analysis_complete/a1", _) => """{"complete":true}""",
             _ => """[{"observable":"a.example","threatfox":{"count":1,"malware_printable":["Lumma"]}}]"""
-        });
+        }, emptyResultGraceMs: 8000);
 
         Assert.Equal((true, ThreatVerdict.Malicious), (report.Completed, report.Verdict));
     }
@@ -139,13 +139,14 @@ public sealed class CyberbroVerdictTests
     }
 
     /// <param name="answer">Answers a request after the submission, or null for "not found".</param>
-    private static Task<CyberbroAnalysisReport> LookUpAsync(Func<string, string?> answer) =>
+    /// <param name="emptyResultGraceMs">How long an empty result is not believed. Short where the test waits for the end of it.</param>
+    private static Task<CyberbroAnalysisReport> LookUpAsync(Func<string, string?> answer, int emptyResultGraceMs = 300) =>
         new CyberbroClient(
             new Upstream(request => request.Method == HttpMethod.Post ? """{"analysis_id":"a1"}""" : answer(request.RequestUri!.AbsolutePath)),
             new IocExtractor(),
             Options.Create(new CyberbroOptions { BaseUrl = "http://cyberbro.test", PollIntervalMs = 100, TimeoutSeconds = 10 }),
             NullLogger<CyberbroClient>.Instance)
-        { EmptyResultGrace = TimeSpan.FromMilliseconds(300) }.AnalyzeAsync("a.example.com");
+        { EmptyResultGrace = TimeSpan.FromMilliseconds(emptyResultGraceMs) }.AnalyzeAsync("a.example.com");
 
     private sealed class Upstream(Func<HttpRequestMessage, string?> answer) : HttpMessageHandler, IHttpClientFactory
     {

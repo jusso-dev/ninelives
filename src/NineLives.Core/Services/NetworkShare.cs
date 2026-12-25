@@ -115,7 +115,8 @@ internal static partial class NetworkShare
     [GeneratedRegex(@"^\?\?[\\/]+UNC[\\/]+([^\\/\s""'<>|]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ObjectManager();
 
-    [GeneratedRegex(@"^(?:[A-Za-z][:|]|%)", RegexOptions.CultureInvariant)]
+    /// <summary>A letter, or a variable that can only stand for one. In front of more, it is a part of the name.</summary>
+    [GeneratedRegex(@"^(?:[A-Za-z][:|]|%[^%]*%?$)", RegexOptions.CultureInvariant)]
     private static partial Regex LocalDrive();
 
     /// <summary>Finds the addresses in a text.</summary>

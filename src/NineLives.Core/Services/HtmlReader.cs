@@ -12,7 +12,7 @@ internal sealed record HtmlLink(string Target, string Text);
 
 /// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
 /// <param name="HasMoreLinks">There are more links than are read, or it is not known where they lead.</param>
-/// <param name="Shares">Files on other computers that the page links to or loads.</param>
+/// <param name="Shares">Files on other computers that the page loads.</param>
 /// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
 internal sealed record HtmlContents(
     string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, bool HasMoreLinks = false);
@@ -100,7 +100,8 @@ internal static partial class HtmlReader
             }
 
             var tag = Tag.Read(html, tagStart + 1, out position);
-            shares.AddRange(tag.Attributes.Where(a => a.Key is "href" or "src" or "background" or "xlink:href" or "data" or "poster" && shares.Count < MaxShares && NetworkShare.IsShare(a.Value, isPage: true)).Select(a => a.Value));
+            hasMoreLinks |= shares.Count >= MaxShares;
+            shares.AddRange(tag.Name is "a" or "area" ? [] : tag.Attributes.Where(a => a.Key is "href" or "src" or "background" or "xlink:href" or "data" or "poster" && shares.Count < MaxShares && NetworkShare.IsShare(a.Value, isPage: true)).Select(a => a.Value));
             switch (tag.Name)
             {
                 case "a" or "area":
@@ -137,6 +138,7 @@ internal static partial class HtmlReader
                 case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
                     var destination = content[(url + 4)..].Trim('\'', '"', ' ');
                     Add(destination, string.Empty);
+                    shares.AddRange(NetworkShare.IsShare(destination, isPage: true) ? [destination] : []);
                     if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) && !inNoScript)
                     {
                         refresh ??= PageInspector.ReadRefresh(content);
@@ -158,7 +160,7 @@ internal static partial class HtmlReader
         return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, hasMoreLinks);
     }
 
-    [GeneratedRegex(@"\burl\(\s*[""']?([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\burl\(\s*[""']?|@import\s+[""']|\bsrcset\s*=\s*[""']?\s*)([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleAddress();
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>

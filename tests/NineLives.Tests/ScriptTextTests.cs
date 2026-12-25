@@ -16,7 +16,7 @@ public sealed class ScriptTextTests
     [InlineData("set a=msh\nset b=ta\n%a%%b% x", "mshta x")]
     [InlineData("set \"a=msh ta\"\necho %a%", "echo msh ta")]
     [InlineData("SET x=abcdefgh\necho %X:~1,3% %x:~-2% %x:~2,-3% %x:cd=-%", "echo bcd gh cde ab-efgh")]
-    [InlineData("set a=1\n(set b=%a%2)\necho !b!", "echo 12)")]
+    [InlineData("set a=1\n(set b=%a%2)\necho !b!", "echo 12")]
     [InlineData("%ComSpec:~-7,3% /c x", "cmd /c x")]
     [InlineData("msh^\r\nta x", "mshta x")]
     [InlineData("ms%zq%hta x", "mshta x")]
@@ -25,6 +25,9 @@ public sealed class ScriptTextTests
     [InlineData("set a=mshta\n%~dp0%a% %1 %%x %*", "%~dp0mshta %1 %x %*")]
     [InlineData("if 1==1 set a=mshta\n%a% %USERNAME%", "mshta %USERNAME%")]
     [InlineData("set a=xxmshta\n%a:*xx=% y", "mshta y")]
+    [InlineData("set b=ta\ncall set a=msh%%b%%\n%a% x", "mshta x")]
+    [InlineData("set a=mshta>nul\n%a% x", "mshta x")]
+    [InlineData("cmd /v /c \"set a=msh&&set b=ta&&!a!!b! x\"", "cmd /v /c \"set a=msh&&set b=ta&&mshta x\"")]
     [InlineData("set a=%a%%a%\necho %unknown% [%a:~9999,1%]", "echo  []")]
     public void CommandLine_IsPutTogether(string script, string lastLine) =>
         Assert.Equal(lastLine, ScriptText.Read(script, isBatch: true, isPowerShell: false).Text.Split('\n')[^1]);

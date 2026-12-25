@@ -44,9 +44,11 @@ public sealed partial class StaticArtifactAnalyzer
         links.AddRange(rich.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }));
 
         // Anyone can write a recipient into an email, so a file on a server of theirs is only something that was not read
+        // All of them have to be in one organisation, so an additional one does not help
         var recipients = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}").Select(m => PhishingInspector.GetRegistrableDomain(DomainOf(m.Value))).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAttachments).ToList();
-        var shares = html.Shares.Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))
-            .Concat(rich.Links.Select(l => l.Target).Concat(rich.Listing.Split('\n').Where(l => l.StartsWith(OfficeText.FieldTarget, StringComparison.Ordinal)).Select(l => l[OfficeText.FieldTarget.Length..])).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
+        recipients = recipients.Count == 1 ? recipients : [];
+        var shares = html.Shares.Concat(html.Links.Select(l => l.Target)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))
+            .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication).ToList(), []))

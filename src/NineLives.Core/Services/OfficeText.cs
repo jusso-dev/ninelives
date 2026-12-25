@@ -23,8 +23,11 @@ internal static partial class OfficeText
     /// <summary>The same from a server of the organisation, which is only not part of the document.</summary>
     public const string Internal = "internal ";
 
-    /// <summary>The line for the address in a field that shows a link, a picture or another document.</summary>
-    public const string FieldTarget = "address in a field: ";
+    /// <summary>The line for an address that is loaded when the document is shown.</summary>
+    public const string LoadedAddress = "address that is loaded: ";
+
+    /// <summary>The line for an address that is opened with a click.</summary>
+    public const string LinkedAddress = "address of a link: ";
 
     /// <summary>The line for an ActiveX control. Its settings are in a form that only the control itself understands.</summary>
     public const string Control = "object class: control ";
@@ -144,6 +147,11 @@ internal static partial class OfficeText
                         ReadAttributes(reader, listing, text);
                         break;
 
+                    case XmlNodeType.Text when AddIn().Match(reader.Value) is { Success: true } addIn && RtfDocument.IsRemote(addIn.Groups[1].Value):
+                        // A property of the document names a program that Office installs when it is opened
+                        AddTarget("addIn", addIn.Groups[1].Value, listing, budget);
+                        break;
+
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
                         (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
                         break;
@@ -185,6 +193,11 @@ internal static partial class OfficeText
             : RtfDocument.IsRemote(target) ? External
             : "local ";
         listing.Append(place).Append(ArchiveInspector.Printable(kind)).Append(": ").Append(ArchiveInspector.Printable(target)).Append('\n');
+        if (NetworkShare.IsShare(target))
+        {
+            // Excel asks before it reads another workbook, and a link needs a click
+            listing.Append(kind is "hyperlink" or "externalLinkPath" ? LinkedAddress : LoadedAddress).Append(ArchiveInspector.Printable(target)).Append('\n');
+        }
     }
 
     private static void AddRelationship(XmlReader reader, StringBuilder listing, StringBuilder targets, AnalysisBudget budget)
@@ -235,10 +248,13 @@ internal static partial class OfficeText
         }
 
         var instruction = field.ToString();
-        if (listing.Length <= MaxListing && LoadingField().Match(instruction) is { Success: true } loading)
+        if (listing.Length <= MaxListing && FieldAddress().Match(instruction) is { Success: true } target)
         {
-            // A backslash is written twice in the command of a field
-            listing.Append(FieldTarget).Append(ArchiveInspector.Printable(loading.Groups[1].Value.Replace(@"\\", @"\", StringComparison.Ordinal))).Append('\n');
+            // A backslash is written twice in the command of a field, but not everyone does
+            var written = target.Groups["address"].Value;
+            var address = written.Replace(@"\\", @"\", StringComparison.Ordinal);
+            address = NetworkShare.IsShare(address) ? address : written;
+            listing.Append(target.Groups["link"].Success ? LinkedAddress : LoadedAddress).Append(ArchiveInspector.Printable(address)).Append('\n');
         }
 
         if (listing.Length <= MaxListing && DdeField().IsMatch(instruction))
@@ -271,8 +287,15 @@ internal static partial class OfficeText
     [GeneratedRegex(@"(?<![\w.|])[A-Za-z_][\w.\\:]{0,60}'?\|(?:'[^'\n]{0,1000}'|[^\s'|,;!""]{1,200})!|\bDDE\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DdeFormula();
 
-    [GeneratedRegex(@"^\s*(?:INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|HYPERLINK|LINK|RD)\b[^""]{0,200}""?([^""\n]{3,1000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex LoadingField();
+    /// <summary>
+    /// A field with an address, in quotes or as one word. The switches in front of it can have a value of their own, and a
+    /// linked object has its class there.
+    /// </summary>
+    [GeneratedRegex(@"^\s*(?>(?<link>HYPERLINK)|INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|RD|LINK\s+[^\s""\\]{1,200})(?>\s+\\[A-Za-z](?=\s)(?:\s+""[^""]*""(?=\s+\S))?)*\s+(?:""(?<address>[^""\n]{3,2000})|(?<address>[^\s""]{3,2000}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FieldAddress();
+
+    [GeneratedRegex(@"^\s*(\S{5,1000}\.vsto)(?:\||\s*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AddIn();
 
     [GeneratedRegex(@"^\W*DDE(?:AUTO)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DdeField();
