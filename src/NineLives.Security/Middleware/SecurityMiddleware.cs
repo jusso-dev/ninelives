@@ -621,7 +621,8 @@ public sealed class CsrfOriginValidationMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!IsUnsafeMethod(context.Request.Method) ||
+        var isForeignRead = IsForeignRead(context.Request);
+        if ((!IsUnsafeMethod(context.Request.Method) && !isForeignRead) ||
             IsExemptPath(context.Request.Path) ||
             HasNonCookieApiAuthentication(context.Request))
         {
@@ -644,7 +645,7 @@ public sealed class CsrfOriginValidationMiddleware
             return;
         }
 
-        if (HasValidCsrfProof(context))
+        if (!isForeignRead && HasValidCsrfProof(context))
         {
             await _next(context);
             return;
@@ -658,7 +659,7 @@ public sealed class CsrfOriginValidationMiddleware
 
         var payload = new ErrorResponse(
             Error: "CsrfValidationFailed",
-            Message: "Cross-origin state-changing request rejected. Provide a matching Origin, Sec-Fetch-Site: same-origin, or X-Requested-With: NineLives header.",
+            Message: isForeignRead ? "Another site has sent the browser here. Open the console and try again." : "Cross-origin state-changing request rejected. Provide a matching Origin, Sec-Fetch-Site: same-origin, or X-Requested-With: NineLives header.",
             CorrelationId: context.TraceIdentifier);
 
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
@@ -667,6 +668,15 @@ public sealed class CsrfOriginValidationMiddleware
 
         await context.Response.Body.WriteAsync(jsonBytes, context.RequestAborted);
     }
+
+    /// <summary>
+    /// True when another site sends the browser to the API. It cannot see the answer, but exports are recorded in the audit
+    /// log, in the name of whoever is signed in. Links to cases do not go there.
+    /// </summary>
+    private static bool IsForeignRead(HttpRequest request) =>
+        !IsUnsafeMethod(request.Method) &&
+        request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) &&
+        request.Headers["Sec-Fetch-Site"].ToString().Trim().ToLowerInvariant() is "cross-site" or "same-site";
 
     private static bool IsUnsafeMethod(string method) =>
         HttpMethods.IsPost(method) ||

@@ -23,7 +23,7 @@ When you navigate to NineLives without a valid session cookie, the portal displa
 When unauthenticated:
 - All SOC workspace sections (`soc-workspace`, `triage-card`, `sample-card`, `chambers-card`, `cases-card`, `audit-card`, `rbac-card`) remain hidden in the DOM and contain zero fetched data.
 - `/healthz` reports `activeChambers: 0` to unauthenticated callers to avoid leaking operational volume.
-- Direct requests to `/api/v1/cases`, `/api/v1/chambers`, `/api/v1/audit`, `/api/v1/rbac/me`, `/api/v1/rbac/matrix`, `/cyberbro`, and `/metrics` (when `RequireAuthForMetrics=true`) fail closed with **HTTP `401 Unauthorized`**.
+- Direct requests to `/api/v1/cases`, `/api/v1/chambers`, `/api/v1/audit`, `/api/v1/rbac/me`, `/api/v1/rbac/matrix`, `/cyberbro`, and `/metrics` (unless `RequireAuthForMetrics=false`) fail closed with **HTTP `401 Unauthorized`**.
 
 ## Authentication Methods Supported
 

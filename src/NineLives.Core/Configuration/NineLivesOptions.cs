@@ -14,7 +14,7 @@ public sealed class NineLivesSecurityOptions
     public string ChamberCookieName { get; set; } = "__Host-ninelives_chamber";
     public int SessionTtlMinutes { get; set; } = 480;
     public bool RequireHttpsCookies { get; set; } = true;
-    public bool RequireAuthForMetrics { get; set; } = false;
+    public bool RequireAuthForMetrics { get; set; } = true;
     public List<string> TrustedProxyCidrs { get; set; } = ["127.0.0.1/32", "::1/128", "10.219.1.0/28"];
 
     /// <summary>

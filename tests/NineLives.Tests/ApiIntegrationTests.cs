@@ -35,8 +35,7 @@ public sealed class ApiIntegrationTests : IClassFixture<ApiIntegrationTests.Nine
     [Theory]
     [InlineData("/healthz")]
     [InlineData("/readyz")]
-    [InlineData("/metrics")]
-    public async Task HealthReadyAndMetricsEndpoints_Return200WithHardenedSecurityHeaders(string path)
+    public async Task HealthAndReadyEndpoints_Return200WithHardenedSecurityHeaders(string path)
     {
         using var client = CreateIsolatedClient();
 
@@ -47,6 +46,17 @@ public sealed class ApiIntegrationTests : IClassFixture<ApiIntegrationTests.Nine
         Assert.Equal("DENY", GetSingleHeader(response, "X-Frame-Options"));
         Assert.Contains("default-src 'self'", GetSingleHeader(response, "Content-Security-Policy"));
         Assert.Contains("max-age=", GetSingleHeader(response, "Strict-Transport-Security"));
+    }
+
+    /// <summary>How many cases wait and whether the audit log is intact is nobody else's business.</summary>
+    [Fact]
+    public async Task Metrics_NeedASignInUnlessASettingSaysOtherwise()
+    {
+        using var client = CreateIsolatedClient();
+
+        using var response = await client.GetAsync("/metrics");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Theory]

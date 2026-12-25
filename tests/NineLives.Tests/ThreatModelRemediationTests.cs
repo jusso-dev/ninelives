@@ -285,6 +285,21 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
             using var resp = await client.SendAsync(apiKeyReq);
             Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
         }
+
+        // 5. Another site cannot send the browser to the API either: exports are recorded in the name of the analyst
+        foreach (var (site, path, allowed) in new[]
+        {
+            ("cross-site", "/api/v1/cases", false), ("same-site", "/api/v1/cases", false), ("same-origin", "/api/v1/cases", true),
+            ("none", "/api/v1/cases", true), ("cross-site", "/cases/CASE-1", true)
+        })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("Cookie", sessionCookie);
+            request.Headers.Add("Sec-Fetch-Site", site);
+
+            using var resp = await client.SendAsync(request);
+            Assert.True(allowed == (resp.StatusCode != HttpStatusCode.Forbidden), $"{site} {path}: {resp.StatusCode}");
+        }
     }
 
     // =========================================================================

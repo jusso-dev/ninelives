@@ -15,7 +15,7 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `ChamberCookieName` | `__Host-ninelives_chamber` | Encrypted short-lived chamber access cookie issued during `/token` and `/authorize`. |
 | `SessionTtlMinutes` | `480` | Authenticated user session lifetime in minutes (clamped `5–1440`, default 8 hours). |
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
-| `RequireAuthForMetrics` | `false` *(code default)* / `true` *(recommended)* | When `true`, `/metrics` requires `audit:read` authentication (`TM-06`). |
+| `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
 | `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). |
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |

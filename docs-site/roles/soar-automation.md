@@ -28,7 +28,7 @@ An automated SOAR playbook or compromised Logic App API key should **never** be 
 | `enrich:cyberbro` | Submit extracted incident IoCs to the internal Cyberbro CTI engine. |
 | `artifacts:analyze` | Run in-memory static analysis on suspicious attachments forwarded by playbooks. |
 | `chambers:read`, `chambers:launch`, `chambers:burn` | Pre-provision ephemeral browser chambers for high-severity incidents and tear them down programmatically. |
-| `audit:read` | Verify audit chain health and scrape Prometheus `/metrics` when `RequireAuthForMetrics=true`. |
+| `audit:read` | Verify audit chain health and scrape Prometheus `/metrics`. |
 
 ## Authentication Modes for `SoarAutomation`
 
