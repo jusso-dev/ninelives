@@ -1242,20 +1242,18 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return false;
         }
 
-        var claimsBenignDocOrMedia =
-            ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".doc", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".docx", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".xls", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".xlsx", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".png", StringComparison.OrdinalIgnoreCase);
-
-        if (!claimsBenignDocOrMedia)
+        // A page named like one is what it says, and only a program is not
+        var isPage = ext is ".html" or ".htm" or ".svg" or ".xhtml";
+        var claimsToBeHarmless = isPage || ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".ppt" or ".pptx" or ".rtf" or ".odt" or ".ods" or ".odp" or ".txt" or ".csv" or ".one" or ".eml" or ".msg" or ".ics" or ".vcf" or
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" or ".tif" or ".tiff" or ".heic" or ".ico" or ".mp3" or ".m4a" or ".wav" or ".mp4" or ".mov" or ".avi" or ".mkv" or ".zip" or ".7z" or ".rar" or ".gz" or ".tar";
+        if (!claimsToBeHarmless)
         {
             return false;
+        }
+
+        if (isPage)
+        {
+            return detectedType.Contains("Executable", StringComparison.Ordinal) || detectedType == LnkType;
         }
 
         return detectedType.Contains("Executable", StringComparison.OrdinalIgnoreCase) ||

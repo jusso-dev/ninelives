@@ -233,6 +233,23 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Contains("\"authenticated\":true", await browser.GetStringAsync("/api/v1/auth/status"));
+        if (index is "")
+        {
+            // The user must not read there that everything has ended
+            Assert.EndsWith("status:Requester", Decode(response.Headers.Location!, "SAMLResponse").Descendants(Saml2ServiceProvider.SamlpNamespace + "StatusCode").Single().Attribute("Value")!.Value);
+        }
+    }
+
+    [Fact]
+    public async Task IndexThatIsTheNameOfTheUser_IsNotUsed()
+    {
+        using var browser = Browser();
+        using var attacker = Browser();
+        using var signedIn = await PostResponseAsync(browser, await StartAsync(browser), sessionIndex: "ana@contoso.example");
+
+        using var response = await SendLogoutRequestAsync(attacker, IdentityProvider, "ana@contoso.example", isForm: false);
+
+        Assert.Contains("\"authenticated\":true", await browser.GetStringAsync("/api/v1/auth/status"));
     }
 
     /// <summary>Anyone can send these. The last one stands for 100 MB of text.</summary>

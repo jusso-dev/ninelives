@@ -146,7 +146,9 @@ public sealed class CyberbroClient : ICyberbroClient
                 {
                     if (report.SubmittedIndicators.Count > 0)
                     {
-                        return report with { SkippedIndicatorCount = Math.Max(0, indicators.Count - MaxIndicators) };
+                        // It also keeps no entry for one whose lookup crashed
+                        var answered = report.SubmittedIndicators.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        return report with { SkippedIndicatorCount = indicators.Count(i => !answered.Contains(i)) };
                     }
 
                     emptySince ??= DateTimeOffset.UtcNow;

@@ -1,0 +1,189 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>What the documentation says and the service once did not do.</summary>
+public sealed class DocumentedBehaviourTests
+{
+    private const string ApiKey = "documented-behaviour-0123456789abcdef";
+
+    [Fact]
+    public async Task Refusals_AreInTheLedger()
+    {
+        using var factory = new ApiFactory();
+        using var viewer = await SignInAsync(factory, NineLivesRoles.SocViewer);
+        using var stranger = factory.CreateClient();
+        stranger.DefaultRequestHeaders.Add("X-Api-Key", "guessed");
+
+        using var denied = await viewer.PostAsJsonAsync("/api/v1/cases", new CreateCaseRequest("a", null, null, null), NineLivesJsonContext.Default.CreateCaseRequest);
+        using var rejected = await stranger.GetAsync("/api/v1/cases");
+        using var anonymous = await factory.CreateClient().GetAsync("/api/v1/cases");
+
+        Assert.Equal([HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized], new[] { denied, rejected, anonymous }.Select(r => r.StatusCode));
+        var entries = await EntriesAsync(factory, "auth.", expected: 2);
+        Assert.Equal(
+            [("auth.permission.denied", "ana@contoso.example", "cases:create", "Denied"), ("auth.api_key.rejected", "anonymous", "cases:read", "Denied")],
+            entries.Where(e => e.Outcome == "Denied").OrderBy(e => e.SequenceId).Select(e => (e.Action, e.Actor, e.ResourceId, e.Outcome)));
+    }
+
+    /// <summary>A link to an address inside the network arrives in emails and incidents, and seldom in the form for one address.</summary>
+    [Fact]
+    public async Task BlockedLinksOfACase_AreInTheLedger()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+
+        var created = await CreateAsync(analyst, new CreateCaseRequest("a", "http://10.1.1.1/a and http://192.168.7.7/share", null, null) { RunCyberbro = false });
+        var email = $"From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n<a href=\"http://10.2.2.2/a\">Plan</a>";
+        using var analysed = await analyst.PostAsJsonAsync(
+            "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("a.eml", Encoding.UTF8.GetBytes(email), null) { RunCyberbroHashLookup = false }, NineLivesJsonContext.Default.AnalyzeSampleRequest);
+
+        analysed.EnsureSuccessStatusCode();
+        var entries = await EntriesAsync(factory, "phishing.inspect.blocked_ssrf", expected: 3);
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(2, entries.Count(e => e.ResourceId == created.CaseId));
+        Assert.All(["http://10.1.1.1/a", "http://192.168.7.7/share", "http://10.2.2.2/a"], url => Assert.Contains(entries, e => e.DetailsJson.Contains(url, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task FailedLaunch_NamesTheCaseThatWasStored()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+
+        using var response = await analyst.PostAsJsonAsync(
+            "/api/v1/cases", new CreateCaseRequest("a", null, "http://10.1.1.1/a", null) { RunCyberbro = false, LaunchDetonationChamber = true }, NineLivesJsonContext.Default.CreateCaseRequest);
+        var error = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var stored = await analyst.GetAsync($"/api/v1/cases/{error!.CaseId}");
+        Assert.Equal(HttpStatusCode.OK, stored.StatusCode);
+    }
+
+    [Fact]
+    public async Task SwitchedOffSignIn_AcceptsNoResponse()
+    {
+        using var factory = new ApiFactory(("Saml2:Enabled", "false"), ("Saml2:AllowIdpInitiated", "true"));
+        using var client = factory.CreateClient();
+
+        using var response = await client.PostAsync("/saml/acs", new FormUrlEncodedContent([new("SAMLResponse", "PGEvPg==")]));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    /// <summary>Whoever names the services that may see an indicator does not want the others to see it as well.</summary>
+    [Fact]
+    public void ListsInTheConfiguration_ReplaceTheDefaults()
+    {
+        using var configured = new ApiFactory(("Cyberbro:DefaultEngines:0", "reverse_dns"), ("Security:TrustedProxyCidrs:0", "10.9.0.0/24"), ("Security:TrustedProxyCidrs:1", ""));
+        using var plain = new ApiFactory();
+
+        Assert.Equal(["reverse_dns"], configured.Services.GetRequiredService<IOptions<CyberbroOptions>>().Value.DefaultEngines);
+        Assert.Equal(["10.9.0.0/24"], configured.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.TrustedProxyCidrs);
+        Assert.Equal(8, plain.Services.GetRequiredService<IOptions<CyberbroOptions>>().Value.DefaultEngines.Count);
+        Assert.Equal(3, plain.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.TrustedProxyCidrs.Count);
+    }
+
+    [Fact]
+    public async Task ParameterThatCannotBeRead_IsExplained()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+
+        foreach (var (method, path, status, name) in new[]
+        {
+            (HttpMethod.Get, "/api/v1/audit?limit=abc", HttpStatusCode.BadRequest, "InvalidRequest"),
+            (HttpMethod.Get, "/api/v1/nothing", HttpStatusCode.NotFound, "NotFound"),
+            (HttpMethod.Put, "/api/v1/cases", HttpStatusCode.MethodNotAllowed, "MethodNotAllowed")
+        })
+        {
+            using var request = new HttpRequestMessage(method, path);
+            using var response = await analyst.SendAsync(request);
+            var error = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+
+            Assert.Equal((status, name), (response.StatusCode, error!.Error));
+            Assert.NotEmpty(error.CorrelationId!);
+        }
+    }
+
+    /// <summary>The same address leads somewhere else in every network, so nobody can use it as an indicator.</summary>
+    [Theory]
+    [InlineData(IocType.Url, "http://192.168.7.7/share")]
+    [InlineData(IocType.Url, "http://[::1]/a")]
+    [InlineData(IocType.Url, "http://intranet/x")]
+    [InlineData(IocType.Url, "http://fileserver.local/y")]
+    [InlineData(IocType.Domain, "fileserver.corp")]
+    public void AddressesInsideANetwork_AreNotPublished(IocType type, string value)
+    {
+        var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions()), Options.Create(new SentinelOptions()));
+
+        Assert.Equal("private or reserved address", policy.GetRefusal(new ExtractedIoc(type, value, value)));
+        Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, "https://files.sign-in.cfd/a", "https://files.sign-in.cfd/a")));
+        Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, "http://45.13.7.9/a", "http://45.13.7.9/a")));
+    }
+
+    private static async Task<InvestigationCase> CreateAsync(HttpClient client, CreateCaseRequest request)
+    {
+        using var response = await client.PostAsJsonAsync("/api/v1/cases", request, NineLivesJsonContext.Default.CreateCaseRequest);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+    }
+
+    /// <summary>Refusals are written after the answer, so the last one can take a moment.</summary>
+    private static async Task<List<AuditEntry>> EntriesAsync(ApiFactory factory, string action, int expected)
+    {
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        for (var tries = 0; ; tries++)
+        {
+            var found = (await store.GetAuditEntriesAsync(100)).Where(e => e.Action.StartsWith(action, StringComparison.Ordinal)).ToList();
+            if (found.Count(e => e.Outcome == "Denied") >= expected || tries == 50)
+            {
+                return found;
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
+    private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login", new DevLoginRequest("ana@contoso.example", null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
+        return client;
+    }
+
+    private sealed class ApiFactory(params (string Key, string Value)[] settings) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:EnableDevBootstrapAuth"] = "true",
+                ["Security:ApiKeys:0:Name"] = "soar",
+                ["Security:ApiKeys:0:Secret"] = ApiKey,
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation
+            }.Concat(settings.Select(s => KeyValuePair.Create(s.Key, (string?)s.Value)))));
+        }
+    }
+}

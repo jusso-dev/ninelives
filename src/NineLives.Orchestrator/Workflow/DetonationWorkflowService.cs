@@ -133,6 +133,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         investigationCase = investigationCase with { Severity = NormalizeSeverity(request.Severity, investigationCase.Verdict) };
 
         await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+        await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp).ConfigureAwait(false);
 
         if (request.LaunchDetonationChamber)
         {
@@ -152,6 +153,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             catch (Exception launchFailure)
             {
                 // The case is already stored, so it is audited even though the launch that followed it failed.
+                launchFailure.Data[ErrorResponse.CaseIdKey] = caseId;
                 try
                 {
                     await AuditCaseCreatedAsync(investigationCase, launchFailure.GetType().Name, actor, principal, sourceIp)
@@ -168,6 +170,26 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         await AuditCaseCreatedAsync(investigationCase, launchFailure: null, actor, principal, sourceIp).ConfigureAwait(false);
         return investigationCase;
+    }
+
+    /// <summary>A link to an address inside the network can be an attempt to reach it through NineLives, whoever sent the link.</summary>
+    private async Task AuditBlockedLinksAsync(string caseId, IEnumerable<PhishingInspectionResult> inspections, AuthenticatedPrincipal principal, string sourceIp)
+    {
+        // An attacker decides how many links an email has
+        const int maxEntries = 10;
+        foreach (var inspection in inspections.Where(i => i.BlockedReason is not null).Take(maxEntries))
+        {
+            await _store.AppendAuditAsync(
+                actor: ResolveActor(principal),
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: NormalizeSourceIp(sourceIp),
+                action: "phishing.inspect.blocked_ssrf",
+                resourceType: "Url",
+                resourceId: caseId,
+                outcome: "Denied",
+                detailsJson: JsonSerializer.Serialize(new Dictionary<string, string> { ["url"] = inspection.OriginalUrl, ["reason"] = inspection.BlockedReason! }, OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
+        }
     }
 
     private async Task AuditCaseCreatedAsync(
@@ -250,6 +272,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var caseId = investigationCase.CaseId;
         primaryTargetUrl ??= ResolvePrimaryUrl(null, investigationCase.ExtractedIocs);
         investigationCase = await TriageIncidentAsync(investigationCase, payload, primaryTargetUrl, actor).ConfigureAwait(false);
+        await AuditBlockedLinksAsync(caseId, investigationCase.PhishingInspections, principal, sourceIp).ConfigureAwait(false);
 
         if (payload.AutoLaunchDetonation)
         {
@@ -957,6 +980,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
 
+        await AuditBlockedLinksAsync(targetCaseId, inspections, principal, sourceIp).ConfigureAwait(false);
         await _store.AppendAuditAsync(
             actor: actor,
             actorRole: principal.PrimaryRole,

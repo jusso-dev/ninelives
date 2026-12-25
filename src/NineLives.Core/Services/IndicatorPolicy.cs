@@ -26,6 +26,7 @@ public sealed class IndicatorPolicy(
     {
         const string ownDomain = "belongs to your organisation";
         const string sharedPlatform = "shared platform your organisation depends on";
+        const string internalName = "private or reserved address";
 
         switch (ioc.Type)
         {
@@ -33,18 +34,20 @@ public sealed class IndicatorPolicy(
                 return null;
 
             case IocType.IpAddress:
-                return !IPAddress.TryParse(ioc.Value, out var address) || addressPolicy.IsBlockedIpAddress(address) ? "private or reserved address"
+                return !IPAddress.TryParse(ioc.Value, out var address) || addressPolicy.IsBlockedIpAddress(address) ? internalName
                     : PublicResolvers.Contains(address.ToString()) ? "public DNS resolver"
                     : null;
 
             case IocType.Domain:
                 return IsProtectedHost(ioc.Value) ? ownDomain
+                    : IsInternal(ioc.Value) ? internalName
                     : WellKnownDomains.IsUsedByMany(ioc.Value) ? sharedPlatform
                     : null;
 
             case IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri):
                 // A specific page on a shared platform is precise enough to act on; its root is not.
                 return IsProtectedHost(uri.SafeHost()) ? ownDomain
+                    : IsInternal(uri.SafeHost()) ? internalName
                     : WellKnownDomains.IsUsedByMany(uri.SafeHost()) && uri.AbsolutePath.Length <= 1 ? sharedPlatform
                     : null;
 
@@ -55,6 +58,10 @@ public sealed class IndicatorPolicy(
                 return "not an observable indicator";
         }
     }
+
+    /// <summary>The same addresses and names lead somewhere else in every network, and the inspection never opens them.</summary>
+    private bool IsInternal(string host) =>
+        IPAddress.TryParse(host, out var address) ? addressPolicy.IsBlockedIpAddress(address) : !NetworkShare.IsExternal($@"\\{host}\", []);
 
     public IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase)
     {

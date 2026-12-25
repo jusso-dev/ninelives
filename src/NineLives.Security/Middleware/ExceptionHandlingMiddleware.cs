@@ -27,6 +27,10 @@ public sealed class ExceptionHandlingMiddleware
         try
         {
             await _next(context);
+            if (context.Response is { StatusCode: >= 400, HasStarted: false, ContentType: null, ContentLength: null } && context.Request.Path.StartsWithSegments("/api"))
+            {
+                await WriteMissingBodyAsync(context);
+            }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -36,6 +40,27 @@ public sealed class ExceptionHandlingMiddleware
         {
             await WriteErrorAsync(context, ex);
         }
+    }
+
+    /// <summary>The framework answers with a number alone when a parameter, a path or a method is wrong.</summary>
+    private static Task WriteMissingBodyAsync(HttpContext context)
+    {
+        var (error, message) = context.Response.StatusCode switch
+        {
+            StatusCodes.Status400BadRequest => ("InvalidRequest", "The request body or parameters could not be read."),
+            StatusCodes.Status404NotFound => ("NotFound", "There is nothing at this address."),
+            StatusCodes.Status405MethodNotAllowed => ("MethodNotAllowed", $"This address does not support {(HttpMethods.IsGet(context.Request.Method) ? "GET" : "this method")}."),
+            StatusCodes.Status415UnsupportedMediaType => ("UnsupportedMediaType", "Send the body as application/json."),
+            _ => ("RequestFailed", "The request could not be answered.")
+        };
+        return WriteBodyAsync(context, new ErrorResponse(error, message, context.TraceIdentifier));
+    }
+
+    private static async Task WriteBodyAsync(HttpContext context, ErrorResponse error)
+    {
+        context.Response.ContentType = "application/json; charset=utf-8";
+        context.Response.ContentLength = null;
+        await context.Response.Body.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(error, NineLivesJsonContext.Default.ErrorResponse), CancellationToken.None);
     }
 
     private async Task WriteErrorAsync(HttpContext context, Exception exception)
@@ -74,12 +99,6 @@ public sealed class ExceptionHandlingMiddleware
 
         // Keep the headers already set by SecurityHeadersMiddleware; only replace the body.
         context.Response.StatusCode = statusCode;
-        context.Response.ContentType = "application/json; charset=utf-8";
-        context.Response.ContentLength = null;
-
-        var body = JsonSerializer.SerializeToUtf8Bytes(
-            new ErrorResponse(error, message, correlationId),
-            NineLivesJsonContext.Default.ErrorResponse);
-        await context.Response.Body.WriteAsync(body, CancellationToken.None);
+        await WriteBodyAsync(context, new ErrorResponse(error, message, correlationId) { CaseId = exception.Data[ErrorResponse.CaseIdKey] as string });
     }
 }

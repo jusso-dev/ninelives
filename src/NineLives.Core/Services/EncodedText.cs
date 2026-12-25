@@ -33,7 +33,7 @@ internal static partial class EncodedText
     {
         var all = new StringBuilder();
         var isComplete = true;
-        for (var layer = 0; layer < MaxLayers && text.Length > 0 && all.Length < MaxOutput; layer++)
+        for (var layer = 0; text.Length > 0 && all.Length < MaxOutput; layer++)
         {
             var decoded = new StringBuilder();
             JoinPieces(text, decoded);
@@ -45,6 +45,13 @@ internal static partial class EncodedText
             DecodeNumbers(text, decoded);
             DecodeBackwards(text, decoded);
             text = decoded.ToString();
+            if (layer == MaxLayers)
+            {
+                // Something is hidden even deeper
+                isComplete &= text.Length == 0;
+                break;
+            }
+
             all.Append(text);
         }
 

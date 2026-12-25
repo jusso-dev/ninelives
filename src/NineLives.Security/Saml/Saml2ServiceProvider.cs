@@ -193,7 +193,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         return AddressWith(opts.IdpSloUrl, "SAMLRequest", request.ToString(SaveOptions.DisableFormatting), relayState: null);
     }
 
-    public string? CreateLogoutResponse(string requestId, string? relayState)
+    public string? CreateLogoutResponse(string requestId, string? relayState, bool isDone)
     {
         const int maxState = 1000;
         var opts = _options.Value;
@@ -204,7 +204,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
 
         var response = LogoutMessage("LogoutResponse", opts);
         response.SetAttributeValue("InResponseTo", requestId);
-        response.Add(new XElement(SamlpNamespace + "Status", new XElement(SamlpNamespace + "StatusCode", new XAttribute("Value", StatusSuccessUri))));
+        response.Add(new XElement(SamlpNamespace + "Status", new XElement(SamlpNamespace + "StatusCode", new XAttribute("Value", isDone ? StatusSuccessUri : "urn:oasis:names:tc:SAML:2.0:status:Requester"))));
         return AddressWith(opts.IdpSloUrl, "SAMLResponse", response.ToString(SaveOptions.DisableFormatting), relayState?.Length <= maxState ? relayState : null);
     }
 
@@ -649,7 +649,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             NotOnOrAfterUtc: effectiveNotOnOrAfter)
         {
             NameIdFormat = format?.Length is > 0 and <= 256 ? format : null,
-            SessionIndex = IsUsableIndex(sessionIndex) ? sessionIndex : null
+            SessionIndex = IsUsableIndex(sessionIndex) && sessionIndex != nameId && sessionIndex != email ? sessionIndex : null
         };
     }
 

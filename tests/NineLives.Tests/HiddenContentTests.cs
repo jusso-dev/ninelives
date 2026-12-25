@@ -300,6 +300,16 @@ public sealed class HiddenContentTests
     }
 
     [Fact]
+    public void TextThatIsEncodedMoreOftenThanItIsDecoded_IsNotBenign()
+    {
+        string Encode(string text, int times) => times == 0 ? text : Encode(B64(text), times - 1);
+        const string Address = "https://files.garden-club.org/plan";
+
+        Assert.Contains(Analyze("a.js", $"var a = \"{Encode(Address, 4)}\";").CarvedIocs, i => i.Value == Address);
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.js", $"var a = \"{Encode(Address, 6)}\";").Verdict);
+    }
+
+    [Fact]
     public void RubbishAroundAHiddenPage_DoesNotHideIt()
     {
         var rubbish = B64($"<!--{new string('\u0001', 44)}-->{Form}");

@@ -317,7 +317,8 @@ public interface ISaml2ServiceProvider
     SamlLogoutRequest? ReadLogoutRequest(string samlRequestBase64, bool isCompressed);
 
     /// <summary>Returns the address that tells the identity provider that a session has ended, or null when there is none.</summary>
-    string? CreateLogoutResponse(string requestId, string? relayState);
+    /// <param name="isDone">False when the request did not say which session to end.</param>
+    string? CreateLogoutResponse(string requestId, string? relayState, bool isDone);
 }
 
 public interface ISessionTokenService

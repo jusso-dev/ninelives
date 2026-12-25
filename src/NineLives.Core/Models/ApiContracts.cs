@@ -166,7 +166,14 @@ public sealed record DevLoginRequest(
 public sealed record ErrorResponse(
     string Error,
     string Message,
-    string? CorrelationId = null);
+    string? CorrelationId = null)
+{
+    /// <summary>The name of an entry in <see cref="Exception.Data"/> with the case that was stored before something failed.</summary>
+    public const string CaseIdKey = "ninelives.caseId";
+
+    /// <summary>The case that was stored before something failed. Asking again would make a second one.</summary>
+    public string? CaseId { get; init; }
+}
 
 public sealed record SamlAssertionValidationResult(
     bool IsValid,

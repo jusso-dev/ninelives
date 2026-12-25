@@ -72,6 +72,7 @@ internal static partial class ScriptCommands
         var commands = Find(Loading(), LoadingWords, text, MaxListed, ref isComplete);
         var programs = Find(DownloadedProgram(), DownloadWords, text, MaxDownloads, ref isComplete);
         var downloads = Find(DownloadedFile(), DownloadWords, text, MaxDownloads, ref isComplete);
+        downloads.AddRange(Find(DownloadedByAddress(), DownloadWords, text, MaxDownloads - Math.Min(downloads.Count, MaxDownloads - 1), ref isComplete));
         isComplete &= programs.Count < MaxDownloads && downloads.Count < MaxDownloads;
         foreach (var command in commands.Select(m => m.Value).Concat(FindStarted([.. downloads, .. programs], text, ref isComplete)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxListed))
         {
@@ -89,7 +90,7 @@ internal static partial class ScriptCommands
             : !isComplete ? $"The script fetches more files than are followed, so what it does with them {AnalysisGap.Marker}."
             : FtpScript().IsMatch(text) ? $"The script takes commands for FTP from another file, so what these do {AnalysisGap.Marker}."
             : programs.Count > 0 ? $"The script fetches a program from another computer, so what that does {AnalysisGap.Marker}."
-            : TemporaryProgram().IsMatch(text) ? $"The script uses a program in a folder for temporary files, which is not part of it, so what that does {AnalysisGap.Marker}."
+            : TemporaryProgram().IsMatch(text) || (language == ScriptLanguage.UnixShell && TemporaryCommand().IsMatch(text)) ? $"The script uses a program in a folder for temporary files, which is not part of it, so what that does {AnalysisGap.Marker}."
             : null);
     }
 
@@ -339,8 +340,12 @@ internal static partial class ScriptCommands
         @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Loading();
 
-    [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? [^\r\n]{0,300}?(?: -OutFile | -o | --output | -Destination )|DownloadFile\w{0,9} ?\([^,\r\n]{1,300}, ?)[""']?(?<file>\$\{?[\w:]{1,60}\}?|%\w{1,60}%|[^\s""'(),;&|]{3,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)?(?= )[^\r\n]{0,300}?(?: -OutFile | -\w{0,8}o | --output(?:-document)?[ =]| -Destination )|DownloadFile\w{0,9} ?\([^,\r\n]{1,300}, ?)[""']?(?<file>\$\{?[\w:]{1,60}\}?|%\w{1,60}%|[^\s""'(),;&|]{3,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DownloadedFile();
+
+    /// <summary>Without a name for the file, it gets that at the end of the address.</summary>
+    [GeneratedRegex(@"\G\b(?:wget|curl(?= [^\r\n;&|]{0,300}?-(?:\w{0,8}O\w{0,8}|-remote-name)\b))(?= )[^\r\n;&|]{0,300}? [""']?(?:https?|ftp)://[^\s""';&|?#]{1,300}/(?<file>[\w.\-]{3,100})(?=$|[\s""';&|?#])", RegexOptions.CultureInvariant)]
+    private static partial Regex DownloadedByAddress();
 
     /// <summary>A program is fetched, whatever happens to it.</summary>
     [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? |(?:DownloadFile\w{0,9}|URLDownloadToFile\w?) ?\()[^\r\n]{0,300}?(?<file>[^\s""'(),;&|]{1,200}\.(?:exe|scr|pif|msi|msix|appx|bat|cmd|ps1|vbs|vbe|jse|wsf|hta|dll|cpl|lnk|jar|sh|py))\b(?![\w.\-/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -350,7 +355,8 @@ internal static partial class ScriptCommands
     [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|java -jar|cmd /c|-FilePath|chmod \+x)(?:\.exe)?(?: ""[^""]*"")?(?: [/\-][\w:]{1,20}){0,8}) ?&? ?[""'(]{0,2}(?:\./|\.\\)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Starts();
 
-    [GeneratedRegex(@"\bschtasks(?:\.exe)? [^\r\n]{0,40}?/create\b|\b(?:New|Register)-ScheduledTask\b|\breg(?:\.exe)? add [^\r\n]{0,200}?\\Run|\\Start Menu\\Programs\\Startup|\bsc(?:\.exe)? (?:\\\\\S+ )?create\b|\bNew-Service\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bschtasks(?:\.exe)? [^\r\n]{0,40}?/create\b|\b(?:New|Register)-ScheduledTask\b|\breg(?:\.exe)? add [^\r\n]{0,200}?\\Run|\\Start Menu\\Programs\\Startup|\bsc(?:\.exe)? (?:\\\\\S+ )?create\b|\bNew-Service\b" +
+        @"|\bcrontab (?!-[lr]\b)|/etc/cron|/LaunchAgents/|/LaunchDaemons/|\blaunchctl (?:load|bootstrap|submit|enable)\b|\bsystemctl (?:--\w+ ){0,3}enable\b|/etc/systemd/system/|\.config/(?:autostart|systemd)/|>>? ?[""']?(?:~|\$\{?HOME\}?)/\.(?:bash|z|profile)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Persists();
 
     [GeneratedRegex(@"\b(?:iex|Invoke-Expression)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -364,4 +370,8 @@ internal static partial class ScriptCommands
 
     [GeneratedRegex(@"(?:%(?:TEMP|TMP|PUBLIC|APPDATA|LOCALAPPDATA|ProgramData)%|\$env:(?:TEMP|TMP|PUBLIC|APPDATA|LOCALAPPDATA|ProgramData)|C:\\Users\\Public|/tmp)[\\/][^\r\n""']{0,150}?\.(?:exe|scr|pif|bat|cmd|ps1|vbs|vbe|jse?|wsf|hta|dll|msi)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TemporaryProgram();
+
+    /// <summary>Programs of Unix have no ending, so only their place in a command tells them from other files.</summary>
+    [GeneratedRegex(@"(?:^|[;&|(\n]|\b(?:sh|bash|zsh|dash|sudo|exec|nohup|source|open|python3?|perl|then|do|else)(?: -\w{1,20}){0,3}|\bchmod [\w+,=]{1,20})[ \t]*[""']?(?:/private)?(?:/var)?/tmp/[\w.\-]", RegexOptions.CultureInvariant)]
+    private static partial Regex TemporaryCommand();
 }

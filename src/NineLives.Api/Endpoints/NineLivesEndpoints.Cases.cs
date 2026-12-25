@@ -191,12 +191,12 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string }, NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
             catch (InvalidOperationException ex)
             {
                 return Results.Json(
-                    new ErrorResponse("PolicyViolation", ex.Message),
+                    new ErrorResponse("PolicyViolation", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string },
                     NineLivesJsonContext.Default.ErrorResponse,
                     statusCode: StatusCodes.Status400BadRequest);
             }

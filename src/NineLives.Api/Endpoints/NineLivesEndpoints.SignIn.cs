@@ -297,6 +297,14 @@ public static partial class NineLivesEndpoints
         IAuditAndCaseStore store,
         CancellationToken ct)
     {
+        if (!samlOptions.Value.Enabled)
+        {
+            return Results.Json(
+                new ErrorResponse("SamlNotConfigured", "SAML 2.0 sign-in is switched off (Saml2:Enabled)."),
+                NineLivesJsonContext.Default.ErrorResponse,
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
         if (!http.Request.HasFormContentType)
         {
             return Results.Json(
@@ -467,6 +475,8 @@ public static partial class NineLivesEndpoints
             }
         }
 
-        return Results.Redirect(saml.CreateLogoutResponse(request.Id, Parameter("RelayState")) ?? "/", permanent: false);
+        // Without a session that can be found, the identity provider must not tell the user that everything has ended
+        var isDone = request.SessionIndexes.Count > 0 || principal is not null;
+        return Results.Redirect(saml.CreateLogoutResponse(request.Id, Parameter("RelayState"), isDone) ?? "/", permanent: false);
     }
 }

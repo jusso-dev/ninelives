@@ -85,6 +85,16 @@ builder.Services.Configure<DefenderOptions>(
 builder.Services.Configure<StorageOptions>(
     builder.Configuration.GetSection(StorageOptions.SectionName));
 
+// Entries for a list are added to its defaults, so these could be extended but not narrowed. An operator who names the
+// services that may see an indicator, or the proxies to believe, means exactly these.
+builder.Services.PostConfigure<CyberbroOptions>(options =>
+    options.DefaultEngines = ConfiguredList($"{CyberbroOptions.SectionName}:{nameof(options.DefaultEngines)}") ?? options.DefaultEngines);
+builder.Services.PostConfigure<NineLivesSecurityOptions>(options =>
+    options.TrustedProxyCidrs = ConfiguredList($"{NineLivesSecurityOptions.SectionName}:{nameof(options.TrustedProxyCidrs)}") ?? options.TrustedProxyCidrs);
+
+List<string>? ConfiguredList(string key) =>
+    builder.Configuration.GetSection(key).GetChildren().Select(entry => entry.Value).OfType<string>().Where(value => value.Length > 0).ToList() is { Count: > 0 } list ? list : null;
+
 // Named HTTP clients for external/internal integrations
 builder.Services.AddHttpClient("kasm", (sp, client) =>
 {

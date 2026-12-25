@@ -13,6 +13,7 @@ An existing database is read as it is. Going back to the version before was test
 - **Your threat intelligence keys now reach Cyberbro.** They had names that it does not read, so its engines answered without them or not at all. Its requests also go through the egress proxy now. `CYBERBRO_URLHAUS_API_KEY` is not used any more.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
 - **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.
+- **`Cyberbro__DefaultEngines` and `Security__TrustedProxyCidrs` replace the defaults.** Before, your entries were added to them, so a service that you left out still got your indicators. If you set either, name everything that you need.
 - **A sign-in ends in the browser that started it.** If yours moves between browsers, set `SAML2_REQUIRE_SAME_BROWSER=false`.
 
 ### Verdicts
@@ -23,6 +24,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **More is opened:** the files in archives, disk images, 7-Zip and cabinet files, `winmail.dat`, OneNote sections, Office documents, PDFs and Outlook messages, the original of a pasted or attached email, the files that links lead to, and files with a password when the email names it or when it is `infected`, the usual one for samples.
 - **Phishing without a harmful link is noticed:** codes for another device, applications that want access to a mailbox, telephone numbers to cancel a payment, gift cards and changed bank details.
 - **Files for a Mac, a phone, Linux and developers are read:** Terminal settings, saved addresses, configuration profiles, `.desktop` files, AppleScript, and projects that run commands when someone opens, installs or builds them. A profile that takes over a device has the new rule `NL-YARA-029`.
+- **Links to addresses inside a network are no longer published,** exported or offered for blocking. They are the same in every organisation.
 - **Less is flagged:** ordinary programs, documents, signed files and login pages.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
 - Each part of the risk is explained in `reasons`.
@@ -33,6 +35,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - With a `caseId`, `POST /api/v1/inspect/url` and `POST /api/v1/enrich/cyberbro` add their result to that case. This needs `cases:update`, and the case has to exist.
 - `POST /api/v1/artifacts/analyze` answers `503` with `Retry-After` when there is no memory for another file.
 - `POST /api/v1/auth/logout` returns `identityProviderLogoutUrl` when `SAML2_IDP_SLO_URL` is set. The console offers it after **Sign Out**.
+
+- Every error of the API has the body `{ error, message, correlationId, caseId? }`. `caseId` names the case when it was stored before the launch of its chamber failed.
+- The ledger has new actions: `auth.permission.denied` and `auth.api_key.rejected`. `phishing.inspect.blocked_ssrf` is now also written for the links of cases, uploaded emails and Sentinel incidents.
 
 ### Sign-out
 

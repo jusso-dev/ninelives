@@ -565,7 +565,9 @@ public sealed class OrchestratorTests
         Assert.StartsWith("""{"text":"https://a\n198.51.100.77\nbad0.example.com\n""", submitted);
         Assert.DoesNotContain("Ana", submitted);
         Assert.DoesNotContain("img", submitted);
-        Assert.Equal(12, report.SkippedIndicatorCount);
+
+        // 12 are beyond the limit, and only one of the others came back
+        Assert.Equal(61, report.SkippedIndicatorCount);
         Assert.Contains("198.51.100.77", report.SubmittedIndicators);
         Assert.Contains(report.EngineResults, e => e.EngineName == "virustotal" && e.Verdict == ThreatVerdict.Malicious);
         Assert.Contains(report.EngineResults, e => e.EngineName == "threatfox" && e.Verdict == ThreatVerdict.Malicious);

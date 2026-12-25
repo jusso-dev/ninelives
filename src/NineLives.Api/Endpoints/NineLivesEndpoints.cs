@@ -8,6 +8,7 @@ using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Security.Auth;
+using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 
 namespace NineLives.Api.Endpoints;
@@ -15,6 +16,9 @@ namespace NineLives.Api.Endpoints;
 public static partial class NineLivesEndpoints
 {
     private static readonly DateTimeOffset StartedAtUtc = DateTimeOffset.UtcNow;
+
+    // The project setting switches dynamic code off in an ordinary build, too, but that one has its program in a library
+    private static readonly bool IsNativeAot = !RuntimeFeature.IsDynamicCodeSupported && !File.Exists(Path.Combine(AppContext.BaseDirectory, "NineLives.Api.dll"));
 
     // A full ledger scan grows with history, so probes and scrapes share one result for this long.
     private static readonly TimeSpan ProbeVerificationMaxAge = TimeSpan.FromSeconds(30);
@@ -52,7 +56,7 @@ public static partial class NineLivesEndpoints
                 Service: "NineLives Cyber SOAR",
                 Version: BuildInfo.Version,
                 Runtime: $".NET {Environment.Version}",
-                IsNativeAot: !RuntimeFeature.IsDynamicCodeSupported,
+                IsNativeAot: IsNativeAot,
                 Status: "Healthy",
                 ActiveChambers: activeChambersCount,
                 CyberbroConfigured: cyberbroOptions.Value.Enabled,
@@ -95,7 +99,7 @@ public static partial class NineLivesEndpoints
             var statistics = await store.GetStatisticsAsync(ct);
             var verification = await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct);
             var uptimeSeconds = (DateTimeOffset.UtcNow - StartedAtUtc).TotalSeconds;
-            var isAot = !RuntimeFeature.IsDynamicCodeSupported ? 1 : 0;
+            var isAot = IsNativeAot ? 1 : 0;
 
             var sb = new StringBuilder(512);
             sb.AppendLine("# HELP ninelives_active_chambers Current number of active ephemeral detonation chambers.");
@@ -202,6 +206,11 @@ public static partial class NineLivesEndpoints
         principal = http.GetPrincipal();
         if (principal is null)
         {
+            if (http.Request.Headers.ContainsKey(NineLivesAuthKeys.ApiKeyHeaderName))
+            {
+                AuditRefusal(http, "auth.api_key.rejected", "ApiKey", requiredPermission, "The API key is not known.");
+            }
+
             errorResult = Results.Json(
                 new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."),
                 NineLivesJsonContext.Default.ErrorResponse,
@@ -211,6 +220,7 @@ public static partial class NineLivesEndpoints
 
         if (!principal.HasPermission(requiredPermission))
         {
+            AuditRefusal(http, "auth.permission.denied", principal.AuthMethod, requiredPermission, $"The role does not have this permission: {http.Request.Method} {Redactor.Sanitize(http.Request.Path.Value)}");
             errorResult = Results.Json(
                 new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."),
                 NineLivesJsonContext.Default.ErrorResponse,
@@ -220,6 +230,13 @@ public static partial class NineLivesEndpoints
 
         errorResult = null;
         return false;
+    }
+
+    /// <summary>Written after the answer, so that a refusal takes as long as before and never fails because of the ledger.</summary>
+    private static void AuditRefusal(HttpContext http, string action, string authMethod, string permission, string reason)
+    {
+        var store = http.RequestServices.GetRequiredService<IAuditAndCaseStore>();
+        http.Response.OnCompleted(() => AuditOpenEndpointAsync(http, store, action, authMethod, "Permission", permission, reason));
     }
 
     /// <summary>Reasons are stored in the ledger forever, so they are limited to a readable length.</summary>
