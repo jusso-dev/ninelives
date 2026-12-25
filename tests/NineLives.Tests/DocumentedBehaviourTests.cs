@@ -254,6 +254,25 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(1, found.Others);
     }
 
+    /// <summary>Microsoft writes the recipient into every link that it replaces, also in the plain text.</summary>
+    [Fact]
+    public async Task SameEmailBehindSafeLinks_IsOffered()
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        static string Wrapped(string person, string site) =>
+            $"https://aus01.safelinks.protection.outlook.com/?url=https%3A%2F%2F{site}%2Fplan%3Ffor%3D{person}&data=05%7C02%7C{person}%40contoso.example%7C{person.Length}a&sdata={person}xyz%3D&reserved=0";
+        static string Email(string person, string site = "files.garden-club.org") => ReportedEmail(person).Replace("The plain text for", $"The plan: {Wrapped(person, site)} for")
+            .Replace($"https://files.garden-club.org/plan?for={person}", Wrapped(person, site).Replace("&", "&amp;"));
+
+        var first = await UploadAsync(analyst, factory, "user-report.eml", Email("Ana"), visits: true);
+        var second = await UploadAsync(analyst, factory, "user-report.eml", Email("Bo"), visits: true);
+        await UploadAsync(analyst, factory, "user-report.eml", Email("Cy", "sign-in.example.net"), visits: true);
+
+        var found = await SameEmailAsync(analyst, first.CaseId);
+        Assert.Equal((second.CaseId, 1), (Assert.Single(found.Cases).CaseId, found.Others));
+    }
+
     /// <summary>A note of a colleague, or somebody who has taken the case, is a reason to look at it.</summary>
     [Fact]
     public async Task CaseThatSomebodyWorksOn_IsNotOffered()

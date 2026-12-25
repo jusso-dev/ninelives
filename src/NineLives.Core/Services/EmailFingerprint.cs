@@ -50,8 +50,12 @@ internal static partial class EmailFingerprint
     }
 
     /// <summary>The end of a link is different for each recipient. At a large platform, it can also say whose page it is.</summary>
-    private static string PlaceOf(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && WellKnownDomains.PlaceOf(uri) == uri.SafeHost() ? uri.GetLeftPart(UriPartial.Path) : address;
+    private static string PlaceOf(string address)
+    {
+        // Filters replace links by their own, which name the recipient
+        address = LinkWrappers.Unwrap(address);
+        return Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && WellKnownDomains.PlaceOf(uri) == uri.SafeHost() ? uri.GetLeftPart(UriPartial.Path) : address;
+    }
 
     private static Regex? NamesOf(string? address)
     {
@@ -73,7 +77,7 @@ internal static partial class EmailFingerprint
     [GeneratedRegex(@"\bhttps?://[^\s<>""']{1,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Address();
 
-    /// <summary>In the page or on a server.</summary>
-    [GeneratedRegex(@"\b(?:src|background|srcset|url)\s{0,5}[=(]\s{0,5}[""']?([^""'\s)>]{1,2000000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>In the page or on a server. The address of a link can have a parameter with the same name.</summary>
+    [GeneratedRegex(@"(?:(?<=[\s""'/])(?:src|background|srcset)\s{0,5}=|\burl\s{0,5}\()\s{0,5}[""']?([^""'\s)>]{1,2000000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Picture();
 }
