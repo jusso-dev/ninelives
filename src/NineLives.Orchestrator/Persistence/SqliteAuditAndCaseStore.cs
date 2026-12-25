@@ -986,10 +986,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(payload_json, '$.activity')
                         WHERE json_extract(value, '$.comment') IS NOT NULL ORDER BY key DESC LIMIT 1),
                        {matchedIndicator},
-                       {matchedFile},
-                       (SELECT COUNT(*) FROM case_values same JOIN cases other ON other.case_id = same.case_id
-                        WHERE same.kind = {CaseIndex.Text} AND same.value = lower(json_extract(cases.payload_json, '$.title')) AND json_extract(cases.payload_json, '$.title') LIKE 'Reported email: %'
-                          AND json_extract(other.payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}'))
+                       {matchedFile}
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1017,14 +1014,42 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     Classification = reader.IsDBNull(14) ? null : Enum.Parse<CaseClassification>(reader.GetString(14)),
                     LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
                     MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
-                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
-                    OpenReportCount = reader.GetInt32(18) is > 1 and var reports ? reports : null
+                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17)
                 });
             }
         }
 
+        cases = await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
         var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
         return new CaseQueueResponse(cases, total, verdictCounts) { MatchesElsewhere = Math.Max(0, anywhere - total) };
+    }
+
+    /// <summary>Counts the open cases with the same title. The index has the state of each, so none of them has to be read.</summary>
+    private static async Task<List<CaseSummary>> WithOpenReportsAsync(SqliteConnection connection, List<CaseSummary> cases, CancellationToken ct)
+    {
+        var titles = cases.Select(c => c.Title).Where(t => t.StartsWith("Reported email: ", StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+        if (titles.Count == 0)
+        {
+            return cases;
+        }
+
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        await using var count = connection.CreateCommand();
+        count.CommandText = $"""
+            SELECT t.value, COUNT(*)
+            FROM json_each($titles) t
+            JOIN (SELECT case_id FROM cases WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')) o
+            JOIN case_values v ON v.case_id = o.case_id AND v.kind = {CaseIndex.Text} AND v.value = lower(t.value)
+            GROUP BY t.value;
+            """;
+        count.Parameters.AddWithValue("$titles", JsonSerializer.Serialize(titles, OrchestratorJsonContext.Default.ListString));
+        await using var reader = await count.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            counts[reader.GetString(0)] = reader.GetInt32(1);
+        }
+
+        return [.. cases.Select(c => counts.GetValueOrDefault(c.Title) is > 1 and var reports ? c with { OpenReportCount = reports } : c)];
     }
 
     public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, CancellationToken ct = default)

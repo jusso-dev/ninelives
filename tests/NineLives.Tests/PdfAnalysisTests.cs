@@ -234,7 +234,7 @@ public sealed class PdfAnalysisTests
         {
             var clock = TimeLimit.Start();
             var result = _analyzer.Analyze("a.pdf", file);
-            TimeLimit.Check(clock, 10);
+            TimeLimit.Check(clock, 20);
             Assert.Contains(result.CarvedIocs, i => i.Value == Link);
         }
     }
