@@ -145,6 +145,25 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(ThreatVerdict.Unknown, created.Verdict);
     }
 
+    /// <summary>
+    /// Outlook sends the original as an attachment of an empty message, with numbers in its subject. The security team wants to
+    /// see what was reported and by whom.
+    /// </summary>
+    [Theory]
+    [InlineData("3|0ffdb402-ec03-42c8-5d32-08d4f37bb517|203.0.113.5|hr@garden-club.org|(Plan)", "Ana <ana@contoso.example>", "Reported email: Your plan", "Reported by Ana <ana@contoso.example>")]
+    [InlineData("Undeliverable: Your plan", "Postmaster <postmaster@contoso.example>", "Reported email: Undeliverable: Your plan", null)]
+    public async Task ReportOfAnEmail_IsNamedAfterTheOriginal(string subject, string from, string title, string? activity)
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var email = $"From: {from}\r\nTo: reports@contoso.example\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n\r\n" +
+            "--b\r\nContent-Type: message/rfc822\r\n\r\nFrom: hr@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Your plan\r\n\r\nHello\r\n--b--\r\n";
+
+        var stored = await UploadAsync(analyst, factory, "user-report.eml", email, visits: true);
+
+        Assert.Equal((title, activity), (stored.Title, stored.Activity?.SingleOrDefault()?.Summary));
+    }
+
     /// <summary>Automation reads the answer and not the case.</summary>
     [Theory]
     [InlineData(ThreatVerdict.Malicious, true, ThreatVerdict.Malicious, "Its links and threat intelligence make this Malicious.")]

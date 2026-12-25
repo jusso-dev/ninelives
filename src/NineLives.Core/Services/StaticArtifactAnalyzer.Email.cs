@@ -338,6 +338,20 @@ public sealed partial class StaticArtifactAnalyzer
 
     private static string HostOfLink(string link) => Uri.TryCreate(LinkWrappers.Unwrap(link), UriKind.Absolute, out var uri) ? LinkWrappers.Destination(uri).SafeHost() : string.Empty;
 
+    /// <summary>
+    /// The email that a user has reported: Outlook and other tools send it to the security team as the only attachment of a
+    /// message of their own, which says nothing itself. Not for the notice that an email was not delivered.
+    /// </summary>
+    public static StaticArtifactAnalysisResult? FindReportedEmail(StaticArtifactAnalysisResult result) =>
+        result is { Email: { } report, Attachments: [{ Email: not null } original] } && !SystemMailbox().IsMatch(ReadAddress(report.From).Address) ? original : null;
+
+    /// <summary>Who has reported it, or null when this is no report.</summary>
+    public static string? FindReporter(StaticArtifactAnalysisResult result)
+    {
+        const int maxLength = 200;
+        return FindReportedEmail(result) is null ? null : ArchiveInspector.Printable(result.Email!.From[..Math.Min(result.Email.From.Length, maxLength)]);
+    }
+
     private static bool IsAboutCommands(string ruleId) =>
         ruleId is "NL-YARA-001" or "NL-YARA-002" or MacroRule or "NL-YARA-004" or "NL-YARA-005" or "NL-YARA-006" or "NL-YARA-008" or "NL-YARA-009" or "NL-YARA-011" or "NL-YARA-012" or LoadingScript;
 

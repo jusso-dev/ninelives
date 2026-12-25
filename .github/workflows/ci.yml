@@ -73,6 +73,9 @@ jobs:
       - name: Validate Sentinel ARM templates and KQL
         run: python3 scripts/check-sentinel-templates.py
 
+      - name: Run the Sentinel playbooks with stand-ins
+        run: python3 scripts/test-sentinel-playbooks.py
+
       - name: Lint shell scripts
         run: shellcheck scripts/*.sh
 

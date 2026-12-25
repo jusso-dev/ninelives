@@ -3,7 +3,7 @@
   "contentVersion": "1.0.0.0",
   "metadata": {
     "title": "NineLives Auto-Triage Phishing SOAR Playbook",
-    "description": "Triggered by a Microsoft Sentinel Incident. Extracts URL, IP, and Mail entities, signs the webhook payload with Key Vault credentials, invokes NineLives Cyberbro + Pre-flight Phishing Inspection, optionally launches an ephemeral m1k1o/neko detonation chamber, and updates the Sentinel incident with verdict, risk score, and chamber access link.",
+    "description": "Triggered by a Microsoft Sentinel Incident. Extracts URL, IP and MailMessage entities, sends them to NineLives with the API key from Key Vault for threat intelligence and link inspection, optionally launches an isolated browser, and updates the Sentinel incident with verdict, risk score and a link to the case.",
     "author": "Justin Middler (jusso-dev)",
     "prerequisites": [
       "NineLives API deployed and reachable over HTTPS",
@@ -243,6 +243,18 @@
                 "path": "/entities/ip"
               }
             },
+            "Filter_Mail_Messages": {
+              "runAfter": {
+                "Initialize_Entities_Array": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "inputs": {
+                "from": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], createArray())",
+                "where": "@equals(toLower(coalesce(item()?['kind'], '')), 'mailmessage')"
+              }
+            },
             "Append_URL_Entities": {
               "foreach": "@coalesce(body('Entities_Get_URLs')?['URLs'], createArray())",
               "actions": {
@@ -289,6 +301,29 @@
               },
               "type": "Foreach"
             },
+            "Append_Mail_Entities": {
+              "runAfter": {
+                "Filter_Mail_Messages": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "foreach": "@body('Filter_Mail_Messages')",
+              "actions": {
+                "Append_Mail_Item": {
+                  "runAfter": {},
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "NormalizedEntities",
+                    "value": {
+                      "kind": "Reported email",
+                      "value": "@{coalesce(items('Append_Mail_Entities')?['properties']?['subject'], 'without a subject')}",
+                      "additionalData": "Sender: @{coalesce(items('Append_Mail_Entities')?['properties']?['p2Sender'], items('Append_Mail_Entities')?['properties']?['p1Sender'], 'not known')} (@{coalesce(items('Append_Mail_Entities')?['properties']?['senderIP'], 'address not known')}). Links: @{join(coalesce(items('Append_Mail_Entities')?['properties']?['urls'], createArray()), ' ')}"
+                    }
+                  }
+                }
+              }
+            },
             "Compose_NineLives_Payload": {
               "runAfter": {
                 "Append_URL_Entities": [
@@ -298,6 +333,9 @@
                   "Succeeded"
                 ],
                 "Get_API_Key_From_KeyVault": [
+                  "Succeeded"
+                ],
+                "Append_Mail_Entities": [
                   "Succeeded"
                 ]
               },

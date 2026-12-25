@@ -40,7 +40,7 @@ SENTINEL_AUDIT_STREAM_NAME=Custom-NineLivesAudit_CL
 ## 3. Deploy Microsoft Sentinel Logic App Playbooks
 
 ### Playbook A: Auto-Triage Phishing Incidents (`NineLives-AutoTriage-Phishing.json`)
-Triggered on Microsoft Sentinel Incident creation. Extracts URL & IP entities, runs Cyberbro + pre-flight phishing inspection, optionally spins up an isolated **Firefox** Kasm CE detonation chamber, posts a sanitised comment, and escalates confirmed malicious incidents to `High` severity.
+Triggered on Microsoft Sentinel Incident creation. Extracts URL and IP entities and the sender, subject and links of the emails in the incident, runs Cyberbro + pre-flight phishing inspection, optionally spins up an isolated **Firefox** Kasm CE detonation chamber, posts a sanitised comment, and escalates confirmed malicious incidents to `High` severity.
 
 ```bash
 az deployment group create \
@@ -69,7 +69,49 @@ az deployment group create \
 
 The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
 
+### Playbook C: Emails That Users Report (`NineLives-Reported-Email.json`)
+When somebody chooses **Report** in Outlook, Exchange Online can send the untouched message to a **reporting mailbox** of yours. This playbook checks that mailbox every five minutes, sends each report to NineLives for a full analysis (sender checks, attachments, QR codes and links), and marks it with a category such as **NineLives: Malicious**. The case is named after the reported email, and its history names who reported it.
+
+An incident only names links and addresses of an email. This way, NineLives gets the email itself. It works without Defender for Office 365 Plan 2 and without Sentinel incidents, and the only mail that it can read is that of the reporting mailbox.
+
+1. **Choose the reporting mailbox.** In the Defender portal, open **Settings → Email & collaboration → User reported settings**, and send reported messages to *My reporting mailbox only* or to *Microsoft and my reporting mailbox*. Microsoft recommends [configuring it as a SecOps mailbox](https://learn.microsoft.com/defender-office-365/submissions-user-reported-messages-custom-mailbox), so that reports are not filtered.
+2. **Deploy the playbook:**
+
+   ```bash
+   az deployment group create \
+     --resource-group rg-sentinel-soc \
+     --template-file deploy/sentinel/NineLives-Reported-Email.json \
+     --parameters \
+       NineLivesBaseUrl=https://soar.example.com \
+       KeyVaultName=kv-sentinel-soc \
+       ReportingMailbox=phishing-reports@example.com
+   ```
+
+3. **Give it access to this one mailbox** with [RBAC for Applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) in Exchange Online PowerShell. Take the object ID from the output `playbookPrincipalId`, and the application ID from `az ad sp show --id <object-id> --query appId`:
+
+   ```powershell
+   New-ServicePrincipal -AppId <application-id> -ObjectId <object-id> -DisplayName "NineLives-Reported-Email"
+   New-ManagementScope -Name "Phishing reports" -RecipientRestrictionFilter "Alias -eq 'phishing-reports'"
+   New-ManagementRoleAssignment -App <object-id> -Role "Application Mail.ReadWrite" -CustomResourceScope "Phishing reports"
+
+   # InScope has to be True for the reporting mailbox and False for every other one
+   Test-ServicePrincipalAuthorization -Identity <object-id> -Resource phishing-reports@example.com
+   Test-ServicePrincipalAuthorization -Identity <object-id> -Resource somebody.else@example.com
+   ```
+
+   **Do not grant `Mail.ReadWrite` in Entra ID as well.** That permission is for all mailboxes, and Exchange adds the two together. A new assignment can take up to two hours to work.
+
+The playbook marks a report as read before it analyses it, so that a slow answer never leads to two cases. When NineLives cannot be reached, the report becomes unread again and is tried in the next run. One that NineLives refuses, for example because it is too large, gets the category **NineLives: not analysed**. In both cases the run is marked as *Failed*, so set an alert on failed runs of the Logic App.
+
+NineLives opens up to 10 links of each reported email, and their owner can see that. Deploy with `VisitLinks=false` if you do not want this.
+
+::: warning Not yet tried in a real tenant
+The expressions of all playbooks are tested with stand-ins for Microsoft's services on every change (`scripts/test-sentinel-playbooks.py`), and this one also ran against a real NineLives. Try it with a test report before you announce it.
+:::
+
 ### Let Sentinel run them
+
+Playbook C runs by itself. For A and B:
 
 A deployed playbook does nothing until Sentinel may run it and a rule calls it:
 
@@ -79,14 +121,15 @@ A deployed playbook does nothing until Sentinel may run it and a rule calls it:
 
 ## 4. Required Azure RBAC & Managed Identity Permissions
 
-Both Logic Apps use **System-Assigned Managed Identities** with `secureData` masking enabled. NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
+All Logic Apps use **System-Assigned Managed Identities** with `secureData` masking enabled. NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
 
 ### Logic App Playbook Managed Identities (`playbookPrincipalId`)
 
 | Target Resource | Azure RBAC Role | Purpose |
 | :--- | :--- | :--- |
 | Azure Key Vault | **Key Vault Secrets User** | Read the SOAR API key at runtime (masked via `secureData`). |
-| Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** | Read incidents and entities, post comments and escalate severity. |
+| Sentinel Resource Group / Workspace | **Microsoft Sentinel Responder** | Playbooks A and B: read incidents and entities, post comments and escalate severity. |
+| Reporting mailbox (Exchange Online) | **Application Mail.ReadWrite**, limited to this mailbox | Playbook C: read the reports and mark them. |
 
 ### NineLives Service Identity (Outbound Write-Back & Audit DCR)
 

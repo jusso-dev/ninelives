@@ -39,6 +39,12 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **A scanned document without readable text is Unknown,** also when the scanner names a font in it, and so is a photo in the format of an iPhone (HEIC).
 - What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.
 
+### Microsoft Sentinel and Outlook
+
+- **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only. See the [guide](docs-site/integrations/sentinel-soar.md).
+- The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident. Deploy it again to get this.
+- A case for a reported email is named after that email, and its history says who reported it.
+
 ### API
 
 - `GET /api/v1/cases/queue` returns summaries with an `indicatorCount`. Get indicators and evidence from `GET /api/v1/cases/{caseId}`.

@@ -10,6 +10,16 @@
 
 It can ingest Sentinel incidents, create cases, run phishing URL inspection, enrich IoCs through Cyberbro, analyse artefacts, provision and burn ephemeral detonation chambers, and write findings + STIX 2.1 indicators back to Sentinel—while **intentionally omitting** interactive KasmVNC browser access (`chambers:access`), CEF export (`audit:export`), workspace quarantine (`chambers:quarantine`), and RBAC/DCR admin controls.
 
+## What Uses This Role
+
+Three playbooks come with NineLives, and all three use this role. [Sentinel & SOAR](/integrations/sentinel-soar) explains how to install them:
+
+| Playbook | Starts | Calls |
+| :--- | :--- | :--- |
+| `NineLives-AutoTriage-Phishing` | For a Sentinel incident | `sentinel/incidents/ingest` |
+| `NineLives-Malware-Detonation` | For a Sentinel alert | `sentinel/incidents/ingest` |
+| `NineLives-Reported-Email` | Every few minutes, for emails that people reported in Outlook | `artifacts/analyze` |
+
 ## Why `chambers:access` Is Intentionally Omitted
 
 ::: important Least-Privilege Design Principle

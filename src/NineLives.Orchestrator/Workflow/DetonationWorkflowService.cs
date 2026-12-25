@@ -950,7 +950,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var now = DateTimeOffset.UtcNow;
         var sampleCase = WithEvidence(new InvestigationCase(
             CaseId: GenerateCaseId(now),
-            Title: analysisResult.Email is { } email
+            Title: (StaticArtifactAnalyzer.FindReportedEmail(analysisResult) ?? analysisResult).Email is { } email
                 ? $"Reported email: {(email.Subject.Length is 0 or > MaxTitleLength - 20 ? safeFileName : email.Subject)}"
                 : $"Malware Artifact Triage: {safeFileName}",
             Source: "SampleUpload",
@@ -972,6 +972,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ArtifactAnalyses: [],
             CyberbroReport: null,
             Chambers: []), artifacts, inspections, cyberbroReport);
+        var reporter = StaticArtifactAnalyzer.FindReporter(analysisResult) is { } person ? $"Reported by {person}" : null;
+        sampleCase = reporter is null ? sampleCase : sampleCase.WithActivity(actor, reporter);
 
         // Whoever asks about a file wants to know about its links and what others know about it as well
         if (sampleCase.Verdict != analysisResult.Verdict)
@@ -991,7 +993,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             var updatedCase = await _store.UpdateCaseAsync(
                 sample.CaseId,
                 c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]) }, artifacts, inspections, cyberbroReport)
-                    .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}"),
+                    .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {reporter}")}"),
                 ct).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException($"Investigation case '{sample.CaseId}' was not found.");
             targetCaseId = updatedCase.CaseId;

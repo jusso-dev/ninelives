@@ -1,0 +1,617 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "title": "NineLives Reported Email Playbook",
+    "description": "Reads the messages that users report in Outlook from the reporting mailbox, sends the original to NineLives for a full analysis, and marks each report with the verdict. The managed identity of the playbook needs access to this one mailbox only.",
+    "author": "Justin Middler (jusso-dev)",
+    "prerequisites": [
+      "NineLives API deployed and reachable over HTTPS",
+      "Azure Key Vault containing the NineLives SoarAutomation API key (SOAR_API_KEY_SECRET)",
+      "Grant the Playbook's System-Assigned Managed Identity 'Key Vault Secrets User' on the Key Vault",
+      "A reporting mailbox for user reported messages (Defender portal > Settings > Email & collaboration > User reported settings)",
+      "Exchange Online RBAC for Applications: role 'Application Mail.ReadWrite' for the Playbook's Managed Identity, limited to the reporting mailbox"
+    ],
+    "tags": [
+      "NineLives",
+      "Phishing",
+      "SOAR",
+      "Exchange Online",
+      "User reported"
+    ]
+  },
+  "parameters": {
+    "PlaybookName": {
+      "type": "string",
+      "defaultValue": "NineLives-Reported-Email",
+      "metadata": {
+        "description": "Name of the Azure Logic App playbook resource."
+      }
+    },
+    "NineLivesBaseUrl": {
+      "type": "string",
+      "defaultValue": "https://soar.example.com",
+      "metadata": {
+        "description": "Base HTTPS URL of the NineLives API (without trailing slash)."
+      }
+    },
+    "KeyVaultName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Azure Key Vault storing NineLives SOAR credentials."
+      }
+    },
+    "ApiKeySecretName": {
+      "type": "string",
+      "defaultValue": "ninelives-soar-api-key",
+      "metadata": {
+        "description": "Key Vault secret name containing the scoped SoarAutomation API key."
+      }
+    },
+    "ReportingMailbox": {
+      "type": "string",
+      "metadata": {
+        "description": "Address of the mailbox that receives the messages that users report, for example phishing-reports@contoso.com."
+      }
+    },
+    "IntervalMinutes": {
+      "type": "int",
+      "defaultValue": 5,
+      "minValue": 1,
+      "maxValue": 60,
+      "metadata": {
+        "description": "How often the mailbox is checked."
+      }
+    },
+    "MaxReportsPerRun": {
+      "type": "int",
+      "defaultValue": 10,
+      "minValue": 1,
+      "maxValue": 50,
+      "metadata": {
+        "description": "How many reports one run analyses, the oldest first."
+      }
+    },
+    "VisitLinks": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "When true, NineLives opens up to 10 links of each email. Their owner can see that somebody has opened them."
+      }
+    },
+    "GraphEndpoint": {
+      "type": "string",
+      "defaultValue": "https://graph.microsoft.com",
+      "metadata": {
+        "description": "Microsoft Graph endpoint. Change it for a national cloud only."
+      }
+    }
+  },
+  "variables": {
+    "KeyVaultConnectionName": "[concat('keyvault-', parameters('PlaybookName'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('KeyVaultConnectionName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "V1",
+      "properties": {
+        "displayName": "[variables('KeyVaultConnectionName')]",
+        "parameterValueType": "Alternative",
+        "alternativeParameterValues": {
+          "vaultName": "[parameters('KeyVaultName')]"
+        },
+        "api": {
+          "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/keyvault')]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('PlaybookName')]",
+      "location": "[resourceGroup().location]",
+      "tags": {
+        "hidden-SentinelTemplateName": "NineLives-Reported-Email",
+        "hidden-SentinelTemplateVersion": "1.0",
+        "Platform": "NineLives"
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/connections', variables('KeyVaultConnectionName'))]"
+      ],
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "$connections": {
+              "defaultValue": {},
+              "type": "Object"
+            },
+            "NineLivesBaseUrl": {
+              "defaultValue": "[parameters('NineLivesBaseUrl')]",
+              "type": "String"
+            },
+            "ApiKeySecretName": {
+              "defaultValue": "[parameters('ApiKeySecretName')]",
+              "type": "String"
+            },
+            "ReportingMailbox": {
+              "defaultValue": "[parameters('ReportingMailbox')]",
+              "type": "String"
+            },
+            "MaxReportsPerRun": {
+              "defaultValue": "[parameters('MaxReportsPerRun')]",
+              "type": "Int"
+            },
+            "VisitLinks": {
+              "defaultValue": "[parameters('VisitLinks')]",
+              "type": "Bool"
+            },
+            "GraphEndpoint": {
+              "defaultValue": "[parameters('GraphEndpoint')]",
+              "type": "String"
+            }
+          },
+          "triggers": {
+            "Every_Few_Minutes": {
+              "type": "Recurrence",
+              "recurrence": {
+                "frequency": "Minute",
+                "interval": "[parameters('IntervalMinutes')]"
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "runs": 1
+                }
+              }
+            }
+          },
+          "actions": {
+            "Initialize_Counter": {
+              "runAfter": {},
+              "type": "InitializeVariable",
+              "inputs": {
+                "variables": [
+                  {
+                    "name": "NotAnalysed",
+                    "type": "integer",
+                    "value": 0
+                  }
+                ]
+              }
+            },
+            "Get_API_Key_From_KeyVault": {
+              "runAfter": {
+                "Initialize_Counter": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ApiConnection",
+              "runtimeConfiguration": {
+                "secureData": {
+                  "properties": [
+                    "inputs",
+                    "outputs"
+                  ]
+                }
+              },
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['keyvault']['connectionId']"
+                  }
+                },
+                "method": "get",
+                "path": "/secrets/@{encodeURIComponent(parameters('ApiKeySecretName'))}/value"
+              }
+            },
+            "List_New_Reports": {
+              "runAfter": {
+                "Get_API_Key_From_KeyVault": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Http",
+              "inputs": {
+                "method": "GET",
+                "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/mailFolders/inbox/messages",
+                "queries": {
+                  "$filter": "receivedDateTime ge 2020-01-01T00:00:00Z and isRead eq false",
+                  "$orderby": "receivedDateTime",
+                  "$select": "id,subject",
+                  "$top": "@parameters('MaxReportsPerRun')"
+                },
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "audience": "@parameters('GraphEndpoint')"
+                },
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 3,
+                  "interval": "PT10S",
+                  "maximumInterval": "PT1M"
+                }
+              }
+            },
+            "For_Each_Report": {
+              "runAfter": {
+                "List_New_Reports": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "foreach": "@coalesce(body('List_New_Reports')?['value'], createArray())",
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              },
+              "actions": {
+                "Mark_As_Taken": {
+                  "runAfter": {},
+                  "type": "Http",
+                  "inputs": {
+                    "method": "PATCH",
+                    "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/messages/@{encodeURIComponent(items('For_Each_Report')?['id'])}",
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "isRead": true,
+                      "categories": [
+                        "NineLives: in progress"
+                      ]
+                    },
+                    "authentication": {
+                      "type": "ManagedServiceIdentity",
+                      "audience": "@parameters('GraphEndpoint')"
+                    },
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 3,
+                      "interval": "PT10S",
+                      "maximumInterval": "PT1M"
+                    }
+                  }
+                },
+                "Get_Report_As_MIME": {
+                  "runAfter": {
+                    "Mark_As_Taken": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "Http",
+                  "runtimeConfiguration": {
+                    "secureData": {
+                      "properties": [
+                        "outputs"
+                      ]
+                    }
+                  },
+                  "inputs": {
+                    "method": "GET",
+                    "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/messages/@{encodeURIComponent(items('For_Each_Report')?['id'])}/$value",
+                    "authentication": {
+                      "type": "ManagedServiceIdentity",
+                      "audience": "@parameters('GraphEndpoint')"
+                    },
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 3,
+                      "interval": "PT10S",
+                      "maximumInterval": "PT1M"
+                    }
+                  }
+                },
+                "Analyse_Report": {
+                  "runAfter": {
+                    "Get_Report_As_MIME": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "Http",
+                  "runtimeConfiguration": {
+                    "secureData": {
+                      "properties": [
+                        "inputs"
+                      ]
+                    }
+                  },
+                  "inputs": {
+                    "method": "POST",
+                    "uri": "@{parameters('NineLivesBaseUrl')}/api/v1/artifacts/analyze",
+                    "headers": {
+                      "Content-Type": "application/json",
+                      "X-Api-Key": "@{body('Get_API_Key_From_KeyVault')?['value']}"
+                    },
+                    "body": {
+                      "fileName": "user-report.eml",
+                      "contentBase64": "@{base64(body('Get_Report_As_MIME'))}",
+                      "runPhishingInspection": "@parameters('VisitLinks')"
+                    },
+                    "retryPolicy": {
+                      "type": "none"
+                    }
+                  }
+                },
+                "Mark_With_Verdict": {
+                  "runAfter": {
+                    "Analyse_Report": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "Http",
+                  "inputs": {
+                    "method": "PATCH",
+                    "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/messages/@{encodeURIComponent(items('For_Each_Report')?['id'])}",
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "isRead": true,
+                      "categories": [
+                        "NineLives: @{body('Analyse_Report')?['verdict']}"
+                      ]
+                    },
+                    "authentication": {
+                      "type": "ManagedServiceIdentity",
+                      "audience": "@parameters('GraphEndpoint')"
+                    },
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 3,
+                      "interval": "PT10S",
+                      "maximumInterval": "PT1M"
+                    }
+                  }
+                },
+                "When_The_Analysis_Failed": {
+                  "runAfter": {
+                    "Analyse_Report": [
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "or": [
+                      {
+                        "equals": [
+                          "@coalesce(outputs('Analyse_Report')?['statusCode'], 0)",
+                          0
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@coalesce(outputs('Analyse_Report')?['statusCode'], 0)",
+                          401
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@coalesce(outputs('Analyse_Report')?['statusCode'], 0)",
+                          403
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@coalesce(outputs('Analyse_Report')?['statusCode'], 0)",
+                          429
+                        ]
+                      },
+                      {
+                        "greaterOrEquals": [
+                          "@coalesce(outputs('Analyse_Report')?['statusCode'], 0)",
+                          500
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Put_Back_For_The_Next_Run": {
+                      "runAfter": {},
+                      "type": "Http",
+                      "inputs": {
+                        "method": "PATCH",
+                        "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/messages/@{encodeURIComponent(items('For_Each_Report')?['id'])}",
+                        "headers": {
+                          "Content-Type": "application/json"
+                        },
+                        "body": {
+                          "isRead": false,
+                          "categories": []
+                        },
+                        "authentication": {
+                          "type": "ManagedServiceIdentity",
+                          "audience": "@parameters('GraphEndpoint')"
+                        },
+                        "retryPolicy": {
+                          "type": "exponential",
+                          "count": 3,
+                          "interval": "PT10S",
+                          "maximumInterval": "PT1M"
+                        }
+                      }
+                    },
+                    "Count_Report_Put_Back": {
+                      "runAfter": {
+                        "Put_Back_For_The_Next_Run": [
+                          "Succeeded",
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "type": "IncrementVariable",
+                      "inputs": {
+                        "name": "NotAnalysed",
+                        "value": 1
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "Mark_As_Not_Analysed": {
+                        "runAfter": {},
+                        "type": "Http",
+                        "inputs": {
+                          "method": "PATCH",
+                          "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/messages/@{encodeURIComponent(items('For_Each_Report')?['id'])}",
+                          "headers": {
+                            "Content-Type": "application/json"
+                          },
+                          "body": {
+                            "isRead": true,
+                            "categories": [
+                              "NineLives: not analysed"
+                            ]
+                          },
+                          "authentication": {
+                            "type": "ManagedServiceIdentity",
+                            "audience": "@parameters('GraphEndpoint')"
+                          },
+                          "retryPolicy": {
+                            "type": "exponential",
+                            "count": 3,
+                            "interval": "PT10S",
+                            "maximumInterval": "PT1M"
+                          }
+                        }
+                      },
+                      "Count_Report_Not_Analysed": {
+                        "runAfter": {
+                          "Mark_As_Not_Analysed": [
+                            "Succeeded",
+                            "Failed",
+                            "TimedOut"
+                          ]
+                        },
+                        "type": "IncrementVariable",
+                        "inputs": {
+                          "name": "NotAnalysed",
+                          "value": 1
+                        }
+                      }
+                    }
+                  }
+                },
+                "Put_Back_Unread_Report": {
+                  "runAfter": {
+                    "Get_Report_As_MIME": [
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Http",
+                  "inputs": {
+                    "method": "PATCH",
+                    "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/messages/@{encodeURIComponent(items('For_Each_Report')?['id'])}",
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "isRead": false,
+                      "categories": []
+                    },
+                    "authentication": {
+                      "type": "ManagedServiceIdentity",
+                      "audience": "@parameters('GraphEndpoint')"
+                    },
+                    "retryPolicy": {
+                      "type": "exponential",
+                      "count": 3,
+                      "interval": "PT10S",
+                      "maximumInterval": "PT1M"
+                    }
+                  }
+                },
+                "Count_Unread_Report": {
+                  "runAfter": {
+                    "Put_Back_Unread_Report": [
+                      "Succeeded",
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "IncrementVariable",
+                  "inputs": {
+                    "name": "NotAnalysed",
+                    "value": 1
+                  }
+                }
+              }
+            },
+            "Tell_When_Reports_Were_Not_Analysed": {
+              "runAfter": {
+                "For_Each_Report": [
+                  "Succeeded",
+                  "Failed"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "and": [
+                  {
+                    "greater": [
+                      "@variables('NotAnalysed')",
+                      0
+                    ]
+                  }
+                ]
+              },
+              "actions": {
+                "End_As_Failed": {
+                  "runAfter": {},
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "code": "ReportsNotAnalysed",
+                      "message": "@{variables('NotAnalysed')} reports were not analysed. Those that NineLives refused have the category 'NineLives: not analysed', and the others are tried again in the next run."
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            }
+          },
+          "outputs": {}
+        },
+        "parameters": {
+          "$connections": {
+            "value": {
+              "keyvault": {
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('KeyVaultConnectionName'))]",
+                "connectionName": "[variables('KeyVaultConnectionName')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/keyvault')]",
+                "connectionProperties": {
+                  "authentication": {
+                    "type": "ManagedServiceIdentity"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "playbookResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Logic/workflows', parameters('PlaybookName'))]"
+    },
+    "playbookPrincipalId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Logic/workflows', parameters('PlaybookName')), '2019-05-01', 'Full').identity.principalId]"
+    }
+  }
+}
