@@ -139,8 +139,8 @@ public sealed record RelatedCase(
     IReadOnlyList<string> SharedIndicators,
     int SharedCount);
 
-/// <param name="Cases">Those that look the same: sender, checks, subject, text, sites, files, rules and verdict.</param>
-/// <param name="Others">How many open cases have the same title, but something is different, or somebody has written something with the report.</param>
+/// <param name="Cases">Those with the same email on which nobody has worked yet.</param>
+/// <param name="Others">How many more open cases have the same title. Something is different, somebody works on it or has written something with the report.</param>
 public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Others);
 
 /// <param name="Reporter">What the report says about its sender, which is no proof.</param>
@@ -149,7 +149,7 @@ public sealed record SameEmailCase(string CaseId, string? Reporter, ThreatVerdic
 
 /// <summary>Closes other reports of the same email with the same finding.</summary>
 /// <param name="Cases">Those that the analyst has seen in the list, each with the activity count that it had there.</param>
-public sealed record CloseSameEmailRequest(CaseClassification Classification, string Comment, IReadOnlyList<SeenCase> Cases);
+public sealed record CloseSameEmailRequest(CaseClassification? Classification, string Comment, IReadOnlyList<SeenCase?> Cases);
 
 public sealed record SeenCase(string CaseId, int ActivityCount);
 

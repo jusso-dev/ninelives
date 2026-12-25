@@ -155,19 +155,19 @@ public static partial class NineLivesEndpoints
                 return CaseNotFound(caseId);
             }
 
-            if (string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 and <= MaxSameEmail })
+            if (request.Classification is not { } classification || string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 and <= MaxSameEmail } cases || cases.Any(c => c?.CaseId is not { Length: > 0 }))
             {
-                return Results.Json(new ErrorResponse("ValidationError", $"Closing needs a comment and 1 to {MaxSameEmail} cases."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Results.Json(new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {MaxSameEmail} cases with their activityCount."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
 
             // Only what the analyst has seen in the list, and only as long as it still belongs there
             var same = (await FindSameEmailAsync(store, investigationCase, ct)).Cases.Select(c => c.CaseId).ToHashSet(StringComparer.Ordinal);
             var (closed, left) = (new List<string>(), new List<string>());
-            foreach (var seen in request.Cases.DistinctBy(c => c.CaseId))
+            foreach (var seen in cases.OfType<SeenCase>().DistinctBy(c => c.CaseId))
             {
                 try
                 {
-                    var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: request.Classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
+                    var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
                     var isClosed = same.Contains(seen.CaseId) && await workflow.UpdateCaseAsync(seen.CaseId, change, principal!, http.GetClientIp(), ct) is not null;
                     (isClosed ? closed : left).Add(seen.CaseId);
                 }
@@ -420,21 +420,22 @@ public static partial class NineLivesEndpoints
 
     private static async Task<SameEmailCases> FindSameEmailAsync(IAuditAndCaseStore store, InvestigationCase investigationCase, CancellationToken ct)
     {
-        var (same, others) = (new List<SameEmailCase>(), 0);
-        var query = new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: MaxSameEmail) { Title = investigationCase.Title };
-        foreach (var summary in SameEmail.IsAbout(investigationCase) ? (await store.QueryCasesAsync(query, ct)).Cases.Where(c => c.CaseId != investigationCase.CaseId) : [])
+        if (!SameEmail.IsAbout(investigationCase))
         {
-            if (await store.GetCaseAsync(summary.CaseId, ct) is { } other && SameEmail.LooksTheSame(investigationCase, other))
+            return new SameEmailCases([], 0);
+        }
+
+        var same = new List<SameEmailCase>();
+        var found = await store.QueryCasesAsync(new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: MaxSameEmail) { Title = investigationCase.Title }, ct);
+        foreach (var summary in found.Cases.Where(c => c.CaseId != investigationCase.CaseId))
+        {
+            if (await store.GetCaseAsync(summary.CaseId, ct) is { } other && SameEmail.CanBeClosedWith(investigationCase, other))
             {
                 same.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
             }
-            else
-            {
-                others++;
-            }
         }
 
-        return new SameEmailCases(same, others);
+        return new SameEmailCases(same, (int)found.Total - same.Count - (investigationCase.Status == CaseStatus.Closed ? 0 : 1));
     }
 
     /// <summary>Some clients put a mark in front, such as Windows PowerShell, or send another character set.</summary>

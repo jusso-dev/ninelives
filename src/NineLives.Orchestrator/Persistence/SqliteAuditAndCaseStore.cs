@@ -1049,7 +1049,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             counts[reader.GetString(0)] = reader.GetInt32(1);
         }
 
-        return [.. cases.Select(c => counts.GetValueOrDefault(c.Title) is > 1 and var reports ? c with { OpenReportCount = reports } : c)];
+        return [.. cases.Select(c => c.Status != CaseStatus.Closed && counts.GetValueOrDefault(c.Title) is > 1 and var reports ? c with { OpenReportCount = reports } : c)];
     }
 
     public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, CancellationToken ct = default)

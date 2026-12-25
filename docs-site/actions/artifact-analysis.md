@@ -31,7 +31,7 @@ Upload a reported email as an **`.eml`** file, which new Outlook, Outlook on the
 When a user simply forwards an email, the sender checks are about that user and always pass. NineLives notices this in the languages it knows, names the sender whom the text quotes, and rates the email **Unknown** at best. Ask your users to forward suspicious emails as an attachment, or to use the report button of Outlook.
 :::
 
-When several people report the same email, each report is a case. The queue says how many are open, and when you close one, you can close the others with it that look the same.
+When several people report the same email, each report is a case. The queue says how many are open, and when you close one, you can close the others with the same email with it.
 
 NineLives reads the email the way its recipient sees it:
 

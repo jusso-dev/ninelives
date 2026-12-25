@@ -184,7 +184,10 @@ public sealed partial class StaticArtifactAnalyzer
         var attachments = new List<StaticArtifactAnalysisResult>();
         var riskOfAttachments = 0;
         var analysed = 0;
-        budget.TrustsHeaders = isTrusted && (isFromUs || (depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
+        var isReport = depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen);
+        var reporter = budget.Reporter;
+        budget.Reporter = isReport ? sender.Address : null;
+        budget.TrustsHeaders = isTrusted && (isFromUs || (isReport && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
             if (budget.IsUsedUp)
@@ -220,6 +223,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         budget.TrustsHeaders = isTrusted;
+        budget.Reporter = reporter;
         findings.AddRange(DescribeCodes(codesInPage));
         findings.AddRange(pictureProblems);
         var linksInCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? []))
@@ -316,7 +320,8 @@ public sealed partial class StaticArtifactAnalyzer
             new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication)
             {
                 Text = BeginningOf(asSeen),
-                IsReport = attachments is [{ Email: not null }] && IsShapedLikeReport(email, sender.Address, asSeen),
+                IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
+                Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter), null),
                 IsFromColleague = isFromUs,
             },
             Attachments: attachments,
@@ -412,10 +417,27 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         // Some write that they have entered their password, and that must not be a detail of the evidence
-        var (from, text) = (result.Email!.From, result.Email.Text?.Trim());
+        var (from, text) = (result.Email!.From, WordsOfReporter(result.Email, FindReportedEmail(result)!.Email!));
         return $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague ? string.Empty : " (the sender is not confirmed)")}" +
                $"{(text is not { Length: > 0 } ? string.Empty : $": \u201C{(text.Length > maxText ? $"{text[..maxText]}…" : text)}\u201D")}";
     }
+
+    /// <summary>What somebody has written with a report, in its subject or below it. Null when a program has made all of it.</summary>
+    public static string? WordsOfReporter(EmailSummary report, EmailSummary original)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(original);
+        var subject = PrefixOfReport().Replace(report.Subject, string.Empty).Trim();
+        var isMadeByProgram = subject.Length == 0 || NumbersOfReport().IsMatch(report.Subject) || subject.Equals(PrefixOfReport().Replace(original.Subject, string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
+        var words = string.Join('\n', ((string?[])[isMadeByProgram ? null : report.Subject.Trim(), report.Text?.Trim()]).Where(t => t is { Length: > 0 }));
+        return words.Length > 0 ? words : null;
+    }
+
+    [GeneratedRegex(@"^\s*[123]\s?\|", RegexOptions.CultureInvariant)]
+    private static partial Regex NumbersOfReport();
+
+    [GeneratedRegex(@"^(?:\s*(?:FW|FWD|WG|TR|RV|(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?|Reported?)\s?:)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PrefixOfReport();
 
     /// <summary>What Outlook and other tools write in front: 1 for junk, 2 for something harmless and 3 for phishing, with numbers behind it.</summary>
     [GeneratedRegex(@"^\s*(?:[123]\s?\||(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?\s?:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -445,7 +467,8 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>"Press Win+R", "open the terminal and paste", "paste this into PowerShell", whatever comes then.</summary>
     [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\b(?:Win(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)|(?:touche|tecla|tasto) Windows)\s(?:and|und|en|et|y|e)\s(?:press |the )?R\b|\bWin(?:dows)?[- ](?:logo[- ]?)?key\b[^.\n]{0,40}\bpress R\b|" +
         @"\b(?:open|start|launch)\b[^.\n]{0,40}\b(?:terminal|powershell|command prompt|cmd)\b[^.\n]{0,80}\b(?:paste|commands?|copy|run)\b|\bpaste\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:terminal|powershell|command prompt|cmd|console|run (?:box|dialog|window))\b|\b(?:insert|enter|type)\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:powershell|command prompt|cmd|run (?:box|dialog|window))\b|" +
-        @"\b(?:Terminal|Eingabeaufforderung|PowerShell|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b[^.\n]{0,60}\b(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla|incollare|plak|plakken)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        @"\b(?:Terminal|Eingabeaufforderung|PowerShell|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b[^.\n]{0,60}\b(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla|incollare|plak|plakken)\b|" +
+        @"\b(?:open|start|launch)\b[^.\n]{0,40}\b(?:terminal|powershell|command prompt|cmd|run (?:dialog|box|window))\b[^\n]{0,60}\bpaste\b|\b(?:f\u00FCgen|geben|kopieren)\b[^.\n]{0,60}\b(?:Eingabeaufforderung|PowerShell|Terminal)\b[^.\n]{0,20}\bein\b|\bWindows-?Taste\b[^.\n]{0,40}\bR\b|\bBefehl\b[^.\n]{0,40}\b(?:PowerShell|Eingabeaufforderung|Terminal)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CommandWindow();
 
     /// <summary>Not for those that know the names of tools, which are in every report about an attack.</summary>

@@ -152,7 +152,8 @@ public sealed class DocumentedBehaviourTests
     /// </summary>
     [Theory]
     [InlineData("3|0ffdb402-ec03-42c8-5d32-08d4f37bb517|203.0.113.5|hr@garden-club.org|(Plan)", "Ana <ana@contoso.example>", "mixed", "See below", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed): \u201CSee below\u201D")]
-    [InlineData("Look at this", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed)")]
+    [InlineData("Look at this", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed): \u201CLook at this\u201D")]
+    [InlineData("Fwd: Your plan", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed)")]
     [InlineData("Your invoice", "Bo <bo@contoso.example>", "mixed", "Please pay the invoice. The old email is attached.", "Reported email: Your invoice", null)]
     [InlineData("Undeliverable: Your plan", "Postmaster <postmaster@contoso.example>", "mixed", "", "Reported email: Undeliverable: Your plan", null)]
     [InlineData("Undeliverable: Your plan", "Mail <noreply@mta.example.net>", "report; report-type=delivery-status", "", "Reported email: Undeliverable: Your plan", null)]
@@ -215,19 +216,28 @@ public sealed class DocumentedBehaviourTests
 
     /// <summary>What an analyst closes without looking at it must have nothing new in it.</summary>
     [Theory]
-    [InlineData("<p>Hello", "<p>Pay 4400 to account 12345678. Hello", false)]
-    [InlineData("<p>Hello", "<p>\U0001D40F\U0001D41A\U0001D432 \U0001D7CF\U0001D7D0\U0001D7D1. Hello", false)]
-    [InlineData("<p>Hello", "<p>\u8BF7\u4ED8\u6B3E Hello", false)]
-    [InlineData("111 222 333", "444 555 666", false)]
-    [InlineData("https://files.garden-club.org/", "https://sign-in.example.net/", false)]
-    [InlineData("https://bit.ly/a?b=1", "https://bit.ly/a?b=2", false)]
-    [InlineData("From: hr@garden-club.org", "From: it@garden-club.org", false)]
-    [InlineData("Reply-To: a@garden-club.org", "Reply-To: b@garden-club.org", false)]
-    [InlineData("dmarc=pass", "dmarc=fail", false)]
-    [InlineData("AA==", "AQ==", false)]
-    [InlineData("--c--", "--c\r\nContent-Type: application/octet-stream; name=d.bin\r\n\r\nA\r\n--c--", false)]
-    [InlineData("Hello Ana", "Dear Ana", true)]
-    public async Task EmailThatIsDifferent_IsNotOffered(string text, string other, bool isOffered)
+    [InlineData("<p>Hello", "<p>Pay 4400 to account 12345678. Hello")]
+    [InlineData("<p>Hello", "<p>\U0001D40F\U0001D41A\U0001D432 \U0001D7CF\U0001D7D0\U0001D7D1. Hello")]
+    [InlineData("<p>Hello", "<p>\u8BF7\u4ED8\u6B3E Hello")]
+    [InlineData("do not pay", "do pay")]
+    [InlineData("111 222 333", "444 555 666")]
+    [InlineData("END", "END Pay now.")]
+    [InlineData("Hello Ana", "Dear Ana")]
+    [InlineData("https://files.garden-club.org/plan", "https://files.garden-club.org/other")]
+    [InlineData("https://bit.ly/a?b=1", "https://bit.ly/a?b=2")]
+    [InlineData("client_id=1", "client_id=2")]
+    [InlineData("mailto:desk@garden-club.org", "mailto:desk@flowers.example.net")]
+    [InlineData("https://pictures.garden-club.org/a.png", "https://pictures.garden-club.org/b.png")]
+    [InlineData("From: hr@garden-club.org", "From: it@garden-club.org")]
+    [InlineData("Reply-To: a@garden-club.org", "Reply-To: b@garden-club.org")]
+    [InlineData("dmarc=pass", "dmarc=fail")]
+    [InlineData("AA==", "AQ==")]
+    [InlineData("iVBORw0KGgo=", "iVBORw0KGgoA")]
+    [InlineData("--c--", "--c\r\nContent-Type: application/octet-stream; name=d.bin\r\n\r\nA\r\n--c--")]
+    [InlineData("--c--", "--c\r\nContent-Type: message/rfc822\r\n\r\nFrom: a@garden-club.org\r\nTo: b@garden-club.org\r\nSubject: Room\r\n\r\nPay 4400\r\n--c--")]
+    [InlineData("Subject: 3|a|b", "Subject: I have entered my password")]
+    [InlineData("Subject: 3|a|b", "Subject: Phishing: I have entered my password")]
+    public async Task EmailThatIsDifferent_IsNotOffered(string text, string other)
     {
         using var factory = new ApiFactory() { Inspector = new CalmInspector() };
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
@@ -237,9 +247,35 @@ public sealed class DocumentedBehaviourTests
 
         var first = await UploadAsync(analyst, factory, "user-report.eml", email, visits: true);
         await UploadAsync(analyst, factory, "user-report.eml", changed, visits: true);
+        await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Bo").Replace("Subject: 3|a|b", "Subject: FW: Your plan"), visits: true);
 
         var found = await SameEmailAsync(analyst, first.CaseId);
-        Assert.Equal(isOffered ? (1, 0) : (0, 1), (found.Cases.Count, found.Others));
+        Assert.Equal(["Bo <Bo@contoso.example>"], found.Cases.Select(c => c.Reporter));
+        Assert.Equal(1, found.Others);
+    }
+
+    /// <summary>A note of a colleague, or somebody who has taken the case, is a reason to look at it.</summary>
+    [Fact]
+    public async Task CaseThatSomebodyWorksOn_IsNotOffered()
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var first = await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Ana"), visits: true);
+        foreach (var change in (UpdateCaseRequest[])[new(Comment: "Reset the password first"), new(AssignedTo: "bo@contoso.example"), new(CaseStatus.InProgress)])
+        {
+            var other = await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Bo"), visits: true);
+            Assert.Contains((await SameEmailAsync(analyst, first.CaseId)).Cases, c => c.CaseId == other.CaseId);
+            using var changed = await analyst.PatchAsync($"/api/v1/cases/{other.CaseId}", JsonContent.Create(change, NineLivesJsonContext.Default.UpdateCaseRequest));
+            changed.EnsureSuccessStatusCode();
+        }
+
+        var found = await SameEmailAsync(analyst, first.CaseId);
+        Assert.Equal((0, 3), (found.Cases.Count, found.Others));
+        foreach (var body in (string[])["{}", "{\"comment\":\"a\",\"cases\":[{\"caseId\":\"CASE-1\",\"activityCount\":1}]}", "{\"classification\":\"TruePositive\",\"comment\":\"a\",\"cases\":[null]}", "{\"classification\":\"TruePositive\",\"comment\":\"a\",\"cases\":[{}]}"])
+        {
+            using var refused = await analyst.PostAsync($"/api/v1/cases/{first.CaseId}/same-email/close", new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
     }
 
     private static async Task<SameEmailCases> SameEmailAsync(HttpClient client, string caseId) =>
@@ -249,13 +285,13 @@ public sealed class DocumentedBehaviourTests
         $"From: {person} <{person}@contoso.example>\r\nTo: reports@contoso.example\r\nSubject: 3|a|b\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--a\r\nContent-Type: message/rfc822\r\n\r\n" +
         $"Received: from x by mx.contoso.example for {person}\r\nAuthentication-Results: mx.contoso.example; dmarc=pass\r\nFrom: hr@garden-club.org\r\nReply-To: a@garden-club.org\r\nTo: {person} <{person}@contoso.example>\r\nSubject: Your plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n" +
         $"--c\r\nContent-Type: text/plain\r\n\r\nThe plain text for {person.ToLowerInvariant()}@contoso.example\r\n--c\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello {person}, do not pay to 111 222 333.</p><a href=\"https://files.garden-club.org/plan?for={person}\">Plan</a>" +
-        $"<a href=\"https://bit.ly/a?b=1\">More</a><p>The plan of the club for this week is ready at https://files.garden-club.org/plan?me={person} and everybody can have a look at it.</p>\r\n" +
+        $"<a href=\"https://bit.ly/a?b=1\">More</a><p>The plan of the club for this week is ready at https://files.garden-club.org/plan?me={person} and everybody can have a look at it.</p><a href=\"mailto:desk@garden-club.org\">Desk</a><a href=\"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=1&amp;scope=openid\">Sign in</a><img src=\"https://pictures.garden-club.org/a.png\"><p>{string.Concat(Enumerable.Repeat("The garden. ", 500))}END</p>\r\n" +
         "--c\r\nContent-Type: image/png; name=logo.png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--c\r\nContent-Type: application/octet-stream; name=b.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAA==\r\n--c--\r\n--a--\r\n";
 
     [Fact]
     public void ReporterFromTheOwnOrganisation_IsConfirmed()
     {
-        const string email = "Received: from a by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000\r\nX-MS-Exchange-Organization-AuthAs: Internal\r\nFrom: Ana <ana@contoso.com>\r\nTo: reports@contoso.com\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: message/rfc822\r\n\r\n" +
+        const string email = "Received: from a by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000\r\nX-MS-Exchange-Organization-AuthAs: Internal\r\nFrom: Ana <ana@contoso.com>\r\nTo: reports@contoso.com\r\nSubject: Phishing: Your plan\r\nMIME-Version: 1.0\r\nContent-Type: message/rfc822\r\n\r\n" +
             "From: hr@garden-club.org\r\nTo: ana@contoso.com\r\nSubject: Your plan\r\n\r\nHello";
 
         var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));

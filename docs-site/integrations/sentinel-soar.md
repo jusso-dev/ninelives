@@ -132,7 +132,7 @@ The categories show where each report is. The playbook goes by them, so it does 
 
 Remove the category to have a report analysed again. While NineLives is down or does not accept the key, no report is touched and no attempt counts. Reports of the last seven days are picked up afterwards, and older ones are not, so nothing happens to what is in the mailbox from before.
 
-**In a campaign, everybody reports the same email.** Each report is a case with a verdict of its own, because the sender decides how much two emails look alike, and a page behind a link can change between two reports. The queue says how many open reports have the same subject. When you close one, the console offers to close the others with it that look the same: sender, sender checks, subject, text apart from names, sites, files and verdict. A report with which somebody has written something is never among them.
+**In a campaign, everybody reports the same email.** Each report is a case with a verdict of its own, because the sender decides how much two emails look alike, and a page behind a link can change between two reports. The queue says how many open reports have the same subject. When you close one, the console offers to close the others with it that have the same email and the same verdict. Everything in the two emails has to be the same, also pictures and attachments, apart from the name of the person who has reported it and the end of links to ordinary sites. A case that a colleague has taken, noted something in or launched a chamber for is not offered, and neither is one with which the reporter has written something, also in the subject.
 
 What somebody writes with a report, such as "I have entered my password", is under **Activity**.
 

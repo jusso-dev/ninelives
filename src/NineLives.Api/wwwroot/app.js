@@ -1005,25 +1005,25 @@
     const section = document.createElement("div");
     section.className = "same-email hidden";
     section.dataset.testid = "same-email";
+    section.setAttribute("aria-live", "polite");
     const choice = document.createElement("input");
     choice.type = "checkbox";
     let cases = [];
     apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/same-email`).then((found) => {
       cases = found.cases;
-      const differ = found.others ? `Look at ${pluralise(found.others, "more open report")} with this subject in the queue. Something in ${found.others === 1 ? "it" : "them"} is different, or somebody has written something with the report.` : "";
+      const differ = found.others ? `Look at ${pluralise(found.others, "more open report")} with this subject in the queue. Something is different, a colleague works on it, or somebody has written something with the report.` : "";
       if (cases.length) {
         const label = document.createElement("label");
         label.className = "checkbox";
         label.append(choice, ` Also close ${pluralise(cases.length, "other open report")} of this email`);
         const details = document.createElement("details");
         const summary = document.createElement("summary");
-        summary.textContent = "Same sender, subject, text, sites, files and verdict";
+        summary.textContent = "The same email with the same verdict, and nobody has worked on it";
         const list = document.createElement("ul");
         list.className = "related-list";
         for (const other of cases) {
           const item = document.createElement("li");
-          const state = other.assignedTo ? `, ${other.assignedTo} works on it` : "";
-          item.append(createButton(other.reporter || other.caseId, "btn-link", () => openCaseDrawer(other.caseId)), createCellNote(`${other.caseId}, ${formatUtcTimestamp(other.createdAtUtc)}${state}`));
+          item.append(createButton(other.reporter || other.caseId, "btn-link", () => openCaseDrawer(other.caseId)), createCellNote(`${other.caseId}, ${formatUtcTimestamp(other.createdAtUtc)}`));
           list.appendChild(item);
         }
         details.append(summary, list);
@@ -1031,7 +1031,10 @@
       }
       if (differ) section.appendChild(createParagraph(differ, "cell-sub"));
       section.classList.toggle("hidden", !cases.length && !differ);
-    }).catch(() => { /* The case can be closed without the others */ });
+    }).catch(() => {
+      section.replaceChildren(createParagraph("Other reports of this email could not be looked up.", "cell-sub"));
+      section.classList.remove("hidden");
+    });
     return { section, chosen: () => (choice.checked ? cases : []) };
   }
 
@@ -1049,7 +1052,7 @@
         ? { message: `${pluralise(closed.length + 1, "case")} closed. ${left.length} ${left.length === 1 ? "is" : "are"} still open, because somebody has changed ${left.length === 1 ? "it" : "them"}.`, tone: "warn" }
         : { message: `${pluralise(closed.length + 1, "case")} closed.` };
     } catch (err) {
-      return currentPrincipal ? { message: `The case is closed, and the other reports are still open: ${err.message}`, tone: "warn" } : null;
+      return currentPrincipal ? { message: `The case is closed. Check the other reports in the queue, because closing them failed: ${err.message}`, tone: "warn" } : null;
     }
   }
 

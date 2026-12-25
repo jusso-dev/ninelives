@@ -27,6 +27,9 @@ internal sealed class AnalysisBudget
     /// </summary>
     public bool TrustsHeaders { get; set; } = true;
 
+    /// <summary>The address of the person who has reported the email that is read now.</summary>
+    public string? Reporter { get; set; }
+
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
     public int HashRoundsLeft { get; set; } = 1_500_000;
 

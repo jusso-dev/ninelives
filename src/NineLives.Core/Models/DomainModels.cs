@@ -342,9 +342,11 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
     /// <summary>The beginning of what its reader sees, without pictures and links.</summary>
     public string? Text { get; init; }
 
-    /// <summary>It only brings another email, as Outlook sends one that somebody reports.</summary>
-    [JsonIgnore]
-    public bool IsReport { get; init; }
+    /// <summary>The same for two people who got the same email. Null when that cannot be told.</summary>
+    public string? Fingerprint { get; init; }
+
+    /// <summary>True when it only brings another email, as Outlook sends one that somebody reports.</summary>
+    public bool? IsReport { get; init; }
 
     /// <summary>The receiving server found that it comes from the organisation.</summary>
     [JsonIgnore]
