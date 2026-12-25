@@ -27,7 +27,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - **Benign now means that everything was read.** A file, email or page with something that was not opened or not understood is Unknown, and a finding says what it was. This concerns encrypted files, damaged archives, scripts that fetch their commands, Python and PHP files, and pages that show nothing without their scripts.
 - **More is opened:** the files in archives, disk images, 7-Zip and cabinet files, `winmail.dat`, OneNote sections, Office documents, PDFs and Outlook messages, the original of a pasted or attached email, the files that links lead to, and files with a password when the email names it or when it is `infected`, the usual one for samples.
-- **QR codes are read,** in pictures, PDF files and Office documents, and also when an email draws them with letters or table cells. Their links are visited like all others, and an email whose code opens the site of somebody else has the new rule `NL-MAIL-016`. Before, such an email was Unknown at best.
+- **QR codes are read,** in pictures, PDF, Office and RTF documents, and also when an email draws them with letters, table cells, boxes or an SVG picture. Their links are visited like all others, and an email whose code opens the site of somebody else has the new rule `NL-MAIL-016`. Before, such an email was Unknown at best.
 - **Phishing without a harmful link is noticed:** codes for another device, applications that want access to a mailbox, telephone numbers to cancel a payment, gift cards and changed bank details.
 - **Files for a Mac, a phone, Linux and developers are read:** Terminal settings, saved addresses, configuration profiles, `.desktop` files, AppleScript, and projects that run commands when someone opens, installs or builds them. A profile that takes over a device has the new rule `NL-YARA-029`.
 - **A link to an address inside your network is Unknown,** not Suspicious or Malicious. Intranet pages are in ordinary emails and shortcuts.
@@ -48,7 +48,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - `POST /api/v1/auth/logout` returns `identityProviderLogoutUrl` when `SAML2_IDP_SLO_URL` is set. The console offers it after **Sign Out**.
 
 - Every error of the API has the body `{ error, message, correlationId, caseId? }`. `caseId` names the case when it was stored before the launch of its chamber failed.
-- The ledger has new actions: `auth.permission.denied` and `auth.api_key.rejected`. `phishing.inspect.blocked_ssrf` is now also written for the links of cases, uploaded emails and Sentinel incidents.
+- The ledger has new actions: `auth.permission.denied` and `auth.api_key.rejected`. `phishing.inspect.blocked_ssrf` is now also written for the links of a case, and for attacks in uploaded emails and Sentinel incidents. A link to your own intranet in an email is none.
 
 ### Sign-out
 

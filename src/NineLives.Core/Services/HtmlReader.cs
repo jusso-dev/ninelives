@@ -317,7 +317,7 @@ internal static partial class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed partial record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden", "rel", "property", "bgcolor", "colspan", "width", "height"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden", "rel", "property", "bgcolor", "colspan", "width", "height", "class", "color", "x", "y", "d", "points", "fill", "fill-rule", "stroke", "stroke-width"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
 

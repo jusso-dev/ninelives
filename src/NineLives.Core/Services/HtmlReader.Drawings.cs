@@ -1,0 +1,352 @@
+using System.Collections.Frozen;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace NineLives.Core.Services;
+
+internal static partial class HtmlReader
+{
+    // Only those that are darker than the middle. Whoever draws a code needs a clear difference.
+    private static readonly FrozenSet<string> DarkColors = FrozenSet.ToFrozenSet(
+    [
+        "black", "navy", "darkblue", "mediumblue", "blue", "midnightblue", "indigo", "purple", "darkmagenta", "darkviolet", "rebeccapurple", "darkslateblue", "maroon", "darkred", "brown", "firebrick", "crimson", "red",
+        "darkgreen", "green", "forestgreen", "darkolivegreen", "seagreen", "teal", "darkcyan", "darkslategray", "darkslategrey", "dimgray", "dimgrey", "slategray", "slategrey", "saddlebrown", "sienna", "mediumvioletred",
+        "royalblue", "steelblue", "blueviolet", "darkorchid"
+    ], StringComparer.Ordinal);
+
+    private readonly record struct Cell(double X, double Y, double Width, double Height, byte Gray);
+
+    /// <summary>What an element passes on to those in it.</summary>
+    private sealed record Look(string Name, string Color, string Background, bool IsItem);
+
+    /// <summary>
+    /// Boxes and letters that stand next to each other in light and dark, as pictures. A QR code can be put together from
+    /// elements of any kind.
+    /// </summary>
+    public static IEnumerable<Picture> ReadDrawings(string html)
+    {
+        const int maxItems = 200_000;
+        const int maxDepth = 500;
+        var styles = ReadClasses(html);
+        var looks = new Stack<Look>();
+        looks.Push(new Look(string.Empty, "black", string.Empty, false));
+        var (drawings, rows, row) = (new List<List<List<Cell>>>(), new List<List<Cell>>(), new List<Cell>());
+        var (x, items, shadows) = (0.0, 0, new List<Picture>());
+        for (var position = 0; position < html.Length && items < maxItems;)
+        {
+            var start = html.IndexOf('<', position);
+            var end = start < 0 ? html.Length : start;
+            if (end > position && !looks.Peek().IsItem)
+            {
+                AddText(Decode(html[position..end]));
+            }
+
+            if (start < 0)
+            {
+                break;
+            }
+
+            var tag = Tag.Read(html, start + 1, out position);
+            if (tag.Name is "!--" or "style" or "script" or "title")
+            {
+                var close = tag.Name == "!--" ? "-->" : $"</{tag.Name}";
+                position = html.IndexOf(close, position, StringComparison.OrdinalIgnoreCase) is var next and >= 0 ? next + (tag.Name == "!--" ? 3 : 0) : html.Length;
+                continue;
+            }
+
+            if (tag.Name.StartsWith('/'))
+            {
+                var name = tag.Name[1..];
+                if (looks.Any(l => l.Name == name))
+                {
+                    var closed = looks.Pop();
+                    while (closed.Name != name)
+                    {
+                        closed = looks.Pop();
+                    }
+
+                    if (!closed.IsItem && name is "div" or "p" or "tr" or "li" or "pre")
+                    {
+                        EndRow();
+                    }
+                }
+
+                continue;
+            }
+
+            if (tag.Name is "br" or "p" or "tr" or "li")
+            {
+                EndRow();
+            }
+
+            // A cell also ends where the next one or a new row begins
+            while (tag.Name is "td" or "th" && looks.Peek().Name is "td" or "th" || tag.Name == "tr" && looks.Peek().Name is "td" or "th" or "tr")
+            {
+                looks.Pop();
+            }
+
+            var style = $"{string.Concat((tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(10).Select(c => styles.GetValueOrDefault(c)))};{tag["style"]}";
+            var own = tag["bgcolor"] is { Length: > 0 } color ? color : BackgroundColor().Match(style).Groups[1].Value;
+            if (style.Length > 1000 && LastValueOf(style, "box-shadow") is { } shadow && CodeDrawing.OfRectangles(ReadShadows(shadow)) is { } drawn)
+            {
+                shadows.Add(drawn);
+            }
+
+            if (tag.IsAlwaysEmpty || looks.Count >= maxDepth)
+            {
+                continue;
+            }
+
+            var background = own.Length > 0 ? own : looks.Peek().Background;
+            var (width, height) = (NumberOf(LastValueOf(style, "width") ?? tag["width"]), NumberOf(LastValueOf(style, "height") ?? tag["height"]));
+
+            // Only what is about as small as a module can be a part of a code
+            const int largest = 60;
+            var isItem = tag.Name is not ("table" or "tr" or "body" or "html") && width is > 0 && height is > 0 and < largest && (width < largest || own.Length > 0);
+            if (isItem)
+            {
+                Add(width!.Value, height!.Value, LightnessOf(background));
+            }
+            else if (tag.Name is "div" && row.Count > 0)
+            {
+                EndRow();
+            }
+
+            looks.Push(new Look(tag.Name, LastValueOf(style, "color") ?? tag["color"] ?? looks.Peek().Color, background, isItem));
+        }
+
+        EndRow();
+        EndDrawing();
+        foreach (var picture in drawings.Select(Draw).Concat(shadows).OfType<Picture>())
+        {
+            yield return picture;
+        }
+
+        void Add(double width, double height, byte gray)
+        {
+            row.Add(new Cell(x, 0, width, height, gray));
+            x += width;
+            items++;
+        }
+
+        // A letter is about twice as high as it is wide
+        void AddText(string text)
+        {
+            foreach (var ch in text)
+            {
+                if (ch is '\u2588' or '\u2589' or '\u2593')
+                {
+                    Add(1, 2, LightnessOf(looks.Peek().Color));
+                }
+                else if (ch == '\u00A0')
+                {
+                    Add(1, 2, LightnessOf(looks.Peek().Background));
+                }
+                else if (!char.IsWhiteSpace(ch) && row.Count > 0)
+                {
+                    // Words between them are no drawing
+                    Add(1, 2, 255);
+                }
+            }
+        }
+
+        void EndRow()
+        {
+            const int minInRow = 10;
+            if (row.Count >= minInRow)
+            {
+                rows.Add(row);
+            }
+            else if (row.Count > 0)
+            {
+                EndDrawing();
+            }
+
+            (row, x) = (row.Count > 0 ? [] : row, 0);
+        }
+
+        void EndDrawing()
+        {
+            if (rows.Count >= 21)
+            {
+                drawings.Add(rows);
+            }
+
+            rows = rows.Count > 0 ? [] : rows;
+        }
+    }
+
+    private static Picture? Draw(List<List<Cell>> rows)
+    {
+        var (cells, y) = (new List<(double, double, double, double, byte)>(), 0.0);
+        foreach (var row in rows)
+        {
+            var height = row.Max(c => c.Height);
+            cells.AddRange(row.Select(c => (c.X, y, c.Width, height, c.Gray)));
+            y += height;
+        }
+
+        return CodeDrawing.OfRectangles(cells);
+    }
+
+    /// <summary>One element can throw a thousand shadows, each a square of the code.</summary>
+    private static List<(double X, double Y, double Width, double Height, byte Gray)> ReadShadows(string value)
+    {
+        var places = ShadowOfBox().Matches(value).Select(m => (X: NumberIn(m.Groups["x"].Value), Y: NumberIn(m.Groups["y"].Value), Gray: LightnessOf(m.Groups["color"].Value is { Length: > 0 } color ? color : "black"))).ToList();
+        var steps = places.Select(p => p.X).Distinct().Order().ToList();
+        var size = steps.Zip(steps.Skip(1), (a, b) => b - a).Where(d => d > 0.01).DefaultIfEmpty(1).Min();
+        return [.. places.Select(p => (p.X, p.Y, size, size, p.Gray))];
+
+        static double NumberIn(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : 0;
+    }
+
+    /// <summary>What a page says about the looks of its classes.</summary>
+    private static Dictionary<string, string> ReadClasses(string html)
+    {
+        const int maxClasses = 2000;
+        var classes = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var at = 0; (at = html.IndexOf("<style", at, StringComparison.OrdinalIgnoreCase)) >= 0;)
+        {
+            var end = html.IndexOf("</style", at, StringComparison.OrdinalIgnoreCase) is var close and >= 0 ? close : html.Length;
+            foreach (var rule in StyleRule().Matches(html[at..end]).Take(maxClasses))
+            {
+                foreach (var name in ClassName().Matches(rule.Groups[1].Value).Select(m => m.Groups[1].Value))
+                {
+                    if (classes.Count < maxClasses)
+                    {
+                        classes[name] = $"{classes.GetValueOrDefault(name)};{rule.Groups[2].Value};";
+                    }
+                }
+            }
+
+            at = end;
+        }
+
+        return classes;
+    }
+
+    /// <summary>The shapes of the drawings in a page or an SVG file, as the commands of a PDF page.</summary>
+    public static string? ReadVectors(string html)
+    {
+        const int maxLength = 4 * 1024 * 1024;
+        var commands = new StringBuilder();
+        var fill = "black";
+        for (var position = html.IndexOf("<svg", StringComparison.OrdinalIgnoreCase); position >= 0 && position < html.Length && commands.Length < maxLength;)
+        {
+            var start = html.IndexOf('<', position);
+            if (start < 0)
+            {
+                break;
+            }
+
+            var tag = Tag.Read(html, start + 1, out position);
+            if (tag.Name.Length == 0 || position <= start)
+            {
+                position = start + 1;
+                continue;
+            }
+
+            // An editor can put its own name in front of each element
+            var name = tag.Name[(tag.Name.LastIndexOf(':') + 1)..];
+            var style = tag["style"] ?? string.Empty;
+            var color = LastValueOf(style, "fill") ?? tag["fill"];
+            if (name is "g" or "svg")
+            {
+                fill = color ?? "black";
+            }
+            else if (name is "rect" && Length("width") is > 0 and var width && Length("height") is > 0 and var height)
+            {
+                Paint(color ?? fill, $"{Number(Length("x") ?? 0)} {Number(Length("y") ?? 0)} {Number(width)} {Number(height)} re f\n");
+            }
+            else if (name is "path" or "polygon" && (tag["d"] ?? $"M{tag["points"]}Z") is { Length: > 1 } path)
+            {
+                var stroke = LastValueOf(style, "stroke") ?? tag["stroke"];
+                var isDrawn = stroke is not (null or "none");
+                if (color is null or not "none" && !isDrawn)
+                {
+                    Paint(color ?? fill, $"{ReadPath(path)}{(LastValueOf(style, "fill-rule") ?? tag["fill-rule"]) switch { "evenodd" => "f*", _ => "f" }}\n");
+                }
+                else if (isDrawn)
+                {
+                    commands.Append(Number(LightnessOf(stroke!) / 255.0)).Append(" G ").Append(Number(NumberOf(LastValueOf(style, "stroke-width") ?? tag["stroke-width"]) ?? 1)).Append(" w ").Append(ReadPath(path)).Append("S\n");
+                }
+            }
+
+            double? Length(string side) => NumberOf(tag[side]?.Trim());
+        }
+
+        return commands.Length > 0 ? commands.ToString() : null;
+
+        static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+        void Paint(string color, string shape)
+        {
+            if (color is not ("none" or "transparent"))
+            {
+                commands.Append(Number(LightnessOf(color) / 255.0)).Append(" g ").Append(shape);
+            }
+        }
+    }
+
+    /// <summary>Capitals stand for places, and small letters for the way from the last one.</summary>
+    private static string ReadPath(string path)
+    {
+        var (commands, numbers, command) = (new StringBuilder(), new List<double>(), 'M');
+        var (x, y, startX, startY) = (0.0, 0.0, 0.0, 0.0);
+        foreach (var token in PathWord().EnumerateMatches(path))
+        {
+            var word = path.AsSpan(token.Index, token.Length);
+            if (char.IsAsciiLetter(word[0]))
+            {
+                command = word[0];
+                numbers.Clear();
+                if (command is 'Z' or 'z')
+                {
+                    // The next part goes on from where this one began
+                    (x, y) = (startX, startY);
+                }
+
+                continue;
+            }
+
+            numbers.Add(double.Parse(word, NumberStyles.Float, CultureInfo.InvariantCulture));
+            var needed = char.ToUpperInvariant(command) switch { 'H' or 'V' => 1, 'C' => 6, 'S' or 'Q' => 4, 'A' => 7, _ => 2 };
+            if (numbers.Count < needed)
+            {
+                continue;
+            }
+
+            var isRelative = char.IsAsciiLetterLower(command);
+            var (nextX, nextY) = char.ToUpperInvariant(command) switch
+            {
+                'H' => (numbers[0] + (isRelative ? x : 0), y),
+                'V' => (x, numbers[0] + (isRelative ? y : 0)),
+                _ => (numbers[^2] + (isRelative ? x : 0), numbers[^1] + (isRelative ? y : 0))
+            };
+            (x, y) = (nextX, nextY);
+            commands.Append(CultureInfo.InvariantCulture, $"{x:0.####} {y:0.####} {(command is 'M' or 'm' ? "m" : "l")} ");
+            if (command is 'M' or 'm')
+            {
+                (startX, startY) = (x, y);
+                command = command == 'M' ? 'L' : 'l';
+            }
+
+            numbers.Clear();
+        }
+
+        return commands.ToString();
+    }
+
+    [GeneratedRegex(@"[A-Za-z]|[-+]?(?:\d{1,10}(?:\.\d{0,10})?|\.\d{1,10})(?:[eE][-+]?\d{1,2})?", RegexOptions.CultureInvariant)]
+    private static partial Regex PathWord();
+
+    [GeneratedRegex(@"([^{}<>]{1,500})\{([^{}]{0,1000})\}", RegexOptions.CultureInvariant)]
+    private static partial Regex StyleRule();
+
+    [GeneratedRegex(@"\.([\w-]{1,60})\s*(?:,|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex ClassName();
+
+    [GeneratedRegex(@"(?<x>-?[0-9.]{1,8})(?:px|em|rem)?\s{1,5}(?<y>-?[0-9.]{1,8})(?:px|em|rem)?(?:\s{1,5}-?[0-9.]{1,8}(?:px|em|rem)?){0,2}\s{0,5}(?<color>#[0-9a-f]{3,8}|[a-z]{3,20}(?:\([^)]{1,60}\))?)?(?:,|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ShadowOfBox();
+}

@@ -63,11 +63,14 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(CheckForm(html))
             .Concat(CheckShares(shares[true]))
             .ToList();
+        var unclearPictures = budget.UnclearPictures;
         var codesInPage = steps.Run(() => ReadCodesInPage(email.Html, budget).Concat(ReadCodes(CodeDrawing.InText(email.PlainText), budget)).Distinct(StringComparer.Ordinal).ToList(), []);
+        var hasUnclearPictures = budget.UnclearPictures > unclearPictures;
         var hasPicture = codesInPage.Count > 0 || email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
         var asSeen = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen), string.Empty) : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
-        var asksToScan = hasPicture ? ScanRequest().Match(ReadableText.Of($"{email.Header("Subject")}\n{shown}")) : Match.Empty;
+        var mayShowCode = hasPicture || email.Attachments.Count > 0 || email.Html.Contains("<svg", StringComparison.OrdinalIgnoreCase);
+        var asksToScan = mayShowCode ? ScanRequest().Match(ReadableText.Of($"{email.Header("Subject")}\n{shown}")) : Match.Empty;
         if (asksToScan.Success)
         {
             matches.Add(new YaraRuleMatch(
@@ -109,7 +112,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
         }
 
-        if (steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen), null) is { } original)
+        if (steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen) ?? FindOriginalSender(email.Header("Subject"), shown[..Math.Min(shown.Length, MaxSeen)]), null) is { } original)
         {
             // Someone who reports an email this way passes every check
             findings.Add($"The email is a forward. The checks are about {(sender.Address.Length > 0 ? ArchiveInspector.Printable(sender.Address) : "whoever sent it on")}, not about the original sender{(original.Length > 0 ? $" '{original}'" : string.Empty)}, so a forged one {AnalysisGap.Marker}. Ask for the original as an attachment.");
@@ -164,16 +167,30 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         findings.AddRange(DescribeCodes(codesInPage));
+        if (hasUnclearPictures)
+        {
+            findings.Add($"A picture in the email could not be read completely, or shows parts of a QR code, so the address in it {AnalysisGap.Marker}.");
+        }
+
         var linksInCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? []))
             .SelectMany(LinksOf).Distinct(StringComparer.Ordinal).ToList();
+        var allCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? [])).ToList();
+        matches.AddRange(AddRules([.. allCodes.Select(Lures.FindDeviceLink).OfType<string>().Take(1).Select(device => new YaraRuleMatch(
+                "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High", "A QR code in the email adds another device to an account. Whoever sent it can read and write there, without a password.", [device])),
+            .. Lures.InEmail(string.Empty, linksInCodes, DomainOf(sender.Address), isFromUs)]));
         var hasCode = codesInPage.Count > 0 || attachments.Exists(a => a.Email is null && a.WithAttachments().Any(b => b.QrCodes is not null));
-        if (linksInCodes.Select(HostOfLink).FirstOrDefault(host => !WellKnownDomains.Contains(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsWithin(host, ours)) is { Length: > 0 } foreignHost)
+        if (linksInCodes.Select(HostOfLink).FirstOrDefault(host => !WellKnownDomains.Contains(host) && !WellKnownDomains.IsLinkOfApplication(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsWithin(host, ours)) is { Length: > 0 } foreignHost)
         {
-            var match = new YaraRuleMatch(
-                "NL-MAIL-016", "Email_Shows_A_Code_For_Another_Site", "Medium", "A QR code in the email opens a site of somebody else than its sender. A link in the text would have been checked on the way.", [foreignHost]);
-            matches.Add(match);
-            findings.Add(Describe(match));
-            ownScore += ScoreOf(match.Severity);
+            matches.AddRange(AddRules([new YaraRuleMatch(
+                "NL-MAIL-016", "Email_Shows_A_Code_For_Another_Site", "Medium", "A QR code in the email opens a site of somebody else than its sender. A link in the text would have been checked on the way.", [foreignHost])]));
+        }
+
+        List<YaraRuleMatch> AddRules(IEnumerable<YaraRuleMatch> added)
+        {
+            var isNew = added.Where(rule => matches.TrueForAll(m => m.RuleId != rule.RuleId)).ToList();
+            findings.AddRange(isNew.Select(Describe));
+            ownScore += isNew.Sum(rule => ScoreOf(rule.Severity));
+            return isNew;
         }
 
         if (email.IsIncomplete || email.Attachments.Count > analysed)
@@ -504,7 +521,8 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"\.(?:png|jpe?g|gif|bmp|tiff?|webp|ico)$|^[^.]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PictureName();
 
-    [GeneratedRegex(@"\bQR\b(?:[ \-]?code)?|\bscan(?:ning)?\b[^.\n]{0,60}\b(?:code|phone|smartphone|mobile|camera)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>In some 15 languages. A ticket also has a code, but only somebody else is to scan it.</summary>
+    [GeneratedRegex(@"\b(?:scan(?:ning|nen|ne[zr]?|n)?|escane(?:e|a|ar|ie|ando)|scansion(?:a|are|ando)|digitali[sz]e|skann?(?:a|er|aa|ować|uj)|zeskanuj|naskenujte|отсканируйте|сканируйте|taratın|tarayın)\b[^.\n]{0,60}(?:\bQR|\bcod|\bkod|\bkód|\bкод|\bphone|\bsmartphone|\bmobile|\bcamera|\bhandy|\btelefon|\btéléphone|\bteléfono)|\b(?:use|open|via|verwenden|nutzen|utilisez|usa|using|with)\b[^.\n]{0,30}\bQR\b|\bQR[ -]?code\b[^.\n]{0,30}\b(?:below|attached|above|with your|unten|ci-dessous)\b|(?:扫描|扫一扫|掃描|スキャン|読み取)[^。\n]{0,30}(?:码|碼|コード|QR)|(?:QR|二维码|二維碼)[^。\n]{0,30}(?:扫|掃|スキャン|読み取)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScanRequest();
 
     [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

@@ -9,37 +9,52 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
     /// <summary>Enough for the photo of a phone. Whoever writes the file decides what it claims to be.</summary>
     public const int MaxPixels = 50_000_000;
 
+    /// <summary>What to ask for when a picture is of a form that is not read, which nobody can have.</summary>
+    public const long NotRead = long.MaxValue;
+
+    private const long MaxCost = 8L * MaxPixels;
+
     // A code does not get easier to read with more than this
     private const int EnoughPixels = 5_000_000;
 
-    private const int MaxFrames = 10;
+    private const int MaxFrames = 200;
 
     /// <summary>Reads PNG, GIF, BMP and JPEG files. A damaged picture is read as far as possible, as programs show it.</summary>
-    /// <returns>One for each frame of an animation. Nothing when the kind is not known.</returns>
+    /// <returns>One for each frame of an animation, and two when what is behind a picture shows through.</returns>
     /// <param name="take">Whether that many bytes can be used.</param>
-    public static List<Picture> Read(byte[] file, Func<long, bool> take)
+    /// <param name="isComplete">False when the kind of the picture is not known, or when there is more in it than is read.</param>
+    public static List<Picture> Read(byte[] file, Func<long, bool> take, out bool isComplete)
     {
+        var hasTaken = true;
+        var counted = take;
+        take = bytes => (bytes <= MaxCost && counted(bytes)) || (hasTaken = false);
         try
         {
-            var pictures = file.Length > 8 && file[0] == 0x89 && file.AsSpan(1).StartsWith("PNG"u8) ? One(ReadPng(file, take))
+            var pictures = file.Length > 8 && file[0] == 0x89 && file.AsSpan(1).StartsWith("PNG"u8) ? ReadPng(file, take)
                 : file.AsSpan().StartsWith("GIF8"u8) ? ReadGif(file, take)
-                : file.AsSpan().StartsWith("BM"u8) ? One(ReadBmp(file, take))
+                : file.AsSpan().StartsWith("BM"u8) ? ReadBmp(file, take) is { } bitmap ? [bitmap] : []
                 : file.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8]) ? JpegPicture.Read(file, take)
                 : [];
+
+            // The other frames of an animated PNG are in parts that only browsers know
+            isComplete = hasTaken && !IsUnknownPhoto(file) && pictures.Count < MaxFrames && !(file[0] == 0x89 && file.AsSpan().IndexOf("acTL"u8) is > 0 and < 200);
             return [.. pictures.Select(p => p.Shrunk())];
         }
         catch (Exception ex) when (ex is InvalidDataException or IndexOutOfRangeException or ArgumentException or OverflowException or IOException)
         {
+            // Nobody sees anything of it
+            isComplete = hasTaken;
             return [];
         }
-
-        static List<Picture> One(Picture? picture) => picture is null ? [] : [picture];
     }
+
+    /// <summary>TIFF and WebP can show a code. The icons and drawings of Windows are not read either, but nobody uses them for that.</summary>
+    private static bool IsUnknownPhoto(ReadOnlySpan<byte> file) => file.StartsWith("II*\0"u8) || file.StartsWith("MM\0*"u8) || file.StartsWith("RIFF"u8);
 
     /// <summary>Returns null when a file claims more than is read.</summary>
     public static Picture? Blank(long width, long height, Func<long, bool> take)
     {
-        if (width is <= 0 or > int.MaxValue || height is <= 0 or > int.MaxValue || width * height > MaxPixels || !take(width * height))
+        if (width is <= 0 or > int.MaxValue || height is <= 0 or > int.MaxValue || !take(width * height > MaxPixels ? NotRead : width * height))
         {
             return null;
         }
@@ -49,12 +64,8 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
         return new Picture((int)width, (int)height, gray);
     }
 
-    /// <summary>How light a color looks, on white paper when it can be seen through.</summary>
-    public static byte Lightness(int red, int green, int blue, int alpha = 255)
-    {
-        var light = ((red * 299) + (green * 587) + (blue * 114)) / 1000;
-        return (byte)(((light * alpha) + (255 * (255 - alpha))) / 255);
-    }
+    /// <summary>How light a color looks.</summary>
+    public static byte Lightness(int red, int green, int blue) => (byte)(((red * 299) + (green * 587) + (blue * 114)) / 1000);
 
     private Picture Shrunk()
     {
@@ -166,7 +177,7 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
         return dark;
     }
 
-    private static Picture? ReadPng(byte[] file, Func<long, bool> take)
+    private static List<Picture> ReadPng(byte[] file, Func<long, bool> take)
     {
         const int signature = 8;
         var (width, height, depth, kind, isInterlaced) = (0u, 0u, 0, 0, false);
@@ -204,9 +215,11 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
         var channels = kind switch { 0 or 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 };
         if (channels == 0 || depth is not (1 or 2 or 4 or 8 or 16) || Blank(width, height, take) is not { } picture)
         {
-            return null;
+            return [];
         }
 
+        // A light code can be on nothing at all, with a dark page behind it
+        var onDark = kind is 4 or 6 || transparent.Length > 0 ? Blank(width, height, take) : null;
         data.Position = 0;
         using var unpacked = new ZLibStream(data, CompressionMode.Decompress);
         try
@@ -220,7 +233,13 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
                     {
                         for (var x = 0; x < columns; x++)
                         {
-                            picture.Gray[((startY + (y * stepY)) * picture.Width) + startX + (x * stepX)] = PngPixel(row, x, kind, depth, palette, transparent);
+                            var at = ((startY + (y * stepY)) * picture.Width) + startX + (x * stepX);
+                            var (light, alpha) = PngPixel(row, x, kind, depth, palette, transparent);
+                            picture.Gray[at] = Over(light, alpha, 255);
+                            if (onDark is not null)
+                            {
+                                onDark.Gray[at] = Over(light, alpha, 0);
+                            }
                         }
                     }
                 }
@@ -231,8 +250,10 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
             // What came before the damage is shown
         }
 
-        return picture;
+        return onDark is null || onDark.Gray.AsSpan().SequenceEqual(picture.Gray) ? [picture] : [picture, onDark];
     }
+
+    private static byte Over(int light, int alpha, int background) => (byte)(((light * alpha) + (background * (255 - alpha))) / 255);
 
     // Where an interlaced picture starts and how far its pixels are apart, seven times
     private static readonly (int X, int Y, int StepX, int StepY)[] Passes = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
@@ -278,14 +299,13 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
         }
     }
 
-    private static byte PngPixel(byte[] row, int x, int kind, int depth, byte[] palette, byte[] transparent)
+    private static (byte Light, int Alpha) PngPixel(byte[] row, int x, int kind, int depth, byte[] palette, byte[] transparent)
     {
         if (depth < 8)
         {
             var value = Bits(row, x, depth);
-            return kind == 3 ? FromPalette(palette, value, 3, isBlueFirst: false, value < transparent.Length ? transparent[value] : 255)
-                : transparent.Length >= 2 && value == transparent[1] ? (byte)255
-                : (byte)(value * 255 / ((1 << depth) - 1));
+            return kind == 3 ? (FromPalette(palette, value, 3, isBlueFirst: false), value < transparent.Length ? transparent[value] : 255)
+                : ((byte)(value * 255 / ((1 << depth) - 1)), transparent.Length >= 2 && value == transparent[1] ? 0 : 255);
         }
 
         // With 16 bits, the first byte says enough
@@ -293,20 +313,21 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
         int Channel(int number, int channels) => row[((x * channels) + number) * size];
         return kind switch
         {
-            0 => transparent.Length >= 2 && Channel(0, 1) == transparent[2 - size] ? (byte)255 : (byte)Channel(0, 1),
-            2 => Lightness(Channel(0, 3), Channel(1, 3), Channel(2, 3)),
-            3 => FromPalette(palette, row[x], 3, isBlueFirst: false, row[x] < transparent.Length ? transparent[row[x]] : 255),
-            4 => Lightness(Channel(0, 2), Channel(0, 2), Channel(0, 2), Channel(1, 2)),
-            _ => Lightness(Channel(0, 4), Channel(1, 4), Channel(2, 4), Channel(3, 4))
+            0 => ((byte)Channel(0, 1), transparent.Length >= 2 && Channel(0, 1) == transparent[2 - size] ? 0 : 255),
+            2 => (Lightness(Channel(0, 3), Channel(1, 3), Channel(2, 3)),
+                transparent.Length >= 6 && Channel(0, 3) == transparent[2 - size] && Channel(1, 3) == transparent[4 - size] && Channel(2, 3) == transparent[6 - size] ? 0 : 255),
+            3 => (FromPalette(palette, row[x], 3, isBlueFirst: false), row[x] < transparent.Length ? transparent[row[x]] : 255),
+            4 => ((byte)Channel(0, 2), Channel(1, 2)),
+            _ => (Lightness(Channel(0, 4), Channel(1, 4), Channel(2, 4)), Channel(3, 4))
         };
     }
 
     /// <summary>The number of a pixel that needs less than a byte.</summary>
     public static int Bits(ReadOnlySpan<byte> row, int x, int depth) => (row[x * depth / 8] >> (8 - depth - (x * depth % 8))) & ((1 << depth) - 1);
 
-    public static byte FromPalette(ReadOnlySpan<byte> palette, int number, int size, bool isBlueFirst, int alpha = 255) =>
-        ((number * size) + 2) >= palette.Length ? (byte)Math.Max(0, 255 - alpha)
-        : Lightness(palette[(number * size) + (isBlueFirst ? 2 : 0)], palette[(number * size) + 1], palette[(number * size) + (isBlueFirst ? 0 : 2)], alpha);
+    public static byte FromPalette(ReadOnlySpan<byte> palette, int number, int size, bool isBlueFirst) =>
+        ((number * size) + 2) >= palette.Length ? (byte)0
+        : Lightness(palette[(number * size) + (isBlueFirst ? 2 : 0)], palette[(number * size) + 1], palette[(number * size) + (isBlueFirst ? 0 : 2)]);
 
     private static Picture? ReadBmp(byte[] file, Func<long, bool> take)
     {
@@ -320,7 +341,7 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
 
         var (width, height) = (BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(18)), BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(22)));
         var (depth, compression) = (BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(28)), BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(30)));
-        if (compression is not (0 or 3) || depth is not (1 or 4 or 8 or 24 or 32) || Blank(width, Math.Abs((long)height), take) is not { } picture)
+        if ((compression is not (0 or 3) && !take(NotRead)) || depth is not (1 or 4 or 8 or 24 or 32) || Blank(width, Math.Abs((long)height), take) is not { } picture)
         {
             return null;
         }

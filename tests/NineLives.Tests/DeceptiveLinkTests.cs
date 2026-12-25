@@ -8,7 +8,7 @@ namespace NineLives.Tests;
 /// <summary>Links whose text is the address of another site than the one that they open.</summary>
 public sealed class DeceptiveLinkTests
 {
-    private const string Target = "https://collect.sign-in.cfd/a";
+    private const string Target = "https://collect.sign-in.example.net/a";
 
     private static YaraRuleMatch? Check(string text, string target = Target, string from = "ann@garden.example", string headers = "") =>
         new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(
@@ -41,10 +41,10 @@ public sealed class DeceptiveLinkTests
     [Theory]
     [InlineData("https://contoso.sharepoint.com/sites/a", "https://garden.sharepoint.com/a", "High")]
     [InlineData("https://contoso.okta.com", "https://garden.okta.com/a", "High")]
-    [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?sa=t&q=https%3A%2F%2Fcollect.sign-in.cfd%2Fa", "High")]
+    [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?sa=t&q=https%3A%2F%2Fcollect.sign-in.example.net%2Fa", "High")]
     [InlineData("https://portal.contoso.com/a", "https://storage.googleapis.com/garden/index.html?u=https://portal.contoso.com/a", "High")]
-    [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?x=https://portal.contoso.com/a&amp;q=https://collect.sign-in.cfd/a", "High")]
-    [InlineData("https://login.microsoftonline.com/a", "https://www.google.com/amp/s/collect.sign-in.cfd/a", "High")]
+    [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?x=https://portal.contoso.com/a&amp;q=https://collect.sign-in.example.net/a", "High")]
+    [InlineData("https://login.microsoftonline.com/a", "https://www.google.com/amp/s/collect.sign-in.example.net/a", "High")]
     [InlineData("https://login.microsoftonline.com/a", "https://forms.office.com/r/abcd", "High")]
     [InlineData("https://portal.contoso.com/a", "https://contoso.sharepoint.com/a", "Medium")]
     [InlineData("https://portal.contoso.com/a", "https://contoso.pages.dev/a", "High")]

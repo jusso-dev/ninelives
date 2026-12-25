@@ -143,7 +143,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         investigationCase = investigationCase with { Severity = NormalizeSeverity(request.Severity, investigationCase.Verdict) };
 
         await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
-        await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: pastedEmail.Count == 0).ConfigureAwait(false);
+        await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);
 
         if (request.LaunchDetonationChamber)
         {
@@ -184,14 +184,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     /// <summary>A link to an address inside the network can be an attempt to reach it through NineLives, whoever sent the link.</summary>
     /// <param name="isTyped">
-    /// The principal has entered the links. Emails and incidents bring links to the servers of the organisation every day,
-    /// and every entry in the ledger can alert somebody.
+    /// Whether the principal has entered a link. Emails and incidents bring links to the servers of the organisation every
+    /// day, and every entry in the ledger can alert somebody.
     /// </param>
-    private async Task AuditBlockedLinksAsync(string caseId, IEnumerable<PhishingInspectionResult> inspections, AuthenticatedPrincipal principal, string sourceIp, bool isTyped)
+    private async Task AuditBlockedLinksAsync(string caseId, IEnumerable<PhishingInspectionResult> inspections, AuthenticatedPrincipal principal, string sourceIp, Func<string, bool>? isTyped = null)
     {
         // An attacker decides how many links an email has
         const int maxEntries = 10;
-        foreach (var inspection in inspections.Where(i => i.BlockedReason is not null && (isTyped || i.RiskScore > 0)).Take(maxEntries))
+        foreach (var inspection in inspections.Where(i => i.BlockedReason is not null && (i.RiskScore > 0 || isTyped?.Invoke(i.OriginalUrl) == true)).Take(maxEntries))
         {
             await _store.AppendAuditAsync(
                 actor: ResolveActor(principal),
@@ -286,7 +286,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var caseId = investigationCase.CaseId;
         primaryTargetUrl ??= ResolvePrimaryUrl(null, investigationCase.ExtractedIocs);
         investigationCase = await TriageIncidentAsync(investigationCase, payload, primaryTargetUrl, actor).ConfigureAwait(false);
-        await AuditBlockedLinksAsync(caseId, investigationCase.PhishingInspections, principal, sourceIp, isTyped: false).ConfigureAwait(false);
+        await AuditBlockedLinksAsync(caseId, investigationCase.PhishingInspections, principal, sourceIp).ConfigureAwait(false);
 
         if (payload.AutoLaunchDetonation)
         {
@@ -824,7 +824,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     /// </summary>
     private static bool LeadsToUnseenSite(IReadOnlyList<ExtractedIoc> iocs, IReadOnlyList<PhishingInspectionResult> inspections)
     {
-        var seen = inspections.SelectMany(i => i.RedirectChain.Append(i.OriginalUrl)).Select(PlaceOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seen = inspections.SelectMany(i => i.RedirectChain.Append(i.OriginalUrl)).Select(PlaceOf).ToHashSet(StringComparer.Ordinal);
         return iocs.Where(i => i.Type == IocType.Url).Select(i => PlaceOf(i.Value)).Any(place => place.Length > 0 && !seen.Contains(place));
     }
 
@@ -1017,7 +1017,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             },
             OrchestratorJsonContext.Default.DictionaryStringString);
 
-        await AuditBlockedLinksAsync(targetCaseId, inspections, principal, sourceIp, isTyped: false).ConfigureAwait(false);
+        await AuditBlockedLinksAsync(targetCaseId, inspections, principal, sourceIp).ConfigureAwait(false);
         await _store.AppendAuditAsync(
             actor: actor,
             actorRole: principal.PrimaryRole,
@@ -1211,7 +1211,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     /// </summary>
     private List<string> CollectDistinctUrls(string? explicitTargetUrl, IReadOnlyList<ExtractedIoc> extractedIocs)
     {
-        var places = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var places = new HashSet<string>(StringComparer.Ordinal);
         var links = extractedIocs
             .Where(ioc => ioc.Type == IocType.Url && !string.IsNullOrWhiteSpace(ioc.Value))
             .Select(ioc =>

@@ -32,9 +32,10 @@ internal static partial class PdfText
     private const int MaxDictionaryLength = 64 * 1024;
     private const int MaxStringLength = 64 * 1024;
 
-    // Fewer do not make a QR code
-    private const int MinRectangles = 100;
     private const int MaxDrawings = 100;
+
+    // For all pictures together. Several objects can share the same data.
+    private const int MaxPictureWork = 256 * 1024 * 1024;
 
     // Each string that does not end costs a search for its end, so a file full of them must not get many
     private const int MaxUnfinishedStrings = 100;
@@ -64,6 +65,10 @@ internal static partial class PdfText
         private readonly List<string> _codes = [];
         private bool _hasFont;
         private int _drawings;
+        private int _pictureWorkLeft = MaxPictureWork;
+        private readonly StringBuilder _parts = new();
+        private readonly int _unclearPictures = budget.UnclearPictures;
+        private bool _hasUnclearPicture;
         private bool _isUnreadable;
 
         public void Run()
@@ -111,12 +116,25 @@ internal static partial class PdfText
             // A picture has no text, but nothing keeps a script from using a stream that calls itself a picture. What is
             // left of the budget goes to them, without a note when it is not enough: ordinary files are full of pictures.
             var wasUnreadable = _isUnreadable;
+            if (_parts.Length > 0 && _codes.Count == 0)
+            {
+                // All of them on one sheet. That is no picture of anything when they belong to several pages.
+                var unclear = budget.UnclearPictures;
+                AddCodes(PdfDrawing.Draw(_parts.ToString(), out _) is { } drawing ? [drawing] : []);
+                budget.UnclearPictures = unclear;
+            }
+
             foreach (var (start, dictionary, source) in _media.OrderBy(m => SizeOf(m.Dictionary)))
             {
+                if (budget.IsOutOfTime)
+                {
+                    break;
+                }
+
                 ReadStream(start, dictionary, source);
                 if (PictureStream().IsMatch(dictionary))
                 {
-                    _codes.AddRange(StaticArtifactAnalyzer.ReadCodes(ReadPicture(start, dictionary, source), budget).Except(_codes, StringComparer.Ordinal).ToList());
+                    AddCodes(ReadPicture(start, dictionary, source));
                 }
             }
 
@@ -131,6 +149,7 @@ internal static partial class PdfText
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !_hasFont ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
+                : _hasUnclearPicture || budget.UnclearPictures > _unclearPictures ? $"A picture in the PDF could not be read, or shows parts of a QR code, so the address in it {AnalysisGap.Marker}."
                 : null, _codes);
         }
 
@@ -149,30 +168,57 @@ internal static partial class PdfText
         {
             const int maxLength = 64 * 1024 * 1024;
             var (width, height) = (NumberIn(dictionary, "Width", "W", 0), NumberIn(dictionary, "Height", "H", 0));
-            if (width < 21 || height < 21 || (long)width * height > Picture.MaxPixels || budget.PictureBytesLeft <= 0)
+            _hasUnclearPicture |= width == 0 && SizeElsewhere().IsMatch(dictionary);
+            if (width < 21 || height < 21 || _pictureWorkLeft <= 0 || (long)width * height > Picture.MaxPixels || !budget.TakePicture((long)width * height))
             {
                 return [];
             }
 
             // The rows of a picture are longer than anything else in the file, and there is an allowance for them
             var (work, unreadable) = (_workLeft, _isUnreadable);
-            _workLeft = maxLength;
-            var data = Decode(start, dictionary, source, (int)Math.Min(maxLength, ((long)width * height * 4) + height + 1), out _, isPicture: true);
+            _workLeft = Math.Min(maxLength, _pictureWorkLeft);
+            _pictureWorkLeft -= _workLeft;
+            var data = Decode(start, dictionary, source, (int)Math.Min(maxLength, ((long)width * height * 4) + height + 1), out var isKnown, isPicture: true);
+            _pictureWorkLeft += Math.Max(0, _workLeft) - data.Length;
             (_workLeft, _isUnreadable) = (work, unreadable);
             if (data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8]))
             {
-                return Picture.Read(data, budget.TakePicture);
+                return Picture.Read(data, budget.TakePicture, out _);
             }
 
-            var depth = dictionary.Contains("/ImageMask true", StringComparison.Ordinal) ? 1 : NumberIn(dictionary, "BitsPerComponent", "BPC", 1);
+            if (data.Length == 0 && !isKnown)
+            {
+                return Unclear(width, height);
+            }
+
+            return FromRows(data, dictionary, width, height) ?? Unclear(width, height);
+        }
+
+        /// <summary>A code is about as wide as it is high. A page that was scanned is not, and nobody expects one in every photo.</summary>
+        private List<Picture> Unclear(int width, int height)
+        {
+            const int largest = 3000;
+            _hasUnclearPicture |= width * 3 >= height * 2 && height * 3 >= width * 2 && Math.Max(width, height) <= largest;
+            return [];
+        }
+
+        /// <summary>Makes a picture of the plain rows of its pixels, or of what a fax machine makes of them. Returns null when that is not possible.</summary>
+        private static List<Picture>? FromRows(byte[] data, string dictionary, int width, int height)
+        {
+            if (FaxFilter().IsMatch(dictionary))
+            {
+                return FaxPicture.Read(data, width, height, _ => true) is { } fax && GroupFour().IsMatch(dictionary) ? [fax] : null;
+            }
+
+            var depth = ImageMask().IsMatch(dictionary) ? 1 : NumberIn(dictionary, "BitsPerComponent", "BPC", 1);
             var hasFilters = Predictor().Match(dictionary) is { Success: true } predictor && !predictor.Value.EndsWith(" 2", StringComparison.Ordinal);
             var rowLength = data.Length / height - (hasFilters ? 1 : 0);
 
             // The kinds of colors can be named anywhere in the file, but the length of a row tells how many there are
             var channels = depth is 1 or 2 or 4 or 8 or 16 ? (int)Math.Min(4, rowLength * 8L / ((long)width * depth)) : 0;
-            if (channels == 0 || Picture.Blank(width, height, budget.TakePicture) is not { } picture)
+            if (channels == 0 || Picture.Blank(width, height, _ => true) is not { } picture)
             {
-                return [];
+                return null;
             }
 
             if (hasFilters)
@@ -189,10 +235,14 @@ internal static partial class PdfText
                 }
                 catch (IOException)
                 {
-                    return [];
+                    return null;
                 }
             }
 
+            // Numbers of colors can be in any order. Without their list, two of them are still two different shades.
+            var isIndexed = channels == 1 && depth <= 8 && dictionary.Contains("/Indexed", StringComparison.Ordinal);
+            var palette = isIndexed && Palette().Match(dictionary) is { Success: true } list ? DecodeHex(Encoding.Latin1.GetBytes(list.Groups[2].Value)) : [];
+            var isGray = isIndexed && dictionary.Contains("/DeviceGray", StringComparison.Ordinal);
             for (var y = 0; y < height; y++)
             {
                 var row = data.AsSpan(y * rowLength, rowLength);
@@ -200,15 +250,92 @@ internal static partial class PdfText
                 {
                     var at = x * channels * depth / 8;
                     var size = depth / 8;
-                    picture.Gray[(y * width) + x] = depth < 8 ? (byte)(Picture.Bits(row, x * channels, depth) * 255 / ((1 << depth) - 1))
-                        : channels < 3 ? row[at]
-                        : channels == 3 ? Picture.Lightness(row[at], row[at + size], row[at + (2 * size)])
+                    var value = depth < 8 ? Picture.Bits(row, x * channels, depth) : row[at];
+                    picture.Gray[(y * width) + x] = palette.Length > 0 ? isGray ? palette[Math.Min(value, palette.Length - 1)] : Picture.FromPalette(palette, value, 3, isBlueFirst: false)
+                        : depth < 8 ? (byte)(value * 255 / ((1 << depth) - 1))
+                        : channels < 3 ? (byte)value
+                        : channels == 3 ? Picture.Lightness(value, row[at + size], row[at + (2 * size)])
                         // Ink instead of light
-                        : (byte)Math.Max(0, 255 - Picture.Lightness(row[at], row[at + size], row[at + (2 * size)]) - row[at + (3 * size)]);
+                        : (byte)Math.Max(0, 255 - Picture.Lightness(value, row[at + size], row[at + (2 * size)]) - row[at + (3 * size)]);
                 }
             }
 
-            return [picture];
+            return isIndexed && palette.Length == 0 && picture.Gray.Distinct().Skip(2).Any() ? null : [picture];
+        }
+
+        /// <summary>A code can be drawn on the page as well, all at once or in several parts.</summary>
+        private void ReadDrawing(byte[] page)
+        {
+            const int maxParts = 1024 * 1024;
+            var shapes = page.AsSpan().Count(" re"u8) + page.AsSpan().Count(" l"u8);
+            if (shapes >= PdfDrawing.MinShapes)
+            {
+                _drawings++;
+                AddCodes(PdfDrawing.Draw(Encoding.Latin1.GetString(page), out var isUnclear) is { } drawing ? [drawing] : []);
+                _hasUnclearPicture |= isUnclear;
+            }
+
+            if (shapes > 0 && _parts.Length + page.Length < maxParts)
+            {
+                _parts.Append(Encoding.Latin1.GetString(page)).Append('\n');
+            }
+
+            if (page.AsSpan().IndexOf("BI"u8) >= 0 && page.AsSpan().IndexOf("ID"u8) >= 0)
+            {
+                AddCodes(ReadInlinePictures(page));
+            }
+        }
+
+        private void AddCodes(IEnumerable<Picture> pictures) =>
+            _codes.AddRange(StaticArtifactAnalyzer.ReadCodes(pictures, budget).Except(_codes, StringComparer.Ordinal).ToList());
+
+        /// <summary>A page can have a small picture between its commands.</summary>
+        private List<Picture> ReadInlinePictures(byte[] page)
+        {
+            const int maxPictures = 50;
+            var pictures = new List<Picture>();
+            var text = Encoding.Latin1.GetString(page);
+            foreach (var start in InlinePicture().Matches(text).Take(maxPictures))
+            {
+                var dictionary = DecodeNames(start.Groups[1].Value);
+                var (width, height) = (NumberIn(dictionary, "Width", "W", 0), NumberIn(dictionary, "Height", "H", 0));
+                if (width < 21 || height < 21 || (long)width * height > Picture.MaxPixels || !budget.TakePicture((long)width * height))
+                {
+                    continue;
+                }
+
+                var from = start.Index + start.Length;
+                var end = InlineEnd().Match(text, from);
+                var data = new ArraySegment<byte>(page, from, (end.Success ? end.Index : page.Length) - from);
+                var isKnown = true;
+                foreach (var filter in FilterName().Matches(dictionary).Select(m => m.Groups[1].Value))
+                {
+                    switch (filter)
+                    {
+                        case "FlateDecode" or "Fl":
+                            data = Inflate(data, (int)Math.Min(MaxTotalBytes, ((long)width * height * 4) + height + 1), out _);
+                            break;
+                        case "ASCIIHexDecode" or "AHx":
+                            data = DecodeHex(data);
+                            break;
+                        case "ASCII85Decode" or "A85":
+                            data = DecodeAscii85(data);
+                            break;
+                        case "RunLengthDecode" or "RL":
+                            data = DecodeRunLength(data, MaxTotalBytes);
+                            break;
+                        case not ("DCTDecode" or "DCT" or "CCITTFaxDecode" or "CCF"):
+                            isKnown = false;
+                            break;
+                    }
+                }
+
+                pictures.AddRange(!isKnown ? Unclear(width, height)
+                    : data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8]) ? Picture.Read([.. data], budget.TakePicture, out _)
+                    : FromRows([.. data], dictionary, width, height) ?? Unclear(width, height));
+            }
+
+            return pictures;
         }
 
         /// <summary>
@@ -303,11 +430,9 @@ internal static partial class PdfText
                 ? Decode(start, dictionary, source, Math.Min(_outputLeft, MaxStreamBytes), out isComplete)
                 : [];
             _isUnreadable |= !isComplete;
-            if (_drawings < MaxDrawings && decoded.AsSpan().Count(" re"u8) + (decoded.AsSpan().Count(" l"u8) / 3) >= MinRectangles)
+            if (!isObjectStream && _drawings < MaxDrawings && !budget.IsOutOfTime)
             {
-                // A code can be drawn as well
-                _drawings++;
-                _codes.AddRange(StaticArtifactAnalyzer.ReadCodes(CodeDrawing.InPdfPage(Encoding.Latin1.GetString(decoded)) is { } drawing ? [drawing] : [], budget).Except(_codes, StringComparer.Ordinal).ToList());
+                ReadDrawing(decoded);
             }
 
             if (isObjectStream)
@@ -388,8 +513,11 @@ internal static partial class PdfText
             {
                 switch (filter)
                 {
-                    case "DCTDecode" or "DCT" when isPicture:
+                    case "DCTDecode" or "DCT" or "CCITTFaxDecode" or "CCF" when isPicture:
                         return [.. data];
+                    case "RunLengthDecode" or "RL":
+                        data = DecodeRunLength(isDecrypted ? data : UpToEnd(data), limit);
+                        break;
                     case "FlateDecode" or "Fl" when isPicture || !Predictor().IsMatch(dictionary):
                         data = Inflate(data, limit, out isComplete);
                         break;
@@ -668,6 +796,34 @@ internal static partial class PdfText
         return [.. output];
     }
 
+    /// <summary>A number says whether the next bytes are as they are or one of them many times.</summary>
+    private static byte[] DecodeRunLength(ReadOnlySpan<byte> data, int limit)
+    {
+        const int end = 128;
+        var output = new MemoryStream();
+        for (var at = 0; at < data.Length && data[at] != end && output.Length < limit;)
+        {
+            var length = data[at++];
+            if (length < end)
+            {
+                var part = data.Slice(at, Math.Min(length + 1, data.Length - at));
+                output.Write(part);
+                at += part.Length;
+            }
+            else if (at < data.Length)
+            {
+                for (var i = 0; i < 257 - length; i++)
+                {
+                    output.WriteByte(data[at]);
+                }
+
+                at++;
+            }
+        }
+
+        return output.ToArray();
+    }
+
     private static byte[] DecodeAscii85(ReadOnlySpan<byte> data)
     {
         var output = new List<byte>();
@@ -773,6 +929,28 @@ internal static partial class PdfText
 
     [GeneratedRegex(@"/(?<name>Width|Height|BitsPerComponent|W|H|BPC)\s*(?<value>\d{1,6})\b(?!\s+\d+\s+R)", RegexOptions.CultureInvariant)]
     private static partial Regex PictureNumber();
+
+    [GeneratedRegex(@"/Width\s+\d{1,9}\s+\d{1,5}\s+R\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SizeElsewhere();
+
+    [GeneratedRegex(@"/CC(?:ITTFaxDecode|F)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex FaxFilter();
+
+    /// <summary>The other two ways of fax machines are not used in documents any more.</summary>
+    [GeneratedRegex(@"/K\s*-", RegexOptions.CultureInvariant)]
+    private static partial Regex GroupFour();
+
+    [GeneratedRegex(@"/(?:ImageMask|IM)\s+true\b", RegexOptions.CultureInvariant)]
+    private static partial Regex ImageMask();
+
+    [GeneratedRegex(@"/(?:Indexed|I)\s*/(\w{1,12})\s+\d{1,3}\s*<([0-9A-Fa-f\s]{2,3000})>", RegexOptions.CultureInvariant)]
+    private static partial Regex Palette();
+
+    [GeneratedRegex(@"\bBI\s([^\0]{4,600}?)\sID\s", RegexOptions.CultureInvariant)]
+    private static partial Regex InlinePicture();
+
+    [GeneratedRegex(@"\sEI\b", RegexOptions.CultureInvariant)]
+    private static partial Regex InlineEnd();
 
     [GeneratedRegex(@"/Encrypt\s*(?:\d+\s+\d+\s+R|<<)", RegexOptions.CultureInvariant)]
     private static partial Regex Encryption();

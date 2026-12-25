@@ -10,6 +10,9 @@ namespace NineLives.Core.Services;
 
 public sealed partial class IocExtractor : IIocExtractor
 {
+    /// <summary>How often a site that passes its visitors on can lead to another one.</summary>
+    private const int MaxLayers = 3;
+
     // Common in a text, where many of the others are also the end of a file name or the first word of a sentence
     private static readonly FrozenSet<string> ValidTlds = FrozenSet.ToFrozenSet(
     [
@@ -172,7 +175,7 @@ public sealed partial class IocExtractor : IIocExtractor
             }
         }
 
-        bool AddUrl(string url)
+        bool AddUrl(string url, int layer = 0)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(uri.Host))
             {
@@ -188,10 +191,10 @@ public sealed partial class IocExtractor : IIocExtractor
             }
 
             AddIoc(IocType.Url, url);
-            if (LinkWrappers.Destination(uri) is var destination && destination != uri && UrlRegex().Match(destination.OriginalString) is { Success: true } passedOn)
+            if (layer < MaxLayers && LinkWrappers.Destination(uri) is var destination && destination != uri && UrlRegex().Match(destination.OriginalString) is { Success: true } passedOn)
             {
                 // The well-known site in front only passes its visitor on
-                AddUrl(TrimTrailingUrlPunctuation(passedOn.Value));
+                AddUrl(TrimTrailingUrlPunctuation(passedOn.Value), layer + 1);
             }
 
             if (IPAddress.TryParse(host, out var hostIp))
@@ -423,7 +426,7 @@ public sealed partial class IocExtractor : IIocExtractor
     private static partial Regex HostInFront();
 
     /// <summary>The name of a site at the beginning of a word, when it starts with "www." or a path follows.</summary>
-    [GeneratedRegex(@"(?<![\w@/\\.:=%&?#+~-])(?<host>www\.(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}|(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?=/[\w?#%~-]))(?![\w.@-]{0,64}@|[\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9_\u00C0-\u024F@/\\.:=%&?#+~-])(?<host>[Ww]{3}\.(?:[A-Za-z0-9\u00C0-\u024F-]{1,63}\.){1,8}[A-Za-z]{2,24}|(?:[A-Za-z0-9\u00C0-\u024F-]{1,63}\.){1,8}[a-z]{2,24}(?=/[\w?#%~-]))(?![\w.@-]{0,64}@|[A-Za-z0-9\u00C0-\u024F-])", RegexOptions.CultureInvariant)]
     private static partial Regex LinkWithoutProtocol();
 
     /// <summary>"[.]", "(dot)", "[://]" and "[at]", also with blanks around it.</summary>

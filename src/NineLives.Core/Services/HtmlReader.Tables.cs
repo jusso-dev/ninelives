@@ -11,7 +11,7 @@ internal static partial class HtmlReader
         const int maxTables = 200;
         const int maxCells = 100_000;
         var tables = new List<List<(double X, double Y, double Width, double Height, byte Gray)>>();
-        var open = new Stack<(List<(double X, double Y, double Width, double Height, byte Gray)> Cells, double X, double Y, double RowHeight)>();
+        var open = new Stack<(List<(double X, double Y, double Width, double Height, byte Gray)> Cells, double X, double Y, double RowHeight, string Color, string RowColor)>();
         var count = 0;
         for (var position = 0; (position = html.IndexOf('<', position)) >= 0 && count < maxCells;)
         {
@@ -26,21 +26,21 @@ internal static partial class HtmlReader
             switch (tag.Name)
             {
                 case "table" when tables.Count < maxTables:
-                    open.Push((new List<(double, double, double, double, byte)>(), 0, 0, 0));
+                    open.Push((new List<(double, double, double, double, byte)>(), 0, 0, 0, ColorOf(tag), string.Empty));
                     break;
                 case "/table" when open.Count > 0:
                     tables.Add(open.Pop().Cells);
                     break;
                 case "tr" when open.TryPop(out var row):
-                    open.Push((row.Cells, 0, row.Y + row.RowHeight, SizeOf(tag, "height") ?? 0));
+                    open.Push((row.Cells, 0, row.Y + row.RowHeight, SizeOf(tag, "height") ?? 0, row.Color, ColorOf(tag)));
                     break;
                 case "td" or "th" when open.TryPop(out var current):
                     count++;
                     var width = double.TryParse(tag["colspan"], NumberStyles.None, CultureInfo.InvariantCulture, out var span) && span is > 0 and < 1000 ? span * (SizeOf(tag, "width") is { } all ? all / span : 1) : SizeOf(tag, "width") ?? 1;
                     var height = SizeOf(tag, "height") ?? (current.RowHeight > 0 ? current.RowHeight : 1);
-                    var color = tag["bgcolor"] ?? BackgroundColor().Match(tag["style"] ?? string.Empty).Groups[1].Value;
+                    var color = ColorOf(tag) is { Length: > 0 } own ? own : current.RowColor.Length > 0 ? current.RowColor : current.Color;
                     current.Cells.Add((current.X, current.Y, width, height, LightnessOf(color)));
-                    open.Push((current.Cells, current.X + width, current.Y, Math.Max(current.RowHeight, height)));
+                    open.Push((current.Cells, current.X + width, current.Y, Math.Max(current.RowHeight, height), current.Color, current.RowColor));
                     break;
             }
         }
@@ -61,6 +61,8 @@ internal static partial class HtmlReader
         }
     }
 
+    private static string ColorOf(Tag tag) => tag["bgcolor"] ?? BackgroundColor().Match(tag["style"] ?? string.Empty).Groups[1].Value;
+
     private static double? SizeOf(Tag tag, string side) =>
         double.TryParse(tag[side]?.Trim().TrimEnd('p', 'x', 'P', 'X'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) && value is > 0 and < 10_000 ? value
         : (side == "width" ? WidthInStyle() : HeightInStyle()).Match(tag["style"] ?? string.Empty) is { Success: true } style && double.TryParse(style.Groups[1].Value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value) && value is > 0 and < 10_000 ? value
@@ -75,7 +77,7 @@ internal static partial class HtmlReader
     private static byte LightnessOf(string color)
     {
         color = color.Trim().TrimStart('#').ToLowerInvariant();
-        if (color == "black")
+        if (DarkColors.Contains(color))
         {
             return 0;
         }

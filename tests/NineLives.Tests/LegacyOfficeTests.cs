@@ -224,26 +224,26 @@ public sealed class LegacyOfficeTests
     [InlineData("a.doc", "<?xml version='1.0'?><?mso-application progid='Word.Document'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docSuppData><w:binData w:name='x.mso'>AAAA</w:binData></w:docSuppData></w:wordDocument>", "NL-YARA-014")]
     [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:p><w:instrText>DDEAUTO cmd /c calc</w:instrText></w:p></w:wordDocument>", "NL-YARA-020")]
     [InlineData("a.doc", "<pkg:package xmlns:pkg='http://schemas.microsoft.com/office/2006/xmlPackage'><pkg:part pkg:name='/word/run.js'><pkg:binaryData>eD0x\n</pkg:binaryData></pkg:part></pkg:package>", "NL-YARA-017")]
-    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docPr><w:attachedTemplate w:val='\\\\files.sign-in.cfd\\share\\a.dotm'/></w:docPr></w:wordDocument>", "NL-YARA-016")]
-    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:frame><w:sourceFileName w:val='https://files.sign-in.cfd/a.htm'/></w:frame></w:wordDocument>", "NL-YARA-016")]
-    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml' xmlns:v='urn:schemas-microsoft-com:vml'><v:imagedata src='\\\\files.sign-in.cfd\\a.png'/></w:wordDocument>", "NL-YARA-022")]
+    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:docPr><w:attachedTemplate w:val='\\\\files.sign-in.example.net\\share\\a.dotm'/></w:docPr></w:wordDocument>", "NL-YARA-016")]
+    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:frame><w:sourceFileName w:val='https://files.sign-in.example.net/a.htm'/></w:frame></w:wordDocument>", "NL-YARA-016")]
+    [InlineData("a.doc", "<?xml version='1.0'?><w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml' xmlns:v='urn:schemas-microsoft-com:vml'><v:imagedata src='\\\\files.sign-in.example.net\\a.png'/></w:wordDocument>", "NL-YARA-022")]
     [InlineData("a.xml", "<?xml version='1.0'?><Workbook xmlns='urn:schemas-microsoft-com:office:spreadsheet' xmlns:ss='urn:schemas-microsoft-com:office:spreadsheet'><Cell ss:Formula=\"=cmd|'/c calc'!A0\"/></Workbook>", "NL-YARA-020")]
     public void DocumentAsText_IsReadLikeADocument(string name, string content, string rule) =>
         Assert.Contains(Analyze(name, Encoding.ASCII.GetBytes(content)).MatchedRules, r => r.RuleId == rule);
 
     /// <summary>The address in a field does not need quotes, and a picture is loaded without a click.</summary>
     [Theory]
-    [InlineData(@"INCLUDEPICTURE ""\\\\files.sign-in.cfd\\share\\a.png"" \d", ThreatVerdict.Suspicious)]
-    [InlineData(@"INCLUDEPICTURE ""\\files.sign-in.cfd\a.png""", ThreatVerdict.Suspicious)]
-    [InlineData(@"INCLUDEPICTURE \d \\files.sign-in.cfd\\a.png", ThreatVerdict.Suspicious)]
-    [InlineData(@"LINK Excel.Sheet.8 \\files.sign-in.cfd\\a.xls ""A1"" \a", ThreatVerdict.Suspicious)]
-    [InlineData(@"INCLUDEPICTURE \d ""\\\\files.sign-in.cfd\\share\\a.png"" \* MERGEFORMAT", ThreatVerdict.Suspicious)]
-    [InlineData(@"INCLUDEPICTURE \* MERGEFORMAT ""\\\\files.sign-in.cfd\\share\\a.png""", ThreatVerdict.Suspicious)]
-    [InlineData(@"INCLUDEPICTURE""\\\\files.sign-in.cfd\\share\\a.png""", ThreatVerdict.Suspicious)]
-    [InlineData(@"INCLUDETEXT \c AnsiText ""\\\\files.sign-in.cfd\\share\\a.txt"" \* CHARFORMAT", ThreatVerdict.Suspicious)]
-    [InlineData(@"LINK ""Excel.Sheet.12"" ""\\\\files.sign-in.cfd\\share\\a.xlsx"" ""a"" \a \f 0", ThreatVerdict.Suspicious)]
-    [InlineData(@"HYPERLINK \o ""a tip"" ""\\files.sign-in.cfd\\a""", ThreatVerdict.Unknown)]
-    [InlineData(@"HYPERLINK \\files.sign-in.cfd\\a", ThreatVerdict.Unknown)]
+    [InlineData(@"INCLUDEPICTURE ""\\\\files.sign-in.example.net\\share\\a.png"" \d", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE ""\\files.sign-in.example.net\a.png""", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE \d \\files.sign-in.example.net\\a.png", ThreatVerdict.Suspicious)]
+    [InlineData(@"LINK Excel.Sheet.8 \\files.sign-in.example.net\\a.xls ""A1"" \a", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE \d ""\\\\files.sign-in.example.net\\share\\a.png"" \* MERGEFORMAT", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE \* MERGEFORMAT ""\\\\files.sign-in.example.net\\share\\a.png""", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE""\\\\files.sign-in.example.net\\share\\a.png""", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDETEXT \c AnsiText ""\\\\files.sign-in.example.net\\share\\a.txt"" \* CHARFORMAT", ThreatVerdict.Suspicious)]
+    [InlineData(@"LINK ""Excel.Sheet.12"" ""\\\\files.sign-in.example.net\\share\\a.xlsx"" ""a"" \a \f 0", ThreatVerdict.Suspicious)]
+    [InlineData(@"HYPERLINK \o ""a tip"" ""\\files.sign-in.example.net\\a""", ThreatVerdict.Unknown)]
+    [InlineData(@"HYPERLINK \\files.sign-in.example.net\\a", ThreatVerdict.Unknown)]
     [InlineData(@"HYPERLINK \l ""a bookmark""", ThreatVerdict.Benign)]
     [InlineData(@"INCLUDEPICTURE ""C:\\pictures\\a.png""", ThreatVerdict.Benign)]
     public void ShareInAField_IsFound(string field, ThreatVerdict verdict)
@@ -260,8 +260,8 @@ public sealed class LegacyOfficeTests
 
     /// <summary>Excel asks before it reads another file, and also notes where it has saved this one.</summary>
     [Theory]
-    [InlineData("<worksheet><c><f>'\\\\files.sign-in.cfd\\share\\[a.xlsx]b'!A1</f></c></worksheet>", ThreatVerdict.Unknown)]
-    [InlineData("<connections><connection odcFile='\\\\files.sign-in.cfd\\share\\a.odc'/></connections>", ThreatVerdict.Unknown)]
+    [InlineData("<worksheet><c><f>'\\\\files.sign-in.example.net\\share\\[a.xlsx]b'!A1</f></c></worksheet>", ThreatVerdict.Unknown)]
+    [InlineData("<connections><connection odcFile='\\\\files.sign-in.example.net\\share\\a.odc'/></connections>", ThreatVerdict.Unknown)]
     [InlineData("<workbook><absPath url='\\\\fs01.contoso.com\\finance\\'/></workbook>", ThreatVerdict.Benign)]
     [InlineData("<worksheet><c><f>SUM(A1:A3)</f></c></worksheet>", ThreatVerdict.Benign)]
     public void OtherFileInAWorkbook_IsOnlyAGap(string part, ThreatVerdict verdict) =>
@@ -271,11 +271,11 @@ public sealed class LegacyOfficeTests
     [Fact]
     public void ValuesOfElements_AreNotJoined()
     {
-        var values = Analyze("a.xml", "<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><icon>https://files.sign-in.cfd/a.png</icon><license>https://files.sign-in.cfd/b.md</license></p:package>"u8.ToArray()).CarvedIocs.Select(i => i.Value).ToList();
-        Assert.Contains("https://files.sign-in.cfd/a.png", values);
-        Assert.Contains("https://files.sign-in.cfd/b.md", values);
+        var values = Analyze("a.xml", "<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><icon>https://files.sign-in.example.net/a.png</icon><license>https://files.sign-in.example.net/b.md</license></p:package>"u8.ToArray()).CarvedIocs.Select(i => i.Value).ToList();
+        Assert.Contains("https://files.sign-in.example.net/a.png", values);
+        Assert.Contains("https://files.sign-in.example.net/b.md", values);
 
-        Assert.Contains("https://files.sign-in.cfd/a.png", Analyze("a.xml", "<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><p><r><t>https://files.sign-</t></r><r><t>in.cfd/a.png</t></r></p></p:package>"u8.ToArray()).CarvedIocs.Select(i => i.Value));
+        Assert.Contains("https://files.sign-in.example.net/a.png", Analyze("a.xml", "<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><p><r><t>https://files.sign-</t></r><r><t>in.example.net/a.png</t></r></p></p:package>"u8.ToArray()).CarvedIocs.Select(i => i.Value));
     }
 
     /// <summary>Office installs the program that a property of the document names.</summary>
@@ -284,7 +284,7 @@ public sealed class LegacyOfficeTests
     {
         static StaticArtifactAnalysisResult With(string location) => Analyze("a.xml", Encoding.ASCII.GetBytes($"<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><property name='_AssemblyLocation'><lpwstr>{location}</lpwstr></property></p:package>"));
 
-        Assert.Contains(With("https://files.sign-in.cfd/a.vsto|4712").MatchedRules, r => r.RuleId == "NL-YARA-016");
+        Assert.Contains(With("https://files.sign-in.example.net/a.vsto|4712").MatchedRules, r => r.RuleId == "NL-YARA-016");
         Assert.Equal(ThreatVerdict.Benign, With("a.vsto|vstolocal").Verdict);
 
         // Instructions for one are only a text

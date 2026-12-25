@@ -81,7 +81,7 @@ public sealed class MicrosoftResponseTests
         var microsoft = new FakeMicrosoft();
         var analyzer = new StaticArtifactAnalyzer(new IocExtractor());
         var logo = analyzer.Analyze("logo.gif", "GIF89a\u0001\0\u0001\0\0\0\0;"u8.ToArray());
-        var plan = analyzer.Analyze("plan.txt", "https://collect.sign-in.cfd/a"u8.ToArray());
+        var plan = analyzer.Analyze("plan.txt", "https://collect.sign-in.example.net/a"u8.ToArray());
         var harmless = NewCase(
             new(IocType.Url, "https://www.contoso.com/privacy", "a"), new(IocType.Url, "https://docs.google.com/document/1", "b"), new(IocType.Url, "https://docs.google.com/forms/evil", "c"),
             new(IocType.Url, "https://portal.garden-club.org/", "d"), new(IocType.Url, "https://portal.garden-club.org/login", "e"), new(IocType.Sha256, logo.Sha256, "f"), new(IocType.Sha256, plan.Sha256, "g"), new(IocType.Url, "https://bit.ly/x", "h")) with
@@ -91,7 +91,7 @@ public sealed class MicrosoftResponseTests
         };
 
         var exposure = await CreateClient(microsoft).HuntAsync(
-            harmless with { PhishingInspections = [.. harmless.PhishingInspections, Page("https://go.garden-club.org/a", ThreatVerdict.Malicious, "https://bit.ly/x", "https://collect.sign-in.cfd/a")] }, "analyst@contoso.com");
+            harmless with { PhishingInspections = [.. harmless.PhishingInspections, Page("https://go.garden-club.org/a", ThreatVerdict.Malicious, "https://bit.ly/x", "https://collect.sign-in.example.net/a")] }, "analyst@contoso.com");
 
         // Pages next to a harmless one, a step on the way to a bad one, and a file that leads there are all searched for
         var query = JsonDocument.Parse(microsoft.LastBody!).RootElement.GetProperty("Query").GetString()!;
@@ -111,11 +111,11 @@ public sealed class MicrosoftResponseTests
     public async Task Hunt_WithTooManyIndicators_SearchesTheBadOnesAndNamesTheRest()
     {
         var microsoft = new FakeMicrosoft();
-        ExtractedIoc[] iocs = [.. Enumerable.Range(0, 150).Select(i => new ExtractedIoc(IocType.Domain, $"site{i}.garden-club.org", $"{i}")), new(IocType.Url, "https://collect.sign-in.cfd/a", "bad")];
+        ExtractedIoc[] iocs = [.. Enumerable.Range(0, 150).Select(i => new ExtractedIoc(IocType.Domain, $"site{i}.garden-club.org", $"{i}")), new(IocType.Url, "https://collect.sign-in.example.net/a", "bad")];
 
-        var exposure = await CreateClient(microsoft).HuntAsync(NewCase(iocs) with { PhishingInspections = [Page("https://collect.sign-in.cfd/a", ThreatVerdict.Malicious)] }, "analyst@contoso.com");
+        var exposure = await CreateClient(microsoft).HuntAsync(NewCase(iocs) with { PhishingInspections = [Page("https://collect.sign-in.example.net/a", ThreatVerdict.Malicious)] }, "analyst@contoso.com");
 
-        Assert.Contains("collect.sign-in.cfd", microsoft.LastBody);
+        Assert.Contains("collect.sign-in.example.net", microsoft.LastBody);
         Assert.Equal(51, exposure.NotSearched!.Count(s => s.Reason == "more than one search can take"));
     }
 

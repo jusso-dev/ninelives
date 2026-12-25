@@ -81,6 +81,13 @@ public static partial class WellKnownDomains
         "forms.office.com", "sway.office.com", "customervoice.microsoft.com", "acrobat.adobe.com", "atlassian.net", "my.salesforce.com"
     ], StringComparer.OrdinalIgnoreCase);
 
+    // One of their links says nothing about the next one
+    private static readonly FrozenSet<string> Shorteners = FrozenSet.ToFrozenSet(
+    [
+        "bit.ly", "tinyurl.com", "t.co", "goo.gl", "forms.gle", "1drv.ms", "aka.ms", "lnkd.in", "is.gd", "v.gd", "t.ly", "ow.ly", "buff.ly", "cutt.ly", "rebrand.ly", "rb.gy", "shorturl.at", "s.id", "qrco.de", "q-r.to", "qr.ae", "tiny.cc",
+        "bl.ink", "short.io", "dub.sh", "g.page", "fb.me", "youtu.be", "amzn.to", "db.tt", "we.tl", "linktr.ee", "short.gy", "urlz.fr", "surl.li", "t.me", "wa.me"
+    ], StringComparer.OrdinalIgnoreCase);
+
     // Named in almost every document, web page and signed program: XML schemas and certificate authorities
     private static readonly FrozenSet<string> Infrastructure = FrozenSet.ToFrozenSet(
     [
@@ -118,10 +125,15 @@ public static partial class WellKnownDomains
     public static string PlaceOf(Uri address)
     {
         var host = address.SafeHost();
-        return HasOnlyOwnContent(host) ? string.Empty
-            : IsWithin(host, Hosters) && !IsSiteOfCustomer(host) && !NameOfCustomer().IsMatch(host) ? $"{host}{address.AbsolutePath}"
+        return IsWithin(host, Shorteners) ? $"{host}{address.PathAndQuery}"
+            : HasOnlyOwnContent(host) ? string.Empty
+            : IsWithin(host, Hosters) && !IsSiteOfCustomer(host) && !NameOfCustomer().IsMatch(host) ? $"{host}{address.PathAndQuery}"
             : host;
     }
+
+    /// <summary>True for the services whose links open an application or the shop where it is, as companies print them next to theirs.</summary>
+    public static bool IsLinkOfApplication(string host) =>
+        IsWithin(host, ["onelink.me", "app.link", "page.link", "adj.st", "go.link", "apps.apple.com", "play.google.com", "itunes.apple.com", "appgallery.huawei.com", "smart.link", "sng.link", "branch.link"]);
 
     /// <summary>False for two customers of a platform, such as "contoso.sharepoint.com" and "fabrikam.sharepoint.com".</summary>
     public static bool HaveSameOwner(string host, string other)

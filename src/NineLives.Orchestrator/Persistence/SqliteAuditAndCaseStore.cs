@@ -895,7 +895,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             // SQLite only lowercases ASCII, so a title such as "Überweisung" also has to match as typed
             search.CommandText = $"""
                 SELECT DISTINCT case_id FROM case_values
-                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND (instr(value, $term) OR instr(shown, $typed)))
+                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND (instr(value, $term) OR instr(value, $typed) OR instr(shown, $typed)))
                    OR (kind = {CaseIndex.File} AND (instr(lower(shown), $term) OR instr(shown, $typed)))
                    OR (kind = {CaseIndex.IncidentNumber} AND value = $term);
                 """;
@@ -1043,12 +1043,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         cmd.Parameters.AddWithValue("$hashes", AsJson(files.Select(f => f.Sha256)));
 
         var known = indicators.ToHashSet(IndicatorComparer.Instance);
+        var matches = 0;
         var hashesOf = files.ToLookup(f => f.Sha256, StringComparer.OrdinalIgnoreCase);
         var shared = new Dictionary<string, (string UpdatedAt, List<string> Files, List<string> Indicators, HashSet<string> Hashes)>(StringComparer.Ordinal);
         await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
+                matches++;
                 var (id, value, shown) = (reader.GetString(0), reader.GetString(2), reader.GetString(3));
                 if (!shared.TryGetValue(id, out var other))
                 {
@@ -1089,7 +1091,23 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
         }
 
-        return new RelatedCases(cases, ranked.Count);
+        return new RelatedCases(cases, matches < maxMatches ? ranked.Count : Math.Max(ranked.Count, await CountCasesAsync().ConfigureAwait(false)));
+
+        // A large wave has more matches than are read
+        async Task<int> CountCasesAsync()
+        {
+            await using var count = connection.CreateCommand();
+            count.CommandText = $"""
+                SELECT COUNT(DISTINCT case_id) FROM case_values
+                WHERE case_id <> $case_id
+                  AND ((kind = {CaseIndex.Indicator} AND value IN (SELECT value FROM json_each($indicators)))
+                    OR (kind = {CaseIndex.File} AND value IN (SELECT value FROM json_each($hashes))));
+                """;
+            count.Parameters.AddWithValue("$case_id", caseId);
+            count.Parameters.AddWithValue("$indicators", AsJson(indicators));
+            count.Parameters.AddWithValue("$hashes", AsJson(files.Select(f => f.Sha256)));
+            return Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        }
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)

@@ -115,15 +115,18 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(expected, stored.Verdict);
     }
 
-    /// <summary>Anyone can put pages at a hoster, so one of them says nothing about the others.</summary>
-    [Fact]
-    public async Task PagesOfAHoster_AreLookedAtOneByOne()
+    /// <summary>Anyone can put pages at a hoster, so one of them says nothing about the others. Neither does a short link.</summary>
+    [Theory]
+    [InlineData("https://storage.googleapis.com/garden-{0}/index.html")]
+    [InlineData("https://forms.office.com/Pages/ResponsePage.aspx?id={0}")]
+    [InlineData("https://tinyurl.com/garden{0}")]
+    public async Task PagesOfAHoster_AreLookedAtOneByOne(string link)
     {
         var inspector = new CalmInspector();
         using var factory = new ApiFactory() { Inspector = inspector };
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
         string Email(int count) => "From: a@garden-club.org\r\nTo: ana@contoso.example\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n" +
-            string.Concat(Enumerable.Range(1, count).Select(i => $"<a href=\"https://storage.googleapis.com/garden-{i}/index.html\">Plan</a>"));
+            string.Concat(Enumerable.Range(1, count).Select(i => $"<a href=\"{string.Format(System.Globalization.CultureInfo.InvariantCulture, link, i)}\">Plan</a>"));
 
         Assert.Equal(ThreatVerdict.Benign, (await UploadAsync(analyst, factory, "a.eml", Email(10), visits: true)).Verdict);
         Assert.Equal(ThreatVerdict.Unknown, (await UploadAsync(analyst, factory, "b.eml", Email(11), visits: true)).Verdict);
@@ -278,7 +281,7 @@ public sealed class DocumentedBehaviourTests
         var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions()), Options.Create(new SentinelOptions()));
 
         Assert.Equal("private or reserved address", policy.GetRefusal(new ExtractedIoc(type, value, value)));
-        Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, "https://files.sign-in.cfd/a", "https://files.sign-in.cfd/a")));
+        Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, "https://files.sign-in.example.net/a", "https://files.sign-in.example.net/a")));
         Assert.Null(policy.GetRefusal(new ExtractedIoc(IocType.Url, "http://45.13.7.9/a", "http://45.13.7.9/a")));
     }
 

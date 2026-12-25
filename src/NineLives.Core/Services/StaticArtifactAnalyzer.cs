@@ -251,8 +251,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
+        var unclearPictures = budget.UnclearPictures;
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
-            : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), []) : pdf.Codes;
+            : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), [])
+            : detectedType is RtfType or OleType ? steps.Run(() => ReadCodesInside(content, detectedType == RtfType, budget), []) : pdf.Codes;
 
         var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
@@ -354,6 +356,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);
         findings.AddRange(office.Notes);
         findings.AddRange(DescribeCodes(codes));
+        if (budget.UnclearPictures > unclearPictures && detectedType != PdfType)
+        {
+            findings.Add($"{(detectedType == ImageType ? "The picture" : "A picture in the file")} could not be read completely, or shows parts of a QR code, so the address in it {AnalysisGap.Marker}.");
+        }
+
 
         // What is only there when the words are put together again was meant to stay unnoticed
         var disguised = plainCode.Text.Length == 0 ? [] : Evaluate(plainCode.Text, plainCommands.Text, plainCommands.Listing)
@@ -515,7 +522,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         result.Email is not null || result.QrCodes is not null || result.DetectedFileType is ShortcutType || UnixFile.IsOnlyALink(result.DetectedFileType, ExtensionOf(result.FileName));
 
     /// <summary>True when its links are worth a visit. Most documents have some, and those of a phishing document are all that is wrong with it.</summary>
-    public static bool HasLinksToVisit(StaticArtifactAnalysisResult result) => IsAboutItsLinks(result) || result.DetectedFileType is PdfType or ArchiveFiles.OfficeDocument;
+    public static bool HasLinksToVisit(StaticArtifactAnalysisResult result) => IsAboutItsLinks(result) || result.DetectedFileType is PdfType or ArchiveFiles.OfficeDocument or RtfType;
 
     /// <summary>Internet shortcuts, whose icons are loaded without a click.</summary>
     private static OfficeContents ReadAddresses(string text, AnalysisBudget budget)

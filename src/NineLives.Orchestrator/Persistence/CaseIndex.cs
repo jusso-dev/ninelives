@@ -15,7 +15,10 @@ internal static class CaseIndex
     public const int Text = 2;
     public const int IncidentNumber = 3;
 
-    // "new" is the row of a trigger, or each row of the table when it is filled for the first time.
+    // Few enough that the changes stay small and nothing is sorted in a temporary file, for which containers have little room
+    private const int CasesAtOnce = 200;
+
+    // "new" is the row of a trigger, or one of the cases when the table is filled for the first time.
     // "shown" is empty when it is the same as the value.
     private const string Rows = """
         INSERT INTO case_values (case_id, kind, value, shown)
@@ -41,24 +44,17 @@ internal static class CaseIndex
     /// <summary>Creates and fills the table when the database is from a version that did not have it.</summary>
     public static async Task EnsureCreatedAsync(SqliteConnection connection, ILogger logger, CancellationToken ct)
     {
-        await using var transaction = connection.BeginTransaction(deferred: false);
-        await using var cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'case_values');";
-        if (Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1)
+        // The triggers come last, so without them the table is not complete, and other versions may have changed cases since
+        if (Convert.ToInt64(await RunAsync(connection, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'case_values_added');", ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1)
         {
             return;
         }
 
-        cmd.CommandText = "SELECT COUNT(*) FROM cases;";
-        if (await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is long count and > 0)
-        {
-            logger.LogInformation("Preparing {CaseCount} cases for faster searches. This happens once and can take minutes.", count);
-        }
-
-        var added = Rows.Replace("{source}", string.Empty, StringComparison.Ordinal);
-        var changed = string.Join(" OR ", Fields.Select(f => $"json_extract(old.payload_json, '$.{f}') IS NOT json_extract(new.payload_json, '$.{f}')"));
-        cmd.CommandText = $"""
+        await RunAsync(connection, """
+            BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS case_values_changed;
+            DROP TRIGGER IF EXISTS case_values_removed;
+            DROP TABLE IF EXISTS case_values;
             CREATE TABLE case_values (
                 case_id TEXT NOT NULL,
                 kind INTEGER NOT NULL,
@@ -66,18 +62,84 @@ internal static class CaseIndex
                 shown TEXT NOT NULL,
                 PRIMARY KEY (case_id, kind, value, shown)
             ) WITHOUT ROWID;
-
-            {Rows.Replace("{source}", "cases AS new, ", StringComparison.Ordinal)}
-
             CREATE INDEX idx_case_values_value ON case_values (value);
+            COMMIT;
+            """, ct).ConfigureAwait(false);
 
-            CREATE TRIGGER case_values_added AFTER INSERT ON cases BEGIN {added} END;
+        var cases = new List<string>();
+        await using (var list = connection.CreateCommand())
+        {
+            list.CommandText = "SELECT case_id FROM cases ORDER BY case_id;";
+            await using var reader = await list.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                cases.Add(reader.GetString(0));
+            }
+        }
+
+        if (cases.Count > 0)
+        {
+            logger.LogInformation("Preparing {CaseCount} cases for faster searches. This happens once and can take minutes.", cases.Count);
+        }
+
+        // The values are added all over the table, which goes much faster in memory. Nothing is lost when the computer stops
+        // here, because an unfinished table is made anew.
+        await RunAsync(connection, "PRAGMA cache_size=-131072; PRAGMA synchronous=NORMAL;", ct).ConfigureAwait(false);
+        foreach (var part in cases.Chunk(CasesAtOnce))
+        {
+            await FillAsync(connection, part, logger, ct).ConfigureAwait(false);
+        }
+
+        await RunAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA cache_size=-2000; PRAGMA synchronous=FULL;", ct).ConfigureAwait(false);
+
+        var added = Rows.Replace("{source}", string.Empty, StringComparison.Ordinal);
+        var changed = string.Join(" OR ", Fields.Select(f => $"json_extract(old.payload_json, '$.{f}') IS NOT json_extract(new.payload_json, '$.{f}')"));
+        await RunAsync(connection, $"""
+            BEGIN IMMEDIATE;
             CREATE TRIGGER case_values_changed AFTER UPDATE ON cases
             WHEN old.sentinel_incident_id IS NOT new.sentinel_incident_id OR {changed}
             BEGIN DELETE FROM case_values WHERE case_id = old.case_id; {added} END;
             CREATE TRIGGER case_values_removed AFTER DELETE ON cases BEGIN DELETE FROM case_values WHERE case_id = old.case_id; END;
-            """;
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
+            CREATE TRIGGER case_values_added AFTER INSERT ON cases BEGIN {added} END;
+            COMMIT;
+            """, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A case that is damaged cannot be searched. It must not keep the others, or the service, from working.</summary>
+    private static async Task FillAsync(SqliteConnection connection, string[] cases, ILogger logger, CancellationToken ct)
+    {
+        const int damaged = 11;
+        const int error = 1;
+        try
+        {
+            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = Rows.Replace("{source}", "(SELECT * FROM cases WHERE case_id BETWEEN $first AND $last AND json_valid(payload_json)) AS new, ", StringComparison.Ordinal);
+            cmd.Parameters.AddWithValue("$first", cases[0]);
+            cmd.Parameters.AddWithValue("$last", cases[^1]);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is damaged or error)
+        {
+            if (cases.Length == 1)
+            {
+                logger.LogError(ex, "Case {CaseId} is damaged in the database, so a search does not find it. Restore a backup.", cases[0]);
+                return;
+            }
+
+            foreach (var half in cases.Chunk((cases.Length + 1) / 2))
+            {
+                await FillAsync(connection, half, logger, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task<object?> RunAsync(SqliteConnection connection, string sql, CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = sql;
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
     }
 }

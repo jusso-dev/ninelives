@@ -12,13 +12,42 @@ internal static class QrCode
     private const int MaxSize = 177;
 
     /// <summary>How many arrangements of corners are tried in one picture. A photo of a carpet has thousands.</summary>
-    private const int MaxAttempts = 400;
+    private const int MaxAttempts = 1000;
 
     private const int MaxCorners = 60;
     private const int MaxCodes = 20;
 
     /// <summary>A light or dark square of the code is called a module.</summary>
-    private readonly record struct Corner(double X, double Y, double Width, int Count);
+    /// <param name="Count">How many rows of the picture show it.</param>
+    private readonly record struct Corner(double X, double Y, double Width, double Height, int Count)
+    {
+        public bool IsAsLargeAs(Corner other) => Math.Abs(Width - other.Width) <= 0.35 * Math.Max(Width, other.Width) && Math.Abs(Height - other.Height) <= 0.35 * Math.Max(Height, other.Height);
+    }
+
+    /// <param name="Texts">What the codes in a picture say, without repetitions.</param>
+    /// <param name="IsUnclear">There are parts of a code that could not be read, or too much that looks like one.</param>
+    public readonly record struct Codes(List<string> Texts, bool IsUnclear);
+
+    private sealed class Search(Func<bool> isOutOfTime)
+    {
+        /// <summary>Where codes were found: a corner and the two sides that begin there.</summary>
+        public List<(Corner Corner, Spot Right, Spot Down)> Found { get; } = [];
+        public int Attempts { get; set; }
+        public bool IsUnclear { get; set; }
+        public bool IsOver => Attempts >= MaxAttempts || isOutOfTime();
+
+        /// <summary>What is inside a code can look like a corner of another one.</summary>
+        public bool IsInCode(Corner corner) => Found.Exists(code =>
+        {
+            // Between the middles of the corners, and half a corner around them
+            var origin = new Spot(code.Corner.X, code.Corner.Y);
+            var (x, y, right, down) = (corner.X - origin.X, corner.Y - origin.Y, code.Right - origin, code.Down - origin);
+            var area = (right.X * down.Y) - (right.Y * down.X);
+            var (along, across) = (((x * down.Y) - (y * down.X)) / area, ((right.X * y) - (right.Y * x)) / area);
+            var margin = 0.6 * Math.Max(code.Corner.Width, code.Corner.Height) / Math.Min(right.Length, down.Length);
+            return along > -margin && along < 1 + margin && across > -margin && across < 1 + margin;
+        });
+    }
 
     private readonly record struct Spot(double X, double Y)
     {
@@ -28,34 +57,26 @@ internal static class QrCode
         public double Length => Math.Sqrt((X * X) + (Y * Y));
     }
 
-    /// <returns>What the codes in the picture say, without repetitions.</returns>
-    public static List<string> Read(Picture picture, Func<bool> isOutOfTime)
+    public static Codes Read(Picture picture, Func<bool> isOutOfTime)
     {
         var found = new List<string>();
+        var search = new Search(isOutOfTime);
         if (picture.Width < MinSize || picture.Height < MinSize)
         {
-            return found;
+            return new Codes(found, false);
         }
 
-        // One limit for the whole picture is right for a drawn code, and one for each place for a photo with a shadow
-        foreach (var dark in new Func<bool[]>[] { () => picture.DarkerThanMiddle(), () => picture.DarkerThanAround() })
+        // One limit for the whole picture is right for a drawn code, and one for each place for a photo with a shadow. Each of
+        // them for dark on light and light on dark, because a picture can have several codes, and one of them can be a decoy.
+        foreach (var dark in new Func<bool[]>[] { picture.DarkerThanMiddle, picture.DarkerThanAround })
         {
             var pixels = new Pixels(picture.Width, picture.Height, dark());
-            ReadCodes(pixels, found, isOutOfTime);
-            if (found.Count == 0)
-            {
-                // Light on dark
-                pixels.Invert();
-                ReadCodes(pixels, found, isOutOfTime);
-            }
-
-            if (found.Count > 0 || isOutOfTime())
-            {
-                break;
-            }
+            ReadCodes(pixels, found, search);
+            pixels.Invert();
+            ReadCodes(pixels, found, search);
         }
 
-        return found;
+        return new Codes(found, search.IsUnclear || search.IsOver);
     }
 
     private sealed class Pixels(int width, int height, bool[] dark)
@@ -76,11 +97,10 @@ internal static class QrCode
         }
     }
 
-    private static void ReadCodes(Pixels pixels, List<string> found, Func<bool> isOutOfTime)
+    private static void ReadCodes(Pixels pixels, List<string> found, Search search)
     {
-        var corners = FindCorners(pixels, isOutOfTime);
+        var corners = FindCorners(pixels, search);
         var used = new bool[corners.Count];
-        var attempts = 0;
         for (var a = 0; a < corners.Count; a++)
         {
             for (var b = 0; b < corners.Count && !used[a]; b++)
@@ -92,14 +112,20 @@ internal static class QrCode
                         continue;
                     }
 
-                    if (attempts++ >= MaxAttempts || found.Count >= MaxCodes || isOutOfTime())
+                    if (search.IsOver || found.Count >= MaxCodes)
                     {
                         return;
                     }
 
+                    search.Attempts++;
                     if (Decode(pixels, corners[a], corners[b], corners[c]) is { } text)
                     {
-                        (used[a], used[b], used[c]) = (true, true, true);
+                        search.Found.Add((corners[a], new Spot(corners[b].X, corners[b].Y), new Spot(corners[c].X, corners[c].Y)));
+                        for (var i = 0; i < corners.Count; i++)
+                        {
+                            used[i] |= search.IsInCode(corners[i]);
+                        }
+
                         if (text.Length > 0 && !found.Contains(text, StringComparer.Ordinal))
                         {
                             found.Add(text);
@@ -108,15 +134,21 @@ internal static class QrCode
                 }
             }
         }
+
+        // Two corners of a size are left over: a code that is damaged, or that continues in the next picture
+        var clear = corners.Where((corner, i) => !used[i] && !search.IsInCode(corner) && corner.Count * Step(pixels) >= corner.Height * 0.35).ToList();
+        search.IsUnclear |= clear.Exists(a => clear.Exists(b => a != b && a.IsAsLargeAs(b) &&
+            Math.Sqrt(Math.Pow((a.X - b.X) / a.Width, 2) + Math.Pow((a.Y - b.Y) / a.Height, 2)) is > 1.8 and < 25));
     }
 
+    private static int Step(Pixels pixels) => Math.Max(1, pixels.Height / 1200);
+
     /// <summary>Three of the corners of a code have a dark square of three modules in a light and a dark frame of one module each.</summary>
-    private static List<Corner> FindCorners(Pixels pixels, Func<bool> isOutOfTime)
+    private static List<Corner> FindCorners(Pixels pixels, Search search)
     {
         var corners = new List<Corner>();
         var ends = new List<int>();
-        var step = Math.Max(1, pixels.Height / 1200);
-        for (var y = 0; y < pixels.Height && !isOutOfTime(); y += step)
+        for (var y = 0; y < pixels.Height && !search.IsOver; y += Step(pixels))
         {
             // Where the color changes in this row. The first run is a light one, which can be empty.
             ends.Clear();
@@ -140,28 +172,30 @@ internal static class QrCode
                 }
 
                 var x = (ends[i + 1] + ends[i + 2]) / 2.0;
-                if (Cross(pixels, x, y, 0, 1) is not { } vertical || Cross(pixels, x, vertical.Middle, 1, 0) is not { } horizontal ||
-                    Math.Abs(vertical.Length - horizontal.Length) > 0.5 * Math.Max(vertical.Length, horizontal.Length))
+                const int maxStretch = 4;
+                var limit = (int)(maxStretch * (runs[0] + runs[1] + runs[2] + runs[3] + runs[4]));
+                if (Cross(pixels, x, y, 0, 1, limit) is { } vertical && Cross(pixels, x, vertical.Middle, 1, 0, limit) is { } horizontal &&
+                    vertical.Length < maxStretch * horizontal.Length && horizontal.Length < maxStretch * vertical.Length)
                 {
-                    continue;
+                    Add(new Corner(horizontal.Middle, vertical.Middle, horizontal.Length, vertical.Length, 1));
                 }
-
-                Add(new Corner(horizontal.Middle, vertical.Middle, (vertical.Length + horizontal.Length) / 2, 1));
             }
         }
 
         // The frame of a real corner is crossed by many rows
-        return corners.OrderByDescending(c => c.Count).Take(MaxCorners).ToList();
+        var best = corners.OrderByDescending(c => c.Count / c.Height).ToList();
+        search.IsUnclear |= best.Count > MaxCorners && best[MaxCorners].Count * Step(pixels) >= best[MaxCorners].Height * 0.35;
+        return best.GetRange(0, Math.Min(best.Count, MaxCorners));
 
         void Add(Corner next)
         {
             for (var i = 0; i < corners.Count; i++)
             {
                 var known = corners[i];
-                if (Math.Abs(known.X - next.X) < known.Width / 4 && Math.Abs(known.Y - next.Y) < known.Width / 4 && Math.Abs(known.Width - next.Width) < known.Width / 2)
+                if (Math.Abs(known.X - next.X) < known.Width / 4 && Math.Abs(known.Y - next.Y) < known.Height / 4 && Math.Abs(known.Width - next.Width) < known.Width / 2 && Math.Abs(known.Height - next.Height) < known.Height / 2)
                 {
                     var count = known.Count + 1;
-                    corners[i] = new Corner(((known.X * known.Count) + next.X) / count, ((known.Y * known.Count) + next.Y) / count, ((known.Width * known.Count) + next.Width) / count, count);
+                    corners[i] = new Corner(((known.X * known.Count) + next.X) / count, ((known.Y * known.Count) + next.Y) / count, ((known.Width * known.Count) + next.Width) / count, ((known.Height * known.Count) + next.Height) / count, count);
                     return;
                 }
             }
@@ -191,7 +225,8 @@ internal static class QrCode
     }
 
     /// <summary>Measures a corner along a line through its middle.</summary>
-    private static (double Middle, double Length)? Cross(Pixels pixels, double startX, double startY, int dx, int dy)
+    /// <param name="limit">No corner goes on for longer than this.</param>
+    private static (double Middle, double Length)? Cross(Pixels pixels, double startX, double startY, int dx, int dy, int limit)
     {
         var (x, y) = ((int)startX, (int)startY);
         if (!pixels[x, y])
@@ -202,7 +237,6 @@ internal static class QrCode
         // How far each of the three parts goes on both sides. The one in the middle is counted twice.
         Span<double> runs = stackalloc double[5];
         Span<int> parts = stackalloc int[3];
-        var limit = Math.Max(pixels.Width, pixels.Height);
         var ends = (Before: 0, After: 0);
         foreach (var direction in new[] { -1, 1 })
         {
@@ -236,15 +270,16 @@ internal static class QrCode
     /// <summary>The first one is where the two sides meet, and they are about as long as each other and at a right angle.</summary>
     private static bool AreCornersOfOneCode(Corner a, Corner b, Corner c)
     {
-        var width = (a.Width + b.Width + c.Width) / 3;
-        if (Math.Abs(a.Width - width) > width / 3 || Math.Abs(b.Width - width) > width / 3 || Math.Abs(c.Width - width) > width / 3)
+        if (!a.IsAsLargeAs(b) || !a.IsAsLargeAs(c) || !b.IsAsLargeAs(c))
         {
             return false;
         }
 
-        var (first, second) = (new Spot(b.X - a.X, b.Y - a.Y), new Spot(c.X - a.X, c.Y - a.Y));
+        // Measured in corners, so that it does not matter when the picture is stretched
+        var (width, height) = ((a.Width + b.Width + c.Width) / 3, (a.Height + b.Height + c.Height) / 3);
+        var (first, second) = (new Spot((b.X - a.X) / width, (b.Y - a.Y) / height), new Spot((c.X - a.X) / width, (c.Y - a.Y) / height));
         var (longer, shorter) = (Math.Max(first.Length, second.Length), Math.Min(first.Length, second.Length));
-        return shorter > 1.4 * width && longer < 40 * width && longer < 1.6 * shorter && Math.Abs((first.X * second.X) + (first.Y * second.Y)) < 0.35 * first.Length * second.Length;
+        return shorter > 1.4 && longer < 40 && longer < 1.5 * shorter && Math.Abs((first.X * second.X) + (first.Y * second.Y)) < 0.35 * first.Length * second.Length;
     }
 
     private static string? Decode(Pixels pixels, Corner a, Corner b, Corner c)
@@ -257,10 +292,15 @@ internal static class QrCode
         }
 
         // A line through a square that is turned is longer than its side
-        var side = right - corner;
-        var width = (a.Width + b.Width + c.Width) / 3 * Math.Max(Math.Abs(side.X), Math.Abs(side.Y)) / side.Length;
-        var estimate = (int)Math.Round(((side.Length + (down - corner).Length) / 2 / (width / 7)) + 7);
-        var sizes = new List<int> { CountModules(pixels, corner, right, down, width / 7), CountModules(pixels, corner, down, right, width / 7) };
+        var (width, height) = ((a.Width + b.Width + c.Width) / 3, (a.Height + b.Height + c.Height) / 3);
+        double ModulesOf(Spot side)
+        {
+            var (x, y) = (side.X / width, side.Y / height);
+            return 7 * ((x * x) + (y * y)) / Math.Max(Math.Abs(x), Math.Abs(y));
+        }
+
+        var estimate = (int)Math.Round((ModulesOf(right - corner) + ModulesOf(down - corner)) / 2) + 7;
+        var sizes = new List<int> { CountModules(pixels, corner, right, down, estimate), CountModules(pixels, corner, down, right, estimate) };
         var nearest = MinSize + (4 * (int)Math.Round((estimate - MinSize) / 4.0));
         sizes.AddRange([nearest, nearest - 4, nearest + 4, nearest - 8, nearest + 8]);
         foreach (var size in sizes.Where(s => s is >= MinSize and <= MaxSize && s % 4 == 1 && Math.Abs(s - estimate) <= 4 + (estimate / 6)).Distinct())
@@ -293,10 +333,10 @@ internal static class QrCode
     }
 
     /// <summary>Between two corners, light and dark modules take turns, so that their number can be counted.</summary>
-    private static int CountModules(Pixels pixels, Spot from, Spot to, Spot other, double module)
+    private static int CountModules(Pixels pixels, Spot from, Spot to, Spot other, int estimate)
     {
         var (along, across) = (to - from, other - from);
-        var start = from + (across * (3 * module / across.Length));
+        var start = from + (across * (3.0 / Math.Max(1, estimate - 7)));
         var steps = (int)(along.Length * 2);
         var changes = 0;
         var isDark = true;
@@ -316,10 +356,12 @@ internal static class QrCode
     private static IEnumerable<Func<double, double, Spot>> Maps(Pixels pixels, Spot corner, Spot right, Spot down, int size)
     {
         var (x, y) = ((right - corner) * (1.0 / (size - 7)), (down - corner) * (1.0 / (size - 7)));
-        yield return (column, row) => corner + (x * (column - 3.5)) + (y * (row - 3.5));
+        Spot Plain(double column, double row) => corner + (x * (column - 3.5)) + (y * (row - 3.5));
+        yield return Plain;
 
-        // All but the smallest codes have a mark near the fourth corner, 6.5 modules away from both sides
-        if (size == MinSize)
+        // All but the smallest codes have a mark near the fourth corner, 6.5 modules away from both sides. It is only worth a
+        // search when the corners themselves are where they should be.
+        if (size == MinSize || !QrModules.LooksRight((row, column) => pixels.At(Plain(column + 0.5, row + 0.5)), size, cornersOnly: true))
         {
             yield break;
         }

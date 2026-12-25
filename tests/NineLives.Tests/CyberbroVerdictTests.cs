@@ -147,8 +147,8 @@ public sealed class CyberbroVerdictTests
     public async Task EveryIndicator_GetsTheAnswerToItsOwnQuestion()
     {
         const string text = """
-            https://login.sign-in.cfd/a?user=ana@contoso.com&next=1 and https://login.sign-in.cfd/a?b=2 and 2001:db9::7 and 45.13.7.9
-            http://192.168.7.7/share http://intranet/x https://files.corp/plan fileserver.local ana@contoso.com https://login.sign-in.cfd/#ana@contoso.com
+            https://login.sign-in.example.net/a?user=ana@contoso.com&next=1 and https://login.sign-in.example.net/a?b=2 and 2001:db9::7 and 45.13.7.9
+            http://192.168.7.7/share http://intranet/x https://files.corp/plan fileserver.local ana@contoso.com https://login.sign-in.example.net/#ana@contoso.com
             """;
         var submitted = new Dictionary<string, string>();
         var client = new CyberbroClient(
@@ -167,7 +167,7 @@ public sealed class CyberbroVerdictTests
                 }
 
                 return path.StartsWith("/api/results/", StringComparison.Ordinal)
-                    ? $"[{string.Join(',', LikeCyberbro(submitted[path["/api/results/".Length..]]).Select(value => value == "login.sign-in.cfd"
+                    ? $"[{string.Join(',', LikeCyberbro(submitted[path["/api/results/".Length..]]).Select(value => value == "login.sign-in.example.net"
                         ? $$$"""{"observable":"{{{value}}}","virustotal":{"detection_ratio":"14/94","total_malicious":14}}"""
                         : $$"""{"observable":"{{value}}","virustotal":null}"""))}]"
                     : """{"complete":true}""";
@@ -181,9 +181,9 @@ public sealed class CyberbroVerdictTests
         Assert.True(report.Completed, report.ErrorMessage);
         Assert.Equal((ThreatVerdict.Malicious, 0), (report.Verdict, report.SkippedIndicatorCount));
         Assert.All(
-            ["https://login.sign-in.cfd/a?user=ana@contoso.com&next=1", "https://login.sign-in.cfd/a?b=2", "login.sign-in.cfd", "2001:db9::7", "45.13.7.9"],
+            ["https://login.sign-in.example.net/a?user=ana@contoso.com&next=1", "https://login.sign-in.example.net/a?b=2", "login.sign-in.example.net", "2001:db9::7", "45.13.7.9"],
             indicator => Assert.Contains(indicator, report.SubmittedIndicators));
-        Assert.Contains(report.EngineResults, r => r is { Indicator: "login.sign-in.cfd", Verdict: ThreatVerdict.Malicious });
+        Assert.Contains(report.EngineResults, r => r is { Indicator: "login.sign-in.example.net", Verdict: ThreatVerdict.Malicious });
 
         Assert.Contains(report.EngineResults, r => r.Indicator.EndsWith("?b=2", StringComparison.Ordinal) && r.Summary.EndsWith("(asked without the part from the first ? or # on)", StringComparison.Ordinal));
         Assert.Contains(report.EngineResults, r => r.Indicator == "45.13.7.9" && !r.Summary.Contains("asked without", StringComparison.Ordinal));

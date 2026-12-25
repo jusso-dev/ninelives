@@ -99,6 +99,6 @@ public sealed class ReadableTextTests
     [Fact]
     public void AddressInOtherLetters_IsRead() =>
         Assert.Contains(
-            new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.html", Encoding.UTF8.GetBytes($"<html><a href='https://{Shift("collect", 0, 0x1D41A)}.{Shift("sign-in", 0, 0x24D0)}.\u1D9C\u1DA0\u1D48/a'>a</a></html>")).CarvedIocs,
-            i => i.Value == "collect.sign-in.cfd");
+            new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.html", Encoding.UTF8.GetBytes($"<html><a href='https://{Shift("collect", 0, 0x1D41A)}.{Shift("sign-in", 0, 0x24D0)}.example.\u207F\u1D49\u1D57/a'>a</a></html>")).CarvedIocs,
+            i => i.Value == "collect.sign-in.example.net");
 }

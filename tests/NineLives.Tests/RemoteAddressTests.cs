@@ -16,15 +16,15 @@ public sealed class RemoteAddressTests
 
     private static readonly string[] Spellings =
     [
-        @"\\files.sign-in.cfd\share\a.png", @"\\FILES.SIGN-IN.CFD\SHARE\A.PNG", @"\\files.sign-in.cfd@SSL\share\a.png", @"\\files.sign-in.cfd@8080\share\a.png", @"\\45.13.7.9\share\a.png",
-        @"\\?\UNC\files.sign-in.cfd\share\a.png", @"\\.\UNC\files.sign-in.cfd\share\a.png", @"\\files.sign-in.cfd/share/a.png", @"\\files.sign-in.cfd.\share\a.png", @"\\files.sign-in.cfd\my share\a b.png",
-        @"\\2a01-4f8--1.ipv6-literal.net\share\a.png", "\\\\b\u00FCcher.example\\share\\a.png", "file://files.sign-in.cfd/share/a.png", "file:////files.sign-in.cfd/share/a.png", @"file:///\\files.sign-in.cfd\share\a.png",
-        @"file:\\files.sign-in.cfd\share\a.png", "FILE://files.sign-in.cfd:445/share/a.png", "file://a@files.sign-in.cfd/share/a.png", "file://%66iles.sign-in.cfd/share/a.png", "file://localhost//files.sign-in.cfd/share/a.png",
+        @"\\files.sign-in.example.net\share\a.png", @"\\FILES.SIGN-IN.CFD\SHARE\A.PNG", @"\\files.sign-in.example.net@SSL\share\a.png", @"\\files.sign-in.example.net@8080\share\a.png", @"\\45.13.7.9\share\a.png",
+        @"\\?\UNC\files.sign-in.example.net\share\a.png", @"\\.\UNC\files.sign-in.example.net\share\a.png", @"\\files.sign-in.example.net/share/a.png", @"\\files.sign-in.example.net.\share\a.png", @"\\files.sign-in.example.net\my share\a b.png",
+        @"\\2a01-4f8--1.ipv6-literal.net\share\a.png", "\\\\b\u00FCcher.example\\share\\a.png", "file://files.sign-in.example.net/share/a.png", "file:////files.sign-in.example.net/share/a.png", @"file:///\\files.sign-in.example.net\share\a.png",
+        @"file:\\files.sign-in.example.net\share\a.png", "FILE://files.sign-in.example.net:445/share/a.png", "file://a@files.sign-in.example.net/share/a.png", "file://%66iles.sign-in.example.net/share/a.png", "file://localhost//files.sign-in.example.net/share/a.png",
         "file://[2a01:4f8::1]/share/a.png"
     ];
 
     /// <summary>In a page, these two stand for a site on the web.</summary>
-    private static readonly string[] SpellingsOutsideOfPages = ["//files.sign-in.cfd/share/a.png", @"\/files.sign-in.cfd\share\a.png"];
+    private static readonly string[] SpellingsOutsideOfPages = ["//files.sign-in.example.net/share/a.png", @"\/files.sign-in.example.net\share\a.png"];
 
     private const string Text = "<p>Our garden opens in March. Bring gloves, seeds and good shoes.</p>";
 

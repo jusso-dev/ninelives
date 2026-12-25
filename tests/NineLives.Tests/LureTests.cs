@@ -91,8 +91,8 @@ public sealed class LureTests
 
     /// <summary>A link would do the same, but filters see it.</summary>
     [Theory]
-    [InlineData("<html><meta http-equiv=refresh content='0;url=https://collect.sign-in.cfd/#bo@contoso.com'></html>", true)]
-    [InlineData("<html><script>location.href = 'https://collect.sign-in.cfd/a'</script></html>", true)]
+    [InlineData("<html><meta http-equiv=refresh content='0;url=https://collect.sign-in.example.net/#bo@contoso.com'></html>", true)]
+    [InlineData("<html><script>location.href = 'https://collect.sign-in.example.net/a'</script></html>", true)]
     [InlineData("<html><meta http-equiv=refresh content='0;url=https://intranet.contoso.com/a'></html>", false)]
     [InlineData("<html><meta http-equiv=refresh content='0;url=index.html'></html>", false)]
     [InlineData("<html><p>Our garden opens in March.</p></html>", false)]

@@ -57,7 +57,8 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
    - **Re-validates every HTTP 3xx redirect hop** against `SsrfGuard` to defeat open-redirect / DNS-rebinding SSRF attacks.
    - A host that no longer resolves is reported as such and is not treated as an attack on your network. Phishing domains are often taken down within hours.
    - **A link to an address inside a network is Unknown.** Emails and shortcuts in an organisation lead to its own servers every day. This concerns private addresses, names such as `intranet` or `files.local`, and hosts of your `Defender__ProtectedDomains`. NineLives does not open them.
-   - Blocked probes return `BlockedReason` and log `phishing.inspect.blocked_ssrf` (`Outcome: Denied`) to the audit ledger (monitored by Sentinel KQL Rule #1).
+   - A redirect into a private network, and a link to the service of a cloud that gives out passwords, always count as an attack.
+   - Blocked probes return `BlockedReason` and log `phishing.inspect.blocked_ssrf` (`Outcome: Denied`) to the audit ledger (monitored by Sentinel KQL Rule #1). A link to your own network that arrives in an email or an incident is no entry, because it is nobody's attempt.
 2. **Telemetry Collected**:
    - Complete redirect chain (`OriginalUrl` → intermediate hops → `FinalUrl`)
    - Resolved public IP addresses

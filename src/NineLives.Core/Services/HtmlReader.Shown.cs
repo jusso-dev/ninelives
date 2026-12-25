@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
@@ -18,7 +17,8 @@ internal static partial class HtmlReader
         string? hidden = null;
         var depth = 0;
         var isTooSmall = false;
-        var preformatted = 0;
+        string? preformatted = null;
+        var preformattedDepth = 0;
         for (var position = 0; position < html.Length && text.Length < maxLength;)
         {
             var start = html.IndexOf('<', position);
@@ -68,8 +68,18 @@ internal static partial class HtmlReader
                 hidden = null;
             }
 
-            preformatted += tag.Name == "pre" || (!tag.IsAlwaysEmpty && !tag.Name.StartsWith('/') && tag["style"]?.Contains("white-space", StringComparison.OrdinalIgnoreCase) == true) ? 1 : tag.Name == "/pre" && preformatted > 0 ? -1 : 0;
-            var isUnseen = tag.Attributes.ContainsKey("hidden") || UnseenStyle().IsMatch(tag["style"] ?? string.Empty);
+            var style = tag["style"] ?? string.Empty;
+            if (preformatted is null)
+            {
+                (preformatted, preformattedDepth) = !tag.IsAlwaysEmpty && !tag.Name.StartsWith('/') && (tag.Name == "pre" || LastValueOf(style, "white-space") is ['p', 'r', 'e', ..] or "break-spaces") ? (tag.Name, 1) : (null, 0);
+            }
+            else
+            {
+                preformattedDepth += tag.Name == preformatted ? 1 : tag.Name == $"/{preformatted}" ? -1 : 0;
+                preformatted = preformattedDepth > 0 ? preformatted : null;
+            }
+
+            var isUnseen = tag.Attributes.ContainsKey("hidden") || IsUnseen(style);
             if ((isUnseen || FontSize(tag) == 0) && !tag.IsAlwaysEmpty && !tag.Name.StartsWith('/'))
             {
                 isTooSmall = !isUnseen;
@@ -102,7 +112,7 @@ internal static partial class HtmlReader
         // Line breaks in the source mean no more than a blank
         void AddRun(string run)
         {
-            if (preformatted > 0)
+            if (preformatted is not null)
             {
                 text.Append(run.Replace("\r", string.Empty, StringComparison.Ordinal));
                 return;
@@ -118,13 +128,42 @@ internal static partial class HtmlReader
             }
         }
     }
-    private static double? FontSize(Tag tag) =>
-        FontSizeInStyle().Match(tag["style"] ?? string.Empty) is { Success: true } size && double.TryParse(size.Groups[1].Value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) ? value : null;
-
-    [GeneratedRegex(@"\bfont-size ?: ?([0-9.]{1,8})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex FontSizeInStyle();
+    private static double? FontSize(Tag tag) => NumberOf(LastValueOf(tag["style"] ?? string.Empty, "font-size"));
 
     /// <summary>Hides something in every program. "mso-hide" does it in Outlook only.</summary>
-    [GeneratedRegex(@"\b(?:display ?: ?none|visibility ?: ?hidden|(?:opacity|max-height) ?: ?0(?![.\d]*[1-9]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex UnseenStyle();
+    private static bool IsUnseen(string style) => style.Length > 0 && (LastValueOf(style, "display") == "none" || LastValueOf(style, "visibility") == "hidden" ||
+        NumberOf(LastValueOf(style, "opacity")) == 0 || (NumberOf(LastValueOf(style, "max-height")) == 0 && LastValueOf(style, "overflow") == "hidden"));
+
+    /// <summary>When a style says something twice, the last one counts, unless the first one is important.</summary>
+    private static string? LastValueOf(string style, string property)
+    {
+        if (!style.Contains(property, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var (last, isImportant) = ((string?)null, false);
+        foreach (var part in style.Split(';'))
+        {
+            var colon = part.IndexOf(':');
+            if (colon > 0 && part.AsSpan(0, colon).Trim().Equals(property, StringComparison.OrdinalIgnoreCase))
+            {
+                var value = part[(colon + 1)..].Trim().ToLowerInvariant();
+                var important = value.Contains('!');
+                if (important || !isImportant)
+                {
+                    (last, isImportant) = (value.Split('!')[0].TrimEnd(), important);
+                }
+            }
+        }
+
+        return last;
+    }
+
+    /// <summary>The number at the beginning of a value such as "13.5px".</summary>
+    private static double? NumberOf(string? value)
+    {
+        var end = value is null ? 0 : value.AsSpan().IndexOfAnyExcept("0123456789.") is var other and >= 0 ? other : value.Length;
+        return end > 0 && double.TryParse(value.AsSpan(0, end), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number) ? number : null;
+    }
 }

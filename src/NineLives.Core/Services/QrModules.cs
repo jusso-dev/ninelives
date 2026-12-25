@@ -51,7 +51,8 @@ internal static class QrModules
 
     /// <summary>The corners and the lines between them are the same in every code of a size.</summary>
     /// <param name="isDark">Whether the module in a row and a column is.</param>
-    public static bool LooksRight(Func<int, int, bool> isDark, int size)
+    /// <param name="cornersOnly">Leaves out the lines between them, which are bent in a photo.</param>
+    public static bool LooksRight(Func<int, int, bool> isDark, int size, bool cornersOnly = false)
     {
         var (wrong, all) = (0, 0);
         void Expect(int row, int column, bool expected)
@@ -75,7 +76,7 @@ internal static class QrModules
             }
         }
 
-        for (var at = 8; at < size - 8; at++)
+        for (var at = 8; at < size - 8 && !cornersOnly; at++)
         {
             Expect(6, at, at % 2 == 0);
             Expect(at, 6, at % 2 == 0);

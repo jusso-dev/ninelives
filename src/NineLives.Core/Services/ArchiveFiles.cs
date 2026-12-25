@@ -445,7 +445,7 @@ internal static class ArchiveFiles
         foreach (var zip in OpenZips(document))
         {
             foreach (var entry in zip.Entries.Where(e => !e.IsEncrypted && e.Length is > 0 and <= maxLength &&
-                Path.GetExtension(e.Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" && !e.FullName.StartsWith("docProps/", StringComparison.OrdinalIgnoreCase)).OrderBy(e => e.Length).Take(maxPictures))
+                Path.GetExtension(e.Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".jfif" or ".jpe" or ".gif" or ".bmp" or ".webp" or ".tif" or ".tiff" && !e.FullName.StartsWith("docProps/", StringComparison.OrdinalIgnoreCase)).OrderBy(e => e.Length).Take(maxPictures))
             {
                 var picture = new MemoryStream();
                 try

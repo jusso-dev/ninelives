@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using NineLives.Core.Models;
 
@@ -9,17 +10,39 @@ public sealed partial class StaticArtifactAnalyzer
     private const int MaxCodeLength = 2000;
 
     /// <summary>What the QR codes in a picture say, each once.</summary>
-    internal static List<string> ReadCodes(byte[] picture, AnalysisBudget budget) => ReadCodes(Picture.Read(picture, budget.TakePicture), budget);
+    internal static List<string> ReadCodes(byte[] picture, AnalysisBudget budget)
+    {
+        var pictures = Picture.Read(picture, budget.TakePicture, out var isComplete);
+        var unclear = budget.UnclearPictures;
+        var codes = ReadCodes(pictures, budget);
+        budget.UnclearPictures = Math.Max(budget.UnclearPictures, isComplete ? 0 : unclear + 1);
+        return codes;
+    }
 
-    internal static List<string> ReadCodes(IEnumerable<Picture> pictures, AnalysisBudget budget) =>
-        pictures.SelectMany(p => QrCode.Read(p, () => budget.IsOutOfTime)).Select(code => code[..Math.Min(code.Length, MaxCodeLength)]).Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
+    internal static List<string> ReadCodes(IEnumerable<Picture> pictures, AnalysisBudget budget)
+    {
+        var codes = new List<string>();
+        foreach (var picture in pictures)
+        {
+            var (texts, isUnclear) = QrCode.Read(picture, () => budget.IsOutOfTime);
+            codes.AddRange(texts.Select(code => code[..Math.Min(code.Length, MaxCodeLength)]));
+            budget.UnclearPictures += isUnclear ? 1 : 0;
+        }
+
+        return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
+    }
 
     /// <summary>A page can have its pictures in itself, encoded as text, or draw a code with letters or a table.</summary>
     private static List<string> ReadCodesInPage(string page, AnalysisBudget budget)
     {
         const int maxPictures = 100;
         const int maxShown = 200_000;
-        var codes = ReadCodes(HtmlReader.ReadDrawnTables(page), budget);
+        var codes = ReadCodes(HtmlReader.ReadDrawnTables(page).Concat(HtmlReader.ReadDrawings(page)), budget);
+        if (HtmlReader.ReadVectors(page) is { } shapes && PdfDrawing.Draw(shapes, out _) is { } drawing)
+        {
+            codes.AddRange(ReadCodes([drawing], budget));
+        }
+
         if (BlockLetter().IsMatch(page))
         {
             codes.AddRange(ReadCodes(CodeDrawing.InText(HtmlReader.ReadShown(page, maxShown)), budget));
@@ -39,13 +62,84 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     private static List<string> ReadCodesInDocument(byte[] document, AnalysisBudget budget) =>
-        ReadCodes(ArchiveFiles.ReadPictures(document).TakeWhile(_ => budget.PictureBytesLeft > 0).SelectMany(picture => Picture.Read(picture, budget.TakePicture)), budget);
+        ArchiveFiles.ReadPictures(document).TakeWhile(_ => budget.PictureBytesLeft > 0).SelectMany(picture =>
+        {
+            // Presentations are full of photos. Those that are left when the allowance is used up are the largest ones.
+            var unclear = budget.UnclearPictures;
+            var codes = ReadCodes(picture, budget);
+            budget.UnclearPictures = budget.PictureBytesLeft < 0 ? unclear : budget.UnclearPictures;
+            return codes;
+        }).Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
 
-    private IEnumerable<string> DescribeCodes(IEnumerable<string> codes) => codes.Select(code =>
-        LinksOf(code) is [var link, ..] ? $"A QR code opens {_iocExtractor.Defang(ArchiveInspector.Printable(link))}." : $"A QR code says '{ArchiveInspector.Printable(code[..Math.Min(code.Length, 100)])}', which is no link.");
+    /// <summary>RTF files write their pictures in numbers, and old Office files have them as they are in one of their parts.</summary>
+    private static List<string> ReadCodesInside(byte[] file, bool isRichText, AnalysisBudget budget)
+    {
+        const int maxPictures = 100;
+        const int maxLength = 20 * 1024 * 1024;
+        var codes = new List<string>();
+        if (isRichText)
+        {
+            foreach (var picture in PictureInRichText().Matches(Encoding.Latin1.GetString(file)).Take(maxPictures))
+            {
+                codes.AddRange(ReadCodes(PdfText.DecodeHex(Encoding.Latin1.GetBytes(picture.Groups[1].Value)), budget));
+            }
 
-    /// <summary>A code can leave out the protocol, and a phone opens it all the same.</summary>
-    private List<string> LinksOf(string code) => [.. _iocExtractor.Extract(code, isMessage: true).Where(i => i.Type == IocType.Url).Select(i => i.Value)];
+            return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
+        }
+
+        for (int at = 0, count = 0; count < maxPictures && budget.PictureBytesLeft > 0; at++, count++)
+        {
+            var (png, jpeg) = (file.AsSpan(at).IndexOf((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]), file.AsSpan(at).IndexOf((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]));
+            if (png < 0 && jpeg < 0)
+            {
+                break;
+            }
+
+            at += png < 0 ? jpeg : jpeg < 0 ? png : Math.Min(png, jpeg);
+            var unclear = budget.UnclearPictures;
+            codes.AddRange(ReadCodes(file.AsSpan(at, Math.Min(maxLength, file.Length - at)).ToArray(), budget));
+
+            // The bytes can look like a picture by accident, or go on somewhere else in the file
+            budget.UnclearPictures = unclear;
+        }
+
+        return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();
+    }
+
+    internal IEnumerable<string> DescribeCodes(IEnumerable<string> codes) => codes.Select(code =>
+        Lures.FindDeviceLink(code) is { } device ? $"A QR code adds another device to an account ({_iocExtractor.Defang(ArchiveInspector.Printable(device))}). Whoever made the code can read along."
+        : LinksOf(code) is [var link, ..] ? $"A QR code opens {_iocExtractor.Defang(ArchiveInspector.Printable(link))}."
+        : ActionOfPhone().IsMatch(code) ? $"A QR code makes a phone do something else than open a page ('{Shorten(code)}'), so what comes of it {AnalysisGap.Marker}."
+        : $"A QR code says '{Shorten(code)}', which is no link.");
+
+    private static string Shorten(string code) => ArchiveInspector.Printable(code[..Math.Min(code.Length, 100)]);
+
+    /// <summary>A code can leave out the protocol, or have the link between other words, and a phone opens it all the same.</summary>
+    internal List<string> LinksOf(string code)
+    {
+        if (Intent().Match(code) is { Success: true } intent)
+        {
+            code = $"{intent.Groups["scheme"].Value}://{intent.Groups["place"].Value}";
+        }
+        else if (code.StartsWith("MEBKM:", StringComparison.OrdinalIgnoreCase) || code.StartsWith("MECARD:", StringComparison.OrdinalIgnoreCase))
+        {
+            code = code.Replace(";", "\n", StringComparison.Ordinal).Replace("\\", string.Empty, StringComparison.Ordinal);
+        }
+
+        return [.. _iocExtractor.Extract(code, isMessage: true).Where(i => i.Type == IocType.Url).Select(i => i.Value)];
+    }
+
+    /// <summary>Android opens an application this way, or the page when there is none.</summary>
+    [GeneratedRegex(@"^\s*intent://(?<place>[^#\s]{1,1500})#Intent;(?:[^#\s]{0,1500};)?scheme=(?<scheme>https?);", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Intent();
+
+    /// <summary>Calls, messages, networks and applications. Not contacts, places, payments and codes for a second factor.</summary>
+    [GeneratedRegex(@"^\s*(?!(?:https?|mailto|geo|otpauth|otpauth-migration|begin|mecard|bcd|spc|matmsg|bitcoin|urn|isbn|https?):)(?:[a-z][a-z0-9+.-]{1,30}://|(?:tel|sms|smsto|mmsto|wifi|facetime|intent|market|skype|whatsapp):)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ActionOfPhone();
+
+    /// <summary>From the first bytes of a PNG or JPEG picture.</summary>
+    [GeneratedRegex(@"((?:8\s?9\s?5\s?0\s?4\s?[Ee]\s?4\s?7|[Ff]\s?[Ff]\s?[Dd]\s?8\s?[Ff]\s?[Ff])[0-9A-Fa-f\s]{100,})", RegexOptions.CultureInvariant)]
+    private static partial Regex PictureInRichText();
 
     /// <summary>As it is, or by its number.</summary>
     [GeneratedRegex(@"[\u2580-\u259F\u25A0\u2B1B]|&#(?:96[0-3][0-9]|11035|x25[89][0-9a-f]|x25a0|x2b1b)\b|&(?:block|uhblk|lhblk);", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

@@ -60,6 +60,15 @@ internal static partial class Lures
         DeviceSignIn().Match(textWithLinks) is { Success: true } page && (DeviceCode().Match(text) is { Success: true } || EnterCode().IsMatch(text)) ? page.Value : null;
 
     /// <summary>
+    /// Finds a QR code that adds another device to an account, as messengers show it on a computer that wants to sign in.
+    /// Whoever scans one from an email gives the sender the conversations.
+    /// </summary>
+    public static string? FindDeviceLink(string code) => DeviceLink().Match(code) is { Success: true } link ? link.Value : null;
+
+    [GeneratedRegex(@"^\s*(?:sgnl://linkdevice|tg://login|(?:https?://)?(?:www\.)?discord(?:app)?\.com/ra/|(?:https?://)?s\.team/q/|https://wa\.me/settings/linked_devices|2@[\w+/=,-]{40})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceLink();
+
+    /// <summary>
     /// Finds a request to give an application access to emails or files. The page is Microsoft's or Google's own, and only
     /// the address says who gets the access.
     /// </summary>

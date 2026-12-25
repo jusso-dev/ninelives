@@ -287,10 +287,10 @@ public sealed class SentinelIntegrationTests
         var (_, workflow) = Services(factory);
 
         var first = await workflow.HandleSentinelIncidentAsync(Incident("evil-c2.sbs"), Playbook, "203.0.113.9");
-        var second = await workflow.HandleSentinelIncidentAsync(Incident("other-c2.cfd"), Playbook, "203.0.113.9");
+        var second = await workflow.HandleSentinelIncidentAsync(Incident("other-c2.example.net"), Playbook, "203.0.113.9");
 
         Assert.NotEqual(first.Case.CaseId, second.Case.CaseId);
-        Assert.Contains(second.Case.ExtractedIocs, i => i.Value == "other-c2.cfd");
+        Assert.Contains(second.Case.ExtractedIocs, i => i.Value == "other-c2.example.net");
     }
 
     [Theory]
@@ -349,7 +349,7 @@ public sealed class SentinelIntegrationTests
             var file = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("Rechnung-Übersicht.PDF.txt", "The plan of the garden"u8);
             using (var store = Open())
             {
-                await store.SaveCaseAsync(MaliciousCase(new(IocType.Url, "https://files.garden-club.org/Ab", ""), new(IocType.Url, "https://files.garden-club.org/aB", "")) with { ArtifactAnalyses = [file], SentinelIncidentNumber = 4711 });
+                await store.SaveCaseAsync(MaliciousCase(new(IocType.Url, "https://files.garden-club.org/Ab", ""), new(IocType.Url, "https://files.garden-club.org/aB", "")) with { Title = "Счёт на оплату", ArtifactAnalyses = [file], SentinelIncidentNumber = 4711 });
             }
 
             Run("DROP TRIGGER case_values_added; DROP TRIGGER case_values_changed; DROP TRIGGER case_values_removed; DROP TABLE case_values;");
@@ -358,6 +358,7 @@ public sealed class SentinelIntegrationTests
                 Assert.Equal("https://files.garden-club.org/Ab", Assert.Single(await Find(store, "files.garden-club.org/AB")).MatchedIndicator);
                 Assert.Equal(file.FileName, Assert.Single(await Find(store, "rechnung-")).MatchedFile);
                 Assert.Single(await Find(store, "Übersicht"));
+                Assert.Single(await Find(store, "Счёт"));
                 Assert.Single(await Find(store, "4711"));
                 Assert.Empty(await Find(store, "471"));
                 Assert.Empty(await Find(store, "flowers"));
@@ -370,6 +371,52 @@ public sealed class SentinelIntegrationTests
                 Assert.Equal(2, (await Find(store, "flowers.org")).Count);
                 Run("DELETE FROM cases WHERE case_id = 'CASE-1';");
                 Assert.Equal("CASE-2", Assert.Single(await Find(store, "flowers.org")).CaseId);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>One damaged case keeps neither the others nor the service from working.</summary>
+    [Fact]
+    public async Task DamagedCase_IsLeftOutOfTheSearchTable()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ninelives-{Guid.NewGuid():N}.db");
+        SqliteAuditAndCaseStore Open() => new(
+            Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }),
+            new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+        try
+        {
+            using (var store = Open())
+            {
+                for (var i = 0; i < 7; i++)
+                {
+                    await store.SaveCaseAsync(MaliciousCase(new(IocType.Domain, $"garden-{i}.example.org", ""), new(IocType.Domain, "garden-club.org", "")) with { CaseId = $"CASE-{i}", Title = $"Case number {i}" });
+                }
+            }
+
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "DROP TRIGGER case_values_added; PRAGMA wal_checkpoint(TRUNCATE);";
+                command.ExecuteNonQuery();
+            }
+
+            var file = await File.ReadAllBytesAsync(path);
+            for (var at = 0; file.AsSpan(at).IndexOf("\"title\":\"Case number 3"u8) is var next and >= 0; at += next + 1)
+            {
+                file[at + next + 7] = (byte)';';
+            }
+
+            await File.WriteAllBytesAsync(path, file);
+            using (var store = Open())
+            {
+                Assert.Equal(6, (await store.FindRelatedCasesAsync("other", ["garden-club.org"], [])).Total);
+                await store.SaveCaseAsync(MaliciousCase(new ExtractedIoc(IocType.Domain, "garden-club.org", "")) with { CaseId = "CASE-8" });
+                Assert.Equal(7, (await store.FindRelatedCasesAsync("other", ["garden-club.org"], [])).Total);
             }
         }
         finally

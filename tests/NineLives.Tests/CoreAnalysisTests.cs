@@ -489,4 +489,32 @@ public sealed class CoreAnalysisTests
         Assert.DoesNotContain("\n", cef);
         Assert.DoesNotContain("\r", cef);
     }
+
+    /// <summary>What a mail or chat program makes a link of, and what it does not.</summary>
+    [Theory]
+    [InlineData("See www.garden-club.org for the plan", "https://www.garden-club.org")]
+    [InlineData("See garden-club.org/plan.", "https://garden-club.org/plan")]
+    [InlineData("\u8BF7\u8BBF\u95EEhttps://garden-club.org/plan", "https://garden-club.org/plan")]
+    [InlineData("\u8BF7\u8BBF\u95EEgarden-club.org/plan", "https://garden-club.org/plan")]
+    [InlineData("We use ASP.NET/MVC and VB.NET/C# here.", null)]
+    [InlineData("ask ana.becker@garden-club.org/office", null)]
+    [InlineData("the file src/plan.py/a", null)]
+    [InlineData("garden-club.org", null)]
+    public void LinkWithoutAProtocol_IsOneInAMessage(string text, string? link)
+    {
+        var extractor = new IocExtractor();
+
+        Assert.Equal(link is null ? [] : [link], extractor.Extract(text, isMessage: true).Where(i => i.Type == IocType.Url).Select(i => i.Value));
+        Assert.All(extractor.Extract(text).Where(i => i.Type == IocType.Url), i => Assert.Contains("://", text, StringComparison.Ordinal));
+    }
+
+    /// <summary>Each site that passes its visitors on can lead to another one, and a text can be nothing but such sites.</summary>
+    [Fact]
+    public void ChainOfRedirects_EndsAfterAFew()
+    {
+        var chain = string.Concat(Enumerable.Repeat("https://www.google.com/url?q=", 3000)) + "https://garden-club.org/a";
+
+        Assert.InRange(new IocExtractor().Extract(chain).Count, 1, 10);
+        Assert.Contains(new IocExtractor().Extract("https://www.google.com/url?q=https://garden-club.org/a"), i => i.Value == "https://garden-club.org/a");
+    }
 }

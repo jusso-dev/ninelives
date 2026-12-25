@@ -419,7 +419,7 @@ public sealed class EmailAnalysisTests
         }
     }
 
-    private const string AttachedPage = "<html><title>Sign in</title><form action='https://collect.sign-in.cfd/p'><input type=password></form></html>";
+    private const string AttachedPage = "<html><title>Sign in</title><form action='https://collect.sign-in.example.net/p'><input type=password></form></html>";
     private const string PageHeaders = "Content-Type: text/html; name=a.html\r\nContent-Disposition: attachment; filename=a.html\r\n";
 
     private static readonly string EncodedPage = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(AttachedPage));
@@ -452,6 +452,13 @@ public sealed class EmailAnalysisTests
         Assert.Equal(isForward, result.Findings.Any(f => f.Contains("not about the original sender 'Payroll <hr@garden-club.org>'", StringComparison.Ordinal) && AnalysisGap.IsIn(f)));
     }
 
+    /// <summary>What a style hides from the reader is no way to hide the forward from the check.</summary>
+    [Fact]
+    public void ForwardThatAStyleHides_IsFound() =>
+        Assert.Contains(
+            Read(Message("<div style='display:none'><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Subject:</b> Payroll</div>", "text/html").Replace("Subject: ", "Subject: FW: ", StringComparison.Ordinal)).Findings,
+            f => f.Contains("The email is a forward.", StringComparison.Ordinal));
+
     /// <summary>Templates bring a long style, and a forward to a whole team has a long list between the sender and the subject.</summary>
     [Fact]
     public void ForwardBehindAStyleAndWithManyRecipients_IsFound()
@@ -473,6 +480,10 @@ public sealed class EmailAnalysisTests
     [InlineData("<!-- Garden --><!--[if mso]>Outlook<![endif]--><!--[if !mso]><!-->Pay<!--<![endif]-->", "Pay")]
     [InlineData("<table><tr><td>Sum</td><td>9 &euro;</td></tr><tr><td>Due</td><td>today</td></tr></table>", "Sum 9 €\nDue today")]
     [InlineData("Dear\r\n Ana,<br><br><br><br><br>pay", "Dear Ana,\n\npay")]
+    [InlineData("<div style='-webkit-backface-visibility:hidden;fill-opacity:0;max-height:0'>Pay</div>", "Pay")]
+    [InlineData("<div style='display:none;display:block'>Pay</div>", "Pay")]
+    [InlineData("<div style='white-space:nowrap'>x</div><b>From:</b>\r\nPay", "x\nFrom: Pay")]
+    [InlineData("<div style='white-space:pre-wrap'>a  b</div><b>c</b>\r\nd", "a  b\nc d")]
     public void TextOfAnHtmlEmail_IsWhatIsShown(string html, string expected) =>
         Assert.Equal(expected, Read(Message(html, "text/html")).Email!.Text);
 
@@ -545,7 +556,7 @@ public sealed class EmailAnalysisTests
     {
         var result = Read(email);
 
-        Assert.Contains(result.CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/p");
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://collect.sign-in.example.net/p");
         Assert.True(result.Verdict == ThreatVerdict.Suspicious, $"{result.Verdict}: {string.Join(" | ", result.Findings)}");
         Assert.Contains(result.Attachments!, a => a.FileName == "a.html" && a.DetectedFileType == "HTML / Script Document");
     }
@@ -585,37 +596,37 @@ public sealed class EmailAnalysisTests
             Assert.Contains(result.Findings, f => f.Contains("in two ways") && AnalysisGap.IsIn(f));
         });
         Assert.Contains(Read(Message($"--b\r\n{string.Concat(Enumerable.Repeat("X: a\r\n", 6000))}Content-Type: text/plain\r\n\r\nHello\r\n--b--\r\n")).Findings, AnalysisGap.IsIn);
-        Assert.Contains(Read(Message("--b\r\nContent-Type: message/external-body; access-type=URL; URL=\"https://files.sign-in.cfd/a\"\r\n\r\nContent-Type: text/html\r\n\r\n--b--\r\n")).Findings, f => f.Contains("https://files.sign-in.cfd/a") && AnalysisGap.IsIn(f));
+        Assert.Contains(Read(Message("--b\r\nContent-Type: message/external-body; access-type=URL; URL=\"https://files.sign-in.example.net/a\"\r\n\r\nContent-Type: text/html\r\n\r\n--b--\r\n")).Findings, f => f.Contains("https://files.sign-in.example.net/a") && AnalysisGap.IsIn(f));
     }
 
     /// <summary>A browser opens all of these, and an address that is not recognised cannot be blocked.</summary>
     [Theory]
-    [InlineData("<a href='https:collect.sign-in.cfd/p'>x</a>")]
-    [InlineData("<a href='https:\\\\collect.sign-in.cfd\\p'>x</a>")]
-    [InlineData("<a href='//collect.sign-in.cfd/p'>x</a>")]
-    [InlineData("<a href='https://%63ollect.sign-in.cfd/p'>x</a>")]
-    [InlineData("<a href='https://collect\u3002sign-in\uFF0Ecfd/p'>x</a>")]
-    [InlineData("<a href='https://\uFF43ol\u00ADle\u200Bct.sign-in.cfd/p'>x</a>")]
-    [InlineData("<a href='https://\u24D2ollect.sign-in.cfd/p'>x</a>")]
-    [InlineData("<a href='https://\U0001D41Eollect.sign-in.cfd/p'>x</a>", "https://eollect.sign-in.cfd/p")]
-    [InlineData("<a href='https://contoso.example@collect.sign-in.cfd/p'>x</a>", "https://contoso.example@collect.sign-in.cfd/p")]
-    [InlineData("<a href='p'>x</a><base href='https://collect.sign-in.cfd/'>")]
-    [InlineData("<!-- <base href='https://contoso.example/'> --><base href='https://collect.sign-in.cfd/'><a href='p'>x</a>")]
-    [InlineData("<svg><a xlink:href='https://collect.sign-in.cfd/p'><text>x</text></a></svg>")]
-    [InlineData("<!--[if mso]><v:roundrect href='https://collect.sign-in.cfd/p'></v:roundrect><![endif]-->")]
-    [InlineData("<a href='data:text/html;base64,PHNjcmlwdD5sb2NhdGlvbj0naHR0cHM6Ly9jb2xsZWN0LnNpZ24taW4uY2ZkL3AnPC9zY3JpcHQ+'>x</a>")]
-    public void LinkInAnEmail_IsReadLikeABrowserDoes(string html, string address = "https://collect.sign-in.cfd/p") =>
+    [InlineData("<a href='https:collect.sign-in.example.net/p'>x</a>")]
+    [InlineData("<a href='https:\\\\collect.sign-in.example.net\\p'>x</a>")]
+    [InlineData("<a href='//collect.sign-in.example.net/p'>x</a>")]
+    [InlineData("<a href='https://%63ollect.sign-in.example.net/p'>x</a>")]
+    [InlineData("<a href='https://collect\u3002sign-in\uFF0Eexample\uFF0Enet/p'>x</a>")]
+    [InlineData("<a href='https://\uFF43ol\u00ADle\u200Bct.sign-in.example.net/p'>x</a>")]
+    [InlineData("<a href='https://\u24D2ollect.sign-in.example.net/p'>x</a>")]
+    [InlineData("<a href='https://\U0001D41Eollect.sign-in.example.net/p'>x</a>", "https://eollect.sign-in.example.net/p")]
+    [InlineData("<a href='https://contoso.example@collect.sign-in.example.net/p'>x</a>", "https://contoso.example@collect.sign-in.example.net/p")]
+    [InlineData("<a href='p'>x</a><base href='https://collect.sign-in.example.net/'>")]
+    [InlineData("<!-- <base href='https://contoso.example/'> --><base href='https://collect.sign-in.example.net/'><a href='p'>x</a>")]
+    [InlineData("<svg><a xlink:href='https://collect.sign-in.example.net/p'><text>x</text></a></svg>")]
+    [InlineData("<!--[if mso]><v:roundrect href='https://collect.sign-in.example.net/p'></v:roundrect><![endif]-->")]
+    [InlineData("<a href='data:text/html;base64,PHNjcmlwdD5sb2NhdGlvbj0naHR0cHM6Ly9jb2xsZWN0LnNpZ24taW4uZXhhbXBsZS5uZXQvcCc8L3NjcmlwdD4='>x</a>")]
+    public void LinkInAnEmail_IsReadLikeABrowserDoes(string html, string address = "https://collect.sign-in.example.net/p") =>
         Assert.Contains(address, Read(Message($"<html><body><p>Hello</p>{html}</body></html>", "text/html; charset=utf-8")).CarvedIocs.Select(i => i.Value));
 
     /// <summary>Without a blank line, the first line of a text can look like a header.</summary>
     [Fact]
     public void TextWithoutABlankLine_IsNoHeader() =>
-        Assert.Contains(Read(Message("--b\r\nLink : https://collect.sign-in.cfd/p\r\n--b--\r\n")).CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/p");
+        Assert.Contains(Read(Message("--b\r\nLink : https://collect.sign-in.example.net/p\r\n--b--\r\n")).CarvedIocs, i => i.Value == "https://collect.sign-in.example.net/p");
 
     [Fact]
     public void PageInALink_CountsAsHidden()
     {
-        var link = $"data:text/html;base64,{Convert.ToBase64String("<script>location='https://collect.sign-in.cfd/p'</script>"u8)}";
+        var link = $"data:text/html;base64,{Convert.ToBase64String("<script>location='https://collect.sign-in.example.net/p'</script>"u8)}";
 
         Assert.Equal(20, Read(Message($"<html><body><p>Hello</p><a href='{link}'>x</a></body></html>", "text/html")).RiskScore);
         Assert.Equal(0, Read(Message("<html><body><p>Hello</p><a href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'>x</a></body></html>", "text/html")).RiskScore);
@@ -624,8 +635,8 @@ public sealed class EmailAnalysisTests
     [Fact]
     public void AddressInTheSubjectOrInTwoLines_IsFound()
     {
-        Assert.Contains(Read(Message("Hello", "text/plain").Replace("Garden", "Garden https://collect.sign-in.cfd/p <bo@contoso.example>", StringComparison.Ordinal)).CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/p");
+        Assert.Contains(Read(Message("Hello", "text/plain").Replace("Garden", "Garden https://collect.sign-in.example.net/p <bo@contoso.example>", StringComparison.Ordinal)).CarvedIocs, i => i.Value == "https://collect.sign-in.example.net/p");
         Assert.DoesNotContain(Read(Message("Hello", "text/plain").Replace("Garden", "Garden <bo@fabrikam.example>", StringComparison.Ordinal)).CarvedIocs, i => i.Value.Contains("fabrikam", StringComparison.Ordinal));
-        Assert.Contains(Read(Message("Please open <https://collect.sign-\r\nin.cfd/p>.", "text/plain")).CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/p");
+        Assert.Contains(Read(Message("Please open <https://collect.sign-\r\nin.example.net/p>.", "text/plain")).CarvedIocs, i => i.Value == "https://collect.sign-in.example.net/p");
     }
 }

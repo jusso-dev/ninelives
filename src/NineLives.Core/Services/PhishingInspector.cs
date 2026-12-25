@@ -336,8 +336,20 @@ public sealed class PhishingInspector : IPhishingInspector
     /// </summary>
     private bool LeadsIntoNetwork(string url) =>
         Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 && uri.SafeHost().TrimEnd('.') is { Length: > 0 } host &&
-        !host.StartsWith("metadata.", StringComparison.OrdinalIgnoreCase) && !(IPAddress.TryParse(host, out var address) && (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString().StartsWith("169.254.", StringComparison.Ordinal)) &&
+        !IsServiceOfCloud(host) &&
         (WellKnownDomains.IsWithin(host, _ownDomains) || IndicatorPolicy.IsInsideNetwork(host));
+
+    /// <summary>These answer every cloud machine, and with some of them the answer is a password.</summary>
+    private static bool IsServiceOfCloud(string host)
+    {
+        if (IPAddress.TryParse(host, out var address))
+        {
+            address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+            return address.IsIPv6LinkLocal || address.ToString() is var text && (text.StartsWith("169.254.", StringComparison.Ordinal) || text is "100.100.100.200" or "168.63.129.16" or "192.0.0.192" or "fd00:ec2::254" or "fd20:ce::254");
+        }
+
+        return host.Split('.')[0].ToLowerInvariant() is "metadata" or "instance-data" or "wireserver";
+    }
 
     /// <summary>The address alone can be suspicious, but a site that was not seen, or not all of it, was not seen to be harmless.</summary>
     private static ThreatVerdict WithoutResponse(ThreatVerdict verdict) =>

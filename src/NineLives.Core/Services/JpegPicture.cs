@@ -9,6 +9,7 @@ namespace NineLives.Core.Services;
 internal sealed class JpegPicture
 {
     private const int BlockSize = 64;
+    private const int MaxScans = 100;
 
     // A block keeps its values in a zigzag from the upper left corner, where the coarse ones are
     private static readonly byte[] Zigzag =
@@ -46,22 +47,32 @@ internal sealed class JpegPicture
     private int _width;
     private int _height;
     private bool _isStepwise;
+    private bool _hasPlainColors;
     private int _restartInterval;
     private int _at;
     private int _bits;
     private int _bitCount;
     private int _emptyBlocks;
+    private int _missingBits;
+    private int _scans;
 
     private readonly int _ink;
 
     private JpegPicture(byte[] file, int ink) => (_file, _ink) = (file, ink);
 
-    /// <returns>Two pictures of one for print, because black can be an ink of its own or a mixture of the others.</returns>
+    /// <returns>
+    /// One picture, or several when none of its parts says how light it is: one for print can have black as an ink of its own
+    /// or as a mixture of the others, and one can keep red, green and blue as they are.
+    /// </returns>
     public static List<Picture> Read(byte[] file, Func<long, bool> take)
     {
-        const int black = 3;
         var reader = new JpegPicture(file, ink: 0);
-        var pictures = new[] { reader.Read(take), reader._components.Length > black ? new JpegPicture(file, black).Read(take) : null };
+        var pictures = new List<Picture?> { reader.Read(take) };
+        if (reader._components.Length == 4 || reader._hasPlainColors || reader._components is [{ Id: (byte)'R' }, ..])
+        {
+            pictures.AddRange(Enumerable.Range(1, reader._components.Length - 1).Select(ink => new JpegPicture(file, ink).Read(take)));
+        }
+
         return [.. pictures.OfType<Picture>()];
     }
 
@@ -100,6 +111,9 @@ internal sealed class JpegPicture
                 case 0xC4:
                     ReadCodes(content);
                     break;
+                case 0xEE when content.StartsWith("Adobe"u8) && content.Length > 11:
+                    _hasPlainColors = content[11] == 0;
+                    break;
                 case 0xDD:
                     _restartInterval = BinaryPrimitives.ReadUInt16BigEndian(content);
                     break;
@@ -111,9 +125,16 @@ internal sealed class JpegPicture
 
                     break;
                 case >= 0xC3 and <= 0xCF:
-                    // Without losses, or packed in a way that no mail program reads
+                    // Without losses, or packed in a way that few programs read
+                    take(Picture.NotRead);
                     return null;
                 case 0xDA when _light is not null:
+                    // A picture that gets sharper step by step has about ten
+                    if (++_scans > MaxScans)
+                    {
+                        return Draw(take);
+                    }
+
                     try
                     {
                         ReadScan(content);
@@ -238,7 +259,7 @@ internal sealed class JpegPicture
             return;
         }
 
-        (_bits, _bitCount, _emptyBlocks) = (0, 0, 0);
+        (_bits, _bitCount, _emptyBlocks, _missingBits) = (0, 0, 0, 0);
         parts.ForEach(p => p.Last = 0);
 
         // One part alone has only the blocks that are needed, and several take turns with all of theirs
@@ -254,6 +275,17 @@ internal sealed class JpegPicture
                 Restart();
                 parts.ForEach(p => p.Last = 0);
                 untilRestart = _restartInterval - 1;
+            }
+
+            // What the data does not reach stays as it is
+            if (_missingBits > 0 && _bitCount <= _missingBits && _emptyBlocks == 0)
+            {
+                if (_restartInterval == 0)
+                {
+                    return;
+                }
+
+                continue;
             }
 
             foreach (var part in parts)
@@ -286,7 +318,7 @@ internal sealed class JpegPicture
 
     private void Restart()
     {
-        (_bits, _bitCount, _emptyBlocks) = (0, 0, 0);
+        (_bits, _bitCount, _emptyBlocks, _missingBits) = (0, 0, 0, 0);
         while (_at + 1 < _file.Length && !(_file[_at] == 0xFF && _file[_at + 1] is >= 0xD0 and <= 0xD7))
         {
             if (_file[_at] == 0xFF && _file[_at + 1] is not (0 or 0xFF))
@@ -463,6 +495,7 @@ internal sealed class JpegPicture
             {
                 // A marker: what is missing in front of it counts as zeros
                 next = 0;
+                _missingBits += 8;
             }
 
             _bits = (_bits << 8) | next;

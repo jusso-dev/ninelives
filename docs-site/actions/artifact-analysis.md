@@ -19,7 +19,7 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 
 1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
 2. Optionally toggle **Look up file hashes and email links in threat intelligence** (`#sampleCyberbro`, enabled by default). For a file this looks up its SHA-256 hash, for an email its links and the hashes of its attachments.
-3. **Visit the links in an email, a document, a shortcut or a QR code** (`#sampleInspect`) is enabled, too. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. The case is then **Unknown** unless something else in it is suspicious.
+3. **Visit the links in an email, a document, a shortcut or a QR code** (`#sampleInspect`) is enabled, too. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. An email, a shortcut or a QR code is then **Unknown** unless something else is suspicious. For a document, the case lists the links that were not opened under **Not Checked**.
 4. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
 5. Review the **Verdict Summary Card** (`#sampleSummaryCard`), which gives the strongest reasons and what was not checked, and click **Open Case**. The case is also listed in **Investigation Cases** (`Source: SampleUpload`).
 
@@ -35,7 +35,7 @@ NineLives reads the email the way its recipient sees it:
 
 - **Text and links** are decoded first, so a Base64 or quoted-printable body hides nothing. Links rewritten by Microsoft Safe Links, Proofpoint or Barracuda are turned back into the original address. Addresses are read as a browser reads them, so `https:\\host`, letters written as numbers and dots or letters in other forms lead to the same indicator.
 - **Contradictions** are not resolved by a guess. When an email describes one of its parts in two ways, mail programs show different things, so all of them are read and the email is **Unknown** at best.
-- **Links are inspected** like those of a [phishing triage](/actions/phishing-triage), up to 10 per email. Links to different, little-known sites come first. One page stands for its site, except at hosters such as `storage.googleapis.com`, where every page can belong to somebody else. When one of the sites was not seen, the email is **Unknown** instead of Benign. The same goes for a shortcut, such as a `.url`, `.webloc` or `.desktop` file.
+- **Links are inspected** like those of a [phishing triage](/actions/phishing-triage), up to 10 per email. Links to different, little-known sites come first. One page stands for its site, except at hosters such as `storage.googleapis.com` and for short links such as `bit.ly`, where every page can belong to somebody else. When one of the sites was not seen, the email is **Unknown** instead of Benign. The same goes for a shortcut, such as a `.url`, `.webloc` or `.desktop` file.
 - **The text** is kept with the case as its reader saw it, up to 4,000 characters and without what a style hides. Read it under **Evidence** → **Text of the Email**, where nothing can be clicked.
 - **Attachments** are analysed as files of their own, up to 50 per email, and listed in the case with their hashes. That includes emails attached to the email, and web pages that imitate a sign-in form. An email with more than that is at least `Suspicious`, because something may have been missed.
 - **Indicators** leave out the recipients, your own mail servers, and the sender's address when it was forged, because a forged address belongs to another victim.
@@ -48,7 +48,7 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-004` | `Email_Replies_Go_Elsewhere` | **Low** | +5 | Replies go to another domain |
 | `NL-MAIL-005` | `Email_Attaches_Script_Or_Shortcut` | **High** | +25 | An attachment is a script, shortcut, HTML application or settings file that does something as soon as it is opened, also on a Mac or a phone (`.command`, `.terminal`, `.mobileconfig`) |
 | `NL-MAIL-006` | `Email_Attaches_Program` | **Medium** | +15 | An attachment is a program, installer, application for a phone or disk image, or a database or project that can start programs (`.accdb`, `.csproj`) |
-| `NL-MAIL-007` | `Email_Asks_To_Scan_A_Code` | **Medium** | +15 | The text asks to scan a QR code, and the email contains a picture |
+| `NL-MAIL-007` | `Email_Asks_To_Scan_A_Code` | **Medium** | +15 | The text asks to scan a code, and the email has a picture, a drawing or an attachment that can show one |
 | `NL-MAIL-008` | `Email_Reminder_Loads_A_Sound_From_A_Server` | **High** | +25 | An Outlook message or appointment names a sound on another computer for its reminder, which gives that computer the user's password hash (CVE-2023-23397) |
 | `NL-MAIL-009` | `Email_Links_To_A_File_On_A_Server` | **High** | +25 | A link or picture opens a file on a computer outside your organisation (`file:`, `\\server\share`), which also gives that computer the password hash |
 | `NL-MAIL-010` | `Email_Asks_For_A_Password` | **High** | +25 | The email itself contains a field for a password. No genuine service asks for one that way. |
@@ -65,13 +65,15 @@ The text of an Outlook message without HTML is a rich text document, so fields, 
 
 A phone opens the link in a QR code outside the protection of the computer, so attackers put it where filters do not look. NineLives reads QR codes in:
 
-- **pictures** that are attached, embedded or uploaded (PNG, JPEG, GIF and BMP), also turned, coloured, with a logo in the middle or photographed at an angle
-- **PDF files and Office documents**, as a picture or drawn with lines
-- **the text itself**, when it is put together from block letters or from the cells of a table
+- **pictures** that are attached, embedded or uploaded (PNG, JPEG, GIF and BMP), also turned, stretched, coloured, light on dark, with a logo in the middle or photographed at an angle. When a picture shows several codes, all of them are read.
+- **PDF, Office and RTF documents**, as a picture and, in PDF files, drawn with shapes and lines
+- **the page itself**, when it is put together from block letters, table cells, boxes, shadows or an SVG drawing
 
-The link counts like any other in the email: it is an indicator, NineLives visits it, and the case names it under **Evidence**. A code without a link, such as the payment details on an invoice, is only mentioned.
+The link counts like any other in the email: it is an indicator, NineLives visits it, and the case names it under **Evidence**. A code without a link, such as the payment details on an invoice, is only mentioned. One that adds another device to an account, as Signal, Telegram and Discord show them, is rated like a [device code](#reported-emails). One that makes a phone do something else, such as join a network or call a number, leaves the email **Unknown**.
 
-Text in pictures is not read, and neither are WebP, TIFF and HEIC pictures or pictures that an email loads from a server. An email that asks to scan a code that NineLives does not find, or that is little more than a picture, is **Unknown** at best, and so is a PDF that consists of pictures only. Look at it in the original.
+A picture that shows only a part of a code, that is too large, or that is of a kind that is not read (WebP, TIFF and animated PNG) leaves the email or document **Unknown**, and so does an email that asks to scan a code that NineLives does not find. Text in pictures is not read, so an email that is little more than a picture, and a PDF that consists of pictures only, are **Unknown** at best. Look at it in the original.
+
+Not noticed at all: pictures that an email loads from a server, HEIC photos, and codes that a Word document draws with the cells of a table.
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 
