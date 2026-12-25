@@ -456,7 +456,9 @@ public static partial class NineLivesEndpoints
         JsonOptions json,
         CancellationToken ct)
     {
-        if (MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var type) && type.MediaType.Value?.ToLowerInvariant() is "message/rfc822" or "application/octet-stream")
+        // Logic Apps can send an email on with the type with which it has received it, whatever the playbook says
+        if (MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var type) &&
+            (type.MediaType.Value?.ToLowerInvariant() is "message/rfc822" or "application/octet-stream" || (type.MediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase) && http.Request.Query.ContainsKey("fileName"))))
         {
             // The file as it is, for tools that cannot encode one of that size, with everything else in the address
             bool Is(string name) => !http.Request.Query.TryGetValue(name, out var value) || (bool.TryParse(value, out var given) ? given : throw new ArgumentException($"{name} must be true or false."));

@@ -103,6 +103,8 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
     [InlineData("Message/RFC822", "", "email.eml", HttpStatusCode.OK)]
     [InlineData("message/rfc822; charset=utf-8", "?fileName=user-report.eml&runPhishingInspection=False", "user-report.eml", HttpStatusCode.OK)]
     [InlineData("application/octet-stream", "?fileName=plan.txt&runCyberbroHashLookup=false", "plan.txt", HttpStatusCode.OK)]
+    [InlineData("text/plain; charset=utf-8", "?fileName=user-report.eml", "user-report.eml", HttpStatusCode.OK)]
+    [InlineData("text/plain", "", null, HttpStatusCode.UnsupportedMediaType)]
     [InlineData("application/octet-stream", "", null, HttpStatusCode.BadRequest)]
     [InlineData("message/rfc822", "?runPhishingInspection=perhaps", null, HttpStatusCode.BadRequest)]
     [InlineData("message/rfc822", "?caseId=CASE-NONE", null, HttpStatusCode.NotFound)]
