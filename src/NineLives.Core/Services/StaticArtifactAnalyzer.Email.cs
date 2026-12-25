@@ -474,6 +474,15 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>Not for those that know the names of tools, which are in every report about an attack.</summary>
     private static bool IsAboutPrograms(string ruleId) => IsAboutCommands(ruleId) && ruleId is not ("NL-YARA-004" or "NL-YARA-005" or "NL-YARA-008");
 
+    /// <summary>For a text that is shown like an email.</summary>
+    private bool AsksToRunSomething(string text)
+    {
+        var words = ReadableText.Unwrapped(ReadableText.Of(text));
+        var commands = words.Replace("^", string.Empty, StringComparison.Ordinal).Replace("`", string.Empty, StringComparison.Ordinal);
+        return CommandWindow().IsMatch(words) || EvaluateRules([EmailType], string.Empty, words, commands).Where(m => IsAboutCommands(m.RuleId)).ToList() is { Count: > 0 } named &&
+            (RunRequest().IsMatch(words) || named.Exists(m => m.MatchedIndicators.Any(command => IsReadyToRun(commands, command, IsAboutPrograms(m.RuleId)))));
+    }
+
     /// <summary>True for a command with something to work on, and not for a name in a sentence.</summary>
     private static bool IsReadyToRun(string text, string command, bool isProgram)
     {

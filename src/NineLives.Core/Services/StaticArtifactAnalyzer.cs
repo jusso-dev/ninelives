@@ -209,6 +209,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : detectedType == ArchiveFiles.OneNote ? OfficeContents.None with { Listing = OneNoteFile.List(content, budget) }
             : detectedType == WebArchiveType ? ReadWebArchive(content, out archivedPage)
             : OfficeContents.None, OfficeContents.None);
+        // Outlook shows an invitation like an email, so the name of a command in it says as little
+        var invitation = detectedType == CalendarType ? steps.Run(() => InvitationFile.Split(DecodeText(content)), default) : default;
+        var isAskedToRun = invitation.Shown is not null && steps.Run(() => AsksToRunSomething(invitation.Shown), true);
+        if (isAskedToRun && office.Gap is null)
+        {
+            office = office with { Gap = $"The invitation asks its reader to run something or names a command that is ready to run, so what it does {AnalysisGap.Marker}." };
+        }
+
         if (office.Text is not null)
         {
             carvedText = office.Text;
@@ -354,7 +362,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return matches;
         }
 
-        AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);
+        var found = Evaluate(searchable);
+        if (invitation.Rest is not null && !isAskedToRun && found.Exists(m => IsAboutCommands(m.RuleId)))
+        {
+            var used = Evaluate(invitation.Rest).Select(m => m.RuleId).ToHashSet(StringComparer.Ordinal);
+            found.RemoveAll(m => IsAboutCommands(m.RuleId) && !used.Contains(m.RuleId));
+        }
+
+        AddMatches([.. found, .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);
         findings.AddRange(office.Notes);
         findings.AddRange(DescribeCodes(codes));
         findings.AddRange(pictureProblems);

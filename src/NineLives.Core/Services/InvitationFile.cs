@@ -14,6 +14,30 @@ internal static partial class InvitationFile
     /// <summary>Long lines are folded, which cuts addresses in two.</summary>
     public static string Unfold(string text) => FoldedLine().Replace(text, string.Empty);
 
+    /// <param name="Shown">What its reader sees, and the page that some programs show instead.</param>
+    /// <param name="Rest">What programs work with.</param>
+    public readonly record struct Parts(string Shown, string Rest);
+
+    public static Parts Split(string text)
+    {
+        var (shown, page, rest) = (new StringBuilder(), new StringBuilder(), new StringBuilder());
+        foreach (var line in Unfold(text).Split('\n').Select(l => l.TrimEnd()))
+        {
+            var plain = Escaped().Replace(line, m => m.Groups[1].Value is "n" or "N" ? "\n" : m.Groups[1].Value);
+            var isPage = HtmlValue().IsMatch(line);
+            var name = line.AsSpan(0, line.AsSpan().IndexOfAny(';', ':') is var end and >= 0 ? end : line.Length).Trim().ToString();
+            if (isPage || Texts.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                (isPage ? page : shown).Append(plain.AsSpan(plain.IndexOf(':') + 1)).Append('\n');
+                continue;
+            }
+
+            rest.Append(line).Append('\n').Append(plain).Append('\n');
+        }
+
+        return new Parts(shown.Append(HtmlReader.Read(page.ToString()).Text).ToString(), rest.ToString());
+    }
+
     public static OfficeContents Read(string text, AnalysisBudget budget)
     {
         var loaded = new List<string>();
@@ -53,10 +77,18 @@ internal static partial class InvitationFile
             listing.Append(OfficeText.LinkedAddress).Append(ArchiveInspector.Printable(address)).Append('\n');
         }
 
-        return OfficeContents.None with { Listing = listing.ToString(), Gap = opensShare ? WindowsFile.OnAnotherComputer : null };
+        return OfficeContents.None with
+        {
+            Listing = listing.ToString(),
+            Gap = opensShare ? WindowsFile.OnAnotherComputer : null,
+            Evasion = Procedure().IsMatch(text) ? "An alarm in the invitation starts a program or opens a file. Ordinary invitations only show a message or play a sound." : null
+        };
     }
 
     private static IEnumerable<string> SharesIn(string text) => NetworkShare.InText().Matches(text).Select(m => m.Value);
+
+    [GeneratedRegex(@"^\s*ACTION\s*(?:;[^:\r\n]{0,200})?:\s*PROCEDURE\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex Procedure();
 
     [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
     private static partial Regex FoldedLine();
