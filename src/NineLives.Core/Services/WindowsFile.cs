@@ -39,7 +39,7 @@ internal static partial class WindowsFile
         ".reg" when beginning.StartsWith("Windows Registry Editor", StringComparison.OrdinalIgnoreCase) || beginning.StartsWith("REGEDIT4", StringComparison.OrdinalIgnoreCase) => Registry,
         ".iqy" or ".oqy" or ".dqy" or ".rqy" or ".odc" => Query,
         ".library-ms" or ".searchconnector-ms" or ".search-ms" or ".settingcontent-ms" or ".scf" or ".theme" or ".website" or ".msc" or
-            ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" or ".vsto" or ".wsh" or
+            ".inf" or ".application" or ".appref-ms" or ".appinstaller" or ".jnlp" or ".vsto" or ".wsh" or
             // Lists of music are loaded like settings
             ".asx" or ".wax" or ".wvx" or ".m3u" or ".m3u8" or ".pls" or ".wpl" or ".xspf" => Settings,
         ".slk" => Sylk,
@@ -224,9 +224,15 @@ internal static partial class WindowsFile
             }
         }
 
+        // Almost all of these describe a driver and name the files of it
+        if (extension == ".inf" && !SetupCommand().IsMatch(text))
+        {
+            return opensShare ? OnAnotherComputer : null;
+        }
+
         var started = (values is null ? null : XmlText.Values(xml!, withIcons: false)) ?? SettingName().Replace(SettingWithoutProgram().Replace(text, string.Empty), "\n");
         var commands = started.Split('\n').Select(v => v.Trim()).Where(v => v.Length > 3).Distinct(StringComparer.Ordinal).ToList();
-        foreach (var command in commands.Where(v => WindowsProgram.IsStartedBy(v) || ScriptAddress().IsMatch(v)).Take(MaxListed))
+        foreach (var command in commands.Where(v => WindowsProgram.IsStartedBy(v) || ScriptAddress().IsMatch(v) || LoadedScript().IsMatch(v)).Take(MaxListed))
         {
             listing.Append(Command).Append(Shorten(command)).Append('\n');
         }
@@ -279,6 +285,14 @@ internal static partial class WindowsFile
 
     [GeneratedRegex(@"\b(?:java|vb)script:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScriptAddress();
+
+    /// <summary>What setup and a drive with a disk in it start.</summary>
+    [GeneratedRegex(@"^[ \t]*(?:Run(?:Pre|Post)SetupCommands\w*|(?:Un)?RegisterOCXs\w*|open|shellexecute|shell\\[^=\n]{1,100}\\command)[ \t]*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex SetupCommand();
+
+    /// <summary>The part of Windows that runs a script from an address.</summary>
+    [GeneratedRegex(@"\bscrobj\.dll[ \t]*,[^,\n]{0,20},[ \t]*\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LoadedScript();
 
     /// <summary>
     /// The rest of a line behind the beginning of a formula, because it depends on the computer which sign ends the cell.

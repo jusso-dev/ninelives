@@ -187,6 +187,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var rawText = carvedText;
         var office = steps.Run(() => embedded is not null ? LegacyOffice.Read(embedded, budget)
             : WindowsFile.Is(detectedType) ? WindowsFile.Read(detectedType, extension, DecodeText(content), budget)
+            : UnixFile.Is(detectedType) ? UnixFile.Read(detectedType, extension, file, DecodeText(content), budget)
+            : ProjectFile.Is(detectedType) ? ProjectFile.Read(detectedType, file, DecodeText(content), budget)
             : types.Contains(RtfType) ? RtfDocument.Read(content, budget)
             : detectedType == OfficeXmlType ? OfficeXml.Read(xml!, budget)
             : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
@@ -249,7 +251,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var plainCode = isCode || isScript || script.Length > 0 || types.Contains(LnkType)
             ? steps.Run(() => ScriptText.Read(code, isBatch: detectedType == BatchType || types.Contains(LnkType), isPowerShell: detectedType == PowerShellType), PlainScript.None with { IsComplete = false }) : PlainScript.None;
         var isProgramText = isScript || detectedType == ShellType || office.Script.Length > 0 || (detectedType == HtmlType && extension == ".hta");
-        var language = detectedType switch { BatchType => ScriptLanguage.Batch, PowerShellType => ScriptLanguage.PowerShell, VbScriptType => ScriptLanguage.VisualBasic, ShellType => ScriptLanguage.UnixShell, _ => ScriptLanguage.Other };
+        var language = detectedType switch { BatchType => ScriptLanguage.Batch, PowerShellType => ScriptLanguage.PowerShell, VbScriptType => ScriptLanguage.VisualBasic, ShellType => ScriptLanguage.UnixShell, _ when UnixFile.Is(detectedType) => ScriptLanguage.UnixShell, _ => ScriptLanguage.Other };
         CommandsOfScript ReadCommands(string text) => !isProgramText || text.Length == 0 ? CommandsOfScript.None : steps.Run(() => ScriptCommands.Read(text, language), CommandsOfScript.None);
         var commands = ReadCommands(code);
         var tidyCommands = ReadCommands(plainCode.Tidy);
@@ -720,7 +722,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
-        "Plain Text" or HtmlType when OtherLanguage().IsMatch(fileName) => "The file is a program in a language that is only searched for known patterns, so what it does",
+        "Plain Text" or HtmlType or UnixFile.AppleScript when OtherLanguage().IsMatch(fileName) => "The file is a program in a language that is only searched for known patterns, so what it does",
         _ => null
     };
 
@@ -794,7 +796,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         {
             xml = XmlText.Read(OfficeXml.IsWrapped(file) ? content : file);
             type = OfficeXml.IsOfficeXml(xml.Text) ? OfficeXmlType
-                : type is not (HtmlType or SvgType or ShortcutType) && !WindowsFile.Is(type) && PageXml.IsIn(xml.Text) ? HtmlType
+                : type is not (HtmlType or SvgType or ShortcutType) && !WindowsFile.Is(type) && !UnixFile.Is(type) && !ProjectFile.Is(type) && PageXml.IsIn(xml.Text) ? HtmlType
                 : type;
         }
 
@@ -887,6 +889,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             {
                 return windowsFile;
             }
+
+            var start = beginning.AsSpan().TrimStart("\uFEFF \t\r\n");
+            if ((UnixFile.Detect(extension, start) ?? ProjectFile.Detect(fileName, extension, start)) is { } settings)
+            {
+                return settings;
+            }
+        }
+
+        if (UnixFile.IsBinaryList(content))
+        {
+            return UnixFile.PropertyList;
         }
 
         // The beginning of a disk image is unused, so anything can be there
@@ -1593,7 +1606,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-023",
             "Shortcut_Starts_A_Command",
             "High",
-            "The file tells a program of Windows to run a command, while it looks like a document or a folder.",
+            "The file tells a program of the computer to run a command, while it looks like a document or a folder.",
             [],
             MinimumMatches: 1,
             RegexPattern: ShortcutCommandRegex()),
@@ -1643,7 +1656,17 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             [],
             MinimumMatches: 1,
             RegexPattern: PdfLaunchRegex(),
-            OnlyForTypes: [PdfType])
+            OnlyForTypes: [PdfType]),
+
+        new StaticYaraRule(
+            "NL-YARA-029",
+            "Profile_Takes_Over_A_Device",
+            "High",
+            "The file gives a server control over an iPhone, an iPad or a Mac, or sends its traffic there.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: ProfileRegex(),
+            OnlyForTypes: [UnixFile.PropertyList])
     ];
 
     private const string InvokeExpression = "Invoke-Expression";
@@ -1689,6 +1712,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     [GeneratedRegex(@"^remote desktop gets the drives: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex RemoteDesktopRegex();
+
+    [GeneratedRegex(@"^profile takes over: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ProfileRegex();
 
     [GeneratedRegex(@"^registry command: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex RegistryCommandRegex();

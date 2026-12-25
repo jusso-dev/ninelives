@@ -131,7 +131,11 @@ internal static partial class SignedFile
         var start = Encoding.Latin1.GetString(content.AsSpan(0, Math.Min(content.Length, maxHeaders)));
         var name = SignatureName().Replace(fileName, string.Empty);
         return content.Length == 0 ? [] :
-            [(MimeHeader().IsMatch(start) ? "signed-message.eml" : name.Length > 0 && name != fileName && name.Contains('.', StringComparison.Ordinal) ? name : "signed content", ArchiveFiles.InMemory(content))];
+            [(MimeHeader().IsMatch(start) ? "signed-message.eml"
+
+                // A phone goes by the name of the file, although it is signed
+                : fileName.TrimEnd(' ', '.').EndsWith(".mobileconfig", StringComparison.OrdinalIgnoreCase) ? "signed-profile.mobileconfig"
+                : name.Length > 0 && name != fileName && name.Contains('.', StringComparison.Ordinal) ? name : "signed content", ArchiveFiles.InMemory(content))];
     }
 
     /// <summary>True when there is more text next to the content than any certificate has. It could be a page that some program shows.</summary>
