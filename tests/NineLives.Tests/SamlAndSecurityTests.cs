@@ -414,7 +414,7 @@ public sealed class SamlAndSecurityTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
         Assert.Equal($"a {expected}", Redactor.Sanitize($"a {string.Concat(Enumerable.Repeat(part, 200_000))}"));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 1);
     }
 
     [Fact]

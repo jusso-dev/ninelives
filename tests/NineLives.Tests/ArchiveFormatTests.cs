@@ -145,7 +145,7 @@ public sealed class ArchiveFormatTests
         Assert.Throws<InvalidDataException>(() => LzmaDecoder.DecodeBlocks(Blocks(93), 1_000_000));
 
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 20_000_000);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 3);
     }
 
     /// <summary>The names say what is in an archive that cannot be unpacked.</summary>
@@ -207,7 +207,7 @@ public sealed class ArchiveFormatTests
         }
 
         Assert.Empty(failures);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 20);
     }
 
     /// <summary>Six files of 64 MB, each compressed on its own, in a file of 60 KB.</summary>
@@ -222,7 +222,7 @@ public sealed class ArchiveFormatTests
 
         Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 400_000_000);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 10);
     }
 
     private static byte[] Sample(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", name));

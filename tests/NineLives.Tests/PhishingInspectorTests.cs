@@ -103,6 +103,13 @@ public sealed class PhishingInspectorTests
     }
 
     [Theory]
+    [InlineData("\r\nX-Injected: 1")]
+    [InlineData("https://")]
+    [InlineData(".")]
+    [InlineData("\0")]
+    public async Task WhatIsNoAddress_IsRefused(string text) => Assert.NotNull((await InspectAsync(text, _ => Html("a"))).BlockedReason);
+
+    [Theory]
     [InlineData("javascript:alert(1)")]
     [InlineData("file:///etc/passwd")]
     [InlineData("ms-appinstaller:?source=https://evil.example.org/a.appx")]

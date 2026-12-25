@@ -142,6 +142,11 @@ internal static partial class BrandImpersonation
     public static BrandFinding Find(string unicodeHost, string registrableDomain, string path, IReadOnlyList<Brand>? brands = null)
     {
         var host = unicodeHost.ToLowerInvariant();
+        if (host == TenantEnding[1..])
+        {
+            return BrandFinding.None;
+        }
+
         host = host.EndsWith(TenantEnding, StringComparison.Ordinal) ? host[..^TenantEnding.Length] : host;
         var hostWords = Words(host);
         var lookalikeHost = ToAsciiLookalike(host);
@@ -209,7 +214,7 @@ internal static partial class BrandImpersonation
 
     private static bool IsTypo(Brand brand, HashSet<string> words) =>
         brand.Name.Length >= MinTypoLength && words.Any(word =>
-            word[0] == brand.Name[0] && !NoTypos.Contains(word, StringComparer.Ordinal) && IsOneEditAway(word, brand.Name));
+            word.StartsWith(brand.Name[0]) && !NoTypos.Contains(word, StringComparer.Ordinal) && IsOneEditAway(word, brand.Name));
 
     /// <summary>One letter more, less or different, or two that have changed places.</summary>
     private static bool IsOneEditAway(string word, string name)

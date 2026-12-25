@@ -163,7 +163,7 @@ public sealed class CoreAnalysisTests
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var iocs = new IocExtractor().Extract(input);
 
-        Assert.InRange(elapsed.Elapsed.TotalSeconds, 0, 5);
+        TimeLimit.Check(elapsed, seconds: 5);
         Assert.Contains(iocs, i => i.Value == "real.person@evil-c2.net");
     }
 

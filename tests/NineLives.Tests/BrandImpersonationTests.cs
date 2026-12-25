@@ -117,6 +117,16 @@ public sealed class BrandImpersonationTests
     [InlineData("fabrikam.de")]
     public void RealSite_IsNoImitation(string host) => Assert.Equal(0, Find(host).Points);
 
+    /// <summary>What someone enters as an address can have no host at all.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("1")]
+    [InlineData("-")]
+    [InlineData(".onmicrosoft.com")]
+    [InlineData("onmicrosoft.com")]
+    public void HostWithoutAName_IsNoImitation(string host) => Assert.Equal(0, Find(host).Points);
+
     /// <summary>Two companies are not one because their addresses end in the same way.</summary>
     [Theory]
     [InlineData("shop.contoso.com.tr", "contoso.com.tr")]

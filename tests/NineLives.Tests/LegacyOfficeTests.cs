@@ -52,7 +52,7 @@ public sealed class LegacyOfficeTests
         var clock = Stopwatch.StartNew();
 
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.xlsx", Encoding.Latin1.GetBytes(file)).Verdict);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 1);
     }
 
     /// <summary>All documents of an upload share what may be spent on passwords.</summary>
@@ -364,7 +364,7 @@ public sealed class LegacyOfficeTests
         });
 
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 500_000_000);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 10);
     }
 
     [Fact]
@@ -433,7 +433,7 @@ public sealed class LegacyOfficeTests
             }
         }
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 15);
     }
 
     private static StaticArtifactAnalysisResult Analyze(string name, byte[] content) => Analyzer.Analyze(name, content);

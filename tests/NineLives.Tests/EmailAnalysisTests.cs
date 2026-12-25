@@ -321,7 +321,7 @@ public sealed class EmailAnalysisTests
             Analyze("a.eml", mail);
         }
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 10);
         for (var length = 0; length < Phish.Length; length += 7)
         {
             Analyze("cut.eml", Phish[..length]);

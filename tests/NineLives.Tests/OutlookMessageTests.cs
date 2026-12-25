@@ -228,7 +228,7 @@ public sealed class OutlookMessageTests
             Analyzer.Analyze("a.msg", round % 5 == 0 ? damaged.AsSpan(0, random.Next(damaged.Length)) : damaged);
         }
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 10);
     }
 
     /// <summary>A picture from the clipboard, 4 by 4 pixels.</summary>

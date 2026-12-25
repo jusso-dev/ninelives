@@ -226,7 +226,7 @@ public sealed class ScriptTextTests
         var clock = Stopwatch.StartNew();
 
         Assert.DoesNotContain(ScriptCommands.Loads, ScriptCommands.Read(script, ScriptLanguage.UnixShell).Listing);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 3);
     }
 
     [Fact]
@@ -311,6 +311,6 @@ public sealed class ScriptTextTests
         ScriptText.Read(script, isBatch: false, isPowerShell: true);
         Assert.True(ScriptCommands.Read(script, ScriptLanguage.PowerShell).Listing.Length < 20_000);
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 5);
     }
 }

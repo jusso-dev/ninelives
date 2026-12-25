@@ -151,7 +151,7 @@ public sealed class ShortcutFileTests
         }
 
         Assert.Empty(failures);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 10);
     }
 
     private static StaticArtifactAnalysisResult Analyze(byte[] file) => Analyzer.Analyze("a.lnk", file);

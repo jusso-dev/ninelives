@@ -210,7 +210,7 @@ public sealed class RtfDocumentTests
     {
         var clock = Stopwatch.StartNew();
         Analyze($@"{{\field{{\*\fldinst HYPERLINK ""{Link}""}}}}{string.Concat(Enumerable.Repeat(part, count))}");
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 5);
     }
 
     private static StaticArtifactAnalysisResult Analyze(string body) => Analyzer.Analyze("a.doc", Encoding.Latin1.GetBytes($@"{{\rtf1\ansi {body}}}"));

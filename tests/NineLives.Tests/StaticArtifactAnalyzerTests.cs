@@ -340,7 +340,7 @@ public sealed class StaticArtifactAnalyzerTests
 
         Analyze("a.docx", Office([.. Enumerable.Range(0, 300).Select(i => ($"word/p{i}.xml", part))]));
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 5);
     }
 
     /// <summary>No system has names that long, and the ending is what counts.</summary>
@@ -559,7 +559,7 @@ public sealed class StaticArtifactAnalyzerTests
 
         var elapsed = Stopwatch.StartNew();
         Analyze("largest.bin", [.. Enumerable.Repeat(ascii, 5).SelectMany(a => a).Take(25_000_000)]);
-        Assert.InRange(elapsed.Elapsed.TotalSeconds, 0, 5);
+        TimeLimit.Check(elapsed, seconds: 5);
 
         byte[] program =
         [
@@ -777,7 +777,7 @@ public sealed class StaticArtifactAnalyzerTests
             Assert.NotEqual(ThreatVerdict.Malicious, Analyze("a.docx", content).Verdict);
         }
 
-        Assert.InRange(elapsed.Elapsed.TotalSeconds, 0, 40);
+        TimeLimit.Check(elapsed, seconds: 40);
     }
 
     private static StaticArtifactAnalysisResult Analyze(string name, byte[] content) => new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, content);

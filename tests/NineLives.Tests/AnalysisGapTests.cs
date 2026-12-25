@@ -163,7 +163,7 @@ public sealed class AnalysisGapTests
 
         Assert.Equal(isComplete, XmlText.Read(file).IsComplete);
         Assert.Equal(isComplete, !Analyzer.Analyze("a.xml", file).Findings.Any(f => f.Contains("defines parts of itself")));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
+        TimeLimit.Check(clock, seconds: 3);
     }
 
     /// <summary>A reader follows the definitions as a browser does, and knows the character set of the file.</summary>
