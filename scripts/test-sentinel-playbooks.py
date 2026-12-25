@@ -272,9 +272,9 @@ class Mailbox:
         if address.path == f"{user}/mailFolders/inbox/messages":
             week = "receivedDateTime ge 2026-12-19T10:00:00Z"
             is_unread = request["queries"]["$filter"] == f"{week} and isRead eq false"
-            assert is_unread or request["queries"]["$filter"] == week
+            assert is_unread or request["queries"]["$filter"] == f"{week} and isRead eq true"
             assert request["queries"]["$orderby"] == "receivedDateTime" + ("" if is_unread else " desc") and request["queries"]["$select"] == "id,categories" and request["queries"]["$top"] == "1000"
-            found = [{"id": f"{name}/k=", "categories": list(report["categories"])} for name, report in self.reports.items() if not (is_unread and report.get("isRead"))]
+            found = [{"id": f"{name}/k=", "categories": list(report["categories"])} for name, report in self.reports.items() if is_unread != bool(report.get("isRead"))]
             return 200, {"value": (found if is_unread else found[::-1])[:1000]}
         name = urllib.parse.unquote(address.path.removeprefix(f"{user}/messages/").removesuffix("/$value")).removesuffix("/k=")
         if request["method"] == "GET":

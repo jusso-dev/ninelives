@@ -43,7 +43,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only, and a mailbox that is used for nothing else. See the [guide](docs-site/integrations/sentinel-soar.md).
 - The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident, and raises the severity when the same incident comes a second time. Deploy it again to get this.
-- A case for a reported email is named after that email, and its history says who reported it. When somebody else reports the same email, the report joins the open case.
+- A case for a reported email is named after that email, and its history says who reported it. The queue says how many open reports have the same subject, and those that look the same can be closed together.
 
 ### API
 

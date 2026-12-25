@@ -27,10 +27,6 @@ public sealed record CaseResolution(
     string ClosedBy,
     DateTimeOffset ClosedAtUtc);
 
-/// <summary>Somebody who has reported an email. The name is what the report says, and no proof.</summary>
-/// <param name="Text">What they wrote with it.</param>
-public sealed record CaseReport(DateTimeOffset ReportedAtUtc, string Reporter, string? Text = null);
-
 /// <summary>One entry in a case's timeline: a note, or a change with an optional explanation.</summary>
 public sealed record CaseActivity(
     DateTimeOffset AtUtc,
@@ -99,8 +95,8 @@ public sealed record CaseSummary(
     /// <summary>What a closed case turned out to be.</summary>
     public CaseClassification? Classification { get; init; }
 
-    /// <summary>How many people have reported the email, when there are several.</summary>
-    public int? ReportCount { get; init; }
+    /// <summary>How many open cases have the title of this reported email, when there are several.</summary>
+    public int? OpenReportCount { get; init; }
 
     /// <summary>The newest note of a person, shortened.</summary>
     public string? LastNote { get; init; }
@@ -142,6 +138,14 @@ public sealed record RelatedCase(
     IReadOnlyList<string> SharedFiles,
     IReadOnlyList<string> SharedIndicators,
     int SharedCount);
+
+/// <param name="Cases">Those that look the same: sender, checks, subject, text, sites, files, rules and verdict.</param>
+/// <param name="Others">How many open cases have the same title, but something is different, or somebody has written something with the report.</param>
+public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Others);
+
+/// <param name="Reporter">What the report says about its sender, which is no proof.</param>
+/// <param name="ActivityCount">What to send as <c>expectedActivityCount</c>, so that nothing is closed that has changed.</param>
+public sealed record SameEmailCase(string CaseId, string? Reporter, ThreatVerdict Verdict, CaseStatus Status, string? AssignedTo, DateTimeOffset CreatedAtUtc, int ActivityCount);
 
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)

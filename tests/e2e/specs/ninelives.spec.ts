@@ -1139,7 +1139,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(reasons.locator('li').first()).toContainText('High');
     await expect(reasons).toContainText("sends what is entered to another site");
 
-    // In a campaign, many people report the same email, and one case is enough
+    // In a campaign, many people report the same email. Each report is a case, and one finding can be enough for all.
     await page.locator('#caseDrawerCloseBtn').click();
     await page.uncheck('#sampleInspect');
     const report = (name: string, text = '') => [
@@ -1147,18 +1147,25 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       '--r', 'Content-Type: text/plain', '', text, '--r', 'Content-Type: message/rfc822', '',
       'From: hr@garden-club.invalid', `To: ${name}@contoso.com`, 'Subject: Your new plan', 'Content-Type: text/plain', '', `Hello ${name}, see https://garden-club.invalid/plan?for=${name}`, '--r--'
     ].join('\r\n');
-    for (const [name, text] of [['ana', ''], ['bo', 'I have entered my password!']]) {
+    for (const [name, text] of [['ana', ''], ['cy', ''], ['bo', 'I have entered my password!']]) {
       await page.locator('#sampleFile').setInputFiles({ name: 'user-report.eml', mimeType: 'message/rfc822', buffer: Buffer.from(report(name, text)) });
       await page.click('#analyzeArtifactBtn');
       await expect(page.locator('#sampleOutput')).toContainText(`${name}@contoso.com`);
     }
-    await expect(page.locator('.toast').filter({ hasText: 'This email was reported before.' })).toBeVisible();
+    const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText('One of 3 open reports with this subject');
     await card.getByRole('button', { name: 'Open Case' }).click();
     await drawer.getByTestId('drawer-tab-activity').click();
-    await expect(page.getByTestId('case-reports').locator('li')).toHaveCount(2);
-    await expect(page.getByTestId('case-reports').locator('li').first()).toContainText('I have entered my password!');
-    await page.locator('#caseDrawerCloseBtn').click();
-    await expect(page.locator('#casesBody tr').filter({ hasText: 'Your new plan' })).toContainText('Reported 2 times');
+    await expect(page.getByTestId('case-activity')).toContainText('I have entered my password!');
+    await drawer.getByTestId('drawer-tab-overview').click();
+    await page.getByTestId('case-close-btn').click();
+    await page.getByTestId('same-email').getByLabel('Also close 2 other open reports of this email').check();
+    await page.getByTestId('case-close-form').getByLabel('Classification').selectOption('TruePositive');
+    await page.getByTestId('case-close-form').getByLabel('What did you find?').fill('Blocked the site and reset the password.');
+    await page.getByTestId('case-close-confirm-btn').click();
+    await expect(page.locator('.toast').filter({ hasText: '3 cases closed.' })).toBeVisible();
+    await expect(rows).toHaveCount(0);
   });
 
   test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {

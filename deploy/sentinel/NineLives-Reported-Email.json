@@ -66,7 +66,7 @@
     "MaxReportsPerRun": {
       "type": "int",
       "defaultValue": 10,
-      "minValue": 1,
+      "minValue": 3,
       "maxValue": 50,
       "metadata": {
         "description": "How many reports one run analyses. The oldest come first, and two places are kept for those that failed before."
@@ -302,7 +302,7 @@
                 }
               }
             },
-            "List_Newest_Reports": {
+            "List_Newest_Read_Reports": {
               "runAfter": {
                 "List_Unread_Reports": [
                   "Succeeded"
@@ -313,7 +313,7 @@
                 "method": "GET",
                 "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/mailFolders/inbox/messages",
                 "queries": {
-                  "$filter": "receivedDateTime ge @{addDays(utcNow(), -7, 'yyyy-MM-ddTHH:mm:ssZ')}",
+                  "$filter": "receivedDateTime ge @{addDays(utcNow(), -7, 'yyyy-MM-ddTHH:mm:ssZ')} and isRead eq true",
                   "$orderby": "receivedDateTime desc",
                   "$select": "id,categories",
                   "$top": "1000"
@@ -332,13 +332,13 @@
             },
             "New_Reports": {
               "runAfter": {
-                "List_Newest_Reports": [
+                "List_Newest_Read_Reports": [
                   "Succeeded"
                 ]
               },
               "type": "Query",
               "inputs": {
-                "from": "@union(coalesce(body('List_Unread_Reports')?['value'], json('[]')), reverse(coalesce(body('List_Newest_Reports')?['value'], json('[]'))))",
+                "from": "@union(coalesce(body('List_Unread_Reports')?['value'], json('[]')), reverse(coalesce(body('List_Newest_Read_Reports')?['value'], json('[]'))))",
                 "where": "@not(contains(join(coalesce(item()?['categories'], json('[]')), ';'), 'NineLives: '))"
               }
             },
@@ -350,7 +350,7 @@
               },
               "type": "Query",
               "inputs": {
-                "from": "@union(coalesce(body('List_Unread_Reports')?['value'], json('[]')), reverse(coalesce(body('List_Newest_Reports')?['value'], json('[]'))))",
+                "from": "@union(coalesce(body('List_Unread_Reports')?['value'], json('[]')), reverse(coalesce(body('List_Newest_Read_Reports')?['value'], json('[]'))))",
                 "where": "@contains(join(coalesce(item()?['categories'], json('[]')), ';'), 'NineLives: in progress')"
               }
             },

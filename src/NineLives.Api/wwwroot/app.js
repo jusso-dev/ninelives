@@ -378,7 +378,7 @@
   }
 
   /** The outcome of an upload or a triage: the verdict, why, and the way to the case. */
-  function renderCaseSummary(containerId, caseData, note, isKnownCase = false) {
+  function renderCaseSummary(containerId, caseData, note) {
     renderSummaryCard(containerId, {
       verdict: caseData.verdict,
       riskScore: caseData.riskScore,
@@ -390,9 +390,7 @@
       gaps: listGaps(caseData)
     });
     const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
-    showToast(isKnownCase
-      ? `This email was reported before. The report is in case ${caseData.caseId} (${caseData.verdict}).`
-      : `Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
+    showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
   }
 
   function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [] }) {
@@ -729,9 +727,9 @@
   // =========================================================================
   /**
    * Sends a change and re-renders the case, moving focus to `focusId`. When a colleague changed the case first, nothing
-   * is saved and the current case is shown instead.
+   * is saved and the current case is shown instead. `andThen` runs after the change and can have a message of its own.
    */
-  async function updateCase(caseData, change, { message, focusId, errorNode, drafts = [] }) {
+  async function updateCase(caseData, change, { message, focusId, errorNode, drafts = [], andThen = null }) {
     const caseUrl = `/api/v1/cases/${encodeURIComponent(caseData.caseId)}`;
     // A note only adds to the case, so it cannot conflict with anyone's work.
     const isNote = Object.keys(change).length === 1 && "comment" in change;
@@ -743,7 +741,8 @@
       clearDrafts(caseData.caseId, ...drafts);
       wasCaseChanged ||= activeDrawerCase?.caseId === updated.caseId;
       showUpdatedCase(updated, focusId);
-      showToast(message, "ok");
+      const more = andThen ? await andThen() : null;
+      showToast(more?.message || message, more?.tone || "ok");
       await loadCases();
     } catch (err) {
       if (!currentPrincipal) return;
@@ -970,6 +969,7 @@
     classification.addEventListener("change", refreshNote);
     refreshNote();
 
+    const same = buildSameEmailChoice(caseData);
     const errorText = createErrorText();
     const bar = document.createElement("div");
     bar.className = "btn-group";
@@ -979,20 +979,79 @@
       createField("Classification", classification),
       harmlessNote,
       createField("What did you find?", comment),
+      same.section,
       errorText,
       bar
     );
     form.addEventListener("submit", async (evt) => {
       evt.preventDefault();
       submit.disabled = true;
-      await updateCase(
-        caseData,
-        { status: "Closed", classification: classification.value, comment: comment.value },
-        { message: "Case closed.", focusId: "caseResolutionHeading", errorNode: errorText, drafts: ["classification", "finding"] }
-      );
+      const change = { status: "Closed", classification: classification.value, comment: comment.value };
+      const others = same.chosen();
+      await updateCase(caseData, change, {
+        message: "Case closed.",
+        focusId: "caseResolutionHeading",
+        errorNode: errorText,
+        drafts: ["classification", "finding"],
+        andThen: others.length ? () => closeTogether(caseData.caseId, others, change) : null
+      });
       submit.disabled = false;
     });
     return form;
+  }
+
+  /** In a campaign, many people report the same email. Each report is a case, and one finding can be enough for all of them. */
+  function buildSameEmailChoice(caseData) {
+    const section = document.createElement("div");
+    section.className = "same-email hidden";
+    section.dataset.testid = "same-email";
+    const choice = document.createElement("input");
+    choice.type = "checkbox";
+    let cases = [];
+    apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/same-email`).then((found) => {
+      cases = found.cases;
+      const differ = found.others ? `Look at ${pluralise(found.others, "more open report")} with this subject in the queue. Something in ${found.others === 1 ? "it" : "them"} is different, or somebody has written something with the report.` : "";
+      if (cases.length) {
+        const label = document.createElement("label");
+        label.className = "checkbox";
+        label.append(choice, ` Also close ${pluralise(cases.length, "other open report")} of this email`);
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Same sender, subject, text, sites, files and verdict";
+        const list = document.createElement("ul");
+        list.className = "related-list";
+        for (const other of cases) {
+          const item = document.createElement("li");
+          const state = other.assignedTo ? `, ${other.assignedTo} works on it` : "";
+          item.append(createButton(other.reporter || other.caseId, "btn-link", () => openCaseDrawer(other.caseId)), createCellNote(`${other.caseId}, ${formatUtcTimestamp(other.createdAtUtc)}${state}`));
+          list.appendChild(item);
+        }
+        details.append(summary, list);
+        section.append(label, details);
+      }
+      if (differ) section.appendChild(createParagraph(differ, "cell-sub"));
+      section.classList.toggle("hidden", !cases.length && !differ);
+    }).catch(() => { /* The case can be closed without the others */ });
+    return { section, chosen: () => (choice.checked ? cases : []) };
+  }
+
+  /** One that somebody has changed in the meantime stays open. */
+  async function closeTogether(caseId, others, change) {
+    const maxComment = 4000;
+    const ending = `\n\nClosed together with ${caseId}, which has the same email.`;
+    const comment = change.comment.slice(0, maxComment - ending.length) + ending;
+    let left = 0;
+    for (const other of others) {
+      try {
+        await apiFetch(`/api/v1/cases/${encodeURIComponent(other.caseId)}`, { method: "PATCH", body: JSON.stringify({ ...change, comment, expectedActivityCount: other.activityCount }) });
+      } catch {
+        if (!currentPrincipal) return null;
+        left++;
+      }
+    }
+    return left
+      ? { message: `${pluralise(others.length + 1 - left, "case")} closed. ${left} could not be closed, for example because somebody has changed ${left === 1 ? "it" : "them"}.`, tone: "warn" }
+      : { message: `${pluralise(others.length + 1, "case")} closed.` };
   }
 
   function buildActivitySections(caseData) {
@@ -1055,29 +1114,6 @@
     list.appendChild(created);
     timeline.appendChild(list);
     sections.push(timeline);
-
-    const reports = [...(caseData.reports || [])].reverse();
-    if (reports.length > 1) {
-      const maxShown = 50;
-      const section = createDrawerSection(`Reported ${reports.length} Times`);
-      const people = document.createElement("ul");
-      people.className = "activity-list";
-      people.dataset.testid = "case-reports";
-      for (const report of reports.slice(0, maxShown)) {
-        const item = document.createElement("li");
-        const reporter = document.createElement("strong");
-        reporter.textContent = report.reporter;
-        const time = document.createElement("span");
-        time.className = "cell-sub";
-        time.textContent = formatUtcTimestamp(report.reportedAtUtc);
-        item.append(reporter, time);
-        if (report.text) item.appendChild(createParagraph(defangText(report.text), "activity-comment"));
-        people.appendChild(item);
-      }
-      section.appendChild(people);
-      if (reports.length > maxShown) section.appendChild(createParagraph(`The first ${reports.length - maxShown} are not shown.`));
-      sections.push(section);
-    }
     return sections;
   }
 
@@ -2828,7 +2864,7 @@
       idText.className = "cell-sub mono queue-id";
       idText.textContent = `${c.caseId} · ${c.source}`;
       titleTd.append(titleText, idText);
-      if (c.reportCount) titleTd.appendChild(createCellNote(`Reported ${c.reportCount} times`));
+      if (c.openReportCount) titleTd.appendChild(createCellNote(`One of ${c.openReportCount} open reports with this subject`));
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
@@ -3645,7 +3681,7 @@
       const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);
       renderCaseSummary("sampleSummaryCard", opened, result.email
         ? `${result.email.subject || "No subject"} · ${pluralise((result.attachments || []).length, "attachment")}`
-        : `${result.detectedFileType} · ${formatBytes(result.sizeBytes)}`, result.joinedOpenCase === true);
+        : `${result.detectedFileType} · ${formatBytes(result.sizeBytes)}`);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("sampleOutputPanel", true);
       await Promise.all([loadCases(), loadAudit()]);

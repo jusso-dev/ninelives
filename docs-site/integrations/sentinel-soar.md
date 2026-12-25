@@ -132,9 +132,9 @@ The categories show where each report is. The playbook goes by them, so it does 
 
 Remove the category to have a report analysed again. While NineLives is down or does not accept the key, no report is touched and no attempt counts. Reports of the last seven days are picked up afterwards, and older ones are not, so nothing happens to what is in the mailbox from before.
 
-**In a campaign, everybody reports the same email.** The second report joins the open case of the first one, which lists everybody under **Activity** → **Reported … Times**. This only happens when the two emails are the same in every detail, also in what is hidden, apart from the name of the recipient and what is behind the question mark of a link. The links of each report are opened, unless the same one was opened in the last hour, because attackers can change a page later. When that changes the verdict, the case says so. An email that is different in any other way gets a case of its own, and so does one that is reported after the case was closed or more than a week later.
+**In a campaign, everybody reports the same email.** Each report is a case with a verdict of its own, because the sender decides how much two emails look alike, and a page behind a link can change between two reports. The queue says how many open reports have the same subject. When you close one, the console offers to close the others with it that look the same: sender, sender checks, subject, text apart from names, sites, files and verdict. A report with which somebody has written something is never among them.
 
-What somebody writes with the report, such as "I have entered my password", is in the history of the case.
+What somebody writes with a report, such as "I have entered my password", is under **Activity**.
 
 A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *The sender is not confirmed* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
 

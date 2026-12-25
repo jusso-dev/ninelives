@@ -987,7 +987,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         WHERE json_extract(value, '$.comment') IS NOT NULL ORDER BY key DESC LIMIT 1),
                        {matchedIndicator},
                        {matchedFile},
-                       json_array_length(payload_json, '$.reports')
+                       (SELECT COUNT(*) FROM case_values same JOIN cases other ON other.case_id = same.case_id
+                        WHERE same.kind = {CaseIndex.Text} AND same.value = lower(json_extract(cases.payload_json, '$.title')) AND json_extract(cases.payload_json, '$.title') LIKE 'Reported email: %'
+                          AND json_extract(other.payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}'))
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1016,7 +1018,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
                     MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
                     MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
-                    ReportCount = !reader.IsDBNull(18) && reader.GetInt32(18) is > 1 and var reports ? reports : null
+                    OpenReportCount = reader.GetInt32(18) is > 1 and var reports ? reports : null
                 });
             }
         }

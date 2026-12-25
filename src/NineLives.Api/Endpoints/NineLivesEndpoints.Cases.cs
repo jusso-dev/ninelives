@@ -10,6 +10,7 @@ using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Orchestrator.Export;
+using NineLives.Orchestrator.Workflow;
 using NineLives.Security.Middleware;
 
 namespace NineLives.Api.Endpoints;
@@ -129,6 +130,36 @@ public static partial class NineLivesEndpoints
                 [.. investigationCase.ExtractedIocs.Where(ioc => indicatorPolicy.GetRefusal(ioc) is null).Select(ioc => ioc.Value).Where(value => !pictures.Contains(value)).Take(maxIndicators)],
                 [.. investigationCase.ArtifactAnalyses.Where(a => a.Sha256.Length > 0 && !pictures.Contains(a.Sha256))],
                 ct));
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}/same-email", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
+        {
+            const int maxCases = 200;
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } investigationCase)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            var (same, others) = (new List<SameEmailCase>(), 0);
+            var query = new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: maxCases) { Title = investigationCase.Title };
+            foreach (var summary in SameEmail.IsAbout(investigationCase) ? (await store.QueryCasesAsync(query, ct)).Cases.Where(c => c.CaseId != caseId) : [])
+            {
+                if (await store.GetCaseAsync(summary.CaseId, ct) is { } other && SameEmail.LooksTheSame(investigationCase, other))
+                {
+                    same.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
+                }
+                else
+                {
+                    others++;
+                }
+            }
+
+            return Results.Ok(new SameEmailCases(same, others));
         });
 
         app.MapPatch("/api/v1/cases/{caseId}", async (
