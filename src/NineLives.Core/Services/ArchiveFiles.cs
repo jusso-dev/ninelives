@@ -437,6 +437,32 @@ internal static class ArchiveFiles
         };
     }
 
+    /// <summary>The pictures that a document shows, the smallest ones first. A code is much smaller than a photo.</summary>
+    public static IEnumerable<byte[]> ReadPictures(byte[] document)
+    {
+        const int maxLength = 20 * 1024 * 1024;
+        const int maxPictures = 200;
+        foreach (var zip in OpenZips(document))
+        {
+            foreach (var entry in zip.Entries.Where(e => !e.IsEncrypted && e.Length is > 0 and <= maxLength &&
+                Path.GetExtension(e.Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" && !e.FullName.StartsWith("docProps/", StringComparison.OrdinalIgnoreCase)).OrderBy(e => e.Length).Take(maxPictures))
+            {
+                var picture = new MemoryStream();
+                try
+                {
+                    using var stream = new LimitedStream(entry.Open(), maxLength);
+                    stream.CopyTo(picture);
+                }
+                catch (Exception ex) when (IsDamage(ex))
+                {
+                    // What came before the damage is shown
+                }
+
+                yield return picture.ToArray();
+            }
+        }
+    }
+
     /// <summary>True for a part that is a page or a drawing, whatever its name is.</summary>
     public static bool IsPage(ZipArchiveEntry entry)
     {

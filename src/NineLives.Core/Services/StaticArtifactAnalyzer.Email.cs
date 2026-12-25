@@ -63,7 +63,8 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(CheckForm(html))
             .Concat(CheckShares(shares[true]))
             .ToList();
-        var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
+        var codesInPage = steps.Run(() => ReadCodesInPage(email.Html, budget).Concat(ReadCodes(CodeDrawing.InText(email.PlainText), budget)).Distinct(StringComparer.Ordinal).ToList(), []);
+        var hasPicture = codesInPage.Count > 0 || email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
         var asSeen = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen), string.Empty) : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
         var asksToScan = hasPicture ? ScanRequest().Match(ReadableText.Of($"{email.Header("Subject")}\n{shown}")) : Match.Empty;
@@ -141,7 +142,7 @@ public sealed partial class StaticArtifactAnalyzer
                 // An object is no file, so what is in it counts as one level like any attachment
                 ? Analyze(attachment.Name, attachment.Content, attachment.Object is null ? depth + 1 : depth, budget, attachment.Object)
                 : AnalyzeEmail(SafeName(attachment.Name), OutlookEmailType, size: 0, attachment.Message, (string.Empty, string.Empty, string.Empty), entropy: 0, analyzedAt, depth + 1, budget);
-            if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign } && PictureName().IsMatch(result.FileName))
+            if (result is { DetectedFileType: ImageType, Verdict: ThreatVerdict.Benign, QrCodes: null } && PictureName().IsMatch(result.FileName))
             {
                 // Logos and signatures. A script can start like a picture, so one with another name is listed.
                 continue;
@@ -160,6 +161,19 @@ public sealed partial class StaticArtifactAnalyzer
             attachments.Add(result with { ContainedIn = fileName });
             findings.Add($"Attachment {result.FileName} ({result.DetectedFileType}): {result.Verdict}, risk {result.RiskScore}/100.");
             riskOfAttachments = Math.Max(riskOfAttachments, result.RiskScore);
+        }
+
+        findings.AddRange(DescribeCodes(codesInPage));
+        var linksInCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? []))
+            .SelectMany(LinksOf).Distinct(StringComparer.Ordinal).ToList();
+        var hasCode = codesInPage.Count > 0 || attachments.Exists(a => a.Email is null && a.WithAttachments().Any(b => b.QrCodes is not null));
+        if (linksInCodes.Select(HostOfLink).FirstOrDefault(host => !WellKnownDomains.Contains(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsWithin(host, ours)) is { Length: > 0 } foreignHost)
+        {
+            var match = new YaraRuleMatch(
+                "NL-MAIL-016", "Email_Shows_A_Code_For_Another_Site", "Medium", "A QR code in the email opens a site of somebody else than its sender. A link in the text would have been checked on the way.", [foreignHost]);
+            matches.Add(match);
+            findings.Add(Describe(match));
+            ownScore += ScoreOf(match.Severity);
         }
 
         if (email.IsIncomplete || email.Attachments.Count > analysed)
@@ -181,9 +195,13 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The content of {(unread.Count == 1 ? "an attachment" : $"{unread.Count} attachments")} is not in the email ({ArchiveInspector.Printable(string.Join(", ", unread.Take(5)))}), so something in it {AnalysisGap.Marker}.");
         }
 
-        if (asksToScan.Success || (hasPicture && links.All(l => IsToKnownSite(l.Target)) && shown.Count(ch => !char.IsWhiteSpace(ch)) < MaxTextOfPictureEmail))
+        if (asksToScan.Success && !hasCode)
         {
-            findings.Add($"The email relies on a picture, and pictures are not read, so text or the address in a QR code {AnalysisGap.Marker}.");
+            findings.Add($"The email asks to scan a code, and none was found in its pictures, so the address in it {AnalysisGap.Marker}.");
+        }
+        else if (hasPicture && links.All(l => IsToKnownSite(l.Target)) && shown.Count(ch => !char.IsWhiteSpace(ch)) < MaxTextOfPictureEmail)
+        {
+            findings.Add($"The email relies on a picture. {(hasCode ? "Only the QR code in it was" : "No QR code was found in it, and text in pictures is not")} read, so something in it {AnalysisGap.Marker}.");
         }
 
         // Recipients and the organisation's own mail servers are in the headers too. They are not indicators, and neither is
@@ -194,7 +212,7 @@ public sealed partial class StaticArtifactAnalyzer
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var iocs = IndicatorLimits.Merge([
-            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
+            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Concat(codesInPage.SelectMany(LinksOf)).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -211,7 +229,10 @@ public sealed partial class StaticArtifactAnalyzer
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
             new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication) { Text = BeginningOf(asSeen) },
             Attachments: attachments,
-            Reasons: reasons.Count > 0 ? reasons : null);
+            Reasons: reasons.Count > 0 ? reasons : null)
+        {
+            QrCodes = codesInPage.Count > 0 ? codesInPage : null
+        };
     }
 
     private static string? BeginningOf(string text)
@@ -280,6 +301,8 @@ public sealed partial class StaticArtifactAnalyzer
 
     [GeneratedRegex(@"^[\s>|*]{0,20}(?:Subject|Betreff|Objet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Assunto|Temat|Konu|Aihe|Тема|Θέμα|主题|主題|主旨|件名|제목)\s?\*?\s?[:\uFF1A]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex QuotedSubject();
+
+    private static string HostOfLink(string link) => Uri.TryCreate(LinkWrappers.Unwrap(link), UriKind.Absolute, out var uri) ? LinkWrappers.Destination(uri).SafeHost() : string.Empty;
 
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 

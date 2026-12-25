@@ -251,6 +251,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
+        var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
+            : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), []) : pdf.Codes;
+
         var script = $"{pdf.Script}{office.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType or ScriptFileType;
@@ -289,9 +292,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code), new HiddenText(string.Empty, true));
         var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
-        var carvedIocs = Extract(carvedText, isCode)
+        var carvedIocs = Extract(string.Join('\n', codes.SelectMany(LinksOf)))
+            .Concat(Extract(carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
-            .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
+            .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url))
             // The addresses in a certificate are those of the authorities that issued it
             .Where(_ => !SignedFile.Is(detectedType))
             .Concat(Extract($"{archive.ExternalTargets}\n{links}"))
@@ -349,6 +353,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);
         findings.AddRange(office.Notes);
+        findings.AddRange(DescribeCodes(codes));
 
         // What is only there when the words are put together again was meant to stay unnoticed
         var disguised = plainCode.Text.Length == 0 ? [] : Evaluate(plainCode.Text, plainCommands.Text, plainCommands.Listing)
@@ -499,12 +504,18 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Verdict: VerdictOf(riskScore, findings, contained.Results),
             AnalyzedAtUtc: analyzedAt,
             Attachments: contained.Results.Count > 0 ? [.. contained.Results.Take(MaxListedContents)] : null,
-            Reasons: reasons.Count > 0 ? reasons : null);
+            Reasons: reasons.Count > 0 ? reasons : null)
+        {
+            QrCodes = codes.Count > 0 ? codes : null
+        };
     }
 
-    /// <summary>True for a file that is nothing but a link, so that only the page behind it says anything.</summary>
-    public static bool IsOnlyALink(StaticArtifactAnalysisResult result) =>
-        result.DetectedFileType is ShortcutType || UnixFile.IsOnlyALink(result.DetectedFileType, ExtensionOf(result.FileName));
+    /// <summary>True for an email, and for a file that is nothing but a link or shows a code, so that the pages behind it decide what it is.</summary>
+    public static bool IsAboutItsLinks(StaticArtifactAnalysisResult result) =>
+        result.Email is not null || result.QrCodes is not null || result.DetectedFileType is ShortcutType || UnixFile.IsOnlyALink(result.DetectedFileType, ExtensionOf(result.FileName));
+
+    /// <summary>True when its links are worth a visit. Most documents have some, and those of a phishing document are all that is wrong with it.</summary>
+    public static bool HasLinksToVisit(StaticArtifactAnalysisResult result) => IsAboutItsLinks(result) || result.DetectedFileType is PdfType or ArchiveFiles.OfficeDocument;
 
     /// <summary>Internet shortcuts, whose icons are loaded without a click.</summary>
     private static OfficeContents ReadAddresses(string text, AnalysisBudget budget)
@@ -608,7 +619,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         var ordered = results
             // Settings and pictures of a document are not worth a line of their own
-            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
+            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.QrCodes is not null || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
             .OrderByDescending(r => r.RiskScore)
             .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
             .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")

@@ -51,6 +51,15 @@ internal sealed class AnalysisBudget
 
     public bool IsUsedUp => FilesLeft <= 0 || BytesLeft <= 0 || IsOutOfTime;
 
+    /// <summary>Pictures are far larger than their files, and most of an email can be pictures. They get an allowance of their own.</summary>
+    public long PictureBytesLeft { get; private set; } = 200_000_000;
+
+    public bool TakePicture(long bytes)
+    {
+        PictureBytesLeft -= bytes;
+        return PictureBytesLeft >= 0 && !IsOutOfTime;
+    }
+
     /// <returns>False when there are not enough left, and then none are taken.</returns>
     public bool TakeHashRounds(int rounds)
     {

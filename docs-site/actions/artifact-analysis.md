@@ -19,7 +19,7 @@ The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **str
 
 1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
 2. Optionally toggle **Look up file hashes and email links in threat intelligence** (`#sampleCyberbro`, enabled by default). For a file this looks up its SHA-256 hash, for an email its links and the hashes of its attachments.
-3. **Visit the links of an email or a shortcut** (`#sampleInspect`) is enabled, too. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. The case is then **Unknown** unless something else in it is suspicious.
+3. **Visit the links in an email, a document, a shortcut or a QR code** (`#sampleInspect`) is enabled, too. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. The case is then **Unknown** unless something else in it is suspicious.
 4. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
 5. Review the **Verdict Summary Card** (`#sampleSummaryCard`), which gives the strongest reasons and what was not checked, and click **Open Case**. The case is also listed in **Investigation Cases** (`Source: SampleUpload`).
 
@@ -57,10 +57,21 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-013` | `Email_Asks_To_Call_About_A_Payment` | **High** | +25 | A private mailbox announces that a subscription is charged, and gives a telephone number to cancel it. |
 | `NL-MAIL-014` | `Email_Asks_For_Money` | **High** | +25 | The email asks for the codes of gift cards from a private mailbox, says that the sender has a new bank account and names it, or wants the salary to go to another account. Not for emails of your own domain that pass DMARC. |
 | `NL-MAIL-015` | `Email_Attaches_A_Redirect` | **High** | +25 | An attached web page has no content and only sends its reader on to another site. |
+| `NL-MAIL-016` | `Email_Shows_A_Code_For_Another_Site` | **Medium** | +15 | A QR code in the email or in an attachment opens a site that does not belong to the sender, to your organisation or to a well-known platform. |
 
 The text of an Outlook message without HTML is a rich text document, so fields, templates and objects in it count like those of a Word document. An attachment that is only a reference, to a file share or to the cloud, is listed as **Not Checked**, whatever else is stored with it.
 
-NineLives does not read pictures or QR codes. An email that asks to scan a code, or that is little more than a picture, is **Unknown** at best, and so is a PDF that consists of pictures only. Look at it in the original.
+### QR codes
+
+A phone opens the link in a QR code outside the protection of the computer, so attackers put it where filters do not look. NineLives reads QR codes in:
+
+- **pictures** that are attached, embedded or uploaded (PNG, JPEG, GIF and BMP), also turned, coloured, with a logo in the middle or photographed at an angle
+- **PDF files and Office documents**, as a picture or drawn with lines
+- **the text itself**, when it is put together from block letters or from the cells of a table
+
+The link counts like any other in the email: it is an indicator, NineLives visits it, and the case names it under **Evidence**. A code without a link, such as the payment details on an invoice, is only mentioned.
+
+Text in pictures is not read, and neither are WebP, TIFF and HEIC pictures or pictures that an email loads from a server. An email that asks to scan a code that NineLives does not find, or that is little more than a picture, is **Unknown** at best, and so is a PDF that consists of pictures only. Look at it in the original.
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 

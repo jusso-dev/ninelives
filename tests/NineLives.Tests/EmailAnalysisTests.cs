@@ -214,7 +214,7 @@ public sealed class EmailAnalysisTests
         var result = Analyze("a.eml", $"From: a@b.example\r\nTo: c@d.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{html}");
 
         Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
-        Assert.Contains(result.Findings, f => f.Contains("QR code") && AnalysisGap.IsIn(f));
+        Assert.Contains(result.Findings, f => f.Contains(asksToScan ? "asks to scan a code, and none was found" : "relies on a picture. No QR code was found", StringComparison.Ordinal) && AnalysisGap.IsIn(f));
         Assert.Equal(asksToScan, result.MatchedRules.Any(r => r.RuleId == "NL-MAIL-007"));
     }
 

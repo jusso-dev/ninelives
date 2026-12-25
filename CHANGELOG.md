@@ -27,6 +27,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - **Benign now means that everything was read.** A file, email or page with something that was not opened or not understood is Unknown, and a finding says what it was. This concerns encrypted files, damaged archives, scripts that fetch their commands, Python and PHP files, and pages that show nothing without their scripts.
 - **More is opened:** the files in archives, disk images, 7-Zip and cabinet files, `winmail.dat`, OneNote sections, Office documents, PDFs and Outlook messages, the original of a pasted or attached email, the files that links lead to, and files with a password when the email names it or when it is `infected`, the usual one for samples.
+- **QR codes are read,** in pictures, PDF files and Office documents, and also when an email draws them with letters or table cells. Their links are visited like all others, and an email whose code opens the site of somebody else has the new rule `NL-MAIL-016`. Before, such an email was Unknown at best.
 - **Phishing without a harmful link is noticed:** codes for another device, applications that want access to a mailbox, telephone numbers to cancel a payment, gift cards and changed bank details.
 - **Files for a Mac, a phone, Linux and developers are read:** Terminal settings, saved addresses, configuration profiles, `.desktop` files, AppleScript, and projects that run commands when someone opens, installs or builds them. A profile that takes over a device has the new rule `NL-YARA-029`.
 - **A link to an address inside your network is Unknown,** not Suspicious or Malicious. Intranet pages are in ordinary emails and shortcuts.
@@ -41,7 +42,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - `GET /api/v1/cases/queue` returns summaries with an `indicatorCount`. Get indicators and evidence from `GET /api/v1/cases/{caseId}`.
 - With a `caseId`, `POST /api/v1/inspect/url` and `POST /api/v1/enrich/cyberbro` add their result to that case. This needs `cases:update`, and the case has to exist.
-- `POST /api/v1/artifacts/analyze` also opens the link of an uploaded shortcut, unless `runPhishingInspection` is `false`. The console has a checkbox for this now. `email.text` has the beginning of the text of an email. `verdict` and `riskScore` now include the links and threat intelligence, as the case does. Before, they were about the file alone.
+- `POST /api/v1/artifacts/analyze` also opens the links of an uploaded shortcut, document or QR code, unless `runPhishingInspection` is `false`. The console has a checkbox for this now. `email.text` has the beginning of the text of an email. `verdict` and `riskScore` now include the links and threat intelligence, as the case does. Before, they were about the file alone.
 - `POST /api/v1/chambers/launch`, `/inspect/url` and `/cases` take a defanged link and one without `https://`. `/cases` answers `400` when `targetUrl` is no link.
 - `POST /api/v1/artifacts/analyze` answers `503` with `Retry-After` when there is no memory for another file.
 - `POST /api/v1/auth/logout` returns `identityProviderLogoutUrl` when `SAML2_IDP_SLO_URL` is set. The console offers it after **Sign Out**.

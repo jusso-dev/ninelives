@@ -814,7 +814,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             PhishingInspections = allInspections,
             CyberbroReport = report,
             RiskScore = riskScore,
-            Verdict = verdict == ThreatVerdict.Benign && allArtifacts.Any(a => a.Email is not null || StaticArtifactAnalyzer.IsOnlyALink(a)) && LeadsToUnseenSite(iocs, allInspections) ? ThreatVerdict.Unknown : verdict
+            Verdict = verdict == ThreatVerdict.Benign && allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks) && LeadsToUnseenSite(iocs, allInspections) ? ThreatVerdict.Unknown : verdict
         };
     }
 
@@ -940,7 +940,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ? string.Join('\n', artifacts.Select(a => a.Sha256).Where(h => h.Length > 0))
             : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Where(h => h.Length > 0).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
         var lookingUp = sample.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
-        var inspections = sample.RunPhishingInspection && (analysisResult.Email is not null || StaticArtifactAnalyzer.IsOnlyALink(analysisResult))
+        var inspections = sample.RunPhishingInspection && artifacts.Any(StaticArtifactAnalyzer.HasLinksToVisit)
             ? await InspectUrlsAsync(CollectDistinctUrls(null, sampleIocs), ct).ConfigureAwait(false)
             : [];
         var cyberbroReport = lookingUp is null ? null : await lookingUp.ConfigureAwait(false);

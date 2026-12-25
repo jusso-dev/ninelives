@@ -52,7 +52,8 @@ public static class AttackTechniqueMapper
         ["NL-MAIL-012"] = [("T1528", "Steal Application Access Token"), ("T1566.002", "Spearphishing Link")],
         ["NL-MAIL-013"] = [("T1566.004", "Spearphishing Voice")],
         ["NL-MAIL-014"] = [("T1657", "Financial Theft")],
-        ["NL-MAIL-015"] = [("T1566.001", "Spearphishing Attachment")]
+        ["NL-MAIL-015"] = [("T1566.001", "Spearphishing Attachment")],
+        ["NL-MAIL-016"] = [("T1566.002", "Spearphishing Link")]
     };
 
     public static IReadOnlyList<AttackTechnique> Map(

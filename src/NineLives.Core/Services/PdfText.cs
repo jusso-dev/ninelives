@@ -8,9 +8,10 @@ namespace NineLives.Core.Services;
 /// <param name="Text">Names and strings as a PDF reader understands them, one string per line.</param>
 /// <param name="Script">Program code that is kept in streams of its own.</param>
 /// <param name="Gap">Why something may have been missed, or null when everything could be read.</param>
-internal sealed record PdfContents(string Text, string Script, string? Gap)
+/// <param name="Codes">What the QR codes in its pictures say.</param>
+internal sealed record PdfContents(string Text, string Script, string? Gap, List<string> Codes)
 {
-    public static readonly PdfContents None = new(string.Empty, string.Empty, null);
+    public static readonly PdfContents None = new(string.Empty, string.Empty, null, []);
 }
 
 /// <summary>
@@ -30,6 +31,10 @@ internal static partial class PdfText
     private const int StringWork = 64;
     private const int MaxDictionaryLength = 64 * 1024;
     private const int MaxStringLength = 64 * 1024;
+
+    // Fewer do not make a QR code
+    private const int MinRectangles = 100;
+    private const int MaxDrawings = 100;
 
     // Each string that does not end costs a search for its end, so a file full of them must not get many
     private const int MaxUnfinishedStrings = 100;
@@ -56,7 +61,9 @@ internal static partial class PdfText
         private int _workLeft = MaxWork;
         private int _unfinishedStrings;
         private int _rejectedStreams;
+        private readonly List<string> _codes = [];
         private bool _hasFont;
+        private int _drawings;
         private bool _isUnreadable;
 
         public void Run()
@@ -104,9 +111,13 @@ internal static partial class PdfText
             // A picture has no text, but nothing keeps a script from using a stream that calls itself a picture. What is
             // left of the budget goes to them, without a note when it is not enough: ordinary files are full of pictures.
             var wasUnreadable = _isUnreadable;
-            foreach (var (start, dictionary, source) in _media)
+            foreach (var (start, dictionary, source) in _media.OrderBy(m => SizeOf(m.Dictionary)))
             {
                 ReadStream(start, dictionary, source);
+                if (PictureStream().IsMatch(dictionary))
+                {
+                    _codes.AddRange(StaticArtifactAnalyzer.ReadCodes(ReadPicture(start, dictionary, source), budget).Except(_codes, StringComparer.Ordinal).ToList());
+                }
             }
 
             _isUnreadable = wasUnreadable;
@@ -118,9 +129,86 @@ internal static partial class PdfText
             budget.Take(text.Length + _scripts.Length);
             return new PdfContents(text, _scripts.ToString(),
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
-                : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !_hasFont ? $"The PDF consists of pictures, which are not read, so text or the address in a QR code {AnalysisGap.Marker}."
+                : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !_hasFont ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
-                : null);
+                : null, _codes);
+        }
+
+        private static int NumberIn(string dictionary, string name, string abbreviation, int otherwise)
+        {
+            var entries = PictureNumber().Matches(dictionary);
+            var entry = entries.FirstOrDefault(m => m.Groups["name"].Value == name) ?? entries.FirstOrDefault(m => m.Groups["name"].Value == abbreviation);
+            return entry is not null && int.TryParse(entry.Groups["value"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : otherwise;
+        }
+
+        /// <summary>A code is smaller than a photo, so what is small comes first.</summary>
+        private static long SizeOf(string dictionary) => (long)NumberIn(dictionary, "Width", "W", 0) * NumberIn(dictionary, "Height", "H", 0);
+
+        /// <summary>A picture is a file of its own, or the plain rows of its pixels.</summary>
+        private List<Picture> ReadPicture(int start, string dictionary, (int, int)? source)
+        {
+            const int maxLength = 64 * 1024 * 1024;
+            var (width, height) = (NumberIn(dictionary, "Width", "W", 0), NumberIn(dictionary, "Height", "H", 0));
+            if (width < 21 || height < 21 || (long)width * height > Picture.MaxPixels || budget.PictureBytesLeft <= 0)
+            {
+                return [];
+            }
+
+            // The rows of a picture are longer than anything else in the file, and there is an allowance for them
+            var (work, unreadable) = (_workLeft, _isUnreadable);
+            _workLeft = maxLength;
+            var data = Decode(start, dictionary, source, (int)Math.Min(maxLength, ((long)width * height * 4) + height + 1), out _, isPicture: true);
+            (_workLeft, _isUnreadable) = (work, unreadable);
+            if (data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8]))
+            {
+                return Picture.Read(data, budget.TakePicture);
+            }
+
+            var depth = dictionary.Contains("/ImageMask true", StringComparison.Ordinal) ? 1 : NumberIn(dictionary, "BitsPerComponent", "BPC", 1);
+            var hasFilters = Predictor().Match(dictionary) is { Success: true } predictor && !predictor.Value.EndsWith(" 2", StringComparison.Ordinal);
+            var rowLength = data.Length / height - (hasFilters ? 1 : 0);
+
+            // The kinds of colors can be named anywhere in the file, but the length of a row tells how many there are
+            var channels = depth is 1 or 2 or 4 or 8 or 16 ? (int)Math.Min(4, rowLength * 8L / ((long)width * depth)) : 0;
+            if (channels == 0 || Picture.Blank(width, height, budget.TakePicture) is not { } picture)
+            {
+                return [];
+            }
+
+            if (hasFilters)
+            {
+                try
+                {
+                    var rows = new byte[(long)rowLength * height];
+                    foreach (var (row, y) in Picture.Unfilter(new MemoryStream(data), rowLength, height, 8, Math.Max(1, channels * depth / 8)))
+                    {
+                        row.CopyTo(rows, y * rowLength);
+                    }
+
+                    data = rows;
+                }
+                catch (IOException)
+                {
+                    return [];
+                }
+            }
+
+            for (var y = 0; y < height; y++)
+            {
+                var row = data.AsSpan(y * rowLength, rowLength);
+                for (var x = 0; x < width; x++)
+                {
+                    var at = x * channels * depth / 8;
+                    var size = depth / 8;
+                    picture.Gray[(y * width) + x] = depth < 8 ? (byte)(Picture.Bits(row, x * channels, depth) * 255 / ((1 << depth) - 1))
+                        : channels < 3 ? row[at]
+                        : channels == 3 ? Picture.Lightness(row[at], row[at + size], row[at + (2 * size)])
+                        // Ink instead of light
+                        : (byte)Math.Max(0, 255 - Picture.Lightness(row[at], row[at + size], row[at + (2 * size)]) - row[at + (3 * size)]);
+                }
+            }
+
+            return [picture];
         }
 
         /// <summary>
@@ -215,6 +303,13 @@ internal static partial class PdfText
                 ? Decode(start, dictionary, source, Math.Min(_outputLeft, MaxStreamBytes), out isComplete)
                 : [];
             _isUnreadable |= !isComplete;
+            if (_drawings < MaxDrawings && decoded.AsSpan().Count(" re"u8) + (decoded.AsSpan().Count(" l"u8) / 3) >= MinRectangles)
+            {
+                // A code can be drawn as well
+                _drawings++;
+                _codes.AddRange(StaticArtifactAnalyzer.ReadCodes(CodeDrawing.InPdfPage(Encoding.Latin1.GetString(decoded)) is { } drawing ? [drawing] : [], budget).Except(_codes, StringComparer.Ordinal).ToList());
+            }
+
             if (isObjectStream)
             {
                 AppendObjects(decoded, isInFile: false);
@@ -242,7 +337,8 @@ internal static partial class PdfText
         /// Undoes the filters. Compressed data runs to wherever the compression ends, not to the word "endstream", which
         /// an attacker can place inside it.
         /// </summary>
-        private byte[] Decode(int start, string dictionary, (int, int)? source, int limit, out bool isComplete)
+        /// <param name="isPicture">Stops in front of a filter that is the format of a picture.</param>
+        private byte[] Decode(int start, string dictionary, (int, int)? source, int limit, out bool isComplete, bool isPicture = false)
         {
             var data = new ArraySegment<byte>(file, start, file.Length - start);
             var declared = FilterEntry().Match(dictionary);
@@ -292,7 +388,9 @@ internal static partial class PdfText
             {
                 switch (filter)
                 {
-                    case "FlateDecode" or "Fl" when !Predictor().IsMatch(dictionary):
+                    case "DCTDecode" or "DCT" when isPicture:
+                        return [.. data];
+                    case "FlateDecode" or "Fl" when isPicture || !Predictor().IsMatch(dictionary):
                         data = Inflate(data, limit, out isComplete);
                         break;
                     case "ASCIIHexDecode" or "AHx":
@@ -669,6 +767,12 @@ internal static partial class PdfText
 
     [GeneratedRegex(@"/Subtype\s*/Image\b|/Image\b|/Length1\b|/Type\s*/XRef\b|/Subtype\s*/(?:Type1C|CIDFontType0C|OpenType)\b", RegexOptions.CultureInvariant)]
     private static partial Regex MediaStream();
+
+    [GeneratedRegex(@"/Subtype\s*/Image\b", RegexOptions.CultureInvariant)]
+    private static partial Regex PictureStream();
+
+    [GeneratedRegex(@"/(?<name>Width|Height|BitsPerComponent|W|H|BPC)\s*(?<value>\d{1,6})\b(?!\s+\d+\s+R)", RegexOptions.CultureInvariant)]
+    private static partial Regex PictureNumber();
 
     [GeneratedRegex(@"/Encrypt\s*(?:\d+\s+\d+\s+R|<<)", RegexOptions.CultureInvariant)]
     private static partial Regex Encryption();

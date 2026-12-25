@@ -324,6 +324,9 @@ public sealed record StaticArtifactAnalysisResult(
     string? CaseId = null,
     IReadOnlyList<RiskReason>? Reasons = null)
 {
+    /// <summary>What the QR codes in a picture, a page or a PDF file say.</summary>
+    public IReadOnlyList<string>? QrCodes { get; init; }
+
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
         (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });

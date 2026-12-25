@@ -18,6 +18,7 @@ internal static partial class HtmlReader
         string? hidden = null;
         var depth = 0;
         var isTooSmall = false;
+        var preformatted = 0;
         for (var position = 0; position < html.Length && text.Length < maxLength;)
         {
             var start = html.IndexOf('<', position);
@@ -67,6 +68,7 @@ internal static partial class HtmlReader
                 hidden = null;
             }
 
+            preformatted += tag.Name == "pre" || (!tag.IsAlwaysEmpty && !tag.Name.StartsWith('/') && tag["style"]?.Contains("white-space", StringComparison.OrdinalIgnoreCase) == true) ? 1 : tag.Name == "/pre" && preformatted > 0 ? -1 : 0;
             var isUnseen = tag.Attributes.ContainsKey("hidden") || UnseenStyle().IsMatch(tag["style"] ?? string.Empty);
             if ((isUnseen || FontSize(tag) == 0) && !tag.IsAlwaysEmpty && !tag.Name.StartsWith('/'))
             {
@@ -100,6 +102,12 @@ internal static partial class HtmlReader
         // Line breaks in the source mean no more than a blank
         void AddRun(string run)
         {
+            if (preformatted > 0)
+            {
+                text.Append(run.Replace("\r", string.Empty, StringComparison.Ordinal));
+                return;
+            }
+
             foreach (var ch in run)
             {
                 var isBlank = ch is ' ' or '\t' or '\r' or '\n';

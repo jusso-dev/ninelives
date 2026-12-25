@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace NineLives.Core.Services;
+
+internal static partial class HtmlReader
+{
+    /// <summary>Tables whose cells are light and dark, as pictures. A QR code can be put together from them.</summary>
+    public static IEnumerable<Picture> ReadDrawnTables(string html)
+    {
+        const int maxTables = 200;
+        const int maxCells = 100_000;
+        var tables = new List<List<(double X, double Y, double Width, double Height, byte Gray)>>();
+        var open = new Stack<(List<(double X, double Y, double Width, double Height, byte Gray)> Cells, double X, double Y, double RowHeight)>();
+        var count = 0;
+        for (var position = 0; (position = html.IndexOf('<', position)) >= 0 && count < maxCells;)
+        {
+            // Everything else is passed over quickly
+            if (position + 2 >= html.Length || (html[position + 1] | 0x20) is not 't' && (html[position + 1] != '/' || (html[position + 2] | 0x20) is not 't'))
+            {
+                position++;
+                continue;
+            }
+
+            var tag = Tag.Read(html, position + 1, out position);
+            switch (tag.Name)
+            {
+                case "table" when tables.Count < maxTables:
+                    open.Push((new List<(double, double, double, double, byte)>(), 0, 0, 0));
+                    break;
+                case "/table" when open.Count > 0:
+                    tables.Add(open.Pop().Cells);
+                    break;
+                case "tr" when open.TryPop(out var row):
+                    open.Push((row.Cells, 0, row.Y + row.RowHeight, SizeOf(tag, "height") ?? 0));
+                    break;
+                case "td" or "th" when open.TryPop(out var current):
+                    count++;
+                    var width = double.TryParse(tag["colspan"], NumberStyles.None, CultureInfo.InvariantCulture, out var span) && span is > 0 and < 1000 ? span * (SizeOf(tag, "width") is { } all ? all / span : 1) : SizeOf(tag, "width") ?? 1;
+                    var height = SizeOf(tag, "height") ?? (current.RowHeight > 0 ? current.RowHeight : 1);
+                    var color = tag["bgcolor"] ?? BackgroundColor().Match(tag["style"] ?? string.Empty).Groups[1].Value;
+                    current.Cells.Add((current.X, current.Y, width, height, LightnessOf(color)));
+                    open.Push((current.Cells, current.X + width, current.Y, Math.Max(current.RowHeight, height)));
+                    break;
+            }
+        }
+
+        foreach (var cells in tables.Concat(open.Select(t => t.Cells)))
+        {
+            // Without a size of its own, a cell is as high as the others are wide
+            if (CodeDrawing.OfRectangles(cells) is { } picture)
+            {
+                yield return picture;
+            }
+
+            if (cells.Count > 0 && cells.TrueForAll(c => c.Height == cells[0].Height) && cells.Where(c => c.Width > 0).Select(c => c.Width).DefaultIfEmpty(1).Min() is var unit && unit != cells[0].Height &&
+                CodeDrawing.OfRectangles([.. cells.Select(c => (c.X, c.Y / cells[0].Height * unit, c.Width, unit, c.Gray))]) is { } square)
+            {
+                yield return square;
+            }
+        }
+    }
+
+    private static double? SizeOf(Tag tag, string side) =>
+        double.TryParse(tag[side]?.Trim().TrimEnd('p', 'x', 'P', 'X'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) && value is > 0 and < 10_000 ? value
+        : (side == "width" ? WidthInStyle() : HeightInStyle()).Match(tag["style"] ?? string.Empty) is { Success: true } style && double.TryParse(style.Groups[1].Value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value) && value is > 0 and < 10_000 ? value
+        : null;
+
+    [GeneratedRegex(@"(?:^|[;\s])width\s{0,5}:\s{0,5}([0-9.]{1,8})px", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WidthInStyle();
+
+    [GeneratedRegex(@"(?:^|[;\s])height\s{0,5}:\s{0,5}([0-9.]{1,8})px", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HeightInStyle();
+
+    private static byte LightnessOf(string color)
+    {
+        color = color.Trim().TrimStart('#').ToLowerInvariant();
+        if (color == "black")
+        {
+            return 0;
+        }
+
+        if (ColorNumbers().Match(color) is { Success: true } numbers)
+        {
+            return Picture.Lightness(Channel(1), Channel(2), Channel(3));
+            int Channel(int number) => Math.Min(255, int.Parse(numbers.Groups[number].Value, NumberStyles.None, CultureInfo.InvariantCulture));
+        }
+
+        color = color.Length == 3 ? $"{color[0]}{color[0]}{color[1]}{color[1]}{color[2]}{color[2]}" : color;
+        return color.Length == 6 && int.TryParse(color, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value) ? Picture.Lightness(value >> 16, (value >> 8) & 255, value & 255) : (byte)255;
+    }
+
+    [GeneratedRegex(@"\bbackground(?:-color)?\s{0,5}:\s{0,5}(#[0-9a-f]{3,8}|[a-z]{3,20}(?:\([^)]{1,60}\))?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BackgroundColor();
+
+    [GeneratedRegex(@"^rgba?\(\s{0,5}(\d{1,3})\s{0,5}[, ]\s{0,5}(\d{1,3})\s{0,5}[, ]\s{0,5}(\d{1,3})", RegexOptions.CultureInvariant)]
+    private static partial Regex ColorNumbers();
+}
