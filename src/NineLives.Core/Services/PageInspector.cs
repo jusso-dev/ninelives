@@ -87,7 +87,7 @@ internal static partial class PageInspector
         if (page.AsksForPassword)
         {
             var brand = BrandImpersonation.FindInDisplayName(title, site);
-            var copiesMicrosoft = !WellKnownDomains.Contains(address.SafeHost()) &&
+            var copiesMicrosoft = !WellKnownDomains.HasOnlyOwnContent(address.SafeHost()) &&
                 (html.Contains("aadcdn.ms", StringComparison.OrdinalIgnoreCase) ||
                  (title.Equals("Sign in to your account", StringComparison.OrdinalIgnoreCase) && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase)));
             if (copiesMicrosoft)
@@ -108,8 +108,13 @@ internal static partial class PageInspector
             string HostOf(string target) => Uri.TryCreate(address, target, out var uri) && uri.Scheme is "http" or "https" or "ws" or "wss" ? uri.SafeHost() : string.Empty;
             bool IsElsewhere(string host) => host.Length > 0 && PhishingInspector.GetRegistrableDomain(host) != site;
             var recipient = page.FormTargets.Concat(ScriptedForm().Matches(html).Select(m => BrowserAddress.Normalize(m.Groups[1].Value))).Select(HostOf).FirstOrDefault(IsElsewhere);
-            var isKnown = recipient is not null && WellKnownDomains.Contains(recipient);
-            if (recipient is not null && !isKnown)
+            var isKnown = recipient is not null && WellKnownDomains.HasOnlyOwnContent(recipient);
+            if (recipient is not null && !isKnown && PublicSuffixes.HaveSameHoster(recipient, address.SafeHost()))
+            {
+                // Often the other half of the same application
+                findings.Add($"The page sends what is entered to another site at the same hoster, '{recipient}'.");
+            }
+            else if (recipient is not null && !isKnown)
             {
                 Count(25, $"The page sends what is entered to another site, '{recipient}'.");
             }
@@ -124,7 +129,7 @@ internal static partial class PageInspector
             else if (address.IsFile && !isKnown && (html.Contains("<script", StringComparison.OrdinalIgnoreCase) || EventHandler().IsMatch(html)))
             {
                 // On a site, scripts talk to many others. A file that someone sent has little reason to ask for a password at all.
-                var other = ScriptedRequest().Matches(html).Select(m => HostOf(BrowserAddress.Normalize(m.Groups[1].Value))).FirstOrDefault(host => IsElsewhere(host) && !WellKnownDomains.Contains(host));
+                var other = ScriptedRequest().Matches(html).Select(m => HostOf(BrowserAddress.Normalize(m.Groups[1].Value))).FirstOrDefault(host => IsElsewhere(host) && !WellKnownDomains.HasOnlyOwnContent(host));
                 if (other is not null)
                 {
                     Count(25, $"A script on the page sends something to another site, '{other}', and the page asks for a password.");
@@ -156,7 +161,7 @@ internal static partial class PageInspector
 
         // Applications draw themselves with scripts, and so do phishing kits and the checks in front of them
         var needsScripts = visible <= MaxEmptyPageText && !page.AsksForPassword && score == 0 &&
-            html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.Contains(address.SafeHost());
+            html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.HasOnlyOwnContent(address.SafeHost());
         return new PageEvidence(score, findings, page.Refresh ?? redirect, needsScripts
             ? $"The page shows next to nothing without its scripts, which were not run, so what a visitor sees {AnalysisGap.Marker}."
             : null)
@@ -223,7 +228,7 @@ internal static partial class PageInspector
     private static partial Regex ScriptedForm();
 
     /// <summary>An address in the call of a function that sends something.</summary>
-    [GeneratedRegex(@"(?:(?:\b(?:fetch|sendBeacon|WebSocket|EventSource|axios(?:\.\w{1,10})?|jQuery\.(?:post|get|ajax))|\$\.(?:post|get|ajax|getJSON))\s*\(\s*|\.open\(\s*[""'`]\w{3,7}[""'`]\s*,\s*|\burl\s*:\s*|\bnew Image\b[^;{}]{0,100}?\.src\s*=\s*)[""'`]((?:https?:|wss?:|[\\/]{2})[^""'`\s]{4,2000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?:\b(?:fetch|sendBeacon|WebSocket|EventSource|axios(?:\.\w{1,10})?|jQuery\.(?:post|get|ajax))|\$\.(?:post|get|ajax|getJSON))\s*\(\s*|\.open\(\s*[""'`]\w{3,7}[""'`]\s*,\s*|\burl\s*:\s*|\bnew Image\b[^{}]{0,100}?\.src\s*=\s*)[""'`]((?:https?:|wss?:|[\\/]{2})[^""'`\s]{4,2000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScriptedRequest();
 
     [GeneratedRegex(@"api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

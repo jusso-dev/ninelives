@@ -1,4 +1,5 @@
 using System.Formats.Asn1;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -68,7 +69,16 @@ internal static partial class SignedFile
             }
             else
             {
-                Open(file, out var signed);
+                var inside = Open(file, out var signed);
+                inside.ReadObjectIdentifier();
+                if (inside.HasData)
+                {
+                    var value = inside.ReadSequence(Explicit);
+                    value.ReadEncodedValue();
+                    value.ThrowIfNotEmpty();
+                    inside.ThrowIfNotEmpty();
+                }
+
                 foreach (var tag in new[] { Explicit, Second })
                 {
                     if (signed.HasData && signed.PeekTag().HasSameClassAndValue(tag))
@@ -127,13 +137,19 @@ internal static partial class SignedFile
     /// <summary>True when there is more text next to the content than any certificate has. It could be a page that some program shows.</summary>
     public static bool HasOtherText(byte[] file, string type)
     {
-        var rest = file.AsSpan();
+        var contentStart = 0;
+        var contentEnd = 0;
         if (type == Signature)
         {
             try
             {
-                Open(new AsnReader(file, AsnEncodingRules.BER).ReadSequence(), out var signed);
-                rest = signed.HasData ? file.AsSpan(file.Length - Math.Min(file.Length, Remaining(signed))) : [];
+                var inside = Open(new AsnReader(file, AsnEncodingRules.BER).ReadSequence(), out _);
+                inside.ReadObjectIdentifier();
+                if (inside.HasData && MemoryMarshal.TryGetArray(inside.ReadSequence(Explicit).PeekEncodedValue(), out var content))
+                {
+                    // Read as a file of its own
+                    (contentStart, contentEnd) = (content.Offset, content.Offset + content.Count);
+                }
             }
             catch (AsnContentException)
             {
@@ -142,9 +158,10 @@ internal static partial class SignedFile
         }
 
         var run = 0;
-        foreach (var value in rest)
+        for (var i = 0; i < file.Length; i++)
         {
-            run = value is >= 0x20 and <= 0x7E or (byte)'\r' or (byte)'\n' or (byte)'\t' ? run + 1 : 0;
+            i = i == contentStart ? contentEnd : i;
+            run = i < file.Length && file[i] is >= 0x20 and <= 0x7E or (byte)'\r' or (byte)'\n' or (byte)'\t' ? run + 1 : 0;
             if (run > MaxText)
             {
                 return true;
@@ -152,19 +169,6 @@ internal static partial class SignedFile
         }
 
         return false;
-    }
-
-    private static int Remaining(AsnReader reader)
-    {
-        const int maxEnd = 32;
-        var length = 0;
-        var copy = reader.Clone();
-        while (copy.HasData)
-        {
-            length += copy.ReadEncodedValue().Length;
-        }
-
-        return length + maxEnd;
     }
 
     /// <summary>Returns what is signed. The certificates and the signatures follow in the other reader.</summary>

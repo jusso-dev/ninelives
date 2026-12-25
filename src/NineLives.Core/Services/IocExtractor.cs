@@ -96,7 +96,7 @@ public sealed partial class IocExtractor : IIocExtractor
         result = DefangedProtocol().Replace(result, match => match.Value[0] is 'f' or 'F' ? "ftp" : $"http{match.Groups[1].Value.ToLowerInvariant()}");
         result = TurnedSlashes().Replace(result, match => match.Value.Replace('\\', '/'));
         result = result.Contains(@":\/\/", StringComparison.Ordinal) ? result.Replace(@"\/", "/", StringComparison.Ordinal) : result;
-        result = HostWithOtherDots().Replace(result, host => OtherDot().Replace(host.Value, "."));
+        result = HostWithOtherDots().Replace(result, host => host.Value.Contains(" DOT ", StringComparison.Ordinal) && host.Value.Contains('.', StringComparison.Ordinal) ? host.Value : OtherDot().Replace(host.Value, "."));
         return AnyHost().Replace(result, string.Empty);
     }
 
@@ -216,7 +216,7 @@ public sealed partial class IocExtractor : IIocExtractor
             {
                 // Queries and patterns write a dot like this. Anything else is a sign of the text around the address, such as "\n".
                 cleaned = cleaned.Replace(@"\.", ".", StringComparison.Ordinal);
-                cleaned = cleaned.IndexOf('\\', StringComparison.Ordinal) is var end and >= 0 ? cleaned[..end] : cleaned;
+                cleaned = SignOfTheText().Match(cleaned) is { Success: true } sign ? cleaned[..sign.Index] : cleaned.Replace('\\', '/');
             }
 
             cleaned = EndInCertificate().Replace(cleaned, string.Empty);
@@ -458,6 +458,10 @@ public sealed partial class IocExtractor : IIocExtractor
     /// </summary>
     [GeneratedRegex(@"https?://(?:[^\s<>""'`()\]\},;|h]|h(?!ttps?://)|(?<=[^A-Za-z0-9.])h|\([^\s<>""'`()]{0,200}\)|\(|\|(?!https?:))+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UrlRegex();
+
+    /// <summary>Behind a backslash, these stand for something else in JSON, in scripts and in invitations.</summary>
+    [GeneratedRegex(@"\\(?:[nNrt0""'\\,;]|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})", RegexOptions.CultureInvariant)]
+    private static partial Regex SignOfTheText();
 
     /// <summary>The next byte behind an address in a certificate looks like a zero.</summary>
     [GeneratedRegex(@"(?<=\.(?:crl|crt|cer|p7c))0\S{0,2}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

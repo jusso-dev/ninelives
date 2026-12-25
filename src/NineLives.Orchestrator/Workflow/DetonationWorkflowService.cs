@@ -1142,7 +1142,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             .Select(ioc =>
             {
                 var host = Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) ? uri.SafeHost() : string.Empty;
-                return (ioc.Value, Rank: (hosts.Add(host) ? 0 : 1) + (WellKnownDomains.Contains(host) ? 2 : 0));
+                return (ioc.Value, Rank: (hosts.Add(host) ? 0 : 1) + (WellKnownDomains.HasOnlyOwnContent(host) ? 2 : 0));
             })
             .ToList();
 

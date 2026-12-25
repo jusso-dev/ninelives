@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
@@ -6,7 +7,7 @@ namespace NineLives.Core.Services;
 /// Shared platforms that attackers abuse but that a tenant also depends on. They are never blocked as a whole
 /// domain and never used alone as a hunting term, because every user in the tenant would match.
 /// </summary>
-public static class WellKnownDomains
+public static partial class WellKnownDomains
 {
     private static readonly FrozenSet<string> Roots = FrozenSet.ToFrozenSet(
     [
@@ -27,6 +28,15 @@ public static class WellKnownDomains
         "bit.ly", "wikipedia.org"
     ], StringComparer.OrdinalIgnoreCase);
 
+    // Anyone can put pages, files and programs there, and phishing pages often are
+    private static readonly FrozenSet<string> Hosters = FrozenSet.ToFrozenSet(
+    [
+        "azurewebsites.net", "azurefd.net", "azureedge.net", "core.windows.net", "cloudapp.azure.com", "onmicrosoft.com", "sharepoint.com", "onedrive.com",
+        "googleapis.com", "googleusercontent.com", "docs.google.com", "drive.google.com", "script.google.com", "sites.google.com",
+        "amazonaws.com", "cloudfront.net", "workers.dev", "pages.dev", "akamai.net", "akamaihd.net", "akamaiedge.net", "fastly.net", "jsdelivr.net",
+        "github.com", "github.io", "githubusercontent.com", "gitlab.com", "dropbox.com", "box.com", "bit.ly"
+    ], StringComparer.OrdinalIgnoreCase);
+
     // Named in almost every document, web page and signed program: XML schemas and certificate authorities
     private static readonly FrozenSet<string> Infrastructure = FrozenSet.ToFrozenSet(
     [
@@ -36,7 +46,14 @@ public static class WellKnownDomains
         "globalsign.com", "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org", "digicert.com"
     ], StringComparer.OrdinalIgnoreCase);
 
-    public static bool Contains(string host) => IsWithin(host, Roots) || IsInfrastructure(host);
+    /// <summary>True for a site that many use. The part of a platform that belongs to one customer, such as "contoso.pages.dev", is none.</summary>
+    public static bool Contains(string host) => (IsWithin(host, Roots) && !IsSiteOfCustomer(host)) || IsInfrastructure(host);
+
+    /// <summary>True for a site that many use and whose owner answers for what is there.</summary>
+    public static bool HasOnlyOwnContent(string host) => Contains(host) && !IsWithin(host, Hosters);
+
+    /// <summary>True for a site whose first part was chosen by a customer of the platform.</summary>
+    public static bool IsSiteOfCustomer(string host) => SiteOfCustomer().IsMatch(host);
 
     /// <summary>True for hosts whose presence in a file says nothing about what the file does.</summary>
     public static bool IsInfrastructure(string host) => IsWithin(host, Infrastructure);
@@ -53,4 +70,8 @@ public static class WellKnownDomains
                    (normalized.Length == root.Length || normalized[^(root.Length + 1)] == '.');
         });
     }
+
+    [GeneratedRegex(@"[\w-]\.(?:pages\.dev|workers\.dev|github\.io|azurewebsites\.net|azurefd\.net|cloudfront\.net|onmicrosoft\.com|zendesk\.com|service-now\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net|s3(?:-[\w-]{1,40})?(?:\.[\w-]{1,40}){0,2}\.amazonaws\.com)\.?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SiteOfCustomer();
 }

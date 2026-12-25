@@ -24,6 +24,9 @@ internal static partial class WindowsFile
     private const int MaxShown = 300;
 
     // SharePoint and Power BI write such files themselves when someone exports a list or a report
+    // Explorer shows these with the account of the person who works there
+    private static readonly string[] FoldersOfMicrosoft = ["sharepoint.com", "onedrive.com"];
+
     private static readonly string[] QueriesOfMicrosoft = ["login.microsoftonline.com", "login.windows.net", "analysis.windows.net", "powerbi.com", "sharepoint.com"];
 
     public static bool Is(string type) => type is RemoteDesktop or Registry or Query or Table or Sylk or Settings;
@@ -211,7 +214,7 @@ internal static partial class WindowsFile
         var opensShare = NetworkShare.Add(
             NetworkShare.InText().Matches(values ?? text).Select(m => m.Value).Concat((values ?? SettingName().Replace(text, "\n")).Split('\n').Select(v => v.TrimStart(' ', '\t', '@', '"')).Where(v => v.StartsWith("//", StringComparison.Ordinal))),
             budget.OwnDomains, listing);
-        var web = WebAddress().Matches(values ?? text).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.Contains(uri.SafeHost())).Take(MaxListed).ToList();
+        var web = WebAddress().Matches(values ?? text).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.HasOnlyOwnContent(uri.SafeHost()) && !WellKnownDomains.IsWithin(uri.SafeHost(), FoldersOfMicrosoft)).Take(MaxListed).ToList();
         if (extension is ".library-ms" or ".searchconnector-ms" or ".search-ms")
         {
             // Explorer shows the files of the attacker as if they were in a folder of this computer

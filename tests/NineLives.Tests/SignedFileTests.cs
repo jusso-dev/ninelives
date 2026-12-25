@@ -133,6 +133,11 @@ public sealed class SignedFileTests
 
         Assert.Equal(ThreatVerdict.Suspicious, Analyzer.Analyze("a.p7s", With(words)).Verdict);
         Assert.Contains(Analyzer.Analyze("invoice.doc", With(page)).Findings, f => f.Contains("more text than one needs") && AnalysisGap.IsIn(f));
+
+        // Between the parts, where nobody looks
+        var signature = Signed("x");
+        var end = signature.AsSpan().IndexOf("\u0004\u0001x"u8) + 3;
+        Assert.NotEqual(ThreatVerdict.Benign, Analyzer.Analyze("invoice.doc", [.. signature.AsSpan(0, end), .. Element(4, page), .. signature.AsSpan(end)]).Verdict);
         Assert.Contains(Analyzer.Analyze("a.rar", With(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", "archive-5.rar")))).Attachments!, a => a.FileName == "a.txt");
     }
 

@@ -107,19 +107,77 @@ internal static partial class ScriptCommands
 
         if (language == ScriptLanguage.PowerShell)
         {
-            var rest = new StringBuilder();
-            var at = 0;
-            while (script.IndexOf("<#", at, StringComparison.Ordinal) is var start and >= 0 && script.IndexOf("#>", start, StringComparison.Ordinal) is var end and >= 0)
-            {
-                rest.Append(script, at, start - at).Append('\n');
-                at = end + 2;
-            }
-
-            script = rest.Append(script, at, script.Length - at).ToString();
+            return WithoutPowerShellComments(script);
         }
 
         return string.Join('\n', script.Split('\n').Where(line => !line.AsSpan().TrimStart(" \t@").StartsWith(comment, StringComparison.OrdinalIgnoreCase) ||
             line.StartsWith("#!", StringComparison.Ordinal) || (language == ScriptLanguage.Batch && line.AsSpan().ContainsAny('&', '|'))));
+    }
+
+    /// <summary>
+    /// Here, a comment can have several lines, and what begins one can be in a text or in another comment. So the script is
+    /// read from the beginning.
+    /// </summary>
+    private static string WithoutPowerShellComments(string script)
+    {
+        var rest = new StringBuilder(script.Length);
+        for (var at = 0; at < script.Length;)
+        {
+            var next = script.AsSpan(at).IndexOfAny('#', '"', '\'');
+            rest.Append(script, at, next < 0 ? script.Length - at : next);
+            if (next < 0)
+            {
+                break;
+            }
+
+            at += next;
+            var sign = script[at];
+            var before = at > 0 ? script[at - 1] : '\n';
+            int end;
+            if (sign == '#')
+            {
+                if (before == '<')
+                {
+                    end = script.IndexOf("#>", at + 1, StringComparison.Ordinal);
+                    at = end < 0 ? script.Length : end + 2;
+                    rest.Append(' ');
+                }
+                else if (char.IsWhiteSpace(before) || before is ';' or '(' or ')' or '{' or '}' or '|' or '&')
+                {
+                    end = script.IndexOf('\n', at);
+                    at = end < 0 ? script.Length : end;
+                }
+                else
+                {
+                    // In the middle of a word
+                    rest.Append(sign);
+                    at++;
+                }
+
+                continue;
+            }
+
+            // A text that begins with "@" ends in a line of its own, and any other one with the same sign that is not doubled
+            if (before == '@' && at + 1 < script.Length && script[at + 1] is '\r' or '\n')
+            {
+                end = script.IndexOf($"\n{sign}@", at, StringComparison.Ordinal) is var last and >= 0 ? last + 3 : script.Length;
+            }
+            else
+            {
+                end = at + 1;
+                while (end < script.Length && (script[end] != sign || (end + 1 < script.Length && script[end + 1] == sign)))
+                {
+                    end += script[end] == sign || (script[end] == '`' && sign == '"') ? 2 : 1;
+                }
+
+                end = Math.Min(end + 1, script.Length);
+            }
+
+            rest.Append(script, at, end - at);
+            at = end;
+        }
+
+        return rest.ToString();
     }
 
     /// <summary>Tries a pattern exactly where one of its words is. Anywhere else, it would only take time.</summary>
@@ -159,26 +217,40 @@ internal static partial class ScriptCommands
     private static List<string> FindStarted(List<Match> downloads, string text, ref bool isComplete)
     {
         const int maxFront = 60;
+        const int minName = 3;
         var found = new List<string>();
-        var usesLeft = 20_000;
+        var names = new List<(string Name, Match Download)>();
         foreach (var download in downloads)
         {
             // The address of a file ends with the name that it gets
             var file = download.Groups["file"].Value;
-            file = file[(file.LastIndexOfAny(['/', '\\']) + 1)..] is { Length: > 2 } name ? name : file;
-            var at = download.Index + download.Length;
-            for (; usesLeft > 0 && text.IndexOf(file, at, StringComparison.OrdinalIgnoreCase) is var next and >= 0; usesLeft--, at = next + file.Length)
+            names.Add((file[(file.LastIndexOfAny(['/', '\\']) + 1)..] is { Length: >= minName } name ? name : file, download));
+        }
+
+        if (names.Count == 0)
+        {
+            return found;
+        }
+
+        // All at once, because each search on its own takes as long as the script
+        var search = SearchValues.Create([.. names.Select(n => n.Name)], StringComparison.OrdinalIgnoreCase);
+        var usesLeft = 20_000;
+        for (var at = downloads.Min(d => d.Index); usesLeft > 0 && names.Count > 0 && text.AsSpan(at).IndexOfAny(search) is var next and >= 0; usesLeft--)
+        {
+            // A command begins a line or is right in front of the file
+            at += next;
+            var line = text.AsSpan(Math.Max(0, at - maxFront), Math.Min(maxFront, at));
+            line = line[(line.LastIndexOf('\n') + 1)..];
+            if (Starts().IsMatch(line))
             {
-                // A command begins a line or is right in front of the file
-                var line = text.AsSpan(Math.Max(0, next - maxFront), Math.Min(maxFront, next));
-                line = line[(line.LastIndexOf('\n') + 1)..];
-                var isWhole = next + file.Length >= text.Length || !char.IsLetterOrDigit(text[next + file.Length]);
-                if (isWhole && Starts().IsMatch(line))
+                foreach (var use in names.Where(n => n.Download.Index + n.Download.Length <= at && text.AsSpan(at).StartsWith(n.Name, StringComparison.OrdinalIgnoreCase) && (at + n.Name.Length >= text.Length || !char.IsLetterOrDigit(text[at + n.Name.Length]))).ToList())
                 {
-                    found.Add($"{download.Value.Trim()} ... {line.ToString().Trim()}{file}");
-                    break;
+                    found.Add($"{use.Download.Value.Trim()} ... {line.ToString().Trim()}{use.Name}");
+                    names.Remove(use);
                 }
             }
+
+            at++;
         }
 
         isComplete &= usesLeft > 0;
@@ -200,8 +272,8 @@ internal static partial class ScriptCommands
     private static partial Regex SeparatedArgument();
 
     private static readonly SearchValues<string> LoadingWords = SearchValues.Create(
-        ["mshta", "regsvr32", "msiexec", "rundll32", "cscript", "wscript", "cmstp", "msbuild", "installutil", "odbcconf", "certutil", "bitsadmin", "hh ", "hh.exe", "wmic", "regasm", "regsvcs", "pcalua", "irm ", "iwr ", "curl", "wget",
-         "Invoke-", "Download", "iex", "[scriptblock]", "Assembly]", "eval", "source <", "sh -c", "sh <", "powershell", "pwsh", "forfiles", "conhost", "ssh", "finger", "Win32_Process", ".ShellExecute", "ADODB.Stream"],
+        ["mshta", "regsvr32", "msiexec", "rundll32", "cscript", "wscript", "cmstp", "msbuild", "installutil", "odbcconf", "certutil", "bitsadmin", "hh ", "hh\"", "hh.exe", "wmic", "regasm", "regsvcs", "pcalua", "irm ", "iwr ", "curl", "wget",
+         "Invoke-", "Download", "iex", "[scriptblock]", "Assembly]", "eval", "source ", ". <(", ". $(", "sh -", "sh <", "powershell", "pwsh", "forfiles", "conhost", "control ", "control.exe", "ssh", "finger", "Win32_Process", ".ShellExecute", "ADODB.Stream"],
         StringComparison.OrdinalIgnoreCase);
 
     private static readonly SearchValues<string> DownloadWords = SearchValues.Create(["curl", "wget", "irm ", "iwr ", "Invoke-", "Start-BitsTransfer", "DownloadFile", "URLDownloadToFile"], StringComparison.OrdinalIgnoreCase);
@@ -211,11 +283,13 @@ internal static partial class ScriptCommands
     /// variable, and tools that start another program without need.
     /// </summary>
     [GeneratedRegex(@"\G(?:(?<![\w\-.])(?:mshta|regsvr32|msiexec|rundll32|cscript|wscript|cmstp|msbuild|installutil|odbcconf|certutil|bitsadmin|hh|wmic|regasm|regsvcs|pcalua)(?:\.exe)?(?![\w\-:])[^\r\n]{0,300}?\b(?:https?|javascript|vbscript):[^\r\n]{0,100}" +
-        @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?\| ?(?:& ?)?(?:sudo )?(?:(?:iex|Invoke-Expression|cmd|sh|bash|zsh|powershell|pwsh|osascript)\b|(?:python3?|perl|ruby|node)(?: -)?(?= ?(?:$|[\r\n;&|)""'])))" +
-        @"|(?:\b(?:iex|Invoke-Expression)\b|\[scriptblock\]::Create|Assembly\]::Load\w*|\beval [""']?(?:\$\(|`)|\bsource <\(|\b(?:ba|z)?sh (?:-c [""']?(?:\$\(|`)|<\())[^\r\n]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
+        @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?\| ?(?:& ?)?(?:sudo (?:-\w+ ){0,3})?(?:env )?(?:/(?:usr/(?:local/)?)?bin/)?(?:(?:iex|Invoke-Expression|cmd|(?:ba|z|da|k|a)?sh|powershell|pwsh|osascript)\b|(?:python[\d.]*|perl|ruby|node|php)\b(?! ?(?:-m (?:json|pprint|csv|xml)\b|-[a-zA-Z]*[cepn]\b(?![^\r\n]{0,300}\b(?:exec|eval|system|compile)\b))))" +
+        @"|(?:\b(?:iex|Invoke-Expression)\b|\[scriptblock\]::Create|Assembly\]::Load\w*)[^\r\n]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
+        @"|(?:\b(?:eval|source)\b[^\r\n;&|]{0,60}?|(?<![^\s;&|])\. |\b(?:ba|z|da|k|a)?sh (?:-\w+ ){0,3}(?:-\w*c\b[^\r\n]{0,100}?)?)(?:\$\(|`|<\()[^\r\n]{0,30}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
         @"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]{0,300}?[ ""'][\-/\u2013-\u2015]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?)?)?[: ][""']?(?:[A-Za-z0-9+/=]{12,}|[$%!(]\S[^\r\n]{0,60})" +
-        @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|\bconhost(?:\.exe)? (?:--headless\b|[^\r\n]{0,60}?(?:\.exe\b|\bcmd\b|\bpowershell\b|\bpwsh\b|\bmshta\b))[^\r\n]{0,60}" +
-        @"|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command[= ](?>[""']?)(?!(?:/usr/bin/)?(?:ssh|nc|ncat|connect|corkscrew|cloudflared|aws|gcloud|none)\b)[^\r\n]{1,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
+        @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|\bconhost(?:\.exe)? (?:--headless\b|[A-Za-z%$""'])[^\r\n]{0,60}" +
+        @"|(?<![\w\-.])control(?:\.exe)? ?[""']?(?:https?:|\\\\)[^\r\n]{0,100}" +
+        @"|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command[= ](?>[""']?)(?!(?:/usr/bin/)?(?:ssh|nc|ncat|connect|corkscrew|cloudflared|aws|gcloud|none)\b(?![^\r\n]*[;&|]))[^\r\n]{1,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
         @"|\bcmstp(?:\.exe)?\b[^\r\n]{0,200}?\.inf\b|\binstallutil(?:\.exe)?\b[^\r\n]{0,200}? /u\b[^\r\n]{0,60}|\bfinger(?:\.exe)? [^\r\n]{0,200}?\|[^\r\n]{0,60}|\bregsvr32(?:\.exe)?\b[^\r\n]{0,200}? /i:[^\r\n]{0,60}" +
         @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Loading();

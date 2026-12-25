@@ -265,10 +265,21 @@ internal static class PublicSuffixes
     // Everything under these countries
     private static readonly FrozenSet<string> Countries = FrozenSet.ToFrozenSet(["ck", "er", "fk", "jm", "mm", "np", "pg"], StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> Known = $"{OfRegistries} {OfHosters}".Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Select(group => group.Split(':'))
-        .SelectMany(group => group[1].Split(',').Select(name => $"{name}.{group[0]}")).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string> Registries = Read(OfRegistries);
+    private static readonly FrozenSet<string> Hosters = Read($"{OfHosters} com:onmicrosoft");
 
     /// <param name="name">Two parts with a dot between them.</param>
-    public static bool Contains(string name) => Known.Contains(name) || Countries.Contains(name[(name.LastIndexOf('.') + 1)..]);
+    public static bool Contains(string name) => Registries.Contains(name) || Hosters.Contains(name) || Countries.Contains(name[(name.LastIndexOf('.') + 1)..]);
+
+    /// <summary>True for a site that a hoster has given its name, such as "contoso.pages.dev".</summary>
+    public static bool IsOfHoster(string host) => EndingOf(host) is { } ending && Hosters.Contains(ending);
+
+    /// <summary>True when both sites are at the same hoster, where one customer can have several.</summary>
+    public static bool HaveSameHoster(string host, string other) => IsOfHoster(host) && string.Equals(EndingOf(host), EndingOf(other), StringComparison.OrdinalIgnoreCase);
+
+    private static string? EndingOf(string host) => host.LastIndexOf('.') is var last and > 0 && host.LastIndexOf('.', last - 1) is var start and > 0 ? host[(start + 1)..] : null;
+
+    private static FrozenSet<string> Read(string groups) => groups.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Select(group => group.Split(':'))
+        .SelectMany(group => group[1].Split(',').Select(name => $"{name}.{group[0]}")).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 }

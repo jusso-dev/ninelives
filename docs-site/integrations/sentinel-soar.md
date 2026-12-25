@@ -116,7 +116,7 @@ These are never published, whatever the evidence:
 
 - your domains in `Defender__ProtectedDomains` (this applies even when Defender is disabled) and the NineLives portal
 - private and reserved addresses, and public DNS resolvers
-- whole shared platforms such as `microsoft.com`; a specific page on one can be
+- whole shared platforms such as `microsoft.com`; a specific page on one can be, and so can the site of one customer, such as `contoso-login.pages.dev`
 - email addresses, because NineLives cannot tell a sender from a recipient
 - anything from a case closed as a false or benign positive
 

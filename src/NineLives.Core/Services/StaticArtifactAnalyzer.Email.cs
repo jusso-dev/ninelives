@@ -215,8 +215,11 @@ public sealed partial class StaticArtifactAnalyzer
         var root = PhishingInspector.GetRegistrableDomain(domain);
         var namedAddress = EmailAddress().Match(sender.Name).Value;
         var match = BrandImpersonation.Find(domain, root, string.Empty, brands);
+
+        // One letter turns shorter names into ordinary words, such as "health" and "healthy"
+        const int minNameToImitate = 7;
         var imitated = BrandImpersonation.FindInDisplayName(sender.Name, root)
-            ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || match is { IsOwn: true, Match: BrandMatch.Typo } ? match.Brand : null)
+            ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || (match is { IsOwn: true, Match: BrandMatch.Typo } && match.Brand.IndexOf('.', StringComparison.Ordinal) >= minNameToImitate) ? match.Brand : null)
             ?? (namedAddress.Length > 0 && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
         {

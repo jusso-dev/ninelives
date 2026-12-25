@@ -51,7 +51,7 @@ Only the Defender products your tenant is licensed for can be searched. Shared p
 - Every request is recorded in the audit ledger as `defender.indicator.block`, with the reason and the result.
 - To remove a block early, open **Settings > Endpoints > Indicators** in the Microsoft Defender portal.
 
-NineLives refuses to block your protected domains, its own portal, private addresses, public DNS resolvers, and whole shared platforms such as `microsoft.com` or `github.com`. A specific URL on a shared platform can be blocked. If any selected value is refused, nothing is blocked.
+NineLives refuses to block your protected domains, its own portal, private addresses, public DNS resolvers, and whole shared platforms such as `microsoft.com` or `pages.dev`. A specific URL on a shared platform can be blocked, and so can the site of one customer, such as `contoso-login.pages.dev`. If any selected value is refused, nothing is blocked.
 
 Automation cannot block. `SoarAutomation` can search but does not hold `defender:block`.
 
