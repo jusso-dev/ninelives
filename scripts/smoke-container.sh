@@ -128,8 +128,10 @@ RESTORED="http://$(docker port "$ID-restored" 8080/tcp | head -1)"
 for _ in $(seq 1 40); do curl -sf -o /dev/null "$RESTORED/healthz" && break; sleep 0.5; done
 curl -sf "${AUTH[@]}" "$RESTORED/api/v1/chambers/$CHAMBER" | grep -q '"status":"Burned"' || fail "restored data is missing"
 curl -sf "${AUTH[@]}" "$RESTORED/api/v1/audit/verify" | grep -q '"isValid":true' || fail "restored audit chain is invalid"
+if "${RESTORE[@]}" /backup/backup.db >/dev/null 2>&1; then fail "replaced the database of a running container"; fi
+curl -sf "${AUTH[@]}" "$RESTORED/api/v1/audit/verify" | grep -q '"isValid":true' || fail "the refused restore has changed something"
 docker rm -f "$ID-restored" >/dev/null
-pass "backs up while running and restores into an empty volume"
+pass "backs up while running, restores into an empty volume, and refuses to replace a database in use"
 
 # --- Production Caddyfile -------------------------------------------------------------------------------------
 # Copied rather than mounted, because the Docker context may be another machine.
