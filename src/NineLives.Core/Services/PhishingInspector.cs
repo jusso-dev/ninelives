@@ -33,22 +33,17 @@ public sealed class PhishingInspector : IPhishingInspector
         "login", "signin", "verify", "oauth", "mfa", "token", "password", "sso"
     ];
 
-    private static readonly FrozenSet<string> MultiPartPublicSuffixes = FrozenSet.ToFrozenSet(
-    [
-        "co.uk", "org.uk", "gov.uk", "ac.uk",
-        "com.au", "net.au", "org.au", "gov.au", "edu.au",
-        "co.nz", "co.jp", "ne.jp", "or.jp",
-        "com.br", "com.mx", "com.sg", "com.hk", "co.in", "co.za"
-    ], StringComparer.OrdinalIgnoreCase);
-
     private readonly ISsrfGuard _ssrfGuard;
     private readonly AnswerReader _answers;
+    private readonly IReadOnlyList<Brand> _brands;
     private readonly Func<TlsCaptureState, List<string>, HttpMessageHandler>? _customHandlerFactory;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolveHost = Dns.GetHostAddressesAsync;
 
     /// <param name="analyzer">For files that a link downloads. Without one, they are reported as not analysed.</param>
-    public PhishingInspector(ISsrfGuard ssrfGuard, IStaticArtifactAnalyzer? analyzer = null)
+    /// <param name="ownDomains">The domains of the organisation, whose name attackers imitate first of all.</param>
+    public PhishingInspector(ISsrfGuard ssrfGuard, IStaticArtifactAnalyzer? analyzer = null, IReadOnlyCollection<string>? ownDomains = null)
     {
+        _brands = BrandImpersonation.WithNamesOf(ownDomains ?? []);
         _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
         _answers = new AnswerReader(analyzer);
     }
@@ -412,7 +407,7 @@ public sealed class PhishingInspector : IPhishingInspector
             or HttpStatusCode.PermanentRedirect;
     }
 
-    private static (bool IsPunycode, int RiskScore, ThreatVerdict Verdict) EvaluateHeuristics(
+    private (bool IsPunycode, int RiskScore, ThreatVerdict Verdict) EvaluateHeuristics(
         string originalUrl,
         string? finalUrl,
         IReadOnlyList<string> redirectChain,
@@ -450,7 +445,7 @@ public sealed class PhishingInspector : IPhishingInspector
         var idn = new IdnMapping();
         var flaggedPunycode = false;
         var flaggedSuspiciousTld = false;
-        var strongestBrandMatch = BrandMatch.None;
+        var pointsForName = 0;
         var flaggedExcessiveStructure = false;
         var flaggedIpLiteral = false;
         var flaggedNonHttpsOrBadTls = false;
@@ -503,17 +498,19 @@ public sealed class PhishingInspector : IPhishingInspector
                     findings.Add($"Suspicious high-abuse TLD '.{tld}' detected on host '{asciiHost}'.");
                 }
 
-                // 4. Brand impersonation on a site the brand does not own (+10 in the path, +30 in the host, +45 look-alike)
-                var (brandMatch, brand) = BrandImpersonation.Find(ToUnicodeHost(idn, asciiHost), GetRegistrableDomain(asciiHost), uri.AbsolutePath);
-                if (brandMatch > strongestBrandMatch)
+                // 4. A name in the host or the path that belongs to someone else
+                var match = BrandImpersonation.Find(ToUnicodeHost(idn, asciiHost), GetRegistrableDomain(asciiHost), uri.AbsolutePath, _brands);
+                if (match.Points > pointsForName)
                 {
-                    score += BrandScore(brandMatch) - BrandScore(strongestBrandMatch);
-                    strongestBrandMatch = brandMatch;
-                    findings.Add(brandMatch switch
+                    score += match.Points - pointsForName;
+                    pointsForName = match.Points;
+                    var name = $"{(match.IsOwn ? "your domain" : "the brand")} '{match.Brand}'";
+                    findings.Add(match.Match switch
                     {
-                        BrandMatch.Lookalike => $"Host '{asciiHost}' imitates the brand '{brand}' with look-alike characters.",
-                        BrandMatch.Host => $"Host '{asciiHost}' uses the brand name '{brand}' but does not belong to it.",
-                        _ => $"The path mentions the brand '{brand}' on '{asciiHost}', which does not belong to it."
+                        BrandMatch.Lookalike => $"Host '{asciiHost}' imitates {name} with look-alike characters.",
+                        BrandMatch.Typo => $"Host '{asciiHost}' differs from {name} in one letter.",
+                        BrandMatch.Host => $"Host '{asciiHost}' uses the name of {name}, but does not belong to it.",
+                        _ => $"The address mentions {name} on '{asciiHost}', which does not belong to it."
                     });
                 }
 
@@ -628,14 +625,6 @@ public sealed class PhishingInspector : IPhishingInspector
         return (isPunycode, score, verdict);
     }
 
-    private static int BrandScore(BrandMatch match) => match switch
-    {
-        BrandMatch.Lookalike => 45,
-        BrandMatch.Host => 30,
-        BrandMatch.Path => 10,
-        _ => 0
-    };
-
     private static string ToUnicodeHost(IdnMapping idn, string asciiHost)
     {
         try
@@ -662,7 +651,7 @@ public sealed class PhishingInspector : IPhishingInspector
         }
 
         var lastTwo = $"{parts[^2]}.{parts[^1]}";
-        if (MultiPartPublicSuffixes.Contains(lastTwo) && parts.Length >= 3)
+        if (PublicSuffixes.Contains(lastTwo))
         {
             return $"{parts[^3]}.{lastTwo}";
         }

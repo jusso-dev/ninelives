@@ -14,7 +14,7 @@ public static class WellKnownDomains
         "microsoft.com", "microsoftonline.com", "microsoftonline-p.com", "msftauth.net", "msauth.net", "office.com",
         "office365.com", "office.net", "live.com", "outlook.com", "sharepoint.com", "onedrive.com", "windows.com",
         "windows.net", "windowsupdate.com", "azure.com", "azure.net", "azureedge.net", "azurewebsites.net",
-        "azurefd.net", "bing.com", "skype.com", "visualstudio.com", "digicert.com",
+        "azurefd.net", "bing.com", "skype.com", "visualstudio.com", "onmicrosoft.com", "digicert.com",
 
         // Other shared platforms and content networks
         "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "youtube.com", "apple.com",
@@ -22,6 +22,7 @@ public static class WellKnownDomains
         "workers.dev", "pages.dev", "akamai.net", "akamaihd.net", "akamaiedge.net", "fastly.net", "jsdelivr.net",
         "github.com", "github.io", "githubusercontent.com", "gitlab.com", "dropbox.com", "box.com", "adobe.com",
         "docusign.com", "docusign.net", "okta.com", "salesforce.com", "slack.com", "zoom.us", "atlassian.net",
+        "zendesk.com", "service-now.com", "myworkday.com",
         "linkedin.com", "facebook.com", "instagram.com", "whatsapp.com", "x.com", "twitter.com", "paypal.com",
         "bit.ly", "wikipedia.org"
     ], StringComparer.OrdinalIgnoreCase);

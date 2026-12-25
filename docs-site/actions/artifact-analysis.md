@@ -1,4 +1,4 @@
-# Static Malware & Artefact Analysis
+| `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** / **Medium** | +25 / +15 | The display name or domain names a brand, or shows another address, that the message does not come from, or the domain differs from yours in one letter. Medium when it differs from a brand in one letter or contains the name of your organisation (`contoso-portal.com`). |
 
 <RoleBadges
   :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"

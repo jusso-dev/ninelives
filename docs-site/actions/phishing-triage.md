@@ -94,6 +94,8 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
 | The target or a redirect is refused by the SSRF guard | +40 |
 | The host uses the name of a brand that does not own it, such as `microsoft-login.sbs` | +30 |
+| The host differs from the name of your organisation in one letter, such as `contosso.com` | +30 |
+| The host differs from a brand in one letter, such as `micosoft.com`, or uses the name of your organisation, such as `contoso-login.com` | +20 |
 | International characters in the host (punycode) | +25 |
 | An IP address instead of a host name | +25 |
 | A TLD that phishing campaigns favour, such as `.sbs`, `.top` or `.zip` | +15 |
@@ -101,7 +103,9 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | Plain HTTP, an invalid certificate, or one issued in the last 14 days | +15 |
 | Three or more redirects, or a redirect to another domain | +15 |
 | Many dots or hyphens in the host | +10 |
-| The path mentions a brand that does not own the site | +10 |
+| The path mentions a brand that does not own the site, or the name of your organisation is in front of the name of another one, such as `contoso.vendor.com` | +10 |
+
+NineLives takes the names of your organisation from [`Defender:ProtectedDomains`](/reference/configuration). Without that list, it only knows the brands that attackers imitate most often.
 
 An HTML **file** is judged in the same way in [Artefact Triage](/actions/artifact-analysis). A file has less reason than a site to ask for a password: when a script in it sends something to another site, that adds 25 points, and when it only has scripts, it is **Unknown**.
 

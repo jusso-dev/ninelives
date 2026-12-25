@@ -51,7 +51,7 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
-            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication).ToList(), []))
+            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains)).ToList(), []))
             .Concat(steps.Run(() => CheckLinks(links).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
@@ -190,7 +190,7 @@ public sealed partial class StaticArtifactAnalyzer
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
-        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication)
+        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication, IReadOnlyList<Brand> brands)
     {
         var domain = DomainOf(sender.Address);
         if (domain.Length == 0)
@@ -214,14 +214,21 @@ public sealed partial class StaticArtifactAnalyzer
 
         var root = PhishingInspector.GetRegistrableDomain(domain);
         var namedAddress = EmailAddress().Match(sender.Name).Value;
+        var match = BrandImpersonation.Find(domain, root, string.Empty, brands);
         var imitated = BrandImpersonation.FindInDisplayName(sender.Name, root)
-            ?? (BrandImpersonation.Find(domain, root, string.Empty) is { Match: >= BrandMatch.Host } match ? match.Brand : null)
+            ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || match is { IsOwn: true, Match: BrandMatch.Typo } ? match.Brand : null)
             ?? (namedAddress.Length > 0 && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-002", "Email_Sender_Imitates_Someone", "High",
                 "The sender's name or domain names a brand or an address that the message does not come from.", [$"{imitated} from {domain}"]);
+        }
+        else if (match.Match is BrandMatch.Typo or BrandMatch.Host)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-002", "Email_Sender_Resembles_Someone", "Medium",
+                "The sender's domain resembles one that it does not belong to.", [$"{domain} resembles {match.Brand}"]);
         }
 
         var replyDomain = DomainOf(replyTo.Address);

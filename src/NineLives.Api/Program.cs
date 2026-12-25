@@ -155,7 +155,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
 builder.Services.AddSingleton<ISsrfGuard, SsrfGuard>();
 builder.Services.AddSingleton<IIndicatorPolicy, IndicatorPolicy>();
-builder.Services.AddSingleton<IPhishingInspector, PhishingInspector>();
+builder.Services.AddSingleton<IPhishingInspector>(services => new PhishingInspector(
+    services.GetRequiredService<ISsrfGuard>(), services.GetRequiredService<IStaticArtifactAnalyzer>(), services.GetRequiredService<IOptions<DefenderOptions>>().Value.ProtectedDomains));
 builder.Services.AddSingleton<IStaticArtifactAnalyzer>(services =>
 {
     var logger = services.GetRequiredService<ILogger<StaticArtifactAnalyzer>>();
