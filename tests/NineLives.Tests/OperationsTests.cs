@@ -245,6 +245,8 @@ public sealed class OperationsTests : IDisposable
             Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
             await running.SaveCaseAsync(NewCase("CASE-LATER"));
 
+            // After some quiet minutes, the pool closes the connections that nobody uses
+            SqliteConnection.ClearAllPools();
             Assert.Equal(1, await DatabaseMaintenance.RestoreAsync(backup));
         }
 

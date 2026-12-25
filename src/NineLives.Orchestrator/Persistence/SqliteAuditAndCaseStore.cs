@@ -45,7 +45,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private volatile AuditVerificationResult? _lastVerification;
     private volatile VerifiedChain? _verifiedChain;
 
-    private SqliteConnection? _memoryKeeperConnection;
+    private SqliteConnection? _keeperConnection;
     private volatile bool _initialized;
 
     // The last entry the JSONL export holds, valid once the file has been read. Guarded by _auditWriteLock.
@@ -110,10 +110,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             {
                 EnsureParentDirectoryExists(_effectiveConnectionString);
             }
-            else if (_memoryKeeperConnection is null)
+            else if (_keeperConnection is null)
             {
-                _memoryKeeperConnection = new SqliteConnection(_effectiveConnectionString);
-                await _memoryKeeperConnection.OpenAsync(ct).ConfigureAwait(false);
+                _keeperConnection = new SqliteConnection(_effectiveConnectionString);
+                await _keeperConnection.OpenAsync(ct).ConfigureAwait(false);
             }
 
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -199,6 +199,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
+            if (_keeperConnection is null)
+            {
+                // The pool closes connections that nobody uses. This one shows as long as the service runs that the database is
+                // in use, so that a restore does not replace it.
+                _keeperConnection = new SqliteConnection(new SqliteConnectionStringBuilder(_effectiveConnectionString) { Pooling = false }.ToString());
+                await _keeperConnection.OpenAsync(ct).ConfigureAwait(false);
+                await using var read = _keeperConnection.CreateCommand();
+                read.CommandText = "SELECT COUNT(*) FROM sqlite_master;";
+                await read.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            }
+
             _initialized = true;
         }
         finally
@@ -1497,7 +1508,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public void Dispose()
     {
-        _memoryKeeperConnection?.Dispose();
+        _keeperConnection?.Dispose();
         _initLock.Dispose();
         _auditWriteLock.Dispose();
         _verificationLock.Dispose();
@@ -1506,9 +1517,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public async ValueTask DisposeAsync()
     {
-        if (_memoryKeeperConnection is not null)
+        if (_keeperConnection is not null)
         {
-            await _memoryKeeperConnection.DisposeAsync().ConfigureAwait(false);
+            await _keeperConnection.DisposeAsync().ConfigureAwait(false);
         }
 
         _initLock.Dispose();

@@ -59,6 +59,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - Every error of the API has the body `{ error, message, correlationId, caseId? }`. `caseId` names the case when it was stored before the launch of its chamber failed.
 - The ledger has new actions: `auth.permission.denied` and `auth.api_key.rejected`. `phishing.inspect.blocked_ssrf` is now also written for the links of a case, and for attacks in uploaded emails and Sentinel incidents. A link to your own intranet in an email is none.
 
+### Backup and restore
+
+- `--restore` is refused as long as NineLives runs, also when it has been idle for some minutes. Before, it could replace the database under a running service at a quiet hour.
+
 ### Sign-out
 
 - **A sign-out at the identity provider now ends the NineLives session.** Register `https://<your-domain>/saml/slo` as its logout URL. Before, browsers did not send the cookie with that request, so nothing happened.
