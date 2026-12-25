@@ -682,7 +682,7 @@ internal static partial class PdfText
     [GeneratedRegex(@"/Name\s*/(\w+)", RegexOptions.CultureInvariant)]
     private static partial Regex CryptFilterName();
 
-    [GeneratedRegex(@"/(?:DecodeParms|DP)\s*\[?\s*(?:null\s+)*\d+\s+\d+\s+R", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"/(?:DecodeParms|DP)(?>\s*)(?:\[(?>\s*))?(?>(?:null\s+)*)\d+\s+\d+\s+R", RegexOptions.CultureInvariant)]
     private static partial Regex ParametersElsewhere();
 
     [GeneratedRegex(@"/Predictor\s+(?:[2-9]|1\d)", RegexOptions.CultureInvariant)]

@@ -105,7 +105,19 @@ internal static partial class ScriptCommands
             return script;
         }
 
-        script = language == ScriptLanguage.PowerShell ? LongComment().Replace(script, "\n") : script;
+        if (language == ScriptLanguage.PowerShell)
+        {
+            var rest = new StringBuilder();
+            var at = 0;
+            while (script.IndexOf("<#", at, StringComparison.Ordinal) is var start and >= 0 && script.IndexOf("#>", start, StringComparison.Ordinal) is var end and >= 0)
+            {
+                rest.Append(script, at, start - at).Append('\n');
+                at = end + 2;
+            }
+
+            script = rest.Append(script, at, script.Length - at).ToString();
+        }
+
         return string.Join('\n', script.Split('\n').Where(line => !line.AsSpan().TrimStart(" \t@").StartsWith(comment, StringComparison.OrdinalIgnoreCase) ||
             line.StartsWith("#!", StringComparison.Ordinal) || (language == ScriptLanguage.Batch && line.AsSpan().ContainsAny('&', '|'))));
     }
@@ -215,11 +227,8 @@ internal static partial class ScriptCommands
     [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? |(?:DownloadFile\w{0,9}|URLDownloadToFile\w?) ?\()[^\r\n]{0,300}?(?<file>[^\s""'(),;&|]{1,200}\.(?:exe|scr|pif|msi|msix|appx|bat|cmd|ps1|vbs|vbe|jse|wsf|hta|dll|cpl|lnk|jar|sh|py))\b(?![\w.\-/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DownloadedProgram();
 
-    [GeneratedRegex(@"<#.*?#>", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    private static partial Regex LongComment();
-
     /// <summary>What is in front of a program that is started.</summary>
-    [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|java -jar|cmd /c|-FilePath|chmod \+x)(?:\.exe)?(?: ""[^""]*"")?(?: [/\-][\w:]+)*) ?&? ?[""'(]{0,2}(?:\./|\.\\)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|java -jar|cmd /c|-FilePath|chmod \+x)(?:\.exe)?(?: ""[^""]*"")?(?: [/\-][\w:]{1,20}){0,8}) ?&? ?[""'(]{0,2}(?:\./|\.\\)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Starts();
 
     [GeneratedRegex(@"\bschtasks(?:\.exe)? [^\r\n]{0,40}?/create\b|\b(?:New|Register)-ScheduledTask\b|\breg(?:\.exe)? add [^\r\n]{0,200}?\\Run|\\Start Menu\\Programs\\Startup|\bsc(?:\.exe)? (?:\\\\\S+ )?create\b|\bNew-Service\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
