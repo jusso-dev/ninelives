@@ -90,12 +90,16 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | The page has the code of Microsoft's sign-in page on a site that is not Microsoft's, as kits such as Evilginx show it. They pass the real page on and steal the session, so a second factor does not help. | +60 |
 | The page gives its address as that of a known site or of your organisation where people sign in, but is on another one | +50 |
 | The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
+| The page asks for a password right below the address of another sign-in page, as in a browser window that is only drawn (browser in the browser) | +50 |
+| A short page gives a code, or tells to enter one, and leads to a page where codes sign in another device | +50 |
 | The page asks for a password and has a script that sends messages to a Telegram or Discord chat | +40 |
 | The page hides its password form in encoded text (Base64, escapes, numbers, pieces or backwards) | +30 |
 | The page sends the password to another site, or by email. Another site at the same hoster, such as `onrender.com`, makes the result Unknown instead, because it is often the other half of the same application. | +25 |
 | The page asks for a password and its title only mentions such a brand | +20 |
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
 | The target or a redirect is refused by the SSRF guard | +40 |
+| The link asks to give an application access to emails or files at Microsoft or Google. When only a redirect leads there, +15. | +35 |
+| The link is a page where a code signs in another device, such as `microsoft.com/devicelogin` | +30 |
 | The host uses the name of a brand that does not own it, such as `microsoft-login.sbs` | +30 |
 | The host differs from a brand or the name of your organisation in one letter, such as `micosoft.com` and `contosso.com`, or uses the name of your organisation, such as `contoso-login.com` | +20 |
 | International characters in the host (punycode) | +25 |

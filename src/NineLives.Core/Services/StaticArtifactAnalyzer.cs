@@ -443,7 +443,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
         if (isPage)
         {
-            var page = steps.Run(() => PageInspector.Inspect(outerPage, new Uri("file:///")), new PageEvidence(0, [], null));
+            var page = steps.Run(() => PageInspector.Inspect(outerPage, new Uri("file:///"), budget.OwnDomains), new PageEvidence(0, [], null));
             riskScore += page.Score;
             reasons.AddRange(page.Reasons);
             findings.AddRange(page.Findings);

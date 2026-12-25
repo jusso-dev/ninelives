@@ -548,6 +548,18 @@ public sealed class PhishingInspector : IPhishingInspector
             }
         }
 
+        // The page is the provider's own, so only the address tells what happens to whoever goes on
+        if (redirectChain.Prepend(originalUrl).Select(address => (address, Access: Lures.FindAccessRequest(address))).FirstOrDefault(a => a.Access is not null) is { Access: { } access } request)
+        {
+            score += request.address == originalUrl ? 35 : 15;
+            findings.Add($"The link asks to give an application access to the account: {access}. The access stays when the password is changed.");
+        }
+        else if (Lures.FindDeviceCode(originalUrl, "enter the code") is { } device)
+        {
+            score += 30;
+            findings.Add($"'{device}' signs in another device with a code. Whoever sent the code gets into the account.");
+        }
+
         // TLS certificate validation & recency checks (+15 if not already scored for non-HTTPS)
         if (tlsState.HasInvalidCertificate)
         {

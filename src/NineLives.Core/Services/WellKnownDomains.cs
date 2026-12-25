@@ -28,14 +28,18 @@ public static partial class WellKnownDomains
         "bit.ly", "wikipedia.org"
     ], StringComparer.OrdinalIgnoreCase);
 
-    // What nearly everybody uses at work or at home. An action against one of them would hit all of these people.
-    private static readonly FrozenSet<string> Everyday = FrozenSet.ToFrozenSet(
+    // Anyone can have an address there
+    private static readonly FrozenSet<string> Mailboxes = FrozenSet.ToFrozenSet(
     [
-        // Mailboxes
         "gmail.com", "googlemail.com", "hotmail.com", "hotmail.co.uk", "hotmail.fr", "outlook.de", "outlook.fr", "msn.com", "yahoo.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.de", "yahoo.fr", "ymail.com", "icloud.com", "me.com", "mac.com",
         "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "gmx.com", "web.de", "mail.com", "mail.ru", "yandex.ru", "yandex.com", "fastmail.com", "tutanota.com",
         "qq.com", "163.com", "naver.com",
+        "live.com", "live.com.au", "outlook.com", "outlook.com.au", "yahoo.com.au", "rocketmail.com", "bigpond.net.au", "optusnet.com.au", "btinternet.com", "t-online.de"
+    ], StringComparer.OrdinalIgnoreCase);
 
+    // What nearly everybody uses at work or at home. An action against one of them would hit all of these people.
+    private static readonly FrozenSet<string> Everyday = FrozenSet.ToFrozenSet(
+    [
         // Pages, forms, files and short links of many authors
         "wordpress.org", "surveymonkey.com", "forms.gle", "goo.gl", "youtu.be", "maps.app.goo.gl",
         "tinyurl.com", "t.co", "lnkd.in", "ow.ly", "buff.ly", "is.gd", "cutt.ly", "rebrand.ly", "t.ly", "aka.ms", "1drv.ms", "linktr.ee", "wetransfer.com", "we.tl", "mediafire.com", "mega.nz", "scribd.com", "issuu.com", "docsend.com",
@@ -89,6 +93,9 @@ public static partial class WellKnownDomains
     /// <summary>True for a site that many use. The part of a platform that belongs to one customer, such as "contoso.pages.dev", is none.</summary>
     public static bool Contains(string host) => (IsWithin(host, Roots) && !IsSiteOfCustomer(host)) || IsInfrastructure(host);
 
+    /// <summary>True for a private mailbox at a provider.</summary>
+    public static bool IsMailbox(string domain) => Mailboxes.Contains(domain);
+
     /// <summary>
     /// True for a site that must not be blocked, published or searched for as a whole: all of the above, the names of the known
     /// brands, mailboxes and other services of everyday use, and endings such as "vercel.app", under which every customer has a
@@ -97,7 +104,7 @@ public static partial class WellKnownDomains
     public static bool IsUsedByMany(string host)
     {
         host = host.Trim().TrimEnd('.');
-        return Contains(host) || IsWithin(host, Everyday) || BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(host)) && !IsSiteOfCustomer(host) ||
+        return Contains(host) || IsWithin(host, Everyday) || IsWithin(host, Mailboxes.Except(WithCustomers)) || BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(host)) && !IsSiteOfCustomer(host) ||
             WithCustomers.Contains(host) || (SiteOfPlatform().IsMatch(host) && IsWithin(host, WithCustomers)) || (host.Count(ch => ch == '.') == 1 && PublicSuffixes.Contains(host));
     }
 

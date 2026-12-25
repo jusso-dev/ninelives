@@ -30,6 +30,9 @@ internal sealed record PageEvidence(
 internal static partial class PageInspector
 {
     public const string ClickFix = "ClickFix";
+    /// <summary>How the finding about a file begins that is only there for its redirect.</summary>
+    public const string OnlySendsOn = "The page only sends its reader on to";
+
     /// <summary>In every finding about a page that seems to be the real one on another site.</summary>
     public const string AdversaryInTheMiddle = "adversary in the middle";
 
@@ -50,6 +53,8 @@ internal static partial class PageInspector
     // A page that only exists to send its visitor on shows next to nothing. Elsewhere, such a line can belong to any button.
     private const int MaxRedirectPageText = 200;
     private const int MaxRedirectPageCode = 16 * 1024;
+
+    private const int MaxLurePageText = 2000;
 
     // "Just a moment...", or the name of an application
     private const int MaxEmptyPageText = 60;
@@ -177,6 +182,23 @@ internal static partial class PageInspector
             }
         }
 
+        if (page.AsksForPassword && !isTrusted && !isPassedOn && FindDrawnWindow(html) is { } window)
+        {
+            Count(50, $"The page asks for a password below the text '{ArchiveInspector.Printable(window)}', although it is on another site. Phishing pages draw a whole browser window like this (browser in the browser).");
+        }
+
+        // Instructions for tools explain the same, but at length
+        if (!isTrusted && visible <= MaxLurePageText && Lures.FindDeviceCode($"{ReadableText.Of(words)}\n{string.Join('\n', page.Links.Where(l => l.Target.Contains("device", StringComparison.OrdinalIgnoreCase)).Select(l => l.Target))}", ReadableText.Of(words)) is { } device)
+        {
+            Count(50, $"The page leads to '{device}' and tells the visitor to enter a code there. Whoever made the code gets into the account.");
+        }
+
+        if (page.Links.Select(l => Lures.FindAccessRequest(l.Target)).FirstOrDefault(found => found is not null) is { } access && !isTrusted)
+        {
+            // So does the button of many applications to sign in with an account from there
+            findings.Add($"A link on the page gives an application access to the account of whoever agrees: {access}.");
+        }
+
         if (HiddenMarkup().IsMatch(html) && WritesMarkup().IsMatch(html))
         {
             findings.Add($"The page has another page in a text field and a script that can show it, so what a visitor sees {AnalysisGap.Marker}.");
@@ -210,6 +232,11 @@ internal static partial class PageInspector
         {
             findings.Add($"A script on the page can send its visitor on to '{redirect}'. This was not followed.");
             redirect = null;
+        }
+
+        if (address.IsFile && score == 0 && !page.AsksForPassword && visible <= MaxRedirectPageText && Uri.TryCreate(page.Refresh ?? redirect, UriKind.Absolute, out var next) && next.Scheme is "http" or "https" && !WellKnownDomains.IsWithin(next.SafeHost(), ownDomains ?? []))
+        {
+            findings.Add($"{OnlySendsOn} '{ArchiveInspector.Printable(next.SafeHost())}'.");
         }
 
         // Applications draw themselves with scripts, and so do phishing kits and the checks in front of them
@@ -331,6 +358,26 @@ internal static partial class PageInspector
     /// <summary>Also in the documentation of the check that shows it.</summary>
     [GeneratedRegex(@"\bI(?: am|'m|\u2019m|&#39;m) not a robot\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CheckLabel();
+
+    /// <summary>The address of a page where people sign in, as text on the page.</summary>
+    [GeneratedRegex(@">[^<>]{0,40}?((?:https?://)?\b(?:login\.microsoftonline\.com|login\.microsoft\.com|login\.live\.com|login\.windows\.net|accounts\.google\.com|appleid\.apple\.com|account\.apple\.com|www\.facebook\.com/login|store\.steampowered\.com|steamcommunity\.com/openid|github\.com/login)\b[^<>\s]{0,80})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ShownAddress();
+
+    [GeneratedRegex(@"\btype\s{0,3}=\s{0,3}[""']?password", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PasswordType();
+
+    /// <summary>Finds such an address a little above a field for a password. A forum can have both, but not next to each other.</summary>
+    private static string? FindDrawnWindow(string html)
+    {
+        const int maxDistance = 3000;
+        var fields = PasswordType().Matches(html).Select(m => m.Index).ToArray();
+        return ShownAddress().Matches(html).FirstOrDefault(address =>
+        {
+            var next = Array.BinarySearch(fields, address.Index);
+            next = next < 0 ? ~next : next;
+            return next < fields.Length && fields[next] - address.Index <= maxDistance;
+        })?.Groups[1].Value;
+    }
 
     /// <summary>Browsers write this into a page that someone saves.</summary>
     [GeneratedRegex(@"<!-- saved from url=\(\d{1,6}\)(https?://[^\s<>]{4,500})", RegexOptions.CultureInvariant)]

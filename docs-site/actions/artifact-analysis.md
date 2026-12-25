@@ -46,6 +46,11 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-008` | `Email_Reminder_Loads_A_Sound_From_A_Server` | **High** | +25 | An Outlook message or appointment names a sound on another computer for its reminder, which gives that computer the user's password hash (CVE-2023-23397) |
 | `NL-MAIL-009` | `Email_Links_To_A_File_On_A_Server` | **High** | +25 | A link or picture opens a file on a computer outside your organisation (`file:`, `\\server\share`), which also gives that computer the password hash |
 | `NL-MAIL-010` | `Email_Asks_For_A_Password` | **High** | +25 | The email itself contains a field for a password. No genuine service asks for one that way. |
+| `NL-MAIL-011` | `Email_Asks_For_A_Device_Code` | **High** | +25 | The email leads to the page of a provider where a code signs in another device, such as `microsoft.com/devicelogin`, and gives a code or tells to enter one. Whoever sent the code gets into the account. |
+| `NL-MAIL-012` | `Email_Asks_For_Access_To_An_Account` | **High** | +25 | A link on Microsoft's or Google's own sign-in page gives an application access to emails or files, or sends the answer to the reader's own computer, from where it is to be copied. |
+| `NL-MAIL-013` | `Email_Asks_To_Call_About_A_Payment` | **High** | +25 | A private mailbox announces that a subscription is charged, and gives a telephone number to cancel it. |
+| `NL-MAIL-014` | `Email_Asks_For_Money` | **High** | +25 | The email asks for the codes of gift cards from a private mailbox, or gives new bank details with an account number. Not for emails of your own domain that pass DMARC. |
+| `NL-MAIL-015` | `Email_Attaches_A_Redirect` | **High** | +25 | An attached web page has no content and only sends its reader on to another site. |
 
 The text of an Outlook message without HTML is a rich text document, so fields, templates and objects in it count like those of a Word document. An attachment that is only a reference, to a file share or to the cloud, is listed as **Not Checked**, whatever else is stored with it.
 

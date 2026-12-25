@@ -70,6 +70,9 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
+        var isFromUs = authentication.Contains("dmarc=pass", StringComparison.Ordinal) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains);
+        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs).ToList(), []));
+
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
         findings.AddRange(unclear.Distinct(StringComparer.Ordinal).Take(1));
@@ -131,6 +134,16 @@ public sealed partial class StaticArtifactAnalyzer
             {
                 // Logos and signatures. A script can start like a picture, so one with another name is listed.
                 continue;
+            }
+
+            if (result.Findings.FirstOrDefault(f => f.StartsWith(PageInspector.OnlySendsOn, StringComparison.Ordinal)) is { } sentOn)
+            {
+                // A link would do the same, but filters see it and look at what is behind it
+                var match = new YaraRuleMatch(
+                    "NL-MAIL-015", "Email_Attaches_A_Redirect", "High", "An attached page has no content of its own and only sends its reader on to another site.", [result.FileName]);
+                matches.Add(match);
+                findings.Add($"{Describe(match)} {sentOn}");
+                ownScore += ScoreOf(match.Severity);
             }
 
             attachments.Add(result with { ContainedIn = fileName });

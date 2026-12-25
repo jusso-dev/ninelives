@@ -1,0 +1,122 @@
+using System.Text.RegularExpressions;
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Services;
+
+/// <summary>
+/// What a message wants its reader to do. The links in these are genuine, or there are none, so only the words and the
+/// address of a genuine site give them away.
+/// </summary>
+internal static partial class Lures
+{
+    /// <summary>So much of a message is read.</summary>
+    public const int MaxText = 200_000;
+
+    /// <param name="text">What the reader sees, with the texts of links.</param>
+    /// <param name="links">Where the links lead.</param>
+    /// <param name="isFromUs">The sender belongs to the organisation, as the receiving server has found out.</param>
+    public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs)
+    {
+        text = ReadableText.Of(text[..Math.Min(text.Length, MaxText)]);
+        var targets = links.Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
+        if (FindDeviceCode($"{text}\n{string.Join('\n', targets)}", text) is { } code)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High",
+                "The email leads to the page of a provider where a code signs in another device. Whoever sent the code gets into the account, without the password and despite a second factor.", [code]);
+        }
+
+        if (targets.Select(FindAccessRequest).FirstOrDefault(found => found is not null) is { } access)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-012", "Email_Asks_For_Access_To_An_Account", "High",
+                "A link in the email gives an application access to the account of whoever agrees. The access stays when the password is changed.", [access]);
+        }
+
+        if (!isFromUs && WellKnownDomains.IsMailbox(senderDomain) && Payment().Match(text) is { Success: true } payment && CallUs().Match(text) is { Success: true } call && NotMine().IsMatch(text) && Renewal().IsMatch(text))
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-013", "Email_Asks_To_Call_About_A_Payment", "High",
+                "A private mailbox announces a payment and gives a telephone number to cancel it. At the other end, someone asks for access to the computer or the bank account.", [payment.Value.Trim(), call.Groups[1].Value.Trim()]);
+        }
+
+        // Shops write about gift cards and codes as well, but not from a private mailbox
+        if (!isFromUs && (WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(text) is { Success: true } cards && CodesOfCards().IsMatch(text) ? cards : NewBankDetails().Match(text) is { Success: true } details && BankAccount().IsMatch(text) ? details : null) is { } money)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-014", "Email_Asks_For_Money", "High",
+                "The email asks for gift cards or names another bank account, as fraudsters do in the name of a manager or a supplier. Call them under a number that you already have.", [money.Value.Trim()]);
+        }
+    }
+
+    /// <summary>A message can have thousands of long links.</summary>
+    private static bool IsOfInterest(string address) =>
+        address.Contains("oauth", StringComparison.OrdinalIgnoreCase) || address.Contains("consent", StringComparison.OrdinalIgnoreCase) ||
+        address.Contains("device", StringComparison.OrdinalIgnoreCase) || address.Contains("microsoft.com/link", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Finds the page of a provider for the code of another device, together with such a code.</summary>
+    public static string? FindDeviceCode(string textWithLinks, string text) =>
+        DeviceSignIn().Match(textWithLinks) is { Success: true } page && (DeviceCode().Match(text) is { Success: true } || EnterCode().IsMatch(text)) ? page.Value : null;
+
+    /// <summary>
+    /// Finds a request to give an application access to emails or files. The page is Microsoft's or Google's own, and only
+    /// the address says who gets the access.
+    /// </summary>
+    public static string? FindAccessRequest(string address)
+    {
+        if (!IsOfInterest(address) || !Uri.TryCreate(address, UriKind.Absolute, out var uri) || !ConsentPage().IsMatch($"{uri.SafeHost()}{uri.AbsolutePath}"))
+        {
+            return null;
+        }
+
+        var query = Uri.UnescapeDataString(uri.Query.Replace('+', ' '));
+        return AccessToData().Match(query) is { Success: true } scope ? $"{scope.Value} at {uri.SafeHost()}"
+
+            // The visitor is told to copy the address of an empty page, which holds the key to the account
+            : LocalReturn().IsMatch(query) ? $"an answer to this computer at {uri.SafeHost()}"
+            : null;
+    }
+
+    [GeneratedRegex(@"\b(?:microsoft\.com/(?:devicelogin|link)|aka\.ms/devicelogin|login\.microsoftonline\.(?:com|us)/[\w./\-]{0,60}deviceauth|login\.microsoft\.com/device|google\.com/device|github\.com/login/device|[\w\-]{1,60}\.awsapps\.com/start/#/device|device\.sso\.[\w\-]{1,30}\.amazonaws\.com)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceSignIn();
+
+    [GeneratedRegex(@"\b(?=[A-Z\-]{0,9}[0-9])(?=[0-9\-]{0,9}[A-Z])[A-Z0-9]{4}-?[A-Z0-9]{4,5}\b|\b[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceCode();
+
+    [GeneratedRegex(@"\b(?:enter|use|type|copy|paste|with)\b[^.\n]{0,40}\bcode\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EnterCode();
+
+    [GeneratedRegex(@"^(?:login\.(?:microsoftonline\.(?:com|us)|microsoft\.com|windows\.net)/.*(?:/authorize|/adminconsent)|login\.live\.com/oauth20_authorize|accounts\.google\.com/(?:o/oauth2|signin/oauth))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ConsentPage();
+
+    [GeneratedRegex(@"\b(?:(?:Mail|MailboxSettings|Files|Sites|Notes|Contacts|Calendars|Chat|Channel\w{0,10}|Directory|Group|Application|RoleManagement|SecurityEvents)\.\w{4,20}(?:\.\w{2,20})?|User\.ReadWrite(?:\.All)?|EWS\.AccessAsUser\.All|full_access_as_user|IMAP\.AccessAsUser\.All|SMTP\.Send|POP\.AccessAsUser\.All|user_impersonation|https://mail\.google\.com/|https://www\.googleapis\.com/auth/(?:gmail|drive|contacts|calendar|admin)[\w.]{0,40})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AccessToData();
+
+    [GeneratedRegex(@"\bredirect_uri=https?://(?:localhost|127\.0\.0\.1|\[::1\])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LocalReturn();
+
+    [GeneratedRegex(@"(?:[$\u20AC\u00A3]|\b(?:USD|EUR|GBP|AUD|CAD|US\$|A\$))\s?\d{2,3}(?:,\d{3})?(?:[.,]\d{2})?\b|\b\d{2,3}[.,]\d{2}\s?(?:USD|EUR|GBP|AUD|CAD|\u20AC)", RegexOptions.CultureInvariant)]
+    private static partial Regex Payment();
+
+    [GeneratedRegex(@"\b(?:call|contact|phone|dial|reach|helpline|toll[ \-]?free|support|customer (?:care|service))\b[^\n]{0,80}?((?:\+?\d{1,3}[ .\-]{0,2})?\(?\d{3,4}\)?[ .\-]{1,3}\d{3,4}[ .\-]{1,2}\d{3,4}\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CallUs();
+
+    [GeneratedRegex(@"\b(?:cancel|refund|dispute|unauthori[sz]ed|did(?: not|n['\u2019]t) (?:make|authori[sz]e|place|request)|not (?:made|authori[sz]ed|placed) by you|stop (?:the|this) (?:payment|charge|renewal))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NotMine();
+
+    [GeneratedRegex(@"\b(?:subscription|membership|auto-?renew\w{0,4}|renew(?:al|ed|s)|(?:will|has) be(?:en)? (?:charged|debited|deducted)|(?:charged|debited|deducted) (?:from|to))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Renewal();
+
+    [GeneratedRegex(@"\b(?:buy|purchase|pick up|need|arrange)\b[^.!?\n]{0,60}\b(?:gift|itunes|steam|amazon|google play|apple) ?cards?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GiftCards();
+
+    [GeneratedRegex(@"\b(?:send|email|text|share|forward)\b[^.!?\n]{0,60}\b(?:codes?|pins?|photos?|pictures?|numbers?)\b|\bscratch\b|\bbetween (?:us|you and me)\b|\bconfidential\b|\breimburse", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CodesOfCards();
+
+    [GeneratedRegex(@"\b(?:new|changed|updated|different|revised)\b[^.!?\n]{0,40}\b(?:bank(?:ing)?|payment|wire|remittance|direct deposit)[^.!?\n]{0,20}\b(?:accounts?|details?|information|instructions?)\b|\b(?:bank(?:ing)?|payment|wire|remittance|direct deposit)[^.!?\n]{0,20}\b(?:accounts?|details?|information|instructions?)\b[^.!?\n]{0,40}\b(?:changed|updated|new|different|revised)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NewBankDetails();
+
+    /// <summary>A whole number. Banks only write the last digits of one.</summary>
+    [GeneratedRegex(@"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}|\b(?:BSB|sort code|routing|account)\b[^\d\n]{0,25}(?:\d[ \-]?){6,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex BankAccount();
+}

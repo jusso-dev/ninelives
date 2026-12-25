@@ -1,0 +1,109 @@
+using System.Net;
+using System.Text;
+using NineLives.Core.Models;
+using NineLives.Core.Services;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>Messages and pages without a harmful link or file. What they ask for is the harm.</summary>
+public sealed class LureTests
+{
+    private const string Consent = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=11111111-2222-3333-4444-555555555555&response_type=code&redirect_uri=";
+
+    private static StaticArtifactAnalysisResult Email(string body, string from = "ann@garden-club.org", string subject = "Garden", string headers = "") =>
+        new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(
+            $"From: Ann <{from}>\r\nTo: bo@contoso.com\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\n{headers}Content-Type: text/html; charset=utf-8\r\n\r\n<html><body>Hello Bo. {body}</body></html>"));
+
+    [Theory]
+    [InlineData("NL-MAIL-011", "ann@garden-club.org", "To join the meeting, open <a href='https://microsoft.com/devicelogin'>this page</a> and enter the code F7QKX2M9P")]
+    [InlineData("NL-MAIL-011", "ann@garden-club.org", "Go to https://aka.ms/devicelogin. BCDF-GHJK")]
+    [InlineData("NL-MAIL-012", "ann@garden-club.org", "<a href='" + Consent + "https%3A%2F%2Fapp.example.net&amp;scope=offline_access%20Mail.ReadWrite'>Open</a>")]
+    [InlineData("NL-MAIL-012", "ann@garden-club.org", "<a href='" + Consent + "http%3A%2F%2Flocalhost%3A8400&amp;scope=openid'>Open, and send me the address of the page</a>")]
+    [InlineData("NL-MAIL-012", "ann@garden-club.org", "<a href='https://accounts.google.com/o/oauth2/v2/auth?client_id=a&amp;scope=https://mail.google.com/'>Open</a>")]
+    [InlineData("NL-MAIL-013", "billing.dept@gmail.com", "Your Norton subscription was renewed for $499.99. If you did not authorize this, call +1 (808) 555-0142 for a refund.")]
+    [InlineData("NL-MAIL-014", "dana.ceo@gmail.com", "I need you to buy some gift cards for a client. Send me photos of the codes and keep it between us.")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Please note our new bank details for all invoices: DE89 3704 0044 0532 0130 00")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our banking information has changed. BSB 062-000, account number 1234 5678")]
+    public void EmailWithALure_IsSuspicious(string rule, string from, string body)
+    {
+        var result = Email(body, from);
+
+        Assert.Equal((rule, "High"), (Assert.Single(result.MatchedRules).RuleId, result.MatchedRules[0].Severity));
+        Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
+        Assert.NotEmpty(AttackTechniqueMapper.Map([], [result]));
+    }
+
+    /// <summary>What people, shops, banks and tools really write.</summary>
+    [Theory]
+    [InlineData("friend@gmail.com", "Dinner was $85.50 each. Call me on 0412 345 678 if you need to cancel for Sunday.")]
+    [InlineData("plumber@gmail.com", "Invoice 1043, total $385.00. Questions? Call 0412 345 678.")]
+    [InlineData("news@shop.garden-club.org", "Get a $50 gift card when you invite a friend. Share your code today!")]
+    [InlineData("friend@gmail.com", "We need a gift card for Dana's birthday. Any ideas?")]
+    [InlineData("service@garden-bank.net", "You added a new bank account ending in 1234. Not you? Call us.")]
+    [InlineData("billing@garden-video.net", "Please update your payment details to keep your subscription.")]
+    [InlineData("ann@garden-club.org", "I cannot find the code for the shed. Is it F7QKX2M9P?")]
+    [InlineData("ann@garden-club.org", "<a href='" + Consent + "https%3A%2F%2Fapp.example.net&amp;scope=openid%20profile%20email'>Sign in</a>")]
+    [InlineData("ann@garden-club.org", "<a href='https://www.microsoft.com/de-de/microsoft-365'>Microsoft 365</a>")]
+    public void OrdinaryEmail_IsBenign(string from, string body)
+    {
+        var result = Email(body, from);
+
+        Assert.DoesNotContain(result.MatchedRules, r => r.RuleId is "NL-MAIL-011" or "NL-MAIL-012" or "NL-MAIL-013" or "NL-MAIL-014");
+        Assert.Equal(ThreatVerdict.Benign, result.Verdict);
+    }
+
+    /// <summary>Whoever looks after money there writes about it, too.</summary>
+    [Fact]
+    public void EmailOfTheOrganisation_CanNameABankAccount()
+    {
+        const string body = "Our new bank details are: BSB 062-000, account 1234 5678";
+
+        Assert.DoesNotContain(Email(body, "finance@contoso.com", headers: "Authentication-Results: mx; dmarc=pass\r\n").MatchedRules, r => r.RuleId == "NL-MAIL-014");
+        Assert.Contains(Email(body, "finance@contoso.com", headers: "Authentication-Results: mx; dmarc=none\r\n").MatchedRules, r => r.RuleId == "NL-MAIL-014");
+    }
+
+    /// <summary>A link would do the same, but filters see it.</summary>
+    [Theory]
+    [InlineData("<html><meta http-equiv=refresh content='0;url=https://collect.sign-in.cfd/#bo@contoso.com'></html>", true)]
+    [InlineData("<html><script>location.href = 'https://collect.sign-in.cfd/a'</script></html>", true)]
+    [InlineData("<html><meta http-equiv=refresh content='0;url=https://intranet.contoso.com/a'></html>", false)]
+    [InlineData("<html><meta http-equiv=refresh content='0;url=index.html'></html>", false)]
+    [InlineData("<html><p>Our garden opens in March.</p></html>", false)]
+    public void AttachedRedirect_IsNoticed(string page, bool isNoticed)
+    {
+        var email = $"From: Ann <ann@garden-club.org>\r\nTo: bo@contoso.com\r\nSubject: Voicemail\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello Bo\r\n" +
+            $"--b\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=\"voicemail.html\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{Convert.ToBase64String(Encoding.UTF8.GetBytes(page))}\r\n--b--\r\n";
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(isNoticed, result.MatchedRules.Any(r => r.RuleId == "NL-MAIL-015"));
+        Assert.Equal(isNoticed ? 25 : 0, isNoticed ? result.MatchedRules.Count * 25 : 0);
+        Assert.Equal(isNoticed, result.Verdict == ThreatVerdict.Suspicious);
+    }
+
+    [Theory]
+    [InlineData("<title>Meeting</title><p>Your code: F7QKX2M9P</p><a href='https://microsoft.com/devicelogin'>Continue</a>", 50)]
+    [InlineData("<title>Documents</title><div class=bar>https://login.microsoftonline.com/common/oauth2</div><div><input type=password></div>", 50)]
+    [InlineData("<title>Forum</title><p>I am sent to login.microsoftonline.com again and again.</p>LONG<input type=password>", 0)]
+    [InlineData("<title>Tools</title><p>Open microsoft.com/devicelogin and enter the code.</p>LONG", 0)]
+    public void PageWithALure_IsNoticed(string html, int score) =>
+        Assert.Equal(score, PageInspector.Inspect(html.Replace("LONG", string.Concat(Enumerable.Repeat("<p>Our garden opens in March.</p>", 200)), StringComparison.Ordinal), new Uri("https://garden.example/")).Score);
+
+    [Theory]
+    [InlineData("https://microsoft.com/devicelogin", "Suspicious")]
+    [InlineData(Consent + "https%3A%2F%2Fapp.example.net&scope=Files.ReadWrite.All", "Suspicious")]
+    [InlineData(Consent + "https%3A%2F%2Fapp.example.net&scope=openid", "Benign")]
+    public async Task GenuinePageForAccess_IsJudgedByItsAddress(string address, string verdict)
+    {
+        var guard = new SsrfGuard((_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("93.184.216.34")]));
+        var result = await new PhishingInspector(guard, (_, _) => new Answer(), new StaticArtifactAnalyzer(new IocExtractor())).InspectAsync(address);
+
+        Assert.Equal(verdict, result.Verdict.ToString());
+    }
+
+    private sealed class Answer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<title>Sign in to your account</title><p>Microsoft and a few more words</p>", Encoding.UTF8, "text/html") });
+    }
+}
