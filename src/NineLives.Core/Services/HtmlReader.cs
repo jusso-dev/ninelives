@@ -15,9 +15,10 @@ internal sealed record HtmlLink(string Target, string Text, string? FullText = n
 /// <param name="HasMoreLinks">There are more links than are read, or it is not known where they lead.</param>
 /// <param name="Shares">Files on other computers that the page loads.</param>
 /// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
+/// <param name="Origin">The address that the page calls its own.</param>
 /// <param name="Inner">Pages and scripts that are the value of an attribute, where they can be written in another way.</param>
 internal sealed record HtmlContents(
-    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, string Inner, bool HasMoreLinks = false);
+    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, string Inner, bool HasMoreLinks = false, string? Origin = null);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
 internal static partial class HtmlReader
@@ -45,6 +46,7 @@ internal static partial class HtmlReader
         var inNoScript = false;
         var hasMoreLinks = false;
         string? refresh = null;
+        string? origin = null;
         Uri? baseAddress = null;
         string? openLink = null;
         string? hiddenElement = null;
@@ -119,7 +121,7 @@ internal static partial class HtmlReader
         }
 
         shares.AddRange(NetworkShare.InText().Matches(StyleEscape().Replace(styles.ToString(), ReadStyleEscape)).Select(m => m.Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
-        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, inner.ToString(), hasMoreLinks);
+        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, inner.ToString(), hasMoreLinks, origin);
 
         // It counts for the whole page, also in front of it, but not in a comment
         void FindBaseAddress()
@@ -211,6 +213,15 @@ internal static partial class HtmlReader
                     // Takes precedence over the address of the form
                     Add(other, string.Empty);
                     formTargets.Add(Resolve(other));
+                }
+
+                if (tag.Name == "link" && string.Equals(tag["rel"]?.Trim(), "canonical", StringComparison.OrdinalIgnoreCase))
+                {
+                    origin ??= tag["href"]?.Trim();
+                }
+                else if (tag.Name == "meta" && string.Equals(tag["property"]?.Trim(), "og:url", StringComparison.OrdinalIgnoreCase))
+                {
+                    origin ??= tag["content"]?.Trim();
                 }
 
                 switch (tag.Name)
@@ -306,7 +317,7 @@ internal static partial class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed partial record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden", "rel", "property"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
 

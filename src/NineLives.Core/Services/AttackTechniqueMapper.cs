@@ -79,6 +79,11 @@ public static class AttackTechniqueMapper
             {
                 Add("T1204.004", "Malicious Copy and Paste", inspection.FinalUrl ?? inspection.OriginalUrl);
             }
+
+            if (inspection.Findings.Any(f => f.Contains(PageInspector.AdversaryInTheMiddle, StringComparison.Ordinal)))
+            {
+                Add("T1557", "Adversary-in-the-Middle", inspection.FinalUrl ?? inspection.OriginalUrl);
+            }
         }
 
         foreach (var artifact in artifacts)

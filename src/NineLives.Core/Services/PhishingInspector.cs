@@ -40,7 +40,7 @@ public sealed class PhishingInspector : IPhishingInspector
     {
         _brands = BrandImpersonation.WithNamesOf(ownDomains ?? []);
         _ssrfGuard = ssrfGuard ?? throw new ArgumentNullException(nameof(ssrfGuard));
-        _answers = new AnswerReader(analyzer);
+        _answers = new AnswerReader(analyzer, ownDomains);
     }
 
     internal PhishingInspector(ISsrfGuard ssrfGuard, Func<string, CancellationToken, Task<IPAddress[]>> resolveHost)

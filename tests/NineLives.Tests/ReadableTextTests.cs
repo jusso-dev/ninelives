@@ -37,6 +37,16 @@ public sealed class ReadableTextTests
         Assert.Equal(60, Score(Shift("Sign in to your account", 0x1D5D4, 0x1D5EE)));
         Assert.Equal(60, Score("Sign in to your acc\u043Eunt"));
         Assert.Equal(50, Score("Micro&shy;soft Log&zwnj;in"));
+
+        // Phishing pages speak the language of their visitors
+        Assert.Equal(60, Score("Bei Ihrem Konto anmelden"));
+        Assert.Equal(60, Score("Connectez-vous &#224; votre compte"));
+        Assert.Equal(60, Score("Iniciar sesi\u00F3n en la cuenta"));
+        Assert.Equal(60, Score("\u0412\u0445\u043E\u0434 \u0432 \u0443\u0447\u0435\u0442\u043D\u0443\u044E \u0437\u0430\u043F\u0438\u0441\u044C"));
+        Assert.Equal(60, Score("\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u30B5\u30A4\u30F3\u30A4\u30F3"));
+        Assert.Equal(60, Score("\u0110\u0103ng nh\u00E2\u0323p t\u00E0i kho\u1EA3n c\u1EE7a b\u1EA1n"));
+        Assert.Equal(50, Score("PayPal: Einloggen"));
+        Assert.Equal(50, Score("PayPal - \u0412\u043E\u0439\u0442\u0438"));
         Assert.Equal(0, Score("Garden club login"));
     }
 

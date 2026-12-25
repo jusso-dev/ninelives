@@ -11,7 +11,7 @@ namespace NineLives.Core.Services;
 /// Reads what a link leads to: a page, or a file that the browser would save. What could not be read is said, because a
 /// phishing site decides itself what it sends to whom, and what it calls it.
 /// </summary>
-internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer)
+internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer, IReadOnlyCollection<string>? ownDomains = null)
 {
     private const int MaxPageBytes = 4 * 1024 * 1024;
     private const int MaxFileBytes = 10 * 1024 * 1024;
@@ -67,7 +67,7 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer)
                 PageEvidence evidence;
                 try
                 {
-                    evidence = PageInspector.Inspect(Decode(page, type?.CharSet), address);
+                    evidence = PageInspector.Inspect(Decode(page, type?.CharSet), address, ownDomains);
                 }
                 catch (Exception ex) when (ex is RegexMatchTimeoutException or OutOfMemoryException)
                 {

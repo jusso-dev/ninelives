@@ -312,6 +312,14 @@ internal static partial class BrandImpersonation
                 'х' or 'χ' => 'x',
                 'у' or 'γ' or 'ý' or 'ÿ' => 'y',
                 'ź' or 'ż' or 'ž' => 'z',
+
+                // Vietnamese, in alphabetical order
+                (>= '\u1EA0' and <= '\u1EB7') => 'a',
+                (>= '\u1EB8' and <= '\u1EC7') => 'e',
+                (>= '\u1EC8' and <= '\u1ECB') => 'i',
+                (>= '\u1ECC' and <= '\u1EE3') or '\u01A1' => 'o',
+                (>= '\u1EE4' and <= '\u1EF1') or '\u01B0' => 'u',
+                (>= '\u1EF2' and <= '\u1EF9') => 'y',
                 _ => ch
             });
         }

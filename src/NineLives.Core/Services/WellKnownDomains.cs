@@ -12,7 +12,7 @@ public static partial class WellKnownDomains
     private static readonly FrozenSet<string> Roots = FrozenSet.ToFrozenSet(
     [
         // Microsoft
-        "microsoft.com", "microsoftonline.com", "microsoftonline-p.com", "msftauth.net", "msauth.net", "office.com",
+        "microsoft.com", "microsoftonline.com", "microsoftonline-p.com", "microsoftonline.us", "microsoftonline.cn", "chinacloudapi.cn", "b2clogin.com", "ciamlogin.com", "msftauth.net", "msauth.net", "office.com",
         "office365.com", "office.net", "live.com", "outlook.com", "sharepoint.com", "onedrive.com", "windows.com",
         "windows.net", "windowsupdate.com", "azure.com", "azure.net", "azureedge.net", "azurewebsites.net",
         "azurefd.net", "bing.com", "skype.com", "visualstudio.com", "onmicrosoft.com", "digicert.com",
