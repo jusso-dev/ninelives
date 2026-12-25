@@ -44,6 +44,7 @@ NineLives reads the email the way its recipient sees it:
 | `NL-MAIL-007` | `Email_Asks_To_Scan_A_Code` | **Medium** | +15 | The text asks to scan a QR code, and the email contains a picture |
 | `NL-MAIL-008` | `Email_Reminder_Loads_A_Sound_From_A_Server` | **High** | +25 | An Outlook message or appointment names a sound on another computer for its reminder, which gives that computer the user's password hash (CVE-2023-23397) |
 | `NL-MAIL-009` | `Email_Links_To_A_File_On_A_Server` | **High** | +25 | A link or picture opens a file on a computer outside your organisation (`file:`, `\\server\share`), which also gives that computer the password hash |
+| `NL-MAIL-010` | `Email_Asks_For_A_Password` | **High** | +25 | The email itself contains a field for a password. No genuine service asks for one that way. |
 
 The text of an Outlook message without HTML is a rich text document, so fields, templates and objects in it count like those of a Word document. An attachment that is only a reference, to a file share or to the cloud, is listed as **Not Checked**, whatever else is stored with it.
 

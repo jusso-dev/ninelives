@@ -41,6 +41,7 @@ internal static partial class PageInspector
     public static PageEvidence Inspect(string html, Uri address)
     {
         var page = HtmlReader.Read(html);
+        html = page.Inner.Length > 0 ? $"{html}\n{page.Inner}" : html;
         var findings = new List<string>();
         var reasons = new List<RiskReason>();
         void Count(int points, string finding)
@@ -104,13 +105,41 @@ internal static partial class PageInspector
                 findings.Add("The page asks for a password.");
             }
 
-            var recipient = page.FormTargets
-                .Select(target => Uri.TryCreate(address, target, out var uri) && uri.Scheme is "http" or "https" ? uri.SafeHost() : string.Empty)
-                .FirstOrDefault(host => host.Length > 0 && PhishingInspector.GetRegistrableDomain(host) != site);
-            if (recipient is not null && !WellKnownDomains.Contains(recipient))
+            // In a file, an address without a protocol would lead nowhere, so the page was made for a site
+            string HostOf(string target) => Uri.TryCreate(address, address.IsFile && target.StartsWith("//", StringComparison.Ordinal) ? $"https:{target}" : target, out var uri) && uri.Scheme is "http" or "https" or "ws" or "wss" ? uri.SafeHost() : string.Empty;
+            bool IsElsewhere(string host) => host.Length > 0 && PhishingInspector.GetRegistrableDomain(host) != site;
+            var recipient = page.FormTargets.Concat(ScriptedForm().Matches(html).Select(m => HtmlReader.Normalize(m.Groups[1].Value))).Select(HostOf).FirstOrDefault(IsElsewhere);
+            var isKnown = recipient is not null && WellKnownDomains.Contains(recipient);
+            if (recipient is not null && !isKnown)
             {
                 Count(25, $"The page sends what is entered to another site, '{recipient}'.");
             }
+            else if (page.FormTargets.FirstOrDefault(t => t.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) is { } mail)
+            {
+                Count(25, $"The page asks for a password and sends what is entered by email, '{ArchiveInspector.Printable(mail)}'.");
+            }
+            else if (MessengerBot().IsMatch(html))
+            {
+                Count(40, "The page asks for a password and has a script that sends messages to a chat, which is how phishing kits deliver what they collect.");
+            }
+            else if (address.IsFile && !isKnown && (html.Contains("<script", StringComparison.OrdinalIgnoreCase) || EventHandler().IsMatch(html)))
+            {
+                // On a site, scripts talk to many others. A file that someone sent has little reason to ask for a password at all.
+                var other = ScriptedRequest().Matches(html).Select(m => HostOf(HtmlReader.Normalize(m.Groups[1].Value))).FirstOrDefault(host => IsElsewhere(host) && !WellKnownDomains.Contains(host));
+                if (other is not null)
+                {
+                    Count(25, $"A script on the page sends something to another site, '{other}', and the page asks for a password.");
+                }
+                else
+                {
+                    findings.Add($"The page asks for a password and has scripts, which were not run, so where they send it {AnalysisGap.Marker}.");
+                }
+            }
+        }
+
+        if (HiddenMarkup().IsMatch(html) && WritesMarkup().IsMatch(html))
+        {
+            findings.Add($"The page has another page in a text field and a script that can show it, so what a visitor sees {AnalysisGap.Marker}.");
         }
 
         if (RunDialog().IsMatch(html) && CommandInterpreter().IsMatch(html) && ClipboardWrite().IsMatch(html))
@@ -190,6 +219,25 @@ internal static partial class PageInspector
             ? hidden.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => Uri.TryCreate(line, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
             : null;
     }
+
+    [GeneratedRegex(@"(?:\.action\s*=\s*|\bsetAttribute\(\s*[""']action[""']\s*,\s*)[""'`]([^""'`\s]{4,2000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptedForm();
+
+    /// <summary>An address in the call of a function that sends something.</summary>
+    [GeneratedRegex(@"(?:(?:\b(?:fetch|sendBeacon|WebSocket|EventSource|axios(?:\.\w{1,10})?|jQuery\.(?:post|get|ajax))|\$\.(?:post|get|ajax|getJSON))\s*\(\s*|\.open\(\s*[""'`]\w{3,7}[""'`]\s*,\s*|\burl\s*:\s*|\.src\s*=\s*)[""'`]((?:https?:|wss?:|[\\/]{2})[^""'`\s]{4,2000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptedRequest();
+
+    [GeneratedRegex(@"api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MessengerBot();
+
+    [GeneratedRegex(@"\son(?:click|submit|load|change|input|keyup|keydown|keypress|blur|error)\s*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EventHandler();
+
+    [GeneratedRegex(@"<textarea\b[^<>]{0,500}>[^<]{0,2000}&lt;(?:form|input|iframe|script|html|!doctype|body)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HiddenMarkup();
+
+    [GeneratedRegex(@"\bdocument\s*\.\s*write|\.\s*(?:innerHTML|outerHTML|srcdoc)\s*=|insertAdjacentHTML|createContextualFragment|parseFromString", RegexOptions.CultureInvariant)]
+    private static partial Regex WritesMarkup();
 
     [GeneratedRegex(@"\blocation(?:(?:\.href)?\s*=\s*|\.(?:replace|assign)\(\s*)[""']([^""'\s]{4,2000})[""']", RegexOptions.CultureInvariant)]
     private static partial Regex ScriptRedirect();

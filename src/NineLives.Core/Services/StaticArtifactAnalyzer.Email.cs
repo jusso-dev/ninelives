@@ -55,6 +55,7 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(steps.Run(() => CheckLinks(links).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
+            .Concat(CheckForm(html))
             .Concat(CheckShares(shares[true]))
             .ToList();
         var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
@@ -276,6 +277,17 @@ public sealed partial class StaticArtifactAnalyzer
             yield return new YaraRuleMatch(
                 "NL-MAIL-009", "Email_Links_To_A_File_On_A_Server", "High",
                 "A link or picture opens a file on a computer outside the organisation instead of a page. That sends the user's password hash there.", shares);
+        }
+    }
+
+    private static IEnumerable<YaraRuleMatch> CheckForm(HtmlContents html)
+    {
+        if (html.AsksForPassword)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-010", "Email_Asks_For_A_Password", "High",
+                "The email itself has a field for a password. Mail programs send what is entered there, and no genuine service asks for it that way.",
+                [html.FormTargets.FirstOrDefault(t => t.Length > 0) is { } target ? ArchiveInspector.Printable(target) : "password field"]);
         }
     }
 

@@ -31,17 +31,114 @@ internal static partial class EncodedText
         var isComplete = true;
         for (var layer = 0; layer < MaxLayers && text.Length > 0 && all.Length < MaxOutput; layer++)
         {
-            text = Concatenation().Replace(text, string.Empty);
             var decoded = new StringBuilder();
+            JoinPieces(text, decoded);
+            text = Concatenation().Replace(text, string.Empty);
             DecodeBase64(text, decoded, ref isComplete);
             DecodeWrappedBase64(text, decoded, ref isComplete);
             DecodeEscapes(text, decoded);
             DecodeCharacterCodes(text, decoded);
+            DecodeNumbers(text, decoded);
+            DecodeBackwards(text, decoded);
             text = decoded.ToString();
             all.Append(text);
         }
 
         return new HiddenText(all.ToString(), isComplete && all.Length < MaxOutput);
+    }
+
+    /// <summary>
+    /// Texts in pieces, as in "&lt;fo" + "rm" or in a list that is joined. Ordinary scripts put pages together, too, but from
+    /// whole elements.
+    /// </summary>
+    private static void JoinPieces(string text, StringBuilder decoded)
+    {
+        foreach (Match pieces in TextInPieces().Matches(text))
+        {
+            var joined = Concatenation().Replace(pieces.Value, string.Empty);
+            if (decoded.Length < MaxOutput && PageMarkup().IsMatch(joined) && !PageMarkup().IsMatch(pieces.Value))
+            {
+                decoded.Append(joined).Append('\n');
+            }
+        }
+
+        foreach (Match list in JoinedList().Matches(text))
+        {
+            if (decoded.Length < MaxOutput)
+            {
+                // In quotes, so that the next layer reads it like any other text
+                decoded.Append('"').Append(ListSeparator().Replace(list.Groups[1].Value, string.Empty).Trim(' ', '\r', '\n', '\t', '"', '\'', '`')).Append("\"\n");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A page as a list of numbers. Often one is added to each of them or combined with it, which the first sign of the page
+    /// gives away.
+    /// </summary>
+    private static void DecodeNumbers(string text, StringBuilder decoded)
+    {
+        const string firstSigns = "<dvfwl(!\n ";
+        const int probeLength = 400;
+        foreach (Match list in NumberList().Matches(text))
+        {
+            var isHex = list.Value.Contains('x', StringComparison.OrdinalIgnoreCase);
+            var numbers = new List<int>();
+            foreach (var number in list.Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                var isHexNumber = isHex && number.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+                if (int.TryParse(isHexNumber ? number[2..] : number, isHexNumber ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                {
+                    numbers.Add(value);
+                }
+            }
+
+            if (numbers.Count == 0 || decoded.Length >= MaxOutput)
+            {
+                continue;
+            }
+
+            string Read(int count, Func<int, int> change) => string.Concat(numbers.Take(count).Select(n => change(n) is >= 0 and < 0xD800 and var ch ? (char)ch : '\uFFFD'));
+            foreach (var change in firstSigns.SelectMany(sign => new Func<int, int>[] { n => n - (numbers[0] - sign), n => n ^ (numbers[0] ^ sign) }).Prepend(n => n))
+            {
+                if (PageMarkup().IsMatch(Read(probeLength, change)))
+                {
+                    decoded.Append(Read(int.MaxValue, change)).Append('\n');
+                    break;
+                }
+            }
+        }
+
+        foreach (Match digits in HexText().Matches(text))
+        {
+            var value = Encoding.UTF8.GetString(Convert.FromHexString(digits.Value.AsSpan(0, digits.Length / 2 * 2)));
+            if (decoded.Length < MaxOutput && PageMarkup().IsMatch(value))
+            {
+                decoded.Append(value).Append('\n');
+            }
+        }
+    }
+
+    /// <summary>Texts that a script turns around.</summary>
+    private static void DecodeBackwards(string text, StringBuilder decoded)
+    {
+        if (!Turns().IsMatch(text))
+        {
+            return;
+        }
+
+        foreach (Match literal in Literal().Matches(text))
+        {
+            var value = string.Create(literal.Length - 2, literal, (span, l) =>
+            {
+                l.ValueSpan[1..^1].CopyTo(span);
+                span.Reverse();
+            });
+            if (decoded.Length < MaxOutput && (PageMarkup().IsMatch(value) || value.All(ch => IsBase64(ch) || ch == '=')))
+            {
+                decoded.Append('"').Append(value).Append("\"\n");
+            }
+        }
     }
 
     private static bool IsBase64(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '+' or '/';
@@ -182,9 +279,10 @@ internal static partial class EncodedText
             var letters = 0;
             var value = Escape().Replace(literal, m =>
             {
-                var code = (char)int.Parse(m.Value.AsSpan(m.Value.Length - (m.Value[1] is 'u' ? 4 : 2)), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                letters += char.IsAsciiLetterOrDigit(code) ? 1 : 0;
-                return code.ToString();
+                var number = m.Value.TrimStart('\\', '%', 'u', 'x', '{').TrimEnd('}');
+                var code = m.Value[0] == '\\' && char.IsAsciiDigit(m.Value[1]) ? Convert.ToInt32(number, 8) : int.Parse(number, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                letters += code < 128 && char.IsAsciiLetterOrDigit((char)code) ? 1 : 0;
+                return code < 0x10000 ? ((char)code).ToString() : Rune.IsValid(code) ? new Rune(code).ToString() : string.Empty;
             });
 
             // Ordinary pages escape the brackets of markup in their data, and symbols in addresses. Nobody needs to escape letters.
@@ -206,7 +304,8 @@ internal static partial class EncodedText
 
             foreach (var code in match.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
-                if (ushort.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                var isHex = code.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+                if (ushort.TryParse(isHex ? code[2..] : code, isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var value))
                 {
                     decoded.Append((char)value);
                 }
@@ -223,12 +322,34 @@ internal static partial class EncodedText
     [GeneratedRegex(@"<(?:form|input|iframe|script|meta|body|html)\b|\blocation\s*[.=]|\bdocument\s*\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex PageMarkup();
 
-    [GeneratedRegex(@"(?:(?:%[0-9A-Fa-f]{2}|%u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4})[^""'`\\%\r\n]{0,40}){4}", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?:%[0-9A-Fa-f]{2}|%u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\u\{[0-9A-Fa-f]{1,6}\}|\\[0-3]?[0-7]{2})[^""'`\\%\r\n]{0,40}){4}", RegexOptions.CultureInvariant)]
     private static partial Regex Escapes();
 
-    [GeneratedRegex(@"%u[0-9A-Fa-f]{4}|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"%u[0-9A-Fa-f]{4}|\\u[0-9A-Fa-f]{4}|\\u\{[0-9A-Fa-f]{1,6}\}|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}|\\[0-3]?[0-7]{2}", RegexOptions.CultureInvariant)]
     private static partial Regex Escape();
 
-    [GeneratedRegex(@"fromCharCode\s*\(([\d\s,]{8,400000})\)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"from(?:CharCode|CodePoint)\s*\(([\dxXa-fA-F\s,]{8,400000})\)", RegexOptions.CultureInvariant)]
     private static partial Regex CharacterCodes();
+
+    [GeneratedRegex(@"'(?:[^'\\\r\n]|\\.){0,2000}'(?:\s{0,20}\+\s{0,20}'(?:[^'\\\r\n]|\\.){0,2000}'){1,20000}|""(?:[^""\\\r\n]|\\.){0,2000}""(?:\s{0,20}\+\s{0,20}""(?:[^""\\\r\n]|\\.){0,2000}""){1,20000}", RegexOptions.CultureInvariant)]
+    private static partial Regex TextInPieces();
+
+    [GeneratedRegex(@"\[((?:\s{0,20}(?:'[^'\\\r\n]{0,4000}'|""[^""\\\r\n]{0,4000}""|`[^`\\]{0,4000}`)\s{0,20},?){2,100000})\]\s*\.\s*join\(\s*(?:''|""""|``)\s*\)", RegexOptions.CultureInvariant)]
+    private static partial Regex JoinedList();
+
+    [GeneratedRegex(@"['""`]\s*,\s*['""`]", RegexOptions.CultureInvariant)]
+    private static partial Regex ListSeparator();
+
+    [GeneratedRegex(@"\b(?:0[xX][0-9A-Fa-f]{1,4}|[0-9]{1,5})(?:\s{0,20},\s{0,20}(?:0[xX][0-9A-Fa-f]{1,4}|[0-9]{1,5})){30,400000}", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberList();
+
+    /// <summary>Longer than any hash value.</summary>
+    [GeneratedRegex(@"(?<![0-9A-Za-z+/])[0-9A-Fa-f]{130,2000000}(?![0-9A-Za-z+/])", RegexOptions.CultureInvariant)]
+    private static partial Regex HexText();
+
+    [GeneratedRegex(@"\.\s*reverse\s*\(|\[\s*[""']reverse[""']\s*\]|StrReverse", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Turns();
+
+    [GeneratedRegex(@"'(?:[^'\\\r\n]|\\.){24,1000000}'|""(?:[^""\\\r\n]|\\.){24,1000000}""|`[^`]{24,1000000}`", RegexOptions.CultureInvariant)]
+    private static partial Regex Literal();
 }

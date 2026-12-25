@@ -14,8 +14,9 @@ internal sealed record HtmlLink(string Target, string Text);
 /// <param name="HasMoreLinks">There are more links than are read, or it is not known where they lead.</param>
 /// <param name="Shares">Files on other computers that the page loads.</param>
 /// <param name="Refresh">Where the page sends its visitor after at most a few seconds.</param>
+/// <param name="Inner">Pages and scripts that are the value of an attribute, where they can be written in another way.</param>
 internal sealed record HtmlContents(
-    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, bool HasMoreLinks = false);
+    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, string Inner, bool HasMoreLinks = false);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
 internal static partial class HtmlReader
@@ -23,6 +24,7 @@ internal static partial class HtmlReader
     private const int MaxLinks = 2000;
     private const int MaxLinkText = 500;
     private const int MaxShares = 2000;
+    private const int MaxInnerPages = 100;
 
     // It becomes a part of every link, so a long one would multiply the size of the page
     private const int MaxBaseAddress = 2048;
@@ -43,7 +45,8 @@ internal static partial class HtmlReader
         Uri? baseAddress = null;
         string? openLink = null;
         var styles = new StringBuilder();
-        var styleEnd = 0;
+        var inner = new StringBuilder();
+        var pages = new Queue<string>();
 
         void CloseLink()
         {
@@ -59,7 +62,7 @@ internal static partial class HtmlReader
         // Browsers drop line breaks and tabs inside an address, which attackers use to break up a pattern
         string Resolve(string target)
         {
-            var address = string.Concat(target.Where(ch => !char.IsControl(ch))).Trim();
+            var address = Normalize(string.Concat(target.Where(ch => !char.IsControl(ch))).Trim());
             return address.Length > 0 && baseAddress is not null && Uri.TryCreate(baseAddress, address, out var resolved) ? resolved.AbsoluteUri : address;
         }
 
@@ -75,101 +78,155 @@ internal static partial class HtmlReader
             }
         }
 
-        for (var position = 0; position < html.Length;)
+        // A frame can have its page in an attribute, which can have frames again
+        pages.Enqueue(html);
+        for (var count = 0; pages.TryDequeue(out var page); count++)
         {
-            var tagStart = html.IndexOf('<', position);
-            var runEnd = tagStart < 0 ? html.Length : tagStart;
-            if (runEnd > position)
+            if (count >= MaxInnerPages)
             {
-                var run = Decode(html[position..runEnd]);
-                if (inTitle && title.Length < MaxLinkText)
-                {
-                    title.Append(run);
-                }
-                else if (openLink is null)
-                {
-                    text.Append(run);
-                }
-                else if (linkText.Length < MaxLinkText)
-                {
-                    linkText.Append(run);
-                }
-            }
-
-            if (tagStart < 0)
-            {
+                hasMoreLinks = true;
                 break;
             }
 
-            var tag = Tag.Read(html, tagStart + 1, out position);
-            hasMoreLinks |= shares.Count >= MaxShares;
-            shares.AddRange(tag.LoadedAddresses.Where(a => shares.Count < MaxShares && NetworkShare.IsShare(a, isPage: true)));
-            styles.Append(tag["style"]).Append('\n');
-            switch (tag.Name)
-            {
-                case "a" or "area":
-                    CloseLink();
-                    openLink = tag["href"];
-                    break;
-                case "/a":
-                    CloseLink();
-                    break;
-                case "base" when tag["href"] is { Length: > MaxBaseAddress }:
-                    hasMoreLinks = true;
-                    break;
-                case "base" when Uri.TryCreate(tag["href"], UriKind.Absolute, out var address):
-                    baseAddress ??= address;
-                    break;
-                case "title" or "/title":
-                    // Only the first one is the title of the page. Drawings inside the page have titles as well.
-                    inTitle = tag.Name == "title" && title.Length == 0;
-                    break;
-                case "input":
-                    asksForPassword |= string.Equals(tag["type"]?.Trim(), "password", StringComparison.OrdinalIgnoreCase);
-                    break;
-                case "form":
-                    Add(tag["action"] ?? string.Empty, string.Empty);
-                    if (tag["action"] is { Length: > 0 } action && formTargets.Count < MaxLinks)
-                    {
-                        formTargets.Add(Resolve(action));
-                    }
-
-                    break;
-                case "iframe" or "script" or "frame":
-                    Add(tag["src"] ?? string.Empty, string.Empty);
-                    break;
-                case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
-                    var destination = content[(url + 4)..].Trim('\'', '"', ' ');
-                    Add(destination, string.Empty);
-                    shares.AddRange(NetworkShare.IsShare(destination, isPage: true) ? [destination] : []);
-                    if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) && !inNoScript)
-                    {
-                        refresh ??= PageInspector.ReadRefresh(content);
-                    }
-
-                    break;
-                case "style" when position >= styleEnd:
-                    // In a drawing, this element can end right away, so what follows is read like the rest, too
-                    styleEnd = html.IndexOf("</style", position, StringComparison.OrdinalIgnoreCase) is var end and >= 0 ? end : html.Length;
-                    styles.Append(html, position, styleEnd - position).Append('\n');
-                    break;
-                case "noscript" or "/noscript":
-                    // Only for browsers without scripts, which nobody uses
-                    inNoScript = tag.Name == "noscript";
-                    break;
-                case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
-                    (openLink is null ? text : linkText).Append('\n');
-                    break;
-            }
+            ReadPage(page);
+            CloseLink();
         }
 
-        // Scripts can write styles as well
-        shares.AddRange(StyleAddress().Matches(html).Select(m => m.Groups[1].Value)
-            .Concat(NetworkShare.InText().Matches(StyleEscape().Replace(styles.ToString(), ReadStyleEscape)).Select(m => m.Value))
-            .Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
-        CloseLink();
-        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, hasMoreLinks);
+        shares.AddRange(NetworkShare.InText().Matches(StyleEscape().Replace(styles.ToString(), ReadStyleEscape)).Select(m => m.Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
+        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, inner.ToString(), hasMoreLinks);
+
+        void ReadPage(string html)
+        {
+            var styleEnd = 0;
+            for (var position = 0; position < html.Length;)
+            {
+                var tagStart = html.IndexOf('<', position);
+                var runEnd = tagStart < 0 ? html.Length : tagStart;
+                if (runEnd > position)
+                {
+                    var run = Decode(html[position..runEnd]);
+                    if (inTitle && title.Length < MaxLinkText)
+                    {
+                        title.Append(run);
+                    }
+                    else if (openLink is null)
+                    {
+                        text.Append(run);
+                    }
+                    else if (linkText.Length < MaxLinkText)
+                    {
+                        linkText.Append(run);
+                    }
+                }
+
+                if (tagStart < 0)
+                {
+                    break;
+                }
+
+                var tag = Tag.Read(html, tagStart + 1, out position);
+                hasMoreLinks |= shares.Count >= MaxShares;
+                shares.AddRange(tag.LoadedAddresses.Where(a => shares.Count < MaxShares && NetworkShare.IsShare(a, isPage: true)));
+                styles.Append(tag["style"]).Append('\n');
+                foreach (var script in tag.Scripts)
+                {
+                    inner.Append(script).Append('\n');
+                }
+
+                if (tag["srcdoc"] is { Length: > 0 } framed)
+                {
+                    pages.Enqueue(framed);
+                    inner.Append(framed).Append('\n');
+                }
+
+                if (tag.Name is "button" or "input" && tag["formaction"] is { Length: > 0 } other && formTargets.Count < MaxLinks)
+                {
+                    // Takes precedence over the address of the form
+                    Add(other, string.Empty);
+                    formTargets.Add(Resolve(other));
+                }
+
+                switch (tag.Name)
+                {
+                    case "a" or "area":
+                        CloseLink();
+                        openLink = tag["href"];
+                        break;
+                    case "/a":
+                        CloseLink();
+                        break;
+                    case "base" when tag["href"] is { Length: > MaxBaseAddress }:
+                        hasMoreLinks = true;
+                        break;
+                    case "base" when Uri.TryCreate(tag["href"], UriKind.Absolute, out var address):
+                        baseAddress ??= address;
+                        break;
+                    case "title" or "/title":
+                        // Only the first one is the title of the page. Drawings inside the page have titles as well.
+                        inTitle = tag.Name == "title" && title.Length == 0;
+                        break;
+                    case "input":
+                        asksForPassword |= tag.IsForPassword;
+                        break;
+                    case "form":
+                        Add(tag["action"] ?? string.Empty, string.Empty);
+                        if (tag["action"] is { Length: > 0 } action && formTargets.Count < MaxLinks)
+                        {
+                            formTargets.Add(Resolve(action));
+                        }
+
+                        break;
+                    case "iframe" or "script" or "frame":
+                        Add(tag["src"] ?? string.Empty, string.Empty);
+                        break;
+                    case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
+                        var destination = content[(url + 4)..].Trim('\'', '"', ' ');
+                        Add(destination, string.Empty);
+                        shares.AddRange(NetworkShare.IsShare(destination, isPage: true) ? [destination] : []);
+                        if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) && !inNoScript)
+                        {
+                            refresh ??= PageInspector.ReadRefresh(content);
+                        }
+
+                        break;
+                    case "style" when position >= styleEnd:
+                        // In a drawing, this element can end right away, so what follows is read like the rest, too
+                        styleEnd = html.IndexOf("</style", position, StringComparison.OrdinalIgnoreCase) is var end and >= 0 ? end : html.Length;
+                        styles.Append(html, position, styleEnd - position).Append('\n');
+                        break;
+                    case "noscript" or "/noscript":
+                        // Only for browsers without scripts, which nobody uses
+                        inNoScript = tag.Name == "noscript";
+                        break;
+                    case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
+                        (openLink is null ? text : linkText).Append('\n');
+                        break;
+                }
+            }
+
+            // Scripts can write styles as well
+            shares.AddRange(StyleAddress().Matches(html).Select(m => m.Groups[1].Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
+        }
     }
+
+    /// <summary>
+    /// Browsers accept any number of slashes behind the protocol, also backslashes, and none at all. Filters that look for
+    /// "https://" do not.
+    /// </summary>
+    public static string Normalize(string address)
+    {
+        if (Protocol().Match(address) is not { Success: true } protocol)
+        {
+            return address;
+        }
+
+        var rest = address[protocol.Length..];
+        var path = rest.AsSpan().IndexOfAny('?', '#') is var end and >= 0 ? rest[..end] : rest;
+        return $"{protocol.Groups[1].Value}://{path.Replace('\\', '/')}{rest[path.Length..]}";
+    }
+
+    [GeneratedRegex(@"^(https?|wss?):[\\/]*(?=[^\\/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Protocol();
 
     [GeneratedRegex(@"(?:\burl\(\s*[""']?\s*|@import\s+[""']\s*)([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleAddress();
@@ -183,21 +240,35 @@ internal static partial class HtmlReader
         : int.Parse(escape.Groups["hex"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is var code && Rune.IsValid(code) ? new Rune(code).ToString()
         : string.Empty;
 
+    /// <summary>Browsers do not need the semicolon behind the number of a character.</summary>
+    [GeneratedRegex(@"&#(?:[xX][0-9A-Fa-f]{1,7}(?![0-9A-Fa-f;])|[0-9]{1,8}(?![0-9;]))", RegexOptions.CultureInvariant)]
+    private static partial Regex UnfinishedNumber();
+
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>
         string.Join(' ', string.Concat(text.Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Also decodes the names that HTML 5 added for characters of an address, which .NET does not know.</summary>
-    private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(value
+    private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(UnfinishedNumber().Replace(value, "$0;")
         .Replace("&colon;", ":").Replace("&sol;", "/").Replace("&period;", ".").Replace("&quest;", "?").Replace("&equals;", "=")
         .Replace("&commat;", "@").Replace("&percnt;", "%").Replace("&num;", "#").Replace("&Tab;", "").Replace("&NewLine;", ""));
 
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
-    private sealed record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
+    private sealed partial record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "action", "content", "type", "http-equiv"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
+
+        /// <summary>What an element does, when it is written with numbers for letters.</summary>
+        public List<string> Scripts { get; } = [];
+
+        /// <summary>Also a field that is for a password by its name only. It shows what is entered, or a style hides it.</summary>
+        public bool IsForPassword => this["type"]?.Trim().ToLowerInvariant() is var type &&
+            (type == "password" || (type is null or "" or "text" or "tel" &&
+                (this["autocomplete"]?.Contains("-password", StringComparison.OrdinalIgnoreCase) == true ||
+                 PasswordName().IsMatch(this["name"] ?? string.Empty) || PasswordName().IsMatch(this["id"] ?? string.Empty) ||
+                 PasswordLabel().IsMatch(this["placeholder"] ?? string.Empty) || PasswordLabel().IsMatch(this["aria-label"] ?? string.Empty))));
 
         /// <summary>What a browser or a mail client loads without a click.</summary>
         public IEnumerable<string> LoadedAddresses => Attributes.SelectMany(a => a.Key switch
@@ -214,6 +285,7 @@ internal static partial class HtmlReader
         public static Tag Read(string html, int start, out int next)
         {
             var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
+            var scripts = new List<string>();
             if (string.CompareOrdinal(html, start, "!--", 0, 3) == 0)
             {
                 // Outlook shows what is in some comments, so their content is read like the rest
@@ -249,7 +321,9 @@ internal static partial class HtmlReader
                 if (position >= html.Length || At('>'))
                 {
                     next = Math.Min(position + 1, html.Length);
-                    return new Tag(tagName, attributes);
+                    var tag = new Tag(tagName, attributes);
+                    tag.Scripts.AddRange(scripts);
+                    return tag;
                 }
 
                 // An equals sign without a name in front of it is the first character of a name
@@ -291,7 +365,23 @@ internal static partial class HtmlReader
                 {
                     attributes.TryAdd(key, Decode(html[valueStart..valueEnd]));
                 }
+
+                // "onerror" and the like, and links that are a script
+                if (html.AsSpan(valueStart, valueEnd - valueStart).Contains('&') && Decode(html[valueStart..valueEnd]) is var value &&
+                    (name.StartsWith("on", StringComparison.OrdinalIgnoreCase) || ScriptAddress().IsMatch(value)))
+                {
+                    scripts.Add(value);
+                }
             }
         }
+
+        [GeneratedRegex(@"^(?:user|login|e?mail|account)?[_\-.]?(?:password|passwd|passwort|passcode|pass|pwd|pword|kennwort|senha|contrase(?:n|\u00F1)a)[0-9]?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex PasswordName();
+
+        [GeneratedRegex(@"^\W*(?:(?:enter|type|your|the|e-?mail|account|current|ihr|votre)\s+){0,4}(?:password|passwort|passcode|kennwort|mot de passe|contrase\u00F1a|senha|wachtwoord)\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex PasswordLabel();
+
+        [GeneratedRegex(@"^\s*(?:java|vb)script:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex ScriptAddress();
     }
 }

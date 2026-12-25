@@ -229,6 +229,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? steps.Run(() => ArchiveInspector.Inspect(content, budget), ArchiveContents.None) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType || office.HoldsPage;
         var pageContents = isPage ? steps.Run(() => HtmlReader.Read(pageText), null) : null;
+        if (pageContents?.Inner.Length > 0)
+        {
+            // Not only markup can be written with numbers for letters, but also the page of a frame and what an element does
+            pageText = $"{pageText}\n{pageContents.Inner}";
+        }
+
         var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 

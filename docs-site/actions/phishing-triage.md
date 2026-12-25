@@ -85,8 +85,9 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | The page asks for a password and copies Microsoft's sign-in page | +60 |
 | The page copies a command and tells the visitor to run it with Win+R (ClickFix) | +60 |
 | The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
-| The page sends the password to another site | +25 |
-| The page hides its password form in encoded text (Base64, escapes or character codes) | +30 |
+| The page asks for a password and has a script that sends messages to a Telegram or Discord chat | +40 |
+| The page hides its password form in encoded text (Base64, escapes, numbers, pieces or backwards) | +30 |
+| The page sends the password to another site, or by email | +25 |
 | The page asks for a password and its title only mentions such a brand | +20 |
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
 | The target or a redirect is refused by the SSRF guard | +40 |
@@ -99,6 +100,8 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | Three or more redirects, or a redirect to another domain | +15 |
 | Many dots or hyphens in the host | +10 |
 | The path mentions a brand that does not own the site | +10 |
+
+An HTML **file** is judged in the same way in [Artefact Triage](/actions/artifact-analysis). A file has less reason than a site to ask for a password: when a script in it sends something to another site, that adds 25 points, and when it only has scripts, it is **Unknown**.
 
 60 or more is `Malicious` and 25 or more is `Suspicious`. A site that never answered is `Unknown` rather than `Benign`, because nothing was seen of it.
 
