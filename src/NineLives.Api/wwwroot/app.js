@@ -1348,7 +1348,12 @@
   }
 
   function buildSightingsTable(sightings) {
-    const VISIBLE_ROWS = 10;
+    const MAX_VISIBLE_ROWS = 10;
+    const contacts = sightings.filter((s) => CONTACT_SOURCES.includes(s.source)).length;
+
+    // The summary counts those who only received an email. Their names are in the way of whoever needs help now.
+    const visibleRows = contacts > 0 ? Math.min(contacts, MAX_VISIBLE_ROWS) : MAX_VISIBLE_ROWS;
+
     // Contact with the threat matters more than having been sent it.
     const rank = (sighting) => (CONTACT_SOURCES.indexOf(sighting.source) + CONTACT_SOURCES.length + 1) % (CONTACT_SOURCES.length + 1);
     const ordered = [...sightings].sort((a, b) =>
@@ -1370,7 +1375,7 @@
     const tbody = table.createTBody();
     ordered.forEach((sighting, index) => {
       const row = tbody.insertRow();
-      row.classList.toggle("hidden", index >= VISIBLE_ROWS);
+      row.classList.toggle("hidden", index >= visibleRows);
 
       const activity = row.insertCell();
       activity.textContent = sighting.source;
@@ -1400,7 +1405,7 @@
     wrap.appendChild(table);
     container.appendChild(wrap);
 
-    if (ordered.length > VISIBLE_ROWS) {
+    if (ordered.length > visibleRows) {
       const showAll = document.createElement("button");
       showAll.type = "button";
       showAll.className = "btn btn-ghost btn-sm";

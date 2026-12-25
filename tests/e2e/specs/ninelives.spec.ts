@@ -895,6 +895,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#exposureSummary')).toBeFocused();
     await expect(page.locator('#exposureSummary')).toHaveText('1 device and 2 users had contact with these indicators in the last 30 days. 1 user only received an email.');
     await expect(drawer).toContainText('logo4[.]example and 2 more (found harmless)');
+    await expect(drawer.getByText('cara@contoso.com')).toBeHidden();
+    await drawer.getByRole('button', { name: 'Show All 4 Rows' }).click();
+    await expect(drawer.getByText('cara@contoso.com')).toBeVisible();
 
     // Blocking needs a selection, a reason and an explicit confirmation
     const form = drawer.getByTestId('defender-block-form');
