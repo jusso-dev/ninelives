@@ -1155,6 +1155,11 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('One of 3 open reports with this subject');
+    await page.fill('#caseFilter', 'Ana <');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Contains ana <ana@contoso[.]com>');
+    await page.fill('#caseFilter', '');
+    await expect(rows).toHaveCount(3);
     await card.getByRole('button', { name: 'Open Case' }).click();
     await expect(reasons).toContainText('From hr@garden-club.invalid, replies go to the sender. Sender checks: none recorded. Reported by bo <bo@contoso.com>.');
     await drawer.getByTestId('drawer-tab-activity').click();

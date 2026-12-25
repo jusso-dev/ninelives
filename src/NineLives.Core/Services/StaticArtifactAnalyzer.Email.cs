@@ -294,6 +294,12 @@ public sealed partial class StaticArtifactAnalyzer
         // An email to many people can name its own sender as the recipient
         string[] senders = [.. ((string[])[sender.Address, replyTo.Address]).Where(a => a.Length > 0 && !WellKnownDomains.IsWithin(DomainOf(a), budget.OwnDomains))];
         addressees.ExceptWith(senders);
+        if (isReport && attachments is [{ Email: not null }] && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains))
+        {
+            // Nor is the colleague who reports an email
+            addressees.Add(sender.Address);
+        }
+
         var notIndicators = certainlyOurs.Except(senders.Select(a => PhishingInspector.GetRegistrableDomain(DomainOf(a))), StringComparer.OrdinalIgnoreCase).ToList();
         bool IsOfRecipient(ExtractedIoc ioc) => ioc.Type switch
         {
