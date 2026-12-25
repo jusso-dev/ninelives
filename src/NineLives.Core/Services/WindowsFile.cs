@@ -225,7 +225,8 @@ internal static partial class WindowsFile
         }
 
         // Almost all of these describe a driver and name the files of it
-        if (extension == ".inf" && !SetupCommand().IsMatch(text))
+        var isSetup = extension == ".inf" && (SetupCommand().IsMatch(text) || SetupAtSignIn().IsMatch(text));
+        if (extension == ".inf" && !isSetup)
         {
             return opensShare ? OnAnotherComputer : null;
         }
@@ -243,7 +244,7 @@ internal static partial class WindowsFile
             notes.Add($"The file installs a program from '{Shorten(web[0])}'.");
         }
 
-        return isInstaller || commands.Any(WindowsProgram.IsNamedIn) ? $"The file starts a program that is not part of it, so what that does {AnalysisGap.Marker}."
+        return isInstaller || isSetup || commands.Any(WindowsProgram.IsNamedIn) ? $"The file starts a program that is not part of it, so what that does {AnalysisGap.Marker}."
             : opensShare || (web.Count > 0 && extension is ".library-ms" or ".searchconnector-ms" or ".search-ms") ? OnAnotherComputer
             : isDamaged ? $"The file is damaged, so something in it {AnalysisGap.Marker}."
             : null;
@@ -287,8 +288,11 @@ internal static partial class WindowsFile
     private static partial Regex ScriptAddress();
 
     /// <summary>What setup and a drive with a disk in it start.</summary>
-    [GeneratedRegex(@"^[ \t]*(?:Run(?:Pre|Post)SetupCommands\w*|(?:Un)?RegisterOCXs\w*|open|shellexecute|shell\\[^=\n]{1,100}\\command)[ \t]*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*""?(?:Run(?:Pre|Post)SetupCommands\w*|(?:Un)?RegisterOCXs\w*|open|shellexecute|shell\\[^=\n]{1,100}\\command)""?[ \t]*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex SetupCommand();
+
+    [GeneratedRegex(@"^[^;\n]{0,300}\\CurrentVersion\\(?:Policies\\Explorer\\)?Run", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex SetupAtSignIn();
 
     /// <summary>The part of Windows that runs a script from an address.</summary>
     [GeneratedRegex(@"\bscrobj\.dll[ \t]*,[^,\n]{0,20},[ \t]*\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

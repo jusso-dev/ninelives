@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 
@@ -188,7 +189,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var office = steps.Run(() => embedded is not null ? LegacyOffice.Read(embedded, budget)
             : WindowsFile.Is(detectedType) ? WindowsFile.Read(detectedType, extension, DecodeText(content), budget)
             : UnixFile.Is(detectedType) ? UnixFile.Read(detectedType, extension, file, DecodeText(content), budget)
-            : ProjectFile.Is(detectedType) ? ProjectFile.Read(detectedType, file, DecodeText(content), budget)
+            : ProjectFile.Is(detectedType) ? ProjectFile.Read(detectedType, safeFileName, file, DecodeText(content), budget)
             : types.Contains(RtfType) ? RtfDocument.Read(content, budget)
             : detectedType == OfficeXmlType ? OfficeXml.Read(xml!, budget)
             : types.Contains(OleType) && !isInstaller ? LegacyOffice.Read(compound, budget)
@@ -595,7 +596,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         var ordered = results
             // Settings and pictures of a document are not worth a line of their own
-            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType) || r.Verdict != ThreatVerdict.Benign || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
+            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
             .OrderByDescending(r => r.RiskScore)
             .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
             .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")
@@ -795,8 +796,10 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (OfficeText.IsMarkup(content) && !IsProgramName(fileName) && DetectPage(fileName, content) is null)
         {
             xml = XmlText.Read(OfficeXml.IsWrapped(file) ? content : file);
-            type = OfficeXml.IsOfficeXml(xml.Text) ? OfficeXmlType
-                : type is not (HtmlType or SvgType or ShortcutType) && !WindowsFile.Is(type) && !UnixFile.Is(type) && !ProjectFile.Is(type) && PageXml.IsIn(xml.Text) ? HtmlType
+            var text = xml.Text;
+            type = OfficeXml.IsOfficeXml(text) ? OfficeXmlType
+                : type is not (HtmlType or SvgType or ShortcutType) && !WindowsFile.Is(type) && !UnixFile.Is(type) && !ProjectFile.Is(type) && PageXml.IsIn(text) ? HtmlType
+                : type == "Plain Text" && !OtherLanguage().IsMatch(fileName) ? TypeOfRoot(text)
                 : type;
         }
 
@@ -826,6 +829,26 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         Add(ArchiveFiles.Rar, isOther && RarFile.Find(content) > 0);
         Add(ArchiveFiles.SevenZip, isOther && SevenZipFile.Find(content) > 0);
         return (types, xml);
+    }
+
+    /// <summary>Lists of Apple and projects are read by what is in them, whatever their name is.</summary>
+    private static string TypeOfRoot(string xml)
+    {
+        var (root, type) = (string.Empty, "Plain Text");
+        XmlText.ForEach(xml, reader =>
+        {
+            if (reader.NodeType != XmlNodeType.Element || reader.Depth > 1)
+            {
+                return false;
+            }
+
+            root = reader.Depth == 0 ? reader.LocalName : root;
+            type = root == "plist" ? UnixFile.PropertyList : reader.Depth == 1 && ProjectFile.IsBuild(root, reader.LocalName) ? ProjectFile.Build : type;
+
+            // With anything else at the beginning, nothing inside changes what it is
+            return type != "Plain Text" || root is not "Project";
+        });
+        return type;
     }
 
     private static bool IsShortcut(ReadOnlySpan<byte> content) => content.StartsWith((ReadOnlySpan<byte>)[0x4C, 0, 0, 0, 1, 0x14, 2, 0]);
@@ -890,8 +913,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return windowsFile;
             }
 
-            var start = beginning.AsSpan().TrimStart("\uFEFF \t\r\n");
-            if ((UnixFile.Detect(extension, start) ?? ProjectFile.Detect(fileName, extension, start)) is { } settings)
+            if ((UnixFile.Detect(extension) ?? ProjectFile.Detect(fileName, extension)) is { } settings)
             {
                 return settings;
             }
@@ -1125,7 +1147,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         ".bat" or ".cmd" => BatchType,
         ".vbs" or ".vbe" => VbScriptType,
         ".wsf" or ".wsc" or ".sct" => ScriptFileType,
-        ".sh" or ".bash" or ".zsh" or ".command" => ShellType,
+        ".sh" or ".bash" or ".zsh" or ".command" or ".tool" => ShellType,
         _ => null
     };
 
@@ -1694,7 +1716,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private static partial Regex PdfLaunchRegex();
 
     /// <summary>Programs as text that Windows, a server or another system runs.</summary>
-    [GeneratedRegex(@"\.(?:py|pyw|pl|rb|php[0-9]?|phtml|ahk|au3|lua|applescript|scpt|desktop|jspx?|aspx?|ashx|asmx|cgi|groovy|tcl|r)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\.(?:py|pyw|pl|rb|php[0-9]?|phtml|ahk|au3|lua|applescript|scpt|desktop|jspx?|aspx?|ashx|asmx|cgi|groovy|tcl|r|gypi?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherLanguage();
 
     /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>

@@ -43,18 +43,52 @@ internal static partial class UnixFile
 
     public static bool Is(string type) => type is PropertyList or AppleScript or DesktopEntry;
 
-    /// <summary>Returns null for a file that only shows its text.</summary>
+    /// <summary>Returns null for a file that only shows its text. The programs go by the name, whatever a file begins with.</summary>
     /// <param name="extension">In lower case.</param>
-    public static string? Detect(string extension, ReadOnlySpan<char> beginning) => extension switch
+    public static string? Detect(string extension) => extension switch
     {
-        ".terminal" or ".webloc" or ".inetloc" or ".fileloc" or ".mobileconfig" => PropertyList,
+        ".plist" or ".mobileconfig" or ".terminal" or ".term" or ".wflow" or ".webarchive" or ".textclipping" => PropertyList,
+        _ when IsLocation(extension) => PropertyList,
         ".applescript" => AppleScript,
-        ".desktop" => DesktopEntry,
-        _ when beginning.StartsWith("<") && ListRoot().IsMatch(beginning) => PropertyList,
+        ".desktop" or ".directory" => DesktopEntry,
         _ => null
     };
 
+    /// <summary>Addresses that Finder, Mail and other programs save as a file.</summary>
+    private static bool IsLocation(string extension) => extension is ".webloc" or ".inetloc" or ".fileloc" or ".afploc" or ".ftploc" or ".atloc" or ".nslloc" or ".vncloc" or ".mailloc";
+
     public static bool IsBinaryList(ReadOnlySpan<byte> content) => content.StartsWith("bplist"u8);
+
+    /// <summary>What a list has in it, without the numbers and dates.</summary>
+    private sealed class ListContents
+    {
+        // The parts of a list can be named many times, so a small file can stand for gigabytes
+        private const int MaxSize = 4 * 1024 * 1024;
+        private int _size;
+
+        public List<(string Key, string Value)> Values { get; } = [];
+
+        public List<(string Name, byte[] Content)> Files { get; } = [];
+
+        public bool IsFull => Values.Count >= MaxValues || _size > MaxSize;
+
+        public void Add(string key, string value)
+        {
+            _size += value.Length;
+            Values.Add((key, value));
+        }
+
+        /// <param name="parent">The setting that the data is a part of. Safari keeps a page and its pictures like that.</param>
+        public void Add(string parent, string key, ReadOnlySpan<byte> data)
+        {
+            const int minLength = 16;
+            _size += data.Length;
+            if (data.Length >= minLength && !IsFull)
+            {
+                Files.Add((key == "WebResourceData" && parent == "WebMainResource" ? "page.html" : $"data of {(key.Length is > 0 and < 100 ? key : "the list")}", data.ToArray()));
+            }
+        }
+    }
 
     /// <param name="extension">In lower case.</param>
     public static OfficeContents Read(string type, string extension, byte[] file, string text, AnalysisBudget budget) => type switch
@@ -66,21 +100,21 @@ internal static partial class UnixFile
 
     private static OfficeContents ReadList(string extension, byte[] file, string text, AnalysisBudget budget)
     {
-        var isBinary = IsBinaryList(file);
-        var values = new List<(string Key, string Value)>();
-        var isWhole = isBinary ? ReadBinary(file, values)
-            : text.AsSpan().TrimStart("\uFEFF \t\r\n").StartsWith("<") ? ReadXml(file, values)
-            : ReadOldList(text, values);
+        var contents = new ListContents();
+        var isWhole = IsBinaryList(file) ? ReadBinary(file, contents)
+            : text.AsSpan().TrimStart("\uFEFF \t\r\n").StartsWith("<") ? ReadXml(file, contents)
+            : ReadOldList(text, contents);
+        var values = contents.Values;
         var listing = new StringBuilder();
         var notes = new List<string>();
         var script = new StringBuilder();
-        var gap = extension switch
-        {
-            ".terminal" => ReadTerminal(values, listing, script),
-            ".webloc" or ".inetloc" or ".fileloc" => ReadLocation(values, listing, notes, budget),
-            ".mobileconfig" => ReadProfile(values, listing, notes, budget),
-            _ => ReadJob(values, notes, script)
-        };
+        var gap = extension is ".terminal" or ".term" ? ReadTerminal(values, listing, script)
+            : IsLocation(extension) ? ReadLocation([.. ValuesOf(values, "URL")], listing, notes, budget)
+
+            // A phone goes by what the server says about the file, and not by its name
+            : extension == ".mobileconfig" || ValuesOf(values, "PayloadType").Any(type => type == "Configuration" || Payloads.ContainsKey(type)) ? ReadProfile(values, listing, notes, budget)
+            : extension == ".wflow" ? ReadWorkflow(values, script)
+            : ReadJob(values, notes, script);
         return OfficeContents.None with
         {
             Listing = listing.ToString(),
@@ -89,6 +123,7 @@ internal static partial class UnixFile
 
             // As it is, the file has an address of Apple in it, signs as numbers, and in the binary form no text at all
             Text = isWhole ? string.Join('\n', values.Select(v => $"{v.Key} = {v.Value}")) : null,
+            Files = [.. contents.Files.Select(f => (f.Name, (Func<Stream>?)(() => new MemoryStream(f.Content, writable: false))))],
             Gap = !isWhole ? $"The file is damaged or too long to be read completely, so something in it {AnalysisGap.Marker}." : gap
         };
     }
@@ -105,42 +140,37 @@ internal static partial class UnixFile
         return null;
     }
 
-    private static string? ReadLocation(List<(string Key, string Value)> values, StringBuilder listing, List<string> notes, AnalysisBudget budget)
+    private static string? ReadLocation(List<string> addresses, StringBuilder listing, List<string> notes, AnalysisBudget budget)
     {
-        var addresses = ValuesOf(values, "URL").Take(MaxListed).ToList();
         if (addresses.Count == 0)
         {
             return $"The file does not name what it opens, so what that is {AnalysisGap.Marker}.";
         }
 
-        string? gap = null;
-        foreach (var address in addresses)
+        // When there are several, the last one counts, so all of them are looked at
+        var shares = new List<string>();
+        var others = 0;
+        foreach (var address in addresses.Distinct(StringComparer.Ordinal))
         {
             var scheme = address.Split(':')[0].ToLowerInvariant();
-            if (scheme is "http" or "https" or "mailto" or "tel")
+            var isShare = scheme is "smb" or "afp" or "cifs" or "nfs" or "ftp" or "ftps" or "sftp" or "dav" or "davs" && ShareAddress().IsMatch(address);
+            shares.Add(isShare ? ShareAddress().Replace(address, @"\\$1\$2") : address);
+            isShare |= NetworkShare.IsShare(address);
+            others += isShare || scheme is "http" or "https" or "mailto" or "tel" ? 0 : 1;
+            if (notes.Count < MaxListed)
             {
                 notes.Add($"The file opens '{Shorten(address)}'.");
-                continue;
             }
 
-            // A Mac mounts what is on another computer with these
-            var share = scheme is "smb" or "afp" or "cifs" or "nfs" or "ftp" && ShareAddress().Match(address) is { Success: true } match ? $@"\\{match.Groups[1].Value}\{match.Groups[2].Value}" : address;
-            if (NetworkShare.Add([share], budget.OwnDomains, listing))
-            {
-                gap = WindowsFile.OnAnotherComputer;
-                continue;
-            }
-
-            if (scheme is "file" && StartsSomething().IsMatch(Uri.UnescapeDataString(address)))
+            if (!isShare && scheme is "file" && listing.Length < MaxListed * MaxShown && StartsSomething().IsMatch(Uri.UnescapeDataString(address)))
             {
                 listing.Append(WindowsFile.Command).Append(Shorten(address)).Append('\n');
             }
-
-            notes.Add($"The file opens '{Shorten(address)}'.");
-            gap ??= $"The file opens something that is not part of it, so what that is {AnalysisGap.Marker}.";
         }
 
-        return gap;
+        return NetworkShare.Add(shares, budget.OwnDomains, listing) ? WindowsFile.OnAnotherComputer
+            : others > 0 ? $"The file opens something that is not part of it, so what that is {AnalysisGap.Marker}."
+            : null;
     }
 
     private static string ReadProfile(List<(string Key, string Value)> values, StringBuilder listing, List<string> notes, AnalysisBudget budget)
@@ -152,33 +182,45 @@ internal static partial class UnixFile
         }
 
         // An organisation sends such files to its own people
-        var servers = values.Where(v => ServerSetting().IsMatch(v.Key)).Select(v => v.Value.Trim()).Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var servers = values.Where(v => ServerSetting().IsMatch(v.Key)).Select(v => v.Value.Trim()).Where(v => v.Contains('.', StringComparison.Ordinal) || v.Contains(':', StringComparison.Ordinal)).Where(v => !v.StartsWith("com.apple.", StringComparison.Ordinal)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var isOwn = servers.Count > 0 && servers.TrueForAll(s => WellKnownDomains.IsWithin(ServerOf(s), budget.OwnDomains));
         foreach (var type in types.Where(t => Payloads[t].TakesOver && !isOwn))
         {
-            listing.Append(Profile).Append(Shorten($"{type} {string.Join(' ', servers)}")).Append('\n');
+            listing.Append(Profile).Append(Shorten($"{type} {string.Join(' ', servers.Take(MaxListed))}")).Append('\n');
         }
 
         return $"The file changes settings of a device, and what these do {AnalysisGap.Marker}.";
     }
 
+    /// <summary>The steps of Automator, which can be a service, a part of the calendar or a program of its own.</summary>
+    private static string ReadWorkflow(List<(string Key, string Value)> values, StringBuilder script)
+    {
+        script.AppendJoin('\n', values.Where(v => v.Key is "COMMAND_STRING" or "source").Select(v => v.Value).Take(MaxListed * 10));
+        return $"The file has steps in it that a Mac carries out, and what these do {AnalysisGap.Marker}.";
+    }
+
     /// <summary>In a certain folder, such a list makes macOS start a program at every sign-in.</summary>
     private static string? ReadJob(List<(string Key, string Value)> values, List<string> notes, StringBuilder script)
     {
-        var command = string.Join(' ', ValuesOf(values, "ProgramArguments").DefaultIfEmpty(ValuesOf(values, "Program").FirstOrDefault() ?? string.Empty));
-        if (command.Length == 0 || !values.Exists(v => v.Key == "Label"))
+        // With both, the first one says what is started, and the arguments begin with a name for it
+        var programs = ValuesOf(values, "Program").Concat(ValuesOf(values, "BundleProgram")).ToList();
+        var arguments = ValuesOf(values, "ProgramArguments").ToList();
+        if (programs.Count + arguments.Count == 0)
         {
             return null;
         }
 
+        var command = string.Join(' ', programs.Count > 0 ? programs.Concat(arguments.Skip(1)) : arguments);
         script.Append(command).Append('\n');
-        if (OwnProgram().IsMatch(command) && !Interpreter().IsMatch(command))
+        if (programs.Concat(arguments.Where((argument, i) => i == 0 ? programs.Count == 0 : PathInArgument().IsMatch(argument))).All(IsPartOfSystem))
         {
             return null;
         }
 
         notes.Add($"In the folder for it, the file makes macOS start '{Shorten(command)}'.");
         return $"The file starts a program that is not part of it, so what that does {AnalysisGap.Marker}.";
+
+        static bool IsPartOfSystem(string path) => OwnProgram().IsMatch(path) && !path.Contains("/..", StringComparison.Ordinal) && !Interpreter().IsMatch(path);
     }
 
     private static OfficeContents ReadAppleScript(string text)
@@ -207,12 +249,22 @@ internal static partial class UnixFile
             }
         }
 
-        var opensShare = NetworkShare.Add(settings.Where(s => s.Key == "URL").Select(s => s.Value), budget.OwnDomains, listing);
+        // KDE runs what is in brackets behind a dollar sign when it looks for the picture of a file with such a setting
+        foreach (var command in ExpandedSetting().Matches(text).Select(m => m.Groups[1].Value).Take(MaxListed))
+        {
+            script.Append(command).Append('\n');
+            listing.Append(WindowsFile.Command).Append(Shorten(command)).Append('\n');
+        }
+
+        var notes = new List<string>();
+        var addresses = settings.Where(s => s.Key == "URL").Select(s => s.Value).ToList();
+        var gap = addresses.Count == 0 ? null : ReadLocation(addresses, listing, notes, budget);
         return OfficeContents.None with
         {
             Listing = listing.ToString(),
+            Notes = notes,
             Script = script.ToString(),
-            Gap = script.Length > 0 ? $"The file starts a program that is not part of it, so what that does {AnalysisGap.Marker}." : opensShare ? WindowsFile.OnAnotherComputer : null
+            Gap = script.Length > 0 ? $"The file starts a program that is not part of it, so what that does {AnalysisGap.Marker}." : gap
         };
     }
 
@@ -221,17 +273,23 @@ internal static partial class UnixFile
 
     private static string ServerOf(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? uri.SafeHost() : address.Split(':')[0];
 
-    private static bool ReadXml(byte[] file, List<(string Key, string Value)> values)
+    private static bool ReadXml(byte[] file, ListContents contents)
     {
         var xml = XmlText.Read(file);
-        var key = string.Empty;
+        var (key, isReadable) = (string.Empty, true);
         var text = new StringBuilder();
+        var parents = new Stack<string>();
         var end = XmlText.ForEach(xml.Text, reader =>
         {
             switch (reader.NodeType)
             {
                 case XmlNodeType.Element:
                     text.Clear();
+                    if (reader.LocalName == "dict" && !reader.IsEmptyElement)
+                    {
+                        parents.Push(key);
+                    }
+
                     break;
                 case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace or XmlNodeType.Whitespace:
                     text.Append(reader.Value);
@@ -240,24 +298,32 @@ internal static partial class UnixFile
                     key = text.ToString();
                     break;
                 case XmlNodeType.EndElement when reader.LocalName == "string":
-                    values.Add((key, text.ToString()));
+                    contents.Add(key, text.ToString());
+                    break;
+                case XmlNodeType.EndElement when reader.LocalName == "data":
+                    var data = new byte[text.Length];
+                    isReadable &= Convert.TryFromBase64String(text.ToString(), data, out var length);
+                    contents.Add(parents.Count > 0 ? parents.Peek() : string.Empty, key, data.AsSpan(0, length));
+                    break;
+                case XmlNodeType.EndElement when reader.LocalName == "dict":
+                    key = parents.Count > 0 ? parents.Pop() : string.Empty;
                     break;
             }
 
-            return values.Count >= MaxValues;
+            return contents.IsFull;
         });
-        return end == XmlEnd.Whole && xml.IsComplete && values.Count < MaxValues;
+        return end == XmlEnd.Whole && xml.IsComplete && isReadable && !contents.IsFull;
     }
 
     /// <summary>The form from before XML, which macOS still reads: { CommandString = "ls"; }</summary>
-    private static bool ReadOldList(string text, List<(string Key, string Value)> values)
+    private static bool ReadOldList(string text, ListContents contents)
     {
         var (key, isValue, last) = (string.Empty, false, string.Empty);
         foreach (Match part in OldPart().Matches(text))
         {
-            if (values.Count >= MaxValues)
+            if (contents.IsFull)
             {
-                break;
+                return false;
             }
 
             if (part.Value == "=")
@@ -268,21 +334,32 @@ internal static partial class UnixFile
             {
                 isValue &= part.Value is "(" or ",";
             }
+            else if (part.Groups["data"].Success)
+            {
+                var digits = string.Concat(part.Groups["data"].Value.Where(char.IsAsciiHexDigit));
+                contents.Add(string.Empty, key, Convert.FromHexString(digits.AsSpan(0, digits.Length / 2 * 2)));
+            }
             else if (part.Groups["text"].Success || part.Groups["word"].Success)
             {
-                last = part.Groups["text"].Success ? Unescape(part.Groups["text"].Value) : part.Value;
+                last = part.Groups["text"].Success ? OldEscape().Replace(part.Groups["text"].Value, ReadOldEscape) : part.Value;
                 if (isValue)
                 {
-                    values.Add((key, last));
+                    contents.Add(key, last);
                 }
             }
         }
 
-        return values.Count is > 0 and < MaxValues;
+        return contents.Values.Count > 0;
     }
 
+    /// <summary>Any letter can be written as a number, in one of two ways.</summary>
+    private static string ReadOldEscape(Match escape) =>
+        escape.Groups["octal"].Success ? ((char)(Convert.ToInt32(escape.Groups["octal"].Value, 8) & 0xFF)).ToString()
+        : escape.Groups["hex"].Success ? ((char)Convert.ToInt32(escape.Groups["hex"].Value, 16)).ToString()
+        : escape.Value[1] switch { 'n' or 'r' => "\n", 't' => "\t", var sign => sign.ToString() };
+
     /// <summary>The form that programs of Apple write. All objects are in one table and name each other by number.</summary>
-    private static bool ReadBinary(ReadOnlySpan<byte> file, List<(string Key, string Value)> values)
+    private static bool ReadBinary(ReadOnlySpan<byte> file, ListContents contents)
     {
         const int trailerLength = 32;
         if (file.Length < trailerLength + 8)
@@ -293,33 +370,31 @@ internal static partial class UnixFile
         var trailer = file[^trailerLength..];
         var list = new BinaryList(file, trailer[6], trailer[7], BinaryPrimitives.ReadUInt64BigEndian(trailer[8..]), BinaryPrimitives.ReadUInt64BigEndian(trailer[24..]));
         var visited = 0;
-        return list.Read(BinaryPrimitives.ReadUInt64BigEndian(trailer[16..]), string.Empty, values, 0, ref visited);
+        return BinaryPrimitives.ReadUInt64BigEndian(trailer[8..]) <= (ulong)file.Length && list.Read(BinaryPrimitives.ReadUInt64BigEndian(trailer[16..]), string.Empty, string.Empty, contents, 0, ref visited);
     }
 
     private readonly ref struct BinaryList(ReadOnlySpan<byte> file, int offsetSize, int referenceSize, ulong count, ulong table)
     {
+        private const int MaxVisited = 500_000;
+        private const int MaxKey = 1000;
         private readonly ReadOnlySpan<byte> _file = file;
 
         /// <returns>False when something could not be read.</returns>
-        public bool Read(ulong number, string key, List<(string Key, string Value)> values, int depth, ref int visited)
+        public bool Read(ulong number, string parent, string key, ListContents contents, int depth, ref int visited)
         {
             // An object can be named many times, and so can the one that names it
-            if (depth > MaxDepth || ++visited > MaxValues || !TryFind(number, out var kind, out var length, out var at))
+            if (depth > MaxDepth || ++visited > MaxVisited || contents.IsFull || !TryFind(number, out var kind, out var length, out var at))
             {
                 return false;
             }
 
             switch (kind)
             {
-                case 0x5 or 0x6 or 0x7:
-                    var size = kind == 0x6 ? length * 2 : length;
-                    if (size > _file.Length - at)
-                    {
-                        return false;
-                    }
-
-                    var text = _file.Slice(at, (int)size);
-                    values.Add((key, (kind == 0x6 ? Encoding.BigEndianUnicode : Encoding.UTF8).GetString(text)));
+                case 0x4 when length <= _file.Length - at:
+                    contents.Add(parent, key, _file.Slice(at, (int)length));
+                    return true;
+                case 0x5 or 0x6 or 0x7 when ReadText(kind, length, at, int.MaxValue) is { } text:
+                    contents.Add(key, text);
                     return true;
                 case 0xA or 0xB or 0xC or 0xD:
                     var isWhole = true;
@@ -329,14 +404,16 @@ internal static partial class UnixFile
                         var value = i;
                         if (kind == 0xD)
                         {
-                            var names = new List<(string Key, string Value)>(1);
-                            isWhole &= TryNumber(at + (i * referenceSize), referenceSize, out var nameAt) && Read(nameAt, string.Empty, names, depth + 1, ref visited);
-                            name = names.Count == 1 ? names[0].Value : string.Empty;
+                            // No setting has a name that long
+                            var isName = TryNumber(at + (i * referenceSize), referenceSize, out var nameAt) & TryFind(nameAt, out var kindOfName, out var lengthOfName, out var startOfName);
+                            var known = isName && kindOfName is 0x5 or 0x6 or 0x7 ? ReadText(kindOfName, lengthOfName, startOfName, MaxKey) : null;
+                            isWhole &= known is not null;
+                            name = known ?? string.Empty;
                             value += length;
                         }
 
-                        isWhole &= TryNumber(at + (value * referenceSize), referenceSize, out var reference) && Read(reference, name, values, depth + 1, ref visited);
-                        if (visited > MaxValues)
+                        isWhole &= TryNumber(at + (value * referenceSize), referenceSize, out var reference) && Read(reference, kind == 0xD ? key : parent, name, contents, depth + 1, ref visited);
+                        if (visited > MaxVisited || contents.IsFull)
                         {
                             return false;
                         }
@@ -344,8 +421,14 @@ internal static partial class UnixFile
 
                     return isWhole;
                 default:
-                    return true;
+                    return kind is 0x0 or 0x1 or 0x2 or 0x3 or 0x8;
             }
+        }
+
+        private string? ReadText(int kind, long length, int at, int maxLength)
+        {
+            var size = kind == 0x6 ? length * 2 : length;
+            return size > _file.Length - at || length > maxLength ? null : (kind == 0x6 ? Encoding.BigEndianUnicode : Encoding.UTF8).GetString(_file.Slice(at, (int)size));
         }
 
         private bool TryFind(ulong number, out int kind, out long length, out int at)
@@ -399,21 +482,23 @@ internal static partial class UnixFile
 
     private static string Shorten(string value) => ArchiveInspector.Printable(value.Length > MaxShown ? $"{value[..(MaxShown - 1)]}…" : value);
 
-    [GeneratedRegex(@"<!DOCTYPE\s+plist\b|<plist[\s>]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ListRoot();
-
     /// <summary>Programs of a Mac, and what is on a disk image or on another computer.</summary>
-    [GeneratedRegex(@"\.(?:app|command|terminal|tool|sh|zsh|bash|scpt|scptd|applescript|workflow|action|pkg|mpkg|dmg|jar|jnlp|py|pl|rb|inetloc|fileloc|mobileconfig|prefpane|saver|osax|kext|plugin)/?(?:[?#]|$)|^file:/{0,3}(?:Volumes|Network|net|tmp|private/tmp)/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\.(?:app|command|terminal|term|tool|desktop|directory|appimage|run|sh|zsh|bash|scpt|scptd|applescript|workflow|action|pkg|mpkg|dmg|jar|jnlp|py|pl|rb|inetloc|fileloc|mobileconfig|prefpane|saver|osax|kext|plugin)/?(?:[?#]|$)|^file:/{0,3}(?:Volumes|Network|net|tmp|private/tmp)/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StartsSomething();
 
-    [GeneratedRegex(@"^[a-z]{3,4}:/*(?:[^/@\s]{0,200}@)?([^/:\s]{1,255})(?::[0-9]{1,5})?/*(.{0,300})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    [GeneratedRegex(@"^[a-z]{3,5}:/*(?:[^/@\s]{0,200}@)?([^/:\s]{1,255})(?::[0-9]{1,5})?/*(.{0,300})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex ShareAddress();
 
-    [GeneratedRegex(@"^(?:ServerURL|CheckInURL|RemoteAddress|ServerAddress(?:es)?|ProxyServer|ProxyPACURL|HostName|HTTP3RelayURL|HTTP2RelayURL)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>Settings with the name of a server have many names, and a payload can bring its own.</summary>
+    [GeneratedRegex(@"^(?!Payload).*(?:Server|Host|Address|URL|Proxy|Remote|Gateway|Endpoint)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ServerSetting();
 
-    [GeneratedRegex(@"^(?:/System/|/usr/(?!local/)|/s?bin/|/Library/Apple/)", RegexOptions.CultureInvariant)]
+    /// <summary>Folders with programs that do one thing. What is in the folders for commands can start others.</summary>
+    [GeneratedRegex(@"^(?:/System/(?!Volumes/)|/usr/(?:libexec|sbin|lib)/|/sbin/)(?!installer\b)", RegexOptions.CultureInvariant)]
     private static partial Regex OwnProgram();
+
+    [GeneratedRegex(@"(?:^|[=,:\s])(?:~|\.\.?)?/(?!/)", RegexOptions.CultureInvariant)]
+    private static partial Regex PathInArgument();
 
     /// <summary>Programs that run what they are told.</summary>
     [GeneratedRegex(@"(?:^|[\s/""'=;|&(])(?:(?:ba|z|da|k|c|tc)?sh|osascript|python[0-9.]{0,5}|perl|ruby|node|php|env|curl|wget|nc|ncat|base64|xxd|open)(?=$|[\s""';|&)])", RegexOptions.CultureInvariant)]
@@ -431,8 +516,15 @@ internal static partial class UnixFile
     [GeneratedRegex(@"^[ \t]*(Exec|TryExec|URL)(?:\[[^\]\n]{0,20}\])?[ \t]*=([^\r\n]*)", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex DesktopSetting();
 
-    /// <summary>A text, a comment, a sign or a word.</summary>
-    [GeneratedRegex(@"""(?<text>(?>(?:[^""\\]|\\.)*))(?:""|\\?\z)|//[^\n]*|/\*(?>(?:[^*]|\*(?!/))*)(?:\*/|\z)|(?<sign>[={};(),])|(?<word>[^\s""={};(),]+)", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    /// <summary>A setting of KDE whose value can have a command in it.</summary>
+    [GeneratedRegex(@"^[ \t]*[\w-]{1,100}(?:\[[^\]\n]{0,20}\]){0,3}\[\$[^\]\n]{0,10}e[^\]\n]{0,10}\][ \t]*=[^\n]{0,1000}?(\$\([^\n]{1,2000})", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex ExpandedSetting();
+
+    [GeneratedRegex(@"\\(?:(?<octal>[0-7]{1,3})|[Uu](?<hex>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex OldEscape();
+
+    /// <summary>A text, data, a comment, a sign or a word.</summary>
+    [GeneratedRegex(@"""(?<text>(?>(?:[^""\\]|\\.)*))(?:""|\\?\z)|'(?<text>(?>(?:[^'\\]|\\.)*))(?:'|\\?\z)|<(?<data>(?>[0-9A-Fa-f\s]*))>|//[^\n]*|/\*(?>(?:[^*]|\*(?!/))*)(?:\*/|\z)|(?<sign>[={};(),])|(?<word>[^\s""'={};(),]+)", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex OldPart();
 
     [GeneratedRegex(@"\\(.)", RegexOptions.CultureInvariant | RegexOptions.Singleline)]

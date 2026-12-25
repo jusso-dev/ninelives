@@ -597,7 +597,10 @@ public sealed class PhishingInspector : IPhishingInspector
         {
             var originRoot = GetRegistrableDomain(originalUri.DnsSafeHost.TrimEnd('.'));
             var finalRoot = GetRegistrableDomain(finalDestUri.DnsSafeHost.TrimEnd('.'));
-            isCrossDomainRedirect = !string.Equals(originRoot, finalRoot, StringComparison.OrdinalIgnoreCase) && !BrandImpersonation.HaveSameBrand(originRoot, finalRoot);
+
+            // A brand also rents space to others, on addresses that belong to it
+            isCrossDomainRedirect = !string.Equals(originRoot, finalRoot, StringComparison.OrdinalIgnoreCase) &&
+                !(BrandImpersonation.HaveSameBrand(originRoot, finalRoot) && WellKnownDomains.HasOnlyOwnContent(finalDestUri.SafeHost()));
         }
 
         if (redirectHops >= 3 || isCrossDomainRedirect)

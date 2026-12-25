@@ -141,6 +141,22 @@ public sealed class LureTests
         Assert.Equal((ThreatVerdict.Benign, 0), (signIn.Verdict, signIn.RiskScore));
     }
 
+    /// <summary>Anyone can rent space on an address that belongs to a brand, and send a link of the brand there.</summary>
+    [Theory]
+    [InlineData("www.bing.com", "https://gardenfiles.z13.web.core.windows.net/a", true)]
+    [InlineData("www.google.com", "https://storage.googleapis.com/gardenfiles/a.html", true)]
+    [InlineData("www.amazon.com", "https://s3.amazonaws.com/gardenfiles/a.html", true)]
+    [InlineData("microsoft.com", "https://login.microsoftonline.com/a", false)]
+    public async Task RedirectToRentedSpace_IsOneToAnotherSite(string host, string target, bool isOther)
+    {
+        var guard = new SsrfGuard((_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("93.184.216.34")]));
+        var inspector = new PhishingInspector(guard, (_, _) => new Answer(new() { [host] = target }), new StaticArtifactAnalyzer(new IocExtractor()));
+
+        var result = await inspector.InspectAsync($"https://{host}/ck/a");
+
+        Assert.Equal(isOther, result.Findings.Any(f => f.Contains("Cross-domain redirect", StringComparison.Ordinal)));
+    }
+
     private sealed class Answer(Dictionary<string, string>? redirects = null) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
