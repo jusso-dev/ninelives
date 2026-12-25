@@ -2801,7 +2801,7 @@
       idText.className = "cell-sub mono queue-id";
       idText.textContent = `${c.caseId} · ${c.source}`;
       titleTd.append(titleText, idText);
-      if (c.matchedIndicator) titleTd.appendChild(createCellNote(`Contains ${shorten(defang(c.matchedIndicator))}`));
+      if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
       const severityTd = document.createElement("td");

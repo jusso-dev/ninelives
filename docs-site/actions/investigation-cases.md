@@ -20,7 +20,7 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 
 | Control | Element ID | Functionality |
 | :--- | :--- | :--- |
-| **Search** | `#caseFilter` | Searches every case by ID, title, source, Sentinel incident, person or indicator. Indicators can be pasted defanged, and an exact match comes first. When the other filters hide matches, for example a closed case, **Show … More Outside These Filters** finds them. |
+| **Search** | `#caseFilter` | Searches every case by ID, title, source, Sentinel incident, person, indicator or the name of a file. Indicators can be pasted defanged, and an exact match comes first. When the other filters hide matches, for example a closed case, **Show … More Outside These Filters** finds them. |
 | **Status** | `#caseStatusFilter` | `Active` (open and in progress, the default), a single status, or all. **Closed as** counts, for example, the true positives for a report. **Changed in the last 12 hours** is for the handover: it shows the latest note of each case. |
 | **Assignee** | `#caseAssigneeFilter` | Anyone, assigned to you, or unassigned. |
 | **Verdict** | `#caseVerdictFilter`, `#caseFacetBar` | Filter by verdict. The pills show how many cases match the other filters. |
@@ -31,7 +31,7 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 Active cases are ordered by unassigned, highest risk, severity, then oldest, so an untouched case does not sink. Closed cases show the latest change first.
 
 ### Table Columns Explained
-- **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also shows the indicator that it found. On a phone, the number is shown only in the open case.
+- **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also shows the indicator or file that it found. On a phone, the number is shown only in the open case.
 - **Severity**: `High`, `Medium`, `Low` or `Informational`, from Sentinel or the analyst.
 - **Verdict**: Colour-coded semantic pill (`Malicious` red, `Suspicious` amber, `Benign` green, `Unknown` neutral).
 - **Risk Score**: Inline progress meter (`0/100` to `100/100`: red ≥ 60, amber ≥ 25, neutral below, like the verdict).

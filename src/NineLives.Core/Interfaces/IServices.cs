@@ -139,8 +139,7 @@ public interface IAuditAndCaseStore
     Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default);
 
     /// <summary>Other cases with one of these indicators or files, the ones with the same file and most in common first.</summary>
-    /// <param name="fileHashes">SHA-256 hashes.</param>
-    Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default);
+    Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);

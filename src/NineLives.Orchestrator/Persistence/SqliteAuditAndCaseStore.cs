@@ -197,6 +197,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 """;
 
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
             _initialized = true;
         }
@@ -882,36 +883,46 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"updated_at_utc >= {Bind(changedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
         }
 
-        var matched = "NULL";
-        string? searched = null;
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        var (matchedIndicator, matchedFile) = ("NULL", "NULL");
+        var anywhere = 0;
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            // Matches the case's own fields and its indicators, so "have we seen this domain before?" is one search.
+            // Matches the case's own fields, its indicators and the names of its files, so "have we seen this before?" is one search
             var term = Bind(query.Search.Trim().ToLowerInvariant());
+            await using var search = connection.CreateCommand();
 
-            // SQLite only lowercases ASCII, so a title such as "Überweisung" also has to match as typed.
-            var typed = Bind(query.Search.Trim());
-            matched = $"""
-                (SELECT json_extract(value, '$.value') FROM json_each(payload_json, '$.extractedIocs')
-                 WHERE instr(lower(json_extract(value, '$.value')), {term}) ORDER BY length(json_extract(value, '$.value')) LIMIT 1)
+            // SQLite only lowercases ASCII, so a title such as "Überweisung" also has to match as typed
+            search.CommandText = $"""
+                SELECT DISTINCT case_id FROM case_values
+                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}) AND (instr(value, $term) OR instr(shown, $typed)))
+                   OR (kind = {CaseIndex.File} AND (instr(lower(shown), $term) OR instr(shown, $typed)))
+                   OR (kind = {CaseIndex.IncidentNumber} AND value = $term);
                 """;
-            searched = $"""
-                (instr(lower(case_id), {term})
-                 OR instr(lower(coalesce(sentinel_incident_id, '')), {term})
-                 OR CAST(json_extract(payload_json, '$.sentinelIncidentNumber') AS TEXT) = {term}
-                 OR instr(lower(json_extract(payload_json, '$.title')), {term})
-                 OR instr(json_extract(payload_json, '$.title'), {typed})
-                 OR instr(lower(json_extract(payload_json, '$.source')), {term})
-                 OR instr(lower(json_extract(payload_json, '$.createdBy')), {term})
-                 OR instr(lower(coalesce(json_extract(payload_json, '$.assignedTo'), '')), {term})
-                 OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.extractedIocs')
-                            WHERE instr(lower(json_extract(value, '$.value')), {term})))
+            search.Parameters.AddWithValue("$term", query.Search.Trim().ToLowerInvariant());
+            search.Parameters.AddWithValue("$typed", query.Search.Trim());
+            var found = new List<string>();
+            await using (var reader = await search.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    found.Add(reader.GetString(0));
+                }
+            }
+
+            anywhere = found.Count;
+            filters.Add($"case_id IN (SELECT value FROM json_each({Bind(JsonSerializer.Serialize(found, OrchestratorJsonContext.Default.ListString))}))");
+            matchedIndicator = $"""
+                (SELECT iif(shown = '', value, shown) FROM case_values v
+                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND instr(value, {term}) ORDER BY length(value) LIMIT 1)
                 """;
-            filters.Add(searched);
+            matchedFile = $"""
+                (SELECT shown FROM case_values v
+                 WHERE v.case_id = cases.case_id AND kind = {CaseIndex.File} AND instr(lower(shown), {term}) ORDER BY length(shown) LIMIT 1)
+                """;
         }
 
         var where = filters.Count > 0 ? $"WHERE {string.Join(" AND ", filters)}" : string.Empty;
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
 
         var verdictCounts = Enum.GetNames<ThreatVerdict>().ToDictionary(v => v, _ => 0L);
         await using (var count = connection.CreateCommand())
@@ -925,16 +936,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             count.Parameters.Clear();
-        }
-
-        var anywhere = 0L;
-        if (searched is not null && (filters.Count > 1 || query.Verdict is not null))
-        {
-            await using var all = connection.CreateCommand();
-            all.CommandText = $"SELECT COUNT(*) FROM cases WHERE {searched};";
-            all.Parameters.AddRange(parameters);
-            anywhere = Convert.ToInt64(await all.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
-            all.Parameters.Clear();
         }
 
         if (query.Verdict is { } verdict)
@@ -953,10 +954,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                   created_at_utc, case_id
                   """
                 : "updated_at_utc DESC, case_id";
-            if (searched is not null)
+            if (!string.IsNullOrWhiteSpace(query.Search))
             {
                 // "files.example" is also a part of "other-files.example", which is another site
-                order = $"coalesce(lower({matched}), '') = {Bind(query.Search!.Trim().ToLowerInvariant())} DESC, {order}";
+                order = $"EXISTS (SELECT 1 FROM case_values v WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND value = {Bind(query.Search.Trim().ToLowerInvariant())}) DESC, {order}";
             }
 
             select.CommandText = $"""
@@ -977,7 +978,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.resolution.classification'),
                        (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(payload_json, '$.activity')
                         WHERE json_extract(value, '$.comment') IS NOT NULL ORDER BY key DESC LIMIT 1),
-                       {matched}
+                       {matchedIndicator},
+                       {matchedFile}
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1004,7 +1006,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 {
                     Classification = reader.IsDBNull(14) ? null : Enum.Parse<CaseClassification>(reader.GetString(14)),
                     LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
-                    MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16)
+                    MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
+                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17)
                 });
             }
         }
@@ -1013,61 +1016,80 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return new CaseQueueResponse(cases, total, verdictCounts) { MatchesElsewhere = Math.Max(0, anywhere - total) };
     }
 
-    public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<string> fileHashes, CancellationToken ct = default)
+    public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, CancellationToken ct = default)
     {
-        const int maxMatches = 50_000;
+        const int maxMatches = 100_000;
         const int maxCases = 20;
         const int maxShared = 5;
-        if (indicators.Count + fileHashes.Count == 0)
+        if (indicators.Count + files.Count == 0)
         {
             return new RelatedCases([], 0);
         }
 
+        static string AsJson(IEnumerable<string> values) => JsonSerializer.Serialize(values.Select(v => v.ToLowerInvariant()).Distinct().ToList(), OrchestratorJsonContext.Default.ListString);
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = $"""
-            SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'),
-                   verdict, updated_at_utc, shared, hashes
-            FROM cases JOIN (
-                SELECT c.case_id AS id, json_extract(i.value, '$.value') AS shared, NULL AS hashes
-                FROM cases c, json_each(c.payload_json, '$.extractedIocs') i
-                WHERE lower(json_extract(i.value, '$.value')) IN (SELECT value FROM json_each($indicators))
-                UNION ALL
-                SELECT c.case_id, json_extract(a.value, '$.fileName'), concat_ws(' ', json_extract(a.value, '$.sha256'), json_extract(a.value, '$.sha1'), json_extract(a.value, '$.md5'))
-                FROM cases c, json_each(c.payload_json, '$.artifactAnalyses') a
-                WHERE lower(json_extract(a.value, '$.sha256')) IN (SELECT value FROM json_each($hashes))) ON id = case_id
-            WHERE case_id <> $case_id
-            ORDER BY hashes IS NULL, updated_at_utc DESC LIMIT {maxMatches};
+            SELECT v.case_id, v.kind, v.value, v.shown, c.updated_at_utc
+            FROM case_values v JOIN cases c ON c.case_id = v.case_id
+            WHERE v.case_id <> $case_id
+              AND ((v.kind = {CaseIndex.Indicator} AND v.value IN (SELECT value FROM json_each($indicators)))
+                OR (v.kind = {CaseIndex.File} AND v.value IN (SELECT value FROM json_each($hashes))))
+            ORDER BY v.kind DESC, c.updated_at_utc DESC LIMIT {maxMatches};
             """;
         cmd.Parameters.AddWithValue("$case_id", caseId);
-        cmd.Parameters.AddWithValue("$indicators", JsonSerializer.Serialize(indicators.Select(i => i.ToLowerInvariant()).Distinct().ToList(), OrchestratorJsonContext.Default.ListString));
-        cmd.Parameters.AddWithValue("$hashes", JsonSerializer.Serialize(fileHashes.Select(h => h.ToLowerInvariant()).Distinct().ToList(), OrchestratorJsonContext.Default.ListString));
+        cmd.Parameters.AddWithValue("$indicators", AsJson(indicators));
+        cmd.Parameters.AddWithValue("$hashes", AsJson(files.Select(f => f.Sha256)));
 
         var known = indicators.ToHashSet(IndicatorComparer.Instance);
-        var found = new List<(RelatedCase Case, string Shared, string? Hashes)>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        var hashesOf = files.ToLookup(f => f.Sha256, StringComparer.OrdinalIgnoreCase);
+        var shared = new Dictionary<string, (string UpdatedAt, List<string> Files, List<string> Indicators, HashSet<string> Hashes)>(StringComparer.Ordinal);
+        await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            var (shared, hashes) = (reader.IsDBNull(6) ? string.Empty : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7));
-
-            // SQLite does not know that capitals matter in the path of a URL
-            if (hashes is not null || known.Contains(shared))
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                found.Add((new RelatedCase(
-                    reader.GetString(0), reader.GetString(1), Enum.Parse<CaseStatus>(reader.GetString(2)), reader.IsDBNull(3) ? null : Enum.Parse<CaseClassification>(reader.GetString(3)),
-                    Enum.Parse<ThreatVerdict>(reader.GetString(4)), DateTimeOffset.ParseExact(reader.GetString(5), "O", CultureInfo.InvariantCulture), [], [], 0), shared, hashes));
+                var (id, value, shown) = (reader.GetString(0), reader.GetString(2), reader.GetString(3));
+                if (!shared.TryGetValue(id, out var other))
+                {
+                    shared[id] = other = (reader.GetString(4), [], [], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                }
+
+                if (reader.GetInt32(1) == CaseIndex.File)
+                {
+                    other.Files.Add(shown);
+                    other.Hashes.UnionWith(hashesOf[value].SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }));
+                }
+                else if (!other.Hashes.Contains(value) && known.Contains(shown.Length > 0 ? shown : value))
+                {
+                    // The table does not tell capitals in the path of a URL apart. The files of a case come first here.
+                    other.Indicators.Add(shown.Length > 0 ? shown : value);
+                }
             }
         }
 
-        var related = found.GroupBy(f => f.Case.CaseId).Select(group =>
+        var ranked = shared.Where(s => s.Value.Files.Count + s.Value.Indicators.Count > 0)
+            .OrderByDescending(s => s.Value.Files.Count > 0).ThenByDescending(s => s.Value.Files.Count + s.Value.Indicators.Count).ThenByDescending(s => s.Value.UpdatedAt, StringComparer.Ordinal).ToList();
+        var cases = new List<RelatedCase>();
+        foreach (var (id, other) in ranked.Take(maxCases))
         {
-            var hashes = group.Where(f => f.Hashes is not null).SelectMany(f => f.Hashes!.Split(' ')).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var files = group.Where(f => f.Hashes is not null).Select(f => f.Shared).Distinct(StringComparer.Ordinal).ToList();
-            var shared = group.Where(f => f.Hashes is null && !hashes.Contains(f.Shared)).Select(f => f.Shared).Distinct(IndicatorComparer.Instance).ToList();
-            return group.First().Case with { SharedFiles = [.. files.Take(maxShared)], SharedIndicators = [.. shared.Take(maxShared)], SharedCount = files.Count + shared.Count };
-        }).OrderByDescending(c => c.SharedFiles.Count > 0).ThenByDescending(c => c.SharedCount).ThenByDescending(c => c.UpdatedAtUtc).ToList();
-        return new RelatedCases(related.GetRange(0, Math.Min(related.Count, maxCases)), related.Count);
+            await using var details = connection.CreateCommand();
+            details.CommandText = """
+                SELECT json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'), verdict, updated_at_utc
+                FROM cases WHERE case_id = $case_id;
+                """;
+            details.Parameters.AddWithValue("$case_id", id);
+            await using var reader = await details.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                cases.Add(new RelatedCase(
+                    id, reader.GetString(0), Enum.Parse<CaseStatus>(reader.GetString(1)), reader.IsDBNull(2) ? null : Enum.Parse<CaseClassification>(reader.GetString(2)),
+                    Enum.Parse<ThreatVerdict>(reader.GetString(3)), DateTimeOffset.ParseExact(reader.GetString(4), "O", CultureInfo.InvariantCulture),
+                    [.. other.Files.Take(maxShared)], [.. other.Indicators.Take(maxShared)], other.Files.Count + other.Indicators.Count));
+            }
+        }
+
+        return new RelatedCases(cases, ranked.Count);
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)

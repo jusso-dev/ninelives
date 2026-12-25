@@ -19,6 +19,8 @@ An existing database is read as it is. Going back to the version before was test
 - **`Cyberbro__DefaultEngines` and `Security__TrustedProxyCidrs` replace the defaults.** Before, your entries were added to them, so a service that you left out still got your indicators. If you set either, name everything that you need.
 - **A sign-in ends in the browser that started it.** If yours moves between browsers, set `SAML2_REQUIRE_SAME_BROWSER=false`.
 
+- **The first start prepares the database for faster searches.** This takes a minute or so for 50,000 cases and needs about half as much disk space again. The log says so, and the service answers when it is done. A search now also finds the names of files.
+
 ### Verdicts
 
 Check the rules and playbooks that act on a verdict. The same file can get another one than before.

@@ -97,6 +97,9 @@ public sealed record CaseSummary(
 
     /// <summary>The indicator that the search found, exactly or as a part of it.</summary>
     public string? MatchedIndicator { get; init; }
+
+    /// <summary>The name of a file in the case that the search found.</summary>
+    public string? MatchedFile { get; init; }
 }
 
 /// <param name="Cases">One page.</param>

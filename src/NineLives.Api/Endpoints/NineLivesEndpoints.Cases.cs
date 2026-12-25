@@ -126,7 +126,7 @@ public static partial class NineLivesEndpoints
             return Results.Ok(await store.FindRelatedCasesAsync(
                 caseId,
                 [.. investigationCase.ExtractedIocs.Where(ioc => indicatorPolicy.GetRefusal(ioc) is null).Select(ioc => ioc.Value).Where(value => !pictures.Contains(value)).Take(maxIndicators)],
-                [.. investigationCase.ArtifactAnalyses.Select(a => a.Sha256).Where(hash => hash.Length > 0 && !pictures.Contains(hash))],
+                [.. investigationCase.ArtifactAnalyses.Where(a => a.Sha256.Length > 0 && !pictures.Contains(a.Sha256))],
                 ct));
         });
 

@@ -52,8 +52,9 @@ EXPOSE 8080
 
 USER $APP_UID
 
-# The image has no shell or curl, so the binary probes its own /healthz endpoint.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+# The image has no shell or curl, so the binary probes its own /healthz endpoint. An upgrade can prepare the database first,
+# which takes a while with many cases, and the start period ends with the first success.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=3 \
     CMD ["/app/NineLives.Api", "--healthcheck"]
 
 ENTRYPOINT ["/app/NineLives.Api"]

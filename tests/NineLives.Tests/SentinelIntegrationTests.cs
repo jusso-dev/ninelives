@@ -323,6 +323,61 @@ public sealed class SentinelIntegrationTests
         }
     }
 
+    /// <summary>
+    /// The table for searches is made from the cases of a version that did not have it, and stays right when that version
+    /// writes to the database again.
+    /// </summary>
+    [Fact]
+    public async Task SearchTable_IsFilledOnceAndFollowsEveryChange()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ninelives-{Guid.NewGuid():N}.db");
+        SqliteAuditAndCaseStore Open() => new(
+            Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }),
+            new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+        void Run(string sql)
+        {
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
+        async Task<IReadOnlyList<CaseSummary>> Find(SqliteAuditAndCaseStore store, string text) => (await store.QueryCasesAsync(new CaseQuery { Search = text })).Cases;
+        try
+        {
+            var file = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("Rechnung-Übersicht.PDF.txt", "The plan of the garden"u8);
+            using (var store = Open())
+            {
+                await store.SaveCaseAsync(MaliciousCase(new(IocType.Url, "https://files.garden-club.org/Ab", ""), new(IocType.Url, "https://files.garden-club.org/aB", "")) with { ArtifactAnalyses = [file], SentinelIncidentNumber = 4711 });
+            }
+
+            Run("DROP TRIGGER case_values_added; DROP TRIGGER case_values_changed; DROP TRIGGER case_values_removed; DROP TABLE case_values;");
+            using (var store = Open())
+            {
+                Assert.Equal("https://files.garden-club.org/Ab", Assert.Single(await Find(store, "files.garden-club.org/AB")).MatchedIndicator);
+                Assert.Equal(file.FileName, Assert.Single(await Find(store, "rechnung-")).MatchedFile);
+                Assert.Single(await Find(store, "Übersicht"));
+                Assert.Single(await Find(store, "4711"));
+                Assert.Empty(await Find(store, "471"));
+                Assert.Empty(await Find(store, "flowers"));
+
+                Run("UPDATE cases SET payload_json = replace(payload_json, 'garden-club', 'flowers');");
+                Assert.Single(await Find(store, "flowers.org"));
+                Assert.Empty(await Find(store, "garden-club"));
+
+                Run("INSERT INTO cases SELECT 'CASE-2', created_at_utc, updated_at_utc, NULL, verdict, risk_score, payload_json FROM cases;");
+                Assert.Equal(2, (await Find(store, "flowers.org")).Count);
+                Run("DELETE FROM cases WHERE case_id = 'CASE-1';");
+                Assert.Equal("CASE-2", Assert.Single(await Find(store, "flowers.org")).CaseId);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task ChamberLaunchedForACase_AppearsOnTheCaseStraightAway()
     {
