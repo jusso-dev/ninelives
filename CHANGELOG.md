@@ -28,6 +28,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Phishing without a harmful link is noticed:** codes for another device, applications that want access to a mailbox, telephone numbers to cancel a payment, gift cards and changed bank details.
 - **Files for a Mac, a phone, Linux and developers are read:** Terminal settings, saved addresses, configuration profiles, `.desktop` files, AppleScript, and projects that run commands when someone opens, installs or builds them. A profile that takes over a device has the new rule `NL-YARA-029`.
 - **Links to addresses inside a network are no longer published,** exported or offered for blocking. They are the same in every organisation.
+- **Threat intelligence is asked better questions.** Cyberbro passed over the domain of a link, so VirusTotal and Google Safe Browsing were only asked about the exact address, which nobody knows when it is new. It also asked about half of an IPv6 address. Names and links inside your network, and the part of a link that can name the victim, are no longer sent.
 - **Less is flagged:** ordinary programs, documents, signed files and login pages.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
 - What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.

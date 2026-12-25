@@ -7,6 +7,7 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
+using NineLives.Orchestrator.Cyberbro;
 using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Workflow;
@@ -856,7 +857,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     {
         var earlier = investigationCase.CyberbroReport is { Completed: true } report ? report : null;
         var asked = lookup.SubmittedIndicators.Concat(earlier?.SubmittedIndicators ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var remaining = investigationCase.ExtractedIocs.Count(i => i.Type != IocType.Cve && !asked.Contains(i.Value));
+        var remaining = investigationCase.ExtractedIocs.Count(i => CyberbroClient.CanBeLookedUp(i) && !asked.Contains(i.Value));
         return earlier is null ? remaining : Math.Min(remaining, earlier.SkippedIndicatorCount);
     }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
@@ -136,6 +137,78 @@ public sealed class CyberbroVerdictTests
 
         Assert.False(report.Completed);
         Assert.Contains("without a result", report.ErrorMessage);
+    }
+
+    /// <summary>
+    /// Cyberbro finds the indicators in a text on its own. It ends a URL at a question mark, passes over a domain that is
+    /// a part of a URL, and finds only the first half of a shortened IPv6 address.
+    /// </summary>
+    [Fact]
+    public async Task EveryIndicator_GetsTheAnswerToItsOwnQuestion()
+    {
+        const string text = """
+            https://login.sign-in.cfd/a?user=ana@contoso.com&next=1 and https://login.sign-in.cfd/a?b=2 and 2001:db9::7 and 45.13.7.9
+            http://192.168.7.7/share http://intranet/x https://files.corp/plan fileserver.local
+            """;
+        var submitted = new Dictionary<string, string>();
+        var client = new CyberbroClient(
+            new Upstream(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (request.Method == HttpMethod.Post)
+                {
+                    using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                    lock (submitted)
+                    {
+                        var id = $"a{submitted.Count}";
+                        submitted[id] = body.RootElement.GetProperty("text").GetString()!;
+                        return $$"""{"analysis_id":"{{id}}"}""";
+                    }
+                }
+
+                return path.StartsWith("/api/results/", StringComparison.Ordinal)
+                    ? $"[{string.Join(',', LikeCyberbro(submitted[path["/api/results/".Length..]]).Select(value => value == "login.sign-in.cfd"
+                        ? $$$"""{"observable":"{{{value}}}","virustotal":{"detection_ratio":"14/94","total_malicious":14}}"""
+                        : $$"""{"observable":"{{value}}","virustotal":null}"""))}]"
+                    : """{"complete":true}""";
+            }),
+            new IocExtractor(),
+            Options.Create(new CyberbroOptions { BaseUrl = "http://cyberbro.test", PollIntervalMs = 100, TimeoutSeconds = 10 }),
+            NullLogger<CyberbroClient>.Instance);
+
+        var report = await client.AnalyzeAsync(text);
+
+        Assert.True(report.Completed, report.ErrorMessage);
+        Assert.Equal((ThreatVerdict.Malicious, 0), (report.Verdict, report.SkippedIndicatorCount));
+        Assert.All(
+            ["https://login.sign-in.cfd/a?user=ana@contoso.com&next=1", "https://login.sign-in.cfd/a?b=2", "login.sign-in.cfd", "2001:db9::7", "45.13.7.9"],
+            indicator => Assert.Contains(indicator, report.SubmittedIndicators));
+        Assert.Contains(report.EngineResults, r => r is { Indicator: "login.sign-in.cfd", Verdict: ThreatVerdict.Malicious });
+
+        // The engines are strangers. They learn nothing about the network, and not who got the email.
+        var sent = string.Join('\n', submitted.Values);
+        Assert.All(["192.168.7.7/share", "intranet", "files.corp", "fileserver", "user=", "2001:db9::"], secret => Assert.DoesNotContain(secret, sent));
+    }
+
+    [Fact]
+    public async Task IndicatorWithoutAnswer_CountsAsNotLookedUp()
+    {
+        var report = await LookUpAsync(path => path.StartsWith("/api/results", StringComparison.Ordinal)
+            ? """[{"observable":"other.example.com","virustotal":{"detection_ratio":"0/94","total_malicious":0}}]"""
+            : """{"complete":true}""");
+
+        Assert.Equal((ThreatVerdict.Unknown, 1), (report.Verdict, report.SkippedIndicatorCount));
+    }
+
+    /// <summary>The expressions of Cyberbro (utils/utils.py) as of December 2026.</summary>
+    private static IEnumerable<string> LikeCyberbro(string text)
+    {
+        var urls = Regex.Matches(text, @"\bhttps?://[^\s/$.?#].[^\s<>""'?,;\]\[}{]*").Select(m => m.Value).ToList();
+        return urls
+            .Concat(Regex.Matches(text, @"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b").Select(m => m.Value))
+            .Concat(Regex.Matches(text, @"\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}\b").Select(m => m.Value).Where(name => !string.Join(' ', urls).Contains(name)))
+            .Concat(Regex.Matches(text, @"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:").Select(m => m.Value))
+            .Distinct();
     }
 
     /// <param name="answer">Answers a request after the submission, or null for "not found".</param>

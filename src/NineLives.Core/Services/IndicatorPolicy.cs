@@ -61,7 +61,10 @@ public sealed class IndicatorPolicy(
 
     /// <summary>The same addresses and names lead somewhere else in every network, and the inspection never opens them.</summary>
     private bool IsInternal(string host) =>
-        IPAddress.TryParse(host, out var address) ? addressPolicy.IsBlockedIpAddress(address) : !NetworkShare.IsExternal($@"\\{host}\", []);
+        IPAddress.TryParse(host, out var address) ? addressPolicy.IsBlockedIpAddress(address) : IsInsideNetwork(host);
+
+    /// <summary>True for private addresses and for names that nobody can register, such as "intranet" and "files.local".</summary>
+    public static bool IsInsideNetwork(string host) => !NetworkShare.IsExternal($@"\\{host}\", []);
 
     public IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase)
     {

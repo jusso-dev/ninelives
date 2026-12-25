@@ -1,10 +1,14 @@
+using System.Buffers;
+using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Cyberbro;
@@ -21,6 +25,8 @@ public sealed class CyberbroClient : ICyberbroClient
 
     /// <summary>Cyberbro starts one thread per indicator, and every lookup uses up the API quota of each engine.</summary>
     public const int MaxIndicators = 50;
+
+    private const int MaxSummary = 240;
 
     /// <summary>How long an analysis may be complete without any result before that is believed.</summary>
     internal TimeSpan EmptyResultGrace { get; init; } = TimeSpan.FromSeconds(3);
@@ -79,12 +85,85 @@ public sealed class CyberbroClient : ICyberbroClient
 
         // Never the text itself. It is written by attackers, stored by Cyberbro and shown on its pages, and Cyberbro
         // accepts markup inside a URL. An email is also none of a sidecar's business.
-        var indicators = _iocExtractor.Extract(rawText).Where(i => i.Type != IocType.Cve).Select(i => i.Value).ToList();
-        if (indicators.Count == 0)
+        var questions = _iocExtractor.Extract(rawText).Where(CanBeLookedUp).Select(i => new Question(i.Value, AsAsked(i))).ToList();
+        if (questions.Count == 0)
         {
-            return FailedReport(string.Empty, "The text contains no indicators that can be looked up.");
+            return FailedReport(string.Empty, "The text contains no indicators that can be looked up. Addresses inside a network are left out.");
         }
 
+        // Cyberbro passes over a domain that is also a part of a URL, although some engines know only one of the two. So
+        // these domains get an analysis of their own.
+        var asked = questions.Take(MaxIndicators).ToList();
+        var addresses = asked.Where(q => q.Asked.Contains("://", StringComparison.Ordinal)).Select(q => q.Asked).ToList();
+        var batches = asked.ToLookup(q => !q.Asked.Contains("://", StringComparison.Ordinal) && addresses.Exists(url => url.Contains(q.Asked, StringComparison.Ordinal)));
+        var reports = await Task.WhenAll(new[] { false, true }.Where(batches.Contains).Select(isPartOfUrl => AskAsync([.. batches[isPartOfUrl].Select(q => q.Asked).Distinct(StringComparer.Ordinal)], selectedEngines, ct))).ConfigureAwait(false);
+        return Combine(questions, reports);
+    }
+
+    /// <param name="Indicator">How NineLives writes it.</param>
+    /// <param name="Asked">How Cyberbro reads it.</param>
+    private sealed record Question(string Indicator, string Asked);
+
+    /// <summary>
+    /// False for names and addresses inside a network. They mean something else everywhere, and the engines would be told
+    /// about them. A private IP address alone stays inside Cyberbro, which asks only Defender about it.
+    /// </summary>
+    public static bool CanBeLookedUp(ExtractedIoc ioc) => ioc.Type switch
+    {
+        IocType.Cve => false,
+        IocType.Domain => !IndicatorPolicy.IsInsideNetwork(ioc.Value),
+        IocType.Url => Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) && !IndicatorPolicy.IsInsideNetwork(uri.SafeHost()),
+        _ => true
+    };
+
+    /// <summary>
+    /// Cyberbro ends a URL at a question mark and reads what follows as more indicators, for example the address of the
+    /// victim. It finds only the first half of a shortened IPv6 address, which is another one.
+    /// </summary>
+    private static string AsAsked(ExtractedIoc ioc)
+    {
+        const int scheme = 9;
+        return ioc.Type switch
+        {
+            IocType.Url when ioc.Value.Length > scheme && ioc.Value.AsSpan(scheme).IndexOfAny(EndOfUrl) is var end and >= 0 => ioc.Value[..(scheme + end)],
+            IocType.IpAddress when IPAddress.TryParse(ioc.Value, out var address) && address.AddressFamily == AddressFamily.InterNetworkV6 =>
+                string.Join(':', address.GetAddressBytes().Chunk(2).Select(pair => $"{pair[0]:x2}{pair[1]:x2}")),
+            _ => ioc.Value
+        };
+    }
+
+    private static readonly SearchValues<char> EndOfUrl = SearchValues.Create(" \t\r\n<>\"'?,;[]{}");
+
+    /// <summary>Gives the answers back to the indicators that were asked about, and counts those that got none.</summary>
+    private static CyberbroAnalysisReport Combine(List<Question> questions, CyberbroAnalysisReport[] reports)
+    {
+        var completed = reports.Where(r => r.Completed).ToList();
+        if (completed.Count == 0)
+        {
+            return reports[0];
+        }
+
+        var known = questions.ToLookup(q => q.Asked, StringComparer.OrdinalIgnoreCase);
+        IEnumerable<string> Named(string answered) => known.Contains(answered) ? known[answered].Select(q => q.Indicator) : [answered];
+        var indicators = completed.SelectMany(r => r.SubmittedIndicators).SelectMany(Named).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var results = completed.SelectMany(r => r.EngineResults)
+            .SelectMany(r => Named(r.Indicator).Select(name => r with
+            {
+                Indicator = name,
+                Summary = name.Length > r.Indicator.Length && name.Contains("://", StringComparison.Ordinal) ? Truncate($"{r.Summary} (asked without what follows {r.Indicator[^Math.Min(20, r.Indicator.Length)..]})", MaxSummary) : r.Summary
+            }))
+            .DistinctBy(r => (r.EngineName, r.Indicator.ToUpperInvariant()))
+            .ToList();
+        var answered = indicators.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return CyberbroAnalysisReport.FromResults(completed[0].AnalysisId, indicators, results, DateTimeOffset.UtcNow) with
+        {
+            // It also keeps no entry for one whose lookup crashed
+            SkippedIndicatorCount = questions.Count(q => !answered.Contains(q.Indicator))
+        };
+    }
+
+    private async Task<CyberbroAnalysisReport> AskAsync(IReadOnlyList<string> indicators, List<string> engines, CancellationToken ct)
+    {
         var client = CreateCyberbroHttpClient();
 
         try
@@ -92,8 +171,8 @@ public sealed class CyberbroClient : ICyberbroClient
             // Step 1: Submit analysis job
             var analyzeRequest = new CyberbroAnalyzeRequest
             {
-                Text = string.Join('\n', indicators.Take(MaxIndicators)),
-                Engines = selectedEngines
+                Text = string.Join('\n', indicators),
+                Engines = engines
             };
 
             using var submitContent = JsonContent.Create(
@@ -146,9 +225,7 @@ public sealed class CyberbroClient : ICyberbroClient
                 {
                     if (report.SubmittedIndicators.Count > 0)
                     {
-                        // It also keeps no entry for one whose lookup crashed
-                        var answered = report.SubmittedIndicators.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                        return report with { SkippedIndicatorCount = indicators.Count(i => !answered.Contains(i)) };
+                        return report;
                     }
 
                     emptySince ??= DateTimeOffset.UtcNow;
@@ -236,7 +313,7 @@ public sealed class CyberbroClient : ICyberbroClient
                 }
 
                 var (verdict, summary) = CyberbroVerdicts.Read(engine.Name, indicator, engine.Value);
-                results.Add(new CyberbroEngineResult(engine.Name, indicator, "completed", verdict, Truncate(summary, 240)));
+                results.Add(new CyberbroEngineResult(engine.Name, indicator, "completed", verdict, Truncate(summary, MaxSummary)));
             }
         }
 
