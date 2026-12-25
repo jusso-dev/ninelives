@@ -76,6 +76,7 @@ public sealed class HiddenContentTests
     [InlineData(Password + "<script src=app.js></script>", ThreatVerdict.Unknown)]
     [InlineData(Password + "<button onclick='next()'>Next</button>", ThreatVerdict.Unknown)]
     [InlineData("<form action='/login'>" + Password + "</form>", ThreatVerdict.Benign)]
+    [InlineData("<form action='/login'>" + Password + "</form><script>var j = document.createElement('script'); j.src = 'https://www.tags.example/gtm.js';</script>", ThreatVerdict.Unknown)]
     [InlineData("<textarea id=t>&lt;form action=x&gt;</textarea><script>document.write(t.value)</script>", ThreatVerdict.Unknown)]
     [InlineData("<textarea>&lt;form action=x&gt; is how a form begins.</textarea><script>var a = 1;</script>", ThreatVerdict.Benign)]
     [InlineData("<input name=search placeholder='Search passwords'><script>fetch('https://api.garden.example/plants')</script>", ThreatVerdict.Benign)]
@@ -138,6 +139,23 @@ public sealed class HiddenContentTests
         static string Frame(string page) => $"<iframe srcdoc=\"{page.Replace("&", "&amp;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal)}\"></iframe>";
         Assert.Contains(Analyze("a.html", $"<html>{Frame(Frame(Frame(Form)))}</html>").Findings, f => f.Contains("to another site"));
         Assert.Contains(Analyze("a.html", $"<html>{string.Concat(Enumerable.Repeat(Frame("<p>x</p>"), 200))}{Frame(Form)}</html>").Findings, AnalysisGap.IsIn);
+    }
+
+    /// <summary>Every level contains all of the levels in it, so a hundred of them made a page of 300 KB into a gigabyte.</summary>
+    [Fact]
+    public void PagesInPages_AreNotMultiplied()
+    {
+        var page = new string('a', 200_000);
+        for (var level = 0; level < 100; level++)
+        {
+            page = $"<iframe srcdoc='{page.Replace("&", "&amp;", StringComparison.Ordinal).Replace("'", "&#39;", StringComparison.Ordinal)}'></iframe>";
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = Analyze("a.html", $"<html><p>Hello</p>{page}</html>");
+
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 150_000_000);
     }
 
     /// <summary>No genuine service asks for a password in the email itself.</summary>
@@ -379,7 +397,9 @@ public sealed class HiddenContentTests
             string.Concat(Enumerable.Repeat("<style>", 500_000)), string.Concat(Enumerable.Repeat("<a style='\\a \\\\'>", 200_000)), $"<img srcset='{new string(',', 3_900_000)}'>",
             string.Concat(Enumerable.Repeat("'a'+", 950_000)), string.Concat(Enumerable.Repeat("['a',", 780_000)), string.Concat(Enumerable.Repeat("[\"[\",", 650_000)), string.Concat(Enumerable.Repeat("60,", 1_300_000)), string.Concat(Enumerable.Repeat("0x3c,", 780_000)),
             $"{new string('3', 3_900_000)}.reverse()", $".reverse(){string.Concat(Enumerable.Repeat("'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 118_000))}", string.Concat(Enumerable.Repeat("<iframe srcdoc=\"", 240_000)), string.Concat(Enumerable.Repeat("<textarea>&lt;", 280_000)), string.Concat(Enumerable.Repeat("&#1", 1_300_000)),
-            $"<iframe srcdoc='{string.Concat(Enumerable.Repeat("&amp;amp;amp;lt;iframe srcdoc=", 130_000))}'>", string.Concat(Enumerable.Repeat("<a onx='&'>", 350_000))
+            $"<iframe srcdoc='{string.Concat(Enumerable.Repeat("&amp;amp;amp;lt;iframe srcdoc=", 130_000))}'>", string.Concat(Enumerable.Repeat("<a onx='&'>", 350_000)),
+            $"[{string.Concat(Enumerable.Repeat("'aa' ", 700_000))}].join('')", $".reverse(){string.Concat(Enumerable.Repeat("'\\", 1_900_000))}", $"[{string.Concat(Enumerable.Repeat("'a',", 900_000))}].join('')", string.Concat(Enumerable.Repeat("].join('')", 390_000)),
+            string.Concat(Enumerable.Repeat("'a'+\"b\"+", 390_000))
         ];
 
         Assert.All(files.AsParallel().WithDegreeOfParallelism(4).Select(file =>

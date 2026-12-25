@@ -25,6 +25,7 @@ internal static partial class HtmlReader
     private const int MaxLinkText = 500;
     private const int MaxShares = 2000;
     private const int MaxInnerPages = 100;
+    private const int MaxInnerLength = 64 * 1024;
 
     // It becomes a part of every link, so a long one would multiply the size of the page
     private const int MaxBaseAddress = 2048;
@@ -46,6 +47,7 @@ internal static partial class HtmlReader
         string? openLink = null;
         var styles = new StringBuilder();
         var inner = new StringBuilder();
+        var innerLimit = MaxInnerLength + 2L * html.Length;
         var pages = new Queue<string>();
 
         void CloseLink()
@@ -159,8 +161,16 @@ internal static partial class HtmlReader
 
                 if (tag["srcdoc"] is { Length: > 0 } framed)
                 {
-                    pages.Enqueue(framed);
-                    inner.Append(framed).Append('\n');
+                    // Every level contains all of those in it, so together they can be far longer than the page
+                    if (inner.Length + framed.Length > innerLimit)
+                    {
+                        hasMoreLinks = true;
+                    }
+                    else
+                    {
+                        pages.Enqueue(framed);
+                        inner.Append(framed).Append('\n');
+                    }
                 }
 
                 if (tag.Name is "button" or "input" && tag["formaction"] is { Length: > 0 } other && formTargets.Count < MaxLinks)

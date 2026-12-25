@@ -64,7 +64,17 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer)
                     return Gap(body.Problem ?? "The site sent an empty page, so what a visitor sees");
                 }
 
-                var evidence = PageInspector.Inspect(Decode(page, type?.CharSet), address);
+                PageEvidence evidence;
+                try
+                {
+                    evidence = PageInspector.Inspect(Decode(page, type?.CharSet), address);
+                }
+                catch (Exception ex) when (ex is RegexMatchTimeoutException or OutOfMemoryException)
+                {
+                    // The page is made by an attacker, who must not be able to end the inspection with it
+                    return Gap("The page could not be read to its end, so what a visitor sees");
+                }
+
                 return body.Problem is null ? evidence : evidence with { Findings = [.. evidence.Findings, $"{body.Problem} {AnalysisGap.Marker}."] };
 
             default:

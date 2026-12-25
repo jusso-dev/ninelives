@@ -16,16 +16,24 @@ internal static partial class SignedFile
 
     private const string DataType = "1.2.840.113549.1.7.1";
 
-    // Signatures of programs and time stamps have a hash value there
-    private static readonly string[] OtherTypes = ["1.3.6.1.4.1.311.", "1.2.840.113549.1.9.16.1.4"];
+    // Signatures of programs and time stamps have a hash value there, which is short
+    private static readonly string[] HashTypes = ["1.3.6.1.4.1.311.2.1.4", "1.2.840.113549.1.9.16.1.4"];
+    private const int MaxHash = 2048;
+
+    // The longest texts in a certificate are addresses and terms of use
+    private const int MaxText = 400;
 
     private static ReadOnlySpan<byte> SignedDataType => [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
 
     private static readonly Asn1Tag Explicit = new(TagClass.ContextSpecific, 0);
+    private static readonly Asn1Tag Second = new(TagClass.ContextSpecific, 1);
 
     public static bool Is(string type) => type is Signature or Certificate;
 
-    /// <summary>Returns null for anything else, and also when there is something behind it.</summary>
+    /// <summary>
+    /// Returns null for anything else, and also when a part is missing, is no part of a signature or follows behind it. Only
+    /// what is exactly one is left out of some checks.
+    /// </summary>
     public static string? Detect(ReadOnlySpan<byte> content)
     {
         const int maxPadding = 16;
@@ -38,51 +46,137 @@ internal static partial class SignedFile
         var type = body.StartsWith(SignedDataType) ? Signature
             : body[0] == 0x30 && body[HeaderLength(body)..].StartsWith((ReadOnlySpan<byte>)[0xA0, 3, 2, 1, 2, 2]) ? Certificate
             : null;
+        if (type is null)
+        {
+            return null;
+        }
+
         try
         {
-            if (type is not null)
+            AsnDecoder.ReadEncodedValue(content, AsnEncodingRules.BER, out _, out _, out var length);
+            if (content.Length - length > maxPadding)
             {
-                AsnDecoder.ReadEncodedValue(content, AsnEncodingRules.BER, out _, out _, out var length);
-                return content.Length - length <= maxPadding ? type : null;
+                return null;
             }
+
+            var file = new AsnReader(content[..length].ToArray(), AsnEncodingRules.BER).ReadSequence();
+            if (type == Certificate)
+            {
+                file.ReadSequence();
+                file.ReadSequence();
+                file.ReadBitString(out _);
+            }
+            else
+            {
+                Open(file, out var signed);
+                foreach (var tag in new[] { Explicit, Second })
+                {
+                    if (signed.HasData && signed.PeekTag().HasSameClassAndValue(tag))
+                    {
+                        signed.ReadSetOf(skipSortOrderValidation: true, tag);
+                    }
+                }
+
+                signed.ReadSetOf(skipSortOrderValidation: true);
+                signed.ThrowIfNotEmpty();
+            }
+
+            file.ThrowIfNotEmpty();
+            return type;
         }
         catch (AsnContentException)
         {
             // Only begins like one
+            return null;
         }
-
-        return null;
     }
 
     /// <summary>The file inside a signature, if there is one.</summary>
     public static IEnumerable<(string Name, Func<Stream>? Open)> Read(string fileName, byte[] file)
     {
+        const int maxHeaders = 16 * 1024;
         byte[] content;
         try
         {
-            var signed = new AsnReader(file, AsnEncodingRules.BER).ReadSequence();
-            signed.ReadObjectIdentifier();
-            signed = signed.ReadSequence(Explicit).ReadSequence();
-            signed.ReadInteger();
-            signed.ReadSetOf(skipSortOrderValidation: true);
-            var inside = signed.ReadSequence();
+            var inside = Open(new AsnReader(file, AsnEncodingRules.BER).ReadSequence(), out _);
             var type = inside.ReadObjectIdentifier();
-            if (!inside.HasData || OtherTypes.Any(t => type.StartsWith(t, StringComparison.Ordinal)))
+            if (!inside.HasData)
             {
                 return [];
             }
 
-            content = type == DataType ? inside.ReadSequence(Explicit).ReadOctetString() : throw new InvalidDataException("The signature is around something that is not known.");
+            var value = inside.ReadSequence(Explicit);
+            if (HashTypes.Contains(type) && value.PeekEncodedValue().Length <= MaxHash)
+            {
+                return [];
+            }
+
+            content = type == DataType ? value.ReadOctetString() : throw new InvalidDataException("The signature is around something that is not known.");
         }
         catch (AsnContentException ex)
         {
             throw new InvalidDataException("The signature is damaged.", ex);
         }
 
-        var start = Encoding.Latin1.GetString(content.AsSpan(0, Math.Min(content.Length, 200)));
+        var start = Encoding.Latin1.GetString(content.AsSpan(0, Math.Min(content.Length, maxHeaders)));
         var name = SignatureName().Replace(fileName, string.Empty);
         return content.Length == 0 ? [] :
             [(MimeHeader().IsMatch(start) ? "signed-message.eml" : name.Length > 0 && name != fileName && name.Contains('.', StringComparison.Ordinal) ? name : "signed content", ArchiveFiles.InMemory(content))];
+    }
+
+    /// <summary>True when there is more text next to the content than any certificate has. It could be a page that some program shows.</summary>
+    public static bool HasOtherText(byte[] file, string type)
+    {
+        var rest = file.AsSpan();
+        if (type == Signature)
+        {
+            try
+            {
+                Open(new AsnReader(file, AsnEncodingRules.BER).ReadSequence(), out var signed);
+                rest = signed.HasData ? file.AsSpan(file.Length - Math.Min(file.Length, Remaining(signed))) : [];
+            }
+            catch (AsnContentException)
+            {
+                return true;
+            }
+        }
+
+        var run = 0;
+        foreach (var value in rest)
+        {
+            run = value is >= 0x20 and <= 0x7E or (byte)'\r' or (byte)'\n' or (byte)'\t' ? run + 1 : 0;
+            if (run > MaxText)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int Remaining(AsnReader reader)
+    {
+        const int maxEnd = 32;
+        var length = 0;
+        var copy = reader.Clone();
+        while (copy.HasData)
+        {
+            length += copy.ReadEncodedValue().Length;
+        }
+
+        return length + maxEnd;
+    }
+
+    /// <summary>Returns what is signed. The certificates and the signatures follow in the other reader.</summary>
+    private static AsnReader Open(AsnReader file, out AsnReader signed)
+    {
+        file.ReadObjectIdentifier();
+        var outer = file.ReadSequence(Explicit);
+        signed = outer.ReadSequence();
+        outer.ThrowIfNotEmpty();
+        signed.ReadInteger();
+        signed.ReadSetOf(skipSortOrderValidation: true);
+        return signed.ReadSequence();
     }
 
     /// <summary>Without a length, an element ends with a mark.</summary>
@@ -91,6 +185,7 @@ internal static partial class SignedFile
     [GeneratedRegex(@"\.p7[msbc]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SignatureName();
 
-    [GeneratedRegex(@"^\s*(?:Content-[A-Za-z\-]{2,40}|MIME-Version)[ \t]*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>The first of these headers, with others in front of it.</summary>
+    [GeneratedRegex(@"^\s{0,10}(?>[A-Za-z][A-Za-z0-9\-]{0,60}[ \t]*:[^\r\n]*\r?\n(?>[ \t][^\r\n]*\r?\n)*){0,100}?(?:Content-[A-Za-z\-]{2,40}|MIME-Version)[ \t]*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MimeHeader();
 }

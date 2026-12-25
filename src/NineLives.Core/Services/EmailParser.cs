@@ -381,7 +381,7 @@ internal static partial class EmailParser
                     headers[^1] = (headers[^1].Name, headers[^1].Value + " " + line.Trim().ToString());
                 }
             }
-            else if (colon > 0 && !line[..colon].TrimEnd(" \t").Contains(' '))
+            else if (colon > 0 && (!line[..colon].Contains(' ') || (!line[..colon].TrimEnd(" \t").Contains(' ') && (line.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) || line.StartsWith("MIME-Version", StringComparison.OrdinalIgnoreCase)))))
             {
                 if (headers.Count < MaxHeaders)
                 {

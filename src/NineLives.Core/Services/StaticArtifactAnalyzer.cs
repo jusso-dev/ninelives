@@ -176,8 +176,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
 
-        // The addresses in a certificate are those of the authorities that issued it
-        var carvedText = SignedFile.Is(detectedType) ? string.Empty : CarvePrintableStrings(content);
+        var carvedText = CarvePrintableStrings(content);
         var extension = ExtensionOf(safeFileName);
         if (detectedType == CalendarType)
         {
@@ -232,6 +231,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var archive = detectedType is ArchiveFiles.Zip or ArchiveFiles.OfficeDocument || hidesZip ? steps.Run(() => ArchiveInspector.Inspect(content, budget), ArchiveContents.None) : ArchiveContents.None;
         var isPage = detectedType is HtmlType or SvgType or WebArchiveType || office.HoldsPage;
         var pageContents = isPage ? steps.Run(() => HtmlReader.Read(pageText), null) : null;
+        var outerPage = pageText;
         if (pageContents?.Inner.Length > 0)
         {
             // Not only markup can be written with numbers for letters, but also the page of a frame and what an element does
@@ -245,7 +245,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType or ScriptFileType;
         var isScript = detectedType is JavaScriptType or PowerShellType or VbScriptType or BatchType or ScriptFileType;
-        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : isScript ? steps.Run(() => ScriptCommands.WithoutSignature(DecodeText(content)), pageText) : pageText;
+        var signatureText = string.Empty;
+        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : isScript ? steps.Run(() => ScriptCommands.WithoutSignature(DecodeText(content), out signatureText), pageText) : pageText;
         var plainCode = isCode || isScript || script.Length > 0 || types.Contains(LnkType)
             ? steps.Run(() => ScriptText.Read(code, isBatch: detectedType == BatchType || types.Contains(LnkType), isPowerShell: detectedType == PowerShellType), PlainScript.None with { IsComplete = false }) : PlainScript.None;
         var isProgramText = isScript || detectedType == ShellType || office.Script.Length > 0 || (detectedType == HtmlType && extension == ".hta");
@@ -281,6 +282,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var carvedIocs = Extract(carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url)
+            // The addresses in a certificate are those of the authorities that issued it
+            .Where(_ => !SignedFile.Is(detectedType))
             .Concat(Extract($"{archive.ExternalTargets}\n{links}"))
             .Concat(Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
@@ -300,7 +303,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        string[] searchable = [commands.Text == code ? string.Empty : commands.Text, commands.Listing, tidyCommands.Text, tidyCommands.Listing, carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, shares.ToString(), links, pdf.Text, script, plainCode.Tidy, hidden.Text];
+        string[] searchable = [signatureText, commands.Text == code ? string.Empty : commands.Text, commands.Listing, tidyCommands.Text, tidyCommands.Listing, carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, shares.ToString(), links, pdf.Text, script, plainCode.Tidy, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -326,7 +329,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // On its own, this command of PowerShell only says that the rest of the script is somewhere else
-        List<YaraRuleMatch> Evaluate(params string[] texts) => steps.Run(() => EvaluateRules(types, safeFileName, texts).Where(m => !(isScript && m.MatchedIndicators is [InvokeExpression])).ToList(), []);
+        var runsText = false;
+        List<YaraRuleMatch> Evaluate(params string[] texts)
+        {
+            var matches = steps.Run(() => EvaluateRules(types, safeFileName, texts).ToList(), []);
+            runsText |= isScript && matches.RemoveAll(m => m.MatchedIndicators is [InvokeExpression]) > 0;
+            return matches;
+        }
+
         AddMatches([.. Evaluate(searchable), .. steps.Run(() => CheckLinks(office.Links).ToList(), [])]);
         findings.AddRange(office.Notes);
 
@@ -364,7 +374,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Count(25, $"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
-        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap }.OfType<string>());
+        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
         if (budget.OwnDomains.Count == 0 && linked.Count > 0)
         {
             findings.Add($"A link opens a file on another computer ('{ArchiveInspector.Printable(linked[0])}'), so what that is {AnalysisGap.Marker}.");
@@ -388,6 +398,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         if (!plainCode.IsComplete)
         {
             findings.Add($"The script breaks up more words than are put together, so something in it {AnalysisGap.Marker}.");
+        }
+
+        if (SignedFile.Is(detectedType) && steps.Run(() => SignedFile.HasOtherText(content, detectedType), true))
+        {
+            findings.Add($"The signature contains more text than one needs, so something in it {AnalysisGap.Marker}.");
         }
 
         if (isScript && !IsPredominantlyText(content))
@@ -429,7 +444,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // A web page as a file: attached to an email, it opens in the browser without any address that could be blocked
         if (isPage)
         {
-            var page = steps.Run(() => PageInspector.Inspect(pageText, new Uri("file:///")), new PageEvidence(0, [], null));
+            var page = steps.Run(() => PageInspector.Inspect(outerPage, new Uri("file:///")), new PageEvidence(0, [], null));
             riskScore += page.Score;
             reasons.AddRange(page.Reasons);
             findings.AddRange(page.Findings);
@@ -619,11 +634,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             FindIndicators(text, present);
         }
 
-        return from rule in _rules
-               where rule.OnlyForTypes is null || rule.OnlyForTypes.Any(types.Contains)
-               let indicators = EvaluateRule(rule, fileName, texts, present, IsCompiled(types[0]))
-               where indicators.Count > 0
-               select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators);
+        // A rule can have two sets of conditions
+        return (from rule in _rules
+                where rule.OnlyForTypes is null || rule.OnlyForTypes.Any(types.Contains)
+                let indicators = EvaluateRule(rule, fileName, texts, present, IsCompiled(types[0]))
+                where indicators.Count > 0
+                select new YaraRuleMatch(rule.RuleId, rule.RuleName, rule.Severity, rule.Description, indicators)).DistinctBy(match => match.RuleId);
     }
 
     /// <summary>
@@ -766,7 +782,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         // The first bytes of a font or a picture say less than those of a PDF somewhere behind them
         type = type is FontType or ImageType or MediaType && FindPdf(content) >= 0 ? PdfType : type;
-        var isArchive = ArchiveFiles.IsArchive(type);
+        var isArchive = ArchiveFiles.IsArchive(type) && !SignedFile.Is(type);
         var types = new List<string> { type };
         void Add(string other, bool isPresent)
         {
@@ -1362,6 +1378,18 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             MinimumMatches: 1,
             RegexPattern: MemoryDumpRegex()),
 
+        // Crash reporters use the others as well, but not on the program that knows the passwords
+        new StaticYaraRule(
+            "NL-YARA-004",
+            "Credential_Stealer_LSASS_Mimikatz",
+            "Critical",
+            "It names tools or techniques that steal passwords from memory.",
+            ["lsass", "MiniDump", "procdump"],
+            MinimumMatches: 2)
+        {
+            AnyOf = ["lsass"]
+        },
+
         new StaticYaraRule(
             "NL-YARA-005",
             "C2_Framework_CobaltStrike_Meterpreter",
@@ -1602,19 +1630,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     private const string InvokeExpression = "Invoke-Expression";
 
-    [GeneratedRegex(@"(?<=[\s""'])[\-/\u2013-\u2015]enc(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?[ \t]+[""']?[A-Za-z0-9+][A-Za-z0-9+/=]{3,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<=[\s""'])[\-/\u2013-\u2015]enc(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?[ \t]+[""']?(?:[A-Za-z0-9+][A-Za-z0-9+/=]{3,}|[$%!(][\w%{(])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EncodedCommandRegex();
 
     /// <summary>Whole words, because "-noautoopen" is an option of other programs.</summary>
-    [GeneratedRegex(@"(?<![\w\-.])(?:Auto_?Open|Document_Open|Workbook_Open|AutoExec)(?![\w.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?<![\w\-.])|(?<=_xlnm\.)|(?<=;N))(?:Auto_?Open|Document_Open|Workbook_Open|AutoExec)(?![\w.]|[""']?\s{0,10}[:=])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AutomaticMacroRegex();
 
-    /// <summary>Tools that write the memory of a program to a file are only for passwords when they are told to look there.</summary>
-    [GeneratedRegex(@"\bprocdump(?:64a?)?(?:\.exe)?\b[^\r\n]{0,200}?(?:\blsass\b| -ma )|\bMiniDump(?:WriteDump)?\b[^\r\n]{0,200}?\blsass\b|\blsass\b[^\r\n]{0,200}?\b(?:procdump|MiniDump)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>Told to write all of the memory of a program to a file.</summary>
+    [GeneratedRegex(@"\bprocdump(?:64a?)?(?:\.exe)?[""']? (?:[^\r\n]{0,200}? )?-m[a-z]{1,2}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MemoryDumpRegex();
 
     /// <summary>A connection whose other end gets a command line.</summary>
-    [GeneratedRegex(@"(?<![\w\-])(?:nc|ncat|netcat)(?:\.exe)?(?: -\w{1,10}| [\w.\-]{1,100}){0,6}? -\w{0,5}[ec] ?(?:/bin/|cmd|powershell|sh\b|bash)|Sockets\.TCPClient\b[\s\S]{0,3000}?\b(?:GetStream|IEX|Invoke-Expression|cmd\.exe|/bin/(?:ba)?sh)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w\-])(?:nc|ncat|netcat)(?:\.exe)?(?: -\w{1,10}| [\w.\-]{1,100}){0,6}? -\w{0,5}[ec] ?[""']?(?:(?:[\w/.\\:]{0,100}[/\\])?(?:(?:ba|z|da|k|c)?sh|cmd|powershell|pwsh)\b|[$%]\{?\w)|Sockets\.TCPClient\b(?:(?!Sockets\.TCPClient)[\s\S]){0,3000}?\b(?:GetStream|IEX|Invoke-Expression|cmd\.exe|/bin/(?:ba)?sh)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReverseShellRegex();
 
     [GeneratedRegex(@"^script loads: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]

@@ -541,6 +541,11 @@ public sealed class EmailAnalysisTests
     public void LinkInAnEmail_IsReadLikeABrowserDoes(string html, string address = "https://collect.sign-in.cfd/p") =>
         Assert.Contains(address, Read(Message($"<html><body><p>Hello</p>{html}</body></html>", "text/html; charset=utf-8")).CarvedIocs.Select(i => i.Value));
 
+    /// <summary>Without a blank line, the first line of a text can look like a header.</summary>
+    [Fact]
+    public void TextWithoutABlankLine_IsNoHeader() =>
+        Assert.Contains(Read(Message("--b\r\nLink : https://collect.sign-in.cfd/p\r\n--b--\r\n")).CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/p");
+
     [Fact]
     public void PageInALink_CountsAsHidden()
     {

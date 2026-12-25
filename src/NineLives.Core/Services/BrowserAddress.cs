@@ -40,13 +40,17 @@ internal static partial class BrowserAddress
         }
 
         const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        var hasJoinedLetters = host.AsSpan().ContainsAnyInRange('\u0600', '\u0DFF');
         var plain = new StringBuilder(host.Length);
         foreach (var rune in host.EnumerateRunes())
         {
             _ = rune.Value switch
             {
                 0x3002 or 0xFF61 => plain.Append('.'),
-                0xAD or 0x34F or (>= 0x180B and <= 0x180F) or (>= 0x200B and <= 0x200D) or 0x2060 or 0x2064 or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF => plain,
+                0xAD or 0x34F or (>= 0x180B and <= 0x180F) or 0x200B or 0x2060 or 0x2064 or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF => plain,
+
+                // These two are a part of names in Persian and in Indian languages
+                0x200C or 0x200D when !hasJoinedLetters => plain,
 
                 // Wide, in a circle, and in the alphabets for formulas, each of which has capitals first
                 >= 0xFF01 and <= 0xFF5E => plain.Append((char)(rune.Value - 0xFEE0)),

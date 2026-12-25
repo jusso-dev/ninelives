@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -31,33 +32,48 @@ internal static partial class ScriptCommands
     /// <summary>The line for such a command, which a rule looks for.</summary>
     public const string Loads = "script loads: ";
 
+    public const string RunsTextGap = $"The script runs text that it gets or puts together while it runs, so what that does {AnalysisGap.Marker}.";
+
     private const int MaxListed = 20;
     private const int MaxShown = 300;
+    private const int MaxDownloads = 200;
 
     /// <summary>
     /// A signed script ends with its signature, which names the addresses of those who issued the certificate. Anything else
     /// in its place is kept, because a script can read it from there.
     /// </summary>
-    public static string WithoutSignature(string script) => SignatureBlock().Replace(script, block =>
+    /// <param name="signature">The text in the signature, which is still searched for words of attackers.</param>
+    public static string WithoutSignature(string script, out string signature)
     {
-        const int headerLength = 4;
-        var text = string.Concat(block.Groups["line"].Captures.Select(line => line.Value));
-        var bytes = new byte[text.Length / 4 * 3];
-        return Convert.TryFromBase64String(text, bytes, out var length) && length > headerLength && bytes is [0x30, 0x82, var high, var low, ..] && length - ((high << 8) + low + headerLength) is >= 0 and < headerLength
-            ? string.Empty : block.Value;
-    });
+        var texts = new StringBuilder();
+        var rest = SignatureBlock().Replace(script, block =>
+        {
+            var text = string.Concat(block.Groups["line"].Captures.Select(line => line.Value));
+            var bytes = new byte[text.Length / 4 * 3];
+            if (!Convert.TryFromBase64String(text, bytes, out var length) || SignedFile.Detect(bytes.AsSpan(0, length)) is not { } type || SignedFile.HasOtherText(bytes[..length], type))
+            {
+                return block.Value;
+            }
+
+            texts.Append(Encoding.Latin1.GetString(bytes, 0, length)).Append('\n');
+            return string.Empty;
+        });
+        signature = texts.ToString();
+        return rest;
+    }
 
     public static CommandsOfScript Read(string script, ScriptLanguage language)
     {
-        var comment = language switch { ScriptLanguage.Batch => "rem ", ScriptLanguage.PowerShell or ScriptLanguage.UnixShell => "#", ScriptLanguage.VisualBasic => "'", _ => null };
-
         // In these languages, a backslash is only a backslash, so addresses are written as they are
         var hasPlainPaths = language is ScriptLanguage.Batch or ScriptLanguage.PowerShell or ScriptLanguage.VisualBasic;
-        var text = SeparatedArgument().Replace(Blanks().Replace(script, " "), " ");
-        text = comment is null ? text : string.Join('\n', text.Split('\n').Where(line => !line.AsSpan().TrimStart(" @").StartsWith(comment, StringComparison.OrdinalIgnoreCase) || line.StartsWith("#!", StringComparison.Ordinal)));
+        var text = SeparatedArgument().Replace(Blanks().Replace(WithoutComments(script.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'), language), " "), " ");
         var listing = new StringBuilder();
-        var startedDownloads = FindStartedDownloads(text, out var isComplete);
-        foreach (var command in Loading().Matches(text).Select(m => m.Value).Concat(startedDownloads).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxListed))
+        var isComplete = true;
+        var commands = Find(Loading(), LoadingWords, text, MaxListed, ref isComplete);
+        var programs = Find(DownloadedProgram(), DownloadWords, text, MaxDownloads, ref isComplete);
+        var downloads = Find(DownloadedFile(), DownloadWords, text, MaxDownloads, ref isComplete);
+        isComplete &= programs.Count < MaxDownloads && downloads.Count < MaxDownloads;
+        foreach (var command in commands.Select(m => m.Value).Concat(FindStarted([.. downloads, .. programs], text, ref isComplete)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxListed))
         {
             listing.Append(Loads).Append(ArchiveInspector.Printable(command.Length > MaxShown ? command[..MaxShown] : command)).Append('\n');
         }
@@ -69,30 +85,81 @@ internal static partial class ScriptCommands
 
         return new CommandsOfScript(text, listing.ToString(),
             Persists().IsMatch(text) ? $"The script arranges that something is started later, so what that does {AnalysisGap.Marker}."
-            : (language == ScriptLanguage.PowerShell && RunsText().IsMatch(text)) || (language == ScriptLanguage.VisualBasic && RunsVisualBasic().IsMatch(text)) ? $"The script runs text that it gets or puts together while it runs, so what that does {AnalysisGap.Marker}."
+            : (language == ScriptLanguage.PowerShell && RunsText().IsMatch(text)) || (language == ScriptLanguage.VisualBasic && RunsVisualBasic().IsMatch(text)) ? RunsTextGap
             : !isComplete ? $"The script fetches more files than are followed, so what it does with them {AnalysisGap.Marker}."
             : FtpScript().IsMatch(text) ? $"The script takes commands for FTP from another file, so what these do {AnalysisGap.Marker}."
+            : programs.Count > 0 ? $"The script fetches a program from another computer, so what that does {AnalysisGap.Marker}."
             : TemporaryProgram().IsMatch(text) ? $"The script uses a program in a folder for temporary files, which is not part of it, so what that does {AnalysisGap.Marker}."
             : null);
     }
 
-    /// <summary>Files that are fetched, often to a name in a variable, and started somewhere behind that.</summary>
-    private static List<string> FindStartedDownloads(string text, out bool isComplete)
+    /// <summary>
+    /// The instructions of a script often have a command in them that nobody runs. A line of a batch file can go on with
+    /// another command.
+    /// </summary>
+    private static string WithoutComments(string script, ScriptLanguage language)
     {
-        const int maxDownloads = 200;
+        var comment = language switch { ScriptLanguage.Batch => "rem ", ScriptLanguage.PowerShell or ScriptLanguage.UnixShell => "#", ScriptLanguage.VisualBasic => "'", _ => null };
+        if (comment is null)
+        {
+            return script;
+        }
+
+        script = language == ScriptLanguage.PowerShell ? LongComment().Replace(script, "\n") : script;
+        return string.Join('\n', script.Split('\n').Where(line => !line.AsSpan().TrimStart(" \t@").StartsWith(comment, StringComparison.OrdinalIgnoreCase) ||
+            line.StartsWith("#!", StringComparison.Ordinal) || (language == ScriptLanguage.Batch && line.AsSpan().ContainsAny('&', '|'))));
+    }
+
+    /// <summary>Tries a pattern exactly where one of its words is. Anywhere else, it would only take time.</summary>
+    private static List<Match> Find(Regex pattern, SearchValues<string> words, string text, int maxMatches, ref bool isComplete)
+    {
+        const int maxFront = 3;
+        const int maxTries = 50_000;
+        var found = new List<Match>();
+        var tries = 0;
+        for (var at = 0; at < text.Length && found.Count < maxMatches && text.AsSpan(at).IndexOfAny(words) is var next and >= 0; at++)
+        {
+            at += next;
+            if (++tries > maxTries)
+            {
+                isComplete = false;
+                break;
+            }
+
+            // "sh" is also the end of "bash"
+            var start = at;
+            while (start > 0 && at - start < maxFront && char.IsAsciiLetter(text[at]) && char.IsAsciiLetter(text[start - 1]))
+            {
+                start--;
+            }
+
+            if (pattern.Match(text, start) is { Success: true } match)
+            {
+                found.Add(match);
+                at = match.Index + match.Length;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Those of the files that are started somewhere behind the command that fetched them.</summary>
+    private static List<string> FindStarted(List<Match> downloads, string text, ref bool isComplete)
+    {
         const int maxFront = 60;
         var found = new List<string>();
         var usesLeft = 20_000;
-        var downloads = DownloadedFile().Matches(text).Take(maxDownloads + 1).ToList();
         foreach (var download in downloads)
         {
+            // The address of a file ends with the name that it gets
             var file = download.Groups["file"].Value;
+            file = file[(file.LastIndexOfAny(['/', '\\']) + 1)..] is { Length: > 2 } name ? name : file;
             var at = download.Index + download.Length;
             for (; usesLeft > 0 && text.IndexOf(file, at, StringComparison.OrdinalIgnoreCase) is var next and >= 0; usesLeft--, at = next + file.Length)
             {
                 // A command begins a line or is right in front of the file
                 var line = text.AsSpan(Math.Max(0, next - maxFront), Math.Min(maxFront, next));
-                line = line[(line.LastIndexOfAny('\r', '\n') + 1)..];
+                line = line[(line.LastIndexOf('\n') + 1)..];
                 var isWhole = next + file.Length >= text.Length || !char.IsLetterOrDigit(text[next + file.Length]);
                 if (isWhole && Starts().IsMatch(line))
                 {
@@ -102,7 +169,7 @@ internal static partial class ScriptCommands
             }
         }
 
-        isComplete = usesLeft > 0 && downloads.Count <= maxDownloads;
+        isComplete &= usesLeft > 0;
         return found;
     }
 
@@ -120,25 +187,39 @@ internal static partial class ScriptCommands
     [GeneratedRegex(@"[""'] ?, ?[""']", RegexOptions.CultureInvariant)]
     private static partial Regex SeparatedArgument();
 
+    private static readonly SearchValues<string> LoadingWords = SearchValues.Create(
+        ["mshta", "regsvr32", "msiexec", "rundll32", "cscript", "wscript", "cmstp", "msbuild", "installutil", "odbcconf", "certutil", "bitsadmin", "hh ", "hh.exe", "wmic", "regasm", "regsvcs", "pcalua", "irm ", "iwr ", "curl", "wget",
+         "Invoke-", "Download", "iex", "[scriptblock]", "Assembly]", "eval", "source <", "sh -c", "sh <", "powershell", "pwsh", "forfiles", "conhost", "ssh", "finger", "Win32_Process", ".ShellExecute", "ADODB.Stream"],
+        StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<string> DownloadWords = SearchValues.Create(["curl", "wget", "irm ", "iwr ", "Invoke-", "Start-BitsTransfer", "DownloadFile", "URLDownloadToFile"], StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Tools that run what an address leads to, downloads that go straight to an interpreter or have the name of a program,
-    /// commands in Base64, and tools that start another program without need.
+    /// Tools that run what an address leads to, downloads that go straight to an interpreter, commands in Base64 or in a
+    /// variable, and tools that start another program without need.
     /// </summary>
-    [GeneratedRegex(@"\b(?:mshta|regsvr32|msiexec|rundll32|cscript|wscript|cmstp|msbuild|installutil|odbcconf|certutil|bitsadmin|hh|wmic|regasm|regsvcs|pcalua|control)(?:\.exe)?\b[^\r\n]{0,300}?\b(?:https?|javascript|vbscript):[^\r\n]{0,100}" +
-        @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?\| ?(?:& ?)?(?:sudo )?(?:iex|Invoke-Expression|cmd|sh|bash|zsh|powershell|pwsh|python3?|perl|osascript)\b" +
-        @"|(?:\b(?:iex|Invoke-Expression|eval|source)\b|\[scriptblock\]::Create|Assembly\]::Load\w*|\b(?:ba|z)?sh -c)[^\r\n]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
-        @"|\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? |(?:DownloadFile\w{0,9}|URLDownloadToFile\w?) ?\()[^\r\n]{0,300}?\.(?:exe|scr|pif|msi|msix|appx|bat|cmd|ps1|vbs|vbe|jse|wsf|hta|dll|cpl|lnk|jar)\b" +
-        @"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]{0,300}?[ ""'][\-/\u2013-\u2015]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?)?)?[: ][""']?[A-Za-z0-9+/=]{12,}" +
-        @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|\bconhost(?:\.exe)? [^\r\n]{1,100}|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command\b[^\r\n]{0,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
+    [GeneratedRegex(@"\G(?:(?<![\w\-.])(?:mshta|regsvr32|msiexec|rundll32|cscript|wscript|cmstp|msbuild|installutil|odbcconf|certutil|bitsadmin|hh|wmic|regasm|regsvcs|pcalua)(?:\.exe)?(?![\w\-:])[^\r\n]{0,300}?\b(?:https?|javascript|vbscript):[^\r\n]{0,100}" +
+        @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?\| ?(?:& ?)?(?:sudo )?(?:(?:iex|Invoke-Expression|cmd|sh|bash|zsh|powershell|pwsh|osascript)\b|(?:python3?|perl|ruby|node)(?: -)?(?= ?(?:$|[\r\n;&|)""'])))" +
+        @"|(?:\b(?:iex|Invoke-Expression)\b|\[scriptblock\]::Create|Assembly\]::Load\w*|\beval [""']?(?:\$\(|`)|\bsource <\(|\b(?:ba|z)?sh (?:-c [""']?(?:\$\(|`)|<\())[^\r\n]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
+        @"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]{0,300}?[ ""'][\-/\u2013-\u2015]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?)?)?[: ][""']?(?:[A-Za-z0-9+/=]{12,}|[$%!(]\S[^\r\n]{0,60})" +
+        @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|\bconhost(?:\.exe)? (?:--headless\b|[^\r\n]{0,60}?(?:\.exe\b|\bcmd\b|\bpowershell\b|\bpwsh\b|\bmshta\b))[^\r\n]{0,60}" +
+        @"|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command[= ](?>[""']?)(?!(?:/usr/bin/)?(?:ssh|nc|ncat|connect|corkscrew|cloudflared|aws|gcloud|none)\b)[^\r\n]{1,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
         @"|\bcmstp(?:\.exe)?\b[^\r\n]{0,200}?\.inf\b|\binstallutil(?:\.exe)?\b[^\r\n]{0,200}? /u\b[^\r\n]{0,60}|\bfinger(?:\.exe)? [^\r\n]{0,200}?\|[^\r\n]{0,60}|\bregsvr32(?:\.exe)?\b[^\r\n]{0,200}? /i:[^\r\n]{0,60}" +
-        @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Loading();
 
-    [GeneratedRegex(@"\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? [^\r\n]{0,300}?(?: -OutFile | -o | --output | -Destination )|DownloadFile\w{0,9} ?\([^,\r\n]{1,300}, ?)[""']?(?<file>\$\{?[\w:]{1,60}\}?|%\w{1,60}%|[^\s""'(),;&|]{3,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? [^\r\n]{0,300}?(?: -OutFile | -o | --output | -Destination )|DownloadFile\w{0,9} ?\([^,\r\n]{1,300}, ?)[""']?(?<file>\$\{?[\w:]{1,60}\}?|%\w{1,60}%|[^\s""'(),;&|]{3,200})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DownloadedFile();
 
+    /// <summary>A program is fetched, whatever happens to it.</summary>
+    [GeneratedRegex(@"\G\b(?:(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)(?:\.exe)? |(?:DownloadFile\w{0,9}|URLDownloadToFile\w?) ?\()[^\r\n]{0,300}?(?<file>[^\s""'(),;&|]{1,200}\.(?:exe|scr|pif|msi|msix|appx|bat|cmd|ps1|vbs|vbe|jse|wsf|hta|dll|cpl|lnk|jar|sh|py))\b(?![\w.\-/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DownloadedProgram();
+
+    [GeneratedRegex(@"<#.*?#>", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex LongComment();
+
     /// <summary>What is in front of a program that is started.</summary>
-    [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|cmd /c|-FilePath)(?:\.exe)?(?: ""[^""]*"")?(?: [/\-][\w:]+)*) ?&? ?[""'(]{0,2}(?:\./|\.\\)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[&|;({]|\b(?:start|call|saps|ii|Start-Process|Invoke-Item|sh|bash|python3?|rundll32|regsvr32|msiexec|java -jar|cmd /c|-FilePath|chmod \+x)(?:\.exe)?(?: ""[^""]*"")?(?: [/\-][\w:]+)*) ?&? ?[""'(]{0,2}(?:\./|\.\\)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Starts();
 
     [GeneratedRegex(@"\bschtasks(?:\.exe)? [^\r\n]{0,40}?/create\b|\b(?:New|Register)-ScheduledTask\b|\breg(?:\.exe)? add [^\r\n]{0,200}?\\Run|\\Start Menu\\Programs\\Startup|\bsc(?:\.exe)? (?:\\\\\S+ )?create\b|\bNew-Service\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -147,7 +228,7 @@ internal static partial class ScriptCommands
     [GeneratedRegex(@"\b(?:iex|Invoke-Expression)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RunsText();
 
-    [GeneratedRegex(@"\bExecute(?:Global)?[ (]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![.\w])Execute(?:Global)?[ (]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RunsVisualBasic();
 
     [GeneratedRegex(@"\bftp(?:\.exe)? [^\r\n]{0,60}?-s:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

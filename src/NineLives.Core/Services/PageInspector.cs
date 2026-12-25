@@ -223,7 +223,7 @@ internal static partial class PageInspector
     private static partial Regex ScriptedForm();
 
     /// <summary>An address in the call of a function that sends something.</summary>
-    [GeneratedRegex(@"(?:(?:\b(?:fetch|sendBeacon|WebSocket|EventSource|axios(?:\.\w{1,10})?|jQuery\.(?:post|get|ajax))|\$\.(?:post|get|ajax|getJSON))\s*\(\s*|\.open\(\s*[""'`]\w{3,7}[""'`]\s*,\s*|\burl\s*:\s*|\.src\s*=\s*)[""'`]((?:https?:|wss?:|[\\/]{2})[^""'`\s]{4,2000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?:\b(?:fetch|sendBeacon|WebSocket|EventSource|axios(?:\.\w{1,10})?|jQuery\.(?:post|get|ajax))|\$\.(?:post|get|ajax|getJSON))\s*\(\s*|\.open\(\s*[""'`]\w{3,7}[""'`]\s*,\s*|\burl\s*:\s*|\bnew Image\b[^;{}]{0,100}?\.src\s*=\s*)[""'`]((?:https?:|wss?:|[\\/]{2})[^""'`\s]{4,2000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScriptedRequest();
 
     [GeneratedRegex(@"api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

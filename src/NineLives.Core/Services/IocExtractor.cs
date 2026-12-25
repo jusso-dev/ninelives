@@ -10,6 +10,7 @@ namespace NineLives.Core.Services;
 
 public sealed partial class IocExtractor : IIocExtractor
 {
+    // Common in a text, where many of the others are also the end of a file name or the first word of a sentence
     private static readonly FrozenSet<string> ValidTlds = FrozenSet.ToFrozenSet(
     [
         // Generic & infrastructure TLDs
@@ -63,15 +64,9 @@ public sealed partial class IocExtractor : IIocExtractor
         "sh", "pl", "py", "rs", "md", "so", "ms", "ps", "as", "am", "zip", "mov", "one"
     ], StringComparer.OrdinalIgnoreCase);
 
-    // In an address, any other ending is one that this list does not know yet, except for those that nobody can register
-    private static readonly FrozenSet<string> ReservedTlds = FrozenSet.ToFrozenSet(
-    [
-        "local", "localhost", "localdomain", "lan", "internal", "intranet", "corp", "home", "test", "example", "invalid"
-    ], StringComparer.OrdinalIgnoreCase);
-
     // What one of the ways to make an address harmless begins with. Most texts have none of them.
     private static readonly SearchValues<string> DefangedSigns = SearchValues.Create(
-        ["[.", "(.", "{.", ".]", "[:", "[/", "[@", "(@", "{@", "[dot", "(dot", "{dot", "[at", "(at", "{at", "xp:", "xps:", "*p:", "*ps:", "xtp:", "xtps:", " ttp", "meow:", " DOT ", "*.", "\u3002", "\uFF0E", "\uFF61", ":\\\\", "[ .", "[ dot"],
+        ["[.", "(.", "{.", ".]", "[:", "[/", "[@", "(@", "{@", "[dot", "(dot", "{dot", "[at", "(at", "{at", "xp:", "xps:", "*p:", "*ps:", "xtp:", "xtps:", " ttp", "meow:", " DOT ", "*.", "\u3002", "\uFF0E", "\uFF61", ":\\\\", ":\\/\\/", "[ .", "[ dot"],
         StringComparison.OrdinalIgnoreCase);
 
     private static readonly char[] TrailingUrlTrimChars = ['.', ',', ';', ':', ')', ']', '}', '\'', '"', '!', '?', '>'];
@@ -95,11 +90,13 @@ public sealed partial class IocExtractor : IIocExtractor
             "@" or "at" => "@",
             var other => other
         });
-        result = SpelledOutEmail().Replace(result, match => $"{match.Groups[1].Value}@{match.Groups[2].Value.Replace(" DOT ", ".", StringComparison.Ordinal)}");
-        result = SpelledOutDot().Replace(result, ".");
-        result = HalfBracketedDot().Replace(result, ".");
+
+        // In capitals, these are ordinary words, so the rest must not be in capitals as well
+        result = SpelledOutEmail().Replace(result, match => match.Value.Any(char.IsAsciiLetterLower) ? $"{match.Groups[1].Value}@{match.Groups[2].Value.Replace(" DOT ", ".", StringComparison.Ordinal)}" : match.Value);
         result = DefangedProtocol().Replace(result, match => match.Value[0] is 'f' or 'F' ? "ftp" : $"http{match.Groups[1].Value.ToLowerInvariant()}");
-        result = TurnedSlashes().Replace(result, "$1://");
+        result = TurnedSlashes().Replace(result, match => match.Value.Replace('\\', '/'));
+        result = result.Contains(@":\/\/", StringComparison.Ordinal) ? result.Replace(@"\/", "/", StringComparison.Ordinal) : result;
+        result = HostWithOtherDots().Replace(result, host => OtherDot().Replace(host.Value, "."));
         return AnyHost().Replace(result, string.Empty);
     }
 
@@ -217,8 +214,9 @@ public sealed partial class IocExtractor : IIocExtractor
             var cleaned = TrimTrailingUrlPunctuation(match.Value);
             if (cleaned.Contains('\\', StringComparison.Ordinal))
             {
-                // Queries and patterns write a dot like this
-                cleaned = BrowserAddress.Normalize(cleaned.Replace(@"\.", ".", StringComparison.Ordinal));
+                // Queries and patterns write a dot like this. Anything else is a sign of the text around the address, such as "\n".
+                cleaned = cleaned.Replace(@"\.", ".", StringComparison.Ordinal);
+                cleaned = cleaned.IndexOf('\\', StringComparison.Ordinal) is var end and >= 0 ? cleaned[..end] : cleaned;
             }
 
             cleaned = EndInCertificate().Replace(cleaned, string.Empty);
@@ -248,7 +246,7 @@ public sealed partial class IocExtractor : IIocExtractor
         foreach (var match in Each(EncodedUrlRegex(), refanged))
         {
             var plain = match.Value;
-            for (var layer = 0; layer < 3 && plain.Contains('%', StringComparison.Ordinal); layer++)
+            for (var layer = 0; layer < 3 && !plain.Contains("://", StringComparison.Ordinal); layer++)
             {
                 plain = Uri.UnescapeDataString(plain);
             }
@@ -367,7 +365,7 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         var tld = candidate[(dotIndex + 1)..];
-        if (isAddress ? tld.Length < 2 || ReservedTlds.Contains(tld) || !(tld.All(char.IsAsciiLetter) || tld.StartsWith("xn--", StringComparison.OrdinalIgnoreCase))
+        if (isAddress ? !TopLevelDomains.Contains(tld)
             : !ValidTlds.Contains(tld) || AmbiguousFileExtensions.Contains(tld))
         {
             return false;
@@ -409,16 +407,17 @@ public sealed partial class IocExtractor : IIocExtractor
     [GeneratedRegex(@"\b([\w.+\-]{1,64}) AT ([\w\-]{1,63}(?: DOT [\w\-]{1,63}){1,10})\b", RegexOptions.CultureInvariant)]
     private static partial Regex SpelledOutEmail();
 
-    [GeneratedRegex(@"(?<=[A-Za-z0-9]) DOT (?=[A-Za-z0-9])|(?<=[A-Za-z0-9])[\u3002\uFF0E\uFF61](?=[A-Za-z0-9])", RegexOptions.CultureInvariant)]
-    private static partial Regex SpelledOutDot();
+    /// <summary>Other forms of a dot, only behind a protocol or an "@". Elsewhere, these are the ends of sentences and remarks in brackets.</summary>
+    [GeneratedRegex(@"(?:://|@)[\w\-.\[\]\u3002\uFF0E\uFF61]{1,200}(?: DOT [\w\-.\[\]\u3002\uFF0E\uFF61]{1,63}){0,10}", RegexOptions.CultureInvariant)]
+    private static partial Regex HostWithOtherDots();
 
-    [GeneratedRegex(@"(?<=[A-Za-z0-9]{2})(?:\[\.|\.\])(?=[A-Za-z]{2,24}\b(?![(\]]))", RegexOptions.CultureInvariant)]
-    private static partial Regex HalfBracketedDot();
+    [GeneratedRegex(@" DOT |[\u3002\uFF0E\uFF61]|\[\.|\.\]", RegexOptions.CultureInvariant)]
+    private static partial Regex OtherDot();
 
     [GeneratedRegex(@"(?<![A-Za-z])(?:(?:h(?:[x*]{2}|t[x*]|[x*]t)p|ttp|meow)(s?)|f[x*]p)(?=:[\\/]{2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DefangedProtocol();
 
-    [GeneratedRegex(@"\b(https?):\\{2}(?=[A-Za-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bhttps?:\\{2}(?=[A-Za-z0-9])[^\s<>""'`]{1,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TurnedSlashes();
 
     /// <summary>"*.contoso.com" stands for all of its hosts.</summary>

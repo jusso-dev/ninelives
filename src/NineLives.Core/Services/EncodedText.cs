@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,6 +24,9 @@ internal static partial class EncodedText
     private const int MinBase64Length = 16;
     private const int MinReadableRun = 8;
     private const int MaxLiteralLength = 1024 * 1024;
+    private const int MinBackwards = 24;
+
+    private static readonly SearchValues<char> Base64Signs = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
 
     /// <summary>Text can be encoded several times.</summary>
     public static HiddenText Decode(string text)
@@ -49,25 +53,67 @@ internal static partial class EncodedText
 
     /// <summary>
     /// Texts in pieces, as in "&lt;fo" + "rm" or in a list that is joined. Ordinary scripts put pages together, too, but from
-    /// whole elements.
+    /// whole elements. The search begins at the signs between two pieces, because any text can have a quote in front.
     /// </summary>
     private static void JoinPieces(string text, StringBuilder decoded)
     {
-        foreach (Match pieces in TextInPieces().Matches(text))
+        const int maxPiece = 4000;
+        var joined = new StringBuilder();
+        var (start, end) = (0, 0);
+        void EndChain(char quote)
         {
-            var joined = Concatenation().Replace(pieces.Value, string.Empty);
-            if (decoded.Length < MaxOutput && PageMarkup().IsMatch(joined) && !PageMarkup().IsMatch(pieces.Value))
+            if (joined.Length == 0)
             {
-                decoded.Append(joined).Append('\n');
+                return;
             }
+
+            var last = text.AsSpan(end, Math.Min(maxPiece, text.Length - end));
+            last = last.IndexOf(quote) is var closing and >= 0 ? last[..closing] : last;
+            joined.Append(last);
+            var value = joined.ToString();
+            if (decoded.Length < MaxOutput && PageMarkup().IsMatch(value) && !PageMarkup().IsMatch(text[start..(end + last.Length)]))
+            {
+                decoded.Append(value).Append('\n');
+            }
+
+            joined.Clear();
         }
 
-        foreach (Match list in JoinedList().Matches(text))
+        var previous = '\0';
+        foreach (Match join in Concatenation().Matches(text))
         {
-            if (decoded.Length < MaxOutput)
+            var quote = join.Value[0];
+            var piece = text.AsSpan(end, join.Index - end);
+            if (quote == previous && joined.Length > 0 && piece.Length <= maxPiece && !piece.ContainsAny(quote, '\n'))
+            {
+                joined.Append(piece);
+            }
+            else
+            {
+                EndChain(previous);
+                var front = text.AsSpan(Math.Max(end, join.Index - maxPiece), Math.Min(maxPiece, join.Index - end));
+                front = front[(front.LastIndexOf(quote) + 1)..];
+                start = join.Index - front.Length;
+
+                // Never empty, so that a chain can be told from none
+                joined.Append(' ').Append(front);
+            }
+
+            (previous, end) = (quote, join.Index + join.Length);
+        }
+
+        EndChain(previous);
+
+        var from = 0;
+        foreach (Match join in JoinedList().Matches(text))
+        {
+            var list = text.AsSpan(from, join.Index - from);
+            list = list[(list.LastIndexOf('[') + 1)..];
+            from = join.Index + join.Length;
+            if (decoded.Length < MaxOutput && !list.IsEmpty)
             {
                 // In quotes, so that the next layer reads it like any other text
-                decoded.Append('"').Append(ListSeparator().Replace(list.Groups[1].Value, string.Empty).Trim(' ', '\r', '\n', '\t', '"', '\'', '`')).Append("\"\n");
+                decoded.Append('"').Append(ListSeparator().Replace(list.ToString(), string.Empty).Trim(' ', '\r', '\n', '\t', '"', '\'', '`')).Append("\"\n");
             }
         }
     }
@@ -127,16 +173,34 @@ internal static partial class EncodedText
             return;
         }
 
-        foreach (Match literal in Literal().Matches(text))
+        // Between two quotes can also be what is outside of a text, which does no harm
+        foreach (var quote in "'\"`")
         {
-            var value = string.Create(literal.Length - 2, literal, (span, l) =>
+            for (var start = text.IndexOf(quote); start >= 0;)
             {
-                l.ValueSpan[1..^1].CopyTo(span);
-                span.Reverse();
-            });
-            if (decoded.Length < MaxOutput && (PageMarkup().IsMatch(value) || value.All(ch => IsBase64(ch) || ch == '=')))
-            {
-                decoded.Append('"').Append(value).Append("\"\n");
+                var end = text.IndexOf(quote, start + 1);
+                while (end > 0 && text[end - 1] == '\\')
+                {
+                    end = text.IndexOf(quote, end + 1);
+                }
+
+                if (end < 0)
+                {
+                    break;
+                }
+
+                var literal = text.AsSpan(start + 1, end - start - 1);
+                if (literal.Length >= MinBackwards && decoded.Length < MaxOutput)
+                {
+                    var value = literal.ToArray();
+                    Array.Reverse(value);
+                    if (!value.AsSpan().ContainsAnyExcept(Base64Signs) || PageMarkup().IsMatch(value))
+                    {
+                        decoded.Append('"').Append(value).Append("\"\n");
+                    }
+                }
+
+                start = end;
             }
         }
     }
@@ -331,10 +395,8 @@ internal static partial class EncodedText
     [GeneratedRegex(@"from(?:CharCode|CodePoint)\s*\(([\dxXa-fA-F\s,]{8,400000})\)", RegexOptions.CultureInvariant)]
     private static partial Regex CharacterCodes();
 
-    [GeneratedRegex(@"'(?:[^'\\\r\n]|\\.){0,2000}'(?:\s{0,20}\+\s{0,20}'(?:[^'\\\r\n]|\\.){0,2000}'){1,20000}|""(?:[^""\\\r\n]|\\.){0,2000}""(?:\s{0,20}\+\s{0,20}""(?:[^""\\\r\n]|\\.){0,2000}""){1,20000}", RegexOptions.CultureInvariant)]
-    private static partial Regex TextInPieces();
-
-    [GeneratedRegex(@"\[((?:\s{0,20}(?:'[^'\\\r\n]{0,4000}'|""[^""\\\r\n]{0,4000}""|`[^`\\]{0,4000}`)\s{0,20},?){2,100000})\]\s*\.\s*join\(\s*(?:''|""""|``)\s*\)", RegexOptions.CultureInvariant)]
+    /// <summary>The end of a list that becomes one text.</summary>
+    [GeneratedRegex(@"\]\s{0,20}\.\s{0,20}join\s{0,20}\(\s{0,20}(?:''|""""|``)\s{0,20}\)", RegexOptions.CultureInvariant)]
     private static partial Regex JoinedList();
 
     [GeneratedRegex(@"['""`]\s*,\s*['""`]", RegexOptions.CultureInvariant)]
@@ -349,7 +411,4 @@ internal static partial class EncodedText
 
     [GeneratedRegex(@"\.\s*reverse\s*\(|\[\s*[""']reverse[""']\s*\]|StrReverse", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Turns();
-
-    [GeneratedRegex(@"'(?:[^'\\\r\n]|\\.){24,1000000}'|""(?:[^""\\\r\n]|\\.){24,1000000}""|`[^`]{24,1000000}`", RegexOptions.CultureInvariant)]
-    private static partial Regex Literal();
 }
