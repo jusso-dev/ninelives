@@ -874,6 +874,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // ATT&CK techniques come from the analyser's evidence, and the case exports as STIX
     await expect(drawer.getByTestId('attack-techniques')).toContainText('T1059.001');
     await expect(drawer.getByTestId('attack-techniques')).toContainText('T1490');
+    const tooWide = await drawer.getByTestId('attack-techniques').evaluate((list) => [list, ...list.querySelectorAll('*')].filter((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).display !== 'inline').length);
+    expect(tooWide, 'The evidence of a technique must stay inside the drawer').toBe(0);
+    await expect(drawer.locator('.technique-evidence').first()).toHaveCSS('display', 'block');
     const stix = await page.request.get(await drawer.getByTestId('export-stix-link').getAttribute('href') ?? '');
     expect(stix.status()).toBe(200);
     expect(((await stix.json()) as { type: string }).type).toBe('bundle');
@@ -1216,10 +1219,24 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#kpiAuditStatus')).toHaveText('Not Checked');
     await expect(page.locator('#chainPill')).toHaveText('Audit Chain: Not Checked');
 
+    // On a phone, the bar at the top only has room for what is wrong
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('#chainPill')).toBeVisible();
+    await expect(page.locator('#chamberPill')).toBeHidden();
+
     await page.unroute(lists);
     await page.fill('#auditFilter', '');
     await expect(page.locator('#kpiAuditStatus')).toHaveText('Verified');
     await expect(page.locator('#auditNotice')).toBeHidden();
+    await expect(page.locator('#chainPill')).toBeHidden();
+    await page.route('**/healthz', (route) => route.fulfill({ status: 503, body: '' }));
+    await page.reload();
+    await expect(page.locator('#chamberPill')).toHaveText('Health: Degraded');
+    await expect(page.locator('#chamberPill')).toBeVisible();
+    await page.unroute('**/healthz');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await expect(page.locator('#chamberPill')).toContainText('Active Lives');
     await page.click('#refreshChambersBtn');
     await expect(page.locator('#chambersNotice')).toBeHidden();
     await expect(page.locator('#toastRegion')).toContainText('Detonation chambers refreshed.');

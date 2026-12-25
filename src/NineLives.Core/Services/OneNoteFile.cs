@@ -29,8 +29,6 @@ internal static partial class OneNoteFile
         const int headerLength = 36;
         const int lengthOffset = 16;
 
-        // The names are somewhere else. When there are as many as files that need one, they are in the same order.
-        var names = FindNames(file);
         const int maxFiles = 2000;
         var files = new List<(int Start, int Length)>();
         for (var at = 0; file.AsSpan(at).IndexOf(FileMark) is var next and >= 0;)
@@ -47,6 +45,9 @@ internal static partial class OneNoteFile
 
         static bool IsPicture(ReadOnlySpan<byte> data) => StaticArtifactAnalyzer.IsPicture(data[..Math.Min(data.Length, 64)]);
         var others = files.Count(f => !IsPicture(file.AsSpan(f.Start, f.Length)));
+
+        // The names are somewhere else. When there are as many as files that need one, they are in the same order.
+        var names = FindNames(file, others);
         var index = 0;
         if (others > 0 && names.Count != others)
         {
@@ -80,19 +81,23 @@ internal static partial class OneNoteFile
         return listing.ToString();
     }
 
-    /// <summary>Finds texts that are the name of a file. Windows allows nearly every character in one.</summary>
-    private static List<string> FindNames(ReadOnlySpan<byte> file)
+    /// <summary>
+    /// Finds texts that are the name of a file. Windows allows nearly every character in one, so the address of a person or
+    /// a site can be one as well. They only count when there are not enough names without them.
+    /// </summary>
+    private static List<string> FindNames(ReadOnlySpan<byte> file, int files = 0)
     {
-        var names = new List<string>();
+        var all = new List<string>();
         foreach (var text in Texts(file))
         {
-            if (names.Count < MaxNames && FileName().IsMatch(text) && !PictureName().IsMatch(text) && !names.Contains(text, StringComparer.OrdinalIgnoreCase))
+            if (all.Count < MaxNames && FileName().IsMatch(text) && !PictureName().IsMatch(text) && !all.Contains(text, StringComparer.OrdinalIgnoreCase))
             {
-                names.Add(text);
+                all.Add(text);
             }
         }
 
-        return names;
+        var names = all.Where(text => !Address().IsMatch(text) || (StaticArtifactAnalyzer.IsProgramName(text) && !text.EndsWith(".com", StringComparison.OrdinalIgnoreCase))).ToList();
+        return names.Count != files && all.Count == files ? all : names;
     }
 
     /// <summary>Every text has two bytes for a letter and ends with a zero.</summary>
@@ -122,9 +127,11 @@ internal static partial class OneNoteFile
         return texts;
     }
 
-    /// <summary>Not an email address or a site, which end like a program.</summary>
-    [GeneratedRegex(@"^(?!\S*@|[\w.\-]+\.com$)[^\\/:*?""<>|]{1,200}\.[A-Za-z][\w\-]{0,19}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[^\\/:*?""<>|]{1,200}\.[A-Za-z][\w\-]{0,19}$", RegexOptions.CultureInvariant)]
     private static partial Regex FileName();
+
+    [GeneratedRegex(@"^(?:\S*@[\w.\-]+|[\w.\-]+\.com)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Address();
 
     [GeneratedRegex(@"HYPERLINK\s+""([^""]{3,500})""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LinkTarget();

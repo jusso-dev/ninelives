@@ -147,7 +147,7 @@ internal static partial class OfficeText
                         ReadAttributes(reader, listing, text);
                         break;
 
-                    case XmlNodeType.Text when AddIn().Match(reader.Value) is { Success: true } addIn && RtfDocument.IsRemote(addIn.Groups[1].Value):
+                    case XmlNodeType.Text when element is "lpwstr" or "lpstr" or "bstr" or "_AssemblyLocation" && AddIn().Match(reader.Value) is { Success: true } addIn && RtfDocument.IsRemote(addIn.Groups[1].Value):
                         // A property of the document names a program that Office installs when it is opened
                         AddTarget("addIn", addIn.Groups[1].Value, listing, budget);
                         break;
@@ -248,13 +248,20 @@ internal static partial class OfficeText
         }
 
         var instruction = field.ToString();
-        if (listing.Length <= MaxListing && FieldAddress().Match(instruction) is { Success: true } target)
+        if (LoadingField().Match(instruction) is { Success: true } kind)
         {
-            // A backslash is written twice in the command of a field, but not everyone does
-            var written = target.Groups["address"].Value;
-            var address = written.Replace(@"\\", @"\", StringComparison.Ordinal);
-            address = NetworkShare.IsShare(address) ? address : written;
-            listing.Append(target.Groups["link"].Success ? LinkedAddress : LoadedAddress).Append(ArchiveInspector.Printable(address)).Append('\n');
+            // Switches can be in front of the address, with values of their own, and a linked object has its class there
+            foreach (Match argument in FieldArgument().Matches(instruction))
+            {
+                // A backslash is written twice in the command of a field, but not everyone does
+                var written = argument.Groups["value"].Value;
+                var address = written.Replace(@"\\", @"\", StringComparison.Ordinal);
+                address = NetworkShare.IsShare(address) ? address : written;
+                if (listing.Length <= MaxListing && (NetworkShare.IsShare(address) || address.Contains(':', StringComparison.Ordinal)))
+                {
+                    listing.Append(kind.Groups["link"].Success ? LinkedAddress : LoadedAddress).Append(ArchiveInspector.Printable(address)).Append('\n');
+                }
+            }
         }
 
         if (listing.Length <= MaxListing && DdeField().IsMatch(instruction))
@@ -282,17 +289,17 @@ internal static partial class OfficeText
 
     /// <summary>
     /// A program, a bar, a topic and an exclamation mark ("=cmd|'/c calc'!A0"), anywhere in a formula, or the function for
-    /// it in LibreOffice.
+    /// it in LibreOffice. In a sentence, there is a blank behind an exclamation mark.
     /// </summary>
-    [GeneratedRegex(@"(?<![\w.|])[A-Za-z_][\w.\\:]{0,60}'?\|(?:'[^'\n]{0,1000}'|[^\s'|,;!""]{1,200})!|\bDDE\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w.|])[A-Za-z_][\w.\\:]{0,60}'?\|(?:'[^'\n]{0,1000}'!|[^\s'|,;!""]{1,200}!(?=\S))|\bDDE\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DdeFormula();
 
-    /// <summary>
-    /// A field with an address, in quotes or as one word. The switches in front of it can have a value of their own, and a
-    /// linked object has its class there.
-    /// </summary>
-    [GeneratedRegex(@"^\s*(?>(?<link>HYPERLINK)|INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|RD|LINK\s+[^\s""\\]{1,200})(?>\s+\\[A-Za-z](?=\s)(?:\s+""[^""]*""(?=\s+\S))?)*\s+(?:""(?<address>[^""\n]{3,2000})|(?<address>[^\s""]{3,2000}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex FieldAddress();
+    [GeneratedRegex(@"^\W*(?:(?<link>HYPERLINK)|INCLUDEPICTURE|INCLUDETEXT|INCLUDE|IMPORT|LINK|RD)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LoadingField();
+
+    /// <summary>In quotes, which Word also accepts in their printed form, or one word.</summary>
+    [GeneratedRegex(@"[""\u201C-\u201E](?<value>[^""\u201C-\u201E]{0,2000})[""\u201C-\u201E]?|(?<value>[^\s""\u201C-\u201E]{3,2000})", RegexOptions.CultureInvariant)]
+    private static partial Regex FieldArgument();
 
     [GeneratedRegex(@"^\s*(\S{5,1000}\.vsto)(?:\||\s*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AddIn();

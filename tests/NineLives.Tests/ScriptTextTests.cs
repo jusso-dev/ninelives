@@ -27,6 +27,7 @@ public sealed class ScriptTextTests
     [InlineData("set a=xxmshta\n%a:*xx=% y", "mshta y")]
     [InlineData("set b=ta\ncall set a=msh%%b%%\n%a% x", "mshta x")]
     [InlineData("set a=mshta>nul\n%a% x", "mshta x")]
+    [InlineData("set a=ms\nif 1==1 call %%a%%hta x", "if 1==1 call mshta x")]
     [InlineData("cmd /v /c \"set a=msh&&set b=ta&&!a!!b! x\"", "cmd /v /c \"set a=msh&&set b=ta&&mshta x\"")]
     [InlineData("set a=%a%%a%\necho %unknown% [%a:~9999,1%]", "echo  []")]
     public void CommandLine_IsPutTogether(string script, string lastLine) =>

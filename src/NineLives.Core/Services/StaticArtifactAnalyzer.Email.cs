@@ -69,7 +69,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(authentication.Length > 0 ? authentication : "none recorded")}." };
         findings.AddRange(matches.Select(Describe));
-        var riskScore = matches.Sum(match => ScoreOf(match.Severity));
+        var ownScore = matches.Sum(match => ScoreOf(match.Severity));
         var reasons = new List<RiskReason>();
         if (matches.Count(match => match.RuleId.StartsWith("NL-MAIL-", StringComparison.Ordinal) && match.Severity == "High") > 1)
         {
@@ -82,7 +82,7 @@ public sealed partial class StaticArtifactAnalyzer
             reasons.Add(new RiskReason(25, evasion));
         }
 
-        riskScore += reasons.Sum(r => r.Points);
+        ownScore += reasons.Sum(r => r.Points);
         findings.AddRange(reasons.Select(r => r.Text));
 
         if (shares[false].FirstOrDefault() is { } ownShare)
@@ -96,6 +96,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         var attachments = new List<StaticArtifactAnalysisResult>();
+        var riskOfAttachments = 0;
         var analysed = 0;
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
@@ -118,15 +119,21 @@ public sealed partial class StaticArtifactAnalyzer
 
             attachments.Add(result with { ContainedIn = fileName });
             findings.Add($"Attachment {result.FileName} ({result.DetectedFileType}): {result.Verdict}, risk {result.RiskScore}/100.");
-            riskScore = Math.Max(riskScore, result.RiskScore);
+            riskOfAttachments = Math.Max(riskOfAttachments, result.RiskScore);
         }
 
         if (email.IsIncomplete || email.Attachments.Count > analysed)
         {
+            var finding = $"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.";
+            findings.Add(finding);
+
             // Padding an email until the analysis gives up must not make it look harmless
-            riskScore = Math.Max(riskScore, ScoreOf("High"));
-            reasons.Add(new RiskReason(ScoreOf("High"), "The email has more parts than are analysed, which can hide one of them."));
-            findings.Add($"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.");
+            var missing = ScoreOf("High") - ownScore;
+            if (missing > 0)
+            {
+                ownScore += missing;
+                reasons.Add(new RiskReason(missing, finding));
+            }
         }
 
         if (email.Unread is { Count: > 0 } unread)
@@ -158,7 +165,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         findings.AddRange(steps.Findings);
         budget.IndicatorsLeft -= iocs.Count;
-        riskScore = Math.Clamp(riskScore, 0, 100);
+        var riskScore = Math.Clamp(Math.Max(ownScore, riskOfAttachments), 0, 100);
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,

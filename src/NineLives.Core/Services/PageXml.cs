@@ -32,13 +32,18 @@ internal static class PageXml
     public static (string Page, XmlEnd End) Plain(string xml)
     {
         var page = new StringBuilder();
-        var element = string.Empty;
+        var open = new Stack<string>();
         var end = XmlText.ForEach(xml, reader =>
         {
             switch (reader.NodeType)
             {
                 case XmlNodeType.Element:
-                    element = reader.IsEmptyElement ? string.Empty : reader.LocalName;
+                    var isEmpty = reader.IsEmptyElement;
+                    if (!isEmpty)
+                    {
+                        open.Push(reader.LocalName);
+                    }
+
                     page.Append('<').Append(reader.LocalName);
                     while (reader.MoveToNextAttribute())
                     {
@@ -47,14 +52,17 @@ internal static class PageXml
 
                     page.Append('>');
                     reader.MoveToElement();
+
+                    // In HTML, a script or a title only ends with its tag, and would hide everything behind it
+                    page.Append(isEmpty ? $"</{reader.LocalName}>" : string.Empty);
                     break;
                 case XmlNodeType.EndElement:
-                    element = string.Empty;
+                    open.TryPop(out _);
                     page.Append("</").Append(reader.LocalName).Append('>');
                     break;
                 case XmlNodeType.Text or XmlNodeType.CDATA:
                     // A page can show markup as text, and there it is none
-                    page.Append(element is "script" or "style" ? reader.Value : WebUtility.HtmlEncode(reader.Value));
+                    page.Append(open.TryPeek(out var element) && element is "script" or "style" ? reader.Value : WebUtility.HtmlEncode(reader.Value));
                     break;
             }
 

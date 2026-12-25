@@ -176,6 +176,7 @@ public sealed class StaticArtifactAnalyzerTests
             Assert.Contains(Analyze("a.one", Section($"\0{name}\0", Embedded(script))).MatchedRules, r => r.RuleId == "NL-YARA-017"));
         Assert.Contains(Analyze("a.one", Section("\0HYPERLINK \"file://files.sign-in.cfd/a\"\0")).Findings, f => f.Contains("files.sign-in.cfd") && AnalysisGap.IsIn(f));
         Assert.Equal(ThreatVerdict.Benign, Analyze("a.one", Section("\0anna@contoso.com\0www.contoso.com\0We use Node.js\0run.cmd\0")).Verdict);
+        Assert.All(["scan@home.hta", "invoice.com"], name => Assert.Contains(Analyze("a.one", Section($"\0{name}\0", Embedded(script))).MatchedRules, r => r.RuleId == "NL-YARA-017"));
         Assert.Contains(Analyze("a.one", Section("\0no name\0", Embedded("hello"u8.ToArray()))).Findings, AnalysisGap.IsIn);
 
         // It is not known which of the names belongs to which file when there are more of them

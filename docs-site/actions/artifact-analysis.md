@@ -82,7 +82,7 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Keeps up to 2,000 indicators of each type and 10,000 for one upload. The case says so when there were more.
    - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
-5. **26 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`. The case lists every rule and every other reason that counted under **Why This Verdict**.
+5. **26 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`. The case lists every rule and every other reason that counted under **Why This Verdict**. An address in a file adds 10 points, which says little on its own, so it is only listed next to another reason.
 
 ::: info Benign means that everything was read
 A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. It also applies to files that are not opened, such as compressed files in RAR archives, disk images in the UDF format and OneNote sections from the web, to file types that are not known, and to programs, which are only searched for known patterns. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.

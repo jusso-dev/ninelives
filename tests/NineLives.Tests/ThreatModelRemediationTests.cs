@@ -287,18 +287,25 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
         }
 
         // 5. Another site cannot send the browser to the API either: exports are recorded in the name of the analyst
-        foreach (var (site, path, allowed) in new[]
+        // A link that someone clicks may lead to a chamber or to Cyberbro. A picture or a frame on another page may not.
+        const string chamber = "/api/v1/chambers/chm-1/authorize";
+        foreach (var (site, path, purpose, allowed) in new[]
         {
-            ("cross-site", "/api/v1/cases", false), ("same-site", "/api/v1/cases", false), ("same-origin", "/api/v1/cases", true),
-            ("none", "/api/v1/cases", true), ("cross-site", "/cases/CASE-1", true)
+            ("cross-site", "/api/v1/cases", "document", false), ("same-site", "/api/v1/cases", "document", false), ("same-origin", "/api/v1/cases", "empty", true),
+            ("none", "/api/v1/cases", "document", true), ("cross-site", "/cases/CASE-1", "document", true),
+            ("cross-site", chamber, "document", true), ("cross-site", chamber, "image", false), ("same-origin", chamber, "empty", true),
+            ("cross-site", "/cyberbro", "document", true), ("cross-site", "/cyberbro", "iframe", false), ("same-site", "/cyberbro/results/1", "image", false)
         })
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.Add("Cookie", sessionCookie);
             request.Headers.Add("Sec-Fetch-Site", site);
+            request.Headers.Add("Sec-Fetch-Dest", purpose);
+            request.Headers.Add("Sec-Fetch-Mode", purpose is "document" or "iframe" ? "navigate" : "no-cors");
 
             using var resp = await client.SendAsync(request);
-            Assert.True(allowed == (resp.StatusCode != HttpStatusCode.Forbidden), $"{site} {path}: {resp.StatusCode}");
+            var isRefused = resp.StatusCode == HttpStatusCode.Forbidden && (await resp.Content.ReadAsStringAsync()).Contains("CsrfValidationFailed", StringComparison.Ordinal);
+            Assert.True(allowed == !isRefused, $"{site} {path} {purpose}: {resp.StatusCode}");
         }
     }
 

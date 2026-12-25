@@ -178,8 +178,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var extension = ExtensionOf(safeFileName);
         if (detectedType == CalendarType)
         {
-            // Long lines are folded, which cuts addresses in two
-            carvedText = steps.Run(() => FoldedLine().Replace(carvedText, string.Empty), carvedText);
+            carvedText = steps.Run(() => InvitationFile.Unfold(carvedText), carvedText);
         }
 
         string? archivedPage = null;
@@ -193,7 +192,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : types.Contains(LnkType) ? ShortcutFile.Read(content, budget)
             : detectedType == ArchiveFiles.Tnef ? OfficeContents.None with { Files = TnefFile.ReadBodies(content) }
             : detectedType == ShortcutType ? ReadAddresses(rawText, budget)
-            : detectedType == CalendarType ? ReadAddresses(string.Join('\n', CalendarAddress().Matches(rawText).Select(m => m.Groups[1].Value)), budget)
+            : detectedType == CalendarType ? InvitationFile.Read(DecodeText(content), budget)
+            : detectedType == ScriptFileType ? WindowsScriptFile.Read(file, DecodeText(content))
             : detectedType == ArchiveFiles.OneNote ? OfficeContents.None with { Listing = OneNoteFile.List(content, budget) }
             : detectedType == WebArchiveType ? ReadWebArchive(content, out archivedPage)
             : OfficeContents.None, OfficeContents.None);
@@ -453,12 +453,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Reasons: reasons.Count > 0 ? reasons : null);
     }
 
-    /// <summary>Internet shortcuts and invitations, whose icons, sounds and attachments are loaded without a click.</summary>
+    /// <summary>Internet shortcuts, whose icons are loaded without a click.</summary>
     private static OfficeContents ReadAddresses(string text, AnalysisBudget budget)
     {
         var listing = new StringBuilder();
         var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(text).Select(m => m.Value).Concat(ShortcutTarget().Matches(text).Select(m => m.Groups[1].Value)), budget.OwnDomains, listing);
-        return OfficeContents.None with { Listing = listing.ToString(), Gap = opensShare ? $"The file opens something on another computer, so what that is {AnalysisGap.Marker}." : null };
+        return OfficeContents.None with { Listing = listing.ToString(), Gap = opensShare ? WindowsFile.OnAnotherComputer : null };
     }
 
     /// <summary>The page itself is encoded for transport, which hides nothing. Its other parts are files of their own.</summary>
@@ -829,7 +829,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return WebArchiveType;
             }
 
-            if (WindowsFile.Detect(fileName, extension, beginning.AsSpan().TrimStart("\uFEFF \t\r\n")) is { } windowsFile)
+            // Excel opens a page that was saved with everything in it by the name of a spreadsheet, too
+            if (WindowsFile.Detect(fileName, extension, beginning.AsSpan().TrimStart("\uFEFF \t\r\n")) is { } windowsFile && !(extension is ".xls" or ".xlt" && EmailParser.LooksLikeWebArchive(content)))
             {
                 return windowsFile;
             }
@@ -1550,7 +1551,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^registry command: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex RegistryCommandRegex();
 
-    [GeneratedRegex(@"(?:^|[""'=(]\s*|external \w+: |URI:)(?:search-ms|ms-msdt|ms-officecmd|ms-appinstaller):[^\s""'<>]{3,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"(?:^|[""'=(]\s*|external \w+: |address (?:of a link|that is loaded): |URI:)(?:search-ms|ms-msdt|ms-officecmd|ms-appinstaller):[^\s""'<>]{3,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ToolLinkRegex();
 
     [GeneratedRegex(@"^external (?:attachedTemplate|oleObject|frame|query|addIn): .{0,300}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
@@ -1566,9 +1567,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^shortcut to a file share: [^\r\n]{0,200}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ShortcutTargetRegex();
 
-    [GeneratedRegex(@"\r?\n[ \t]", RegexOptions.CultureInvariant)]
-    private static partial Regex FoldedLine();
-
     /// <summary>A browser loads the style of an XML file as soon as it opens it.</summary>
     [GeneratedRegex(@"<\?xml-stylesheet\b[^>]{0,500}?\bhref\s*=\s*[""']([^""']{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleSheet();
@@ -1576,10 +1574,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <summary>What only XML has: other prefixes, letters as numbers, abbreviations and text that is taken as it is.</summary>
     [GeneratedRegex(@"\bxmlns:|&#|<!ENTITY|<!ATTLIST|<!\[CDATA\[", RegexOptions.CultureInvariant)]
     private static partial Regex PlainXmlPart();
-
-    /// <summary>Properties of an invitation that hold an address. In texts, a backslash stands for something else.</summary>
-    [GeneratedRegex(@"^(?:ATTACH|URL|IMAGE|CONFERENCE)\b[^\r\n]{0,500}?:((?:file:|\\\\)[^\r\n]{3,1000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
-    private static partial Regex CalendarAddress();
 
     /// <summary>Paths in an Internet shortcut can have forward slashes as well.</summary>
     [GeneratedRegex(@"^(?:URL|IconFile|WorkingDirectory)[ \t]*=[ \t]*([^\r\n]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]

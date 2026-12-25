@@ -74,7 +74,7 @@ internal static partial class ScriptText
             Expand(source, variables, onlyWholeWords, line, ref workLeft);
             var plain = line.ToString();
             plain = onlyWholeWords ? plain : QuoteInWord().Replace(plain, string.Empty);
-            if (plain.TrimStart(' ', '\t', '@', '(').StartsWith("call ", StringComparison.OrdinalIgnoreCase))
+            if (Call().IsMatch(plain))
             {
                 // This command reads its line a second time
                 line.Clear();
@@ -273,6 +273,10 @@ internal static partial class ScriptText
 
     [GeneratedRegex(@"(?:^|[\s&|(@""])set\s+(?:(?<quote>"")(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|]*)|(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|<>]*))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Assignment();
+
+    /// <summary>The command can be behind another one, such as "if".</summary>
+    [GeneratedRegex(@"(?:^|[\s&|(@])call\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Call();
 
     /// <summary>An argument of the script, such as %~dp0 for its folder.</summary>
     [GeneratedRegex(@"\G%~[A-Za-z]{0,10}[0-9]", RegexOptions.CultureInvariant)]

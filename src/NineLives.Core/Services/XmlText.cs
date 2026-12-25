@@ -102,17 +102,20 @@ internal static partial class XmlText
     }
 
     /// <summary>The values of all attributes and elements, one on each line, or null when it is no XML.</summary>
-    public static string? Values(string xml)
+    /// <param name="withIcons">False to leave out the names of files that only a picture is taken from.</param>
+    public static string? Values(string xml, bool withIcons = true)
     {
         var values = new StringBuilder();
+        var isWanted = true;
         var end = ForEach(xml, reader =>
         {
-            if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+            isWanted = reader.NodeType is XmlNodeType.Element ? withIcons || !reader.LocalName.StartsWith("icon", StringComparison.OrdinalIgnoreCase) : isWanted || reader.NodeType is XmlNodeType.EndElement;
+            if (isWanted && reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
             {
                 values.Append(reader.Value).Append('\n');
             }
 
-            while (reader.NodeType is XmlNodeType.Element or XmlNodeType.Attribute && reader.MoveToNextAttribute())
+            while (isWanted && reader.NodeType is XmlNodeType.Element or XmlNodeType.Attribute && reader.MoveToNextAttribute())
             {
                 values.Append(reader.Value).Append('\n');
             }
@@ -138,9 +141,8 @@ internal static partial class XmlText
         }
 
         // Text with one byte for a letter is not in UTF-16, whatever it says
-        var name = Declaration().Match(declaration).Groups[1].Value;
-        var isWide = name.StartsWith("utf-16", StringComparison.OrdinalIgnoreCase) || name.StartsWith("utf-32", StringComparison.OrdinalIgnoreCase) || name.StartsWith("ucs-", StringComparison.OrdinalIgnoreCase) || name.Equals("unicode", StringComparison.OrdinalIgnoreCase);
-        return EmailParser.EncodingOf(isWide ? null : name).GetString(content);
+        var encoding = EmailParser.EncodingOf(Declaration().Match(declaration).Groups[1].Value);
+        return (encoding is UnicodeEncoding or UTF32Encoding ? Encoding.UTF8 : encoding).GetString(content);
     }
 
     /// <summary>Goes past declarations and comments. Returns null when an element comes first.</summary>

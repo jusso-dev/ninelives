@@ -188,6 +188,7 @@ public sealed class AnalysisGapTests
         Assert.Equal(wide, XmlText.Read([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(wide)]).Text);
         Assert.Equal(wide, XmlText.Read(Encoding.BigEndianUnicode.GetBytes(wide)).Text);
         Assert.Equal(wide, XmlText.Read(Encoding.UTF8.GetBytes(wide)).Text);
+        Assert.All(["iso-10646-ucs-2", "unicode", "csUnicode", "utf-32", "nonsense"], name => Assert.Equal($"<?xml version='1.0' encoding='{name}'?><a>b</a>", XmlText.Read(Encoding.UTF8.GetBytes($"<?xml version='1.0' encoding='{name}'?><a>b</a>")).Text));
         Assert.Equal("<a>\u20AC</a>", XmlText.Read([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("<a>\u20AC</a>")]).Text);
     }
 
@@ -280,6 +281,25 @@ public sealed class AnalysisGapTests
         });
         Assert.True(name == "a.zip" || result.RiskScore >= 25);
     }
+
+    /// <summary>With more attachments than are read, an email is suspicious. Only what that adds to the rest is the reason.</summary>
+    [Theory]
+    [InlineData("", 25, 20)]
+    [InlineData("Authentication-Results: dmarc=fail\r\n", 30, 0)]
+    public void PaddedEmail_IsExplained(string header, int risk, int added)
+    {
+        var parts = string.Concat(Enumerable.Range(0, 200).Select(i => $"--b\r\nContent-Type: text/plain; name=a{i}.txt\r\nContent-Disposition: attachment; filename=a{i}.txt\r\n\r\nNote {i}\r\n"));
+        var result = Analyzer.Analyze("a.eml", Encoding.ASCII.GetBytes($"{header}From: a@b.example\r\nTo: c@d.example\r\nReply-To: e@f.example\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{parts}--b--\r\n"));
+
+        Assert.Equal((risk, added), (result.RiskScore, (result.Reasons ?? []).Sum(r => r.Points)));
+        Assert.All(result.Reasons ?? [], reason => Assert.Contains(reason.Text, result.Findings));
+        Assert.Contains(result.Findings, AnalysisGap.IsIn);
+    }
+
+    /// <summary>In XML, an element inside a style or script does not end it, so what follows still is one.</summary>
+    [Fact]
+    public void ElementInAScript_DoesNotEndIt() => Assert.Equal(
+        "<html><style><b></b>@import \"a\";</style><p>&quot;c&quot;</p></html>", PageXml.Plain("<html><style><b/>@import \"a\";</style><p>\"c\"</p></html>").Page);
 
     /// <summary>LibreOffice describes the document in a part that is neither a page nor a file of its own.</summary>
     [Fact]

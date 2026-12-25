@@ -23,6 +23,9 @@ internal static partial class WindowsFile
     private const int MaxListed = 20;
     private const int MaxShown = 300;
 
+    // SharePoint and Power BI write such files themselves when someone exports a list or a report
+    private static readonly string[] QueriesOfMicrosoft = ["login.microsoftonline.com", "login.windows.net", "analysis.windows.net", "powerbi.com", "sharepoint.com"];
+
     public static bool Is(string type) => type is RemoteDesktop or Registry or Query or Table or Sylk or Settings;
 
     /// <summary>Returns null for a file that only shows its text.</summary>
@@ -40,7 +43,7 @@ internal static partial class WindowsFile
         // Excel goes by these letters whatever the name of the spreadsheet is
         ".csv" or ".tsv" or ".xls" or ".xlsx" or ".txt" when beginning.StartsWith("ID;P", StringComparison.Ordinal) => Sylk,
         ".csv" or ".tsv" => Table,
-        ".xls" or ".xlt" when !beginning.StartsWith("<?xml") && !beginning.Contains("<html", StringComparison.OrdinalIgnoreCase) && !beginning.StartsWith("MIME", StringComparison.OrdinalIgnoreCase) => Table,
+        ".xls" or ".xlt" when !beginning.StartsWith("<?xml") && !WholePage().IsMatch(beginning) => Table,
         ".ini" when fileName.TrimEnd(' ', '.').EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase) => Settings,
         _ => null
     };
@@ -55,17 +58,25 @@ internal static partial class WindowsFile
         {
             RemoteDesktop => ReadConnection(text, listing, notes, budget),
             Registry => ReadRegistry(text, listing, notes, budget),
-            Query => ReadQuery(text, listing),
+            Query => ReadQuery(text, listing, budget),
             Table => ReadCells(text, listing),
             Sylk => ReadSylk(text, listing, budget),
             _ => ReadSettings(extension, text, listing, notes, budget)
         };
-        return OfficeContents.None with { Listing = listing.ToString(), Notes = notes, Gap = budget.IsOutOfTime ? TooLong : gap };
+        return OfficeContents.None with
+        {
+            Listing = listing.ToString(),
+            Notes = notes,
+            Gap = budget.IsOutOfTime ? TooLong : gap,
+
+            // Excel takes a table of a web page for one of its own when the name says so, and loads the pictures in it
+            HoldsPage = type == Table && extension is ".xls" or ".xlt" && PageElement().IsMatch(text)
+        };
     }
 
     private const string TooLong = $"The file is too long to be read completely, so something in it {AnalysisGap.Marker}.";
 
-    private const string OnAnotherComputer = $"The file opens something on another computer, so what that is {AnalysisGap.Marker}.";
+    public const string OnAnotherComputer = $"The file opens something on another computer, so what that is {AnalysisGap.Marker}.";
 
     private static string? ReadConnection(string text, StringBuilder listing, List<string> notes, AnalysisBudget budget)
     {
@@ -131,9 +142,11 @@ internal static partial class WindowsFile
         return null;
     }
 
-    private static string? ReadQuery(string text, StringBuilder listing)
+    private static string? ReadQuery(string text, StringBuilder listing, AnalysisBudget budget)
     {
-        foreach (var address in WebAddress().Matches(text).Where(m => !Uri.TryCreate(m.Value, UriKind.Absolute, out var uri) || !WellKnownDomains.IsInfrastructure(uri.SafeHost())).Take(MaxListed))
+        bool IsOrdinary(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) &&
+            (WellKnownDomains.IsInfrastructure(uri.SafeHost()) || WellKnownDomains.IsWithin(uri.SafeHost(), QueriesOfMicrosoft) || WellKnownDomains.IsWithin(uri.SafeHost(), budget.OwnDomains));
+        foreach (var address in WebAddress().Matches(text).Where(m => !IsOrdinary(m.Value)).Take(MaxListed))
         {
             listing.Append("external query: ").Append(ArchiveInspector.Printable(address.Value)).Append('\n');
         }
@@ -179,12 +192,13 @@ internal static partial class WindowsFile
     private static string? ReadSettings(string extension, string text, StringBuilder listing, List<string> notes, AnalysisBudget budget)
     {
         // In XML, any sign can be written as a number
-        var values = OfficeText.IsMarkup(Encoding.UTF8.GetBytes(text[..Math.Min(text.Length, 100)])) ? XmlText.Values(XmlText.Read(Encoding.UTF8.GetBytes(WithoutDeclaration().Replace(text, string.Empty))).Text) : null;
+        var xml = OfficeText.IsMarkup(Encoding.UTF8.GetBytes(text[..Math.Min(text.Length, 100)])) ? XmlText.Read(Encoding.UTF8.GetBytes(WithoutDeclaration().Replace(text, string.Empty))).Text : null;
+        var values = xml is null ? null : XmlText.Values(xml);
         var isDamaged = values is null && text.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal);
-        values ??= SettingName().Replace(IconSetting().Replace(text, "$1"), "\n");
 
-        var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(values).Select(m => m.Value), budget.OwnDomains, listing);
-        var web = WebAddress().Matches(values).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.Contains(uri.SafeHost())).Take(MaxListed).ToList();
+        // A picture or a name from another computer is loaded, too, although it starts nothing
+        var opensShare = NetworkShare.Add(NetworkShare.InText().Matches(values ?? text).Select(m => m.Value), budget.OwnDomains, listing);
+        var web = WebAddress().Matches(values ?? text).Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && !WellKnownDomains.Contains(uri.SafeHost())).Take(MaxListed).ToList();
         if (extension is ".library-ms" or ".searchconnector-ms" or ".search-ms")
         {
             // Explorer shows the files of the attacker as if they were in a folder of this computer
@@ -194,7 +208,8 @@ internal static partial class WindowsFile
             }
         }
 
-        var commands = values.Split('\n').Select(v => v.Trim()).Where(v => v.Length > 3).Distinct(StringComparer.Ordinal).ToList();
+        var started = (values is null ? null : XmlText.Values(xml!, withIcons: false)) ?? SettingName().Replace(SettingWithoutProgram().Replace(text, string.Empty), "\n");
+        var commands = started.Split('\n').Select(v => v.Trim()).Where(v => v.Length > 3).Distinct(StringComparer.Ordinal).ToList();
         foreach (var command in commands.Where(v => WindowsProgram.IsStartedBy(v) || ScriptAddress().IsMatch(v)).Take(MaxListed))
         {
             listing.Append(Command).Append(Shorten(command)).Append('\n');
@@ -219,7 +234,7 @@ internal static partial class WindowsFile
     private static partial Regex StartsPrograms();
 
     /// <summary>The same for single settings, in keys with many others.</summary>
-    [GeneratedRegex(@"^""(?:AppInit_DLLs|UserInitMprLogonScript|AutoRun|Load|Run|ImagePath|BootExecute)""=(?:""[^""]|hex\()|^""EnableLUA""=dword:0+$|^""(?:VBAWarnings|AccessVBOM)""=dword:0*1$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^""(?:AppInit_DLLs|UserInitMprLogonScript|AutoRun|Load|Run|ImagePath|BootExecute)""=(?:""[^""]|hex\()|^""SCRNSAVE\.EXE""=(?:hex\(|""(?!(?:(?:%SystemRoot%|%windir%|C:\\\\Windows)\\\\(?:system32|syswow64)\\\\)?[^\\/:%""]+""$)[^""])|^""EnableLUA""=dword:0+$|^""(?:VBAWarnings|AccessVBOM)""=dword:0*1$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StartsProgram();
 
     [GeneratedRegex(@"https?://[^\s""'<>]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -228,9 +243,16 @@ internal static partial class WindowsFile
     [GeneratedRegex(@"^[^=\n]{1,100}=", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex SettingName();
 
-    /// <summary>A picture in a program does not start it. The address of a picture on another computer stays.</summary>
-    [GeneratedRegex(@"^((?:Icon\w*|LocalizedResourceName|InfoTip|DisplayName|BrandImage|Logo)[ ]*=[ ]*(?:\\\\[^\n]*)?)[^\n]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
-    private static partial Regex IconSetting();
+    /// <summary>A picture or a text in a program does not start it, and Windows has screen savers of its own.</summary>
+    [GeneratedRegex(@"^[ \t]*(?:(?:Icon\w*|LocalizedResourceName|InfoTip|DisplayName|BrandImage|Logo)[ \t]*=[^\n]*|SCRNSAVE\.EXE[ \t]*=[ \t]*(?:(?:%SystemRoot%|%windir%|C:\\Windows)\\(?:system32|syswow64)\\)?[^\\/:%\n""]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex SettingWithoutProgram();
+
+    /// <summary>What makes a text a page of its own, whatever its name is.</summary>
+    [GeneratedRegex(@"<(?:html|script|!doctype\s+html)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WholePage();
+
+    [GeneratedRegex(@"<(?:table|t[dhr]|img|link|base|body|head|html|script|style|meta|i?frame|object|embed|a|form)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PageElement();
 
     [GeneratedRegex(@"^\s*<\?xml[^>]{0,200}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WithoutDeclaration();

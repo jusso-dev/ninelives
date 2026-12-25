@@ -237,6 +237,11 @@ public sealed class LegacyOfficeTests
     [InlineData(@"INCLUDEPICTURE ""\\files.sign-in.cfd\a.png""", ThreatVerdict.Suspicious)]
     [InlineData(@"INCLUDEPICTURE \d \\files.sign-in.cfd\\a.png", ThreatVerdict.Suspicious)]
     [InlineData(@"LINK Excel.Sheet.8 \\files.sign-in.cfd\\a.xls ""A1"" \a", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE \d ""\\\\files.sign-in.cfd\\share\\a.png"" \* MERGEFORMAT", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE \* MERGEFORMAT ""\\\\files.sign-in.cfd\\share\\a.png""", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDEPICTURE""\\\\files.sign-in.cfd\\share\\a.png""", ThreatVerdict.Suspicious)]
+    [InlineData(@"INCLUDETEXT \c AnsiText ""\\\\files.sign-in.cfd\\share\\a.txt"" \* CHARFORMAT", ThreatVerdict.Suspicious)]
+    [InlineData(@"LINK ""Excel.Sheet.12"" ""\\\\files.sign-in.cfd\\share\\a.xlsx"" ""a"" \a \f 0", ThreatVerdict.Suspicious)]
     [InlineData(@"HYPERLINK \o ""a tip"" ""\\files.sign-in.cfd\\a""", ThreatVerdict.Unknown)]
     [InlineData(@"HYPERLINK \\files.sign-in.cfd\\a", ThreatVerdict.Unknown)]
     [InlineData(@"HYPERLINK \l ""a bookmark""", ThreatVerdict.Benign)]
@@ -261,6 +266,9 @@ public sealed class LegacyOfficeTests
 
         Assert.Contains(With("https://files.sign-in.cfd/a.vsto|4712").MatchedRules, r => r.RuleId == "NL-YARA-016");
         Assert.Equal(ThreatVerdict.Benign, With("a.vsto|vstolocal").Verdict);
+
+        // Instructions for one are only a text
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.xml", "<w:wordDocument xmlns:w='http://schemas.microsoft.com/office/word/2003/wordml'><w:p><w:r><w:t>https://it.example/a.vsto</w:t></w:r></w:p></w:wordDocument>"u8.ToArray()).Verdict);
     }
 
     [Fact]

@@ -2104,6 +2104,7 @@
     setText("rbacMetaSummary", "");
     setText("chainPill", "Audit Chain: Checking...");
     setText("chamberPill", "Active Lives: 0");
+    for (const pill of ["chainPill", "chamberPill"]) el(pill)?.classList.remove("status-ok", "status-warn", "status-danger");
     setText("navChambersCount", "0");
     setText("navCasesCount", "0");
     setText("navAuditCount", "0");
@@ -2237,8 +2238,10 @@
       const h = await apiFetch("/healthz");
       defenderEnabled = h.defenderEnabled === true;
       setText("chamberPill", `Active Lives: ${h.activeChambers}`);
+      el("chamberPill")?.classList.remove("status-warn");
     } catch {
       setText("chamberPill", "Health: Degraded");
+      el("chamberPill")?.classList.add("status-warn");
     }
   }
 
@@ -2888,7 +2891,7 @@
           cachedChainHealth = null;
           chainCheckText = "Not Checked";
           setText("chainPill", "Audit Chain: Not Checked");
-          el("chainPill").className = "topbar-meta";
+          el("chainPill").className = "topbar-meta status-warn";
           setText("kpiAuditSub", "The ledger could not be read");
           updateKpiStrip();
         }

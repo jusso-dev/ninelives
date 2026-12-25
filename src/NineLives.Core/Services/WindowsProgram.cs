@@ -14,7 +14,7 @@ internal static partial class WindowsProgram
     /// </summary>
     public static bool IsStartedBy(string command) => InCommand().IsMatch(command);
 
-    /// <summary>True when a value names a program or a script, whatever it does. A number behind it stands for a picture or text in the file.</summary>
+    /// <summary>True when a value names a program or a script, whatever it does. With a number right behind it, the value stands for a picture or a text in the file.</summary>
     public static bool IsNamedIn(string value) => ProgramPath().IsMatch(value) && !Resource().IsMatch(value);
 
     private static string FileName(string path)
@@ -29,9 +29,10 @@ internal static partial class WindowsProgram
     [GeneratedRegex(@"(?:^|[\\/""'&|;(=,]|\bstart\s|\bcall\s)\s{0,20}(?:(?:cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|bitsadmin|conhost|forfiles|wmic|msbuild|installutil|schtasks|pcalua|cmstp|regasm|regsvcs|odbcconf|msdt|scriptrunner)(?:\.exe)?|curl\.exe|curl\s+-|%comspec%)(?=$|[\s""'&|;,)/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InCommand();
 
-    [GeneratedRegex(@"[\w%)~]\.(?:exe|com|scr|pif|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|msi)(?=$|[\s""',;)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"[\w%)~]\.(?:exe|com|scr|pif|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|dll|msi|msc|lnk)(?=$|[\s""',;)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProgramPath();
 
-    [GeneratedRegex(@",[ ]*-?[0-9]{1,6}\s*$", RegexOptions.CultureInvariant)]
+    /// <summary>One file and nothing else in front of the number, because a command can end with one as well.</summary>
+    [GeneratedRegex(@"^\s*@?""?(?>(?:(?!\.(?:exe|com|scr|pif|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|dll|msi|msc|lnk)\b)[^""\n])*)\.(?:dll|exe|cpl)""?[ ]*,[ ]*-?[0-9]{1,6}\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Resource();
 }

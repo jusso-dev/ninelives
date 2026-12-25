@@ -671,12 +671,23 @@ public sealed class CsrfOriginValidationMiddleware
 
     /// <summary>
     /// True when another site sends the browser to the API. It cannot see the answer, but exports are recorded in the audit
-    /// log, in the name of whoever is signed in. Links to cases do not go there.
+    /// log, in the name of whoever is signed in. Links to cases do not go there. A link to a chamber or to Cyberbro does,
+    /// and whoever follows it sees what opens, unlike the visitors of a page with a hidden picture or frame.
     /// </summary>
-    private static bool IsForeignRead(HttpRequest request) =>
-        !IsUnsafeMethod(request.Method) &&
-        request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) &&
-        request.Headers["Sec-Fetch-Site"].ToString().Trim().ToLowerInvariant() is "cross-site" or "same-site";
+    private static bool IsForeignRead(HttpRequest request)
+    {
+        if (IsUnsafeMethod(request.Method) || request.Headers["Sec-Fetch-Site"].ToString().Trim().ToLowerInvariant() is not ("cross-site" or "same-site"))
+        {
+            return false;
+        }
+
+        // The reverse proxy asks whether a chamber may be opened with the headers of the browser
+        var isForVisitors = request.Path.StartsWithSegments("/cyberbro", StringComparison.OrdinalIgnoreCase) ||
+            (request.Path.StartsWithSegments("/api/v1/chambers", StringComparison.OrdinalIgnoreCase) && request.Path.Value!.EndsWith("/authorize", StringComparison.OrdinalIgnoreCase));
+        var isVisit = request.Headers["Sec-Fetch-Mode"].ToString().Trim().Equals("navigate", StringComparison.OrdinalIgnoreCase) &&
+            request.Headers["Sec-Fetch-Dest"].ToString().Trim().Equals("document", StringComparison.OrdinalIgnoreCase);
+        return isForVisitors ? !isVisit : request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsUnsafeMethod(string method) =>
         HttpMethods.IsPost(method) ||
