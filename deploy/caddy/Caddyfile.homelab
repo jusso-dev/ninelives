@@ -32,11 +32,25 @@
         forward_auth ninelives-api:8080 {
             uri /api/v1/chambers/{re.chamber.1}/authorize?{query}
         }
+        # A chamber opens hostile pages, so its container may be hostile too, and it answers under the address of the console.
+        # It gets none of the cookies and sets none. Its pages may only talk to their own path, open no other window, and
+        # cannot be sent elsewhere, because a browser forgets about paths after a redirect.
         reverse_proxy ninelives-{re.chamber.1}:8080 {
             header_up Host {upstream_hostport}
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-Proto https
+            header_up -Cookie
+            header_down -Set-Cookie
+            header_down -Service-Worker-Allowed
+            header_down -Clear-Site-Data
+            header_down -Refresh
+            header_down Content-Security-Policy "sandbox allow-scripts allow-same-origin allow-forms allow-pointer-lock allow-downloads; default-src 'none'; script-src {hostport}/chambers/{re.chamber.1}/; style-src {hostport}/chambers/{re.chamber.1}/ 'unsafe-inline'; img-src {hostport}/chambers/{re.chamber.1}/ data: blob:; font-src {hostport}/chambers/{re.chamber.1}/ data:; media-src {hostport}/chambers/{re.chamber.1}/ blob:; connect-src {hostport}/chambers/{re.chamber.1}/ wss://{hostport}/chambers/{re.chamber.1}/ ws://{hostport}/chambers/{re.chamber.1}/; form-action {hostport}/chambers/{re.chamber.1}/; manifest-src {hostport}/chambers/{re.chamber.1}/; base-uri 'none'; frame-ancestors 'none'"
             flush_interval -1
+
+            @redirect status 3xx
+            handle_response @redirect {
+                respond "A chamber cannot send its visitor to another page." 502
+            }
         }
     }
 

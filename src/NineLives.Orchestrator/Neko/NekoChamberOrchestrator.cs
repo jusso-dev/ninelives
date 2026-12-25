@@ -204,8 +204,8 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
             "NEKO_SERVER_BIND=0.0.0.0:8080",
             "NEKO_SERVER_PROXY=true",
             $"NEKO_SERVER_PATH_PREFIX=/chambers/{chamberId}",
-            "NEKO_SESSION_COOKIE_ENABLED=true",
-            $"NEKO_SESSION_COOKIE_PATH=/chambers/{chamberId}",
+            // The proxy passes no cookies on, so its page keeps the session itself
+            "NEKO_SESSION_COOKIE_ENABLED=false",
             "NEKO_SESSION_IMPLICIT_HOSTING=true",
             "NO_PROXY=localhost,127.0.0.1",
             "no_proxy=localhost,127.0.0.1"
