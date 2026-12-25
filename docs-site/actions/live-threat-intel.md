@@ -48,7 +48,7 @@ Configured under `Cyberbro:DefaultEngines` (customisable per deployment or per A
 | `google_safe_browsing` | Google Safe Browsing phishing/malware list |
 | `mde` | Microsoft Defender for Endpoint threat intelligence |
 
-NineLives sends only the indicators it finds in the text, never the text itself, and at most 50 per lookup. The strip says how many were left out.
+NineLives sends only the indicators it finds in the text, never the text itself, and at most 50 per lookup. The strip says how many were left out or got no answer. Links and names inside your network, such as `http://intranet/` or `files.local`, are never sent, and a link is sent without the part from the question mark on, which often names the recipient. A result that rests on the shorter link says so.
 
 ## Verdict Calculation & Summary Strip
 

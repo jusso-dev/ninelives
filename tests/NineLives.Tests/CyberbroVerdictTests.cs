@@ -185,6 +185,9 @@ public sealed class CyberbroVerdictTests
             indicator => Assert.Contains(indicator, report.SubmittedIndicators));
         Assert.Contains(report.EngineResults, r => r is { Indicator: "login.sign-in.cfd", Verdict: ThreatVerdict.Malicious });
 
+        Assert.Contains(report.EngineResults, r => r.Indicator.EndsWith("?b=2", StringComparison.Ordinal) && r.Summary.EndsWith("(asked without the part from the question mark on)", StringComparison.Ordinal));
+        Assert.Contains(report.EngineResults, r => r.Indicator == "45.13.7.9" && !r.Summary.Contains("question mark", StringComparison.Ordinal));
+
         // The engines are strangers. They learn nothing about the network, and not who got the email.
         var sent = string.Join('\n', submitted.Values);
         Assert.All(["192.168.7.7/share", "intranet", "files.corp", "fileserver", "user=", "2001:db9::"], secret => Assert.DoesNotContain(secret, sent));

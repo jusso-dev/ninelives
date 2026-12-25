@@ -27,6 +27,7 @@ public sealed class CyberbroClient : ICyberbroClient
     public const int MaxIndicators = 50;
 
     private const int MaxSummary = 240;
+    private const string QueryLeftOut = " (asked without the part from the question mark on)";
 
     /// <summary>How long an analysis may be complete without any result before that is believed.</summary>
     internal TimeSpan EmptyResultGrace { get; init; } = TimeSpan.FromSeconds(3);
@@ -150,7 +151,7 @@ public sealed class CyberbroClient : ICyberbroClient
             .SelectMany(r => Named(r.Indicator).Select(name => r with
             {
                 Indicator = name,
-                Summary = name.Length > r.Indicator.Length && name.Contains("://", StringComparison.Ordinal) ? Truncate($"{r.Summary} (asked without what follows {r.Indicator[^Math.Min(20, r.Indicator.Length)..]})", MaxSummary) : r.Summary
+                Summary = name.Length > r.Indicator.Length && name.Contains("://", StringComparison.Ordinal) ? $"{Truncate(r.Summary, MaxSummary - QueryLeftOut.Length)}{QueryLeftOut}" : r.Summary
             }))
             .DistinctBy(r => (r.EngineName, r.Indicator.ToUpperInvariant()))
             .ToList();
