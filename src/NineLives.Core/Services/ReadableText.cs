@@ -52,7 +52,6 @@ internal static partial class ReadableText
                     >= 0x249C and <= 0x24B5 => plain.Append(Letters[rune.Value - 0x249C + 26]),
                     >= 0x1F150 and <= 0x1F169 => plain.Append(Letters[rune.Value - 0x1F150]),
                     >= 0x1F170 and <= 0x1F189 => plain.Append(Letters[rune.Value - 0x1F170]),
-                    >= 0x1F1E6 and <= 0x1F1FF => plain.Append(Letters[rune.Value - 0x1F1E6]),
                     _ => PlainLetter(rune.Value) is { } letter || SmallCapitals.TryGetValue(rune.Value, out letter) ? plain.Append(letter)
                         : Rune.GetUnicodeCategory(rune) switch
                         {

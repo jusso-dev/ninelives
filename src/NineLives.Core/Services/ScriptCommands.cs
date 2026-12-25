@@ -107,23 +107,45 @@ internal static partial class ScriptCommands
 
         if (language == ScriptLanguage.PowerShell)
         {
-            return WithoutPowerShellComments(script);
+            // Someone can want one way of reading to take a command for a comment, but hardly both
+            var rest = WithoutPowerShellComments(script);
+            var lines = rest.Split('\n').ToHashSet(StringComparer.Ordinal);
+            var others = WithoutLines(WithoutBlocks(script)).Split('\n').Where(line => !lines.Contains(line));
+            return $"{rest}\n{string.Join('\n', others)}";
         }
 
-        return string.Join('\n', script.Split('\n').Where(line => !line.AsSpan().TrimStart(" \t@").StartsWith(comment, StringComparison.OrdinalIgnoreCase) ||
+        return WithoutLines(script);
+
+        string WithoutLines(string script) => string.Join('\n', script.Split('\n').Where(line => !line.AsSpan().TrimStart(" \t@").StartsWith(comment, StringComparison.OrdinalIgnoreCase) ||
             line.StartsWith("#!", StringComparison.Ordinal) || (language == ScriptLanguage.Batch && line.AsSpan().ContainsAny('&', '|'))));
+    }
+
+    private static string WithoutBlocks(string script)
+    {
+        var rest = new StringBuilder(script.Length);
+        var at = 0;
+        while (script.IndexOf("<#", at, StringComparison.Ordinal) is var start and >= 0 && script.IndexOf("#>", start, StringComparison.Ordinal) is var end and >= 0)
+        {
+            rest.Append(script, at, start - at).Append('\n');
+            at = end + 2;
+        }
+
+        return rest.Append(script, at, script.Length - at).ToString();
     }
 
     /// <summary>
     /// Here, a comment can have several lines, and what begins one can be in a text or in another comment. So the script is
-    /// read from the beginning.
+    /// read from the beginning. In doubt, something stays, because a command that is left out is not found.
     /// </summary>
-    private static string WithoutPowerShellComments(string script)
+    internal static string WithoutPowerShellComments(string script)
     {
+        // These count as quotes as well, and each one ends a text that another one of its kind began
+        const string doubleQuotes = "\"\u201C\u201D\u201E";
+        const string singleQuotes = "'\u2018\u2019\u201A\u201B";
         var rest = new StringBuilder(script.Length);
         for (var at = 0; at < script.Length;)
         {
-            var next = script.AsSpan(at).IndexOfAny('#', '"', '\'');
+            var next = script.AsSpan(at).IndexOfAny(PowerShellSigns);
             rest.Append(script, at, next < 0 ? script.Length - at : next);
             if (next < 0)
             {
@@ -131,53 +153,64 @@ internal static partial class ScriptCommands
             }
 
             at += next;
-            var sign = script[at];
             var before = at > 0 ? script[at - 1] : '\n';
-            int end;
-            if (sign == '#')
+            var end = script[at] switch
             {
-                if (before == '<')
-                {
-                    end = script.IndexOf("#>", at + 1, StringComparison.Ordinal);
-                    at = end < 0 ? script.Length : end + 2;
-                    rest.Append(' ');
-                }
-                else if (char.IsWhiteSpace(before) || before is ';' or '(' or ')' or '{' or '}' or '|' or '&')
-                {
-                    end = script.IndexOf('\n', at);
-                    at = end < 0 ? script.Length : end;
-                }
-                else
-                {
-                    // In the middle of a word
-                    rest.Append(sign);
-                    at++;
-                }
-
-                continue;
-            }
-
-            // A text that begins with "@" ends in a line of its own, and any other one with the same sign that is not doubled
-            if (before == '@' && at + 1 < script.Length && script[at + 1] is '\r' or '\n')
-            {
-                end = script.IndexOf($"\n{sign}@", at, StringComparison.Ordinal) is var last and >= 0 ? last + 3 : script.Length;
-            }
-            else
-            {
-                end = at + 1;
-                while (end < script.Length && (script[end] != sign || (end + 1 < script.Length && script[end + 1] == sign)))
-                {
-                    end += script[end] == sign || (script[end] == '`' && sign == '"') ? 2 : 1;
-                }
-
-                end = Math.Min(end + 1, script.Length);
-            }
-
-            rest.Append(script, at, end - at);
+                '`' => at + 2,
+                '$' => at + 1 < script.Length && script[at + 1] == '{' && script.IndexOf('}', at) is var close and > 0 ? close + 1 : at + 1,
+                '#' => EndOfComment(at, before),
+                _ => EndOfText(at, before, doubleQuotes.Contains(script[at], StringComparison.Ordinal) ? doubleQuotes : singleQuotes)
+            };
+            var isComment = end < 0;
+            end = Math.Min(Math.Abs(end), script.Length);
+            rest.Append(script, at, isComment ? 0 : end - at);
             at = end;
         }
 
         return rest.ToString();
+
+        // Below zero when it is one, and otherwise a sign in the middle of a word
+        int EndOfComment(int at, char before) =>
+            before == '<' ? -(script.IndexOf("#>", at + 1, StringComparison.Ordinal) is var end and >= 0 ? end + 2 : script.Length)
+            : char.IsWhiteSpace(before) || before is ';' or '(' or ')' or '{' or '}' or '|' or '&' ? -(script.IndexOf('\n', at) is var line and >= 0 ? line : script.Length)
+            : at + 1;
+
+        int EndOfText(int at, char before, string quotes)
+        {
+            // One that begins with "@" ends in a line of its own
+            if (before == '@' && at + 1 < script.Length && script[at + 1] == '\n')
+            {
+                for (var line = at + 1; line >= 0; line = script.IndexOf('\n', line + 1))
+                {
+                    if (line + 2 < script.Length && script[line + 2] == '@' && quotes.Contains(script[line + 1], StringComparison.Ordinal))
+                    {
+                        return line + 3;
+                    }
+                }
+
+                return script.Length;
+            }
+
+            // A doubled quote is a part of the text
+            for (var i = at + 1; i < script.Length; i++)
+            {
+                if (script[i] == '`' && quotes == doubleQuotes)
+                {
+                    i++;
+                }
+                else if (quotes.Contains(script[i], StringComparison.Ordinal))
+                {
+                    if (i + 1 >= script.Length || !quotes.Contains(script[i + 1], StringComparison.Ordinal))
+                    {
+                        return i + 1;
+                    }
+
+                    i++;
+                }
+            }
+
+            return script.Length;
+        }
     }
 
     /// <summary>Tries a pattern exactly where one of its words is. Anywhere else, it would only take time.</summary>
@@ -271,6 +304,8 @@ internal static partial class ScriptCommands
     [GeneratedRegex(@"[""'] ?, ?[""']", RegexOptions.CultureInvariant)]
     private static partial Regex SeparatedArgument();
 
+    private static readonly SearchValues<char> PowerShellSigns = SearchValues.Create("#`$\"\u201C\u201D\u201E'\u2018\u2019\u201A\u201B");
+
     private static readonly SearchValues<string> LoadingWords = SearchValues.Create(
         ["mshta", "regsvr32", "msiexec", "rundll32", "cscript", "wscript", "cmstp", "msbuild", "installutil", "odbcconf", "certutil", "bitsadmin", "hh ", "hh\"", "hh.exe", "wmic", "regasm", "regsvcs", "pcalua", "irm ", "iwr ", "curl", "wget",
          "Invoke-", "Download", "iex", "[scriptblock]", "Assembly]", "eval", "source ", ". <(", ". $(", "sh -", "sh <", "powershell", "pwsh", "forfiles", "conhost", "control ", "control.exe", "ssh", "finger", "Win32_Process", ".ShellExecute", "ADODB.Stream"],
@@ -283,13 +318,13 @@ internal static partial class ScriptCommands
     /// variable, and tools that start another program without need.
     /// </summary>
     [GeneratedRegex(@"\G(?:(?<![\w\-.])(?:mshta|regsvr32|msiexec|rundll32|cscript|wscript|cmstp|msbuild|installutil|odbcconf|certutil|bitsadmin|hh|wmic|regasm|regsvcs|pcalua)(?:\.exe)?(?![\w\-:])[^\r\n]{0,300}?\b(?:https?|javascript|vbscript):[^\r\n]{0,100}" +
-        @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?\| ?(?:& ?)?(?:sudo (?:-\w+ ){0,3})?(?:env )?(?:/(?:usr/(?:local/)?)?bin/)?(?:(?:iex|Invoke-Expression|cmd|(?:ba|z|da|k|a)?sh|powershell|pwsh|osascript)\b|(?:python[\d.]*|perl|ruby|node|php)\b(?! ?(?:-m (?:json|pprint|csv|xml)\b|-[a-zA-Z]*[cepn]\b(?![^\r\n]{0,300}\b(?:exec|eval|system|compile)\b))))" +
+        @"|\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,300}?(?<!\|)\|(?!\|) ?(?:& ?)?(?:sudo (?:-\w+ ){0,3})?(?:env )?(?:/(?:usr/(?:local/)?)?bin/)?(?:(?:iex|Invoke-Expression|cmd|(?:ba|z|da|k|a)?sh|powershell|pwsh|osascript)\b|(?:python[\d.]*|perl|ruby|node|php)\b(?: (?:--[\w=-]+|-(?!\w*[cenprm]\b)\w+)){0,8}(?: ?(?:$|[\r\n;&|<>#)""'`}]|\d>)| -(?:$|[ \r\n;&|<>)""'])| /dev/(?:stdin|fd/0)\b| -\w*[cenpr]\b[^\r\n]{0,300}?(?:\b(?:exec|eval)\b|\bsystem ?\()))" +
         @"|(?:\b(?:iex|Invoke-Expression)\b|\[scriptblock\]::Create|Assembly\]::Load\w*)[^\r\n]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
-        @"|(?:\b(?:eval|source)\b[^\r\n;&|]{0,60}?|(?<![^\s;&|])\. |\b(?:ba|z|da|k|a)?sh (?:-\w+ ){0,3}(?:-\w*c\b[^\r\n]{0,100}?)?)(?:\$\(|`|<\()[^\r\n]{0,30}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
+        @"|(?:\b(?:eval|source)\b[^\r\n;&|]{0,60}?|(?<![^\s;&|])\. |\b(?:ba|z|da|k|a)?sh (?:-\w+ ){0,3}(?:-\w*c\b[^\r\n]{0,100}?)?)(?:\$\(|`|<\()[^\r\n)]{0,100}?\b(?:(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)? |Download(?:String|Data) ?\()[^\r\n]{0,100}" +
         @"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]{0,300}?[ ""'][\-/\u2013-\u2015]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c\w{0,10})?)?)?)?)?)?)?[: ][""']?(?:[A-Za-z0-9+/=]{12,}|[$%!(]\S[^\r\n]{0,60})" +
-        @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|\bconhost(?:\.exe)? (?:--headless\b|[A-Za-z%$""'])[^\r\n]{0,60}" +
-        @"|(?<![\w\-.])control(?:\.exe)? ?[""']?(?:https?:|\\\\)[^\r\n]{0,100}" +
-        @"|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command[= ](?>[""']?)(?!(?:/usr/bin/)?(?:ssh|nc|ncat|connect|corkscrew|cloudflared|aws|gcloud|none)\b(?![^\r\n]*[;&|]))[^\r\n]{1,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
+        @"|\bforfiles(?:\.exe)?\b[^\r\n]{0,200}? /c\b[^\r\n]{0,60}|(?<=(?:^|[\r\n&|;({""'\\/]|\bstart(?: /\w{1,10}){0,4}) ?)conhost(?:\.exe)? (?:--headless\b|[A-Za-z%$""'])[^\r\n]{0,60}" +
+        @"|(?<=(?:^|[\r\n&|;({\\/]|\bstart(?: /\w{1,10}){0,4}) ?)control(?:\.exe)? ?[""']?(?:https?:|\\\\)[^\r\n]{0,100}" +
+        @"|\bssh(?:\.exe)?\b[^\r\n]{0,200}?(?:Proxy|Local)Command[= ](?:[""'](?!(?:/usr/bin/)?(?:ssh|nc|ncat|connect|corkscrew|cloudflared|aws|gcloud|none)\b(?![^\r\n""']{0,200}[;&|]))|(?![""'])(?!(?:/usr/bin/)?(?:ssh|nc|ncat|connect|corkscrew|cloudflared|aws|gcloud|none)\b(?![^\s]{0,200}[;&|])))[^\r\n]{1,60}|\bodbcconf(?:\.exe)?\b[^\r\n]{0,100}?\bregsvr\b" +
         @"|\bcmstp(?:\.exe)?\b[^\r\n]{0,200}?\.inf\b|\binstallutil(?:\.exe)?\b[^\r\n]{0,200}? /u\b[^\r\n]{0,60}|\bfinger(?:\.exe)? [^\r\n]{0,200}?\|[^\r\n]{0,60}|\bregsvr32(?:\.exe)?\b[^\r\n]{0,200}? /i:[^\r\n]{0,60}" +
         @"|Win32_Process\b[^\r\n]{0,60}?\bCreate\b[^\r\n]{0,60}|\.ShellExecute\b[^\r\n]{0,60}|\bADODB\.Stream\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Loading();

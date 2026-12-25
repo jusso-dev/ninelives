@@ -106,6 +106,7 @@ public sealed class CoreAnalysisTests
     [InlineData("https:\\/\\/evil-c2.net\\/a", "https://evil-c2.net/a")]
     [InlineData("https://evil-c2.net/a\\nRegards", "https://evil-c2.net/a")]
     [InlineData("https://evil-c2.net\\login.php", "https://evil-c2.net/login.php")]
+    [InlineData("https://www.evil-c2 DOT net/a", "https://www.evil-c2.net/a")]
     [InlineData("https://evil-c2.net/?q=50%25&u=x%2Fy", "https://evil-c2.net/?q=50%25&u=x%2Fy")]
     [InlineData("https://other.example/?u=https%3A%2F%2Fevil-c2.net%2F%3Fq%3D50%2525", "https://evil-c2.net/?q=50%25")]
     [InlineData("evil-c2[.]zip", "evil-c2.zip")]

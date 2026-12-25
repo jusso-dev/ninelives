@@ -85,18 +85,17 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | Signal | Points |
 | :--- | ---: |
 | The page asks for a password and copies Microsoft's sign-in page | +60 |
-| The page copies a command and tells the visitor to paste it after Win+R, Win+X or in a folder's address bar, or asks to prove that they are human (ClickFix) | +60 |
-| The page copies a command and explains Win+R, without asking to paste anything | +30 |
+| The page copies a command and tells the visitor to paste it after Win+R, or with keys such as Ctrl+V to prove that they are human (ClickFix) | +60 |
+| The page copies a command and only explains Win+R, or names Win+X or the File Explorer together with Ctrl+V | +30 |
 | The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
 | The page asks for a password and has a script that sends messages to a Telegram or Discord chat | +40 |
 | The page hides its password form in encoded text (Base64, escapes, numbers, pieces or backwards) | +30 |
-| The page sends the password to another site, or by email | +25 |
+| The page sends the password to another site, or by email. Another site at the same hoster, such as `onrender.com`, makes the result Unknown instead, because it is often the other half of the same application. | +25 |
 | The page asks for a password and its title only mentions such a brand | +20 |
 | The host imitates a brand with look-alike characters, such as `micr0soft`, `rnicrosoft` or a Cyrillic `а` | +45 |
 | The target or a redirect is refused by the SSRF guard | +40 |
 | The host uses the name of a brand that does not own it, such as `microsoft-login.sbs` | +30 |
-| The host differs from the name of your organisation in one letter, such as `contosso.com` | +30 |
-| The host differs from a brand in one letter, such as `micosoft.com`, or uses the name of your organisation, such as `contoso-login.com` | +20 |
+| The host differs from a brand or the name of your organisation in one letter, such as `micosoft.com` and `contosso.com`, or uses the name of your organisation, such as `contoso-login.com` | +20 |
 | International characters in the host (punycode) | +25 |
 | An IP address instead of a host name | +25 |
 | A TLD that phishing campaigns favour, such as `.sbs`, `.top` or `.zip` | +15 |

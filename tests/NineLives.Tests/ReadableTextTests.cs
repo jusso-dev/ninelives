@@ -41,6 +41,44 @@ public sealed class ReadableTextTests
     }
 
     [Theory]
+    [InlineData("Library Drop-Box")]
+    [InlineData("Zone-Driver")]
+    [InlineData("D.H.L. Smith")]
+    [InlineData("Ann \U0001F1FA\U0001F1F8\U0001F1F5\U0001F1F8")]
+    [InlineData("\u0639\u0644\u06CC\u200C\u0631\u0636\u0627")]
+    public void OrdinarySender_IsNoImitation(string name)
+    {
+        var email = $"From: \"{name}\" <a@garden.example>\r\nTo: bo@contoso.com\r\nSubject: Garden\r\nMIME-Version: 1.0\r\n\r\nHello Bo";
+
+        Assert.DoesNotContain(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).MatchedRules, r => r.RuleId == "NL-MAIL-002");
+    }
+
+    /// <summary>Exchange has this name when it says that an email was not delivered.</summary>
+    [Theory]
+    [InlineData("postmaster@contoso.com", false)]
+    [InlineData("postmaster@contoso.onmicrosoft.com", false)]
+    [InlineData("MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@contoso.com", false)]
+    [InlineData("postmaster@garden.onmicrosoft.com", true)]
+    [InlineData("support@contoso.onmicrosoft.com", true)]
+    public void Bounce_IsNoImitation(string address, bool isImitation)
+    {
+        var email = $"From: Microsoft Outlook <{address}>\r\nTo: bo@contoso.com\r\nSubject: Undeliverable\r\nMIME-Version: 1.0\r\n\r\nHello Bo";
+
+        Assert.Equal(isImitation, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).MatchedRules.Any(r => r.RuleId == "NL-MAIL-002"));
+    }
+
+    /// <summary>One that is put together from many of these words must not take the process down.</summary>
+    [Fact]
+    public void LongName_IsReadInTime()
+    {
+        var name = $"dhl{string.Concat(Enumerable.Repeat("my", 200_000))}q";
+
+        Assert.Null(BrandImpersonation.FindInDisplayName(name, "garden.example"));
+        Assert.Equal(0, BrandImpersonation.Find($"{name}.example", $"{name}.example", $"/{name}").Points);
+        Assert.Equal(30, BrandImpersonation.Find("mymysecuredhlhelpservice.com", "mymysecuredhlhelpservice.com", "/").Points);
+    }
+
+    [Theory]
     [InlineData("J. R. R. Tolkien")]
     [InlineData("Ann-Marie O'Neill (Garden & Co.)")]
     [InlineData("M\u00FCller \u674E\u660E \u0410\u043D\u043D\u0430")]

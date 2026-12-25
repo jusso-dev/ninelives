@@ -8,7 +8,7 @@ An existing database is read as it is. Going back to the version before was test
 
 ### Before you upgrade
 
-- **Set `DEFENDER_PROTECTED_DOMAIN` to your own domain, even without Defender.** The analysis now also uses it to notice sites, senders and links that imitate your organisation, and to tell your file servers from others.
+- **Set `DEFENDER_PROTECTED_DOMAIN` to your own domain, even without Defender.** The analysis now also uses it to notice sites, senders and links that imitate your organisation, and to tell your file servers from others. Hunts in Defender leave your own sites out; before, they found everybody who had opened one.
 - **`/metrics` needs an API key or a session with `audit:read`.** The Compose stack already required it. Elsewhere, give Prometheus a key, or set `Security__RequireAuthForMetrics=false` if nobody else can reach the port.
 - **Your threat intelligence keys now reach Cyberbro.** They had names that it does not read, so its engines answered without them or not at all. Its requests also go through the egress proxy now. `CYBERBRO_URLHAUS_API_KEY` is not used any more.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.

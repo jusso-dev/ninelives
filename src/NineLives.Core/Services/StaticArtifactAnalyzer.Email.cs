@@ -52,8 +52,8 @@ public sealed partial class StaticArtifactAnalyzer
             .Concat(rich.Links.Select(l => l.Target).Concat(ListedAddresses(rich.Listing, OfficeText.LoadedAddress)).Concat(ListedAddresses(rich.Listing, OfficeText.LinkedAddress)).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(a => NetworkShare.IsExternal(a, recipients));
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
-            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains)).ToList(), []))
-            .Concat(steps.Run(() => CheckLinks(links, ours, isFromUs: WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) && authentication.Contains("dmarc=pass", StringComparison.Ordinal)).ToList(), []))
+            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), ours).ToList(), []))
+            .Concat(steps.Run(() => CheckLinks(links, ours, authentication.Contains("dmarc=pass", StringComparison.Ordinal) ? DomainOf(sender.Address) : null).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
             .Concat(CheckForm(html))
@@ -191,7 +191,7 @@ public sealed partial class StaticArtifactAnalyzer
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
-        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication, IReadOnlyList<Brand> brands)
+        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication, IReadOnlyList<Brand> brands, IReadOnlyCollection<string> ownDomains)
     {
         var domain = DomainOf(sender.Address);
         if (domain.Length == 0)
@@ -219,7 +219,10 @@ public sealed partial class StaticArtifactAnalyzer
 
         // One letter turns shorter names into ordinary words, such as "health" and "healthy"
         const int minNameToImitate = 7;
-        var imitated = BrandImpersonation.FindInDisplayName(sender.Name, root)
+
+        // "Microsoft Outlook" is the name with which Exchange says that an email was not delivered
+        var isBounce = SystemMailbox().IsMatch(sender.Address) && ownDomains.Any(own => WellKnownDomains.IsWithin(domain, [own, PhishingInspector.GetRegistrableDomain(own).Split('.')[0] + BrandImpersonation.TenantEnding]));
+        var imitated = (isBounce ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
             ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || (match is { IsOwn: true, Match: BrandMatch.Typo } && match.Brand.IndexOf('.', StringComparison.Ordinal) >= minNameToImitate) ? match.Brand : null)
             ?? (namedAddress.Length > 0 && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
@@ -244,7 +247,8 @@ public sealed partial class StaticArtifactAnalyzer
         }
     }
 
-    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links, IReadOnlyCollection<string> ownDomains, bool isFromUs)
+    /// <param name="confirmedSender">The domain of the sender, when the receiving server found that the message is from there.</param>
+    private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links, IReadOnlyCollection<string> ownDomains, string? confirmedSender)
     {
         const int maxText = 300;
         const int maxAddress = 500;
@@ -252,23 +256,33 @@ public sealed partial class StaticArtifactAnalyzer
         var namesKnownSite = false;
         foreach (var link in links)
         {
-            // A single word that is an address, or a full address between a few others. "Read more at contoso.com" is not a
-            // promise about where the link goes.
-            var address = link.Text.Contains(' ') || link.Text.Contains('@') ? link.Text.Length <= maxText ? FullAddress().Match(link.Text).Value : string.Empty : link.Text;
-            if (address.Length == 0 || !Uri.TryCreate(link.Target, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") ||
-                _iocExtractor.Extract(address[..Math.Min(address.Length, maxAddress)]).FirstOrDefault(i => i.Type == IocType.Domain) is not { } shown ||
-                WellKnownDomains.HaveSameOwner(shown.Value, target.SafeHost()) ||
-                LinkWrappers.Destination(target).SafeHost() is not { } host || WellKnownDomains.HaveSameOwner(shown.Value, host))
+            foreach (var text in link.FullText is null || link.FullText == link.Text ? [link.Text] : new[] { link.Text, link.FullText })
             {
-                continue;
-            }
+                // A single word that is an address, or a full address between a few others. "Read more at contoso.com" is not
+                // a promise about where the link goes.
+                var address = text.Contains(' ') || text.Contains('@') ? text.Length <= maxText ? FullAddress().Match(text).Value : string.Empty : text;
+                if (address.Length == 0 || _iocExtractor.Extract(address[..Math.Min(address.Length, maxAddress)]).FirstOrDefault(i => i.Type == IocType.Domain) is not { } shown ||
+                    !Uri.TryCreate(link.Target, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https"))
+                {
+                    continue;
+                }
 
-            // The address of the organisation alone is in the signatures that others quote, with links that count clicks
-            var isOwnPage = !isFromUs && WellKnownDomains.IsWithin(shown.Value, ownDomains) &&
-                !ownDomains.Contains(HomePage().Replace(address, "$1"), StringComparer.OrdinalIgnoreCase);
-            var isKnownTarget = WellKnownDomains.HasOnlyOwnContent(host) && PhishingInspector.GetRegistrableDomain(shown.Value) != PhishingInspector.GetRegistrableDomain(host);
-            deceptive.Add($"{shown.Value} opens {host}");
-            namesKnownSite |= !isKnownTarget && (isOwnPage || WellKnownDomains.Contains(shown.Value));
+                var host = LinkWrappers.Destination(target).SafeHost();
+                if (WellKnownDomains.HaveSameOwner(shown.Value, target.SafeHost()) || WellKnownDomains.HaveSameOwner(shown.Value, host))
+                {
+                    continue;
+                }
+
+                // The address of the organisation alone is in the signatures that others quote, with links that count clicks. Its
+                // newsletters count them as well, and some of its pages are on a platform.
+                var isOwnPage = WellKnownDomains.IsWithin(shown.Value, ownDomains) && !ownDomains.Contains(HomePage().Replace(address, "$1"), StringComparer.OrdinalIgnoreCase) &&
+                    !(confirmedSender is not null && WellKnownDomains.IsOfOrganisation(confirmedSender, [PhishingInspector.GetRegistrableDomain(shown.Value)])) &&
+                    !WellKnownDomains.IsOfOrganisation(host, ownDomains) &&
+                    !(LinkWrappers.NamedDomain(target) is { } named && WellKnownDomains.HaveSameOwner(shown.Value, named));
+                deceptive.Add($"{shown.Value} opens {host}");
+                namesKnownSite |= isOwnPage || WellKnownDomains.Contains(shown.Value);
+                break;
+            }
         }
 
         if (deceptive.Count > 0)
@@ -279,6 +293,9 @@ public sealed partial class StaticArtifactAnalyzer
                 deceptive.Distinct(StringComparer.Ordinal).Take(5).ToList());
         }
     }
+
+    [GeneratedRegex(@"^(?:postmaster|mailer-daemon|MicrosoftExchange[0-9a-f]{32})@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SystemMailbox();
 
     [GeneratedRegex(@"\bhttps?://[^\s<>""']{4,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FullAddress();

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
+using NineLives.Orchestrator.Defender;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -35,7 +36,29 @@ public sealed class SharedPlatformTests
         Assert.Null(Policy.GetRefusal(new ExtractedIoc(IocType.Url, $"https://{host}/", host)));
     }
 
+    /// <summary>Everybody in the organisation uses its service desk.</summary>
     [Theory]
+    [InlineData("contoso.zendesk.com")]
+    [InlineData("contoso.service-now.com")]
+    [InlineData("contoso.onmicrosoft.com")]
+    [InlineData("contoso-my.sharepoint.com")]
+    [InlineData("www.contoso.com")]
+    public void OwnSite_IsNeitherBlockedNorSearched(string host)
+    {
+        var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions { ProtectedDomains = ["contoso.com"] }), Options.Create(new SentinelOptions()));
+        ExtractedIoc[] iocs = [new(IocType.Domain, host, host), new(IocType.Url, $"https://{host}/", host)];
+
+        Assert.All(iocs, ioc => Assert.Equal("belongs to your organisation", policy.GetRefusal(ioc)));
+        Assert.Null(DefenderHuntingQuery.Build(iocs, new SsrfGuard(), policy));
+        Assert.All(DefenderHuntingQuery.Skipped(iocs, new SsrfGuard(), policy), s => Assert.Equal("belongs to your organisation", s.Reason));
+
+        // A page there that someone has changed can be found
+        Assert.Contains($"https://{host}/a", DefenderHuntingQuery.Build([new(IocType.Url, $"https://{host}/a?b=1", host)], new SsrfGuard(), policy));
+    }
+
+    [Theory]
+    [InlineData("www.zendesk.com")]
+    [InlineData("support.service-now.com")]
     [InlineData("pages.dev")]
     [InlineData("github.io")]
     [InlineData("onmicrosoft.com")]

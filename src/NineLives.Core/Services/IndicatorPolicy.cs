@@ -86,9 +86,9 @@ public sealed class IndicatorPolicy(
             .ToList();
     }
 
-    private bool IsProtectedHost(string host)
+    public bool IsProtectedHost(string host)
     {
         var portalHost = Uri.TryCreate(sentinelOptions.Value.PublicPortalBaseUrl, UriKind.Absolute, out var portal) ? portal.SafeHost() : string.Empty;
-        return WellKnownDomains.IsWithin(host, defenderOptions.Value.ProtectedDomains.Append(portalHost));
+        return WellKnownDomains.IsWithin(host, [portalHost]) || WellKnownDomains.IsOfOrganisation(host, defenderOptions.Value.ProtectedDomains);
     }
 }

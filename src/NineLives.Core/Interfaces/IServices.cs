@@ -28,6 +28,9 @@ public interface IIndicatorPolicy
     /// malicious email also contains the genuine links of the brand it imitates.
     /// </summary>
     IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase);
+
+    /// <summary>True for the sites of the organisation and for the portal, which everybody there uses.</summary>
+    bool IsProtectedHost(string host);
 }
 
 public interface IPhishingInspector

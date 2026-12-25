@@ -13,11 +13,12 @@ namespace NineLives.Orchestrator.Defender;
 /// </summary>
 internal static class DefenderHuntingQuery
 {
+    private const string OwnSite = "belongs to your organisation";
     public const int MaxRows = 200;
     private const int MaxTermsPerKind = 100;
 
     /// <summary>Lists the indicators <see cref="Build"/> leaves out, with the reason.</summary>
-    public static List<DefenderSkippedIndicator> Skipped(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy)
+    public static List<DefenderSkippedIndicator> Skipped(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy, IIndicatorPolicy indicatorPolicy)
     {
         var skipped = new List<DefenderSkippedIndicator>();
         foreach (var ioc in iocs)
@@ -26,8 +27,9 @@ internal static class DefenderHuntingQuery
             {
                 IocType.Email or IocType.Cve => "not searchable",
                 IocType.IpAddress when !IsPublicAddress(ioc.Value, addressPolicy) => "private address",
+                IocType.Domain when indicatorPolicy.IsProtectedHost(ioc.Value) => OwnSite,
                 IocType.Domain when WellKnownDomains.Contains(ioc.Value) => "shared platform",
-                IocType.Url when WebTerm(ioc.Value) is null => "shared platform",
+                IocType.Url when WebTerm(ioc.Value, indicatorPolicy) is null => Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) && indicatorPolicy.IsProtectedHost(uri.SafeHost()) ? OwnSite : "shared platform",
                 _ => null
             };
             if (reason is not null)
@@ -40,7 +42,7 @@ internal static class DefenderHuntingQuery
     }
 
     /// <summary>Returns null when the case has nothing that tenant telemetry can be searched for.</summary>
-    public static string? Build(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy)
+    public static string? Build(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy, IIndicatorPolicy indicatorPolicy)
     {
         var sha256 = Values(iocs, IocType.Sha256);
         var sha1 = Values(iocs, IocType.Sha1);
@@ -48,7 +50,7 @@ internal static class DefenderHuntingQuery
         var ips = Values(iocs, IocType.IpAddress)
             .Where(ip => IsPublicAddress(ip, addressPolicy))
             .ToList();
-        var webTerms = WebTerms(iocs);
+        var webTerms = WebTerms(iocs, indicatorPolicy);
 
         var legs = new List<string>();
         if (sha256.Count + sha1.Count + md5.Count > 0)
@@ -132,25 +134,28 @@ internal static class DefenderHuntingQuery
     private static bool IsPublicAddress(string value, ISsrfGuard addressPolicy) =>
         System.Net.IPAddress.TryParse(value, out var address) && !addressPolicy.IsBlockedIpAddress(address);
 
-    private static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs) =>
-        Values(iocs, IocType.Domain).Where(domain => !WellKnownDomains.Contains(domain))
-            .Concat(Values(iocs, IocType.Url).Select(WebTerm).OfType<string>())
+    private static bool IsUsedByAll(string host, IIndicatorPolicy indicatorPolicy) => WellKnownDomains.Contains(host) || indicatorPolicy.IsProtectedHost(host);
+
+    private static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
+        Values(iocs, IocType.Domain).Where(domain => !IsUsedByAll(domain, indicatorPolicy))
+            .Concat(Values(iocs, IocType.Url).Select(url => WebTerm(url, indicatorPolicy)).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(MaxTermsPerKind)
             .ToList();
 
     /// <summary>
-    /// The host of a URL, which also finds other pages of the same campaign. On a shared platform such as SharePoint
-    /// the host would match everyone, so the full URL is used there, and its root is not searched at all.
+    /// The host of a URL, which also finds other pages of the same campaign. On a shared platform such as SharePoint, and on
+    /// the sites of the organisation, the host would match everyone, so the full URL is used there, and its root is not
+    /// searched at all.
     /// </summary>
-    private static string? WebTerm(string url)
+    private static string? WebTerm(string url, IIndicatorPolicy indicatorPolicy)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
             return null;
         }
 
-        if (!WellKnownDomains.Contains(uri.SafeHost()))
+        if (!IsUsedByAll(uri.SafeHost(), indicatorPolicy))
         {
             return uri.SafeHost();
         }

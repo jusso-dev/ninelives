@@ -382,8 +382,8 @@ public sealed class EmailAnalysisTests
         Assert.Contains(opened.ExtractedIocs, i => i.Value.StartsWith("https://bad", StringComparison.Ordinal));
         Assert.Contains(opened.PhishingInspections, i => i.OriginalUrl == "https://other.invalid/x");
         // The steps that follow later: hunting, choosing what to block or publish, and reading intelligence results
-        Assert.NotNull(DefenderHuntingQuery.Build(opened.ExtractedIocs, new SsrfGuard()));
         var policy = factory.Services.GetRequiredService<IIndicatorPolicy>();
+        Assert.NotNull(DefenderHuntingQuery.Build(opened.ExtractedIocs, new SsrfGuard(), policy));
         Assert.All(opened.ExtractedIocs, ioc => Assert.NotEqual(string.Empty, policy.GetRefusal(ioc)));
         Assert.NotNull(policy.SelectPublishable(opened with { Verdict = ThreatVerdict.Malicious }));
         Assert.Equal("text/html", (await client.GetAsync($"/cases/{opened.CaseId}")).Content.Headers.ContentType!.MediaType);

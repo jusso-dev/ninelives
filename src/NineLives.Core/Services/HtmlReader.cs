@@ -8,7 +8,8 @@ namespace NineLives.Core.Services;
 
 /// <param name="Target">Where the link goes, resolved against the base address of the page.</param>
 /// <param name="Text">What the reader sees.</param>
-internal sealed record HtmlLink(string Target, string Text);
+/// <param name="FullText">With what a style hides, which depends on the program that shows it.</param>
+internal sealed record HtmlLink(string Target, string Text, string? FullText = null);
 
 /// <param name="Text">The text outside links. Link texts are left out, because a deceptive one names an innocent site.</param>
 /// <param name="HasMoreLinks">There are more links than are read, or it is not known where they lead.</param>
@@ -34,6 +35,7 @@ internal static partial class HtmlReader
     {
         var text = new StringBuilder();
         var linkText = new StringBuilder();
+        var fullLinkText = new StringBuilder();
         var links = new List<HtmlLink>();
         var title = new StringBuilder();
         var formTargets = new List<string>();
@@ -56,11 +58,12 @@ internal static partial class HtmlReader
         {
             if (openLink is not null)
             {
-                Add(openLink, linkText.ToString());
+                Add(openLink, linkText.ToString(), fullLinkText.Length > linkText.Length ? fullLinkText.ToString() : null);
                 openLink = null;
             }
 
             linkText.Clear();
+            fullLinkText.Clear();
             hiddenElement = null;
         }
 
@@ -69,7 +72,7 @@ internal static partial class HtmlReader
         {
             if (hiddenElement is null)
             {
-                (hiddenElement, hiddenDepth) = tag.IsHidden ? (tag.Name, 1) : (null, 0);
+                (hiddenElement, hiddenDepth) = tag.IsHidden && !tag.IsAlwaysEmpty ? (tag.Name, 1) : (null, 0);
             }
             else
             {
@@ -85,7 +88,7 @@ internal static partial class HtmlReader
             return address.Length > 0 && baseAddress is not null && Uri.TryCreate(baseAddress, address, out var resolved) ? resolved.AbsoluteUri : address;
         }
 
-        void Add(string target, string shown)
+        void Add(string target, string shown, string? all = null)
         {
             if (links.Count >= MaxLinks)
             {
@@ -93,7 +96,7 @@ internal static partial class HtmlReader
             }
             else if (Resolve(target) is { Length: > 0 } address)
             {
-                links.Add(new HtmlLink(address, Words(shown)));
+                links.Add(new HtmlLink(address, Words(shown), all is null ? null : Words(all)));
             }
         }
 
@@ -156,9 +159,10 @@ internal static partial class HtmlReader
                     {
                         text.Append(run);
                     }
-                    else if (linkText.Length < MaxLinkText && hiddenElement is null)
+                    else if (fullLinkText.Length < MaxLinkText)
                     {
-                        linkText.Append(run);
+                        fullLinkText.Append(run);
+                        linkText.Append(hiddenElement is null ? run : string.Empty);
                     }
                 }
 
@@ -258,6 +262,7 @@ internal static partial class HtmlReader
                         break;
                     case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
                         (openLink is null ? text : linkText).Append('\n');
+                        fullLinkText.Append(openLink is null ? string.Empty : "\n");
                         break;
                 }
             }
@@ -301,6 +306,8 @@ internal static partial class HtmlReader
         private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
+
+        public bool IsAlwaysEmpty => Name is "img" or "br" or "hr" or "input" or "wbr" or "area" or "base" or "col" or "embed" or "link" or "meta" or "param" or "source" or "track";
 
         public bool IsHidden => Attributes.ContainsKey("hidden") || (this["style"] is { } style && HidingStyle().IsMatch(style));
 

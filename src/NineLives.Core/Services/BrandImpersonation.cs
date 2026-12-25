@@ -36,8 +36,14 @@ internal static partial class BrandImpersonation
     private const int MinTypoLength = 6;
     private const int MinOwnLength = 4;
 
+    // Between two dots
+    private const int MaxLabelLength = 63;
+
     // Real words and companies
     private static readonly string[] NoTypos = ["citric", "citrin", "goggle", "googie", "googly", "googles", "amazons", "amazone", "outlooks", "papal", "paypay", "iclouds", "i-cloud"];
+
+    // Libraries have a "drop-box"
+    private const string AlsoAThing = "dropbox";
 
     // What attackers put next to a brand, often without a hyphen
     private static readonly string[] BaitWords =
@@ -47,7 +53,7 @@ internal static partial class BrandImpersonation
     ];
 
     // Customers of Microsoft have their names in front of this one, and anyone can be a customer
-    private const string TenantEnding = ".onmicrosoft.com";
+    public const string TenantEnding = ".onmicrosoft.com";
 
     // Short names such as "chase" or "entra" occur inside ordinary words ("purchase", "central"), so they only count
     // as a whole word. Long, invented names also count inside one, as in "securemicrosoftlogin".
@@ -74,16 +80,16 @@ internal static partial class BrandImpersonation
         new("outlook", MicrosoftDomains, IsOrdinaryWord: true, National: EverywhereBut("ae ca ch cn com.cn com.hk com.sg com.tw co.in co.jp co.kr co.uk co.za es fi gr nl no pl se uk")),
         new("entra", MicrosoftDomains, IsOrdinaryWord: true),
         new("okta", ["okta.com", "okta-emea.com", "okta-gov.com"], National: EverywhereBut("ca cn com.au com.br com.cn com.sg com.tr com.tw co.id co.in co.jp co.kr co.nz co.th dk eu fr gr hu jp sa sk uk")),
-        new("google", ["google.com", "googleapis.com", "googleusercontent.com", "google-analytics.com", "googlemail.com", "golang.org"], National: EverywhereBut("")),
+        new("google", ["google.com", "googleapis.com", "googleusercontent.com", "google-analytics.com", "googlepay.com", "googlemail.com", "golang.org"], National: EverywhereBut("")),
         new("gmail", ["google.com", "gmail.com", "googlemail.com"], National: EverywhereBut("be ch cn com.ar com.au com.cn com.sg com.tw co.jp co.nz co.uk co.za cz es eu hu in it jp pl sk uk")),
         new("apple", ["apple.com", "icloud.com", "cdn-apple.com", "apple-dns.net", "apple-mapkit.com", "appleaccount.com", "appleid.com", "applecare.com", "apple.news"], IsOrdinaryWord: true, National: EverywhereBut("com.ar com.hk co.id co.il gr lu")),
         new("icloud", ["icloud.com", "apple.com", "icloud-content.com"], National: In("ch com.cn de es eu fi fr hu ie jp nl pt ro se sk uk")),
-        new("amazon", ["amazon.com", "amazonaws.com", "media-amazon.com", "ssl-images-amazon.com", "amazon-adsystem.com", "amazon.jobs", "amazonwebservices.com", "amazonwebservices.eu", "amazonwebservices.com.cn", "amazon.com.be", "amazon.eg"], National: EverywhereBut("be")),
+        new("amazon", ["amazon.com", "amazonaws.com", "media-amazon.com", "ssl-images-amazon.com", "amazon-adsystem.com", "amazonpay.com", "amazon.jobs", "amazonwebservices.com", "amazonwebservices.eu", "amazonwebservices.com.cn", "amazon.com.be", "amazon.eg"], National: EverywhereBut("be")),
         new("paypal", ["paypal.com", "paypalobjects.com", "paypal.me", "paypal-communication.com", "paypal-community.com", "paypal-corp.com"], MatchInsideWords: true, National: EverywhereBut("cn gr sk")),
         new("docusign", ["docusign.com", "docusign.net"], MatchInsideWords: true, National: EverywhereBut("cn com.ar com.cn com.hk com.tr co.id co.in co.jp co.kr co.th eu hu ie sa sk")),
         new("dropbox", ["dropbox.com", "dropboxusercontent.com", "dropboxstatic.com", "dropboxapi.com", "dropboxforum.com", "dropbox-dns.com"], MatchInsideWords: true, National: In("ae at ch com.hk com.tr com.tw co.id co.in co.jp co.kr co.th co.uk de es eu fr gr hu ie jp lu pt se uk")),
         new("adobe", ["adobe.com", "adobe.io", "adobelogin.com"], National: EverywhereBut("ae cn com.cn com.tw co.id co.il co.th hu jp sa sk")),
-        new("citrix", ["citrix.com"], National: EverywhereBut("ae at ch cn com.ar com.cn com.hk co.id co.th cz eu gr hu pl pt sa sk uk")),
+        new("citrix", ["citrix.com", "citrixonline.com"], National: EverywhereBut("ae at ch cn com.ar com.cn com.hk co.id co.th cz eu gr hu pl pt sa sk uk")),
         new("linkedin", ["linkedin.com"], MatchInsideWords: true, National: EverywhereBut("com.cn com.sg com.tw co.il co.in co.kr co.za eu gr hu ro sa sk")),
         new("netflix", ["netflix.com", "netflix.net"], MatchInsideWords: true, National: EverywhereBut("co.th sa")),
         new("chase", ["chase.com", "chasebank.com", "chasepay.com"], IsOrdinaryWord: true, National: In("ca ch com.ar com.au com.br com.hk com.mx com.sg co.in co.jp co.uk de es eu fi fr it lu no pt se sg sk uk")),
@@ -112,15 +118,16 @@ internal static partial class BrandImpersonation
     /// <summary>Finds a brand in the display name of a sender whose address does not belong to it.</summary>
     public static string? FindInDisplayName(string displayName, string registrableDomain)
     {
-        // A bar is as good as an "l" there, and "Micro-soft" is not a name of its own
-        var name = ReadableText.Of(displayName).ToLowerInvariant();
+        // Nobody sees more of it. A bar is as good as an "l" there, and "Micro-soft" is not a name of its own.
+        const int maxName = 500;
+        var name = ReadableText.Of(displayName[..Math.Min(displayName.Length, maxName)]).ToLowerInvariant();
         var plain = ToAsciiLookalike(name).Replace('|', 'l');
         var joined = NameSeparator().Replace(plain, string.Empty);
         var (nameWords, plainWords, joinedWords) = (Words(name), Words(plain), Words(joined));
         return Brands.FirstOrDefault(brand =>
             !brand.IsOrdinaryWord &&
             !IsOwnedBy(brand, registrableDomain) &&
-            (Mentions(brand, name, nameWords) || Mentions(brand, plain, plainWords) || Mentions(brand, joined, joinedWords) || IsSameHeight(brand, plainWords)))?.Name;
+            (Mentions(brand, name, nameWords) || Mentions(brand, plain, plainWords) || (brand.Name.Length >= MinTypoLength && brand.Name != AlsoAThing && joinedWords.Contains(brand.Name)) || IsSameHeight(brand, plainWords)))?.Name;
     }
 
     /// <summary>The text with ordinary letters for those that only look like them.</summary>
@@ -147,10 +154,12 @@ internal static partial class BrandImpersonation
         var lookalikeName = ToAsciiLookalike(registered);
         var nameWords = Words(lookalikeName);
         nameWords.Add(lookalikeName);
+        var allWords = lookalikeWords.Union(nameWords).ToHashSet(StringComparer.Ordinal);
         if (IsOfAuthority(registrableDomain))
         {
             // Nobody gets a name there to imitate another one
             nameWords.Clear();
+            allWords.Clear();
         }
 
         var isAtProvider = WellKnownDomains.Contains(registrableDomain) && !PublicSuffixes.IsOfHoster(registrableDomain);
@@ -171,8 +180,8 @@ internal static partial class BrandImpersonation
                     : IsTypo(brand, nameWords) ? (BrandMatch.Typo, 20)
                     : Mentions(brand, lookalikeHost, lookalikeWords) ? (BrandMatch.Path, 10)
                     : (BrandMatch.None, 0)
-                : (lookalikeHost != host && Mentions(brand, lookalikeHost, lookalikeWords)) || IsSameHeight(brand, nameWords) ? (BrandMatch.Lookalike, 45)
-                : IsTypo(brand, nameWords) ? (BrandMatch.Typo, 20)
+                : (lookalikeHost != host && Mentions(brand, lookalikeHost, lookalikeWords)) || IsSameHeight(brand, allWords) ? (BrandMatch.Lookalike, 45)
+                : IsTypo(brand, allWords) ? (BrandMatch.Typo, 20)
                 : pathWords.Contains(brand.Name) ? (BrandMatch.Path, 10)
                 : (BrandMatch.None, 0);
             if (points > best.Points)
@@ -220,25 +229,24 @@ internal static partial class BrandImpersonation
 
     private static bool Mentions(Brand brand, string text, HashSet<string> words) =>
         words.Contains(brand.Name) || (brand.MatchInsideWords ? text.Contains(brand.Name, StringComparison.Ordinal)
-            : words.Any(word => word.IndexOf(brand.Name, StringComparison.Ordinal) is var at and >= 0 && IsBait(word.AsSpan(0, at)) && IsBait(word.AsSpan(at + brand.Name.Length))));
+            : words.Any(word => word.Length <= MaxLabelLength && word.IndexOf(brand.Name, StringComparison.Ordinal) is var at and >= 0 && IsBait(word.AsSpan(0, at)) && IsBait(word.AsSpan(at + brand.Name.Length))));
 
     /// <summary>True for "secure" and "loginhelp", and for nothing at all.</summary>
     private static bool IsBait(ReadOnlySpan<char> text)
     {
-        if (text.Length == 0)
+        // Whether the text up to there is made of these words
+        Span<bool> isMade = stackalloc bool[MaxLabelLength + 1];
+        isMade.Clear();
+        isMade[0] = true;
+        for (var end = 1; end <= text.Length; end++)
         {
-            return true;
-        }
-
-        foreach (var word in BaitWords)
-        {
-            if (text.StartsWith(word, StringComparison.Ordinal) && IsBait(text[word.Length..]))
+            foreach (var word in BaitWords)
             {
-                return true;
+                isMade[end] |= end >= word.Length && isMade[end - word.Length] && text[..end].EndsWith(word, StringComparison.Ordinal);
             }
         }
 
-        return false;
+        return isMade[text.Length];
     }
 
     /// <summary>Splits on everything except letters, so "microsoft-365.login" gives "microsoft" and "login".</summary>

@@ -71,6 +71,8 @@ public sealed class BrandImpersonationTests
     [InlineData("contoso.vendor.com", nameof(BrandMatch.Path), true)]
     [InlineData("fabrikam-group.co", nameof(BrandMatch.Host), true)]
     [InlineData("microsoft-login.pages.dev", nameof(BrandMatch.Host), false)]
+    [InlineData("paypai.garden.example", nameof(BrandMatch.Lookalike), false)]
+    [InlineData("micosoft.garden.example", nameof(BrandMatch.Typo), false)]
     [InlineData("pay-pal.com", nameof(BrandMatch.Typo), false)]
     [InlineData("contoso-help.onmicrosoft.com", nameof(BrandMatch.Host), true)]
     [InlineData("paypai.com", nameof(BrandMatch.Lookalike), false)]

@@ -68,9 +68,9 @@ public sealed class DefenderClient : IDefenderClient
             Truncated: truncated,
             Sightings: sightings,
             ErrorMessage: error,
-            NotSearched: DefenderHuntingQuery.Skipped(investigationCase.ExtractedIocs, _addressPolicy));
+            NotSearched: DefenderHuntingQuery.Skipped(investigationCase.ExtractedIocs, _addressPolicy, _indicatorPolicy));
 
-        var query = DefenderHuntingQuery.Build(investigationCase.ExtractedIocs, _addressPolicy);
+        var query = DefenderHuntingQuery.Build(investigationCase.ExtractedIocs, _addressPolicy, _indicatorPolicy);
         if (query is null)
         {
             return Result([], error: "This case has no file hash, public IP address or non-shared domain to search for.");

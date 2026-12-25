@@ -87,7 +87,7 @@ public sealed class MicrosoftResponseTests
         var query = JsonDocument.Parse(microsoft.LastBody!).RootElement.GetProperty("Query").GetString()!;
         Assert.Contains("let webTerms = dynamic([\"https://contoso-my.sharepoint.com/personal/phish\"]);", query);
         Assert.Contains("let ips = dynamic([\"185.10.10.10\"]);", query);
-        Assert.Equal(["shared platform", "private address"], exposure.NotSearched!.Select(s => s.Reason));
+        Assert.Equal(["belongs to your organisation", "private address"], exposure.NotSearched!.Select(s => s.Reason));
     }
 
     [Theory]

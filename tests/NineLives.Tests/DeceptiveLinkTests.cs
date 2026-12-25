@@ -32,13 +32,22 @@ public sealed class DeceptiveLinkTests
     [InlineData("https://portal.<!-- a b -->contoso.com/login")]
     [InlineData("https://portal.contoso.com<br>/login")]
     [InlineData("https://intranet.fabrikam.com/")]
+    [InlineData("<img style='display:none' src='cid:a'>https://portal.contoso.com/login")]
+    [InlineData("<br hidden>https://portal.contoso.com/login")]
+    [InlineData("<span style='mso-hide:all'>https://portal.contoso.com/login</span>")]
+    [InlineData("<b style='font-size:0'><i style='font-size:14px'>https://portal.contoso.com/login</i></b>")]
     public void AddressOfTheOrganisation_IsNamed(string text) => Assert.Equal("High", Check(text)?.Severity);
 
     [Theory]
     [InlineData("https://contoso.sharepoint.com/sites/a", "https://garden.sharepoint.com/a", "High")]
     [InlineData("https://contoso.okta.com", "https://garden.okta.com/a", "High")]
     [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?sa=t&q=https%3A%2F%2Fcollect.sign-in.cfd%2Fa", "High")]
-    [InlineData("https://portal.contoso.com/a", "https://www.linkedin.com/feed", "Medium")]
+    [InlineData("https://portal.contoso.com/a", "https://storage.googleapis.com/garden/index.html?u=https://portal.contoso.com/a", "High")]
+    [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?x=https://portal.contoso.com/a&amp;q=https://collect.sign-in.cfd/a", "High")]
+    [InlineData("https://login.microsoftonline.com/a", "https://www.google.com/amp/s/collect.sign-in.cfd/a", "High")]
+    [InlineData("https://login.microsoftonline.com/a", "https://forms.office.com/r/abcd", "High")]
+    [InlineData("https://portal.contoso.com/a", "https://contoso.sharepoint.com/a", "Medium")]
+    [InlineData("https://www.contoso.com/privacy", "https://protect-eu.mimecast.com/s/abcd?domain=contoso.com", "Medium")]
     [InlineData("https://news.garden-club.org/a", Target, "Medium")]
     public void OtherSites_AreToldApart(string text, string target, string severity) => Assert.Equal(severity, Check(text, target)?.Severity);
 
@@ -48,6 +57,11 @@ public sealed class DeceptiveLinkTests
     [InlineData("https://www.okta.com", "https://contoso.okta.com/a")]
     [InlineData("https://portal.contoso.com/a", "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fportal.contoso.com%2Fa&amp;data=1")]
     [InlineData("https://portal.contoso.com/a", "https://www.google.com/url?q=https://portal.contoso.com/a")]
+    [InlineData("https://portal.contoso.com/a", "https://secure-web.cisco.com/1abc-def/https%3A%2F%2Fportal.contoso.com%2Fa")]
+    [InlineData("https://portal.contoso.com/a", "https://ca-1234.trendmicro.com/wis/clicktime/v1/query?url=https%3a%2f%2fportal.contoso.com%2fa&amp;umid=1")]
+    [InlineData("https://portal.contoso.com/a", "https://eu-west-1.protection.sophos.com?d=contoso.com&amp;u=aHR0cHM6Ly9wb3J0YWwuY29udG9zby5jb20vYQ==&amp;p=m")]
+    [InlineData("https://portal.contoso.com/a", "https://clicktime.symantec.com/3abc?u=https%3A%2F%2Fportal.contoso.com%2Fa")]
+    [InlineData("https://contoso.slack.com/a", "https://contoso.enterprise.slack.com/a")]
     [InlineData("https://login.microsoftonline.com/common", "https://login.microsoftonline.com/common?redirect_uri=https://portal.contoso.com/")]
     [InlineData("Read more at contoso.com", Target)]
     [InlineData("bo@contoso.com", Target)]
@@ -59,7 +73,11 @@ public sealed class DeceptiveLinkTests
     {
         Assert.Equal("Medium", Check("www.contoso.com")?.Severity);
         Assert.Equal("Medium", Check("https://contoso.com/")?.Severity);
+        Assert.Equal("Medium", Check("https://support.contoso.com/tickets/42", from: "it@contoso.service-now.com", headers: "Authentication-Results: mx.contoso.com; dmarc=pass\r\n")?.Severity);
         Assert.Equal("Medium", Check("https://news.contoso.com/a", from: "news@contoso.com", headers: "Authentication-Results: mx.contoso.com; dmarc=pass\r\n")?.Severity);
         Assert.Equal("High", Check("https://news.contoso.com/a", from: "news@contoso.com", headers: "Authentication-Results: mx.contoso.com; dmarc=fail\r\n")?.Severity);
+
+        // Only confirms its own domain
+        Assert.Equal("High", Check("https://news.contoso.com/a", from: "news@fabrikam.com", headers: "Authentication-Results: mx.contoso.com; dmarc=pass\r\n")?.Severity);
     }
 }

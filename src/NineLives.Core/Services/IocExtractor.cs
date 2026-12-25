@@ -96,7 +96,9 @@ public sealed partial class IocExtractor : IIocExtractor
         result = DefangedProtocol().Replace(result, match => match.Value[0] is 'f' or 'F' ? "ftp" : $"http{match.Groups[1].Value.ToLowerInvariant()}");
         result = TurnedSlashes().Replace(result, match => match.Value.Replace('\\', '/'));
         result = result.Contains(@":\/\/", StringComparison.Ordinal) ? result.Replace(@"\/", "/", StringComparison.Ordinal) : result;
-        result = HostWithOtherDots().Replace(result, host => host.Value.Contains(" DOT ", StringComparison.Ordinal) && host.Value.Contains('.', StringComparison.Ordinal) ? host.Value : OtherDot().Replace(host.Value, "."));
+
+        // "Write to ann@contoso.com DOT IS CLOSED" does not go on with the address
+        result = HostWithOtherDots().Replace(result, host => host.Value[0] == '@' && host.Value.Contains(" DOT ", StringComparison.Ordinal) && host.Value.Contains('.', StringComparison.Ordinal) ? host.Value : OtherDot().Replace(host.Value, "."));
         return AnyHost().Replace(result, string.Empty);
     }
 

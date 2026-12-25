@@ -34,7 +34,8 @@ public static partial class WellKnownDomains
         "azurewebsites.net", "azurefd.net", "azureedge.net", "core.windows.net", "cloudapp.azure.com", "onmicrosoft.com", "sharepoint.com", "onedrive.com",
         "googleapis.com", "googleusercontent.com", "docs.google.com", "drive.google.com", "script.google.com", "sites.google.com",
         "amazonaws.com", "cloudfront.net", "workers.dev", "pages.dev", "akamai.net", "akamaihd.net", "akamaiedge.net", "fastly.net", "jsdelivr.net",
-        "github.com", "github.io", "githubusercontent.com", "gitlab.com", "dropbox.com", "box.com", "bit.ly"
+        "github.com", "github.io", "githubusercontent.com", "gitlab.com", "dropbox.com", "box.com", "bit.ly",
+        "forms.office.com", "sway.office.com", "customervoice.microsoft.com", "acrobat.adobe.com", "atlassian.net", "my.salesforce.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // Named in almost every document, web page and signed program: XML schemas and certificate authorities
@@ -66,7 +67,22 @@ public static partial class WellKnownDomains
     }
 
     /// <summary>True for a site whose first part was chosen by a customer of the platform.</summary>
-    public static bool IsSiteOfCustomer(string host) => SiteOfCustomer().IsMatch(host);
+    public static bool IsSiteOfCustomer(string host) => SiteOfCustomer().IsMatch(host) && !SiteOfPlatform().IsMatch(host);
+
+    /// <summary>
+    /// True for the domains of the organisation and for its sites on platforms, such as "contoso.zendesk.com" and
+    /// "contoso-my.sharepoint.com" when "contoso.com" is one of its domains.
+    /// </summary>
+    public static bool IsOfOrganisation(string host, IReadOnlyCollection<string> ownDomains)
+    {
+        if (IsWithin(host, ownDomains))
+        {
+            return true;
+        }
+
+        var name = IsWithin(host, Roots) && !IsInfrastructure(host) ? NameOnPlatform().Match(host).Groups[1].Value : string.Empty;
+        return name.Length > 0 && ownDomains.Any(domain => name.Equals(PhishingInspector.GetRegistrableDomain(domain.Trim().Trim('.')).Split('.')[0], StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>True for hosts whose presence in a file says nothing about what the file does.</summary>
     public static bool IsInfrastructure(string host) => IsWithin(host, Infrastructure);
@@ -88,8 +104,14 @@ public static partial class WellKnownDomains
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SiteOfCustomer();
 
+    [GeneratedRegex(@"^(?:www|support|help|login|signon|status|developer|docs|community|hi)\.(?:zendesk|service-now)\.com\.?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SiteOfPlatform();
+
+    [GeneratedRegex(@"^([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.", RegexOptions.CultureInvariant)]
+    private static partial Regex NameOnPlatform();
+
     /// <summary>Behind the name, SharePoint writes what the site is for, as in "contoso-my".</summary>
-    [GeneratedRegex(@"^(?!(?:www|login|help|support|status|app|docs|developer|community|api|files|join|my)\.)(?:[\w-]+\.)*?([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|slack\.com|my\.salesforce\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net)\.?$",
+    [GeneratedRegex(@"^(?!(?:www|login|help|support|status|app|docs|developer|community|api|files|join|my)\.)(?:[\w-]+\.)*?([\w-]+?)(?:-my|-admin|-files|-myfiles)?\.(?:sharepoint\.com|okta\.com|zendesk\.com|service-now\.com|atlassian\.net|(?:enterprise\.)?slack\.com|my\.salesforce\.com|(?:blob|z\d{1,3}\.web)\.core\.windows\.net)\.?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NameOfCustomer();
 }
