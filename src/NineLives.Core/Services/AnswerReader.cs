@@ -221,7 +221,7 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer)
         private Stream? Open(Stream body)
         {
             var encodings = response.Content.Headers.ContentEncoding.Select(e => e.Trim().ToLowerInvariant()).Where(e => e is not ("" or "identity")).Take(MaxEncodings + 1).ToList();
-            if (encodings.Count > MaxEncodings || encodings.Any(e => e is not ("gzip" or "x-gzip" or "br" or "deflate")))
+            if (encodings.Count > MaxEncodings || encodings.Any(e => e is not ("gzip" or "x-gzip" or "br" or "deflate" or "zstd")))
             {
                 _isAtEnd = true;
                 Problem = $"The site compressed its answer in an unknown way ({string.Join(", ", encodings)}), so what a visitor sees";
@@ -234,6 +234,9 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer)
                 body = encoding switch
                 {
                     "br" => new BrotliStream(body, CompressionMode.Decompress),
+
+                    // Browsers accept no larger window either (RFC 9659). A server could ask for 128 MB otherwise.
+                    "zstd" => new ZstandardStream(body, new ZstandardDecompressionOptions { MaxWindowLog2 = 23 }, leaveOpen: false),
                     "deflate" => new ZLibStream(body, CompressionMode.Decompress),
                     _ => new GZipStream(body, CompressionMode.Decompress)
                 };

@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
@@ -164,6 +166,59 @@ public sealed class PhishingInspectorTests
         Assert.Equal(ThreatVerdict.Benign, (await InspectAsync("https://www.paypal.com/home", _ => Html("<title>Log in to your PayPal account</title><input type=password>"))).Verdict);
     }
 
+    /// <summary>Kits and many ordinary sites set a cookie first, and show the page only to whoever brings it back.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PageBehindACookie_IsSeen(bool isRedirect)
+    {
+        var result = await InspectAsync("https://gardening-club.example.org/", request =>
+        {
+            var cookies = string.Join("; ", request.Headers.TryGetValues("Cookie", out var values) ? values : []);
+            if (cookies.Contains("seen=1", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("other", cookies);
+                return Html("<title>Sign in to your account</title><p>Microsoft</p><input type=password>");
+            }
+
+            var response = isRedirect ? Redirect("/") : Html("<meta http-equiv=refresh content='0; url=/'><p>One moment</p>");
+            response.Headers.TryAddWithoutValidation("Set-Cookie", ["seen=1; path=/; expires=Wed, 21 Oct 2099 07:28:00 GMT; Secure; HttpOnly", "other=1; domain=garden.example.net", "=;;=", "\u0001"]);
+            return response;
+        });
+
+        Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
+        Assert.DoesNotContain(result.Findings, f => f.Contains("loop"));
+        Assert.Equal(2, result.RedirectChain.Count);
+    }
+
+    /// <summary>A name of our own would tell the attacker who is looking, and so do headers that do not fit the browser.</summary>
+    [Fact]
+    public async Task Request_LooksLikeThatOfABrowser()
+    {
+        var requests = new List<Dictionary<string, string>>();
+        await InspectAsync("https://start.example.org/a?b=1#c", request =>
+        {
+            requests.Add(request.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value)));
+            return request.RequestUri!.Host switch
+            {
+                "start.example.org" => Redirect("https://www.example.org/x"),
+                "www.example.org" when request.RequestUri.AbsolutePath == "/x" => Html("<meta http-equiv=refresh content='0; url=/y'>"),
+                "www.example.org" => Html("<meta http-equiv=refresh content='0; url=https://garden.example.net/'>"),
+                "garden.example.net" => Html("<meta http-equiv=refresh content='0; url=http://plain.example.net/'>"),
+                _ => Html("<title>Spring</title><p>Our garden opens in March.</p>")
+            };
+        });
+
+        Assert.Equal(["none", "none", "same-origin", "cross-site", null], requests.Select(r => r.GetValueOrDefault("Sec-Fetch-Site")));
+        Assert.Equal(["?1", "?1", null, null, null], requests.Select(r => r.GetValueOrDefault("Sec-Fetch-User")));
+        Assert.Equal([null, null, "https://www.example.org/x", "https://www.example.org/", null], requests.Select(r => r.GetValueOrDefault("Referer")));
+        Assert.All(requests, r => Assert.DoesNotContain("NineLives", string.Join(' ', r.Values)));
+        var version = Regex.Match(requests[0]["User-Agent"], @"Edg/(\d+)\.").Groups[1].Value;
+        Assert.InRange(int.Parse(version, CultureInfo.InvariantCulture), 156, 400);
+        Assert.Contains($"\"Chromium\";v=\"{version}\"", requests[0]["sec-ch-ua"]);
+        Assert.False(requests[4].ContainsKey("sec-ch-ua"));
+    }
+
     [Fact]
     public async Task RedirectWrittenIntoThePage_IsFollowedButAReloadIsNot()
     {
@@ -210,13 +265,14 @@ public sealed class PhishingInspectorTests
     [Theory]
     [InlineData("gzip")]
     [InlineData("br")]
+    [InlineData("zstd")]
     [InlineData("deflate")]
     [InlineData("deflate, gzip")]
     public async Task CompressedPage_IsReadLikeABrowserReadsIt(string encoding)
     {
         var result = await InspectAsync("https://gardening-club.example.org/spring/", request =>
         {
-            Assert.Equal("gzip, deflate, br", request.Headers.AcceptEncoding.ToString());
+            Assert.Equal("gzip, deflate, br, zstd", request.Headers.AcceptEncoding.ToString());
             return Compressed(encoding, "<title>PayPal login</title><form action='https://harvest.example.net/p'><input type=password></form>");
         });
 
@@ -226,7 +282,7 @@ public sealed class PhishingInspectorTests
     [Fact]
     public async Task CompressedPage_ThatCannotBeRead_IsNotCalledBenign()
     {
-        var unknown = await InspectAsync("https://a.example.org/", _ => Compressed("zstd", "x"));
+        var unknown = await InspectAsync("https://a.example.org/", _ => Compressed("compress", "x"));
         var broken = await InspectAsync("https://a.example.org/", _ =>
         {
             var response = Html("not compressed at all");
@@ -235,8 +291,24 @@ public sealed class PhishingInspectorTests
         });
         var bomb = await InspectAsync("https://a.example.org/", _ => Compressed("gzip", new string(' ', 60_000_000)));
 
-        Assert.All([unknown, broken, bomb], r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
-        Assert.Contains(unknown.Findings, f => f.Contains("unknown way (zstd)"));
+        var window = await InspectAsync("https://a.example.org/", _ =>
+        {
+            using var output = new MemoryStream();
+            using (var compressor = new ZstandardStream(output, new ZstandardCompressionOptions { WindowLog2 = 27 }, leaveOpen: true))
+            {
+                compressor.Write(new byte[1000]);
+                compressor.Flush();
+                compressor.Write(new byte[1000]);
+            }
+
+            var response = Html(string.Empty);
+            response.Content = new ByteArrayContent(output.ToArray());
+            response.Content.Headers.ContentEncoding.Add("zstd");
+            return response;
+        });
+
+        Assert.All([unknown, broken, bomb, window], r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
+        Assert.Contains(unknown.Findings, f => f.Contains("unknown way (compress)"));
         Assert.Contains(bomb.Findings, f => f.Contains("Only the first 4 MB"));
     }
 
@@ -397,6 +469,7 @@ public sealed class PhishingInspectorTests
             {
                 "gzip" => new GZipStream(output, CompressionLevel.Fastest),
                 "br" => new BrotliStream(output, CompressionLevel.Fastest),
+                "zstd" => new ZstandardStream(output, CompressionLevel.Fastest),
                 _ => new ZLibStream(output, CompressionLevel.Fastest)
             })
             {

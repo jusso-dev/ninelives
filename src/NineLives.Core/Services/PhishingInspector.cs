@@ -15,11 +15,6 @@ public sealed class PhishingInspector : IPhishingInspector
     private const int MaxRedirects = 8;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
-    // An ordinary browser. A name of our own would tell the attacker who is looking, and phishing kits show scanners a
-    // harmless page.
-    private const string UserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
-
     // Cheap or free registrations that phishing campaigns favour
     private static readonly FrozenSet<string> SuspiciousTlds = FrozenSet.ToFrozenSet(
     [
@@ -138,14 +133,12 @@ public sealed class PhishingInspector : IPhishingInspector
         {
             Timeout = RequestTimeout
         };
-        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
-        httpClient.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,*/*;q=0.8");
-        httpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
-        httpClient.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip, deflate, br");
         PageEvidence? page = null;
         var hasSeenTheEnd = false;
 
-        var visitedUrls = new HashSet<string>(StringComparer.Ordinal);
+        var visit = new BrowserVisit(inspectedAt);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        Uri? previousPage = null;
 
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
@@ -169,10 +162,11 @@ public sealed class PhishingInspector : IPhishingInspector
             }
 
             redirectChain.Add(currentUrl);
-            visitedUrls.Add(currentUrl);
+            visited.Add(visit.PlaceOf(currentUrl));
             finalUrl = currentUrl;
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+            var address = new Uri(currentUrl);
+            using var request = visit.Request(address, previousPage);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(RequestTimeout);
 
@@ -214,6 +208,7 @@ public sealed class PhishingInspector : IPhishingInspector
             using (response)
             {
                 httpStatusCode = (int)response.StatusCode;
+                visit.Keep(address, response);
                 var isRedirect = IsRedirectStatus(response.StatusCode) && response.Headers.Location is not null;
                 var current = isRedirect ? null : await _answers.ReadAsync(response, new Uri(currentUrl), timeoutCts.Token, ct).ConfigureAwait(false);
                 page = PageEvidence.Stronger(page, current);
@@ -236,7 +231,7 @@ public sealed class PhishingInspector : IPhishingInspector
                     }
 
                     var nextUrl = nextUri.AbsoluteUri;
-                    if (visitedUrls.Contains(nextUrl))
+                    if (visited.Contains(visit.PlaceOf(nextUrl)))
                     {
                         if (!isRedirect)
                         {
@@ -250,6 +245,7 @@ public sealed class PhishingInspector : IPhishingInspector
                         break;
                     }
 
+                    previousPage = isRedirect ? previousPage : address;
                     currentUrl = nextUrl;
                     continue;
                 }
