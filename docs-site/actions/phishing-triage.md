@@ -105,9 +105,9 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | International characters in the host (punycode) | +25 |
 | An IP address instead of a host name | +25 |
 | A TLD that phishing campaigns favour, such as `.sbs`, `.top` or `.zip` | +15 |
-| Words such as `login` or `verify` in the path | +15 |
+| Words such as `login` or `verify` in the path, except on the sites of known providers | +15 |
 | Plain HTTP, an invalid certificate, or one issued in the last 14 days | +15 |
-| Three or more redirects, or a redirect to another domain | +15 |
+| Three or more redirects, or a redirect to a domain of somebody else | +15 |
 | Many dots or hyphens in the host | +10 |
 | The path mentions a brand that does not own the site, or the name of your organisation is in front of the name of another one, such as `contoso.vendor.com` | +10 |
 

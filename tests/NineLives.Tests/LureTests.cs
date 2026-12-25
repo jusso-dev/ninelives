@@ -112,9 +112,24 @@ public sealed class LureTests
         Assert.Equal(verdict, result.Verdict.ToString());
     }
 
-    private sealed class Answer : HttpMessageHandler
+    /// <summary>Microsoft redirects between its own sites, which all have words such as "login" in their addresses.</summary>
+    [Fact]
+    public async Task GenuinePageForACode_IsNotCalledMalicious()
+    {
+        var guard = new SsrfGuard((_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("93.184.216.34")]));
+        var inspector = new PhishingInspector(guard, (_, _) => new Answer(new() { ["microsoft.com"] = "https://login.microsoftonline.com/common/oauth2/deviceauth" }), new StaticArtifactAnalyzer(new IocExtractor()));
+
+        var code = await inspector.InspectAsync("https://microsoft.com/devicelogin");
+        var signIn = await inspector.InspectAsync("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=a&scope=openid");
+
+        Assert.Equal((ThreatVerdict.Suspicious, 30, 2), (code.Verdict, code.RiskScore, code.RedirectChain.Count));
+        Assert.Equal((ThreatVerdict.Benign, 0), (signIn.Verdict, signIn.RiskScore));
+    }
+
+    private sealed class Answer(Dictionary<string, string>? redirects = null) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<title>Sign in to your account</title><p>Microsoft and a few more words</p>", Encoding.UTF8, "text/html") });
+            Task.FromResult(redirects?.GetValueOrDefault(request.RequestUri!.Host) is { } target ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri(target) } }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<title>Sign in to your account</title><p>Microsoft and a few more words</p>", Encoding.UTF8, "text/html") });
     }
 }

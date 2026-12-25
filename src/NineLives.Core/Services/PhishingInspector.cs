@@ -538,7 +538,7 @@ public sealed class PhishingInspector : IPhishingInspector
             }
 
             // 7. Credential harvesting path/query hints (+15)
-            if (!flaggedCredHarvest)
+            if (!flaggedCredHarvest && !WellKnownDomains.HasOnlyOwnContent(uri.SafeHost()))
             {
                 var pathAndQuery = uri.PathAndQuery;
                 var matchedHint = CredentialHarvestingHints.FirstOrDefault(
@@ -597,7 +597,7 @@ public sealed class PhishingInspector : IPhishingInspector
         {
             var originRoot = GetRegistrableDomain(originalUri.DnsSafeHost.TrimEnd('.'));
             var finalRoot = GetRegistrableDomain(finalDestUri.DnsSafeHost.TrimEnd('.'));
-            isCrossDomainRedirect = !string.Equals(originRoot, finalRoot, StringComparison.OrdinalIgnoreCase);
+            isCrossDomainRedirect = !string.Equals(originRoot, finalRoot, StringComparison.OrdinalIgnoreCase) && !BrandImpersonation.HaveSameBrand(originRoot, finalRoot);
         }
 
         if (redirectHops >= 3 || isCrossDomainRedirect)
