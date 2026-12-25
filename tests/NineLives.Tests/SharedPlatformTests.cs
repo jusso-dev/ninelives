@@ -30,6 +30,9 @@ public sealed class SharedPlatformTests
     [InlineData("d111111abcdef8.cloudfront.net")]
     [InlineData("evil.onmicrosoft.com")]
     [InlineData("evil.zendesk.com")]
+    [InlineData("evil.wordpress.com")]
+    [InlineData("evil.vercel.app")]
+    [InlineData("google.evil.example")]
     public void SiteOfOneCustomer_CanBeBlocked(string host)
     {
         Assert.Null(Policy.GetRefusal(new ExtractedIoc(IocType.Domain, host, host)));
@@ -54,6 +57,24 @@ public sealed class SharedPlatformTests
 
         // A page there that someone has changed can be found
         Assert.Contains($"https://{host}/a", DefenderHuntingQuery.Build([new(IocType.Url, $"https://{host}/a?b=1", host)], new SsrfGuard(), policy));
+    }
+
+    /// <summary>They get into a case with the address of a sender or with a link at the end of an email.</summary>
+    [Theory]
+    [InlineData("gmail.com")]
+    [InlineData("t-online.de")]
+    [InlineData("mail.yahoo.com")]
+    [InlineData("www.google.de")]
+    [InlineData("amazon.co.uk")]
+    [InlineData("medium.com")]
+    [InlineData("vercel.app")]
+    [InlineData("co.uk")]
+    [InlineData("www.wordpress.com")]
+    public void SiteOfEverydayUse_IsNotBlocked(string host)
+    {
+        Assert.NotNull(Policy.GetRefusal(new ExtractedIoc(IocType.Domain, host, host)));
+        Assert.Null(DefenderHuntingQuery.Build([new(IocType.Domain, host, host)], new SsrfGuard(), Policy));
+        Assert.Null(Policy.GetRefusal(new ExtractedIoc(IocType.Url, $"https://{host}/evil", host)));
     }
 
     [Theory]

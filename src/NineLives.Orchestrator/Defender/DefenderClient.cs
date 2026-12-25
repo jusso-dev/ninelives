@@ -59,6 +59,8 @@ public sealed class DefenderClient : IDefenderClient
     {
         EnsureEnabled();
         var lookbackDays = Math.Clamp(_options.HuntLookbackDays, 1, 30);
+        var harmless = DefenderHuntingQuery.FindHarmless(investigationCase);
+        var searched = investigationCase.ExtractedIocs.Except(harmless).ToList();
         DefenderExposure Result(IReadOnlyList<DefenderSighting> sightings, bool truncated = false, string? error = null) => new(
             HuntedAtUtc: DateTimeOffset.UtcNow,
             HuntedBy: actor,
@@ -68,9 +70,9 @@ public sealed class DefenderClient : IDefenderClient
             Truncated: truncated,
             Sightings: sightings,
             ErrorMessage: error,
-            NotSearched: DefenderHuntingQuery.Skipped(investigationCase.ExtractedIocs, _addressPolicy, _indicatorPolicy));
+            NotSearched: [.. DefenderHuntingQuery.Skipped(searched, _addressPolicy, _indicatorPolicy), .. harmless.Select(ioc => new DefenderSkippedIndicator(ioc.DefangedValue, "found harmless"))]);
 
-        var query = DefenderHuntingQuery.Build(investigationCase.ExtractedIocs, _addressPolicy, _indicatorPolicy);
+        var query = DefenderHuntingQuery.Build(searched, _addressPolicy, _indicatorPolicy);
         if (query is null)
         {
             return Result([], error: "This case has no file hash, public IP address or non-shared domain to search for.");

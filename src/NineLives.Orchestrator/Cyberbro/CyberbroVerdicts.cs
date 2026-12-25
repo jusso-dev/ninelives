@@ -74,7 +74,7 @@ internal static class CyberbroVerdicts
         var summary = $"{count} entries: {Join(result, "malware_printable")}";
         var host = Uri.TryCreate(indicator, UriKind.Absolute, out var uri) ? uri.SafeHost() : indicator;
         // Cyberbro looks up only the host of a URL, so any malware ever hosted on GitHub matches every GitHub link.
-        return WellKnownDomains.Contains(host)
+        return WellKnownDomains.IsUsedByMany(host)
             ? (ThreatVerdict.Unknown, $"{summary}. They concern the whole of {host}, which is a shared platform.")
             : (ThreatVerdict.Malicious, summary);
     }

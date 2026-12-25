@@ -40,7 +40,7 @@ Open a case, choose **Response**, then **Search Defender** (`defender:hunt`). Ni
 Incidents ingested from Sentinel are searched automatically, and the incident comment states how many devices and users were affected.
 
 ::: warning "No matches found" is not proof of safety
-Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. The result lists anything that was not searched.
+Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. As soon as a case has something suspicious, links and files that were found harmless are left out, such as the logo in a signature. The result lists anything that was not searched.
 :::
 
 ## 4. Block an indicator
@@ -51,7 +51,7 @@ Only the Defender products your tenant is licensed for can be searched. Your own
 - Every request is recorded in the audit ledger as `defender.indicator.block`, with the reason and the result.
 - To remove a block early, open **Settings > Endpoints > Indicators** in the Microsoft Defender portal.
 
-NineLives refuses to block your protected domains, its own portal, private addresses, public DNS resolvers, and whole shared platforms such as `microsoft.com` or `pages.dev`. A specific URL on a shared platform can be blocked. So can the site of one customer at a hoster such as Cloudflare Pages, Azure, S3 or Zendesk, for example `fabrikam-login.pages.dev`, but not one at SharePoint, Okta, Atlassian or Slack, which can belong to a partner. Your own sites there, such as `contoso.zendesk.com`, are protected like your domains. If any selected value is refused, nothing is blocked.
+NineLives refuses to block your protected domains, its own portal, private addresses, public DNS resolvers, and whole shared platforms such as `microsoft.com`, `gmail.com` or `pages.dev`. A specific URL on a shared platform can be blocked. So can the site of one customer at a hoster such as Cloudflare Pages, Azure, S3 or Zendesk, for example `fabrikam-login.pages.dev`, but not one at SharePoint, Okta, Atlassian or Slack, which can belong to a partner. Your own sites there, such as `contoso.zendesk.com`, are protected like your domains. If any selected value is refused, nothing is blocked.
 
 Automation cannot block. `SoarAutomation` can search but does not hold `defender:block`.
 

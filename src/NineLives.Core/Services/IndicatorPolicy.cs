@@ -39,13 +39,13 @@ public sealed class IndicatorPolicy(
 
             case IocType.Domain:
                 return IsProtectedHost(ioc.Value) ? ownDomain
-                    : WellKnownDomains.Contains(ioc.Value) ? sharedPlatform
+                    : WellKnownDomains.IsUsedByMany(ioc.Value) ? sharedPlatform
                     : null;
 
             case IocType.Url when Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri):
                 // A specific page on a shared platform is precise enough to act on; its root is not.
                 return IsProtectedHost(uri.SafeHost()) ? ownDomain
-                    : WellKnownDomains.Contains(uri.SafeHost()) && uri.AbsolutePath.Length <= 1 ? sharedPlatform
+                    : WellKnownDomains.IsUsedByMany(uri.SafeHost()) && uri.AbsolutePath.Length <= 1 ? sharedPlatform
                     : null;
 
             case IocType.Email:

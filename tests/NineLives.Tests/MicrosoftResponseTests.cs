@@ -71,6 +71,33 @@ public sealed class MicrosoftResponseTests
         Assert.DoesNotContain("\\\"]", literal); // the quote is \u0022, so the literal cannot be closed early
     }
 
+    /// <summary>A link in the signature of a colleague, and the logo next to it, are in the mailbox of everybody.</summary>
+    [Fact]
+    public async Task Hunt_LeavesOutWhatWasFoundHarmless()
+    {
+        static PhishingInspectionResult Page(string url, ThreatVerdict verdict) =>
+            new(url, null, [], [], null, null, null, null, false, 200, [], verdict == ThreatVerdict.Malicious ? 80 : 0, verdict, DateTimeOffset.UnixEpoch);
+        var microsoft = new FakeMicrosoft();
+        var logo = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("logo.txt", "Garden"u8.ToArray());
+        var harmless = NewCase(
+            new(IocType.Url, "https://www.garden-club.org/privacy", "a"), new(IocType.Domain, "www.garden-club.org", "b"), new(IocType.Sha256, logo.Sha256, "c"), new(IocType.Domain, "collect.sign-in.cfd", "d"), new(IocType.Domain, "never-opened.net", "e")) with
+        {
+            PhishingInspections = [Page("https://www.garden-club.org/privacy", ThreatVerdict.Benign)],
+            ArtifactAnalyses = [logo]
+        };
+
+        var exposure = await CreateClient(microsoft).HuntAsync(harmless with { PhishingInspections = [.. harmless.PhishingInspections, Page("https://collect.sign-in.cfd/a", ThreatVerdict.Malicious)] }, "analyst@contoso.com");
+
+        var query = JsonDocument.Parse(microsoft.LastBody!).RootElement.GetProperty("Query").GetString()!;
+        Assert.Contains("let webTerms = dynamic([\"collect.sign-in.cfd\",\"never-opened.net\"]);", query);
+        Assert.Contains("let sha256s = dynamic([]);", query);
+        Assert.Equal([("a", "found harmless"), ("b", "found harmless"), ("c", "found harmless")], exposure.NotSearched!.Select(s => (s.DefangedValue, s.Reason)));
+
+        // Without anything suspicious, the analyst wants to know about these
+        await CreateClient(microsoft).HuntAsync(harmless, "analyst@contoso.com");
+        Assert.Contains("www.garden-club.org", microsoft.LastBody);
+    }
+
     [Fact]
     public async Task Hunt_SearchesSharedPlatformsByFullUrlAndSkipsPrivateAddresses()
     {

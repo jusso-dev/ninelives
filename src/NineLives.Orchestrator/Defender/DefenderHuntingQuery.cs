@@ -17,6 +17,35 @@ internal static class DefenderHuntingQuery
     public const int MaxRows = 200;
     private const int MaxTermsPerKind = 100;
 
+    /// <summary>
+    /// The indicators that were found to be harmless, as soon as there is something else to search for. Everybody has opened a
+    /// link in the signature of a colleague and has the picture in it, and these would count as people who are affected.
+    /// </summary>
+    public static IReadOnlyList<ExtractedIoc> FindHarmless(InvestigationCase investigationCase)
+    {
+        static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : url;
+        static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
+        var (pages, files) = (investigationCase.PhishingInspections, investigationCase.ArtifactAnalyses);
+        var reported = (investigationCase.CyberbroReport?.EngineResults ?? []).Where(e => IsBad(e.Verdict)).Select(e => e.Indicator).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (reported.Count == 0 && !pages.Any(p => IsBad(p.Verdict)) && !files.Any(f => IsBad(f.Verdict)))
+        {
+            return [];
+        }
+
+        static HashSet<string> HostsOf(IEnumerable<PhishingInspectionResult> pages) => pages.SelectMany(p => new[] { p.OriginalUrl, p.FinalUrl ?? p.OriginalUrl }).Select(HostOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hosts = HostsOf(pages.Where(p => p.Verdict == ThreatVerdict.Benign));
+        hosts.ExceptWith(HostsOf(pages.Where(p => p.Verdict != ThreatVerdict.Benign)));
+        static HashSet<string> HashesOf(IEnumerable<StaticArtifactAnalysisResult> files) => files.SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hashes = HashesOf(files.Where(f => f.Verdict == ThreatVerdict.Benign));
+        hashes.ExceptWith(HashesOf(files.Where(f => f.Verdict != ThreatVerdict.Benign)));
+        return investigationCase.ExtractedIocs.Where(ioc => !reported.Contains(ioc.Value) && ioc.Type switch
+        {
+            IocType.Url or IocType.Domain => hosts.Contains(HostOf(ioc.Value)),
+            IocType.Sha256 or IocType.Sha1 or IocType.Md5 => hashes.Contains(ioc.Value),
+            _ => false
+        }).ToList();
+    }
+
     /// <summary>Lists the indicators <see cref="Build"/> leaves out, with the reason.</summary>
     public static List<DefenderSkippedIndicator> Skipped(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy, IIndicatorPolicy indicatorPolicy)
     {
@@ -28,7 +57,7 @@ internal static class DefenderHuntingQuery
                 IocType.Email or IocType.Cve => "not searchable",
                 IocType.IpAddress when !IsPublicAddress(ioc.Value, addressPolicy) => "private address",
                 IocType.Domain when indicatorPolicy.IsProtectedHost(ioc.Value) => OwnSite,
-                IocType.Domain when WellKnownDomains.Contains(ioc.Value) => "shared platform",
+                IocType.Domain when WellKnownDomains.IsUsedByMany(ioc.Value) => "shared platform",
                 IocType.Url when WebTerm(ioc.Value, indicatorPolicy) is null => Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) && indicatorPolicy.IsProtectedHost(uri.SafeHost()) ? OwnSite : "shared platform",
                 _ => null
             };
@@ -134,7 +163,7 @@ internal static class DefenderHuntingQuery
     private static bool IsPublicAddress(string value, ISsrfGuard addressPolicy) =>
         System.Net.IPAddress.TryParse(value, out var address) && !addressPolicy.IsBlockedIpAddress(address);
 
-    private static bool IsUsedByAll(string host, IIndicatorPolicy indicatorPolicy) => WellKnownDomains.Contains(host) || indicatorPolicy.IsProtectedHost(host);
+    private static bool IsUsedByAll(string host, IIndicatorPolicy indicatorPolicy) => WellKnownDomains.IsUsedByMany(host) || indicatorPolicy.IsProtectedHost(host);
 
     private static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
         Values(iocs, IocType.Domain).Where(domain => !IsUsedByAll(domain, indicatorPolicy))

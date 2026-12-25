@@ -115,6 +115,8 @@ internal static partial class BrandImpersonation
         .. Brands
     ];
 
+    public static bool IsOfKnownBrand(string registrableDomain) => Brands.Any(brand => IsOwnedBy(brand, registrableDomain));
+
     /// <summary>Finds a brand in the display name of a sender whose address does not belong to it.</summary>
     public static string? FindInDisplayName(string displayName, string registrableDomain)
     {
