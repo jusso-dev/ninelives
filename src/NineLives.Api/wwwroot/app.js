@@ -1355,7 +1355,8 @@
     const rules = explainVerdict({ artifactAnalyses: [artifact] })
       .map((rule) => ({ ...rule, detail: rule.detail.slice(artifact.fileName.length + 2) }));
     // The rest repeats what is shown here anyway
-    const other = (artifact.findings || []).filter((finding) => !/^\[\w+\] Rule |^Email from |^Attachment /.test(finding));
+    const reasons = new Set((artifact.reasons || []).map((reason) => reason.text));
+    const other = (artifact.findings || []).filter((finding) => !reasons.has(finding) && !/^\[\w+\] Rule |^Email from |^Attachment /.test(finding));
     const email = artifact.email;
     return buildEvidenceItem(
       artifact.containedIn ? `${artifact.fileName} (${/^https?:/i.test(artifact.containedIn) ? `from ${defang(artifact.containedIn)}` : `in ${artifact.containedIn}`})` : artifact.fileName,

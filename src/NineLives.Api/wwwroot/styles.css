@@ -2500,6 +2500,11 @@ th {
   overflow-wrap: anywhere;
 }
 
+.block-form .same-email > details,
+.block-form .same-email > p.cell-sub {
+  margin-top: 0.6rem;
+}
+
 .related-list {
   display: flex;
   flex-direction: column;

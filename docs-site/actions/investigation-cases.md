@@ -10,9 +10,9 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 
 <ScreenshotFigure
   src="/screenshots/17-investigation-cases-queue.png"
-  alt="Investigation Cases faceted queue with verdict pills, visual risk score meters, and Inspect buttons"
+  alt="Queue of open cases with severity, verdict, risk, status and assignee"
   title="Investigation Cases Queue — Search, Verdict Facet Pills & Inline Risk Meters"
-  caption="Shows both manual cases, SampleUpload static artefact cases, and Microsoft Sentinel Logic App ingested cases with live CrowdStrike-style verdict facet counts, 0–100 visual risk meters, IoC counts, UTC timestamps, and one-click Inspect."
+  caption="The queue of a shift: unassigned cases with the highest risk come first. Four people have reported the same email, and each row says so."
   :roles="['All Authenticated']"
 />
 
@@ -57,6 +57,7 @@ Answers three questions in order: is this malicious, why, and what was not check
   - **Take Case** assigns the case to you and starts it. If a colleague owns it, the button names them.
   - **Assignee** and **Severity** can be changed together with **Save**. The field suggests the people who have signed in, and asks again before it takes a name that nobody has.
   - **Close Case** asks for a classification, the same four Sentinel uses, and what you found. A case closed as a false or benign positive no longer publishes or exports its indicators. Remove any that Sentinel already received there.
+  - **Also close other open reports of this email** appears in that form when several people have reported the same email. Each report is a case of its own. Those with exactly the same email and verdict on which nobody has worked are listed, and get the same classification and finding. The form also says how many more open reports have the same subject, for example because the reporter has written something with it. Look at these yourself.
   - **Reopen Case** returns a closed case to you.
   - If a colleague changed the case while you had it open, NineLives saves nothing, says who changed what, and shows the current case.
 - **Metadata Grid**: Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.

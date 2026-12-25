@@ -145,7 +145,7 @@ Compare how the control plane dynamically adapts its navigation, forms, and acti
     src="/screenshots/17-investigation-cases-queue.png"
     alt="Investigation Cases faceted queue"
     title="17 · Investigation Cases Faceted Queue"
-    caption="Full-text search, verdict dropdown, CrowdStrike-style verdict facet pills with live counts, inline 0–100 risk score bars, IoC counts, and Sentinel-ingested cases."
+    caption="Search, filters for status, assignee and verdict, and the cases with the highest risk first. Four people have reported the same email, and each row says so."
     :roles="['All Authenticated']"
   />
   <ScreenshotFigure
@@ -161,6 +161,13 @@ Compare how the control plane dynamically adapts its navigation, forms, and acti
     title="18 · Case Inspector Drawer — Evidence & Sandboxes"
     caption="A reported email: why it is malicious, who it claims to be from, and the attached script as evidence of its own."
     :roles="['All Authenticated']"
+  />
+  <ScreenshotFigure
+    src="/screenshots/22-close-reports-together.png"
+    alt="Close form with the choice to close two other reports of the same email"
+    title="22 · One Finding for All Reports of the Same Email"
+    caption="In a campaign, many people report the same email. One finding closes all reports on which nobody has worked. One is left out, because its reporter has written something with it."
+    :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
   />
 </div>
 
