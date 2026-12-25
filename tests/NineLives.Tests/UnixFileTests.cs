@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Formats.Tar;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
@@ -182,6 +184,42 @@ public sealed class UnixFileTests
 
         Assert.Equal("page.html", Assert.Single(result.Attachments!).FileName);
         Assert.Equal(ThreatVerdict.Unknown, Analyze("a.webarchive", List("<key>WebMainResource</key><dict><key>WebResourceData</key><data>*</data></dict>")).Verdict);
+    }
+
+    /// <summary>A project of software has thousands of files, and a long picture can use up everything that is unpacked.</summary>
+    [Theory]
+    [InlineData(".zip", 600, 10)]
+    [InlineData(".zip", 2500, 10)]
+    [InlineData(".zip", 1, 33 * 1024 * 1024)]
+    [InlineData(".tar", 600, 10)]
+    public void ReadsFirstWhatStartsSomething(string format, int others, int length)
+    {
+        var filler = new byte[length];
+        var tasks = Encoding.UTF8.GetBytes("{ \"tasks\": [{ \"command\": \"" + Load + "\", \"runOptions\": { \"runOn\": \"folderOpen\" } }] }");
+        var files = Enumerable.Range(0, others).Select(i => (Name: $"shop/{i}.png", Content: filler)).Append((Name: "shop/.vscode/tasks.json", Content: tasks));
+        using var archive = new MemoryStream();
+        if (format == ".zip")
+        {
+            using var zip = new ZipArchive(archive, ZipArchiveMode.Create, leaveOpen: true);
+            foreach (var (name, content) in files)
+            {
+                using var entry = zip.CreateEntry(name).Open();
+                entry.Write(content);
+            }
+        }
+        else
+        {
+            using var tar = new TarWriter(archive, TarEntryFormat.Ustar, leaveOpen: true);
+            foreach (var (name, content) in files)
+            {
+                tar.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile, name) { DataStream = new MemoryStream(content) });
+            }
+        }
+
+        var result = Analyzer.Analyze($"a{format}", archive.ToArray());
+
+        Assert.Equal("tasks.json", result.Attachments![0].FileName);
+        Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
     }
 
     [Fact]

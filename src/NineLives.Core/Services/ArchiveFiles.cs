@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace NineLives.Core.Services;
@@ -37,6 +38,7 @@ internal static class ArchiveFiles
 
     private const int MaxListed = 2000;
     private const int MaxParts = 10_000;
+    private const int MaxEntries = 200_000;
     private const int MaxJoinedZips = 10;
     private const int ZipEnd = 22;
     private const int TarBlock = 512;
@@ -230,7 +232,8 @@ internal static class ArchiveFiles
                         budget.NoteOpenedWith(archive, password);
                     }
 
-                    foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0 || e.Length > 0))
+                    var entries = zip.Entries.Where(e => e.Name.Length > 0 || e.Length > 0);
+                    foreach (var entry in isDocument ? entries : MostUrgentFirst(entries, e => e.FullName).OrderBy(e => e.Length > AnalysisBudget.MaxBytes))
                     {
                         // Each part is opened to see what it is, and a list can name the same one again and again
                         if (isDocument && (++parts > MaxParts || budget.IsOutOfTime))
@@ -258,14 +261,22 @@ internal static class ArchiveFiles
                     () => new GZipStream(new MemoryStream(archive, writable: false), CompressionMode.Decompress));
                 break;
 
+            case Tar or Iso or Rar:
+                // Whatever is behind a damaged place, what is in front of it was read
+                var (known, damage) = UntilDamage(type == Tar ? OpenTar(archive) : type == Iso ? IsoImage.Read(archive) : RarFile.Read(archive));
+                foreach (var (path, open) in MostUrgentFirst(known, f => f.Name))
+                {
+                    yield return (type == Tar ? Path.GetFileName(path) : path, open);
+                }
+
+                damage?.Throw();
+                break;
+
             default:
                 foreach (var file in type switch
                 {
-                    Tar => OpenTar(archive),
-                    Iso => IsoImage.Read(archive),
                     OneNote => OneNoteFile.Read(archive),
                     SevenZip => SevenZipFile.Read(archive, budget),
-                    Rar => RarFile.Read(archive),
                     Cabinet => CabinetFile.Read(archive),
                     SignedFile.Signature => SignedFile.Read(archiveName, archive),
                     _ => TnefFile.Read(archive)
@@ -275,6 +286,27 @@ internal static class ArchiveFiles
                 }
 
                 break;
+        }
+    }
+
+    /// <summary>
+    /// An archive can have more files than are read. A project of software has thousands, and the one that does something
+    /// can be the last.
+    /// </summary>
+    private static IOrderedEnumerable<T> MostUrgentFirst<T>(IEnumerable<T> files, Func<T, string> path) =>
+        files.OrderBy(file => StaticArtifactAnalyzer.UrgencyOf(path(file))).ThenBy(file => path(file).Count(ch => ch is '/' or '\\'));
+
+    private static (List<(string Name, Func<Stream>? Open)> Files, ExceptionDispatchInfo? Damage) UntilDamage(IEnumerable<(string Name, Func<Stream>? Open)> source)
+    {
+        var files = new List<(string Name, Func<Stream>? Open)>();
+        try
+        {
+            files.AddRange(source.Take(MaxEntries));
+            return (files, files.Count < MaxEntries ? null : ExceptionDispatchInfo.Capture(new InvalidDataException("The archive has too many files.")));
+        }
+        catch (Exception ex) when (IsDamage(ex))
+        {
+            return (files, ExceptionDispatchInfo.Capture(ex));
         }
     }
 
@@ -332,7 +364,7 @@ internal static class ArchiveFiles
             {
                 // Programs that do not know a kind take it for a file. These are links, folders, devices and what is said about others.
                 case not ('1' or '2' or '3' or '4' or '5' or '6' or 'g' or 'x' or 'L' or 'K' or 'V'):
-                    yield return (Path.GetFileName(longName ?? Text(header.Span[..100])), () => new MemoryStream(content.Array!, content.Offset, content.Count, writable: false));
+                    yield return (longName ?? Text(header.Span[..100]), () => new MemoryStream(content.Array!, content.Offset, content.Count, writable: false));
                     longName = null;
                     isEmpty = false;
                     break;

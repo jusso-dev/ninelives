@@ -1187,6 +1187,19 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// <summary>True for names that start a script or a program when someone opens them.</summary>
     internal static bool IsProgramName(string name) => ArchiveInspector.Entry(name).TrimEnd() is var entry && (ArchivedScriptRegex().IsMatch(entry) || ArchivedProgramRegex().IsMatch(entry));
 
+    /// <summary>In which order the files of an archive are read: 0 for those that start something, 2 for those that never do.</summary>
+    internal static int UrgencyOf(string path)
+    {
+        var name = path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
+        var extension = ExtensionOf(name);
+        return path.Contains("node_modules/", StringComparison.OrdinalIgnoreCase) && name == "package.json" ? 2
+            : extension == ".js" ? 1
+            : IsProgramName(name) || ScriptTypeOf(extension) is not null || WindowsFile.Detect(name, extension, []) is not (null or WindowsFile.Table) || UnixFile.Detect(extension) is not null || ProjectFile.Detect(name, extension) is not null ? 0
+            : extension is ".css" or ".scss" or ".less" or ".map" or ".ts" or ".tsx" or ".jsx" or ".json" or ".txt" or ".md" or ".log" or ".csv" or ".yml" or ".yaml" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".ico" or
+                ".woff" or ".woff2" or ".ttf" or ".otf" or ".eot" or ".mp3" or ".mp4" or ".mov" or ".wav" ? 2
+            : 1;
+    }
+
     private static bool IsProgram(ReadOnlySpan<byte> content)
     {
         const int headerPointer = 60;
