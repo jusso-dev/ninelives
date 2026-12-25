@@ -1040,18 +1040,17 @@
     const maxComment = 4000;
     const ending = `\n\nClosed together with ${caseId}, which has the same email.`;
     const comment = change.comment.slice(0, maxComment - ending.length) + ending;
-    let left = 0;
-    for (const other of others) {
-      try {
-        await apiFetch(`/api/v1/cases/${encodeURIComponent(other.caseId)}`, { method: "PATCH", body: JSON.stringify({ ...change, comment, expectedActivityCount: other.activityCount }) });
-      } catch {
-        if (!currentPrincipal) return null;
-        left++;
-      }
+    try {
+      const { closed, left } = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/same-email/close`, {
+        method: "POST",
+        body: JSON.stringify({ classification: change.classification, comment, cases: others.map(({ caseId: id, activityCount }) => ({ caseId: id, activityCount })) })
+      });
+      return left.length
+        ? { message: `${pluralise(closed.length + 1, "case")} closed. ${left.length} ${left.length === 1 ? "is" : "are"} still open, because somebody has changed ${left.length === 1 ? "it" : "them"}.`, tone: "warn" }
+        : { message: `${pluralise(closed.length + 1, "case")} closed.` };
+    } catch (err) {
+      return currentPrincipal ? { message: `The case is closed, and the other reports are still open: ${err.message}`, tone: "warn" } : null;
     }
-    return left
-      ? { message: `${pluralise(others.length + 1 - left, "case")} closed. ${left} could not be closed, for example because somebody has changed ${left === 1 ? "it" : "them"}.`, tone: "warn" }
-      : { message: `${pluralise(others.length + 1, "case")} closed.` };
   }
 
   function buildActivitySections(caseData) {

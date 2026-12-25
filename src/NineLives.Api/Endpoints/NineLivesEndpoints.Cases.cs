@@ -133,9 +133,19 @@ public static partial class NineLivesEndpoints
         });
 
         app.MapGet("/api/v1/cases/{caseId}/same-email", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
+            : await store.GetCaseAsync(caseId, ct) is { } investigationCase ? Results.Ok(await FindSameEmailAsync(store, investigationCase, ct))
+            : CaseNotFound(caseId));
+
+        app.MapPost("/api/v1/cases/{caseId}/same-email/close", async (
+            HttpContext http,
+            string caseId,
+            CloseSameEmailRequest request,
+            IAuditAndCaseStore store,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
         {
-            const int maxCases = 200;
-            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate))
             {
                 return errorResult!;
             }
@@ -145,21 +155,34 @@ public static partial class NineLivesEndpoints
                 return CaseNotFound(caseId);
             }
 
-            var (same, others) = (new List<SameEmailCase>(), 0);
-            var query = new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: maxCases) { Title = investigationCase.Title };
-            foreach (var summary in SameEmail.IsAbout(investigationCase) ? (await store.QueryCasesAsync(query, ct)).Cases.Where(c => c.CaseId != caseId) : [])
+            if (string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 and <= MaxSameEmail })
             {
-                if (await store.GetCaseAsync(summary.CaseId, ct) is { } other && SameEmail.LooksTheSame(investigationCase, other))
+                return Results.Json(new ErrorResponse("ValidationError", $"Closing needs a comment and 1 to {MaxSameEmail} cases."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+
+            // Only what the analyst has seen in the list, and only as long as it still belongs there
+            var same = (await FindSameEmailAsync(store, investigationCase, ct)).Cases.Select(c => c.CaseId).ToHashSet(StringComparer.Ordinal);
+            var (closed, left) = (new List<string>(), new List<string>());
+            foreach (var seen in request.Cases.DistinctBy(c => c.CaseId))
+            {
+                try
                 {
-                    same.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
+                    var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: request.Classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
+                    var isClosed = same.Contains(seen.CaseId) && await workflow.UpdateCaseAsync(seen.CaseId, change, principal!, http.GetClientIp(), ct) is not null;
+                    (isClosed ? closed : left).Add(seen.CaseId);
                 }
-                else
+                catch (InvalidOperationException)
                 {
-                    others++;
+                    // Somebody else has changed it
+                    left.Add(seen.CaseId);
+                }
+                catch (ArgumentException ex)
+                {
+                    return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
                 }
             }
 
-            return Results.Ok(new SameEmailCases(same, others));
+            return Results.Ok(new ClosedSameEmail(closed, left));
         });
 
         app.MapPatch("/api/v1/cases/{caseId}", async (
@@ -391,6 +414,27 @@ public static partial class NineLivesEndpoints
                 return Results.Json(new ErrorResponse("PolicyViolation", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
         });
+    }
+
+    private const int MaxSameEmail = 200;
+
+    private static async Task<SameEmailCases> FindSameEmailAsync(IAuditAndCaseStore store, InvestigationCase investigationCase, CancellationToken ct)
+    {
+        var (same, others) = (new List<SameEmailCase>(), 0);
+        var query = new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: MaxSameEmail) { Title = investigationCase.Title };
+        foreach (var summary in SameEmail.IsAbout(investigationCase) ? (await store.QueryCasesAsync(query, ct)).Cases.Where(c => c.CaseId != investigationCase.CaseId) : [])
+        {
+            if (await store.GetCaseAsync(summary.CaseId, ct) is { } other && SameEmail.LooksTheSame(investigationCase, other))
+            {
+                same.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
+            }
+            else
+            {
+                others++;
+            }
+        }
+
+        return new SameEmailCases(same, others);
     }
 
     /// <summary>Some clients put a mark in front, such as Windows PowerShell, or send another character set.</summary>

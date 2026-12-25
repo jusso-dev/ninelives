@@ -147,6 +147,15 @@ public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Othe
 /// <param name="ActivityCount">What to send as <c>expectedActivityCount</c>, so that nothing is closed that has changed.</param>
 public sealed record SameEmailCase(string CaseId, string? Reporter, ThreatVerdict Verdict, CaseStatus Status, string? AssignedTo, DateTimeOffset CreatedAtUtc, int ActivityCount);
 
+/// <summary>Closes other reports of the same email with the same finding.</summary>
+/// <param name="Cases">Those that the analyst has seen in the list, each with the activity count that it had there.</param>
+public sealed record CloseSameEmailRequest(CaseClassification Classification, string Comment, IReadOnlyList<SeenCase> Cases);
+
+public sealed record SeenCase(string CaseId, int ActivityCount);
+
+/// <param name="Left">Those that are still open, because somebody has changed them or they do not look the same any more.</param>
+public sealed record ClosedSameEmail(IReadOnlyList<string> Closed, IReadOnlyList<string> Left);
+
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)
 {

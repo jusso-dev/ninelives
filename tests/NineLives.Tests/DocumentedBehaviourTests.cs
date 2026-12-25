@@ -193,10 +193,24 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(2, (await SameEmailAsync(analyst, written.CaseId)).Cases.Count);
         Assert.All((await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery())).Cases, c => Assert.Equal(4, c.OpenReportCount));
 
-        using var closed = await analyst.PatchAsync($"/api/v1/cases/{second.CaseId}", JsonContent.Create(
-            new UpdateCaseRequest(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Blocked", ExpectedActivityCount: 1), NineLivesJsonContext.Default.UpdateCaseRequest));
-        closed.EnsureSuccessStatusCode();
+        // Only what looks the same and has not changed since the analyst has seen it
+        async Task<(string[] Closed, string[] Left)> CloseAsync(params SeenCase[] cases)
+        {
+            using var response = await analyst.PostAsJsonAsync($"/api/v1/cases/{first.CaseId}/same-email/close", new CloseSameEmailRequest(CaseClassification.TruePositive, "Blocked", cases), NineLivesJsonContext.Default.CloseSameEmailRequest);
+            response.EnsureSuccessStatusCode();
+            var answer = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ClosedSameEmail))!;
+            return ([.. answer.Closed], [.. answer.Left]);
+        }
+
+        Assert.Equivalent((Array.Empty<string>(), new[] { second.CaseId, written.CaseId, later.CaseId, "CASE-NONE" }), await CloseAsync(new(second.CaseId, 0), new(written.CaseId, 1), new(later.CaseId, 1), new("CASE-NONE", 1)), strict: true);
+        Assert.Equivalent((new[] { second.CaseId }, Array.Empty<string>()), await CloseAsync(new SeenCase(second.CaseId, 1)), strict: true);
+        var after = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(second.CaseId))!;
+        Assert.Equal((CaseStatus.Closed, CaseClassification.TruePositive, "Blocked"), (after.Status, after.Resolution!.Classification, after.Resolution.Comment));
         Assert.Empty((await SameEmailAsync(analyst, first.CaseId)).Cases);
+
+        using var viewer = await SignInAsync(factory, NineLivesRoles.SocViewer);
+        using var refused = await viewer.PostAsJsonAsync($"/api/v1/cases/{first.CaseId}/same-email/close", new CloseSameEmailRequest(CaseClassification.TruePositive, "Blocked", [new(later.CaseId, 1)]), NineLivesJsonContext.Default.CloseSameEmailRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
     /// <summary>What an analyst closes without looking at it must have nothing new in it.</summary>
