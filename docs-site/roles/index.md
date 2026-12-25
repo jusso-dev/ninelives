@@ -6,7 +6,7 @@ aside: false
 
 NineLives enforces least-privilege access control across **five built-in roles** (`NineLivesRoles`) and **19 granular permissions** (`NineLivesPermissions`) evaluated consistently across both the web control plane UI and every backend Minimal API endpoint.
 
-## Interactive 5 × 16 Role Permission Matrix
+## Interactive Role Permission Matrix
 
 Filter by permission name, API endpoint, capability keyword, or click any role button below to isolate its exact permissions. Click any role pill in the table header to jump to its exhaustive role guide.
 
@@ -17,10 +17,10 @@ Filter by permission name, API endpoint, capability keyword, or click any role b
 | Role | Entra ID App Role Value | Recommended Security Group | Permission Count | Primary Responsibility |
 | :--- | :--- | :--- | :---: | :--- |
 | **[SocViewer](/roles/soc-viewer)** | `NineLives.SocViewer` | `SG-NineLives-SocViewer` | **3** | Strict read-only monitoring of cases, chambers, and hash-chained audit ledger. |
-| **[SocAnalyst](/roles/soc-analyst)** | `NineLives.SocAnalyst` | `SG-NineLives-SocAnalyst` | **9** | Case intake, SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artefact triage, CEF export, Sentinel write-back. |
-| **[DetonationOperator](/roles/detonation-operator)** | `NineLives.DetonationOperator` | `SG-NineLives-DetonationOperator` | **12** | All `SocAnalyst` capabilities plus launching, interactively accessing (KasmVNC), and burning ephemeral browser sandboxes. |
-| **[SoarAutomation](/roles/soar-automation)** | `NineLives.SoarAutomation` | *HMAC / Scoped API Key* | **11** | Headless SOAR identity for Microsoft Sentinel incident ingestion, enrichment, and chamber lifecycle—**no interactive KasmVNC access**. |
-| **[PlatformAdmin](/roles/platform-admin)** | `NineLives.PlatformAdmin` | `SG-NineLives-PlatformAdmin` | **16** | Full platform governance: exclusive **Workspace Quarantine / Release**, searchable RBAC Matrix, Sentinel DCR audit shipping, and unrestricted operations. |
+| **[SocAnalyst](/roles/soc-analyst)** | `NineLives.SocAnalyst` | `SG-NineLives-SocAnalyst` | **11** | Case intake, SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artefact triage, CEF export, Sentinel write-back. |
+| **[DetonationOperator](/roles/detonation-operator)** | `NineLives.DetonationOperator` | `SG-NineLives-DetonationOperator` | **14** | All `SocAnalyst` capabilities plus launching, interactively accessing (KasmVNC), and burning ephemeral browser sandboxes. |
+| **[SoarAutomation](/roles/soar-automation)** | `NineLives.SoarAutomation` | *HMAC / Scoped API Key* | **13** | Headless SOAR identity for Microsoft Sentinel incident ingestion, enrichment, and chamber lifecycle—**no interactive KasmVNC access**. |
+| **[PlatformAdmin](/roles/platform-admin)** | `NineLives.PlatformAdmin` | `SG-NineLives-PlatformAdmin` | **19** | Full platform governance: exclusive **Workspace Quarantine / Release**, searchable RBAC Matrix, Sentinel DCR audit shipping, and unrestricted operations. |
 
 ## How Roles Resolve at Sign-In
 

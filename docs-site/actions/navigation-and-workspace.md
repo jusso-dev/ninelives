@@ -50,9 +50,9 @@ Clicking any link smoothly scrolls to the section, updates the active indicator,
 - **Run Guided Demo (`#startDemoBtn`)**: Launches the 3-step interactive walkthrough banner (visible when holding `cases:create` or `enrich:cyberbro`).
 - **4-Card Executive KPI Strip (`#kpiStrip`)**:
   1. **Active Chambers**: Running count + subtitle (`X quarantined · Y total provisioned` when quarantined workspaces exist).
-  2. **Investigation Cases**: Total stored cases + subtitle (`N malicious or suspicious`).
+  2. **Investigation Cases**: Cases that are not closed + subtitle (`N malicious or suspicious`).
   3. **Audit Ledger Integrity**: `Verified` (green) with chained entry count, or `Tamper Alert` (red) with failure reason.
-  4. **Session Access Scope**: Active role(s) + exact granted permission count (e.g., `16 granted permissions`).
+  4. **Session Access Scope**: Active role(s) + exact granted permission count (e.g., `11 granted permissions`).
 
 ## Quick Workflows Hub (`#quickStartHub`)
 
@@ -73,7 +73,7 @@ Press **`⌘K`** (macOS) or **`Ctrl+K`** (Windows/Linux)—or click the topbar s
   src="/screenshots/05-command-palette.png"
   alt="NineLives Global Command Palette modal opened with Cmd+K"
   title="Global Command Palette (⌘K / Ctrl+K) — RBAC-Scoped Sections, Actions, Cases & Chambers"
-  caption="Real-time fuzzy filtering across Navigation sections, Quick Actions (including Kasm profile launches, Verify Audit Hash Chain, Sync All Workspace Data, and Guided Demo), up to 12 recent Investigation Cases, and up to 8 Detonation Chambers—strictly scoped to your role's permissions."
+  caption="Filters as you type across Navigation sections, Quick Actions (including Kasm profile launches, Verify Audit Hash Chain, Sync All Workspace Data, and Guided Demo), up to 12 cases of the current list, and up to 8 Detonation Chambers—strictly scoped to your role's permissions."
   :roles="['All Authenticated']"
 />
 
@@ -83,7 +83,7 @@ Press **`⌘K`** (macOS) or **`Ctrl+K`** (Windows/Linux)—or click the topbar s
 | :--- | :--- |
 | **Navigation** | Jump to any section permitted for your role (`Overview`, `Live Threat Intel`, `Phishing & Malware Triage`, `Detonation Chambers`, `Investigation Cases Queue`, `Audit Ledger`, `Access Control & RBAC Matrix`). |
 | **Quick Actions** | `Verify Audit Hash Chain`, `Sync All Workspace Data`, `Launch Isolated Firefox Chamber`, `Launch Isolated Chromium Chamber`, `Launch Isolated Tor Browser Chamber`, `Run Guided Demo Walkthrough`. |
-| **Investigation Cases** | Up to 12 recent cases (`CASE-ID: Title` with verdict & risk score) — selecting opens the **Case Inspector Drawer** immediately. |
+| **Investigation Cases** | The first 12 cases of the list as it is filtered now (`CASE-ID: Title` with verdict & risk score) — selecting opens the **Case Inspector Drawer** immediately. |
 | **Detonation Chambers** | Up to 8 recent chambers (`chm-id (Profile)` with status) — selecting jumps directly to **Detonation Chambers**. |
 
 ### Keyboard Reference

@@ -15,7 +15,7 @@ NineLives is built from the ground up as a **security-first** SOC detonation and
 | **TM-01** | High | Enforced mandatory Caddy `forward_auth` against `GET /api/v1/chambers/{chamberId}/authorize` with scoped chamber cookies, closing unauthenticated reverse-proxy bypasses. | **FIXED** |
 | **TM-02** | High | Isolated unauthenticated `cyberbro` onto a dedicated `cti_egress_net` (`10.219.4.0/28`), removing it from `detonation_net` to eliminate lateral movement from compromised chambers. | **FIXED** |
 | **TM-03** | High | Hardened legacy Neko containers with `Dns=["127.0.0.1"]` sinkhole and `targetUrl` control-character rejection; updated Squid 6 ACLs to block `10.219.0.0/16`, RFC1918, IMDS, and Tailnet; scoped Cyberbro to minimal capabilities (`SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE`). | **FIXED** |
-| **TM-04** | High | Added `CsrfOriginValidationMiddleware` validating `Origin`/`Referer` and requiring `X-Requested-With: NineLives` on cookie-authenticated state-changing APIs. | **FIXED** |
+| **TM-04** | High | Added `CsrfOriginValidationMiddleware` requiring `X-Requested-With: NineLives`, `Sec-Fetch-Site: same-origin` or a matching `Origin` on cookie-authenticated state-changing APIs. | **FIXED** |
 | **TM-05** | Medium-High | Added a bounded single-use replay cache in `SentinelHmacValidator` preventing HMAC webhook replay within the +/- 5-minute timestamp skew window. | **FIXED** |
 | **TM-06** | Medium | Added Markdown sanitisation and IOC defanging in `SentinelSoarClient` and gated `/metrics` behind authentication (`Security:RequireAuthForMetrics`, default `true`). | **FIXED** |
 | **TM-07** | Medium | Implemented `Security:TrustedProxyCidrs` CIDR-validated proxy header extraction in `GetClientIp()`, preventing spoofed `X-Forwarded-For`/`X-Real-IP` headers while preserving real client IPs behind Caddy/WAF. | **FIXED** |
@@ -46,11 +46,12 @@ NineLives is built from the ground up as a **security-first** SOC detonation and
 | **Ephemeral Browser Session Hardening** | Kasm CE sessions run as disposable single-use browser containers streamed via HTTPS/KasmVNC with short TTLs and forced destruction (`force: true`). Legacy Neko containers enforce 2 GiB RAM, 2 vCPU, 512 PIDs, `Dns=["127.0.0.1"]` sinkhole, Docker `pause` during quarantine, and Squid `egress-proxy` isolation. |
 
 ### 4. Tamper-Evident Audit Ledger & SIEM Continuity
-- Every security-relevant action (authentication, RBAC denial, SSRF block, URL inspection, artefact analysis, Sentinel ingest, chamber launch, admin quarantine/release, and chamber burn) is persisted to SQLite and exported as JSONL/CEF with a **SHA-256 hash chain** (`EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | ... | PreviousHash)`).
+- Every security-relevant action (authentication, refused permission or API key, SSRF block, URL inspection, artefact analysis, Sentinel ingest, chamber launch, admin quarantine/release, and chamber burn) is persisted to SQLite and exported as JSONL/CEF with a **SHA-256 hash chain** (`EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | ... | PreviousHash)`).
 - Chain integrity can be verified via the API (`GET /api/v1/audit/verify`) and continuously monitored in Microsoft Sentinel via KQL analytics over `NineLivesAudit_CL` (`deploy/sentinel/kql/ninelives-hunting.kql`).
+- What anyone can repeat without end is recorded in part: the first 20 refusals of a kind in an hour, then number 100, 1,000 and so on.
 
 ### 5. Webhook & Automation Security
-- Microsoft Sentinel Logic App playbooks authenticate with **HMAC-SHA256** request signatures (`X-NineLives-Signature` + `X-NineLives-Timestamp` replay window) and/or scoped least-privilege API keys (`SoarAutomation` role) retrieved from Azure Key Vault via Managed Identity (`secureData` enabled so secrets never appear in run history).
+- Clients that can sign authenticate with **HMAC-SHA256** request signatures (`X-NineLives-Signature` + `X-NineLives-Timestamp`, accepted once). Microsoft Sentinel Logic App playbooks cannot, and use a scoped least-privilege API key (`SoarAutomation` role) retrieved from Azure Key Vault via Managed Identity (`secureData` enabled so secrets never appear in run history).
 - `Security__EnableDevBootstrapAuth` defaults to `false` and is explicitly forced to `"false"` in production `docker-compose.yml`.
 
 ## Supported Versions

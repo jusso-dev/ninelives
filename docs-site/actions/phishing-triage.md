@@ -22,7 +22,7 @@ The **Phishing & IoC Triage** workbench (`#triageCard`) is the primary manual in
 | **Case Title** | `#caseTitle` | Yes | Short descriptive incident title (e.g., `Credential Harvest Lure — Finance Portal`). |
 | **Target URL** | `#targetUrl` | No | Suspicious URL to inspect (SSRF-guarded) and/or pre-load in a detonation chamber. |
 | **Raw Threat Text / Defanged IoCs / Email Headers** | `#rawInput` | No | Free-form email body, headers, chat alert, or logs containing URLs (`hxxps://...`), defanged domains (`example[.]com`), IPs (`198[.]51[.]100[.]42`), MD5/SHA-1/SHA-256 hashes, email addresses, or CVE IDs. |
-| **Inspect URL** | `#runPhishing` | Default: On | Runs `IPhishingInspector` against `Target URL` (or the first extracted URL from `Raw Input`). |
+| **Inspect URL** | `#runPhishing` | Default: On | Inspects the `Target URL` and the links found in `Raw Input`, up to 10 together. |
 | **Threat Intel Enrichment** | `#runCyberbro` | Default: On | Submits extracted IoCs to the internal Cyberbro CTI sidecar. |
 | **Launch Detonation Chamber** | `#launchNeko` | Default: Off | **Visible only to roles with `chambers:launch` (`DetonationOperator`, `SoarAutomation`, `PlatformAdmin`).** Provisions a disposable browser sandbox attached to the new case. |
 | **Browser Profile** | `#browserProfile` | Default: `Firefox` | Choose `Firefox`, `Chromium`, or `TorBrowser` when launching a chamber. |
@@ -34,7 +34,7 @@ Submitting `POST /api/v1/cases` with `launchDetonationChamber: false` requires *
 
 ## Automatic IoC Extraction & Defanging (`IocExtractor`)
 
-NineLives automatically parses `Raw Input` and `Target URL`, refanging the notations of analysts and tools (`hxxp://`, `h**p://`, `[://]`, `[.]`, `(dot)`, ` DOT `, `[@]`, `(at)`, `*.example.com`), unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
+NineLives automatically parses `Raw Input` and `Target URL`, refanging the notations of analysts and tools (`hxxp://`, `h**p://`, `[://]`, `[.]`, `(dot)`, ` DOT ` in an address, `[@]`, `(at)`, `*.example.com`), unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
 
 - `Url` (`hxxps://example[.]com/login`)
 - `Domain` (`example[.]com`)

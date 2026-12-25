@@ -57,7 +57,7 @@ const rows: PermissionRow[] = [
   {
     permission: 'artifacts:analyze',
     category: 'Triage',
-    description: 'Upload files (up to 25 MiB) for in-memory hashing, entropy scoring, 19 YARA rules, and IoC carving.',
+    description: 'Upload files (up to 25 MiB) for in-memory hashing, entropy scoring, 29 YARA rules, and IoC carving.',
     endpoints: 'POST /api/v1/artifacts/analyze',
     roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
@@ -188,7 +188,7 @@ const filteredRows = computed(() => {
           :class="{ 'is-active': selectedRole === 'all' }"
           @click="selectedRole = 'all'"
         >
-          All (16)
+          All ({{ rows.length }})
         </button>
         <button
           v-for="role in allRoles"

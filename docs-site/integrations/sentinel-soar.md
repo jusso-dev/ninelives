@@ -69,6 +69,14 @@ az deployment group create \
 
 The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
 
+### Let Sentinel run them
+
+A deployed playbook does nothing until Sentinel may run it and a rule calls it:
+
+1. **Permission:** In Microsoft Sentinel (or under **Settings → Microsoft Sentinel** in the Defender portal), open **Playbook permissions → Configure permissions** and select the resource group of the playbooks. This gives Sentinel's own service account the role **Microsoft Sentinel Automation Contributor** there. You need to be **Owner** or **User Access Administrator** of the group.
+2. **Rule:** Under **Automation**, create an automation rule with the trigger *When incident is created* for playbook A, or *When alert is created* for playbook B. Limit it to the analytics rules that should be triaged, and choose the action **Run playbook**.
+3. **Test:** Run playbook A by hand on one incident, and check that the comment of NineLives arrives.
+
 ## 4. Required Azure RBAC & Managed Identity Permissions
 
 Both Logic Apps use **System-Assigned Managed Identities** with `secureData` masking enabled. NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).

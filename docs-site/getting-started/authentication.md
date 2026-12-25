@@ -32,7 +32,7 @@ NineLives supports **four** distinct authentication mechanisms depending on whet
 | Auth Method | Target Audience | Credential / Transport | Production Allowed? |
 | :--- | :--- | :--- | :---: |
 | **Enterprise SAML 2.0 SSO** (`SAML2`) | Human SOC users (`SocViewer`, `SocAnalyst`, `DetonationOperator`, `PlatformAdmin`) | SP-initiated SAML 2.0 `AuthnRequest` → `POST /saml/acs` → AES-256-GCM `__Host-ninelives_session` cookie | **Yes (Primary)** |
-| **Sentinel HMAC-SHA256 Webhook** (`SentinelHMAC`) | Microsoft Sentinel Logic Apps | `X-NineLives-Timestamp` + `X-NineLives-Signature: sha256=<hex>` (single-use replay cache) | **Yes** |
+| **Sentinel HMAC-SHA256 Webhook** (`SentinelHMAC`) | SOAR clients that can sign (Logic Apps use an API key) | `X-NineLives-Timestamp` + `X-NineLives-Signature: sha256=<hex>` (single-use replay cache) | **Yes** |
 | **Scoped API Keys** (`ApiKey`) | Headless SOAR / automation (`SoarAutomation` or scoped roles) | `X-Api-Key: <secret>` header mapped to `Security:ApiKeys` | **Yes** |
 | **Local Dev Bootstrap** (`DevBootstrap`) | Local workstation development only | `POST /api/v1/auth/dev-login` (email + selectable role) | **No** (`EnableDevBootstrapAuth=false`) |
 
@@ -103,7 +103,6 @@ It also works the other way round. When someone signs out at the identity provid
 ## CSRF Protection on Cookie-Authenticated Actions (`TM-04`)
 
 All cookie-authenticated state-changing API requests (`POST`, `PUT`, `PATCH`, `DELETE`) are protected by `CsrfOriginValidationMiddleware`:
-- Validates `Origin` / `Referer` against allowed host origins.
-- Requires the custom header **`X-Requested-With: NineLives`** (automatically attached by the portal's `apiFetch()` helper).
-- Cross-origin requests or requests omitting `X-Requested-With: NineLives` are rejected with **HTTP `403 Forbidden` (`CsrfValidationFailed`)**.
+- A request needs one proof that it comes from the console itself: the header **`X-Requested-With: NineLives`** (which the console always sends, and which a browser lets another site send only after asking the server), `Sec-Fetch-Site: same-origin`, or an `Origin` that matches the address of the server.
+- Everything else is rejected with **HTTP `403 Forbidden` (`CsrfValidationFailed`)**. `Referer` is not used.
 - SAML ACS (`POST /saml/acs`) and HMAC/API-key-authenticated automation endpoints are explicitly exempted from cookie CSRF checks.

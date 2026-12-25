@@ -5,9 +5,10 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 #
 # Enables:
-#   - Direct localhost:8080 access to ninelives-api
+#   - Direct localhost:8080 access to ninelives-api, from this computer only: anyone who reaches the port can sign in
 #   - Dev bootstrap auth (/api/v1/auth/dev-login) for rapid local iteration
 #   - Non-HTTPS cookies for http://localhost:8080 testing
+#   - Simulated detonation chambers, so no Kasm server is needed
 #   - Local SAML 2.0 Identity Provider (`kristophjunge/test-saml-idp`) on :8081
 #     Default test users:
 #       user1 / user1pass (group1 -> SocAnalyst)
@@ -17,13 +18,15 @@
 services:
   ninelives-api:
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      Security__SessionEncryptionKeyBase64: ${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      # A key that everybody knows, so that the template of .env works as it is
+      Security__SessionEncryptionKeyBase64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
       Security__EnableDevBootstrapAuth: "true"
       Security__RequireHttpsCookies: "false"
       Security__SessionCookieName: "ninelives_dev_session"
+      Kasm__DryRunMode: "true"
       Neko__DryRunMode: "false"
       Neko__PublicBaseUrl: http://localhost:8080/chambers
       Neko__WebRtcNat1To1: 127.0.0.1
@@ -36,6 +39,10 @@ services:
       Saml2__IdpEntityId: http://localhost:8081/simplesaml/saml2/idp/metadata.php
       Saml2__IdpSsoUrl: http://localhost:8081/simplesaml/saml2/idp/SSOService.php
       Saml2__IdpSloUrl: http://localhost:8081/simplesaml/saml2/idp/SingleLogoutService.php
+      # The certificate of the test image. Its private key is public.
+      Saml2__IdpSigningCertificatesPem__0: MIIDXTCCAkWgAwIBAgIJALmVVuDWu4NYMA0GCSqGSIb3DQEBCwUAMEUxCzAJBgNVBAYTAkFVMRMwEQYDVQQIDApTb21lLVN0YXRlMSEwHwYDVQQKDBhJbnRlcm5ldCBXaWRnaXRzIFB0eSBMdGQwHhcNMTYxMjMxMTQzNDQ3WhcNNDgwNjI1MTQzNDQ3WjBFMQswCQYDVQQGEwJBVTETMBEGA1UECAwKU29tZS1TdGF0ZTEhMB8GA1UECgwYSW50ZXJuZXQgV2lkZ2l0cyBQdHkgTHRkMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzUCFozgNb1h1M0jzNRSCjhOBnR+uVbVpaWfXYIR+AhWDdEe5ryY+CgavOg8bfLybyzFdehlYdDRgkedEB/GjG8aJw06l0qF4jDOAw0kEygWCu2mcH7XOxRt+YAH3TVHa/Hu1W3WjzkobqqqLQ8gkKWWM27fOgAZ6GieaJBN6VBSMMcPey3HWLBmc+TYJmv1dbaO2jHhKh8pfKw0W12VM8P1PIO8gv4Phu/uuJYieBWKixBEyy0lHjyixYFCR12xdh4CA47q958ZRGnnDUGFVE1QhgRacJCOZ9bd5t9mr8KLaVBYTCJo5ERE8jymab5dPqe5qKfJsCZiqWglbjUo9twIDAQABo1AwTjAdBgNVHQ4EFgQUxpuwcs/CYQOyui+r1G+3KxBNhxkwHwYDVR0jBBgwFoAUxpuwcs/CYQOyui+r1G+3KxBNhxkwDAYDVR0TBAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAAiWUKs/2x/viNCKi3Y6blEuCtAGhzOOZ9EjrvJ8+COH3Rag3tVBWrcBZ3/uhhPq5gy9lqw4OkvEws99/5jFsX1FJ6MKBgqfuy7yh5s1YfM0ANHYczMmYpZeAcQf2CGAaVfwTTfSlzNLsF2lW/ly7yapFzlYSJLGoVE+OHEu8g5SlNACUEfkXw+5Eghh+KzlIN7R6Q7r2ixWNFBC/jWf7NKUfJyX8qIG5md1YUeT6GBW9Bm2/1/RiO24JTaYlfLdKK9TYb8sG5B+OLab2DImG99CJ25RkAcSobWNF5zD0O6lgOo3cEdB/ksCq3hmtlC/DlLZ/D8CJ+7VuZnS1rR2naQ==
+      Saml2__IdpSigningCertificatesPem__1: ""
+      Saml2__RoleAttributeNames__0: eduPersonAffiliation
       Saml2__GroupToRoleMap__group1: SocAnalyst
       Saml2__GroupToRoleMap__group2: PlatformAdmin
       Saml2__DefaultRole: SocAnalyst
@@ -46,8 +53,9 @@ services:
     container_name: ninelives-saml-idp
     restart: unless-stopped
     ports:
-      - "8081:8080"
-      - "8443:8443"
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./deploy/dev-idp/saml20-idp-hosted.php:/var/www/simplesamlphp/metadata/saml20-idp-hosted.php:ro
     environment:
       SIMPLESAMLPHP_SP_ENTITY_ID: http://localhost:8080/saml/metadata
       SIMPLESAMLPHP_SP_ASSERTION_CONSUMER_SERVICE: http://localhost:8080/saml/acs

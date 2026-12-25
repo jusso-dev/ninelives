@@ -27,7 +27,7 @@ Once running:
 | **Local SAML 2.0 Test IdP** | `http://localhost:8081` | `user1` / `user1pass` → `SocAnalyst` · `user2` / `user2pass` → `PlatformAdmin` |
 
 ::: warning Development Overlay Only
-`docker-compose.dev.yml` enables `Security__EnableDevBootstrapAuth=true` and `Security__RequireHttpsCookies=false` strictly for local workstation testing. **Never** include `docker-compose.dev.yml` in production deployments.
+`docker-compose.dev.yml` enables `Security__EnableDevBootstrapAuth=true` and `Security__RequireHttpsCookies=false`, and trusts a certificate whose private key is public. The stack listens on this computer only. Detonation chambers are simulated. **Never** include `docker-compose.dev.yml` in production deployments.
 :::
 
 ## Option 2: Production Hardened Deployment (with Kasm Workspaces CE)
@@ -45,12 +45,27 @@ Populate `.env` (stored with mode `0600` or injected from a secret manager / Azu
 
 ```dotenv
 SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<32-byte-base64-key>
+# Your own domain, in all of these
 NINELIVES_DOMAIN=soar.example.com
+SAML2_ENTITY_ID=https://soar.example.com/saml/metadata
+SAML2_ACS_URL=https://soar.example.com/saml/acs
+SAML2_SLO_URL=https://soar.example.com/saml/slo
+SENTINEL_PUBLIC_PORTAL_BASE_URL=https://soar.example.com
+# An empty value gets a certificate from Let's Encrypt. Without this line, Caddy signs one itself.
+CADDY_TLS_DIRECTIVE=
+CADDY_ACME_EMAIL=security@example.com
 
-# Enterprise SAML 2.0 SSO (Microsoft Entra ID / Authentik)
+# Enterprise SAML 2.0 SSO, from the metadata of your identity provider
 SAML2_ENABLED=true
+SAML2_IDP_ENTITY_ID=https://sts.windows.net/<tenant-id>/
+SAML2_IDP_SSO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
+SAML2_IDP_SLO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
+SAML2_IDP_SIGNING_CERT_PEM=-----BEGIN CERTIFICATE-----\n<base64>\n-----END CERTIFICATE-----
 SAML2_REQUIRE_MAPPED_ROLE=true
 SAML2_ALLOW_IDP_INITIATED=false
+
+# Your primary domain. It is never blocked or published, and the analysis notices who imitates it.
+DEFENDER_PROTECTED_DOMAIN=example.com
 
 # Kasm Workspaces CE Developer API (Settings -> Developers -> Add API Key)
 KASM_ENABLED=true
@@ -70,6 +85,27 @@ docker compose up -d --build
 # (Kasm setup wizard on :3000, Kasm UI/API on :8443)
 docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 ```
+
+### Trusting the certificate of Kasm
+
+NineLives only talks to a Kasm server whose certificate it can verify, and there is no setting to skip the check. A new Kasm server, also the one of the overlay, has signed its certificate itself, so every launch fails with `502`. Give Kasm a certificate that your organisation trusts, or save the certificate (or the one of your own authority) in a folder and name the folder in `docker-compose.override.yml`:
+
+```bash
+mkdir -p certs
+openssl s_client -connect kasm.example.com:443 -servername kasm.example.com </dev/null | openssl x509 > certs/kasm.crt
+openssl x509 -in certs/kasm.crt -noout -subject -ext subjectAltName -fingerprint -sha256   # compare it with the server
+```
+
+```yaml
+services:
+  ninelives-api:
+    environment:
+      SSL_CERT_DIR: /etc/ssl/certs:/certs
+    volumes:
+      - ./certs:/certs:ro
+```
+
+The name in `KASM_BASE_URL` must be one of those in the certificate. With several `-f` options, Compose does not read the override file by itself: add `-f docker-compose.override.yml`.
 
 ::: warning Upgrading a stack that already runs `docker-proxy`
 Compose does not stop a service that moved into a profile, so the old proxy would keep running on the network it shares with Cyberbro. Remove it once, before `docker compose up`:
@@ -102,6 +138,7 @@ dotnet test NineLives.slnx --configuration Release
 #     Case Inspector Drawer, and Admin Workspace Quarantine)
 cd tests/e2e
 npm ci
+npx playwright install chromium
 npm run typecheck
 npx playwright test
 
@@ -116,17 +153,19 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 
 ## Verifying Your Deployment
 
-After startup, verify the health and audit-chain readiness endpoints:
+After startup, verify the health and audit-chain readiness endpoints. In production, only Caddy is published, so use your own address. The development stack answers at `http://localhost:8080`.
 
 ```bash
+base=https://soar.example.com
+
 # Check liveness, Native AOT status, and active detonation provider
-curl -s http://localhost:8080/healthz | jq
+curl -s "$base/healthz" | jq
 
 # Verify SHA-256 hash-chain integrity (returns 200 when intact, 503 on tamper)
-curl -s http://localhost:8080/readyz | jq
+curl -s "$base/readyz" | jq
 
 # Download SAML 2.0 Service Provider Metadata XML for Entra ID / IdP import
-curl -s http://localhost:8080/saml/metadata
+curl -s "$base/saml/metadata"
 ```
 
 See the complete **[Configuration & Environment Variable Reference](/reference/configuration)** for every supported setting across `Security`, `Saml2`, `Kasm`, `Neko`, `Cyberbro`, `Sentinel`, and `Storage`.

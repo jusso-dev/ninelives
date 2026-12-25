@@ -11,6 +11,9 @@ An existing database is read as it is. Going back to the version before was test
 - **Set `DEFENDER_PROTECTED_DOMAIN` to your own domain, even without Defender.** The analysis now also uses it to notice sites, senders and links that imitate your organisation, and to tell your file servers from others. Hunts in Defender leave your own sites out; before, they found everybody who had opened one.
 - **`/metrics` needs an API key or a session with `audit:read`.** The Compose stack already required it. Elsewhere, give Prometheus a key, or set `Security__RequireAuthForMetrics=false` if nobody else can reach the port.
 - **Your threat intelligence keys now reach Cyberbro.** They had names that it does not read, so its engines answered without them or not at all. Its requests also go through the egress proxy now. `CYBERBRO_URLHAUS_API_KEY` is not used any more.
+- **The Kasm overlay publishes Kasm on `8443:8443`.** The old mapping `8443:443` did not reach it. NineLives also has to [trust the certificate of Kasm](docs-site/getting-started/quickstart.md#trusting-the-certificate-of-kasm).
+- **The development stack listens on this computer only.** It has a sign-in without a password.
+- **If you used the firewall commands from the architecture page, replace them.** They left the direct way out of a chamber open. Restoring a protected backup and running the Sentinel playbooks need a step that the documentation left out, too.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
 - **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.
 - **`Cyberbro__DefaultEngines` and `Security__TrustedProxyCidrs` replace the defaults.** Before, your entries were added to them, so a service that you left out still got your indicators. If you set either, name everything that you need.
@@ -27,7 +30,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Links to addresses inside a network are no longer published,** exported or offered for blocking. They are the same in every organisation.
 - **Less is flagged:** ordinary programs, documents, signed files and login pages.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
-- Each part of the risk is explained in `reasons`.
+- What added to the risk is explained: detection rules in `matchedRules`, everything else in `reasons`.
 
 ### API
 

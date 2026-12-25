@@ -64,6 +64,10 @@ services:
       Security__RequireAuthForMetrics: "true"
       Security__EnableDevBootstrapAuth: "false"
       Security__RateLimitRequestsPerMinute: "180"
+      # Scoped automation API key, disabled while the secret is empty
+      Security__ApiKeys__0__Name: "${SOAR_API_KEY_NAME:-sentinel-soar}"
+      Security__ApiKeys__0__Secret: "${SOAR_API_KEY_SECRET:-}"
+      Security__ApiKeys__0__Roles__0: "SoarAutomation"
       # Enterprise SAML 2.0 SSO (BlakID / Authentik Provider #3)
       Saml2__Enabled: "true"
       Saml2__EntityId: "${SAML2_ENTITY_ID:-https://homelab.tail073805.ts.net:8490/api/auth/saml/metadata}"
@@ -75,6 +79,9 @@ services:
       Saml2__IdpSloUrl: "${SAML2_IDP_SLO_URL:-}"
       Saml2__IdpSigningCertificatesPem__0: "${SAML2_IDP_CERT_PEM:?Set BlakID public X.509 cert PEM in .env}"
       Saml2__IdpSigningCertificatesPem__1: "${SAML2_IDP_CERT_PEM_NEXT:-}"
+      # Everybody whom the identity provider lets in gets the default role. For more than a homelab of your own, set
+      # SAML2_REQUIRE_MAPPED_ROLE=true, which refuses people without one of the groups below.
+      Saml2__RequireMappedRole: "${SAML2_REQUIRE_MAPPED_ROLE:-false}"
       Saml2__DefaultRole: "${SAML2_DEFAULT_ROLE:-PlatformAdmin}"
       Saml2__GroupToRoleMap__admins: "PlatformAdmin"
       Saml2__GroupToRoleMap__soc_operators: "DetonationOperator"
@@ -116,6 +123,23 @@ services:
       Sentinel__Enabled: "${SENTINEL_ENABLED:-false}"
       Sentinel__WebhookHmacSecret: "${SENTINEL_WEBHOOK_HMAC_SECRET:-}"
       Sentinel__PublicPortalBaseUrl: "https://homelab.tail073805.ts.net:8490"
+      Sentinel__RequireWebhookTimestamp: "${SENTINEL_REQUIRE_WEBHOOK_TIMESTAMP:-true}"
+      Sentinel__TriageTimeoutSeconds: "${SENTINEL_TRIAGE_TIMEOUT_SECONDS:-75}"
+      Sentinel__TenantId: "${SENTINEL_TENANT_ID:-}"
+      Sentinel__ClientId: "${SENTINEL_CLIENT_ID:-}"
+      Sentinel__ClientSecret: "${SENTINEL_CLIENT_SECRET:-}"
+      Sentinel__UseManagedIdentity: "${SENTINEL_USE_MANAGED_IDENTITY:-false}"
+      Sentinel__SubscriptionId: "${SENTINEL_SUBSCRIPTION_ID:-}"
+      Sentinel__ResourceGroupName: "${SENTINEL_RESOURCE_GROUP:-}"
+      Sentinel__WorkspaceName: "${SENTINEL_WORKSPACE_NAME:-}"
+      Sentinel__DcrImmutableId: "${SENTINEL_DCR_IMMUTABLE_ID:-}"
+      Sentinel__DceEndpoint: "${SENTINEL_DCE_ENDPOINT:-}"
+      Sentinel__AuditStreamName: "${SENTINEL_AUDIT_STREAM_NAME:-Custom-NineLivesAudit_CL}"
+      # Microsoft Defender XDR, and your own domains
+      Defender__Enabled: "${DEFENDER_ENABLED:-false}"
+      Defender__HuntLookbackDays: "${DEFENDER_HUNT_LOOKBACK_DAYS:-30}"
+      Defender__IndicatorExpiryDays: "${DEFENDER_INDICATOR_EXPIRY_DAYS:-30}"
+      Defender__ProtectedDomains__0: "${DEFENDER_PROTECTED_DOMAIN:-}"
       # Storage
       Storage__SqliteConnectionString: "Data Source=/data/ninelives.db;Cache=Shared"
       Storage__AuditLogExportPath: "/data/audit.jsonl"

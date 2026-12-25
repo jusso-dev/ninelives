@@ -6,12 +6,12 @@
   label="Role:"
 />
 
-**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 19 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **four exclusive administrative & containment capabilities**:
+**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 19 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **four exclusive capabilities**:
 
 1. **Workspace Quarantine & Bulk Containment (`chambers:quarantine`)**
 2. **Enterprise RBAC & Entra ID Governance Matrix (`admin:rbac_read`)**
 3. **On-Demand Sentinel DCR Audit Ledger Shipping (`admin:audit_ship`)**
-4. **Direct Human Access to Sentinel Ingest (`sentinel:ingest`)**
+4. **Blocking Indicators in Microsoft Defender (`defender:block`)**
 
 ## Workspace Screenshots (`PlatformAdmin`)
 
@@ -54,15 +54,15 @@ Navigate to **Governance → Access Control** (`#rbacCard`, backed by `GET /api/
 - Use the live search bar (`#rbacFilter`) to filter roles, Entra ID App Role values, descriptions, or specific permissions (e.g., type `quarantine` or `sentinel` to see exactly which roles hold matching permissions).
 
 ### 3. On-Demand Azure Monitor DCR Audit Shipping (`admin:audit_ship`)
-Trigger an immediate batch upload of SHA-256 hash-chained audit entries to Microsoft Sentinel's custom `NineLivesAudit_CL` table via Azure Monitor Logs Ingestion API:
+Send every SHA-256 hash-chained audit entry that Sentinel does not have yet to Microsoft Sentinel's custom `NineLivesAudit_CL` table via Azure Monitor Logs Ingestion API:
 
 ```bash
-curl -sS -X POST "https://soar.example.com/api/v1/audit/ship-sentinel?limit=200" \
+curl -sS -X POST "https://soar.example.com/api/v1/audit/ship-sentinel" \
   -H "X-Requested-With: NineLives" \
   -b cookies.txt | jq
 ```
 
-Returns `{ "shipped": "true", "entryCount": "200" }` when `Sentinel:Enabled=true` and `DceEndpoint`/`DcrImmutableId` are configured.
+Returns `{ "shipped": "true", "entryCount": "200" }`, with both values as text, when `Sentinel:Enabled=true` and `DceEndpoint`/`DcrImmutableId` are configured.
 
 ### 4. Multi-Group Union & Unrestricted Triage/Detonation
 `PlatformAdmin` users can also perform every action available to `SocViewer`, `SocAnalyst`, and `DetonationOperator`, plus directly invoke `POST /api/v1/sentinel/incidents/ingest` for testing or emergency manual replay without needing an HMAC signature.

@@ -1,4 +1,4 @@
-| `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** / **Medium** | +25 / +15 | The display name or domain names a brand, or shows another address, that the message does not come from, or the domain differs from yours in one letter. Medium when it differs from a brand in one letter or contains the name of your organisation (`contoso-portal.com`). |
+# Static Malware & Artefact Analysis
 
 <RoleBadges
   :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
@@ -37,7 +37,7 @@ NineLives reads the email the way its recipient sees it:
 | Rule ID | Rule Name | Severity | Weight | What It Means |
 | :--- | :--- | :---: | :---: | :--- |
 | `NL-MAIL-001` | `Email_Sender_Forged` | **High** | +25 | DMARC or Microsoft's composite authentication failed. A failed SPF check without the others is `Email_Sender_Not_Confirmed` (**Medium**, +15). |
-| `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** | +25 | The display name or domain names a brand, or shows another address, that the message does not come from |
+| `NL-MAIL-002` | `Email_Sender_Imitates_Someone` | **High** / **Medium** | +25 / +15 | The display name or domain names a brand, or shows another address, that the message does not come from, or the domain differs from yours in one letter. When it only differs from a brand in one letter or contains the name of your organisation (`contoso-portal.com`), it is `Email_Sender_Resembles_Someone` (**Medium**). |
 | `NL-MAIL-003` | `Email_Link_Shows_Another_Site` | **High** / **Medium** | +25 / +15 | The text of a link names one site and the link opens another. High when the named site is a well-known platform or a page of your organisation (`Defender__ProtectedDomains` or the domain of the recipients). Your home page alone is Medium, because signatures name it. So are your own emails that pass DMARC and your own sites on platforms such as SharePoint. For a link that Mimecast has replaced, the result is Unknown, because it tells only the domain behind it. Links in rich text documents are checked, too. |
 | `NL-MAIL-004` | `Email_Replies_Go_Elsewhere` | **Low** | +5 | Replies go to another domain |
 | `NL-MAIL-005` | `Email_Attaches_Script_Or_Shortcut` | **High** | +25 | An attachment is a script, shortcut, HTML application or settings file that does something as soon as it is opened, also on a Mac or a phone (`.command`, `.terminal`, `.mobileconfig`) |

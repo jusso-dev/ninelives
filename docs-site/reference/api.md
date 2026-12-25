@@ -3,9 +3,15 @@
 Every endpoint is documented below along with its exact required permission, allowed roles, HTTP status codes, and payload contracts.
 
 ::: info Authentication & CSRF Headers
-- **Browser / Cookie Sessions**: Include `X-Requested-With: NineLives` on all state-changing (`POST`/`PUT`/`DELETE`) requests (`TM-04`).
+- **Browser / Cookie Sessions**: Include `X-Requested-With: NineLives` on all state-changing (`POST`/`PUT`/`PATCH`/`DELETE`) requests (`TM-04`).
 - **Scoped Automation Keys**: Include `X-Api-Key: <secret>`.
 - **Sentinel Webhooks**: Include `X-NineLives-Timestamp` and `X-NineLives-Signature: sha256=<hex>`.
+:::
+
+::: info Errors & Limits
+- Every error has the body `{ error, message, correlationId, caseId? }`. `error` is stable, `message` is for people. `caseId` names a case that was stored before something failed, so that you do not create it again.
+- Every endpoint can answer `400` (a parameter or body that cannot be read), `413` (more than 8 MB, or 1 MB without credentials; samples have their own limit), `415` (a body that is not JSON) and `429`. After `429`, wait for the seconds in `Retry-After`. `X-RateLimit-Limit` and `X-RateLimit-Remaining` are in every answer.
+- `502` means that Kasm or Cyberbro could not be reached.
 :::
 
 ## Health, Readiness & Observability
@@ -43,16 +49,16 @@ Every endpoint is documented below along with its exact required permission, all
 | `GET /api/v1/cases/{caseId}` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns complete `InvestigationCase` dossier including IoCs, phishing telemetry, artefact analyses, Cyberbro report, and linked chambers. |
 | `GET /api/v1/cases/queue` | `cases:read` | All 5 roles | `200 OK`, `400`, `401`, `403` | Filters and searches every case. Returns `{ cases, total, verdictCounts }`, where each case is a summary with an `indicatorCount`. Get the whole case by its ID. Parameters: `status` (`active`, `Open`, `InProgress`, `Closed` or `all`), `assignedTo` (`me`, `none` or an address), `verdict`, `q` (title, IDs, people and indicators, defanged or not), `sort` (`urgent` for unassigned and highest risk first, otherwise latest change first), `limit` (`1–200`) and `offset`. |
 | `PATCH /api/v1/cases/{caseId}` | `cases:update` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `400`, `401`, `403`, `404`, `409` | Changes any of `{ status, assignedTo, severity, classification, comment }` and records it in the timeline. An empty `assignedTo` clears the assignee. `Closed` requires a `classification` (`TruePositive`, `BenignPositive`, `FalsePositive` or `Undetermined`) and a `comment`. A `comment` alone adds a note. Send `expectedActivityCount` to get `409` instead of overwriting a change you have not seen. |
-| `POST /api/v1/cases` | `cases:create` *(or `chambers:launch` when `launchDetonationChamber: true`)* | `SocAnalyst`+ *(or `DetonationOperator`+ with chamber)* | `201 Created`, `400`, `401`, `403` | Creates case, extracts/defangs IoCs, runs optional URL inspection, Cyberbro enrichment, and chamber launch. |
-| `POST /api/v1/inspect/url` | `inspect:url` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403`, `404` | Standalone SSRF-guarded redirect chain, DNS, TLS cert, and punycode phishing inspection (`{ url, caseId? }`). With a `caseId`, which also requires `cases:update`, the result is added to the case. |
-| `POST /api/v1/enrich/cyberbro` | `enrich:cyberbro` | `SocAnalyst`+ | `200 OK`, `401`, `403`, `404` | Extracts IoCs from `{ rawText, caseId?, engines? }` and queries the air-gapped Cyberbro CTI engine. With a `caseId`, which also requires `cases:update`, the answers are added to the case and its verdict. |
-| `GET /cyberbro` *(+ pass-through routes)* | `enrich:cyberbro` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403`, `502` | RBAC-gated reverse proxy to Cyberbro interactive workbench (`/cyberbro`, `/analyze`, `/results/{id}`, `/graph/{id}`, `/export/{id}`, `/history`, `/stats`). |
-| `POST /api/v1/artifacts/analyze` | `artifacts:analyze` | `SocAnalyst`+ | `200 OK`, `400`, `401`, `403`, `413`, `503` | In-memory static malware analysis up to 25 MiB (`{ fileName, contentBase64, password?, caseId?, runCyberbroHashLookup }`). The password opens a protected file and is not stored. |
+| `POST /api/v1/cases` | `cases:create` *(or `chambers:launch` when `launchDetonationChamber: true`)* | `SocAnalyst`+, `SoarAutomation` *(or `DetonationOperator`+, `SoarAutomation` with chamber)* | `201 Created`, `400`, `401`, `403`, `502` | Creates case, extracts/defangs IoCs, inspects up to 10 links, asks Cyberbro, and launches a chamber. Body: `{ title, rawInput?, targetUrl?, severity?, runPhishingInspection = true, runCyberbro = true, launchDetonationChamber = false, browserProfile = "Firefox", chamberTtlMinutes? }`. When only the launch fails, the case is stored and the error has its `caseId`. |
+| `POST /api/v1/inspect/url` | `inspect:url` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `400`, `401`, `403`, `404` | Standalone SSRF-guarded redirect chain, DNS, TLS cert, and punycode phishing inspection (`{ url, caseId? }`). With a `caseId`, which also requires `cases:update`, the result is added to the case. |
+| `POST /api/v1/enrich/cyberbro` | `enrich:cyberbro` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `401`, `403`, `404` | Extracts IoCs from `{ rawText, caseId?, engines? }` and queries Cyberbro. With a `caseId`, which also requires `cases:update`, the answers are added to the case and its verdict. |
+| `GET /cyberbro` *(+ pass-through routes)* | `enrich:cyberbro` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `400`, `401`, `403`, `502` | RBAC-gated reverse proxy to Cyberbro interactive workbench (`/cyberbro`, `/analyze`, `/results/{id}`, `/graph/{id}`, `/export/{id}`, `/history`, `/stats`). |
+| `POST /api/v1/artifacts/analyze` | `artifacts:analyze` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `400`, `401`, `403`, `404`, `413`, `503` | In-memory static malware analysis up to 25 MiB (`{ fileName, contentBase64, password?, caseId?, runCyberbroHashLookup = true, runPhishingInspection = true }`). With the last one, the links of an email are opened. The password opens a protected file and is not stored. |
 | `GET /api/v1/cases/{caseId}/export/stix` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Downloads the case as a STIX 2.1 bundle with indicators and ATT&CK techniques. Indicators are included only for `Malicious` and `Suspicious` verdicts, and follow the [same rules](/integrations/sentinel-soar#which-indicators-are-published) as threat intelligence. |
 
 ## Microsoft Defender XDR
 
-Return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`.
+Hunting and blocking return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`. The options for blocking can always be read.
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -66,20 +72,20 @@ Return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`.
 | :--- | :--- | :--- | :--- | :--- |
 | `GET /api/v1/chambers?activeOnly=false&limit=200` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403` | Lists chambers, active ones first, then the newest. Without `limit`, returns every chamber ever launched. |
 | `GET /api/v1/chambers/{chamberId}` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns full `DetonationChamber` record including quarantine metadata. |
-| `POST /api/v1/chambers/launch` | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `201 Created`, `400`, `401`, `403` | Provisions a Kasm CE (or legacy Neko) browser session (`{ caseId, targetUrl?, sampleSha256?, browserProfile, ttlMinutes? }`). |
+| `POST /api/v1/chambers/launch` | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `201 Created`, `400`, `401`, `403`, `502` | Provisions a Kasm CE (or legacy Neko) browser session (`{ caseId, targetUrl?, sampleSha256?, browserProfile, ttlMinutes? }`). |
 | `POST /api/v1/chambers/{chamberId}/token` | `chambers:access` | `DetonationOperator`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404`, **`423 Locked`** | Mints short-lived AES-256-GCM ephemeral chamber token (max 5m or TTL), sets chamber cookie, preserves Kasm `#/connect/kasm/...` fragment. Returns **`423 Locked`** when quarantined. |
 | `GET /api/v1/chambers/{chamberId}/authorize` | Chamber Token OR `chambers:access` | `DetonationOperator`, `PlatformAdmin`, valid chamber token | `200 OK`, `401`, `403`, `404` | Caddy/WAF `forward_auth` verification endpoint (accepts `?token=`, `X-NineLives-Chamber-Token`, chamber cookie, or operator session). Returns **`403 Forbidden`** when quarantined or expired. |
 | `POST /api/v1/chambers/{chamberId}/quarantine` | `chambers:quarantine` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404`, `409` | Immediately quarantines a `Running` workspace (`{ reason?, terminateUpstreamSession? }`), locks analyst access (`423`/`403`), and logs `chamber.quarantine`. |
 | `POST /api/v1/chambers/{chamberId}/release` | `chambers:quarantine` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404`, `409` | Releases a `Quarantined` workspace back to `Running` (`{ reason? }`) if TTL has not expired, logging `chamber.quarantine.released`. |
-| `POST /api/v1/chambers/{chamberId}/burn` | `chambers:burn` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404` | Immediately destroys the Kasm CE session (`destroy_kasm`, `force: true`) or legacy container (`{ reason? }`) and logs `chamber.burn`. |
+| `POST /api/v1/chambers/{chamberId}/burn` | `chambers:burn` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404`, `502` | Immediately destroys the Kasm CE session (`destroy_kasm`, `force: true`) or legacy container (`{ reason? }`) and logs `chamber.burn`. |
 
 ## Microsoft Sentinel SOAR & Audit Ledger
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST /api/v1/sentinel/incidents/ingest` | Valid HMAC-SHA256 OR `sentinel:ingest` | Sentinel Playbook (HMAC), `SoarAutomation`, `PlatformAdmin` | `200 OK`, `400`, `401`, `403` | Ingests Sentinel Incident webhook, runs automated triage/enrichment/optional detonation, and optionally writes back comments & STIX TI. Rejects replayed HMAC signatures (`401`, `TM-05`). |
-| `POST /api/v1/sentinel/cases/{caseId}/writeback` | `sentinel:writeback` | `SocAnalyst`+ | `200 OK`, `401`, `403`, `404` | Posts a summary comment to the incident, publishes indicators that Sentinel does not have yet, and logs `sentinel.writeback`. |
-| `GET /api/v1/audit?limit=100&q=&outcome=&afterSequenceId=` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Returns the newest matching entries (`limit` `1–1000`), `totalMatching`, and the `chainHealth` summary. `q` searches every field of the whole ledger. With `afterSequenceId` it returns the entries after that one, oldest first, and ignores the filters. |
+| `POST /api/v1/sentinel/cases/{caseId}/writeback` | `sentinel:writeback` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `401`, `403`, `404` | Posts a summary comment to the incident, publishes indicators that Sentinel does not have yet, and logs `sentinel.writeback`. Check `succeeded`: it is `false` in a `200` when Sentinel is off or refused something. |
+| `GET /api/v1/audit?limit=100&q=&outcome=&afterSequenceId=` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Returns the newest matching entries (`limit` `1–1000`), `totalMatching`, and the `chainHealth` summary. `q` searches the actor, role, address, action, resource, outcome and details in the whole ledger. With `afterSequenceId` it returns the entries after that one, oldest first, and ignores the filters. |
 | `GET /api/v1/audit/verify` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Cryptographically re-verifies every row in the SHA-256 audit hash chain. |
 | `GET /api/v1/audit/export/cef?limit=500&afterSequenceId=` | `audit:export` | `SocAnalyst`, `DetonationOperator`, `PlatformAdmin` | `200 OK` (`text/plain`), `401`, `403` | Exports up to 5,000 audit entries in ArcSight / Sentinel CEF v0 format and logs `audit.export`. Without `afterSequenceId` it returns the newest. To page through the whole ledger, start at `0` and pass back the `X-NineLives-Last-Sequence-Id` response header. `complete=true` returns the whole ledger as a file instead, ending with the entry for the export itself. |
-| `POST /api/v1/audit/ship-sentinel` | `admin:audit_ship` | **`PlatformAdmin` only** | `200 OK`, `401`, `403` | Sends every entry Sentinel does not have yet now, instead of within a minute. Returns `shipped` and `entryCount`. |
+| `POST /api/v1/audit/ship-sentinel` | `admin:audit_ship` | **`PlatformAdmin` only** | `200 OK`, `401`, `403` | Sends every entry Sentinel does not have yet now, instead of within a minute. Returns `{ "shipped": "true", "entryCount": "200" }`, with both values as text. |

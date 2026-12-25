@@ -38,12 +38,12 @@ Click **`Run Step 1: Load & Triage Sample`** (`#demoNextBtn`):
 ### Step 2 of 3 — Launch Live Threat Intel Preview
 Click **`Run Step 2: Open Live Preview`**:
 - Loads the resulting Cyberbro analysis report (`/results/{analysisId}` when an analysis ID was returned, or `/cyberbro` root) directly inside the embedded **Live Threat Intel** iframe (`#cyberbroFrame`).
-- Smoothly scrolls to `#cyberbroCard` and logs `cyberbro.live_ui.open` in the audit ledger.
+- Smoothly scrolls to `#cyberbroCard`. Opening the start page `/cyberbro` logs `cyberbro.live_ui.open` in the audit ledger; opening a report does not.
 - Advances the tracker to Step 3.
 
 ### Step 3 of 3 — Review Case & Audit Trail
 Click **`Jump to Audit Log`**:
-- Scrolls directly to the **Audit Ledger** (`#auditCard`) so you can verify that `case.create`, `cyberbro.enrich`, and `cyberbro.live_ui.open` were appended and cryptographically SHA-256 hash-chained.
+- Scrolls directly to the **Audit Ledger** (`#auditCard`) so you can verify that `case.create` was appended and cryptographically SHA-256 hash-chained. The lookup of the new case is part of that entry.
 
 ## Additional Demo Controls
 

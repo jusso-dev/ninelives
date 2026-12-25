@@ -34,7 +34,7 @@ Active cases are ordered by unassigned, highest risk, severity, then oldest, so 
 - **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number below it (e.g., `CASE-20261218-93BAB8C9`). On a phone, the number is shown only in the open case.
 - **Source**: Origin (`Manual`, `SampleUpload`, or `MicrosoftSentinel`).
 - **Verdict**: Colour-coded semantic pill (`Malicious` red, `Suspicious` amber, `Benign` green, `Unknown` neutral).
-- **Risk Score**: Inline progress meter (`0/100` to `100/100`: red ≥ 70, amber ≥ 35, neutral < 35).
+- **Risk Score**: Inline progress meter (`0/100` to `100/100`: red ≥ 60, amber ≥ 25, neutral below, like the verdict).
 - **Status** and **Assignee**: Where the case stands and who is working on it.
 - **IoCs**: Total count of extracted and carved indicators attached to the case.
 - **Created (UTC)**: Formatted UTC timestamp with full ISO-8601 tooltip on hover.
@@ -60,6 +60,7 @@ Answers three questions in order: is this malicious, why, and what was not check
 - **Metadata Grid**: Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.
 - **Contextual Action Bar**:
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
+  - **Export STIX 2.1** *(all roles)*: Saves the case with its indicators and ATT&CK techniques as a STIX bundle.
   - **Open Live Threat Intel Report** *(requires `enrich:cyberbro` + existing Cyberbro report)*: Closes the drawer, loads `/results/{analysisId}` in the embedded Live Threat Intel frame, and scrolls to `#cyberbroCard`.
   - **Write Back to Sentinel** *(requires `sentinel:writeback` + `sentinelIncidentId`)*: Invokes `POST /api/v1/sentinel/cases/{caseId}/writeback` to post a sanitised Markdown summary comment to the Microsoft Sentinel Incident and upload confirmed STIX 2.1 Threat Intelligence indicators, then refreshes the audit ledger (`sentinel.writeback`).
 

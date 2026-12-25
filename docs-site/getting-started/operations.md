@@ -24,7 +24,31 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 
 ## Monitoring
 
-`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken. `/metrics` needs an API key or session with `audit:read`.
+`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken. `/metrics` needs `audit:read`.
+
+Give Prometheus a key of its own with the role `SocViewer`, which can only read. Add it in `docker-compose.override.yml`:
+
+```yaml
+services:
+  ninelives-api:
+    environment:
+      Security__ApiKeys__1__Name: prometheus
+      Security__ApiKeys__1__Secret: ${PROMETHEUS_API_KEY:?Generate it with openssl rand -hex 32}
+      Security__ApiKeys__1__Roles__0: SocViewer
+```
+
+The key goes into the header `X-Api-Key`. `Authorization: Bearer` is only for sessions.
+
+```yaml
+scrape_configs:
+  - job_name: ninelives
+    scheme: https
+    static_configs:
+      - targets: ["soar.example.com"]
+    http_headers:
+      X-Api-Key:
+        files: ["/etc/prometheus/ninelives-api-key"]
+```
 
 | Metric | Alert when | Meaning |
 | :--- | :--- | :--- |
@@ -67,6 +91,8 @@ The file contains case evidence and the names of your users. Encrypt it, and res
 ```bash
 docker compose stop ninelives-api
 docker cp /srv/backups/ninelives-20261224.db ninelives-api:/data/restore.db
+# NineLives runs as user 1654, which cannot read a protected file of another user
+docker run --rm -v ninelives_ninelives_data:/data alpine chown 1654:1654 /data/restore.db
 docker compose run --rm --no-deps ninelives-api --restore /data/restore.db
 docker compose start ninelives-api
 ```

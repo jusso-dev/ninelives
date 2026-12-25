@@ -9,10 +9,10 @@ NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**
 | NineLives Role | Entra ID App Role Value | Granted Permissions | Recommended Entra ID Security Group |
 | :--- | :--- | :--- | :--- |
 | `SocViewer` | `NineLives.SocViewer` | `cases:read`, `chambers:read`, `audit:read` | `SG-NineLives-SocViewer` |
-| `SocAnalyst` | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
+| `SocAnalyst` | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
 | `DetonationOperator` | `NineLives.DetonationOperator` | `SocAnalyst` + `chambers:launch`, `chambers:access`, `chambers:burn` | `SG-NineLives-DetonationOperator` |
-| `SoarAutomation` | `NineLives.SoarAutomation` | `cases:read`, `cases:create`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `chambers:read`, `chambers:launch`, `chambers:burn`, `audit:read`, `sentinel:ingest`, `sentinel:writeback` | *(Assigned via HMAC + Scoped API Key or Workload App Role)* |
-| `PlatformAdmin` | `NineLives.PlatformAdmin` | All 18 permissions (including `chambers:quarantine` workspace containment and release, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`, and full detonation control) | `SG-NineLives-PlatformAdmin` |
+| `SoarAutomation` | `NineLives.SoarAutomation` | `cases:read`, `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `chambers:read`, `chambers:launch`, `chambers:burn`, `audit:read`, `sentinel:ingest`, `sentinel:writeback` | *(Assigned via HMAC + Scoped API Key or Workload App Role)* |
+| `PlatformAdmin` | `NineLives.PlatformAdmin` | All 19 permissions (including `defender:block`, `chambers:quarantine` workspace containment and release, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`, and full detonation control) | `SG-NineLives-PlatformAdmin` |
 
 When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives computes the **deduplicated union** of all assigned roles and their resolved permissions.
 
@@ -129,9 +129,9 @@ services:
    SAML2_IDP_SIGNING_CERT_PEM_NEXT=<new certificate>
    ```
    In `docker-compose.homelab.yml` the variables are `SAML2_IDP_CERT_PEM` and `SAML2_IDP_CERT_PEM_NEXT`.
-3. Restart `ninelives-api` so both certificates are trusted simultaneously.
+3. Run `docker compose up -d ninelives-api`, so that both certificates are trusted. `docker compose restart` does not read `.env` again.
 4. Activate the new signing certificate in Entra ID and test SSO login.
-5. Move the new certificate to `SAML2_IDP_SIGNING_CERT_PEM`, clear `SAML2_IDP_SIGNING_CERT_PEM_NEXT`, and restart `ninelives-api`.
+5. Move the new certificate to `SAML2_IDP_SIGNING_CERT_PEM`, clear `SAML2_IDP_SIGNING_CERT_PEM_NEXT`, and run `docker compose up -d ninelives-api` again.
 
 ## 5. Local Development Testing with `test-saml-idp`
 

@@ -6,7 +6,7 @@
   label="Role:"
 />
 
-**`SocViewer`** (Entra ID App Role: `NineLives.SocViewer` · Recommended Security Group: `SG-NineLives-SocViewer`) is NineLives' strict **read-only** oversight role designed for SOC managers, compliance auditors, executive observers, and onboarding analysts who need visibility into investigations, active sandboxes, and the hash-chained audit trail without any mutation, detonation, or export privileges.
+**`SocViewer`** (Entra ID App Role: `NineLives.SocViewer` · Recommended Security Group: `SG-NineLives-SocViewer`) is NineLives' strict **read-only** oversight role designed for SOC managers, compliance auditors, executive observers, and onboarding analysts who need visibility into investigations, active sandboxes, and the hash-chained audit trail without any mutation or detonation privileges. The ledger cannot be exported, but a case that a viewer can read can also be saved as a STIX bundle.
 
 ## Workspace Screenshot (`SocViewer`)
 

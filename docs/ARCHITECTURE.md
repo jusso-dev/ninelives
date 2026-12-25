@@ -22,7 +22,7 @@ For the full STRIDE Threat Model, Data Flow Inventory (`DF-01` to `DF-12`), and 
 | **TB-1: Analysts & Identity** | **Microsoft Entra ID** | Enterprise SAML 2.0 Identity Provider with Conditional Access, MFA, pinned X.509 signing certificates, and Security Group GUID -> RBAC role mapping (`SocViewer`, `SocAnalyst`, `DetonationOperator`, `PlatformAdmin`). |
 | **TB-2: Ingress & WAF Edge** | **Azure Front Door Premium / Application Gateway WAF v2** | TLS 1.3 termination, OWASP CRS 3.2 WAF in Prevention mode, chamber `forward_auth` token gate (`/api/v1/chambers/{id}/authorize`), HSTS/CSP enforcement, and `TrustedProxyCidrs` real client IP propagation over **Azure Private Link**. |
 | **TB-3: Control Plane Subnet (`10.219.1.0/24`)** | **Azure Container Apps / AKS**, **Managed Identity**, **Azure Container Registry (ACR)** | Runs `NineLives.Api` (~30 MB `.NET 11 Native AOT` chiseled non-root UID `1654`, zero shell, zero JIT, `read_only: true`, `cap_drop: [ALL]`). Pulls signed images from private ACR and authenticates passwordlessly via Managed Identity. |
-| **TB-4: Secrets, Data & CTI Plane (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, **Azure Database for PostgreSQL / Encrypted Azure Files**, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, SAML certs, and CTI API keys in Key Vault with zero public network access. Hosts **Cyberbro** on an isolated internal subnet (`10.219.4.0/28`) unreachable from detonation chambers (`TM-02`). |
+| **TB-4: Secrets, Data & CTI Plane (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, **Encrypted Azure Files** or a managed disk for SQLite, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, SAML certs, and CTI API keys in Key Vault with zero public network access. Hosts **Cyberbro** on an isolated internal subnet (`10.219.4.0/28`) unreachable from detonation chambers (`TM-02`). |
 | **TB-5: Isolated Detonation Subnet (`10.219.3.0/24`)** | **Kasm Workspaces Community Edition (Primary)** or **Legacy `m1k1o/neko` Chambers**, **Azure Route Table (UDR)**, **Azure Firewall / Squid Egress Proxy** | Provisions disposable Firefox, Chromium/Brave, and Tor Browser sessions via Kasm CE Developer API (`request_kasm`, `get_kasm_status`, `destroy_kasm`, streamed over HTTPS/KasmVNC with TTL auto-reaper) and enforces `PlatformAdmin` workspace quarantine controls (`POST /api/v1/chambers/{id}/quarantine` and `/release`). Optional legacy Docker/`m1k1o/neko` mode (`Kasm:Enabled=false`) enforces `CapDrop=ALL`, 2 GiB RAM, 2 vCPU, 512 PIDs, `Dns=["127.0.0.1"]` sinkhole, and Docker `pause` on quarantine. NSGs deny east-west traffic; UDR `0.0.0.0/0` forces egress through Azure Firewall / Squid blocking RFC1918, `169.254.169.254` IMDS, Tailnet, and `10.219.0.0/16`. |
 | **TB-6: SOAR & SIEM Plane** | **Microsoft Sentinel**, **Azure Logic Apps**, **Azure Monitor (DCE/DCR)**, **Log Analytics Workspace** | Logic Apps (`NineLives-AutoTriage-Phishing`, `NineLives-Malware-Detonation`) trigger timestamped HMAC-SHA256 single-use webhooks (`TM-05`). NineLives posts sanitised Markdown incident comments (`TM-06`), STIX 2.1 Threat Intelligence, and tamper-evident `NineLivesAudit_CL` logs via DCE/DCR. |
 
@@ -78,20 +78,25 @@ flowchart TB
 ### Segmented Docker Networks (`10.219.0.0/16`)
 | Network | Subnet | Mode | Attached Services | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `ninelives_frontend_net` | `10.219.1.0/24` | Bridge | `caddy`, `ninelives-api` | TLS 1.3 ingress, `forward_auth` chamber verification, and trusted reverse-proxy headers. |
+| `ninelives_frontend_net` | `10.219.1.0/28` | Bridge | `caddy`, `ninelives-api` | TLS 1.3 ingress, `forward_auth` chamber verification, and trusted reverse-proxy headers. |
 | `ninelives_internal_net` | `10.219.2.0/28` | `internal: true` (No Egress) | `ninelives-api`, `cyberbro` | How the API reaches Cyberbro, which has no authentication of its own. |
 | `ninelives_docker_api_net` | `10.219.5.0/28` | `internal: true` (No Egress) | `ninelives-api`, `docker-proxy` | Docker lifecycle API for the legacy Neko backend (`EXEC=0`, `IMAGES=0`, `VOLUMES=0`, `SECRETS=0`). The proxy only runs with `--profile neko`. Creating containers is root-equivalent on the host, so no other service may join. |
-| `ninelives_detonation_net` | `10.219.3.0/24` | Isolated Bridge | `caddy`, `egress-proxy`, `ninelives-chm-*` | Untrusted browser detonation zone. Zero route to `internal_net` or `cti_egress_net`. |
+| `ninelives_detonation_net` | `10.219.3.0/26` | Isolated Bridge | `caddy`, `egress-proxy`, `ninelives-chm-*` | Untrusted browser detonation zone. Zero route to `internal_net` or `cti_egress_net`. |
 | `ninelives_cti_egress_net` | `10.219.4.0/28` | Isolated CTI Bridge | `cyberbro`, `egress-proxy` | Dedicated subnet for unauthenticated Cyberbro (`TM-02`), preventing lateral movement from detonation chambers while permitting audited CTI lookups. |
 
 ### Production Host Firewall Hardening (`DOCKER-USER`)
-Even though legacy Neko chambers receive `HTTP_PROXY=http://egress-proxy:3128`, `HTTPS_PROXY=http://egress-proxy:3128`, and `Dns=["127.0.0.1"]` sinkhole (`TM-03`), sophisticated malware may attempt raw IP sockets bypassing proxy environment variables. On production Linux hosts, enforce egress containment in the `DOCKER-USER` iptables chain so only `egress-proxy` can initiate outbound connections from `ninelives_detonation_net`:
+Even though legacy Neko chambers receive `HTTP_PROXY=http://egress-proxy:3128`, `HTTPS_PROXY=http://egress-proxy:3128`, and `Dns=["127.0.0.1"]` sinkhole (`TM-03`), sophisticated malware may attempt raw IP sockets bypassing proxy environment variables. On production Linux hosts, these rules in the `DOCKER-USER` chain let only `egress-proxy` (and Caddy, for its certificates) open connections from `ninelives_detonation_net`. They concern the legacy Neko chambers; for Kasm, restrict the network of the Kasm host.
 
 ```bash
-# Example production egress lock-down (adjust bridge interface name from `docker network inspect`)
-# Allow established WebRTC/HTTP replies and Squid proxy traffic; drop arbitrary private/IMDS/Tailnet outbound.
-iptables -I DOCKER-USER -i br-<detonation_net_id> -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-iptables -I DOCKER-USER -i br-<detonation_net_id> -d 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10 -j DROP
+# Run as root after the stack has started, and again whenever the networks are created anew
+bridge="br-$(docker network inspect ninelives_detonation_net --format '{{slice .Id 0 12}}')"
+address() { docker inspect "$1" --format '{{(index .NetworkSettings.Networks "ninelives_detonation_net").IPAddress}}'; }
+
+# Each command puts its rule in front of the earlier ones, so the one that drops everything comes first here
+iptables -I DOCKER-USER -i "$bridge" ! -o "$bridge" -j DROP
+iptables -I DOCKER-USER -i "$bridge" -s "$(address ninelives-egress-proxy)" -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -s "$(address ninelives-caddy)" -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 ```
 
 ## 3. End-to-End Detonation & Admin Quarantine Lifecycle
@@ -118,7 +123,7 @@ sequenceDiagram
     KM->>KS: Provision disposable browser container & KasmVNC stream
     A->>KM: Poll POST /api/public/get_kasm_status until operational_status=running
     A->>A: Append SHA-256 hash-chained audit entry & save case in SQLite
-    A-->>S: Write back sanitised Incident Comment + STIX TI Indicators + Session URL
+    A-->>S: Write back sanitised Incident Comment + STIX TI Indicators + Link to the Case
     A-->>S: Ship AuditEntry batch to NineLivesAudit_CL via DCR
 
     Note over A,R: Optional PlatformAdmin Quarantine: POST /api/v1/chambers/{id}/quarantine locks /token (423) and /authorize (403) while holding for review
@@ -134,8 +139,8 @@ NineLives is cleanly partitioned across four .NET 11 projects (`NineLives.slnx`)
 
 | Project | Responsibilities |
 | :--- | :--- |
-| `NineLives.Core` | Domain models (`InvestigationCase`, `DetonationChamber`, `ChamberStatus.Quarantined`, `AuditEntry`), API contracts, strongly typed configuration (`NineLivesOptions`), service interfaces, and source-generated `System.Text.Json` context (`NineLivesJsonContext`). |
-| `NineLives.Security` | AOT-native SAML 2.0 Service Provider (`ExclusiveXmlCanonicalizer`, `XmlDsigVerifier`), AES-256-GCM session and chamber tokens, single-use replay-protected `SentinelHmacValidator`, `CsrfOriginValidationMiddleware`, `ISsrfGuard`, phishing pre-flight inspector, static YARA-style artefact analyser, IOC extractor/defanger, and SHA-256 audit hash chain. |
+| `NineLives.Core` | Domain models (`InvestigationCase`, `DetonationChamber`, `ChamberStatus.Quarantined`, `AuditEntry`), API contracts, strongly typed configuration (`NineLivesOptions`), service interfaces, `SsrfGuard`, the phishing inspector, the static analyser of files and emails, the IOC extractor, the SHA-256 audit hash chain, and source-generated `System.Text.Json` context (`NineLivesJsonContext`). |
+| `NineLives.Security` | AOT-native SAML 2.0 Service Provider (`ExclusiveXmlCanonicalizer`, `XmlDsigVerifier`), AES-256-GCM session and chamber tokens, single-use replay-protected `SentinelHmacValidator`, `CsrfOriginValidationMiddleware`, request limits, and security headers. |
 | `NineLives.Orchestrator` | Primary `KasmChamberOrchestrator` (Kasm Workspaces CE Developer API: `get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`, plus admin quarantine and release workflows), optional legacy `NekoChamberOrchestrator` (Docker Engine HTTP API v1.47 over `docker-proxy`, including container pause/unpause during quarantine), `ChamberReaperService` background TTL reaper, `CyberbroClient`, sanitised `SentinelSoarClient` (Comments, STIX TI, DCR audit export), and `SqliteAuditAndCaseStore`. |
 | `NineLives.Api` | Minimal API endpoints (including `/api/v1/chambers/{chamberId}/authorize`, `/quarantine`, `/release`, RBAC-gated `/cyberbro` live preview proxy, and auth-gated `/metrics`), RBAC authorisation policies, CIDR-validated `GetClientIp()`, security headers middleware, rate limiting, and the embedded Confluence/ServiceNow-style enterprise security operations portal UI compiled into a single Native AOT executable. |
 

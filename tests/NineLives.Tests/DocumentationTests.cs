@@ -1,0 +1,73 @@
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using NineLives.Core.Configuration;
+using NineLives.Core.Models;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>Lists in the documentation are copies of something in the code, and copies grow old without anybody noticing.</summary>
+public sealed partial class DocumentationTests
+{
+    private static readonly string Root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", ".."));
+
+    [Fact]
+    public void EverySetting_IsInTheReference()
+    {
+        var reference = Read("docs-site/reference/configuration.md");
+        var settings = new[]
+        {
+            typeof(NineLivesSecurityOptions).GetProperties(), typeof(Saml2Options).GetProperties(), typeof(KasmOptions).GetProperties(), typeof(NekoOptions).GetProperties(),
+            typeof(CyberbroOptions).GetProperties(), typeof(SentinelOptions).GetProperties(), typeof(DefenderOptions).GetProperties(), typeof(StorageOptions).GetProperties()
+        }.SelectMany(properties => properties).Where(p => p.SetMethod is not null).Select(p => p.Name).ToList();
+
+        Assert.InRange(settings.Count, 80, 200);
+        Assert.DoesNotContain(settings, name => !Regex.IsMatch(reference, $"(?<![A-Za-z]){name}(?![A-Za-z])"));
+    }
+
+    /// <summary>Somebody who filters the ledger or writes a rule for it needs to know what can be in there.</summary>
+    [Fact]
+    public void EveryActionOfTheLedger_IsInTheCatalogue()
+    {
+        var catalogue = Read("docs-site/actions/audit-and-compliance.md");
+        var actions = Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .SelectMany(file => ActionName().Matches(File.ReadAllText(file))).Select(m => m.Groups[1].Value).Distinct().ToList();
+
+        Assert.InRange(actions.Count, 25, 100);
+        Assert.DoesNotContain(actions, action => !catalogue.Contains($"`{action}`", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void NumbersOfPermissions_AreRight()
+    {
+        var roles = Read("docs-site/roles/index.md");
+
+        Assert.Contains($"**{NineLivesPermissions.All.Count} granular permissions**", roles);
+        Assert.All(NineLivesRoles.All, role => Assert.Matches($@"\*\*\[{role}\][^\n]*\| \*\*{NineLivesRbacPolicy.GetRolePermissions(role).Count}\*\* \|", roles));
+        Assert.All(NineLivesPermissions.All, permission => Assert.Contains($"'{permission}'", Read("docs-site/.vitepress/theme/components/RolePermissionMatrix.vue")));
+    }
+
+    [Fact]
+    public void EveryRule_IsExplained()
+    {
+        var page = Read("docs-site/actions/artifact-analysis.md");
+        var source = Read("src/NineLives.Core/Services/StaticArtifactAnalyzer.cs") + Read("src/NineLives.Core/Services/StaticArtifactAnalyzer.Email.cs");
+        var rules = RuleId().Matches(source).Select(m => m.Value).Distinct().ToList();
+
+        Assert.StartsWith("# ", page);
+        Assert.InRange(rules.Count, 40, 100);
+        Assert.DoesNotContain(rules, rule => !page.Contains($"| `{rule}` |", StringComparison.Ordinal));
+        Assert.Contains($"**{rules.Count(r => r.StartsWith("NL-YARA", StringComparison.Ordinal))} Built-In YARA-Style", page);
+    }
+
+    [GeneratedRegex(@"""((?:platform|auth|saml|case|phishing|cyberbro|sample|chamber|audit|sentinel|defender)(?:\.[a-z_]+)+)""", RegexOptions.CultureInvariant)]
+    private static partial Regex ActionName();
+
+    [GeneratedRegex("NL-(?:YARA|MAIL)-[0-9]{3}", RegexOptions.CultureInvariant)]
+    private static partial Regex RuleId();
+
+    private static string Read(string path) => File.ReadAllText(Path.Combine(Root, path));
+
+    private static string ThisFile([CallerFilePath] string path = "") => path;
+}

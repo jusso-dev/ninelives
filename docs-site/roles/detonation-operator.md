@@ -6,7 +6,7 @@
   label="Role:"
 />
 
-**`DetonationOperator`** (Entra ID App Role: `NineLives.DetonationOperator` · Recommended Security Group: `SG-NineLives-DetonationOperator`) is NineLives' full operational SOC responder role. It combines **all 9 `SocAnalyst` permissions** with **3 interactive detonation chamber lifecycle permissions** (`chambers:launch`, `chambers:access`, `chambers:burn`) to provision, interactively browse inside, and destroy disposable **Kasm Workspaces CE** (or legacy Neko) browser sandboxes.
+**`DetonationOperator`** (Entra ID App Role: `NineLives.DetonationOperator` · Recommended Security Group: `SG-NineLives-DetonationOperator`) is NineLives' full operational SOC responder role. It combines **all 11 `SocAnalyst` permissions** with **3 interactive detonation chamber lifecycle permissions** (`chambers:launch`, `chambers:access`, `chambers:burn`) to provision, interactively browse inside, and destroy disposable **Kasm Workspaces CE** (or legacy Neko) browser sandboxes.
 
 ## Workspace Screenshot (`DetonationOperator`)
 

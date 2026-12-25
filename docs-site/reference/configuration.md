@@ -16,17 +16,17 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `SessionTtlMinutes` | `480` | Authenticated user session lifetime in minutes (clamped `5–1440`, default 8 hours). |
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
 | `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
-| `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). |
+| `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. |
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |
-| `RateLimitRequestsPerMinute` | `120` | Per-client-IP API rate limit window. |
+| `RateLimitRequestsPerMinute` | `120` | Requests per minute, for each signed-in user or API key, and for each address without one. |
 | `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. To raise it, also raise `max_size` in the Caddyfile to at least one and a half times this size, and give the container at least 60 times this size as memory. All other requests are limited to 8 MB, or 1 MB without credentials. |
 
 ## `Saml2` (`Saml2Options`)
 
 | Config Key (`Saml2__*`) | Default | Description |
 | :--- | :--- | :--- |
-| `Enabled` | `true` | Enables SAML 2.0 Service Provider endpoints (`/saml/login`, `/saml/acs`, `/saml/metadata`, `/saml/slo`). |
+| `Enabled` | `true` | Accepts SAML 2.0 sign-ins. When `false`, `/saml/login` and `/saml/acs` answer `503`. |
 | `EntityId` | `https://ninelives.local/saml/metadata` | SAML SP Entity ID registered in Entra ID / IdP. |
 | `AssertionConsumerServiceUrl` | `https://ninelives.local/saml/acs` | SAML ACS Reply URL. |
 | `SingleLogoutUrl` | `https://ninelives.local/saml/slo` | SAML Single Logout URL. |
@@ -38,6 +38,7 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 | `AuthnRequestTtlMinutes` | `10` | Expiry window for pending SP-initiated `InResponseTo` request IDs. |
 | `AllowIdpInitiated` | `false` | Keep `false` in production to enforce SP-initiated `InResponseTo` correlation. |
 | `RequireSameBrowser` | `true` | Accepts a sign-in response only in the browser that started the sign-in. Needs HTTPS, so it has no effect when `Security:RequireHttpsCookies` is `false`. |
+| `RoleAttributeNames__0` *(list)* | 6 names | Attributes of the assertion that hold groups or roles. The names that Entra ID and most providers use are built in, and yours are added to them. |
 | `RequireMappedRole` | `false` *(code default)* / `true` *(production Compose)* | Fail closed (`401`) if a SAML user matches zero `GroupToRoleMap`, `AppRolePrefix`, or direct role claims. |
 | `AppRolePrefix` | `NineLives.` | Prefix stripped from Entra ID App Role claims (e.g., `NineLives.DetonationOperator`). |
 | `DefaultRole` | `SocViewer` | Fallback role used only when `RequireMappedRole=false`. |
@@ -64,6 +65,7 @@ NineLives binds strongly typed configuration sections defined in `NineLivesOptio
 Used only when `Kasm__Enabled=false`:
 - `DockerApiBaseUrl` (`http://docker-proxy:2375`), `NetworkName` (`ninelives_detonation_net`), `EgressProxyUrl` (`http://egress-proxy:3128`)
 - `FirefoxImage`, `ChromiumImage`, `TorImage` (`ghcr.io/m1k1o/neko/*`)
+- `PublicBaseUrl` (`https://ninelives.local/chambers`), `WebRtcNat1To1` (`127.0.0.1`, the address that browsers use for the video), `DefaultTtlMinutes` (`15`), `MaxTtlMinutes` (`60`)
 - `UdpPortPoolStart` (`52000`), `UdpPortPoolEnd` (`52199`), `UdpPortsPerChamber` (`10`)
 - Hard resource caps: `ContainerMemoryLimitBytes` (2 GiB), `ContainerNanoCpus` (2 vCPU), `ContainerPidsLimit` (512), `ShmSizeBytes` (2 GiB), `MaxConcurrentChambers` (`10`), `DryRunMode` (`false`).
 
@@ -72,9 +74,9 @@ Used only when `Kasm__Enabled=false`:
 | Config Key (`Cyberbro__*`) | Default | Description |
 | :--- | :--- | :--- |
 | `Enabled` | `true` | Enables Cyberbro CTI enrichment and the RBAC-gated `/cyberbro` live workbench proxy. |
-| `BaseUrl` | `http://cyberbro:5000` | Internal air-gapped Cyberbro endpoint on `ninelives_cti_egress_net`. |
+| `BaseUrl` | `http://cyberbro:5000` | Cyberbro on `ninelives_internal_net`, which only NineLives and Cyberbro join. |
 | `PollIntervalMs` / `TimeoutSeconds` | `1000` / `45` | Analysis polling cadence and request timeout. |
-| `DefaultEngines` | 8 engines | `reverse_dns`, `rdap_whois`, `ipquery`, `threatfox`, `virustotal`, `abuseipdb`, `google_safe_browsing`, `mde`. |
+| `DefaultEngines` | 8 engines | `reverse_dns`, `rdap_whois`, `ipquery`, `threatfox`, `virustotal`, `abuseipdb`, `google_safe_browsing`, `mde`. A list of your own replaces this one, so an engine that you leave out gets no indicators. |
 
 ## `Sentinel` (`SentinelOptions`) & `Storage` (`StorageOptions`)
 

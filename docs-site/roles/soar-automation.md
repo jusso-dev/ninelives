@@ -32,7 +32,7 @@ An automated SOAR playbook or compromised Logic App API key should **never** be 
 
 ## Authentication Modes for `SoarAutomation`
 
-`SoarAutomation` workloads authenticate using either (or both, for defence in depth):
+`SoarAutomation` workloads authenticate in one of two ways. Use one of them. With a valid API key, the signature is not checked, so sending both does not make a request safer:
 
 ### 1. Timestamped HMAC-SHA256 Webhook Signatures (clients that can sign)
 Logic Apps has no HMAC function, so the shipped playbooks use the API key below. Signed calls to `POST /api/v1/sentinel/incidents/ingest` include:
@@ -77,7 +77,6 @@ curl -sS -X POST "https://soar.example.com/api/v1/sentinel/incidents/ingest" \
   -H "Content-Type: application/json" \
   -H "X-NineLives-Timestamp: ${TS}" \
   -H "X-NineLives-Signature: ${SIG}" \
-  -H "X-Api-Key: ${SOAR_API_KEY_SECRET}" \
   -d "$BODY" | jq
 ```
 

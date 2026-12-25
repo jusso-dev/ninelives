@@ -50,25 +50,32 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout ended a session. |
 | **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
+| **Auth / Session** | `auth.permission.denied` | `Denied` | A signed-in user or API key asked for something that the role does not allow. |
+| **Auth / Session** | `auth.api_key.rejected` | `Denied` | A request came with an API key that is not known. |
 | **Cases & Triage** | `case.create` | `Success` | New `InvestigationCase` created manually or via Sentinel ingest. |
 | **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed. |
-| **Phishing** | `phishing.inspect` | `Success` | Standalone or case pre-flight URL inspection completed. |
-| **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback). |
-| **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro CTI sidecar. |
-| **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened RBAC-gated `/cyberbro` live workbench. |
+| **Cases & Triage** | `case.export.stix` | `Success` | A case was saved as a STIX bundle. |
+| **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
+| **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), also in a case, an uploaded email or a Sentinel incident (up to 10 for each). |
+| **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro with `POST /api/v1/enrich/cyberbro`. The lookup of a new case is part of `case.create`. |
+| **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
 | **Chambers** | `chamber.launch` | `Success` / `Failed` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned, or Kasm accepted the session and it did not start. |
+| **Chambers** | `chamber.launch.blocked_ssrf` | `Denied` | A chamber was asked to open an address inside a network. |
 | **Chambers** | `chamber.access_token.issued` | `Success` | Short-lived AES-256-GCM chamber token minted (`Open Chamber`). |
 | **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
 | **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |
-| **Quarantine** | `chamber.quarantine` | `Success` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). |
+| **Quarantine** | `chamber.quarantine` | `Success` / `Degraded` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). |
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
-| **Chambers** | `chamber.burn` | `Success` | Chamber destroyed via `Burn Life` or automatic TTL reaper. |
+| **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. |
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
+| **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |
+| **Defender** | `defender.indicator.block` | `Success` / `Partial` / `Failed` | Indicators were blocked on managed devices. |
+| **Sentinel SOAR** | `sentinel.incident.ingest` | `Success` | An incident arrived and was triaged. |
 | **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
 | **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
 
-Some actions can be caused by anyone who reaches the server: `saml.authn_request.issued`, `saml.acs.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. The ledger is never emptied, so a flood of them is recorded in part. The first 20 of a kind from one network in an hour are recorded, then number 100, 1,000 and so on, and the entry names its number. The access log of the reverse proxy has every request.
+Some actions can be caused by anyone who reaches the server: `saml.authn_request.issued`, `saml.acs.rejected`, `auth.api_key.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. The same goes for `auth.permission.denied`, which a script can repeat. The ledger is never emptied, so a flood of them is recorded in part. The first 20 of a kind from one network or user in an hour are recorded, then number 100, 1,000 and so on, and the entry names its number. The access log of the reverse proxy has every request.
 
 ## Continuous Shipping to Microsoft Sentinel
 

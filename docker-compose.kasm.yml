@@ -7,7 +7,10 @@
 # - Uses LinuxServer's Kasm Workspaces Community Edition DinD container so you
 #   can bootstrap a complete Kasm CE server on a single Docker host.
 # - First-time Kasm setup wizard runs on https://<host>:3000; once configured,
-#   Kasm serves workspaces on https://<host>:8443 (mapped to container :443).
+#   Kasm serves workspaces on https://<host>:8443. The image needs the same port inside and outside.
+# - Set KASM_BASE_URL=https://kasm:8443 and KASM_PUBLIC_BASE_URL=https://<host>:8443 in your `.env`.
+# - Its certificate is self-signed, so NineLives has to be told to trust it. See "Trusting the certificate of Kasm" in
+#   docs-site/getting-started/quickstart.md.
 # - Create a Developer API key in Kasm UI (Settings -> Developers -> Add API Key)
 #   and set KASM_API_KEY / KASM_API_KEY_SECRET in your `.env`.
 # ==============================================================================
@@ -21,8 +24,9 @@ services:
     environment:
       KASM_PORT: "8443"
     ports:
-      - "3000:3000"
-      - "8443:443"
+      # The wizard sets the administrator's password, so only this computer reaches it
+      - "127.0.0.1:3000:3000"
+      - "8443:8443"
     volumes:
       - kasm_opt:/opt
       - kasm_profiles:/profiles
