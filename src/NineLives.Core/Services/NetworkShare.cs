@@ -35,6 +35,9 @@ internal static partial class NetworkShare
                 : server.Contains('.', StringComparison.Ordinal) && !InternalSuffixes.Any(suffix => server.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))));
     }
 
+    /// <summary>True when the address begins with what can be the name of a server, and not with a pattern of a search.</summary>
+    public static bool IsServerName(string address) => ServerName().IsMatch(ServerOf(address, isPage: false));
+
     /// <summary>Lists the files on computers outside the organisation.</summary>
     /// <returns>True when there is a file on any other computer.</returns>
     public static bool Add(IEnumerable<string> addresses, IReadOnlyCollection<string> ownDomains, StringBuilder listing, bool isPage = false)
@@ -113,6 +116,9 @@ internal static partial class NetworkShare
 
     [GeneratedRegex(@"^[^\\/\s""'<>|]+", RegexOptions.CultureInvariant)]
     private static partial Regex Server();
+
+    [GeneratedRegex(@"^[\p{L}\p{N}\-_]+(?:\.[\p{L}\p{N}\-_]+)*\.?(?:@\w+)*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ServerName();
 
     /// <summary>The long form, in which Windows does not check the rest.</summary>
     [GeneratedRegex(@"^[?.][\\/]+UNC[\\/]+([^\\/\s""'<>|]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

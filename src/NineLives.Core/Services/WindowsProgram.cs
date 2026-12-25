@@ -26,7 +26,8 @@ internal static partial class WindowsProgram
     [GeneratedRegex(@"^(?:cmd|command|powershell|powershell_ise|pwsh|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|bitsadmin|curl|conhost|forfiles|ftp|wmic|hh|msbuild|installutil|schtasks|bash|wsl|ssh|scp|python[w3]?|node|pcalua|cmstp|regasm|regsvcs|odbcconf|msdt|finger|tar|expand|control|scriptrunner|syncappvpublishingserver|%comspec%)(?:\.exe)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Name();
 
-    [GeneratedRegex(@"(?:^|[\\/""'&|;(=,]|\bstart\s|\bcall\s)\s{0,20}(?:(?:cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|bitsadmin|conhost|forfiles|wmic|msbuild|installutil|schtasks|pcalua|cmstp|regasm|regsvcs|odbcconf|msdt|scriptrunner)(?:\.exe)?|curl\.exe|curl\s+-|%comspec%)(?=$|[\s""'&|;,)/])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[\\/""'&|;(=,]|\bstart\s|\bcall\s)\s{0,20}(?:(?:cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|bitsadmin|conhost|forfiles|wmic|msbuild|installutil|schtasks|pcalua|cmstp|regasm|regsvcs|odbcconf|msdt|scriptrunner|vssadmin)(?:\.exe)?|curl\.exe|%comspec%)(?=$|[\s""'&|;,)/])" +
+        @"|(?:^|[\\/""'&|;(=,]|\bstart\s|\bcall\s)\s{0,20}(?:curl\s+(?:-|https?:)|(?:ftp|ssh)(?:\.exe)?\s+-|reg(?:\.exe)?\s+(?:add|import)\s|tar(?:\.exe)?\s+-?x|finger(?:\.exe)?\s+\S{1,100}@)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InCommand();
 
     [GeneratedRegex(@"[\w%)~]\.(?:exe|com|scr|pif|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|dll|msi|msc|lnk)(?=$|[\s""',;)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

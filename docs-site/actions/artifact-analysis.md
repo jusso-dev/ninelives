@@ -83,13 +83,13 @@ Every upload passes through five deterministic in-memory analysis stages:
    - Keeps up to 2,000 indicators of each type and 10,000 for one upload. The case says so when there were more.
    - In compressed data, such as archives and pictures, only complete URLs count, because random bytes often look like a short domain.
    - Carved network indicators (URLs or IP addresses) add **+10 risk points**. XML schemas and certificate authorities, which almost every file names, are left out.
-5. **26 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`. The case lists every rule and every other reason that counted under **Why This Verdict**. An address in a file adds 10 points, which says little on its own, so it is only listed next to another reason.
+5. **28 Built-In YARA-Style Heuristic Rules**: Evaluates all rules below and sums severity weights (`Critical: +35`, `High: +25`, `Medium: +15`, `Low: +5`), clamped to `0–100`. The case lists every rule and every other reason that counted under **Why This Verdict**. An address in a file adds 10 points, which says little on its own, so it is only listed next to another reason.
 
 ::: info Benign means that everything was read
-A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. It also applies to files that are not opened, such as compressed files in RAR archives, disk images in the UDF format and OneNote sections from the web, to file types that are not known, and to programs, which are only searched for known patterns. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.
+A file that could only be read in part is **Unknown**, not Benign, unless what was read is already suspicious. That applies to encrypted files, damaged archives, text files above 4 MB and anything beyond the limits above. It also applies to files that are not opened, such as compressed files in RAR archives, disk images in the UDF format and OneNote sections from the web, to file types that are not known, and to programs, which are only searched for known patterns. Scripts in Python, PHP and other languages than those of Windows and the Unix shell count as programs. A script that uses a file on another computer, arranges a later start or runs a program from a temporary folder is **Unknown**, too, because that is not in the file. The case lists the reason under **Not Checked**, and does not become Benign because of another file or a lookup.
 :::
 
-## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-026`)
+## Complete Built-In YARA-Style Rule Pack (`NL-YARA-001` – `NL-YARA-028`)
 
 | Rule ID | Rule Name | Severity | Weight | Detection Scope |
 | :--- | :--- | :---: | :---: | :--- |
@@ -119,6 +119,8 @@ A file that could only be read in part is **Unknown**, not Benign, unless what w
 | `NL-YARA-024` | `Remote_Desktop_Gets_The_Drives` | **High** | +25 | `.rdp` files that connect to a computer outside your organisation and share the drives with it |
 | `NL-YARA-025` | `Registry_File_Starts_A_Program` | **High** | +25 | `.reg` files that start a program, for example after a restart, or switch off a protection |
 | `NL-YARA-026` | `Link_Starts_A_Tool_Of_Windows` | **High** | +25 | Links with `search-ms:`, `ms-msdt:`, `ms-officecmd:` or `ms-appinstaller:` |
+| `NL-YARA-027` | `Script_Loads_And_Starts` | **High** / **Medium** | +25 / +15 | Scripts (`.bat`, `.ps1`, `.vbs`, `.js`, `.wsf`, `.hta`, `.sh`, macros) that fetch something and start it, such as `irm … \| iex` or `curl -o a.exe … && a.exe`, give a web address to a tool such as `regsvr32` or `msiexec`, contain a command in Base64, or start something with `forfiles`, `conhost` or WMI. Medium when `NL-YARA-001` or `NL-YARA-002` already counts for it. |
+| `NL-YARA-028` | `PDF_Starts_A_Program` | **High** | +25 | PDF files whose `/Launch` action names a program or script |
 
 ## Verdict Thresholds
 

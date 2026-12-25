@@ -9,6 +9,22 @@ namespace NineLives.Tests;
 /// <summary>What a PDF does when someone opens it, however it is written down in the file.</summary>
 public sealed class PdfAnalysisTests
 {
+    /// <summary>Readers warn before they start something, but the warning can say anything. Old catalogues open documents this way.</summary>
+    [Theory]
+    [InlineData("/S /Launch /Win << /F (cmd.exe) /P (/c calc) >>", true)]
+    [InlineData("/S /Launch /F (garden.exe)", true)]
+    [InlineData("/S /L#61unch /F << /Type /Filespec /F (tools\\\\garden.js) >>", true)]
+    [InlineData("/S /Launch /F (garden.pdf)", false)]
+    [InlineData("/S /GoToR /F (garden.exe.pdf)", false)]
+    public void PdfThatStartsAProgram_IsSuspicious(string action, bool startsProgram)
+    {
+        var pdf = $"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /OpenAction << {action} >> >>\nendobj\n2 0 obj\n(setup.exe)\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.pdf", System.Text.Encoding.ASCII.GetBytes(pdf));
+
+        Assert.Equal(startsProgram, result.MatchedRules.Any(r => r.RuleId == "NL-YARA-028"));
+        Assert.Equal(startsProgram, result.Verdict == ThreatVerdict.Suspicious);
+    }
+
     private const string Link = "https://portal-login.phish-test.sbs/verify?id=1";
 
     private readonly StaticArtifactAnalyzer _analyzer = new(new IocExtractor());

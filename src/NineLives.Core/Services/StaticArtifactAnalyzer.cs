@@ -36,6 +36,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const string VbScriptType = "VBScript";
     private const string BatchType = "Windows Batch Script";
     private const string ScriptFileType = "Windows Script File (XML)";
+    private const string ShellType = "POSIX Shell Script";
+    private const string LoadingScript = "NL-YARA-027";
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IReadOnlyList<StaticYaraRule> _rules;
@@ -238,10 +240,24 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var links = pageContents is null ? string.Empty : string.Join('\n', pageContents.Links.Select(l => l.Target).Distinct(StringComparer.Ordinal));
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
+        var script = $"{pdf.Script}{office.Script}";
+        // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
+        var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType or ScriptFileType;
+        var isScript = detectedType is JavaScriptType or PowerShellType or VbScriptType or BatchType or ScriptFileType;
+        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : isScript ? steps.Run(() => ScriptCommands.WithoutSignature(DecodeText(content)), pageText) : pageText;
+        var plainCode = isCode || isScript || script.Length > 0 || types.Contains(LnkType)
+            ? steps.Run(() => ScriptText.Read(code, isBatch: detectedType == BatchType || types.Contains(LnkType), isPowerShell: detectedType == PowerShellType), PlainScript.None with { IsComplete = false }) : PlainScript.None;
+        var isProgramText = isScript || detectedType == ShellType || office.Script.Length > 0 || (detectedType == HtmlType && extension == ".hta");
+        CommandsOfScript ReadCommands(string text) => !isProgramText || text.Length == 0 ? CommandsOfScript.None : steps.Run(() => ScriptCommands.Read(
+            text, hasPlainPaths: detectedType is BatchType or PowerShellType or VbScriptType, comment: detectedType switch { BatchType => "rem ", PowerShellType or ShellType => "#", VbScriptType => "'", _ => null }), CommandsOfScript.None);
+        var commands = ReadCommands(code);
+        var tidyCommands = ReadCommands(plainCode.Tidy);
+        var plainCommands = ReadCommands(plainCode.Text);
+
         // Whoever opens the file signs in to these computers. Its own file server is nothing unusual for an organisation, and
         // a link needs a click, so without a list of the own domains it only says that something was not read.
         var shares = new StringBuilder();
-        var listed = $"{archive.Listing}\n{office.Listing}";
+        var listed = $"{archive.Listing}\n{office.Listing}\n{commands.Listing}\n{tidyCommands.Listing}\n{plainCommands.Listing}";
         var linked = steps.Run(() => ListedAddresses(listed, OfficeText.LinkedAddress).Concat(office.Links.Select(l => l.Target)).Concat(NetworkShare.InText().Matches(pdf.Text).Select(m => m.Value)).Concat(pdf.Text.Split('\n').Where(line => line.StartsWith("//", StringComparison.Ordinal)))
             .Where(a => NetworkShare.IsExternal(a, budget.OwnDomains)).Concat((pageContents?.Links ?? []).Select(l => l.Target).Where(a => NetworkShare.IsExternal(a, budget.OwnDomains, isPage: true))).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), []);
         steps.Run(() => NetworkShare.Add((pageContents?.Shares ?? []).Concat(StyleSheet().Matches(pageText).Select(m => m.Groups[1].Value)), budget.OwnDomains, shares, isPage: true) |
@@ -258,13 +274,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             ArchiveFiles.Read(office.Files, budget), (files, type) => files.Concat(ArchiveFiles.Read(type, safeFileName, content, budget)));
 
         var contained = steps.Run(() => AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget), ([], [], string.Empty));
-        var script = $"{pdf.Script}{office.Script}";
-        // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
-        var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType or ScriptFileType;
-        var isScript = detectedType is JavaScriptType or PowerShellType or VbScriptType or BatchType or ScriptFileType;
-        var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : isScript ? DecodeText(content) : pageText;
-        var plainCode = isCode || isScript || script.Length > 0 || types.Contains(LnkType)
-            ? steps.Run(() => ScriptText.Read(code, isBatch: detectedType == BatchType || types.Contains(LnkType), isPowerShell: detectedType == PowerShellType), PlainScript.None with { IsComplete = false }) : PlainScript.None;
         var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code), new HiddenText(string.Empty, true));
         var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
@@ -290,7 +299,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.IndicatorsLeft -= carvedIocs.Count;
 
         // The rules about names in archives read the list of a ZIP file, which has names that cannot be unpacked as well
-        string[] searchable = [carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, shares.ToString(), links, pdf.Text, script, plainCode.Tidy, hidden.Text];
+        string[] searchable = [commands.Text == code ? string.Empty : commands.Text, commands.Listing, tidyCommands.Text, tidyCommands.Listing, carvedText, office.Text is null ? string.Empty : rawText, pageText == carvedText ? string.Empty : pageText, archive.Listing, contained.Listing, office.Listing, shares.ToString(), links, pdf.Text, script, plainCode.Tidy, hidden.Text];
 
         var matchedRules = new List<YaraRuleMatch>();
         var findings = new List<string>();
@@ -303,27 +312,27 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             reasons.Add(new RiskReason(points, finding));
         }
 
-        foreach (var match in steps.Run(() => EvaluateRules(types, safeFileName, searchable).Concat(CheckLinks(office.Links)).ToList(), []))
+        void AddMatches(List<YaraRuleMatch> matches)
         {
-            matchedRules.Add(match);
-            riskScore += ScoreOf(match.Severity);
-            findings.Add(Describe(match));
-        }
-
-        findings.AddRange(office.Notes);
-
-        // What is only there when the words are put together again was meant to stay unnoticed
-        var disguised = plainCode.Text.Length == 0 ? [] : steps.Run(() => EvaluateRules(types, safeFileName, plainCode.Text).ToList(), [])
-            .Where(m => matchedRules.All(known => known.RuleId != m.RuleId) || m.MatchedIndicators.Any(i => !searchable.Any(text => text.Contains(i, StringComparison.OrdinalIgnoreCase)))).ToList();
-        if (disguised.Count > 0)
-        {
-            foreach (var match in disguised.Where(m => matchedRules.All(known => known.RuleId != m.RuleId)))
+            // Two rules can be about the same command, which must not count twice as much
+            var isDownloader = matchedRules.Concat(matches).Any(m => m.RuleId is "NL-YARA-001" or "NL-YARA-002");
+            foreach (var match in matches.Select(m => m.RuleId == LoadingScript && isDownloader ? m with { Severity = "Medium" } : m))
             {
                 matchedRules.Add(match);
                 riskScore += ScoreOf(match.Severity);
                 findings.Add(Describe(match));
             }
+        }
 
+        AddMatches(steps.Run(() => EvaluateRules(types, safeFileName, searchable).Concat(CheckLinks(office.Links)).ToList(), []));
+        findings.AddRange(office.Notes);
+
+        // What is only there when the words are put together again was meant to stay unnoticed
+        var disguised = plainCode.Text.Length == 0 ? [] : steps.Run(() => EvaluateRules(types, safeFileName, plainCode.Text, plainCommands.Text, plainCommands.Listing).ToList(), [])
+            .Where(m => matchedRules.All(known => known.RuleId != m.RuleId) || m.RuleId != LoadingScript && m.MatchedIndicators.Any(i => !searchable.Any(text => text.Contains(i, StringComparison.OrdinalIgnoreCase)))).ToList();
+        if (disguised.Count > 0)
+        {
+            AddMatches(disguised.Where(m => matchedRules.All(known => known.RuleId != m.RuleId)).ToList());
             Count(15, $"The script breaks up words such as '{ArchiveInspector.Printable(disguised[0].MatchedIndicators[0])}', which keeps them from filters.");
         }
 
@@ -352,7 +361,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Count(25, $"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
-        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap }.OfType<string>());
+        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap }.OfType<string>());
         if (budget.OwnDomains.Count == 0 && linked.Count > 0)
         {
             findings.Add($"A link opens a file on another computer ('{ArchiveInspector.Printable(linked[0])}'), so what that is {AnalysisGap.Marker}.");
@@ -674,6 +683,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         "Windows PE Executable (MZ/PE)" or "Windows MZ Executable" or "Linux ELF Executable" or "macOS Mach-O Executable" or "Java Class File" => ProgramsAreNotRun,
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
+        "Plain Text" or HtmlType when OtherLanguage().IsMatch(fileName) => "The file is a program in a language that is only searched for known patterns, so what it does",
         _ => null
     };
 
@@ -1044,7 +1054,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 text.StartsWith("#!/bin/bash", StringComparison.Ordinal) ||
                 text.StartsWith("#!/usr/bin/env", StringComparison.Ordinal))
             {
-                return "POSIX Shell Script";
+                return ShellType;
             }
 
             return pdf > 0 ? PdfType : "Plain Text";
@@ -1060,6 +1070,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         ".bat" or ".cmd" => BatchType,
         ".vbs" or ".vbe" => VbScriptType,
         ".wsf" or ".wsc" or ".sct" => ScriptFileType,
+        ".sh" or ".bash" or ".zsh" or ".command" => ShellType,
         _ => null
     };
 
@@ -1076,7 +1087,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// a program or an archive that is called a text is not one.
     /// </summary>
     internal static bool StartsLikeAFile(ReadOnlySpan<byte> beginning) => !beginning.IsEmpty && DetectFileType(string.Empty, beginning)
-        is not ("Unknown Binary" or "Plain Text" or BatchType or "POSIX Shell Script" or ImageType or MediaType or FontType or HtmlType or SvgType
+        is not ("Unknown Binary" or "Plain Text" or BatchType or ShellType or ImageType or MediaType or FontType or HtmlType or SvgType
             or JavaScriptType or PowerShellType or VbScriptType or ScriptFileType or EmailType or CalendarType or ShortcutType or WebArchiveType);
 
     /// <summary>Returns null for anything but a page.</summary>
@@ -1535,8 +1546,38 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "A link does not open a page but a tool of Windows, which can show files of the attacker or install a program.",
             [],
             MinimumMatches: 1,
-            RegexPattern: ToolLinkRegex())
+            RegexPattern: ToolLinkRegex()),
+
+        new StaticYaraRule(
+            LoadingScript,
+            "Script_Loads_And_Starts",
+            "High",
+            "The script fetches something from another computer and runs it, or uses a tool of Windows to start something unnoticed.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: LoadingScriptRegex()),
+
+        new StaticYaraRule(
+            "NL-YARA-028",
+            "PDF_Starts_A_Program",
+            "High",
+            "The PDF starts a program.",
+            [],
+            MinimumMatches: 1,
+            RegexPattern: PdfLaunchRegex(),
+            OnlyForTypes: [PdfType])
     ];
+
+    [GeneratedRegex(@"^script loads: .+$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex LoadingScriptRegex();
+
+    /// <summary>The names and strings of the action follow its kind. Old catalogues open their other documents this way.</summary>
+    [GeneratedRegex(@"/Launch(?![\w\-])(?:(?!endobj).){0,1000}?(?:/Win(?![\w\-])|\.(?:exe|com|scr|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|msi|lnk|dll)\b)(?:(?!endobj).){0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex PdfLaunchRegex();
+
+    /// <summary>Programs as text that Windows, a server or another system runs.</summary>
+    [GeneratedRegex(@"\.(?:py|pyw|pl|rb|php[0-9]?|phtml|ahk|au3|lua|applescript|scpt|desktop|jspx?|aspx?|ashx|asmx|cgi|groovy|tcl|r)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OtherLanguage();
 
     /// <summary>The first element, after a declaration, comments and a document type. Pages contain drawings as well.</summary>
     [GeneratedRegex(@"\A\uFEFF?(?>\s+|<\?[^>]*>|<!--.*?-->|<![A-Za-z](?>[^>\[]*)(?:\[[^\]]*\][^>]*)?>)*<(?:\w+:)?(svg|html)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
@@ -1564,7 +1605,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private static partial Regex ExternalPartRegex();
 
     /// <summary>What marks a line for a rule says no more than the description of the rule.</summary>
-    [GeneratedRegex(@"^(?:archive entry|office field|shortcut command|shortcut to a file share|remote desktop gets the drives|registry command|external (?=\w+: ))(?:: )?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:archive entry|office field|shortcut command|shortcut to a file share|script loads|remote desktop gets the drives|registry command|external (?=\w+: ))(?:: )?", RegexOptions.CultureInvariant)]
     private static partial Regex LineLabel();
 
     [GeneratedRegex(@"^internal (?:attachedTemplate|oleObject|frame): ", RegexOptions.CultureInvariant | RegexOptions.Multiline)]

@@ -261,7 +261,7 @@ internal static partial class WindowsFile
     private static partial Regex SettingName();
 
     /// <summary>A picture or a text in a program does not start it, and Windows has screen savers of its own.</summary>
-    [GeneratedRegex(@"^[ \t]*(?:(?:Icon\w*|LocalizedResourceName|InfoTip|DisplayName|BrandImage|Logo)[ \t]*=[^\n]*|SCRNSAVE\.EXE[ \t]*=[ \t]*(?:(?:%SystemRoot%|%windir%|C:\\Windows)\\(?:system32|syswow64)\\)?[^\\/:%\n""]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*(?:(?:Icon\w*|LocalizedResourceName|InfoTip|DisplayName|BrandImage|Logo)[ \t]*=[^\n]*|SCRNSAVE\.EXE[ \t]*=[ \t]*(?:(?:%SystemRoot%|%windir%|C:\\Windows)\\(?:system32|syswow64)\\)?(?:[^\\/:%\s""]+\.scr)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex SettingWithoutProgram();
 
     /// <summary>What makes a text a page of its own, whatever its name is.</summary>

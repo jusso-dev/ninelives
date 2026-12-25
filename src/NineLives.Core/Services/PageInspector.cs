@@ -251,7 +251,7 @@ internal static partial class PageInspector
     [GeneratedRegex(@"\bwin(?:dows)?(?:<[^<>]{0,80}>|\s|&nbsp;|key|logo|button){0,8}(?:\+|and\b|&plus;|&#43;)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}R\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RunDialog();
 
-    [GeneratedRegex(@"\b(?:powershell|pwsh|mshta|msiexec|cmd(?:\.exe)?\s*/c|rundll32|conhost)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:powershell|pwsh|mshta|msiexec|cmd(?:\.exe)?\s*/c|rundll32|conhost|regsvr32|certutil|bitsadmin|wscript|cscript|forfiles|wmic|curl(?:\.exe)?\s|schtasks|explorer(?:\.exe)?\s|ssh(?:\.exe)?\s)|(?:Text|copy)[^\r\n]{0,300}\\\\\\\\\w", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CommandInterpreter();
 
     [GeneratedRegex(@"clipboard\s*\.\s*write|execCommand\s*\(\s*['""]copy|clipboardData", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
