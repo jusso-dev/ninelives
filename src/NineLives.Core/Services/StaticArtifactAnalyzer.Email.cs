@@ -114,6 +114,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add(richGap);
         }
 
+        budget.Passwords = [.. budget.Passwords.Concat(steps.Run(() => ArchivePasswords.FindIn($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}"), [])).Distinct(StringComparer.Ordinal)];
         var attachments = new List<StaticArtifactAnalysisResult>();
         var riskOfAttachments = 0;
         var analysed = 0;

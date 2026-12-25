@@ -74,6 +74,7 @@ internal static partial class LegacyOffice
         var files = new List<(string, Func<Stream>?)>();
         var isLocked = false;
         var hasOpened = false;
+        var wasUnlocked = false;
         var isUnderstood = false;
         var hasUnknownObject = false;
         var work = MaxMacroWork;
@@ -90,11 +91,13 @@ internal static partial class LegacyOffice
             {
                 ReadMacros(content, script, ref work);
                 var decrypted = (byte[]?)null;
+                var opensWithoutAsking = false;
                 switch (name.ToUpperInvariant())
                 {
                     case "WORKBOOK" or "BOOK":
                         isUnderstood = true;
-                        (var isEncrypted, decrypted) = ReadWorkbook(content, listing, budget);
+                        (var isEncrypted, decrypted) = ReadWorkbook(content, listing, budget, out opensWithoutAsking);
+                        wasUnlocked |= decrypted is not null && !opensWithoutAsking;
                         isLocked |= isEncrypted && decrypted is null;
                         break;
                     case "_VBA_PROJECT":
@@ -120,8 +123,9 @@ internal static partial class LegacyOffice
                         break;
                     case "ENCRYPTEDPACKAGE":
                         isUnderstood = true;
-                        var package = depth == 0 && storage["EncryptionInfo"] is { } info ? OfficeDecryption.DecryptPackage(info, content, budget) : null;
-                        hasOpened |= package is not null;
+                        var package = depth == 0 && storage["EncryptionInfo"] is { } info ? OfficeDecryption.DecryptPackage(info, content, budget, out opensWithoutAsking) : null;
+                        hasOpened |= opensWithoutAsking;
+                        wasUnlocked |= package is not null && !opensWithoutAsking;
                         isLocked |= package is null;
                         Add("decrypted document", package);
                         break;
@@ -145,7 +149,7 @@ internal static partial class LegacyOffice
                         break;
                 }
 
-                hasOpened |= decrypted is not null;
+                hasOpened |= decrypted is not null && opensWithoutAsking;
                 if (decrypted is not null || (isSearchedHere && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
                 {
                     textLength += content.Length;
@@ -178,7 +182,10 @@ internal static partial class LegacyOffice
             : isIncomplete ? $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
             : hasUnknownObject ? $"An object in the document is of a kind that is not known, so what it does {AnalysisGap.Marker}."
             : null;
-        return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap);
+        return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap)
+        {
+            Notes = wasUnlocked ? ["The document is protected with a password and was opened with one that the email names, or that is usual for samples."] : []
+        };
     }
 
     private const string OpensWithoutAsking = "The document is encrypted with the password that is built into Excel, which opens it without asking. That hides its content from scanners.";
@@ -259,12 +266,13 @@ internal static partial class LegacyOffice
         }
     }
 
-    private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing, AnalysisBudget budget)
+    private static (bool IsEncrypted, byte[]? Decrypted) ReadWorkbook(byte[] workbook, StringBuilder listing, AnalysisBudget budget, out bool opensWithoutAsking)
     {
+        opensWithoutAsking = false;
         var password = Records(workbook).TakeWhile(r => r.Type != EndOfFile).FirstOrDefault(r => r.Type == FilePassword);
         var content = password.Type == 0 ? workbook
             : OfficeDecryption.DecryptWorkbook(workbook, workbook.AsSpan(password.Start, password.Length), Records(workbook).Select(r =>
-                (r.Start, r.Length, r.Type is BeginOfFile or FilePassword or InterfaceHeader ? r.Length : r.Type == Sheet ? Math.Min(4, r.Length) : 0)));
+                (r.Start, r.Length, r.Type is BeginOfFile or FilePassword or InterfaceHeader ? r.Length : r.Type == Sheet ? Math.Min(4, r.Length) : 0)), budget, out opensWithoutAsking);
         if (content is not null)
         {
             const int kindOffset = 5;

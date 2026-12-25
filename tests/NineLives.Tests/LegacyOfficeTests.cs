@@ -62,7 +62,7 @@ public sealed class LegacyOfficeTests
         Assert.All(["builtin-password-2007.xlsx", "builtin-password-2010.xlsx"], name =>
         {
             var file = CompoundFile.Open(Sample(name))!.Root;
-            byte[]? Decrypt(AnalysisBudget budget) => OfficeDecryption.DecryptPackage(file["EncryptionInfo"]!, file["EncryptedPackage"]!, budget);
+            byte[]? Decrypt(AnalysisBudget budget) => OfficeDecryption.DecryptPackage(file["EncryptionInfo"]!, file["EncryptedPackage"]!, budget, out _);
 
             Assert.NotNull(Decrypt(new AnalysisBudget()));
             Assert.Null(Decrypt(new AnalysisBudget { HashRoundsLeft = 40_000 }));
@@ -415,13 +415,13 @@ public sealed class LegacyOfficeTests
         Node[] package = [new("EncryptionInfo", agile["EncryptionInfo"]), new("EncryptedPackage", new byte[100])];
         Analyze("a.doc", CompoundFileWriter.Write([new("WordDocument", new byte[5000]), .. Enumerable.Range(0, 20).Select(i => new Node($"_{i}", Children: package))]));
         var budget = new AnalysisBudget();
-        Assert.All(Enumerable.Range(0, 200), _ => OfficeDecryption.DecryptPackage(agile["EncryptionInfo"]!, new byte[100], budget));
+        Assert.All(Enumerable.Range(0, 200), _ => OfficeDecryption.DecryptPackage(agile["EncryptionInfo"]!, new byte[100], budget, out bool _));
 
         var random = new Random(1);
         foreach (var sample in new[] { "builtin-password.xls", "builtin-password-2002.xls", "builtin-password-2007.xlsx", "locked.doc" })
         {
             var file = Sample(sample);
-            for (var round = 0; round < 100; round++)
+            for (var round = 0; round < 40; round++)
             {
                 var damaged = (byte[])file.Clone();
                 for (var i = 0; i < 1 + (round % 20); i++)

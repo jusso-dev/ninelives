@@ -19,7 +19,8 @@ An existing database is read as it is. Going back to the version before was test
 Check the rules and playbooks that act on a verdict. The same file can get another one than before.
 
 - **Benign now means that everything was read.** A file, email or page with something that was not opened or not understood is Unknown, and a finding says what it was. This concerns encrypted files, damaged archives, scripts that fetch their commands, Python and PHP files, and pages that show nothing without their scripts.
-- **More is opened:** the files in archives, disk images, 7-Zip and cabinet files, `winmail.dat`, OneNote sections, Office documents, PDFs and Outlook messages, the original of a pasted or attached email, and the files that links lead to.
+- **More is opened:** the files in archives, disk images, 7-Zip and cabinet files, `winmail.dat`, OneNote sections, Office documents, PDFs and Outlook messages, the original of a pasted or attached email, the files that links lead to, and files with a password when the email names it or when it is `infected`, the usual one for samples.
+- **Phishing without a harmful link is noticed:** codes for another device, applications that want access to a mailbox, telephone numbers to cancel a payment, gift cards and changed bank details.
 - **Less is flagged:** ordinary programs, documents, signed files and login pages.
 - **A phishing page counts for what it does,** also at a hoster such as `pages.dev`, whose sites can now be blocked and searched for, and also when it passes the real sign-in page on, as kits that defeat a second factor do.
 - Each part of the risk is explained in `reasons`.

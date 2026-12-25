@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
@@ -64,8 +65,10 @@ internal static class SevenZipFile
     public static int Find(ReadOnlySpan<byte> content) => content.IndexOf((ReadOnlySpan<byte>)[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0]);
 
     /// <returns>The files, with null instead of a way to open those that are protected with a password.</returns>
-    public static IEnumerable<(string Name, Func<Stream>? Open)> Read(byte[] archive)
+    public static IEnumerable<(string Name, Func<Stream>? Open)> Read(byte[] archive, AnalysisBudget budget)
     {
+        var original = archive;
+        string? password = null;
         archive = Is(archive) ? archive : archive[Math.Max(0, Find(archive))..];
         if (archive.Length < HeaderLength)
         {
@@ -99,15 +102,31 @@ internal static class SevenZipFile
 
             if (IsEncrypted(streams.Folders[0]))
             {
-                // Not even the names can be read
-                yield return ("encrypted list of files", null);
-                yield break;
+                password ??= FindPassword(archive, streams, 0, budget, list => list.Length > 0 && list[0] is (byte)Id.Header or (byte)Id.EncodedHeader);
+                if (password is null)
+                {
+                    // Not even the names can be read
+                    yield return ("encrypted list of files", null);
+                    yield break;
+                }
+
+                budget.OpenedWith[original] = password;
             }
 
-            header = new ArraySegment<byte>(Unpack(archive, streams, 0, MaxHeaderLength, ref workLeft));
+            header = new ArraySegment<byte>(Unpack(archive, streams, 0, MaxHeaderLength, ref workLeft, password, budget));
         }
 
         var (files, main) = ReadHeader(new Reader(header));
+        if (password is null && main.Folders.FindIndex(IsEncrypted) is var locked and >= 0 && main.Folders[locked].Coders.Count > 1)
+        {
+            // What was unpacked is right when it could be unpacked at all. This cannot be said of files that are only stored.
+            password = FindPassword(archive, main, locked, budget, data => data.Length == main.Folders[locked].Length);
+            if (password is not null)
+            {
+                budget.OpenedWith[original] = password;
+            }
+        }
+
         var folder = 0;
         var fileInFolder = 0;
         var offset = 0L;
@@ -135,7 +154,7 @@ internal static class SevenZipFile
             var (index, from, size) = (folder, offset, main.Folders[folder].FileLengths[fileInFolder]);
             offset += size;
             fileInFolder++;
-            yield return (fileName, IsEncrypted(main.Folders[index]) ? null : () =>
+            yield return (fileName, IsEncrypted(main.Folders[index]) && password is null ? null : () =>
             {
                 // The others in a damaged stream are lost as well, and trying again costs as much as the first time
                 if (damaged == index)
@@ -144,7 +163,7 @@ internal static class SevenZipFile
                 }
 
                 damaged = unpacked is null ? index : damaged;
-                unpacked ??= Unpack(archive, main, index, MaxUnpacked, ref workLeft);
+                unpacked ??= Unpack(archive, main, index, MaxUnpacked, ref workLeft, password, budget);
                 damaged = -1;
                 return from + size <= unpacked.Length ? new MemoryStream(unpacked, (int)from, (int)size, writable: false) : throw new InvalidDataException("The file is damaged, or behind too many others.");
             }
@@ -161,17 +180,91 @@ internal static class SevenZipFile
     private static bool HasMore(Streams streams, int folder, int fileInFolder) =>
         streams.Folders.Skip(folder + 1).Any(f => f.FileLengths.Length > 0) || (folder < streams.Folders.Count && fileInFolder < streams.Folders[folder].FileLengths.Length);
 
-    private static bool IsEncrypted(Folder folder)
+    private const ulong AesMethod = 0x06F10701;
+
+    private static bool IsEncrypted(Folder folder) => folder.Coders.Any(c => c.Method == AesMethod);
+
+    private static string? FindPassword(byte[] archive, Streams streams, int index, AnalysisBudget budget, Func<byte[], bool> isRight)
     {
-        const ulong aes = 0x06F10701;
-        return folder.Coders.Any(c => c.Method == aes);
+        const int maxLength = 8 * 1024 * 1024;
+        if (streams.Folders[index].Length > maxLength)
+        {
+            return null;
+        }
+
+        foreach (var password in ArchivePasswords.Candidates(budget))
+        {
+            var workLeft = (long)maxLength;
+            try
+            {
+                if (!budget.IsOutOfTime && isRight(Unpack(archive, streams, index, maxLength, ref workLeft, password, budget)))
+                {
+                    return password;
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or OverflowException)
+            {
+                // Another password
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>AES with 256 bits, whose key is a hash that takes long to calculate.</summary>
+    private static ArraySegment<byte> Decrypt(byte[] settings, ArraySegment<byte> data, long length, string? password, AnalysisBudget budget)
+    {
+        const int block = 16;
+        const int maxPower = 22;
+        const int roundsPerUnit = 16;
+        if (password is null || settings.Length == 0)
+        {
+            throw new InvalidDataException("The files are protected with a password.");
+        }
+
+        var power = settings[0] & 0x3F;
+        var (saltLength, startLength) = settings.Length > 1 ? (((settings[0] >> 7) & 1) + (settings[1] >> 4), ((settings[0] >> 6) & 1) + (settings[1] & 0x0F)) : (0, 0);
+        if (power > maxPower || settings.Length < Math.Min(2, settings.Length) + saltLength + startLength || (budget.HashRoundsLeft -= (1 << power) / roundsPerUnit) < 0)
+        {
+            throw new InvalidDataException("The key takes too long to calculate.");
+        }
+
+        var salt = settings.AsSpan(Math.Min(2, settings.Length), saltLength);
+        var start = new byte[block];
+        settings.AsSpan(Math.Min(2, settings.Length) + saltLength, startLength).CopyTo(start);
+
+        // Many rounds at once, because each call takes longer than the hashing itself
+        const int roundsAtOnce = 1024;
+        byte[] round = [.. salt, .. Encoding.Unicode.GetBytes(password), .. new byte[sizeof(ulong)]];
+        var rounds = new byte[round.Length * roundsAtOnce];
+        for (var i = 0; i < roundsAtOnce; i++)
+        {
+            round.CopyTo(rounds, i * round.Length);
+        }
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (var number = 0L; number < 1L << power;)
+        {
+            var count = (int)Math.Min(roundsAtOnce, (1L << power) - number);
+            for (var i = 0; i < count; i++, number++)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(rounds.AsSpan(((i + 1) * round.Length) - sizeof(ulong)), number);
+            }
+
+            hash.AppendData(rounds, 0, count * round.Length);
+        }
+
+        using var aes = Aes.Create();
+        aes.Key = hash.GetHashAndReset();
+        var plain = aes.DecryptCbc(data.AsSpan(0, data.Count / block * block), start, PaddingMode.None);
+        return new ArraySegment<byte>(plain, 0, (int)Math.Clamp(length, 0, plain.Length));
     }
 
     private static ArraySegment<byte> Slice(byte[] archive, long start, long length) =>
         start >= 0 && length >= 0 && start <= archive.Length && length <= archive.Length - start ? new ArraySegment<byte>(archive, (int)start, (int)length) : throw new InvalidDataException("The archive is cut off.");
 
     /// <summary>Goes through the steps, such as a filter for programs behind the compression.</summary>
-    private static byte[] Unpack(byte[] archive, Streams streams, int index, int limit, ref long workLeft)
+    private static byte[] Unpack(byte[] archive, Streams streams, int index, int limit, ref long workLeft, string? password, AnalysisBudget budget)
     {
         var folder = streams.Folders[index];
         if (folder.PackedInputs.Count != 1 || folder.Coders.Any(c => c.Inputs != 1 || c.Outputs != 1))
@@ -191,7 +284,7 @@ internal static class SevenZipFile
         {
             limit = (int)Math.Min(limit, Math.Max(0, workLeft));
             var coder = folder.Coders[step];
-            data = Decode(coder, data, folder.UnpackedLengths[step], limit);
+            data = coder.Method == AesMethod ? Decrypt(coder.Properties, data, folder.UnpackedLengths[step], password, budget) : Decode(coder, data, folder.UnpackedLengths[step], limit);
             workLeft -= data.Count;
             if (folder.Links.FindIndex(l => l.Output == step) is var link && link < 0)
             {

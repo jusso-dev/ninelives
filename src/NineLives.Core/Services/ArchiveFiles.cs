@@ -224,6 +224,12 @@ internal static class ArchiveFiles
                 {
                     var isDocument = OfficeText.IsDocument(zip);
                     var parts = 0;
+                    var password = ArchivePasswords.FindFor(zip, budget);
+                    if (password is not null)
+                    {
+                        budget.OpenedWith[archive] = password;
+                    }
+
                     foreach (var entry in zip.Entries.Where(e => e.Name.Length > 0 || e.Length > 0))
                     {
                         // Each part is opened to see what it is, and a list can name the same one again and again
@@ -236,7 +242,7 @@ internal static class ArchiveFiles
                         if (entry.IsEncrypted || !isDocument || !IsDocumentPart(entry))
                         {
                             // A folder has no content, whatever its name ends with
-                            yield return (entry.Name.Length > 0 ? entry.Name : entry.FullName.Trim('/', '\\'), entry.IsEncrypted ? null : entry.Open);
+                            yield return (entry.Name.Length > 0 ? entry.Name : entry.FullName.Trim('/', '\\'), !entry.IsEncrypted ? entry.Open : password is null ? null : () => entry.Open(password));
                         }
                     }
                 }
@@ -258,7 +264,7 @@ internal static class ArchiveFiles
                     Tar => OpenTar(archive),
                     Iso => IsoImage.Read(archive),
                     OneNote => OneNoteFile.Read(archive),
-                    SevenZip => SevenZipFile.Read(archive),
+                    SevenZip => SevenZipFile.Read(archive, budget),
                     Rar => RarFile.Read(archive),
                     Cabinet => CabinetFile.Read(archive),
                     SignedFile.Signature => SignedFile.Read(archiveName, archive),

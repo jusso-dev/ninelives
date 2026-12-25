@@ -49,7 +49,7 @@ internal static partial class PdfText
         private readonly StringBuilder _comments = new();
         private readonly StringBuilder _scripts = new();
         private readonly List<(int Start, string Dictionary, (int, int)? Source)> _media = [];
-        private readonly PdfDecryption? _decryption = PdfDecryption.Find(file);
+        private readonly PdfDecryption? _decryption = PdfDecryption.Find(file, budget);
         private (int Number, int Generation)? _object;
         private int _settings;
         private int _outputLeft = Math.Min(MaxTotalBytes, Math.Max(0, budget.BytesLeft));

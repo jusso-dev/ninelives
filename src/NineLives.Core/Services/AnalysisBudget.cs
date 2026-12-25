@@ -22,7 +22,13 @@ internal sealed class AnalysisBudget
     public IReadOnlyCollection<string> OwnDomains { get; init; } = [];
 
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
-    public int HashRoundsLeft { get; set; } = 1_000_000;
+    public int HashRoundsLeft { get; set; } = 2_500_000;
+
+    /// <summary>What the email with the file names as a password.</summary>
+    public IReadOnlyList<string> Passwords { get; set; } = [];
+
+    /// <summary>The password that has opened a file, for each that needed one.</summary>
+    public Dictionary<byte[], string> OpenedWith { get; } = [];
 
     public int IndicatorsLeft { get; set; } = IndicatorLimits.MaxPerUpload;
 

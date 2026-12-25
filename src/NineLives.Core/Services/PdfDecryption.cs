@@ -17,7 +17,7 @@ internal sealed partial class PdfDecryption
     private const int MaxCandidates = 20;
     private const int AesBlock = 16;
 
-    /// <summary>What a password is filled up with, and so all there is of an empty one.</summary>
+    /// <summary>What a password is filled up with.</summary>
     private static readonly byte[] Padding = Convert.FromHexString("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A");
 
     private readonly byte[] _key;
@@ -53,16 +53,41 @@ internal sealed partial class PdfDecryption
     /// <summary>The object with the settings, which are not encrypted themselves.</summary>
     public int ObjectNumber { get; }
 
-    /// <summary>Returns null for a file that is not encrypted, needs a password, or is encrypted in a way that is not known.</summary>
-    public static PdfDecryption? Find(ReadOnlySpan<byte> file)
+    /// <summary>Returns null for a file that is not encrypted, needs an unknown password, or is encrypted in a way that is not known.</summary>
+    public static PdfDecryption? Find(byte[] file, AnalysisBudget budget)
     {
+        foreach (var password in ArchivePasswords.Candidates(budget).Prepend(string.Empty))
+        {
+            if (Find(file.AsSpan(), password, out var isEncrypted) is { } decryption)
+            {
+                if (password.Length > 0)
+                {
+                    budget.OpenedWith[file] = password;
+                }
+
+                return decryption;
+            }
+
+            if (!isEncrypted)
+            {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    private static PdfDecryption? Find(ReadOnlySpan<byte> file, string password, out bool isEncrypted)
+    {
+        isEncrypted = false;
         var candidates = 0;
         for (var at = file.LastIndexOf("/Encrypt"u8); at >= 0 && candidates < MaxCandidates; at = file[..at].LastIndexOf("/Encrypt"u8), candidates++)
         {
             var entry = PdfText.EncryptionEntry().Match(Encoding.Latin1.GetString(file.Slice(at, Math.Min(100, file.Length - at))));
             if (entry.Success && entry.Index == 0)
             {
-                return Open(file, entry);
+                isEncrypted = true;
+                return Open(file, entry, password);
             }
         }
 
@@ -95,7 +120,7 @@ internal sealed partial class PdfDecryption
         return plain[^1] is >= 1 and <= AesBlock ? plain[..^plain[^1]] : null;
     }
 
-    private static PdfDecryption? Open(ReadOnlySpan<byte> file, Match entry)
+    private static PdfDecryption? Open(ReadOnlySpan<byte> file, Match entry, string password)
     {
         var number = entry.Groups[1].Value;
         if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var objectNumber))
@@ -123,13 +148,13 @@ internal sealed partial class PdfDecryption
             return null;
         }
 
-        var key = version == 5 ? FindLongKey(settings) : FindKey(file, settings, version);
+        var key = version == 5 ? FindLongKey(settings, Encoding.UTF8.GetBytes(password)) : FindKey(file, settings, version, Encoding.Latin1.GetBytes(password));
         return key is null ? null : new PdfDecryption(entry.Value, objectNumber, key, version < 5, streams.Value, strings.Value, settings.HasPlainMetadata);
     }
 
     /// <summary>For the versions before PDF 2.0. The key depends on the ID of the file, too.</summary>
     [SuppressMessage("Security", "CA5351:Do Not Use Broken Cryptographic Algorithms", Justification = "The file format prescribes it.")]
-    private static byte[]? FindKey(ReadOnlySpan<byte> file, Settings settings, long version)
+    private static byte[]? FindKey(ReadOnlySpan<byte> file, Settings settings, long version, byte[] password)
     {
         if (settings.Text("O") is not { Length: >= 32 } owner || settings.Text("U") is not { Length: >= 32 } user || settings.Number("P") is not { } permissions)
         {
@@ -147,7 +172,7 @@ internal sealed partial class PdfDecryption
         BinaryPrimitives.WriteInt32LittleEndian(permissionBytes, unchecked((int)permissions));
         foreach (var id in ReadIds(file))
         {
-            byte[] seed = [.. Padding, .. owner[..32], .. permissionBytes, .. id, .. revision >= 4 && settings.HasPlainMetadata ? [0xFF, 0xFF, 0xFF, 0xFF] : Array.Empty<byte>()];
+            byte[] seed = [.. password.Concat(Padding).Take(Padding.Length), .. owner[..32], .. permissionBytes, .. id, .. revision >= 4 && settings.HasPlainMetadata ? [0xFF, 0xFF, 0xFF, 0xFF] : Array.Empty<byte>()];
             var hash = MD5.HashData(seed);
             for (var i = 0; revision >= 3 && i < 50; i++)
             {
@@ -171,7 +196,7 @@ internal sealed partial class PdfDecryption
     }
 
     /// <summary>For AES with 256 bits, whose key is kept in the file, encrypted with a hash of the password.</summary>
-    private static byte[]? FindLongKey(Settings settings)
+    private static byte[]? FindLongKey(Settings settings, byte[] password)
     {
         if (settings.Text("U") is not { Length: >= 48 } user || settings.Text("UE") is not { Length: >= 32 } encryptedKey || settings.Number("R") is not (5 or 6))
         {
@@ -179,19 +204,19 @@ internal sealed partial class PdfDecryption
         }
 
         var isHardened = settings.Number("R") == 6;
-        return Hash(user.AsSpan(32, 8), isHardened).AsSpan().SequenceEqual(user.AsSpan(0, 32))
-            ? DecryptAes(Hash(user.AsSpan(40, 8), isHardened), new byte[AesBlock], encryptedKey.AsSpan(0, 32))
+        return Hash(password, user.AsSpan(32, 8), isHardened).AsSpan().SequenceEqual(user.AsSpan(0, 32))
+            ? DecryptAes(Hash(password, user.AsSpan(40, 8), isHardened), new byte[AesBlock], encryptedKey.AsSpan(0, 32))
             : null;
     }
 
-    /// <summary>The hash of an empty password. PDF 2.0 repeats it with varying algorithms to slow down guessing.</summary>
-    private static byte[] Hash(ReadOnlySpan<byte> salt, bool isHardened)
+    /// <summary>The hash of a password. PDF 2.0 repeats it with varying algorithms to slow down guessing.</summary>
+    private static byte[] Hash(byte[] password, ReadOnlySpan<byte> salt, bool isHardened)
     {
-        var key = SHA256.HashData(salt);
+        var key = SHA256.HashData([.. password, .. salt]);
         using var aes = Aes.Create();
         for (var (round, last) = (0, 0); isHardened && (round < 64 || last > round - 32); round++)
         {
-            byte[] input = [.. Enumerable.Repeat(key, 64).SelectMany(k => k)];
+            byte[] input = [.. Enumerable.Repeat<byte[]>([.. password, .. key], 64).SelectMany(k => k)];
             aes.Key = key[..AesBlock];
             var encrypted = aes.EncryptCbc(input, key.AsSpan(AesBlock, AesBlock), PaddingMode.None);
             last = encrypted[^1];

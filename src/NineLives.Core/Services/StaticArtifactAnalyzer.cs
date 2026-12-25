@@ -463,6 +463,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         findings.AddRange(steps.Findings);
+        if (budget.OpenedWith.Remove(content, out var password))
+        {
+            findings.Add($"The file is protected with a password and was opened with '{ArchiveInspector.Printable(password)}'{(budget.Passwords.Contains(password) ? ", which the email names" : string.Empty)}.");
+        }
+
         findings.AddRange(contained.Findings);
         riskScore = Math.Clamp(contained.Results.Select(c => c.RiskScore).Append(riskScore).Max(), 0, 100);
 
@@ -1551,7 +1556,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "NL-YARA-019",
             "Archive_Password_Protected",
             "Medium",
-            "The archive is protected with a password, so neither mail filters nor this analysis can read it.",
+            "The archive is protected with a password, which keeps mail filters from reading it.",
             ["archive entry is encrypted"],
             MinimumMatches: 1),
 
