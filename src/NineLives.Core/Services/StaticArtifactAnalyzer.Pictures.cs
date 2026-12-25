@@ -20,12 +20,31 @@ public sealed partial class StaticArtifactAnalyzer
     internal static List<string> ReadCodes(IEnumerable<Picture> pictures, AnalysisBudget budget)
     {
         var codes = new List<string>();
+        var parts = new List<((object Drawing, CodePlaces.Box Place) Part, bool IsUnclear)>();
         foreach (var picture in pictures)
         {
             var (texts, isUnclear) = QrCode.Read(picture, () => budget.IsOutOfTime);
+
+            // Dots and small squares do not touch each other, and a phone does not mind
+            const int mostPixels = 2;
+            for (var by = 1; by <= mostPixels && texts.Count == 0 && picture.Part is not null && budget.TakeDrawing(picture.Gray.LongLength); by++)
+            {
+                (texts, var isStillUnclear) = QrCode.Read(picture.Thickened(by), () => budget.IsOutOfTime);
+                isUnclear = texts.Count == 0 ? isUnclear || isStillUnclear : isStillUnclear;
+            }
+
             codes.AddRange(texts.Select(code => code[..Math.Min(code.Length, MaxCodeLength)]));
+            if (picture.Part is { } part && (isUnclear || texts.Count > 0))
+            {
+                parts.Add((part, isUnclear));
+                continue;
+            }
+
             budget.PictureProblems |= isUnclear ? PictureProblem.Parts : PictureProblem.None;
         }
+
+        // In the wrong size, a code that was read elsewhere looks damaged
+        budget.PictureProblems |= parts.Exists(p => p.IsUnclear && !parts.Exists(o => !o.IsUnclear && ReferenceEquals(o.Part.Drawing, p.Part.Drawing) && o.Part.Place.Overlaps(p.Part.Place))) ? PictureProblem.Parts : PictureProblem.None;
 
         budget.PictureProblems |= codes.Count > MaxCodes ? PictureProblem.Size : PictureProblem.None;
         return codes.Distinct(StringComparer.Ordinal).Take(MaxCodes).ToList();

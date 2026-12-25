@@ -6,7 +6,12 @@ namespace NineLives.Core.Services;
 /// </summary>
 internal static class CodePlaces
 {
-    public readonly record struct Box(double Left, double Top, double Right, double Bottom);
+    public readonly record struct Box(double Left, double Top, double Right, double Bottom)
+    {
+        public bool Overlaps(Box other) => Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
+
+        public bool IsWithin(Box other, double tolerance) => Left >= other.Left - tolerance && Top >= other.Top - tolerance && Right <= other.Right + tolerance && Bottom <= other.Bottom + tolerance;
+    }
 
     // In modules. A code has at most 177 of them on a side, so with this overlap it is in one piece somewhere.
     private const int Size = 740;
@@ -14,10 +19,21 @@ internal static class CodePlaces
 
     // Two parts of a code are never this far from each other
     private const int Gap = 10;
-    private const int MaxPlaces = 20;
+    /// <summary>So many are drawn.</summary>
+    public const int MaxPlaces = 20;
 
-    /// <returns>Those with the most shapes come first, and there is a note when there are too many.</returns>
-    public static List<Box> Find(IReadOnlyList<Box> shapes, double module, int minShapes, AnalysisBudget budget)
+    /// <summary>The sizes that many shapes have, the most frequent one first. A table next to a code can have more lines than the code.</summary>
+    public static List<double> CommonSizes(IEnumerable<double> sizes, int least)
+    {
+        const int maxSizes = 5;
+        return [.. sizes.Where(s => s > 0).GroupBy(s => Math.Round(s, 2)).Where(g => g.Count() >= least).OrderByDescending(g => g.Count()).Take(maxSizes).Select(g => g.Key).Where(s => s > 0)];
+    }
+
+    /// <summary>True for the length of some modules side by side.</summary>
+    public static bool IsInGrid(double length, double module) => length < 180 * module && Math.Abs((length / module) - Math.Round(length / module)) < 0.15 && length > 0.5 * module;
+
+    /// <returns>Those with the most shapes come first.</returns>
+    public static List<Box> Find(IReadOnlyList<Box> shapes, double module, int minShapes)
     {
         var places = new List<(Box Place, int Count)>();
         foreach (var column in Split(shapes, module, b => b.Left, b => b.Right).Where(c => c.Count >= minShapes))
@@ -47,8 +63,7 @@ internal static class CodePlaces
             }
         }
 
-        budget.PictureProblems |= places.Count > MaxPlaces ? PictureProblem.Size : PictureProblem.None;
-        return [.. places.OrderByDescending(p => p.Count).Take(MaxPlaces).Select(p => p.Place)];
+        return [.. places.OrderByDescending(p => p.Count).Select(p => p.Place)];
 
         IEnumerable<long> Pieces(double distance)
         {

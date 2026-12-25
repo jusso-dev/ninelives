@@ -13,6 +13,7 @@ internal static partial class PdfDrawing
     public const int MinShapes = 60;
 
     private const int MaxPoints = 400_000;
+    private const int Directions = 30;
     private const int MaxWork = 100_000_000;
 
     private readonly record struct Point(double X, double Y);
@@ -28,29 +29,23 @@ internal static partial class PdfDrawing
         const int margin = 16;
         var shapes = Read(commands, out var isUnclear);
         budget.PictureProblems |= isUnclear ? PictureProblem.Size : PictureProblem.None;
-        var edges = new List<(CodePlaces.Box Box, double Length)>();
-        foreach (var outline in shapes.Where(s => s.Gray < 128).SelectMany(s => s.Outlines))
-        {
-            for (var i = 0; i < outline.Count; i++)
-            {
-                var (a, b) = (outline[i], outline[(i + 1) % outline.Count]);
-                var box = new CodePlaces.Box(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
-                if (Math.Round(Math.Max(box.Right - box.Left, box.Bottom - box.Top), 2) is > 0 and < double.MaxValue and var length)
-                {
-                    edges.Add((box, length));
-                }
-            }
-        }
 
-        // Most edges are as long as a module
-        var module = edges.Count < minEdges ? 0 : edges.GroupBy(e => e.Length).Select(g => (Length: g.Key, Count: g.Count())).MaxBy(g => g.Count).Length;
-        foreach (var place in module <= 0 ? [] : CodePlaces.Find([.. edges.Select(e => e.Box)], module, minEdges, budget))
+        // Most edges of a code are as long as a module. The page can have a table or a chart as well, and the code can be light on
+        // a dark shape.
+        var backgrounds = shapes.Where(s => s.Gray < 128).SelectMany(s => s.Outlines).Select(BoxOf).Where(b => b.Right > b.Left && b.Bottom > b.Top).OrderByDescending(b => (b.Right - b.Left) * (b.Bottom - b.Top)).Take(CodePlaces.MaxPlaces).ToList();
+        var places = new[] { true, false }.SelectMany(isDark =>
         {
-            if (!LooksLikeCode(edges, place, module))
+            var edges = EdgesOf(shapes.Where(s => s.Gray < 128 == isDark));
+            return CodePlaces.CommonSizes(edges.Select(e => e.Length), minEdges / 2).SelectMany(module =>
             {
-                continue;
-            }
-
+                var inGrid = edges.Where(e => CodePlaces.IsInGrid(e.Length, module)).ToList();
+                return inGrid.Count < minEdges ? [] : CodePlaces.Find([.. inGrid.Select(e => e.Box)], module, minEdges)
+                    .Where(place => (isDark || backgrounds.Exists(b => place.IsWithin(b, module))) && LooksLikeCode(inGrid, place, module)).Select(place => (Module: module, Place: place));
+            });
+        }).Take(CodePlaces.MaxPlaces + 1).ToList();
+        budget.PictureProblems |= places.Count > CodePlaces.MaxPlaces ? PictureProblem.Size : PictureProblem.None;
+        foreach (var (module, place) in places.Take(CodePlaces.MaxPlaces))
+        {
             var scale = pixels / module;
             if (!double.IsFinite(scale) || Picture.Blank((long)((place.Right - place.Left) * scale) + (2 * margin), (long)((place.Bottom - place.Top) * scale) + (2 * margin), budget.TakeDrawing) is not { } picture)
             {
@@ -68,24 +63,53 @@ internal static partial class PdfDrawing
                 }
             }
 
-            yield return picture;
+            yield return picture with { Part = (shapes, place) };
         }
     }
 
-    /// <summary>Charts, tables and logos are on many pages, and drawing each of them takes time. The edges of a code are in a grid.</summary>
-    private static bool LooksLikeCode(List<(CodePlaces.Box Box, double Length)> edges, CodePlaces.Box place, double module)
+    private static CodePlaces.Box BoxOf(List<Point> outline) => new(outline.Min(p => p.X), outline.Min(p => p.Y), outline.Max(p => p.X), outline.Max(p => p.Y));
+
+    /// <param name="Direction">From 0 to 29, for a quarter of a turn.</param>
+    private readonly record struct Edge(CodePlaces.Box Box, double Length, int Direction);
+
+    private static List<Edge> EdgesOf(IEnumerable<Shape> shapes)
     {
-        const int minLines = 15;
-        var (columns, rows, all, inGrid) = (new HashSet<double>(), new HashSet<double>(), 0, 0);
-        foreach (var (box, length) in edges.Where(e => e.Box.Left >= place.Left - module && e.Box.Top >= place.Top - module && e.Box.Right <= place.Right + module && e.Box.Bottom <= place.Bottom + module))
+        var edges = new List<Edge>();
+        foreach (var outline in shapes.SelectMany(s => s.Outlines))
         {
-            all++;
-            inGrid += Math.Abs((length / module) - Math.Round(length / module)) < 0.15 ? 1 : 0;
-            columns.Add(Math.Round((box.Left - place.Left) / module));
-            rows.Add(Math.Round((box.Top - place.Top) / module));
+            for (var i = 0; i < outline.Count; i++)
+            {
+                var (a, b) = (outline[i], outline[(i + 1) % outline.Count]);
+                var box = new CodePlaces.Box(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+                if (Math.Round(Math.Max(box.Right - box.Left, box.Bottom - box.Top), 2) is > 0 and < double.MaxValue and var length)
+                {
+                    var turns = Math.Atan2(b.Y - a.Y, b.X - a.X) / (Math.PI / 2);
+                    edges.Add(new Edge(box, length, (int)Math.Round((turns - Math.Floor(turns)) * Directions) % Directions));
+                }
+            }
         }
 
-        return inGrid * 2 >= all && columns.Count >= minLines && rows.Count >= minLines;
+        return edges;
+    }
+
+    /// <summary>
+    /// Charts, tables and letters are on many pages, and drawing each of them takes time. A code has edges in all of its rows and
+    /// columns, and most of them have the same direction.
+    /// </summary>
+    private static bool LooksLikeCode(List<Edge> edges, CodePlaces.Box place, double module)
+    {
+        const int minLines = 15;
+        var (columns, rows, directions, all) = (new HashSet<double>(), new HashSet<double>(), new int[Directions], 0);
+        foreach (var edge in edges.Where(e => e.Box.IsWithin(place, module)))
+        {
+            all++;
+            directions[edge.Direction]++;
+            columns.Add(Math.Round((edge.Box.Left - place.Left) / module));
+            rows.Add(Math.Round((edge.Box.Top - place.Top) / module));
+        }
+
+        var most = Enumerable.Range(0, Directions).Max(i => directions[i] + directions[(i + 1) % Directions] + directions[(i + Directions - 1) % Directions]);
+        return columns.Count >= minLines && rows.Count >= minLines && most * 100 >= all * 45;
     }
 
     /// <summary>Fills the pixels whose middle is in the shape, row by row between its edges.</summary>
@@ -195,7 +219,14 @@ internal static partial class PdfDrawing
                     points++;
                     break;
                 case "l" or "c" or "v" or "y" when path.Count > 0:
-                    // A curve is as good as a line for something as small as a module
+                    // For something as small as a module, two lines are as good as a curve
+                    if (word is "c" && numbers.Count >= 6)
+                    {
+                        var (from, first, second, to) = (path[^1][^1], Place(Last(6), Last(5)), Place(Last(4), Last(3)), End());
+                        path[^1].Add(new Point((from.X + (3 * first.X) + (3 * second.X) + to.X) / 8, (from.Y + (3 * first.Y) + (3 * second.Y) + to.Y) / 8));
+                        points++;
+                    }
+
                     path[^1].Add(End());
                     points++;
                     break;

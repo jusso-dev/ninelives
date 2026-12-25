@@ -10,14 +10,14 @@ namespace NineLives.Core.Services;
 internal static partial class Lures
 {
     /// <summary>So much of a message is read.</summary>
-    public const int MaxText = 200_000;
+    public const int MaxText = 500_000;
 
     /// <param name="text">What the reader sees, with the texts of links.</param>
     /// <param name="links">Where the links lead.</param>
     /// <param name="isFromUs">The sender belongs to the organisation, as the receiving server has found out.</param>
     public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs)
     {
-        text = ReadableText.Of(text[..Math.Min(text.Length, MaxText)]);
+        text = ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, MaxText)]));
         var targets = links.Concat(AddressInText().Matches(text).Select(m => m.Value)).Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
         if (FindDeviceCode($"{text}\n{string.Join('\n', targets)}", text) is { } code)
         {
@@ -130,7 +130,7 @@ internal static partial class Lures
     private static partial Regex CodesOfCards();
 
     /// <summary>The sender's own account. Banks and shops write about the one of the reader.</summary>
-    [GeneratedRegex(@"\b(?:our|my|(?:note|use|find) the) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,30}\b(?:accounts?|details?|information|instructions?)\b|\b(?:our|my|the) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,40}\b(?:is|are) (?:not the same|no longer (?:valid|active|correct|in use))\b|\bwe have a new bank(?:ing)? account\b|\b(?:our|my|the) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,40}\b(?:has|have|is|are)\b(?!\s{1,3}(?:not|never|(?:always |still )?(?:the same|unchanged))\b)[^.!?\n]{0,20}\b(?:changed|updated|new|different)\b|\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:changed|updated|moved|switched)\b[^.!?\n]{0,30}\bbank|\b(?:use|pay (?:in)?to|transfer to) (?:the|our|this|my) (?:new|updated|following new) (?:bank )?(?:account|details)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:note|use|find) the (?:new|changed|updated|revised) bank(?:ing)? (?:accounts?|details?)\b|\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance)\b[^.!?\n]{0,30}\b(?:accounts?|details?|information|instructions?)\b|\b(?:(?:our|my) (?:bank(?:ing)?|payment|wire|remittance)|the bank(?:ing)? (?:accounts?|details?))\b[^.!?\n]{0,40}\b(?:is|are) (?:not the same|no longer (?:valid|active|correct|in use))\b|\bwe have a new bank(?:ing)? account\b|\b(?:(?:our|my) (?:bank(?:ing)?|payment|wire|remittance)|the bank(?:ing)? (?:accounts?|details?))\b[^.!?\n]{0,40}\b(?:has|have|is|are)\b(?!\s{1,3}(?:not|never|(?:always |still )?(?:the same|unchanged))\b)[^.!?\n]{0,20}\b(?:changed|updated|new|different)\b|\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:changed|updated|moved|switched)\b[^.!?\n]{0,30}\bbank|\b(?:use|pay (?:in)?to|transfer to) (?:the|our|this|my) (?:new|updated|following new) (?:bank )?(?:account|details)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewBankDetails();
 
     /// <summary>Written in the name of an employee, to get the next salary.</summary>
@@ -140,10 +140,13 @@ internal static partial class Lures
     /// <summary>In other words than those of the rule, also in other languages. Banks write about the new account of the reader.</summary>
     public static bool NamesNewBankAccount(string text) => OtherBankAccount().IsMatch(text) && NamesBankAccount(text);
 
-    [GeneratedRegex(@"(?<!\byour )(?:\b(?:new|changed|updated|different|other)\b[^.!?\n]{0,20}\bbank(?:ing)?\b|\bbank(?:ing)? (?:accounts?|details?|information|data)\b(?!\s{1,3}(?:has|have|is|are)\s{1,3}(?:not (?:been )?changed|(?:still )?the same|unchanged))[^.!?\n]{0,40}\b(?:changed|new|updated|different|no longer|not the same|old)\b(?<!\bnot changed)|\b(?:account|iban)(?: number)? (?:has|is|was) (?:changed|new|different|no longer))|" +
-        @"\bneuen?\b[^.!?\n]{0,20}\b(?:Bank|Konto|IBAN)|\b(?:Bankverbindung|Kontoverbindung|Kontonummer|Bankdaten|IBAN)\b[^.!?\n]{0,40}\b(?:ge\u00E4ndert|neu|anders)|\bnouve(?:au|lle|lles|aux)\b[^.!?\n]{0,20}\b(?:RIB|IBAN|compte|coordonn\u00E9es bancaires)|\bcoordonn\u00E9es bancaires\b[^.!?\n]{0,40}\b(?:chang|modifi)|" +
-        @"\bnuev[oa]s?\b[^.!?\n]{0,20}\b(?:cuenta|datos bancarios|IBAN)|\bnuov[oaei]\b[^.!?\n]{0,20}\b(?:conto|coordinate bancarie|IBAN)|\bnieuwe?\b[^.!?\n]{0,20}\b(?:bank|rekening|IBAN)|" +
-        @"\b(?:bank|account|pay|payments?|transfers?|Konto|compte|cuenta|conto|rekening)\b[^.!?\n]{0,80}\b(?:from now on|in future|going forward|with immediate effect|effective immediately|ab sofort|k\u00FCnftig|d\u00E9sormais|\u00E0 partir d|a partir de|d'ora in poi|voortaan)|\banother bank\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:our|my)\b[^.!?\n]{0,20}\b(?:new|changed|updated|different)\b[^.!?\n]{0,20}\b(?:bank|account (?:number|details)|iban)\b|\b(?:our|my) (?:bank|account|iban)\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:changed|new|updated|different|no longer)\b|\bbank with (?:another|a new|a different)\b|" +
+        @"\b(?:pay|transfer|remit)\b[^.!?\n]{0,80}\b(?:from now on|in future|going forward|with immediate effect|effective immediately)\b|\b(?:from now on|effective immediately|with immediate effect)\b[^.!?\n]{0,40}\b(?:pay|transfer|remit)\b|" +
+        @"\bneuen? (?:Bankverbindung|Kontoverbindung|Kontonummer|Bankdaten|IBAN)\b|\bunser(?:e|er|es)? (?:neues Konto|(?:Bankverbindung|Kontoverbindung|Kontonummer|Bankdaten|IBAN|Konto)\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:ge\u00E4ndert|neu|anders)\b)|" +
+        @"\bnouve(?:lles|au|l) (?:coordonn\u00E9es bancaires|RIB|IBAN|compte bancaire)\b|\bnos coordonn\u00E9es bancaires\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:chang|modifi)|" +
+        @"\bnuev[oa]s? (?:cuenta bancaria|datos bancarios|IBAN)\b|\bnuestr[oa]s? (?:cuenta|datos bancarios|IBAN)\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:cambiad|modificad)|" +
+        @"\bnuov[oaei] (?:coordinate bancarie|IBAN|conto corrente)\b|\bnostr[oaei] (?:coordinate bancarie|IBAN|conto)\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:cambiat|modificat)|" +
+        @"\bnieuwe? (?:bankgegevens|bankrekening(?:nummer)?|rekeningnummer|IBAN)\b|\bon(?:s|ze) (?:bankgegevens|bankrekening(?:nummer)?|rekeningnummer|IBAN)\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:gewijzigd|veranderd)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherBankAccount();
 
     private static bool NamesBankAccount(string text) => DomesticAccount().IsMatch(text) || InternationalAccount().Matches(text).Any(m => IsInternationalAccount(m.Value));

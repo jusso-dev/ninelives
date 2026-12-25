@@ -1,11 +1,15 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Numerics;
 
 namespace NineLives.Core.Services;
 
 /// <summary>A picture in shades of gray, row by row, from 0 for black to 255 for white.</summary>
 internal sealed record Picture(int Width, int Height, byte[] Gray)
 {
+    /// <summary>The part of a drawing that it shows. The same one can be drawn in several sizes, of which only one is right.</summary>
+    public (object Drawing, CodePlaces.Box Place)? Part { get; init; }
+
     /// <summary>Enough for the photo of a phone. Whoever writes the file decides what it claims to be.</summary>
     public const int MaxPixels = 50_000_000;
 
@@ -74,6 +78,42 @@ internal sealed record Picture(int Width, int Height, byte[] Gray)
         var gray = new byte[width * height];
         Array.Fill(gray, (byte)255);
         return new Picture((int)width, (int)height, gray);
+    }
+
+    /// <summary>The same with dark parts that are larger by some pixels on each side.</summary>
+    public Picture Thickened(int by)
+    {
+        // First to the sides, then up and down
+        var gray = Gray;
+        foreach (var step in (int[])[1, Width])
+        {
+            var next = (byte[])gray.Clone();
+            for (var distance = step; distance <= by * step; distance += step)
+            {
+                // What moves over the end of a row lands in the white margin of the next one
+                Darken(next.AsSpan(distance), gray);
+                Darken(next, gray.AsSpan(distance));
+            }
+
+            gray = next;
+        }
+
+        return this with { Gray = gray };
+
+        static void Darken(Span<byte> pixels, ReadOnlySpan<byte> others)
+        {
+            var length = Math.Min(pixels.Length, others.Length);
+            var i = 0;
+            for (; i <= length - Vector<byte>.Count; i += Vector<byte>.Count)
+            {
+                Vector.Min(new Vector<byte>(pixels[i..]), new Vector<byte>(others[i..])).CopyTo(pixels[i..]);
+            }
+
+            for (; i < length; i++)
+            {
+                pixels[i] = Math.Min(pixels[i], others[i]);
+            }
+        }
     }
 
     /// <summary>How light a color looks.</summary>

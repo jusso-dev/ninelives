@@ -346,7 +346,7 @@ public sealed class SentinelIntegrationTests
         async Task<IReadOnlyList<CaseSummary>> Find(SqliteAuditAndCaseStore store, string text) => (await store.QueryCasesAsync(new CaseQuery { Search = text })).Cases;
         try
         {
-            var file = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("Rechnung-Übersicht.PDF.txt", "The plan of the garden"u8);
+            var file = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("Rechnung-Übersicht_über.PDF.txt", "The plan of the garden"u8);
             using (var store = Open())
             {
                 await store.SaveCaseAsync(MaliciousCase(new(IocType.Url, "https://files.garden-club.org/Ab", ""), new(IocType.Url, "https://files.garden-club.org/aB", "")) with { Title = "Счёт на оплату", ArtifactAnalyses = [file], SentinelIncidentNumber = 4711 });
@@ -359,6 +359,7 @@ public sealed class SentinelIntegrationTests
                 Assert.Equal(file.FileName, Assert.Single(await Find(store, "rechnung-")).MatchedFile);
                 Assert.Single(await Find(store, "Übersicht"));
                 Assert.Equal(file.FileName, Assert.Single(await Find(store, "RECHNUNG-übersicht")).MatchedFile);
+                Assert.Equal(file.FileName, Assert.Single(await Find(store, "übersicht_über")).MatchedFile);
                 Assert.Single(await Find(store, "счёт"));
                 Assert.Single(await Find(store, "СЧЁТ НА"));
                 Assert.Single(await Find(store, "Оплату счёт"));

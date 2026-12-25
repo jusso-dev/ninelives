@@ -520,6 +520,12 @@ public sealed partial class IocExtractor : IIocExtractor
 
         var before = text.AsSpan(Math.Max(0, index - longest)..index);
         before = before[(before.LastIndexOfAny(" \t\r\n\"") + 1)..];
+        if (before.EndsWith("://"))
+        {
+            // What is in front of the "@" is no address, and what is behind it is the site
+            return false;
+        }
+
         return before.LastIndexOf('<') > before.LastIndexOf('>') || before.Contains("://", StringComparison.Ordinal);
     }
 

@@ -122,6 +122,8 @@ public sealed class QrCodeTests
     [InlineData("outlines")]
     [InlineData("lines")]
     [InlineData("parts")]
+    [InlineData("small squares")]
+    [InlineData("light on a dark square")]
     public void Code_DrawnInAPdf_IsRead(string form)
     {
         var modules = Modules(Sample("qr-interlaced.png"));
@@ -129,12 +131,33 @@ public sealed class QrCodeTests
         {
             "outlines" => string.Concat(row.Select((m, x) => m ? $"{x} {y} m {x + 1} {y} l {x + 1} {y + 1} l {x} {y + 1} l h\n" : string.Empty)),
             "lines" => string.Concat(row.Select((m, x) => m ? $"{x} {y}.5 m {x + 1} {y}.5 l\n" : string.Empty)),
+            "small squares" => string.Concat(row.Select((m, x) => m ? $"{x}.15 {y}.15 0.7 0.7 re\n" : string.Empty)),
+            "light on a dark square" => $"{(y == 0 ? $"0 g -4 -4 {row.Length + 8} {modules.Length + 8} re f 1 g\n" : string.Empty)}{string.Concat(row.Select((m, x) => m ? string.Empty : $"{x} {y} 1 1 re\n"))}",
             _ => $"0 g {string.Concat(row.Select((m, x) => m ? $"{x} {y} 1 1 re f\n" : string.Empty))}"
         }).ToList();
         var pages = form == "parts" ? rows.Chunk(6).Select(part => string.Concat(part)) : [$"q 3 0 0 3 100 100 cm {string.Concat(rows)}{(form == "lines" ? "S" : "f")} Q"];
         var pdf = $"%PDF-1.4\n1 0 obj\n<< /Type /Page /Resources << /Font << /F 9 0 R >> >> >>\nendobj\n{string.Concat(pages.Select((page, i) => $"{i + 2} 0 obj\n<< /Length {page.Length} >>\nstream\n{page}\nendstream\nendobj\n"))}%%EOF";
 
         Assert.Equal([Link], Analyzer.Analyze("a.pdf", Encoding.ASCII.GetBytes(pdf)).QrCodes);
+    }
+
+    /// <summary>A page can have more lines of a table than edges of a code.</summary>
+    [Theory]
+    [InlineData("below a table")]
+    [InlineData("below a table, in one shape")]
+    [InlineData("below letters that are shapes")]
+    public void Code_NextToOtherDrawings_IsRead(string form)
+    {
+        var modules = Modules(Sample("qr-interlaced.png"));
+        string At(double x, double y, double width, double height) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{x:0.###} {y:0.###} {width:0.###} {height:0.###} re ");
+        const double size = 2.13;
+        var code = string.Concat(modules.SelectMany((row, y) => row.Select((m, x) => m ? At(80 + (x * size), 80 + (y * size), size, size) + (form.EndsWith("shape") ? string.Empty : "f\n") : string.Empty)));
+        var other = form.Contains("letters")
+            ? string.Concat(Enumerable.Range(0, 400).Select(i => $"{40 + (i % 50 * 9)} {400 + (i / 50 * 14)} m {43 + (i % 50 * 9)} {409 + (i / 50 * 14)} l {46 + (i % 50 * 9)} {400 + (i / 50 * 14)} l {43 + (i % 50 * 9)} {402 + (i / 50 * 14)} l h f\n"))
+            : string.Concat(Enumerable.Range(0, 13).SelectMany(y => Enumerable.Range(0, 21).Select(x => $"{At(40 + (x * 20), 400 + (y * 15), 20, 0.5)}f\n{At(40 + (x * 20), 400 + (y * 15), 0.5, 15)}f\n")));
+        var page = $"0 g {other}{code}{(form.EndsWith("shape") ? "f" : string.Empty)}";
+
+        Assert.Equal([Link], Analyzer.Analyze("a.pdf", Encoding.ASCII.GetBytes($"%PDF-1.4\n1 0 obj\n<< /Type /Page /Resources << /Font << /F 9 0 R >> >> >>\nendobj\n2 0 obj\n<< /Length {page.Length} >>\nstream\n{page}\nendstream\nendobj\n%%EOF")).QrCodes);
     }
 
     /// <summary>

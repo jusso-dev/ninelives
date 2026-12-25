@@ -138,10 +138,13 @@ internal static class CodeDrawing
         }
 
         // Most of them are as high as a module, whether they are one or many wide
-        var module = dark.GroupBy(r => Math.Round(Math.Min(r.Width, r.Height), 2)).MaxBy(g => g.Count())!.Key;
-        var squares = dark.Where(r => module > 0 && Math.Min(r.Width, r.Height) < 8 * module && Math.Max(r.Width, r.Height) < 180 * module)
-            .Select(r => new CodePlaces.Box(r.X, r.Y, r.X + r.Width, r.Y + r.Height)).ToList();
-        foreach (var place in squares.Count < MinSquares ? [] : CodePlaces.Find(squares, module, MinSquares, budget))
+        var places = CodePlaces.CommonSizes(dark.Select(r => Math.Min(r.Width, r.Height)), MinSquares / 2).SelectMany(module =>
+        {
+            var squares = dark.Where(r => Math.Min(r.Width, r.Height) < 8 * module && Math.Max(r.Width, r.Height) < 180 * module).Select(r => new CodePlaces.Box(r.X, r.Y, r.X + r.Width, r.Y + r.Height)).ToList();
+            return squares.Count < MinSquares ? [] : CodePlaces.Find(squares, module, MinSquares).Select(place => (Module: module, Place: place));
+        }).ToList();
+        budget.PictureProblems |= places.Count > 2 * CodePlaces.MaxPlaces ? PictureProblem.Size : PictureProblem.None;
+        foreach (var (module, place) in places.Take(2 * CodePlaces.MaxPlaces))
         {
             var scale = pixels / module;
             if (Picture.Blank((long)((place.Right - place.Left) * scale) + (2 * margin), (long)((place.Bottom - place.Top) * scale) + (2 * margin), budget.TakeDrawing) is not { } picture)
@@ -163,7 +166,7 @@ internal static class CodeDrawing
                 work += 1 + Fill(picture, startX, startY, At(x + w - place.Left) - startX, At(y + h - place.Top) - startY, gray);
             }
 
-            yield return picture;
+            yield return picture with { Part = (all, place) };
 
             int At(double distance) => (int)Math.Round(Math.Clamp(distance * scale, -margin, MaxSide * 2.0)) + margin;
         }

@@ -35,6 +35,12 @@ internal static partial class ReadableText
         _ => Symbols.TryGetValue(value, out var letter) ? letter : null
     };
 
+    /// <summary>Mail programs break the lines of a plain text at some 70 letters, in the middle of a sentence.</summary>
+    public static string Unwrapped(string text) => WrappedLine().Replace(text, " ");
+
+    [GeneratedRegex(@"(?<=[^\r\n]{50}[\w,;:]) ?\r?\n(?=[\w(""'])", RegexOptions.CultureInvariant)]
+    private static partial Regex WrappedLine();
+
     public static string Of(string text)
     {
         if (!Ascii.IsValid(text))

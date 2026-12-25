@@ -31,6 +31,7 @@ public sealed class LureTests
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our banking information has changed. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details are not the same as before, please use the new ones. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "The bank details are no longer valid, please use the ones below. BSB 062-000, account number 1234 5678")]
+    [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Please pay the invoice for the work in the garden as soon as possible. Our bank\r\ndetails have changed. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "We have a new bank account. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details are still being updated, so use the new account below. BSB 062-000, account number 1234 5678")]
     [InlineData("NL-MAIL-014", "accounts@fabrikam.net", "Our bank details have not changed for old invoices. For this one, use our new account: BSB 062-000, account number 1234 5678")]
@@ -50,6 +51,14 @@ public sealed class LureTests
     [InlineData("Please pay into the account below from now on. BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
     [InlineData("Please pay the invoice. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("Unsere Bankverbindung hat sich ge\u00E4ndert. Wir rufen Sie an.", ThreatVerdict.Benign)]
+    [InlineData("Unsere Bankverbindung hat sich nicht ge\u00E4ndert. Ihr Konto ist ab sofort auch in der App. IBAN: DE89 3704 0044 0532 0130 00", ThreatVerdict.Benign)]
+    [InlineData("The payment terms on your invoice have been updated. The bank holiday opening hours are different. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("Please note the updated payment information on page 2 and find the new payment details for order 4711. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("All other bank charges are ours. Your account manager going forward is Dana. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("Uw nieuwe rekening staat klaar. IBAN DE89 3704 0044 0532 0130 00", ThreatVerdict.Benign)]
+    [InlineData("Ecco la nuova fattura per conto di Fabrikam e il nuovo estratto conto. IBAN DE89 3704 0044 0532 0130 00", ThreatVerdict.Benign)]
+    [InlineData("Voici le nouveau compte rendu. Le montant sera d\u00E9bit\u00E9 \u00E0 partir du 5 janvier. IBAN DE89 3704 0044 0532 0130 00", ThreatVerdict.Benign)]
+    [InlineData("Tenga en cuenta el nuevo horario a partir del 5 de enero. IBAN DE89 3704 0044 0532 0130 00", ThreatVerdict.Benign)]
     public void OtherBankAccount_IsUnknownAtBest(string body, ThreatVerdict verdict) =>
         Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes($"From: accounts@fabrikam.net\r\nTo: bo@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}")).Verdict);
 

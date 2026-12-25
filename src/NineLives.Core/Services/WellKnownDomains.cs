@@ -166,7 +166,7 @@ public static partial class WellKnownDomains
     /// for hosters, short links and services that count clicks, behind which anything can be.
     /// </summary>
     public static bool IsKnownService(string host) =>
-        IsWithin(host, ["apps.apple.com", "play.google.com", "itunes.apple.com", "appgallery.huawei.com"]) ||
+        IsWithin(host, ["apps.apple.com", "play.google.com", "itunes.apple.com", "appgallery.huawei.com", "maps.app.goo.gl", "g.page"]) ||
         (IsUsedByMany(host) && !HoldsWorkOfOthers(host) && !IsWithin(host, Hosters) && !IsWithin(host, Carriers) && !IsMailingService(host) && (!IsWithin(host, Shorteners) || IsWithin(host, ["aka.ms", "youtu.be", "g.page", "fb.me", "amzn.to"])));
 
     /// <summary>True for short links, services that count clicks and hosters. What is behind one says nothing about the next one.</summary>

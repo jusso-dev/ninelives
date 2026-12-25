@@ -54,6 +54,7 @@ internal static class CaseIndex
         return [.. new[]
         {
             typed.ToLowerInvariant(), With((ch, _) => ch), With((ch, _) => char.ToUpperInvariant(ch)),
+            With((ch, i) => i == 0 ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch)),
             With((ch, i) => i == 0 || !char.IsLetter(typed[i - 1]) ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch))
         }.Distinct(StringComparer.Ordinal)];
     }

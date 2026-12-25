@@ -194,9 +194,8 @@ internal static partial class PdfText
 
         private bool IsTooLarge(int width, int height)
         {
-            // A code is a square, and a page or a poster that was scanned is not
             var isTooLarge = (long)width * height > Picture.MaxPixels;
-            budget.PictureProblems |= isTooLarge && Math.Max(width, height) < 1.1 * Math.Min(width, height) ? PictureProblem.Size : PictureProblem.None;
+            budget.PictureProblems |= isTooLarge ? PictureProblem.Size : PictureProblem.None;
             return isTooLarge;
         }
 

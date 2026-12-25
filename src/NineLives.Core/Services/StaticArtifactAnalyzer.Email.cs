@@ -69,17 +69,22 @@ public sealed partial class StaticArtifactAnalyzer
         var isConfirmed = isInternal || (isTrusted && !authentication.Contains("dmarc=fail", StringComparison.Ordinal) &&
             (authentication.Contains("dmarc=pass", StringComparison.Ordinal) || authentication.Contains("dmarc=bestguesspass", StringComparison.Ordinal) || IsSignedBy(email.Header("Authentication-Results"), DomainOf(sender.Address))));
         var isFromUs = isConfirmed && (WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) || (isInternal && budget.OwnDomains.Count == 0));
+
+        // An email that comes back, or that a partner attaches, says of itself that it is from here. That is no proof, and no fraud either.
+        var saysItIsConfirmed = !isTrusted && (authentication.Contains("pass", StringComparison.Ordinal) || email.Header("X-MS-Exchange-Organization-AuthAs").Length > 0) && !authentication.Contains("fail", StringComparison.Ordinal);
+        var saysItIsFromUs = !isTrusted && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !authentication.Contains("fail", StringComparison.Ordinal);
         const int maxWords = 2_000_000;
-        var words = steps.Run(() => string.Join('\n', ((string[])[email.Header("Subject"), html.Text, email.PlainText]).Select(text => ReadableText.Of(text[..Math.Min(text.Length, maxWords)]))), string.Empty);
+        var words = steps.Run(() => string.Join('\n', ((string[])[email.Header("Subject"), html.Text, email.PlainText]).Select(text => ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, maxWords)])))), string.Empty);
+        var commands = words.Replace("^", string.Empty, StringComparison.Ordinal).Replace("`", string.Empty, StringComparison.Ordinal);
         var isRequest = steps.Run(() => RunRequest().IsMatch(words), true);
 
         // A page can write a command in pieces, and the command line passes over some signs
-        var named = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", LineEnd().Replace(words, " ").Replace("^", string.Empty, StringComparison.Ordinal).Replace("`", string.Empty, StringComparison.Ordinal)).ToList(), []);
+        var named = steps.Run(() => EvaluateRules([EmailType], fileName, $"{email.PlainText}\n{email.Html}", LineEnd().Replace(commands, " ")).ToList(), []);
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             // Nothing in the text of an email runs. Colleagues and newsletters write about commands, and only some senders want them to be run.
             .UnionBy(named.Where(m => isRequest || !IsAboutCommands(m.RuleId)), m => m.RuleId)
-            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, ours, isConfirmed, isFromUs, unclear).ToList(), []))
-            .Concat(steps.Run(() => CheckLinks(links, ours, isConfirmed ? DomainOf(sender.Address) : null, unclear).ToList(), []))
+            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, ours, isConfirmed || saysItIsConfirmed, isFromUs || saysItIsFromUs, unclear).ToList(), []))
+            .Concat(steps.Run(() => CheckLinks(links, ours, isConfirmed || saysItIsConfirmed ? DomainOf(sender.Address) : null, unclear).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
             .Concat(CheckForm(html))
@@ -100,14 +105,18 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
-        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs).ToList(), []));
+        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs).ToList(), []));
+        if (saysItIsFromUs)
+        {
+            unclear.Add($"The attached email names a sender in your organisation. Whoever attached it can have written that, so a forged one {AnalysisGap.Marker}.");
+        }
 
         var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
         findings.AddRange(matches.Select(Describe));
         if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)
         {
             // Somebody can ask for it in a picture, or in words that are not known here
-            var canBeRun = !isFromUs && steps.Run(() => named.Where(m => IsAboutPrograms(m.RuleId)).SelectMany(m => m.MatchedIndicators).Any(command => IsReadyToRun(words, command)), true);
+            var canBeRun = !isFromUs && steps.Run(() => named.Exists(m => m.MatchedIndicators.Any(command => IsReadyToRun(commands, command, IsAboutPrograms(m.RuleId)))), true);
             findings.Add($"The text names commands that attackers use ('{string.Join("', '", mentioned.Select(i => ArchiveInspector.Printable(i.Trim())))}'). Nothing in the text of an email runs by itself, and no request to run them was recognised{(canBeRun ? $", so one {AnalysisGap.Marker}" : string.Empty)}.");
         }
 
@@ -175,7 +184,7 @@ public sealed partial class StaticArtifactAnalyzer
         var attachments = new List<StaticArtifactAnalysisResult>();
         var riskOfAttachments = 0;
         var analysed = 0;
-        budget.TrustsHeaders = isTrusted && (isFromUs || (depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !authentication.Contains("fail", StringComparison.Ordinal)));
+        budget.TrustsHeaders = isTrusted && (isFromUs || (depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen) && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
             if (budget.IsUsedUp)
@@ -220,8 +229,9 @@ public sealed partial class StaticArtifactAnalyzer
                 "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High", "A QR code in the email adds another device to an account. Whoever sent it can read and write there, without a password.", [device])),
             .. Lures.InEmail(string.Empty, linksInCodes, DomainOf(sender.Address), isFromUs)]));
         var hasCode = codesInPage.Count > 0 || attachments.Exists(a => a.Email is null && a.WithAttachments().Any(b => b.QrCodes is not null));
-        var foreignHosts = linksInCodes.Select(link => RedirectOfKnownSite().IsMatch(link) ? "lnkd.in" : HostOfLink(link)).Where(host => host.Length > 0 && !WellKnownDomains.IsKnownService(host) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsOfOrganisation(host, certainlyOurs)).ToList();
-        if (foreignHosts.Find(host => WellKnownDomains.HoldsWorkOfOthers(host) || WellKnownDomains.SendsOn(host)) is { } platform && !isFromUs)
+        var redirects = linksInCodes.Where(link => RedirectOfKnownSite().IsMatch(link) && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.SafeHost() == HostOfLink(link)).Select(HostOfLink).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var foreignHosts = linksInCodes.Select(HostOfLink).Where(host => host.Length > 0 && (redirects.Contains(host) || !WellKnownDomains.IsKnownService(host)) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsOfOrganisation(host, certainlyOurs)).ToList();
+        if (foreignHosts.Find(host => redirects.Contains(host) || WellKnownDomains.HoldsWorkOfOthers(host) || WellKnownDomains.SendsOn(host)) is { } platform && !isFromUs)
         {
             findings.Add($"A QR code in the email opens a page at '{ArchiveInspector.Printable(platform)}', where anyone can put something or send visitors on, so what is behind it {AnalysisGap.Marker}.");
         }
@@ -419,31 +429,42 @@ public sealed partial class StaticArtifactAnalyzer
 
     /// <summary>Many domains sign their emails and have no rule for those that are not signed. DMARC would accept the same.</summary>
     private static bool IsSignedBy(string results, string domain) =>
-        domain.Length > 0 && SigningDomain().Matches(results).Any(m => WellKnownDomains.HaveSameOwner(m.Groups["domain"].Value, domain));
+        domain.Length > 0 && SigningDomain().Matches(RemarksOfServer().Replace(results, " ")).Select(m => DomainOf(m.Groups["identity"].Value))
+            .Any(signer => PhishingInspector.GetRegistrableDomain(signer) == PhishingInspector.GetRegistrableDomain(domain) && (WellKnownDomains.IsWithin(signer, [domain]) || WellKnownDomains.IsWithin(domain, [signer])));
 
-    [GeneratedRegex(@"\b(?:dkim=pass\b[^;]{0,300}?\bheader\.[di]=@?|spf=pass\b[^;]{0,300}?\bsmtp\.mailfrom=(?:[^@;\s]{0,200}@)?)(?<domain>[\w-]{1,63}(?:\.[\w-]{1,63}){1,8})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>The first name of the signer counts, and what follows can be anything that the signer has written.</summary>
+    [GeneratedRegex(@"(?:^|;)\s*(?:dkim=pass\b(?:(?!header\.)[^;]){0,300}\bheader\.[di]=|spf=pass\b(?:(?!smtp\.)[^;]){0,300}\bsmtp\.mailfrom=)(?<identity>[^;\s]{1,500})(?=[;\s]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SigningDomain();
 
+    /// <summary>Only what comes from outside is checked. For the rest, Exchange writes that there was nothing to check.</summary>
+    [GeneratedRegex(@"\bspf=|=(?!none\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CheckedFromOutside();
+
     /// <summary>LinkedIn and others pass their visitors on to any address.</summary>
-    [GeneratedRegex(@"^https?://(?:[\w-]{1,20}\.)?(?:linkedin\.com/(?:slink|redir)|google\.com/(?:url|amp)|youtube\.com/redirect|facebook\.com/(?:l|flx)|bing\.com/ck)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^https?://(?:[\w-]{1,20}\.)?(?:linkedin\.com/(?:slink|redir)\b|google\.com/(?:url|amp)\b|youtube\.com/redirect\b|facebook\.com/(?:l\.php|flx/)|bing\.com/ck/)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RedirectOfKnownSite();
 
     /// <summary>"Press Win+R", "open the terminal and paste", "paste this into PowerShell", whatever comes then.</summary>
-    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste))?\s?\+\s?[RX]\b|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste)\b[^.\n]{0,40}\bR\b|\b(?:open|start|launch)\b[^.\n]{0,40}\b(?:terminal|powershell|command prompt|cmd)\b[^.\n]{0,80}\b(?:paste|insert|enter|type|copy|run)\b|\b(?:paste|insert|enter|type)\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:terminal|powershell|command prompt|cmd|console|run (?:box|dialog|window))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\b(?:Win(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)|(?:touche|tecla|tasto) Windows)\s(?:and|und|en|et|y|e)\s(?:press |the )?R\b|\bWin(?:dows)?[- ](?:logo[- ]?)?key\b[^.\n]{0,40}\bpress R\b|" +
+        @"\b(?:open|start|launch)\b[^.\n]{0,40}\b(?:terminal|powershell|command prompt|cmd)\b[^.\n]{0,80}\b(?:paste|commands?|copy|run)\b|\bpaste\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:terminal|powershell|command prompt|cmd|console|run (?:box|dialog|window))\b|\b(?:insert|enter|type)\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:powershell|command prompt|cmd|run (?:box|dialog|window))\b|" +
+        @"\b(?:Terminal|Eingabeaufforderung|PowerShell|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b[^.\n]{0,60}\b(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla|incollare|plak|plakken)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CommandWindow();
 
     /// <summary>Not for those that know the names of tools, which are in every report about an attack.</summary>
     private static bool IsAboutPrograms(string ruleId) => IsAboutCommands(ruleId) && ruleId is not ("NL-YARA-004" or "NL-YARA-005" or "NL-YARA-008");
 
     /// <summary>True for a command with something to work on, and not for a name in a sentence.</summary>
-    private static bool IsReadyToRun(string text, string command)
+    private static bool IsReadyToRun(string text, string command, bool isProgram)
     {
         const int maxPlaces = 100;
         var name = command.Trim().Split((char[]?)null, 2)[0];
         for (int at = 0, count = 0; name.Length > 0 && count < maxPlaces && (at = text.IndexOf(name, at, StringComparison.OrdinalIgnoreCase)) >= 0; at += name.Length, count++)
         {
             var end = at + name.Length;
-            if (Parameter().IsMatch(text.AsSpan(end, Math.Min(100, text.Length - end))))
+            var rest = text.AsSpan(end, Math.Min(100, text.Length - end));
+
+            // The names of tools are in every report about an attack, and those of programs are alone in a line when they are to be run
+            if ((isProgram ? Parameter() : Option()).IsMatch(rest) || (isProgram && (at == 0 || text[at - 1] == '\n') && EndOfCommand().IsMatch(rest)))
             {
                 return true;
             }
@@ -453,15 +474,21 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     /// <summary>An option, a path, an address or the name of a file behind a command.</summary>
-    [GeneratedRegex(@"^(?:\.exe)?[""']?\s{1,5}(?:[-/\\""'$(%~@&|{]|https?:|\S{0,60}[^\s.,;:!?)][.,\\/:]\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:\.exe)?[""']?\s{1,5}(?:[-/]{1,2}\w|[\\""'$%~@&|{]|https?:|\S{0,60}[^\s.,;:!?)][.,\\/:]\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Parameter();
 
     /// <summary>The name that the sender has given itself, and the address of the sender, can be in there.</summary>
     [GeneratedRegex(@"\([^)]*\)|<[^>]*>|""[^""]*""", RegexOptions.CultureInvariant)]
     private static partial Regex RemarksOfServer();
 
+    [GeneratedRegex(@"^(?:\.exe)?[""']?\s{1,5}[-/]{1,2}\w", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Option();
+
+    [GeneratedRegex(@"^(?:\.exe)?[ \t]*(?:\r?\n|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EndOfCommand();
+
     /// <summary>What the line says about the server that wrote it.</summary>
-    [GeneratedRegex(@"\sby\s+[^\s;]+(?:\s+with\s+[^;]{1,40})?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|\s)by\s+[^\s;]+(?:\s+with\s+[^;]{1,40})?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReceivingServer();
 
     [GeneratedRegex(@"\.(?:prod\.outlook\.com|protection\.outlook\.com|outlook\.office365\.com|prod\.(?:partner\.)?outlook\.cn|office365\.us)\b|\bwith\s+(?:Microsoft\s+SMTP\s+Server|mapi)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
