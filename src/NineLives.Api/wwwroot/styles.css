@@ -2470,6 +2470,11 @@ th {
   overflow-wrap: anywhere;
 }
 
+/* Room for the usual address of a person */
+.sightings-table td:nth-child(2) {
+  min-width: 9rem;
+}
+
 .drawer-section p.cell-sub {
   margin: 0;
 }

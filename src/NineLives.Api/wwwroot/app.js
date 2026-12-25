@@ -1010,8 +1010,8 @@
     return p;
   }
 
-  function pluralise(count, singular) {
-    return `${count} ${singular}${count === 1 ? "" : "s"}`;
+  function pluralise(count, singular, plural = `${singular}s`) {
+    return `${count} ${count === 1 ? singular : plural}`;
   }
 
   function defang(value) {
@@ -1485,6 +1485,24 @@
     return section;
   }
 
+  /** How many people and devices used an address in the last search: all of these would be cut off. */
+  function countContacts(option, exposure) {
+    if (!exposure || exposure.errorMessage) return 0;
+    const value = option.value.toLowerCase();
+    const hostOf = (address) => address.replace(/^[a-z]+:\/\//, "").split(/[/?#:]/)[0];
+    const isMeant = (indicator) => {
+      const seen = String(indicator || "").toLowerCase();
+      if (option.type === "Domain") return hostOf(seen) === value || hostOf(seen).endsWith(`.${value}`);
+      return option.type === "Url" ? seen.startsWith(value) : seen === value;
+    };
+    return new Set((exposure.sightings || []).filter((s) => hadContact(s) && isMeant(s.indicator)).map((s) => (s.user || s.device || "").toLowerCase()).filter(Boolean)).size;
+  }
+
+  function describeContacts(option, exposure) {
+    const count = countContacts(option, exposure);
+    return count === 0 ? "" : `${exposure.truncated ? "At least " : ""}${pluralise(count, "person or device", "people or devices")} had contact in the last ${exposure.lookbackDays} days`;
+  }
+
   function buildBlockForm(caseData, options) {
     const active = new Map((caseData.defenderBlocks || []).filter(isActiveBlock).map((block) => [block.value.toLowerCase(), block]));
     const unavailable = (option) => {
@@ -1522,10 +1540,11 @@
       value.className = "ioc-value";
       value.textContent = option.defangedValue || option.value;
       text.appendChild(value);
-      if (why) {
+      const remark = why ? why.charAt(0).toUpperCase() + why.slice(1) : describeContacts(option, caseData.exposure);
+      if (remark) {
         const note = document.createElement("span");
         note.className = "cell-sub";
-        note.textContent = why.charAt(0).toUpperCase() + why.slice(1);
+        note.textContent = remark;
         text.appendChild(note);
       }
       label.append(checkbox, type, text);
@@ -1607,6 +1626,13 @@
       const item = document.createElement("li");
       item.className = "ioc-value";
       item.textContent = option.defangedValue || option.value;
+      const remark = describeContacts(option, caseData.exposure);
+      if (remark) {
+        const note = document.createElement("span");
+        note.className = "cell-sub";
+        note.textContent = remark;
+        item.appendChild(note);
+      }
       list.appendChild(item);
     }
 
@@ -1614,6 +1640,10 @@
     panel.append(heading, list);
     if (chosen.some((option) => option.action === "BlockAndRemediate")) {
       panel.appendChild(createParagraph("Defender will also quarantine matching files wherever it finds them.", "block-confirm-text"));
+    }
+    const MANY = 10;
+    if (chosen.some((option) => countContacts(option, caseData.exposure) >= MANY)) {
+      panel.appendChild(createParagraph("Many people use one of these. Make sure that your organisation does not need it.", "response-notice response-notice-warn"));
     }
     panel.append(
       createParagraph(`The block starts now and expires on ${expires} (${options.expiryDays} days).`, "block-confirm-text"),

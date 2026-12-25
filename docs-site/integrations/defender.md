@@ -45,7 +45,7 @@ Only the Defender products your tenant is licensed for can be searched. Your own
 
 ## 4. Block an indicator
 
-`PlatformAdmin` only (`defender:block`). Select indicators, give a reason, then review and confirm. URLs, domains and IP addresses are blocked. For file hashes, Defender also quarantines copies it finds.
+`PlatformAdmin` only (`defender:block`). Select indicators, give a reason, then review and confirm. After a search, the form shows how many people and devices had contact with each of them, and the confirmation warns when it is many: that can be a site which your organisation needs. URLs, domains and IP addresses are blocked. For file hashes, Defender also quarantines copies it finds.
 
 - Blocks expire after `DEFENDER_INDICATOR_EXPIRY_DAYS` (30 by default).
 - Every request is recorded in the audit ledger as `defender.indicator.block`, with the reason and the result.

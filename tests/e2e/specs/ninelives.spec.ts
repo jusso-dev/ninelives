@@ -913,6 +913,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.keyboard.press('Enter');
     const confirmation = drawer.getByTestId('defender-block-confirm');
     await expect(confirmation).toContainText('Block 1 indicator on every managed device?');
+    await expect(confirmation).toContainText('1 person or device had contact in the last 30 days');
+    await expect(confirmation).not.toContainText('Many people use one of these');
     await expect(confirmation).toContainText('30 days');
     expect(blockRequest).toBeUndefined();
     await confirmation.getByTestId('defender-block-btn').click();
