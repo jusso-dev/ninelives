@@ -944,8 +944,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var lookup = analysisResult.Email is null
             ? string.Join('\n', artifacts.Select(a => a.Sha256).Where(h => h.Length > 0))
             : string.Join('\n', artifacts.Skip(1).Select(a => a.Sha256).Where(h => h.Length > 0).Concat(analysisResult.CarvedIocs.Where(i => i.Type != IocType.Email).Select(i => i.Value)));
-        var lookingUp = sample.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
-        var inspections = sample.RunPhishingInspection && artifacts.Any(StaticArtifactAnalyzer.HasLinksToVisit)
+        // Nobody has to open the same links again for each person who reports the same email
+        var original = StaticArtifactAnalyzer.FindReportedEmail(analysisResult);
+        var known = original is not null && string.IsNullOrWhiteSpace(sample.CaseId) ? await FindCaseOfAsync(original, ct).ConfigureAwait(false) : null;
+        var isAnswered = known is not null && (known.Verdict != ThreatVerdict.Unknown || !LeadsToUnseenSite(known.ExtractedIocs, known.PhishingInspections));
+        var lookingUp = !isAnswered && sample.RunCyberbroHashLookup && lookup.Length > 0 ? _cyberbroClient.AnalyzeAsync(lookup, null, ct) : null;
+        var inspections = !isAnswered && sample.RunPhishingInspection && artifacts.Any(StaticArtifactAnalyzer.HasLinksToVisit)
             ? await InspectUrlsAsync(CollectDistinctUrls(null, sampleIocs), ct).ConfigureAwait(false)
             : [];
         var cyberbroReport = lookingUp is null ? null : await lookingUp.ConfigureAwait(false);
@@ -955,9 +959,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var now = DateTimeOffset.UtcNow;
         var sampleCase = WithEvidence(new InvestigationCase(
             CaseId: GenerateCaseId(now),
-            Title: (StaticArtifactAnalyzer.FindReportedEmail(analysisResult) ?? analysisResult).Email is { } email
-                ? $"Reported email: {(email.Subject.Length is 0 or > MaxTitleLength - 20 ? safeFileName : email.Subject)}"
-                : $"Malware Artifact Triage: {safeFileName}",
+            Title: (original ?? analysisResult).Email is { } email ? TitleOf(email, safeFileName) : $"Malware Artifact Triage: {safeFileName}",
             Source: "SampleUpload",
             SentinelIncidentId: null,
             SentinelIncidentNumber: null,
@@ -1003,6 +1005,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 ?? throw new KeyNotFoundException($"Investigation case '{sample.CaseId}' was not found.");
             targetCaseId = updatedCase.CaseId;
         }
+        else if (known is not null && await AddReportAsync(known.CaseId, original!, inspections, cyberbroReport, actor, reporter!, ct).ConfigureAwait(false) is { } joined)
+        {
+            targetCaseId = joined.CaseId;
+            analysisResult = analysisResult with
+            {
+                Verdict = joined.Verdict,
+                RiskScore = joined.RiskScore,
+                Findings = [$"Somebody has reported the same email before. This report is in the same case, {joined.CaseId}, which is {joined.Verdict}.", .. sample.Result.Findings]
+            };
+        }
         else
         {
             targetCaseId = sampleCase.CaseId;
@@ -1038,6 +1050,56 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ct: ct).ConfigureAwait(false);
 
         return analysisResult with { CaseId = targetCaseId };
+    }
+
+    private static string TitleOf(EmailSummary email, string fileName) => $"Reported email: {(email.Subject.Length is 0 or > MaxTitleLength - 20 ? fileName : email.Subject)}";
+
+    /// <summary>Returns the open case of an email that somebody else has reported in the last days.</summary>
+    private async Task<InvestigationCase?> FindCaseOfAsync(StaticArtifactAnalysisResult original, CancellationToken ct)
+    {
+        const int maxCases = 10;
+        const int days = 7;
+        if (original.Email!.Subject.Length is 0 or > MaxTitleLength - 20)
+        {
+            return null;
+        }
+
+        var title = TitleOf(original.Email, string.Empty);
+        var found = await _store.QueryCasesAsync(
+            new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Search: title, Limit: maxCases) { ChangedSince = DateTimeOffset.UtcNow.AddDays(-days) }, ct).ConfigureAwait(false);
+        foreach (var summary in found.Cases.Where(c => c.Title == title))
+        {
+            if (await _store.GetCaseAsync(summary.CaseId, ct).ConfigureAwait(false) is { } candidate && RepeatedReport.IsIn(candidate, original))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Adds what is different for each recipient. Returns null when the case has been closed in the meantime.</summary>
+    private async Task<InvestigationCase?> AddReportAsync(
+        string caseId,
+        StaticArtifactAnalysisResult original,
+        IReadOnlyList<PhishingInspectionResult> inspections,
+        CyberbroAnalysisReport? lookup,
+        string actor,
+        string reporter,
+        CancellationToken ct)
+    {
+        var isOpen = true;
+        var updated = await _store.UpdateCaseAsync(
+            caseId,
+            c =>
+            {
+                isOpen = c.Status != CaseStatus.Closed;
+                return isOpen
+                    ? WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, [.. original.CarvedIocs.Where(i => i.Type == IocType.Url)]]) }, [], inspections, lookup).WithActivity(actor, $"{reporter}: the same email once more")
+                    : c;
+            },
+            ct).ConfigureAwait(false);
+        return isOpen ? updated : null;
     }
 
     public static (int RiskScore, ThreatVerdict Verdict) ComputeCompositeRisk(

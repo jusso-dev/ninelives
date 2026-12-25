@@ -37,8 +37,9 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal([HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized], new[] { denied, rejected, anonymous }.Select(r => r.StatusCode));
         var entries = await EntriesAsync(factory, "auth.", expected: 2);
         Assert.Equal(
-            [("auth.permission.denied", "ana@contoso.example", "cases:create", "Denied"), ("auth.api_key.rejected", "anonymous", "cases:read", "Denied")],
-            entries.Where(e => e.Outcome == "Denied").OrderBy(e => e.SequenceId).Select(e => (e.Action, e.Actor, e.ResourceId, e.Outcome)));
+            // They are written after the answer, so the second can be there first
+            [("auth.api_key.rejected", "anonymous", "cases:read", "Denied"), ("auth.permission.denied", "ana@contoso.example", "cases:create", "Denied")],
+            entries.Where(e => e.Outcome == "Denied").OrderBy(e => e.Action, StringComparer.Ordinal).Select(e => (e.Action, e.Actor, e.ResourceId, e.Outcome)));
     }
 
     /// <summary>
@@ -166,6 +167,60 @@ public sealed class DocumentedBehaviourTests
 
         Assert.Equal((title, activity), (stored.Title, stored.Activity?.SingleOrDefault()?.Summary));
     }
+
+    /// <summary>In a campaign, everybody reports the same email. One case is enough, and its links are opened once.</summary>
+    [Fact]
+    public async Task SameEmailReportedAgain_JoinsTheOpenCase()
+    {
+        var inspector = new CalmInspector { Verdict = ThreatVerdict.Malicious };
+        using var factory = new ApiFactory() { Inspector = inspector };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+
+        var first = await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Ana"), visits: true);
+        var second = await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Bo"), visits: true);
+
+        Assert.Equal((first.CaseId, ThreatVerdict.Malicious, first.RiskScore), (second.CaseId, second.Verdict, second.RiskScore));
+        Assert.Equal(["https://files.garden-club.org/plan?for=Ana"], inspector.Asked);
+        Assert.Contains(second.ExtractedIocs, i => i.Value == "https://files.garden-club.org/plan?for=Bo");
+        Assert.Equal(first.ArtifactAnalyses.Count, second.ArtifactAnalyses.Count);
+        Assert.Equal(
+            ["Reported by Ana <Ana@contoso.example> (the sender is not confirmed)", "Reported by Bo <Bo@contoso.example> (the sender is not confirmed): the same email once more"],
+            second.Activity!.Select(a => a.Summary));
+
+        using var closed = await analyst.PatchAsync($"/api/v1/cases/{first.CaseId}", JsonContent.Create(
+            new UpdateCaseRequest(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Blocked"), NineLivesJsonContext.Default.UpdateCaseRequest));
+        closed.EnsureSuccessStatusCode();
+        Assert.NotEqual(first.CaseId, (await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Cy"), visits: true)).CaseId);
+    }
+
+    /// <summary>The sender decides what comes second. Whatever is new in it needs somebody to look at it.</summary>
+    [Theory]
+    [InlineData("Hello", "Pay 4400 to account 12345678. Hello")]
+    [InlineData("Hello", "Hello, please open the plan today and call us back about the new roof of the shed")]
+    [InlineData("https://files.garden-club.org/", "https://sign-in.example.net/")]
+    [InlineData("hr@garden-club.org", "it@garden-club.org")]
+    [InlineData("dmarc=pass", "dmarc=fail")]
+    [InlineData("Subject: Your plan", "Subject: Your new plan")]
+    [InlineData("AA==", "AQ==")]
+    [InlineData("b.bin", "b.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAg==\r\n--c\r\nContent-Type: application/octet-stream; name=c.bin")]
+    public async Task OtherEmailWithTheSameName_GetsItsOwnCase(string text, string other)
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var email = ReportedEmail("Ana");
+        var changed = email.Replace(text, other);
+        Assert.NotEqual(email, changed);
+
+        var first = await UploadAsync(analyst, factory, "user-report.eml", email, visits: true);
+        Assert.Equal(first.CaseId, (await UploadAsync(analyst, factory, "user-report.eml", email, visits: true)).CaseId);
+
+        Assert.NotEqual(first.CaseId, (await UploadAsync(analyst, factory, "user-report.eml", changed, visits: true)).CaseId);
+    }
+
+    private static string ReportedEmail(string person) =>
+        $"From: {person} <{person}@contoso.example>\r\nTo: reports@contoso.example\r\nSubject: 3|a|b\r\nMIME-Version: 1.0\r\nContent-Type: message/rfc822\r\n\r\n" +
+        $"Authentication-Results: mx.contoso.example; dmarc=pass\r\nFrom: hr@garden-club.org\r\nTo: {person}@contoso.example\r\nSubject: Your plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n" +
+        $"--c\r\nContent-Type: text/html\r\n\r\n<p>Hello {person}</p><a href=\"https://files.garden-club.org/plan?for={person}\">Plan</a>\r\n--c\r\nContent-Type: application/octet-stream; name=b.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAA==\r\n--c--\r\n";
 
     [Fact]
     public void ReporterFromTheOwnOrganisation_IsConfirmed()

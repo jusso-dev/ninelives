@@ -130,6 +130,8 @@ The categories show where each report is. The playbook goes by them, so it does 
 
 Remove the category to have a report analysed again. While NineLives is down or does not accept the key, no report is touched and no attempt counts. Reports of the last seven days are picked up afterwards, and older ones are not, so nothing happens to what is in the mailbox from before.
 
+**In a campaign, everybody reports the same email.** The second report joins the open case of the first one, its history names each reporter, and links are not opened again. This only happens when the email brings nothing new: the same sender, sender checks, subject and text (apart from a name), and no other site, file or finding. Otherwise, or when the case is closed, it gets a case of its own.
+
 A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *The sender is not confirmed* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
 
 NineLives opens up to 10 links of each reported email, and their owner can see that. Deploy with `VisitLinks=false` if you do not want this.
