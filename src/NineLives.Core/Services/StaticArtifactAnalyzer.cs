@@ -1649,7 +1649,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private static partial Regex LoadingScriptRegex();
 
     /// <summary>The names and strings of the action follow its kind. Old catalogues open their other documents this way.</summary>
-    [GeneratedRegex(@"/Launch(?![\w\-])(?:(?!endobj).){0,1000}?(?:/Win(?![\w\-])|\.(?:exe|com|scr|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|msi|lnk|dll)\b)(?:(?!endobj).){0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    [GeneratedRegex(@"/Launch(?![\w\-])(?:(?!endobj|/Launch).){0,1000}?(?:/Win(?![\w\-])|\.(?:exe|com|scr|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|msi|lnk|dll)\b)(?:(?!endobj|/Launch).){0,200}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex PdfLaunchRegex();
 
     /// <summary>Programs as text that Windows, a server or another system runs.</summary>
@@ -1715,6 +1715,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     [GeneratedRegex(@"^archive entry: .*\.(?:exe|dll|msi|msix|appx|jar|iso|img|vhdx?|xll|one)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex ArchivedProgramRegex();
 
-    [GeneratedRegex(@"(?:\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)|\uFFFD[^.]*)\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)|\uFFFD[^.\uFFFD]{0,300})\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DoubleExtensionRegex();
 }

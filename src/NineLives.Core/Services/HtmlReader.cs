@@ -241,7 +241,7 @@ internal static partial class HtmlReader
         }
     }
 
-    [GeneratedRegex(@"(?:\burl\(\s*[""']?\s*|@import\s+[""']\s*)([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\burl\((?>\s*)(?:[""'](?>\s*))?|@import(?>\s+)[""'](?>\s*))([^""')\s]{3,500})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleAddress();
 
     /// <summary>In a style, a backslash is followed by the number of a character or by one that is taken as it is.</summary>

@@ -271,7 +271,7 @@ internal static partial class ScriptText
     [GeneratedRegex(@"\^\r?\n", RegexOptions.CultureInvariant)]
     private static partial Regex Continuation();
 
-    [GeneratedRegex(@"(?:^|[\s&|(@""])set\s+(?:(?<quote>"")(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|]*)|(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|<>]*))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[\s&|(@""])set(?>\s+)(?:(?<quote>"")(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|]*)|(?<name>[^=""&|\r\n/]{1,100})=(?<value>[^\r\n&|<>]*))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Assignment();
 
     /// <summary>The command can be behind another one, such as "if".</summary>

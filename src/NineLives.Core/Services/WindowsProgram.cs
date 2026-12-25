@@ -34,6 +34,6 @@ internal static partial class WindowsProgram
     private static partial Regex ProgramPath();
 
     /// <summary>One file and nothing else in front of the number, because a command can end with one as well.</summary>
-    [GeneratedRegex(@"^\s*@?""?(?>(?:(?!\.(?:exe|com|scr|pif|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|dll|msi|msc|lnk)\b)[^""\n])*)\.(?:dll|exe|cpl)""?[ ]*,[ ]*-?[0-9]{1,6}\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?>\s*)@?""?(?>(?:(?!\.(?:exe|com|scr|pif|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|dll|msi|msc|lnk)\b)[^""\n])*)\.(?:dll|exe|cpl)""?[ ]*,[ ]*-?[0-9]{1,6}\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Resource();
 }
