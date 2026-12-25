@@ -184,7 +184,7 @@ internal static partial class LegacyOffice
             : null;
         return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap)
         {
-            Notes = wasUnlocked ? ["The document is protected with a password and was opened with one that the email names, or that is usual for samples."] : []
+            Notes = wasUnlocked ? ["The document is protected with a password and was opened with one that was entered, that the email names, or that is usual for samples."] : []
         };
     }
 

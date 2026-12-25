@@ -55,7 +55,8 @@ public sealed record AnalyzeSampleRequest(
     [property: JsonPropertyName("contentBase64"), JsonConverter(typeof(Base64ContentConverter))] byte[] Content,
     string? CaseId = null,
     bool RunCyberbroHashLookup = true,
-    bool RunPhishingInspection = true);
+    bool RunPhishingInspection = true,
+    string? Password = null);
 
 public sealed record AnalyzedSample(
     StaticArtifactAnalysisResult Result,

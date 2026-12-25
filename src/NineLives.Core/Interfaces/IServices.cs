@@ -43,7 +43,8 @@ public interface IStaticArtifactAnalyzer
     StaticArtifactAnalysisResult Analyze(string fileName, ReadOnlySpan<byte> content);
 
     /// <summary>Waits until there is enough memory for another analysis. Whoever serves requests uses this one.</summary>
-    Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default);
+    /// <param name="password">For a protected file. It does not show up in the result.</param>
+    Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default, string? password = null);
 }
 
 public interface IAuditHashChain

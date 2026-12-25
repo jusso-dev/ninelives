@@ -24,6 +24,9 @@ internal sealed class AnalysisBudget
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
     public int HashRoundsLeft { get; set; } = 2_500_000;
 
+    /// <summary>What the analyst has entered with the file.</summary>
+    public string? EnteredPassword { get; init; }
+
     /// <summary>What the email with the file names as a password.</summary>
     public IReadOnlyList<string> Passwords { get; set; } = [];
 

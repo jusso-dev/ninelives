@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import * as crypto from 'node:crypto';
+import * as path from 'node:path';
 import { expect, request as playwrightRequest, test, type Route } from '@playwright/test';
 import {
   computeSentinelSignature,
@@ -288,6 +289,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(ruleIds).toContain('NL-YARA-001');
     expect(ruleIds).toContain('NL-YARA-006');
     expect(ruleIds).toContain('NL-YARA-010');
+
+    // An archive opens with the password that the analyst enters, which is not kept anywhere
+    await page.setInputFiles('#sampleFile', path.resolve(__dirname, '../../NineLives.Tests/Samples/protected-7z.7z'));
+    await page.fill('#samplePassword', 'Garden#7');
+    await page.click('#sampleForm button[type="submit"]');
+    await expect(sampleOutput).toContainText('invoice.txt');
+    await expect(sampleOutput).toContainText('opened with the one that was entered');
+    await expect(sampleOutput).not.toContainText('Garden#7');
+    await expect(page.locator('#samplePassword')).toHaveValue('');
 
     // 3. Verify SocAnalyst is strictly blocked from launching detonation chambers (403 Forbidden)
     const launchResp = await page.request.post('/api/v1/chambers/launch', {

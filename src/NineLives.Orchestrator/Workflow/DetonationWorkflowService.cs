@@ -858,8 +858,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 $"Sample size ({sampleBytes.Length} bytes) exceeds maximum allowed size of {maxBytes} bytes.");
         }
 
+        const int maxPassword = 256;
+        if (request.Password?.Length > maxPassword)
+        {
+            throw new ArgumentException($"The password must have at most {maxPassword} characters.", nameof(request));
+        }
+
         return new AnalyzedSample(
-            await _staticArtifactAnalyzer.AnalyzeInTurnAsync(Path.GetFileName(request.FileName.Trim()), sampleBytes, ct).ConfigureAwait(false),
+            await _staticArtifactAnalyzer.AnalyzeInTurnAsync(Path.GetFileName(request.FileName.Trim()), sampleBytes, ct, request.Password).ConfigureAwait(false),
             request.CaseId,
             request.RunCyberbroHashLookup,
             request.RunPhishingInspection);

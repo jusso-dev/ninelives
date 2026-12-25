@@ -3421,9 +3421,12 @@
         body: JSON.stringify({
           fileName: file.name,
           contentBase64,
+          password: el("samplePassword").value || null,
           runCyberbroHashLookup: el("sampleCyberbro").checked
         })
       });
+
+      el("samplePassword").value = "";
 
       // The case also has the inspected links and the attachments' indicators
       const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);

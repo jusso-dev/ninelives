@@ -487,6 +487,12 @@
                 <input type="file" id="sampleFile" required>
               </label>
 
+              <label class="field">
+                <span class="field-label">Password of the File <span class="label-optional">(optional, not stored)</span></span>
+                <input type="text" id="samplePassword" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="samplePasswordHint">
+                <span class="cell-sub" id="samplePasswordHint">Only needed when the email does not name it. &ldquo;infected&rdquo; and other usual ones are tried anyway.</span>
+              </label>
+
               <label class="checkbox">
                 <input type="checkbox" id="sampleCyberbro" checked>
                 <span>Look up file hashes and email links in threat intelligence</span>

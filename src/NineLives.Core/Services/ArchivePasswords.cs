@@ -15,7 +15,7 @@ internal static partial class ArchivePasswords
     private static readonly string[] Usual = ["infected", "malware", "virus", "1234", "12345", "123456", "password"];
 
     /// <summary>Those to try, the likeliest first.</summary>
-    public static IEnumerable<string> Candidates(AnalysisBudget budget) => budget.Passwords.Concat(Usual).Distinct(StringComparer.Ordinal);
+    public static IEnumerable<string> Candidates(AnalysisBudget budget) => (budget.EnteredPassword is { Length: > 0 } entered ? [entered] : Array.Empty<string>()).Concat(budget.Passwords).Concat(Usual).Distinct(StringComparer.Ordinal);
 
     /// <summary>Finds what a text could mean as a password: the next few words after "password" and the like.</summary>
     public static List<string> FindIn(string text)

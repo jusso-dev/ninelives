@@ -67,12 +67,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private const long MemoryPerAnalysis = 640L * 1024 * 1024;
     private static readonly SemaphoreSlim Slots = new(Math.Clamp((int)(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / MemoryPerAnalysis), 1, Environment.ProcessorCount));
 
-    public async Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default)
+    public async Task<StaticArtifactAnalysisResult> AnalyzeInTurnAsync(string fileName, byte[] content, CancellationToken ct = default, string? password = null)
     {
         await Slots.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return Analyze(fileName, content, depth: 0, new AnalysisBudget { OwnDomains = _ownDomains });
+            return Analyze(fileName, content, depth: 0, new AnalysisBudget { OwnDomains = _ownDomains, EnteredPassword = password });
         }
         finally
         {
@@ -465,7 +465,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         findings.AddRange(steps.Findings);
         if (budget.OpenedWith.Remove(content, out var password))
         {
-            findings.Add($"The file is protected with a password and was opened with '{ArchiveInspector.Printable(password)}'{(budget.Passwords.Contains(password) ? ", which the email names" : string.Empty)}.");
+            findings.Add(password == budget.EnteredPassword ? "The file is protected with a password and was opened with the one that was entered."
+                : $"The file is protected with a password and was opened with '{ArchiveInspector.Printable(password)}'{(budget.Passwords.Contains(password) ? ", which the email names" : string.Empty)}.");
         }
 
         findings.AddRange(contained.Findings);

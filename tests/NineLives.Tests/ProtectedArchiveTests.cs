@@ -90,7 +90,7 @@ public sealed class ProtectedArchiveTests
         var opened = Assert.Single(Email("The password is Garden#7", "plan.docx", Sample("protected.docx")).Attachments!);
 
         Assert.Contains(opened.CarvedIocs, i => i.Value == "https://collect.sign-in.cfd/a");
-        Assert.Contains(opened.Findings, f => f.Contains("was opened with one that the email names"));
+        Assert.Contains(opened.Findings, f => f.Contains("was opened with one"));
         Assert.Equal(ThreatVerdict.Unknown, Assert.Single(Email("The plan is attached.", "plan.docx", Sample("protected.docx")).Attachments!).Verdict);
     }
 
@@ -107,6 +107,20 @@ public sealed class ProtectedArchiveTests
             Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
             Assert.Contains(Assert.Single(result.Attachments!).Findings, f => f.Contains("without a password") && AnalysisGap.IsIn(f));
         }
+    }
+
+    /// <summary>It is not written into the case, because it can be one that is used elsewhere as well.</summary>
+    [Theory]
+    [InlineData("protected-7z.7z")]
+    [InlineData("protected-aes-256.pdf")]
+    [InlineData("protected.docx")]
+    public async Task EnteredPassword_OpensTheFileAndIsNotRepeated(string sample)
+    {
+        var result = await Analyzer.AnalyzeInTurnAsync(sample, Sample(sample), password: "Garden#7");
+
+        Assert.NotEqual(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, f => f.Contains("was opened with"));
+        Assert.DoesNotContain("Garden#7", System.Text.Json.JsonSerializer.Serialize(result, NineLives.Core.Serialization.NineLivesJsonContext.Default.StaticArtifactAnalysisResult));
     }
 
     /// <summary>The older method accepts every 256th password at first.</summary>
