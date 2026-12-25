@@ -45,6 +45,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Burn and quarantine lock a chamber at once,** and not only when Kasm has answered. An expired chamber gives out no link.
 - **A session that Kasm does not report as running within 60 seconds is ended,** and the launch fails. Before, it was called running after 30 seconds. If your server needs longer, set `KASM_POLL_READY_TIMEOUT_SECONDS` (up to 180).
 - **A session that ended in Kasm gives its place back.** Give the API key of Kasm the permission `Sessions View` for this. Without it, everything else works as before.
+- **The Neko backend starts.** Its proxy in front of Docker stopped at once, because it could not write its configuration.
 - A slow Kasm holds up only the launch that waits for it. Chambers that were started before you changed between Kasm and Neko can still be burned.
 
 ### Microsoft Sentinel and Outlook
