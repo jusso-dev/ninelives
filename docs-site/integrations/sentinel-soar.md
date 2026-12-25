@@ -101,6 +101,8 @@ You need the role **Exchange Administrator** (or *Organization Management* in Ex
      --scope "$(az keyvault show --name kv-sentinel-soc --query id --output tsv)"
    ```
 
+   This is for a vault with the permission model *Azure role-based access control*. For one with access policies, use `az keyvault set-policy --name kv-sentinel-soc --object-id <object-id> --secret-permissions get`.
+
 5. **Give it access to this one mailbox** with [RBAC for Applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) in Exchange Online PowerShell:
 
    ```powershell
@@ -119,7 +121,7 @@ You need the role **Exchange Administrator** (or *Organization Management* in Ex
 
 6. **Set an alert on failed runs** of the Logic App. A run is *Failed* whenever a report was not analysed, NineLives did not answer, or the mailbox could not be read.
 
-The categories show where each report is. The playbook goes by them, so it does not matter whether somebody has already read a report:
+The categories show where each report is. The playbook goes by them, so it does not matter whether somebody has already read a report, and it leaves other categories alone:
 
 | Category | Meaning |
 | :--- | :--- |
@@ -130,14 +132,16 @@ The categories show where each report is. The playbook goes by them, so it does 
 
 Remove the category to have a report analysed again. While NineLives is down or does not accept the key, no report is touched and no attempt counts. Reports of the last seven days are picked up afterwards, and older ones are not, so nothing happens to what is in the mailbox from before.
 
-**In a campaign, everybody reports the same email.** The second report joins the open case of the first one, its history names each reporter, and links are not opened again. This only happens when the email brings nothing new: the same sender, sender checks, subject and text (apart from a name), and no other site, file or finding. Otherwise, or when the case is closed, it gets a case of its own.
+**In a campaign, everybody reports the same email.** The second report joins the open case of the first one, which lists everybody under **Activity** → **Reported … Times**. This only happens when the two emails are the same in every detail, also in what is hidden, apart from the name of the recipient and what is behind the question mark of a link. The links of each report are opened, unless the same one was opened in the last hour, because attackers can change a page later. When that changes the verdict, the case says so. An email that is different in any other way gets a case of its own, and so does one that is reported after the case was closed or more than a week later.
+
+What somebody writes with the report, such as "I have entered my password", is in the history of the case.
 
 A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *The sender is not confirmed* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
 
 NineLives opens up to 10 links of each reported email, and their owner can see that. Deploy with `VisitLinks=false` if you do not want this.
 
 ::: warning Not yet tried in a real tenant
-The expressions of all playbooks are tested with stand-ins for Microsoft's services on every change (`scripts/test-sentinel-playbooks.py`), and this one also ran against a real NineLives. Try it before you announce it, also with an email that has an attachment of some megabytes.
+The expressions of all playbooks are tested with stand-ins for Microsoft's services on every change (`scripts/test-sentinel-playbooks.py`), and this one also ran against a real NineLives. Try it before you announce it, also with an email that has an attachment of some megabytes, and with one that has letters such as ü or é.
 :::
 
 ### Let Sentinel run them

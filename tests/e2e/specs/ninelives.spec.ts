@@ -1138,6 +1138,27 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await card.getByRole('button', { name: 'Open Case' }).click();
     await expect(reasons.locator('li').first()).toContainText('High');
     await expect(reasons).toContainText("sends what is entered to another site");
+
+    // In a campaign, many people report the same email, and one case is enough
+    await page.locator('#caseDrawerCloseBtn').click();
+    await page.uncheck('#sampleInspect');
+    const report = (name: string, text = '') => [
+      `From: ${name} <${name}@contoso.com>`, 'To: reports@contoso.com', 'Subject: 3|a|b', 'Content-Type: multipart/mixed; boundary="r"', '',
+      '--r', 'Content-Type: text/plain', '', text, '--r', 'Content-Type: message/rfc822', '',
+      'From: hr@garden-club.invalid', `To: ${name}@contoso.com`, 'Subject: Your new plan', 'Content-Type: text/plain', '', `Hello ${name}, see https://garden-club.invalid/plan?for=${name}`, '--r--'
+    ].join('\r\n');
+    for (const [name, text] of [['ana', ''], ['bo', 'I have entered my password!']]) {
+      await page.locator('#sampleFile').setInputFiles({ name: 'user-report.eml', mimeType: 'message/rfc822', buffer: Buffer.from(report(name, text)) });
+      await page.click('#analyzeArtifactBtn');
+      await expect(page.locator('#sampleOutput')).toContainText(`${name}@contoso.com`);
+    }
+    await expect(page.locator('.toast').filter({ hasText: 'This email was reported before.' })).toBeVisible();
+    await card.getByRole('button', { name: 'Open Case' }).click();
+    await drawer.getByTestId('drawer-tab-activity').click();
+    await expect(page.getByTestId('case-reports').locator('li')).toHaveCount(2);
+    await expect(page.getByTestId('case-reports').locator('li').first()).toContainText('I have entered my password!');
+    await page.locator('#caseDrawerCloseBtn').click();
+    await expect(page.locator('#casesBody tr').filter({ hasText: 'Your new plan' })).toContainText('Reported 2 times');
   });
 
   test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {

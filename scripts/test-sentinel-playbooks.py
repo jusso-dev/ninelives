@@ -113,7 +113,10 @@ class Flow:
             "concat": typed(str, lambda *values: "".join(values)),
             "join": lambda values, separator: separator.join(str(v) for v in typed(list, lambda v: v)(values)),
             "reverse": typed(list, lambda values: values[::-1]),
-            "union": typed(list, lambda left, right: left + [v for v in right if v not in left]),
+            "union": typed(list, lambda *lists: list({json.dumps(item, sort_keys=True): item for item in sum(lists, [])}.values())),
+            "max": typed(int, max),
+            "sub": typed(int, lambda left, right: left - right),
+            "startsWith": typed(str, lambda text, start: text.lower().startswith(start.lower())),
             "take": lambda values, count: typed(list, lambda v: v)(values)[:count],
             "contains": lambda where, what: what in typed((str, list, dict), lambda v: v)(where),
             "equals": lambda left, right: left == right,
@@ -248,7 +251,7 @@ def check_schema(value, schema, where):
 
 
 class Mailbox:
-    """A stand-in for Graph and NineLives. Reports are named by letters, the newest first in the answer of Graph."""
+    """A stand-in for Graph and NineLives. Reports are named by letters, the oldest first."""
 
     def __init__(self, reports, answers=None, ready=(200, {"permissions": ["cases:read", "artifacts:analyze"]})):
         self.reports = {name: dict(report) for name, report in reports.items()}
@@ -267,11 +270,15 @@ class Mailbox:
         assert address.netloc == "graph.microsoft.com" and request["authentication"] == {"type": "ManagedServiceIdentity", "audience": "https://graph.microsoft.com"}
         user = "/v1.0/users/phishing-reports%40contoso.com"
         if address.path == f"{user}/mailFolders/inbox/messages":
-            assert request["queries"] == {"$filter": "receivedDateTime ge 2026-12-19T10:00:00Z", "$orderby": "receivedDateTime desc", "$select": "id,categories", "$top": "1000"}
-            return 200, {"value": [{"id": f"{name}/k=", "categories": list(report["categories"])} for name, report in reversed(self.reports.items())]}
+            week = "receivedDateTime ge 2026-12-19T10:00:00Z"
+            is_unread = request["queries"]["$filter"] == f"{week} and isRead eq false"
+            assert is_unread or request["queries"]["$filter"] == week
+            assert request["queries"]["$orderby"] == "receivedDateTime" + ("" if is_unread else " desc") and request["queries"]["$select"] == "id,categories" and request["queries"]["$top"] == "1000"
+            found = [{"id": f"{name}/k=", "categories": list(report["categories"])} for name, report in self.reports.items() if not (is_unread and report.get("isRead"))]
+            return 200, {"value": (found if is_unread else found[::-1])[:1000]}
         name = urllib.parse.unquote(address.path.removeprefix(f"{user}/messages/").removesuffix("/$value")).removesuffix("/k=")
         if request["method"] == "GET":
-            assert "in progress" in self.reports[name]["categories"][0], "a report has to be marked before it is analysed, or a slow answer analyses it for ever"
+            assert "in progress" in self.reports[name]["categories"][-1], "a report has to be marked before it is analysed, or a slow answer analyses it for ever"
             return (404, {}) if "gone" in self.reports[name] else (200, f"source of {name}")
         if name in self.refused:
             return 403, {}
@@ -290,7 +297,7 @@ NEW = {"categories": []}
 
 def reported_emails():
     box = Mailbox({"a": NEW, "b": {"categories": ["Green"], "isRead": True}, "c": {"categories": ["NineLives: Malicious"], "isRead": True}}, {"source of a": (200, {"verdict": "Suspicious"})})
-    yield check("new reports are analysed, also when somebody has read them", (box.run(), box.state(), box.received), ("Succeeded", "a:Suspicious b:Benign c:Malicious", ["source of a", "source of b"]))
+    yield check("new reports are analysed, also when somebody has read them", (box.run(), box.state(), box.received), ("Succeeded", "a:Suspicious b:Green,NineLives: Benign c:Malicious", ["source of a", "source of b"]))
 
     for reason, ready in {"is down": (0, None), "does not know the key": (200, {"permissions": []}), "has another address": (404, "<html>")}.items():
         box = Mailbox({"a": NEW}, ready=ready)
@@ -310,6 +317,14 @@ def reported_emails():
     box = Mailbox({**{f"old{i}": {"categories": ["NineLives: in progress (1)"]} for i in range(12)}, "new": NEW}, {f"source of old{i}": (0, None) for i in range(12)})
     box.run()
     yield check("new reports do not wait for those that fail", (box.received[0], len(box.received), box.state()[-11:]), ("source of new", 10, " new:Benign"))
+
+    box = Mailbox({"old": {"categories": ["NineLives: in progress (1)"]}, **{f"new{i}": NEW for i in range(40)}})
+    box.run()
+    yield check("those that failed do not wait for new ones", box.state()[:10], "old:Benign")
+
+    box = Mailbox({"first": NEW, **{f"r{i}": {"categories": ["NineLives: Benign"], "isRead": True} for i in range(500)}, **{f"n{i}": NEW for i in range(1200)}})
+    box.run()
+    yield check("the oldest report is found among thousands", box.received[0], "source of first")
 
     for status in (400, 413, 415):
         box = Mailbox({"a": NEW}, {"source of a": (status, {})})

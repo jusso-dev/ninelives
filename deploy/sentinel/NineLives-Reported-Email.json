@@ -69,7 +69,7 @@
       "minValue": 1,
       "maxValue": 50,
       "metadata": {
-        "description": "How many reports one run analyses. New ones come before those that failed, and the oldest first."
+        "description": "How many reports one run analyses. The oldest come first, and two places are kept for those that failed before."
       }
     },
     "VisitLinks": {
@@ -274,9 +274,37 @@
                 "actions": {}
               }
             },
-            "List_Reports": {
+            "List_Unread_Reports": {
               "runAfter": {
                 "Stop_When_NineLives_Is_Not_Ready": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Http",
+              "inputs": {
+                "method": "GET",
+                "uri": "@{parameters('GraphEndpoint')}/v1.0/users/@{encodeURIComponent(parameters('ReportingMailbox'))}/mailFolders/inbox/messages",
+                "queries": {
+                  "$filter": "receivedDateTime ge @{addDays(utcNow(), -7, 'yyyy-MM-ddTHH:mm:ssZ')} and isRead eq false",
+                  "$orderby": "receivedDateTime",
+                  "$select": "id,categories",
+                  "$top": "1000"
+                },
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "audience": "@parameters('GraphEndpoint')"
+                },
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 3,
+                  "interval": "PT10S",
+                  "maximumInterval": "PT1M"
+                }
+              }
+            },
+            "List_Newest_Reports": {
+              "runAfter": {
+                "List_Unread_Reports": [
                   "Succeeded"
                 ]
               },
@@ -304,13 +332,13 @@
             },
             "New_Reports": {
               "runAfter": {
-                "List_Reports": [
+                "List_Newest_Reports": [
                   "Succeeded"
                 ]
               },
               "type": "Query",
               "inputs": {
-                "from": "@reverse(coalesce(body('List_Reports')?['value'], json('[]')))",
+                "from": "@union(coalesce(body('List_Unread_Reports')?['value'], json('[]')), reverse(coalesce(body('List_Newest_Reports')?['value'], json('[]'))))",
                 "where": "@not(contains(join(coalesce(item()?['categories'], json('[]')), ';'), 'NineLives: '))"
               }
             },
@@ -322,7 +350,7 @@
               },
               "type": "Query",
               "inputs": {
-                "from": "@reverse(coalesce(body('List_Reports')?['value'], json('[]')))",
+                "from": "@union(coalesce(body('List_Unread_Reports')?['value'], json('[]')), reverse(coalesce(body('List_Newest_Reports')?['value'], json('[]'))))",
                 "where": "@contains(join(coalesce(item()?['categories'], json('[]')), ';'), 'NineLives: in progress')"
               }
             },
@@ -333,15 +361,27 @@
                 ]
               },
               "type": "Foreach",
-              "foreach": "@take(union(body('New_Reports'), body('Unfinished_Reports')), parameters('MaxReportsPerRun'))",
+              "foreach": "@take(union(take(body('New_Reports'), max(1, sub(parameters('MaxReportsPerRun'), 2))), body('Unfinished_Reports'), body('New_Reports')), parameters('MaxReportsPerRun'))",
               "runtimeConfiguration": {
                 "concurrency": {
                   "repetitions": 1
                 }
               },
               "actions": {
-                "Attempts_So_Far": {
+                "Categories_Of_The_Team": {
                   "runAfter": {},
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@coalesce(items('For_Each_Report')?['categories'], json('[]'))",
+                    "where": "@not(startsWith(item(), 'NineLives: '))"
+                  }
+                },
+                "Attempts_So_Far": {
+                  "runAfter": {
+                    "Categories_Of_The_Team": [
+                      "Succeeded"
+                    ]
+                  },
                   "type": "Compose",
                   "inputs": "@if(contains(coalesce(items('For_Each_Report')?['categories'], json('[]')), 'NineLives: in progress (3)'), 3, if(contains(coalesce(items('For_Each_Report')?['categories'], json('[]')), 'NineLives: in progress (2)'), 2, if(contains(coalesce(items('For_Each_Report')?['categories'], json('[]')), 'NineLives: in progress (1)'), 1, 0)))"
                 },
@@ -369,9 +409,7 @@
                           "Content-Type": "application/json"
                         },
                         "body": {
-                          "categories": [
-                            "NineLives: in progress (@{add(outputs('Attempts_So_Far'), 1)})"
-                          ]
+                          "categories": "@union(body('Categories_Of_The_Team'), json(concat('[\"NineLives: ', 'in progress (', string(add(outputs('Attempts_So_Far'), 1)), ')', '\"]')))"
                         },
                         "authentication": {
                           "type": "ManagedServiceIdentity",
@@ -460,9 +498,7 @@
                         },
                         "body": {
                           "isRead": true,
-                          "categories": [
-                            "NineLives: @{body('Analyse_Report')?['verdict']}"
-                          ]
+                          "categories": "@union(body('Categories_Of_The_Team'), json(concat('[\"NineLives: ', body('Analyse_Report')?['verdict'], '\"]')))"
                         },
                         "authentication": {
                           "type": "ManagedServiceIdentity",
@@ -530,9 +566,7 @@
                               "Content-Type": "application/json"
                             },
                             "body": {
-                              "categories": [
-                                "NineLives: not analysed"
-                              ]
+                              "categories": "@union(body('Categories_Of_The_Team'), json(concat('[\"NineLives: ', 'not analysed', '\"]')))"
                             },
                             "authentication": {
                               "type": "ManagedServiceIdentity",
@@ -579,7 +613,7 @@
                                     "Content-Type": "application/json"
                                   },
                                   "body": {
-                                    "categories": "@if(equals(outputs('Attempts_So_Far'), 0), json('[]'), json(concat('[\"NineLives: in progress (', string(outputs('Attempts_So_Far')), ')\"]')))"
+                                    "categories": "@if(equals(outputs('Attempts_So_Far'), 0), body('Categories_Of_The_Team'), union(body('Categories_Of_The_Team'), json(concat('[\"NineLives: ', 'in progress (', string(outputs('Attempts_So_Far')), ')', '\"]'))))"
                                   },
                                   "authentication": {
                                     "type": "ManagedServiceIdentity",
@@ -628,9 +662,7 @@
                             "Content-Type": "application/json"
                           },
                           "body": {
-                            "categories": [
-                              "NineLives: not analysed"
-                            ]
+                            "categories": "@union(body('Categories_Of_The_Team'), json(concat('[\"NineLives: ', 'not analysed', '\"]')))"
                           },
                           "authentication": {
                             "type": "ManagedServiceIdentity",

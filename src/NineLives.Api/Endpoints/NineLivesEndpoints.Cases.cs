@@ -385,7 +385,7 @@ public static partial class NineLivesEndpoints
             // The file as it is, for tools that cannot encode one of that size, with everything else in the address
             bool Is(string name) => !http.Request.Query.TryGetValue(name, out var value) || (bool.TryParse(value, out var given) ? given : throw new ArgumentException($"{name} must be true or false."));
             return await workflow.AnalyzeSampleAsync(new AnalyzeSampleRequest(
-                http.Request.Query["fileName"].ToString() is { Length: > 0 } name ? name : type.MediaType.Value.StartsWith('m') ? "email.eml" : string.Empty,
+                http.Request.Query["fileName"].ToString() is { Length: > 0 } name ? name : type.MediaType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase) ? "email.eml" : string.Empty,
                 await ReadBodyAsync(http, ct),
                 http.Request.Query["caseId"].ToString() is { Length: > 0 } caseId ? caseId : null,
                 Is("runCyberbroHashLookup"),

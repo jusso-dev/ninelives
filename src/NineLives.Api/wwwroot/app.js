@@ -378,7 +378,7 @@
   }
 
   /** The outcome of an upload or a triage: the verdict, why, and the way to the case. */
-  function renderCaseSummary(containerId, caseData, note) {
+  function renderCaseSummary(containerId, caseData, note, isKnownCase = false) {
     renderSummaryCard(containerId, {
       verdict: caseData.verdict,
       riskScore: caseData.riskScore,
@@ -390,7 +390,9 @@
       gaps: listGaps(caseData)
     });
     const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
-    showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
+    showToast(isKnownCase
+      ? `This email was reported before. The report is in case ${caseData.caseId} (${caseData.verdict}).`
+      : `Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
   }
 
   function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [] }) {
@@ -1035,7 +1037,7 @@
     for (const entry of activity) {
       const item = document.createElement("li");
       const summary = document.createElement("strong");
-      summary.textContent = entry.summary;
+      summary.textContent = defangText(entry.summary);
       const byline = document.createElement("span");
       byline.className = "cell-sub";
       byline.textContent = `${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`;
@@ -1053,6 +1055,29 @@
     list.appendChild(created);
     timeline.appendChild(list);
     sections.push(timeline);
+
+    const reports = [...(caseData.reports || [])].reverse();
+    if (reports.length > 1) {
+      const maxShown = 50;
+      const section = createDrawerSection(`Reported ${reports.length} Times`);
+      const people = document.createElement("ul");
+      people.className = "activity-list";
+      people.dataset.testid = "case-reports";
+      for (const report of reports.slice(0, maxShown)) {
+        const item = document.createElement("li");
+        const reporter = document.createElement("strong");
+        reporter.textContent = report.reporter;
+        const time = document.createElement("span");
+        time.className = "cell-sub";
+        time.textContent = formatUtcTimestamp(report.reportedAtUtc);
+        item.append(reporter, time);
+        if (report.text) item.appendChild(createParagraph(defangText(report.text), "activity-comment"));
+        people.appendChild(item);
+      }
+      section.appendChild(people);
+      if (reports.length > maxShown) section.appendChild(createParagraph(`The first ${reports.length - maxShown} are not shown.`));
+      sections.push(section);
+    }
     return sections;
   }
 
@@ -2803,6 +2828,7 @@
       idText.className = "cell-sub mono queue-id";
       idText.textContent = `${c.caseId} · ${c.source}`;
       titleTd.append(titleText, idText);
+      if (c.reportCount) titleTd.appendChild(createCellNote(`Reported ${c.reportCount} times`));
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
@@ -3619,7 +3645,7 @@
       const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);
       renderCaseSummary("sampleSummaryCard", opened, result.email
         ? `${result.email.subject || "No subject"} · ${pluralise((result.attachments || []).length, "attachment")}`
-        : `${result.detectedFileType} · ${formatBytes(result.sizeBytes)}`);
+        : `${result.detectedFileType} · ${formatBytes(result.sizeBytes)}`, result.joinedOpenCase === true);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("sampleOutputPanel", true);
       await Promise.all([loadCases(), loadAudit()]);

@@ -327,6 +327,9 @@ public sealed record StaticArtifactAnalysisResult(
     /// <summary>What the QR codes in a picture, a page or a PDF file say.</summary>
     public IReadOnlyList<string>? QrCodes { get; init; }
 
+    /// <summary>True in an answer when the email was reported before and this report was added to its case.</summary>
+    public bool? JoinedOpenCase { get; init; }
+
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
         (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });
@@ -342,9 +345,16 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
     /// <summary>The beginning of what its reader sees, without pictures and links.</summary>
     public string? Text { get; init; }
 
+    /// <summary>The same for two people who got the same email. Null when that cannot be told.</summary>
+    public string? Fingerprint { get; init; }
+
     /// <summary>It only brings another email, as Outlook sends one that somebody reports.</summary>
     [JsonIgnore]
     public bool IsReport { get; init; }
+
+    /// <summary>It has no links or anything else of its own that somebody should look at, apart from its text.</summary>
+    [JsonIgnore]
+    public bool IsOnlyText { get; init; }
 
     /// <summary>The receiving server found that it comes from the organisation.</summary>
     [JsonIgnore]
@@ -491,6 +501,9 @@ public sealed record InvestigationCase(
     IReadOnlyList<CaseActivity>? Activity = null,
     DateTimeOffset? TriagedAtUtc = null)
 {
+    /// <summary>Everybody who has reported the email of this case, in the order in which they did.</summary>
+    public IReadOnlyList<CaseReport>? Reports { get; init; }
+
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
 

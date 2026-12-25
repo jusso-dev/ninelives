@@ -27,6 +27,10 @@ public sealed record CaseResolution(
     string ClosedBy,
     DateTimeOffset ClosedAtUtc);
 
+/// <summary>Somebody who has reported an email. The name is what the report says, and no proof.</summary>
+/// <param name="Text">What they wrote with it.</param>
+public sealed record CaseReport(DateTimeOffset ReportedAtUtc, string Reporter, string? Text = null);
+
 /// <summary>One entry in a case's timeline: a note, or a change with an optional explanation.</summary>
 public sealed record CaseActivity(
     DateTimeOffset AtUtc,
@@ -68,6 +72,9 @@ public sealed record CaseQuery(
     /// <summary>Only cases that were closed as this.</summary>
     public CaseClassification? Classification { get; init; }
 
+    /// <summary>Only cases with exactly this title.</summary>
+    public string? Title { get; init; }
+
     /// <summary>Only cases that something happened to since then, for whoever takes over the shift.</summary>
     public DateTimeOffset? ChangedSince { get; init; }
 }
@@ -91,6 +98,9 @@ public sealed record CaseSummary(
 {
     /// <summary>What a closed case turned out to be.</summary>
     public CaseClassification? Classification { get; init; }
+
+    /// <summary>How many people have reported the email, when there are several.</summary>
+    public int? ReportCount { get; init; }
 
     /// <summary>The newest note of a person, shortened.</summary>
     public string? LastNote { get; init; }

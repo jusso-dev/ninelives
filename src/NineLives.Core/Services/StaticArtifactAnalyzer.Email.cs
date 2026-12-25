@@ -283,7 +283,9 @@ public sealed partial class StaticArtifactAnalyzer
             {
                 Text = BeginningOf(asSeen),
                 IsReport = attachments is [{ Email: not null }] && !SystemMailbox().IsMatch(sender.Address) && !email.Header("Content-Type").Contains("multipart/report", StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(asSeen) || SubjectOfReport().IsMatch(email.Header("Subject"))),
-                IsFromColleague = isFromUs
+                IsOnlyText = attachments is [{ Email: not null }] && html.Text.Length + email.PlainText.Length <= MaxSeen && links.Count <= MaxAttachments && steps.Run(() => _iocExtractor.Extract($"{html.Text}\n{email.PlainText}\n{string.Join('\n', links.Select(l => l.Target))}", isMessage: true).All(i => i.Type is not (IocType.Url or IocType.Domain or IocType.IpAddress) || WellKnownDomains.IsWithin(HostOf(i), budget.OwnDomains)), false) && matches.Count == 0 && codesInPage.Count == 0 && reasons.Count == 0,
+                IsFromColleague = isFromUs,
+                Fingerprint = depth == 0 ? null : steps.Run(() => EmailFingerprint.Of(email, authentication, matches.Select(m => m.RuleId).Concat(attachments.SelectMany(a => a.WithAttachments()).SelectMany(a => a.MatchedRules).Select(m => m.RuleId))), null)
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
@@ -368,10 +370,19 @@ public sealed partial class StaticArtifactAnalyzer
     public static StaticArtifactAnalysisResult? FindReportedEmail(StaticArtifactAnalysisResult result) => result is { Email.IsReport: true, Attachments: [{ Email: not null } original] } ? original : null;
 
     /// <summary>Who has reported it, or null when this is no report. Anyone can write to a mailbox, and with any name.</summary>
-    public static string? FindReporter(StaticArtifactAnalysisResult result)
+    public static CaseReport? FindReporter(StaticArtifactAnalysisResult result)
     {
         const int maxLength = 200;
-        return FindReportedEmail(result) is null ? null : $"{ArchiveInspector.Printable(result.Email!.From[..Math.Min(result.Email.From.Length, maxLength)])}{(result.Email.IsFromColleague ? string.Empty : " (the sender is not confirmed)")}";
+        const int maxText = 500;
+        if (FindReportedEmail(result) is null)
+        {
+            return null;
+        }
+
+        var (from, text) = (result.Email!.From, result.Email.Text?.Trim());
+        return new CaseReport(
+            DateTimeOffset.UtcNow, $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague ? string.Empty : " (the sender is not confirmed)")}",
+            text is not { Length: > 0 } ? null : text.Length > maxText ? $"{text[..maxText]}…" : text);
     }
 
     /// <summary>What Outlook and other tools write in front: 1 for junk, 2 for something harmless and 3 for phishing, with numbers behind it.</summary>

@@ -878,6 +878,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"json_extract(payload_json, '$.resolution.classification') = {Bind(classification.ToString())}");
         }
 
+        if (query.Title is { Length: > 0 } title)
+        {
+            var name = Bind(title);
+            filters.Add($"case_id IN (SELECT case_id FROM case_values WHERE value = lower({name}) AND kind = {CaseIndex.Text}) AND json_extract(payload_json, '$.title') = {name}");
+        }
+
         if (query.ChangedSince is { } changedSince)
         {
             filters.Add($"updated_at_utc >= {Bind(changedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
@@ -978,7 +984,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(payload_json, '$.activity')
                         WHERE json_extract(value, '$.comment') IS NOT NULL ORDER BY key DESC LIMIT 1),
                        {matchedIndicator},
-                       {matchedFile}
+                       {matchedFile},
+                       json_array_length(payload_json, '$.reports')
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1006,7 +1013,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     Classification = reader.IsDBNull(14) ? null : Enum.Parse<CaseClassification>(reader.GetString(14)),
                     LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
                     MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
-                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17)
+                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
+                    ReportCount = !reader.IsDBNull(18) && reader.GetInt32(18) is > 1 and var reports ? reports : null
                 });
             }
         }
