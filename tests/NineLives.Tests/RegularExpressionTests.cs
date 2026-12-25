@@ -11,6 +11,7 @@ namespace NineLives.Tests;
 /// analysis with a few hundred bytes. So this makes texts that nearly match each of them, repeats a part of these, and
 /// measures the time.
 /// </summary>
+[Collection(WithTheWholeProcessor.Name)]
 public sealed class RegularExpressionTests
 {
     private const int Length = 150_000;
@@ -279,7 +280,14 @@ public sealed class RegularExpressionTests
     }
 }
 
-/// <summary>A class of its own, so that it runs next to the other one.</summary>
+/// <summary>For tests that keep every core busy. They run when the others are done, some of which measure how long something takes.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class WithTheWholeProcessor
+{
+    public const string Name = "With the whole processor";
+}
+
+[Collection(WithTheWholeProcessor.Name)]
 public sealed class SlowExpressionTests
 {
     /// <summary>What was found in this way before, so that the search itself is tested, too.</summary>
