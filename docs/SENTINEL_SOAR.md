@@ -69,9 +69,12 @@ az deployment group create \
 
 The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
 
+### Playbook C: Emails That Users Report
+`deploy/sentinel/NineLives-Reported-Email.json` checks a reporting mailbox in Exchange Online every few minutes, has each email that somebody has reported in Outlook analysed in full, and marks it with the verdict. It needs steps in the Defender portal and in Exchange Online PowerShell, which are in the [documentation](../docs-site/integrations/sentinel-soar.md).
+
 ## 4. Required Managed Identity & Entra ID RBAC Permissions
 
-Both playbooks use **System-Assigned Managed Identities** and NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
+The playbooks use **System-Assigned Managed Identities** and NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
 
 ### A. Logic App Playbook Managed Identities
 Grant each playbook's `playbookPrincipalId` (from ARM deployment output):
