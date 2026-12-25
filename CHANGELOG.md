@@ -46,7 +46,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - A case for a reported email is named after that email, and its history says who reported it. The queue says how many open reports have the same subject, and those with the same email can be closed together.
 - The search of the queue finds emails by their subject and by the names of the sender and of who reported them, not only by their addresses.
 - A colleague who reports an email is no longer among the indicators of the case, once `DEFENDER_PROTECTED_DOMAIN` is set.
-- The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it.
+- The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it. Like the case, it says when somebody else can have written these checks, or have used the name of a colleague.
 
 ### API
 

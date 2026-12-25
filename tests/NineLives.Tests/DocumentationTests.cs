@@ -48,6 +48,16 @@ public sealed partial class DocumentationTests
         Assert.All(NineLivesPermissions.All, permission => Assert.Contains($"'{permission}'", Read("docs-site/.vitepress/theme/components/RolePermissionMatrix.vue")));
     }
 
+    /// <summary>JavaScript silently keeps the last of two functions with the same name.</summary>
+    [Fact]
+    public void NoFunctionOfTheConsole_IsWrittenTwice()
+    {
+        var names = Regex.Matches(Read("src/NineLives.Api/wwwroot/app.js"), @"^  (?:async )?function (\w+)", RegexOptions.Multiline).Select(m => m.Groups[1].Value).ToList();
+
+        Assert.InRange(names.Count, 100, 500);
+        Assert.Empty(names.GroupBy(name => name).Where(same => same.Count() > 1).Select(same => same.Key));
+    }
+
     [Fact]
     public void EveryRule_IsExplained()
     {

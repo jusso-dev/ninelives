@@ -393,6 +393,8 @@ public sealed class SentinelIntegrationTests
             using (var store = Open())
             {
                 Assert.Null(Assert.Single(await Find(store, "LUNCH on")).MatchedIndicator);
+                await store.SaveCaseAsync(MaliciousCase(new ExtractedIoc(IocType.Domain, "contoso.example", "")) with { CaseId = "CASE-4", ArtifactAnalyses = [file with { Email = new EmailSummary($"{new string('a', 900)} <pay@shop.example>", null, "", string.Empty) }] });
+                Assert.Equal("CASE-4", Assert.Single(await Find(store, "pay@shop.example")).CaseId);
                 Assert.Equal("Bo Übel <Bo@contoso.example>", Assert.Single(await Find(store, "übel")).MatchedIndicator);
             }
         }

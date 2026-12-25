@@ -74,7 +74,7 @@ internal static partial class EmailFingerprint
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Blanks();
 
-    [GeneratedRegex(@"\bhttps?://[^\s<>""']{1,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bhttps?://[^\s<>""']{1,20000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Address();
 
     /// <summary>In the page or on a server. The address of a link can have a parameter with the same name.</summary>

@@ -36,15 +36,7 @@ public sealed class RegularExpressionTests
         Assert.True(slow.Count == 0, string.Join('\n', slow));
     }
 
-    /// <summary>What was found in this way before, so that the search itself is tested, too.</summary>
-    [Theory]
-    [InlineData(@"\[((?:\s{0,20}'[^']{0,40}'\s{0,20},?){2,1000})\]\.join")]
-    [InlineData(@"url\(\s*[""']?\s*([^""')\s]{3,500})")]
-    [InlineData(@"(?:://|@)(?:[\w\-.]{1,63}| DOT ){1,20}\.\]")]
-    [InlineData(@"/Launch\b.{0,100000}?\.exe")]
-    public void SlowExpression_IsFound(string pattern) => Assert.NotEmpty(FindSlowTexts("known", pattern, RegexOptions.CultureInvariant));
-
-    private static IEnumerable<string> FindSlowTexts(string name, string pattern, RegexOptions options)
+    internal static IEnumerable<string> FindSlowTexts(string name, string pattern, RegexOptions options)
     {
         var regex = new Regex(pattern, options | RegexOptions.Compiled, Limit);
         var random = new Random(name.Length);
@@ -284,5 +276,22 @@ public sealed class RegularExpressionTests
 
             return (min, max);
         }
+    }
+}
+
+/// <summary>A class of its own, so that it runs next to the other one.</summary>
+public sealed class SlowExpressionTests
+{
+    /// <summary>What was found in this way before, so that the search itself is tested, too.</summary>
+    [Fact]
+    public void SlowExpression_IsFound()
+    {
+        string[] known =
+        [
+            @"\[((?:\s{0,20}'[^']{0,40}'\s{0,20},?){2,1000})\]\.join", @"url\(\s*[""']?\s*([^""')\s]{3,500})",
+            @"(?:://|@)(?:[\w\-.]{1,63}| DOT ){1,20}\.\]", @"/Launch\b.{0,100000}?\.exe", @"^(?:[^:""]|""[^""]*"")*:\s*(.*?)\s*$"
+        ];
+
+        Assert.Empty(known.AsParallel().WithDegreeOfParallelism(known.Length).Where(pattern => !RegularExpressionTests.FindSlowTexts("known", pattern, RegexOptions.CultureInvariant).Any()));
     }
 }

@@ -41,7 +41,8 @@ internal static class CaseIndex
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.sentinelIncidentNumber'))) n WHERE n.value IS NOT NULL;
 
         INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT DISTINCT new.case_id, 4 + e.key, lower(substr(e.value, 1, 500)), iif(lower(substr(e.value, 1, 500)) = substr(e.value, 1, 500), '', substr(e.value, 1, 500))
+        SELECT DISTINCT new.case_id, 4 + e.key, lower(iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value)),
+            iif(lower(e.value) = e.value AND length(e.value) <= 700, '', iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value))
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'))) e WHERE e.value <> '';
         """;
 

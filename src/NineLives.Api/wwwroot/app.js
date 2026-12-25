@@ -1274,7 +1274,7 @@
     const email = ((report && emails.find((artifact) => artifact.containedIn === report.fileName)) || emails[0])?.email;
     if (email) {
       section.appendChild(createParagraph(
-        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${email.authentication || "none recorded"}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (the sender is not confirmed)"}.` : ""}`, "cell-sub"));
+        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${describeSenderChecks(email).toLowerCase()}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (the sender is not confirmed)"}.` : ""}`, "cell-sub"));
     }
 
     const gaps = listGaps(caseData);
@@ -1368,12 +1368,16 @@
       [
         ...(email ? [
           ["From", email.from], ["Subject", email.subject], ["Replies Go To", email.replyTo || "The sender"],
-          ["Sender Checks", email.authentication || "None recorded"]
+          ["Sender Checks", describeSenderChecks(email)]
         ] : []),
         ["File Type & Size", `${artifact.detectedFileType} (${formatBytes(artifact.sizeBytes)})`],
         ["Shannon Entropy", artifact.isHighEntropy ? `${Number(artifact.shannonEntropy).toFixed(2)} (High)` : "", true],
         ["SHA-256", artifact.sha256, true]
       ]);
+  }
+
+  function describeSenderChecks(email) {
+    return `${email.authentication || "None recorded"}${email.hasUnprovenChecks ? " (whoever attached the email can have written them)" : ""}`;
   }
 
   /** What the reader of the email saw. It is plain text, and nothing in it can be clicked. */

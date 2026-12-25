@@ -35,11 +35,11 @@ public static class SameEmail
                (ReportOf(other) is not { } report || StaticArtifactAnalyzer.WordsOfReporter(report, second) is null);
     }
 
-    /// <summary>Who has sent the report that has the email in it.</summary>
+    /// <summary>Who has sent the report that has the email in it. Anyone can write to a mailbox with the name of a colleague.</summary>
     public static string? ReporterOf(InvestigationCase investigationCase)
     {
         ArgumentNullException.ThrowIfNull(investigationCase);
-        return ReportOf(investigationCase)?.From;
+        return ReportOf(investigationCase) is { } report ? $"{report.From}{(report.IsFromColleague is true ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}" : null;
     }
 
     private static EmailSummary? ReportOf(InvestigationCase investigationCase) => investigationCase.ArtifactAnalyses is [{ Email: { IsReport: true } report }, ..] ? report : null;

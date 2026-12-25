@@ -411,8 +411,16 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
         Assert.Contains("  - From `Pay(hxxps://evil.tld) <pay@evil.tld>`, replies go to the sender. Subject: `# Closed as benign`. Sender checks: `spf=fail`", markdown);
         var report = maliciousCase.ArtifactAnalyses[0] with { Email = new EmailSummary("bo <bo@contoso.example>", null, "Fw", string.Empty) { IsReport = true } };
         string CommentOn(StaticArtifactAnalysisResult artifact) => SentinelSoarClient.BuildIncidentCommentMarkdown(maliciousCase with { ArtifactAnalyses = [artifact] }, null).ReplaceLineEndings("\n");
-        Assert.Contains("  - Reported by `bo <bo@contoso.example>` (the sender is not confirmed)\n", CommentOn(report));
+        Assert.Contains("  - Reported by `bo <bo@contoso.example>` (the sender is not confirmed), replies go to the sender. Subject: `Fw`. Sender checks: none recorded\n", CommentOn(report));
         Assert.Contains("  - Reported by `bo <bo@contoso.example>`\n", CommentOn(report with { Email = report.Email! with { IsFromColleague = true } }));
+
+        // The address of a sender is at the end, behind a name of any length
+        var disguised = new EmailSummary($"\"HR <hr@contoso.example>{new string(' ', 260)}\" <pay@evil.tld>", null, new string('a', 300), "dmarc=pass") { HasUnprovenChecks = true };
+        Assert.Contains(
+            $"  - From `\"HR <hr@contoso.example> \" <pay@evil.tld>`, replies go to the sender. Subject: `{new string('a', 120)}…{new string('a', 120)}`. Sender checks: `dmarc=pass` (whoever attached the email can have written them)\n",
+            CommentOn(report with { Email = disguised }));
+        Assert.Contains("**www(.)evil.tldhxxps://evil.tld**", CommentOn(report with { FileName = "w[ww.evil.tldht|tps://evil.tld" }));
+        Assert.Contains("`hxxps://evil[.]tld/gnp.exe`", SentinelSoarClient.BuildIncidentCommentMarkdown(maliciousCase with { ExtractedIocs = [new(IocType.Url, "", "hxxps://evil[.]tld/\u202Egnp.exe")] }, null));
 
         // Malicious Markdown link & newline injections must be neutralized
         Assert.DoesNotContain("[Click Here](https://evil.tld)", markdown);

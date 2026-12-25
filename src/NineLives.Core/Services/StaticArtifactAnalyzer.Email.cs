@@ -294,10 +294,10 @@ public sealed partial class StaticArtifactAnalyzer
         // An email to many people can name its own sender as the recipient
         string[] senders = [.. ((string[])[sender.Address, replyTo.Address]).Where(a => a.Length > 0 && !WellKnownDomains.IsWithin(DomainOf(a), budget.OwnDomains))];
         addressees.ExceptWith(senders);
-        if (isReport && attachments is [{ Email: not null }] && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains))
+        // Nor is the colleague who reports an email, also in a greeting in that email
+        if ((isReport && attachments is [{ Email: not null }] ? sender.Address : reporter) is { } colleague && WellKnownDomains.IsWithin(DomainOf(colleague), budget.OwnDomains))
         {
-            // Nor is the colleague who reports an email
-            addressees.Add(sender.Address);
+            addressees.Add(colleague);
         }
 
         var notIndicators = certainlyOurs.Except(senders.Select(a => PhishingInspector.GetRegistrableDomain(DomainOf(a))), StringComparer.OrdinalIgnoreCase).ToList();
@@ -329,6 +329,7 @@ public sealed partial class StaticArtifactAnalyzer
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
                 Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter), null),
                 IsFromColleague = isFromUs ? true : null,
+                HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
@@ -412,6 +413,8 @@ public sealed partial class StaticArtifactAnalyzer
     /// </summary>
     public static StaticArtifactAnalysisResult? FindReportedEmail(StaticArtifactAnalysisResult result) => result is { Email.IsReport: true, Attachments: [{ Email: not null } original] } ? original : null;
 
+    public const string NotConfirmed = " (the sender is not confirmed)";
+
     /// <summary>Who has reported it, or null when this is no report. Anyone can write to a mailbox, and with any name.</summary>
     public static string? FindReporter(StaticArtifactAnalysisResult result)
     {
@@ -424,7 +427,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         // Some write that they have entered their password, and that must not be a detail of the evidence
         var (from, text) = (result.Email!.From, WordsOfReporter(result.Email, FindReportedEmail(result)!.Email!));
-        return $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague is true ? string.Empty : " (the sender is not confirmed)")}" +
+        return $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague is true ? string.Empty : NotConfirmed)}" +
                $"{(text is not { Length: > 0 } ? string.Empty : $": \u201C{(text.Length > maxText ? $"{text[..maxText]}…" : text)}\u201D")}";
     }
 
@@ -480,13 +483,14 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>Not for those that know the names of tools, which are in every report about an attack.</summary>
     private static bool IsAboutPrograms(string ruleId) => IsAboutCommands(ruleId) && ruleId is not ("NL-YARA-004" or "NL-YARA-005" or "NL-YARA-008");
 
-    /// <summary>For a text that is shown like an email.</summary>
-    private bool AsksToRunSomething(string text)
+    /// <summary>For a text that is shown like an email: whether it asks to run something, and whether something in it can be run.</summary>
+    private (bool IsRequest, bool CanBeRun) ReadRequest(string text)
     {
         var words = ReadableText.Unwrapped(ReadableText.Of(text));
         var commands = words.Replace("^", string.Empty, StringComparison.Ordinal).Replace("`", string.Empty, StringComparison.Ordinal);
-        return CommandWindow().IsMatch(words) || EvaluateRules([EmailType], string.Empty, words, commands).Where(m => IsAboutCommands(m.RuleId)).ToList() is { Count: > 0 } named &&
-            (RunRequest().IsMatch(words) || named.Exists(m => m.MatchedIndicators.Any(command => IsReadyToRun(commands, command, IsAboutPrograms(m.RuleId)))));
+        var isRequest = RunRequest().IsMatch(words);
+        return (isRequest, CommandWindow().IsMatch(words) || EvaluateRules([EmailType], string.Empty, words, commands).Where(m => IsAboutCommands(m.RuleId)).ToList() is { Count: > 0 } named &&
+            (isRequest || named.Exists(m => m.MatchedIndicators.Any(command => IsReadyToRun(commands, command, IsAboutPrograms(m.RuleId))))));
     }
 
     /// <summary>True for a command with something to work on, and not for a name in a sentence.</summary>

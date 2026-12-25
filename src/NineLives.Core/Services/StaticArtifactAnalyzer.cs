@@ -211,8 +211,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : OfficeContents.None, OfficeContents.None);
         // Outlook shows an invitation like an email, so the name of a command in it says as little
         var invitation = detectedType == CalendarType ? steps.Run(() => InvitationFile.Split(DecodeText(content)), default) : default;
-        var isAskedToRun = invitation.Shown is not null && steps.Run(() => AsksToRunSomething(invitation.Shown), true);
-        if (isAskedToRun && office.Gap is null)
+        (bool IsRequest, bool CanBeRun) request = invitation.Shown is not null ? steps.Run(() => ReadRequest(invitation.Shown), (true, true)) : default;
+        if (request.CanBeRun && office.Gap is null)
         {
             office = office with { Gap = $"The invitation asks its reader to run something or names a command that is ready to run, so what it does {AnalysisGap.Marker}." };
         }
@@ -363,10 +363,15 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         var found = Evaluate(searchable);
-        if (invitation.Rest is not null && !isAskedToRun && found.Exists(m => IsAboutCommands(m.RuleId)))
+        if (invitation.Rest is not null && !request.IsRequest && found.Exists(m => IsAboutCommands(m.RuleId)))
         {
             var used = Evaluate(invitation.Rest).Select(m => m.RuleId).ToHashSet(StringComparer.Ordinal);
-            found.RemoveAll(m => IsAboutCommands(m.RuleId) && !used.Contains(m.RuleId));
+            var mentioned = found.Where(m => IsAboutCommands(m.RuleId) && !used.Contains(m.RuleId)).ToList();
+            if (mentioned.Count > 0)
+            {
+                found = [.. found.Except(mentioned)];
+                findings.Add($"The invitation names commands that attackers use ('{string.Join("', '", mentioned.SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).Select(i => ArchiveInspector.Printable(i.Trim())))}'). Nothing in its text runs by itself, and no request to run them was recognised.");
+            }
         }
 
         AddMatches([.. found, .. steps.Run(() => CheckLinks(office.Links, budget.OwnDomains, confirmedSender: null, findings).ToList(), [])]);

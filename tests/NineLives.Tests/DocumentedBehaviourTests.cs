@@ -189,7 +189,7 @@ public sealed class DocumentedBehaviourTests
 
         Assert.Equal(4, new[] { first, second, written, later }.Select(c => c.CaseId).Distinct().Count());
         Assert.Equal(ThreatVerdict.Malicious, later.Verdict);
-        Assert.Equal((second.CaseId, "Bo <Bo@contoso.example>", 1, 2), (Assert.Single(found.Cases).CaseId, found.Cases[0].Reporter, found.Cases[0].ActivityCount, found.Others));
+        Assert.Equal((second.CaseId, "Bo <Bo@contoso.example> (the sender is not confirmed)", 1, 2), (Assert.Single(found.Cases).CaseId, found.Cases[0].Reporter, found.Cases[0].ActivityCount, found.Others));
         Assert.EndsWith("\u201CI have entered my password!\u201D", Assert.Single(written.Activity!).Summary, StringComparison.Ordinal);
         Assert.Equal(2, (await SameEmailAsync(analyst, written.CaseId)).Cases.Count);
         Assert.All((await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery())).Cases, c => Assert.Equal(4, c.OpenReportCount));
@@ -255,7 +255,7 @@ public sealed class DocumentedBehaviourTests
         await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Bo").Replace("Subject: 3|a|b", "Subject: FW: Your plan"), visits: true);
 
         var found = await SameEmailAsync(analyst, first.CaseId);
-        Assert.Equal(["Bo <Bo@contoso.example>"], found.Cases.Select(c => c.Reporter));
+        Assert.Equal([$"Bo <Bo@contoso.example>{StaticArtifactAnalyzer.NotConfirmed}"], found.Cases.Select(c => c.Reporter));
         Assert.Equal(1, found.Others);
     }
 
@@ -266,7 +266,7 @@ public sealed class DocumentedBehaviourTests
         using var factory = new ApiFactory() { Inspector = new CalmInspector() };
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
         static string Wrapped(string person, string site) =>
-            $"https://aus01.safelinks.protection.outlook.com/?url=https%3A%2F%2F{site}%2Fplan%3Ffor%3D{person}&data=05%7C02%7C{person}%40contoso.example%7C{person.Length}a&sdata={person}xyz%3D&reserved=0";
+            $"https://aus01.safelinks.protection.outlook.com/?url=https%3A%2F%2F{site}%2Fplan%3Ffor%3D{person}&data=05%7C02%7C{person}%40contoso.example%7C{person.Length}a&sdata={person}xyz%3D{new string('a', 2500)}&reserved=0";
         static string Email(string person, string site = "files.garden-club.org") => ReportedEmail(person).Replace("The plain text for", $"The plan: {Wrapped(person, site)} for")
             .Replace($"https://files.garden-club.org/plan?for={person}", Wrapped(person, site).Replace("&", "&amp;"));
 
@@ -316,7 +316,7 @@ public sealed class DocumentedBehaviourTests
     public void ReporterFromTheOwnOrganisation_IsConfirmed()
     {
         const string email = "Received: from a by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000\r\nX-MS-Exchange-Organization-AuthAs: Internal\r\nFrom: Ana <ana@contoso.com>\r\nTo: reports@contoso.com\r\nSubject: Phishing: Your plan\r\nMIME-Version: 1.0\r\nContent-Type: message/rfc822\r\n\r\n" +
-            "From: hr@garden-club.org\r\nTo: ana@contoso.com\r\nSubject: Your plan\r\n\r\nHello";
+            "From: hr@garden-club.org\r\nTo: undisclosed-recipients:;\r\nSubject: Your plan\r\n\r\nHello ana@contoso.com";
 
         var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
 

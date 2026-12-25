@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Azure;
 using NineLives.Orchestrator.Serialization;
 
@@ -398,7 +399,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine("#### Extracted Indicators (Defanged)");
             foreach (var ioc in investigationCase.ExtractedIocs.Take(20))
             {
-                sb.AppendLine($"- **{ioc.Type}**: `{Shorten(ioc.DefangedValue)}`");
+                sb.AppendLine($"- **{ioc.Type}**: `{Shorten(string.Concat(ioc.DefangedValue.Where(ch => ch != '`' && !IsInvisible(ch))))}`");
             }
 
             if (investigationCase.ExtractedIocs.Count > 20)
@@ -447,9 +448,10 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 {
                     // As code, because Sentinel would make a link of an address
                     var sender = AsCode(email.From, "an unnamed sender");
-                    sb.AppendLine(email.IsReport is true
-                        ? $"  - Reported by {sender}{(email.IsFromColleague is true ? string.Empty : " (the sender is not confirmed)")}"
-                        : $"  - From {sender}, replies go to {AsCode(email.ReplyTo, "the sender")}. Subject: {AsCode(email.Subject, "none")}. Sender checks: {AsCode(email.Authentication, "none recorded")}");
+                    sb.AppendLine(email is { IsReport: true, IsFromColleague: true }
+                        ? $"  - Reported by {sender}"
+                        : $"  - {(email.IsReport is true ? $"Reported by {sender}{StaticArtifactAnalyzer.NotConfirmed}" : $"From {sender}")}, replies go to {AsCode(email.ReplyTo, "the sender")}. Subject: {AsCode(email.Subject, "none")}. " +
+                          $"Sender checks: {AsCode(email.Authentication, "none recorded")}{(email.HasUnprovenChecks is true ? " (whoever attached the email can have written them)" : string.Empty)}");
                 }
             }
 
@@ -585,7 +587,14 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         return sb.ToString();
     }
 
-    private static string AsCode(string? value, string otherwise) => SanitizeMarkdownCell(value) is { Length: > 0 } text ? $"`{text}`" : otherwise;
+    /// <summary>The sender of an email decides how long its name is. The address is at the end, so a long text is cut in the middle.</summary>
+    private static string AsCode(string? value, string otherwise)
+    {
+        const int start = 120;
+        const int end = 120;
+        var text = string.Join(' ', SanitizeMarkdownCell(value, int.MaxValue).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return text.Length == 0 ? otherwise : $"`{(text.Length <= start + end ? text : $"{text[..start]}…{text[^end..]}")}`";
+    }
 
     private static string Shorten(string value) => value.Length <= 200 ? value : value[..200] + "…";
 
@@ -623,6 +632,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             return string.Empty;
         }
 
+        // First, because an address that is taken apart by one of these signs is whole again without it
+        value = string.Concat(value.Where(ch => ch is not ('`' or '[' or ']' or '|') && !IsInvisible(ch)));
         if (!keepAddresses)
         {
             value = value
@@ -631,24 +642,11 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 .Replace("www.", "www(.)", StringComparison.OrdinalIgnoreCase);
         }
 
-        var limit = maxLength > 0 ? maxLength : 256;
-        var sb = new StringBuilder(Math.Min(value.Length, limit));
-        foreach (var ch in value)
-        {
-            if (ch is '\r' or '\n' or '`' or '[' or ']' or '|' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') || char.IsControl(ch))
-            {
-                continue;
-            }
-
-            sb.Append(ch);
-            if (sb.Length >= limit)
-            {
-                break;
-            }
-        }
-
-        return sb.ToString().Trim();
+        return value[..Math.Min(value.Length, maxLength > 0 ? maxLength : 256)].Trim();
     }
+
+    /// <summary>A sign that ends the line, or that turns the direction of the text.</summary>
+    private static bool IsInvisible(char ch) => char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
 
     private static string EscapeStixValue(string raw) =>
         raw.Replace("\\", "\\\\", StringComparison.Ordinal)
