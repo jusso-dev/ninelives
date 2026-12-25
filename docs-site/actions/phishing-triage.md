@@ -34,7 +34,7 @@ Submitting `POST /api/v1/cases` with `launchDetonationChamber: false` requires *
 
 ## Automatic IoC Extraction & Defanging (`IocExtractor`)
 
-NineLives automatically parses `Raw Input` and `Target URL`, refanging common analyst notations (`hxxp://`, `hxxps://`, `[.]`, `(.)`, `[@]`), unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
+NineLives automatically parses `Raw Input` and `Target URL`, refanging the notations of analysts and tools (`hxxp://`, `h**p://`, `[://]`, `[.]`, `(dot)`, ` DOT `, `[@]`, `(at)`, `*.example.com`), unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
 
 - `Url` (`hxxps://example[.]com/login`)
 - `Domain` (`example[.]com`)
@@ -42,6 +42,8 @@ NineLives automatically parses `Raw Input` and `Target URL`, refanging common an
 - `Sha256`, `Sha1`, `Md5`
 - `Email` (`attacker[@]example[.]com`)
 - `Cve` (`CVE-2026-1337`)
+
+A name such as `invoice.zip` could be a file or a site. It only counts as a `Domain` in an address or when a dot is in brackets. Addresses that every computer has, such as `127.0.0.1`, are left out. An address that is a part of another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own.
 
 ## SSRF-Guarded Pre-Flight Phishing Inspection (`PhishingInspector` & `SsrfGuard`)
 

@@ -268,6 +268,17 @@ public sealed class LegacyOfficeTests
     public void OtherFileInAWorkbook_IsOnlyAGap(string part, ThreatVerdict verdict) =>
         Assert.Equal(verdict, Analyze("a.xml", Encoding.ASCII.GetBytes($"<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'>{part}</p:package>")).Verdict);
 
+    /// <summary>Two values next to each other are not one address, but the pieces of a word in a paragraph are.</summary>
+    [Fact]
+    public void ValuesOfElements_AreNotJoined()
+    {
+        var values = Analyze("a.xml", "<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><icon>https://files.sign-in.cfd/a.png</icon><license>https://files.sign-in.cfd/b.md</license></p:package>"u8.ToArray()).CarvedIocs.Select(i => i.Value).ToList();
+        Assert.Contains("https://files.sign-in.cfd/a.png", values);
+        Assert.Contains("https://files.sign-in.cfd/b.md", values);
+
+        Assert.Contains("https://files.sign-in.cfd/a.png", Analyze("a.xml", "<p:package xmlns:p='http://schemas.microsoft.com/office/2006/xmlPackage'><p><r><t>https://files.sign-</t></r><r><t>in.cfd/a.png</t></r></p></p:package>"u8.ToArray()).CarvedIocs.Select(i => i.Value));
+    }
+
     /// <summary>Office installs the program that a property of the document names.</summary>
     [Fact]
     public void RemoteAddIn_IsFound()

@@ -86,9 +86,60 @@ public sealed class CoreAnalysisTests
         Assert.Equal("actor[@]spoofed-mail[.]net", emailIoc.DefangedValue);
     }
 
+    /// <summary>Every tool and every analyst has another way to make an address harmless.</summary>
+    [Theory]
+    [InlineData("hxxps[://]evil-c2[.]net/a", "https://evil-c2.net/a")]
+    [InlineData("hxxps[:]//evil-c2(dot)net/a", "https://evil-c2.net/a")]
+    [InlineData("hXXps://evil-c2 [.] net/a", "https://evil-c2.net/a")]
+    [InlineData("h**ps://evil-c2[dot]net/a", "https://evil-c2.net/a")]
+    [InlineData("ttps://evil-c2 DOT net/a", "https://evil-c2.net/a")]
+    [InlineData("meow://evil-c2[.net/a", "http://evil-c2.net/a")]
+    [InlineData("https:\\\\evil-c2.]net\\a", "https://evil-c2.net/a")]
+    [InlineData("https://evil-c2\\.net/a", "https://evil-c2.net/a")]
+    [InlineData("https://evil-c2.net/a(b)c)", "https://evil-c2.net/a(b)c")]
+    [InlineData("https://other.example/|https://evil-c2.net/a", "https://evil-c2.net/a")]
+    [InlineData("https://other.example/ahttps://evil-c2.net/a", "https://evil-c2.net/a")]
+    [InlineData("https://other.example/?u=https%3A%2F%2Fevil-c2.net%2Fa&b=1", "https://evil-c2.net/a")]
+    [InlineData("https://web.example/https://evil-c2.net/a", "https://web.example/https://evil-c2.net/a")]
+    [InlineData("*.evil-c2.net", "evil-c2.net")]
+    [InlineData("evil-c2\u3002net", "evil-c2.net")]
+    [InlineData("evil-c2[.]zip", "evil-c2.zip")]
+    [InlineData("evil-c2[.]ninja", "evil-c2.ninja")]
+    [InlineData("https://evil-c2.ninja/", "evil-c2.ninja")]
+    [InlineData("fxp://evil-c2[.]net/a", "evil-c2.net")]
+    [InlineData("tcp://198.51.100.77:4444", "198.51.100.77")]
+    [InlineData("198[dot]51[dot]100[dot]77", "198.51.100.77")]
+    [InlineData("2606[:]4700[:]4700[:][:]1111", "2606:4700:4700::1111")]
+    [InlineData("actor(at)evil-c2(dot)net", "actor@evil-c2.net")]
+    [InlineData("actor AT evil-c2 DOT net", "actor@evil-c2.net")]
+    public void IocExtractor_Extract_ReadsEveryUsualNotation(string text, string value) =>
+        Assert.All([text, $"Observed {text} in the log", $"IOC,{text},high\n"], t => Assert.Contains(value, new IocExtractor().Extract(t).Select(i => i.Value)));
+
+    /// <summary>A wrong indicator costs more than none, because someone may block it.</summary>
+    [Theory]
+    [InlineData("127.0.0.1 and ::1 and 0.0.0.0 and 255.255.255.255")]
+    [InlineData("invoice.zip and notes.one and C:\\Tools\\run.com")]
+    [InlineData("http://ocsp.authority.org0C")]
+    [InlineData("digest.update(x) and [Tasks.]add")]
+    [InlineData("Look at the garden. Meet AT noon (dot)")]
+    [InlineData("https%3A and *.js and a[.5]")]
+    [InlineData("server.local and printer.corp")]
+    public void IocExtractor_Extract_LeavesOrdinaryTextAlone(string text) => Assert.Empty(new IocExtractor().Extract(text));
+
+    [Fact]
+    public void IocExtractor_Extract_EndsAnAddressWhereItsCertificateDoes() =>
+        Assert.Equal("http://crl.authority.org/root.crl", Assert.Single(new IocExtractor().Extract("http://crl.authority.org/root.crl0F"), i => i.Type == IocType.Url).Value);
+
     [Theory]
     [InlineData("a.")]
     [InlineData("a%")]
+    [InlineData("a[.")]
+    [InlineData("a [.] ")]
+    [InlineData("https://(")]
+    [InlineData("https://a.net/(h")]
+    [InlineData("a AT b DOT ")]
+    [InlineData("a[.]a.")]
+    [InlineData("https%3A%2F%2F")]
     [InlineData("a@a.")]
     [InlineData("1.")]
     [InlineData("::")]

@@ -154,6 +154,9 @@ internal static partial class OfficeText
 
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
                         (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
+
+                        // A word can be in several pieces with different formats. The values of other elements are separate.
+                        paragraph.Append(element is "" or "t" or "delText" or "instrText" or "delInstrText" or "p" or "h" or "r" or "span" or "a" ? string.Empty : "\n");
                         break;
 
                     case XmlNodeType.EndElement:

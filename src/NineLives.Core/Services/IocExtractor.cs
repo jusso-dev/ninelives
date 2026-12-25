@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Net;
 using System.Net.Sockets;
@@ -13,7 +14,7 @@ public sealed partial class IocExtractor : IIocExtractor
     [
         // Generic & infrastructure TLDs
         "com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name", "pro",
-        "aero", "coop", "museum", "jobs", "mobi", "tel", "travel", "xxx", "arpa",
+        "aero", "coop", "museum", "jobs", "mobi", "tel", "travel", "xxx", "arpa", "onion",
         // Popular modern gTLDs
         "io", "co", "ai", "app", "dev", "cloud", "tech", "online", "site", "store",
         "shop", "blog", "news", "media", "digital", "network", "systems", "solutions",
@@ -59,8 +60,19 @@ public sealed partial class IocExtractor : IIocExtractor
     // Exclude common file extensions from bare-text domain extraction when they clearly appear as filenames.
     private static readonly FrozenSet<string> AmbiguousFileExtensions = FrozenSet.ToFrozenSet(
     [
-        "sh", "pl", "py", "rs", "md", "so", "ms", "ps", "as", "am"
+        "sh", "pl", "py", "rs", "md", "so", "ms", "ps", "as", "am", "zip", "mov", "one"
     ], StringComparer.OrdinalIgnoreCase);
+
+    // In an address, any other ending is one that this list does not know yet, except for those that nobody can register
+    private static readonly FrozenSet<string> ReservedTlds = FrozenSet.ToFrozenSet(
+    [
+        "local", "localhost", "localdomain", "lan", "internal", "intranet", "corp", "home", "test", "example", "invalid"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    // What one of the ways to make an address harmless begins with. Most texts have none of them.
+    private static readonly SearchValues<string> DefangedSigns = SearchValues.Create(
+        ["[.", "(.", "{.", ".]", "[:", "[/", "[@", "(@", "{@", "[dot", "(dot", "{dot", "[at", "(at", "{at", "xp:", "xps:", "*p:", "*ps:", "xtp:", "xtps:", " ttp", "meow:", " DOT ", "*.", "\u3002", "\uFF0E", "\uFF61", ":\\\\", "[ .", "[ dot"],
+        StringComparison.OrdinalIgnoreCase);
 
     private static readonly char[] TrailingUrlTrimChars = ['.', ',', ';', ':', ')', ']', '}', '\'', '"', '!', '?', '>'];
 
@@ -71,13 +83,24 @@ public sealed partial class IocExtractor : IIocExtractor
             return string.Empty;
         }
 
-        var result = RefangColonRegex().Replace(indicator, ":");
-        result = RefangHttpsRegex().Replace(result, "https://");
-        result = RefangHttpRegex().Replace(result, "http://");
-        result = RefangFtpRegex().Replace(result, "ftp://");
-        result = RefangDotRegex().Replace(result, ".");
-        result = RefangAtRegex().Replace(result, "@");
-        return result;
+        // The first two letters can also be missing at the beginning
+        if (indicator.AsSpan().IndexOfAny(DefangedSigns) < 0 && !indicator.StartsWith("ttp", StringComparison.OrdinalIgnoreCase))
+        {
+            return indicator;
+        }
+
+        var result = BracketedSign().Replace(indicator, match => match.Groups["sign"].Value.ToLowerInvariant() switch
+        {
+            "." or "dot" => ".",
+            "@" or "at" => "@",
+            var other => other
+        });
+        result = SpelledOutEmail().Replace(result, match => $"{match.Groups[1].Value}@{match.Groups[2].Value.Replace(" DOT ", ".", StringComparison.Ordinal)}");
+        result = SpelledOutDot().Replace(result, ".");
+        result = HalfBracketedDot().Replace(result, ".");
+        result = DefangedProtocol().Replace(result, match => match.Value[0] is 'f' or 'F' ? "ftp" : $"http{match.Groups[1].Value.ToLowerInvariant()}");
+        result = TurnedSlashes().Replace(result, "$1://");
+        return AnyHost().Replace(result, string.Empty);
     }
 
     public string Defang(string indicator)
@@ -129,6 +152,43 @@ public sealed partial class IocExtractor : IIocExtractor
             }
         }
 
+        void AddIp(IPAddress ip)
+        {
+            // These are the same on every computer
+            if (!IPAddress.IsLoopback(ip) && !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any) && !ip.Equals(IPAddress.Broadcast))
+            {
+                AddIoc(IocType.IpAddress, ip.ToString());
+            }
+        }
+
+        bool AddUrl(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return false;
+            }
+
+            // In certificates, the next byte is often one that looks like a zero ("contoso.com0"), and no site has a name like that
+            var host = uri.SafeHost().TrimEnd('.');
+            var lastLabel = host[(host.LastIndexOf('.') + 1)..];
+            if (lastLabel.Length != host.Length && lastLabel.Any(char.IsAsciiDigit) && lastLabel.Any(char.IsAsciiLetter) && !lastLabel.StartsWith("xn--", StringComparison.OrdinalIgnoreCase) && !IPAddress.TryParse(host, out _))
+            {
+                return false;
+            }
+
+            AddIoc(IocType.Url, url);
+            if (IPAddress.TryParse(host, out var hostIp))
+            {
+                AddIp(hostIp);
+            }
+            else if (IsValidDomain(host, isAddress: true))
+            {
+                AddIoc(IocType.Domain, host.ToLowerInvariant());
+            }
+
+            return true;
+        }
+
         // 1. CVEs
         foreach (var match in Each(CveRegex(), refanged))
         {
@@ -155,34 +215,46 @@ public sealed partial class IocExtractor : IIocExtractor
         var maskedForBareDomains = UrlRegex().Replace(refanged, match =>
         {
             var cleaned = TrimTrailingUrlPunctuation(match.Value);
+            if (cleaned.Contains('\\', StringComparison.Ordinal))
+            {
+                // Queries and patterns write a dot like this
+                cleaned = BrowserAddress.Normalize(cleaned.Replace(@"\.", ".", StringComparison.Ordinal));
+            }
+
+            cleaned = EndInCertificate().Replace(cleaned, string.Empty);
             if (LinkWrappers.Unwrap(cleaned) is var original && original != cleaned)
             {
                 // The original address was encoded, so it has not been held to the rules for an address in text yet
                 cleaned = TrimTrailingUrlPunctuation(UrlRegex().Match(original).Value);
             }
 
-            if (Uri.TryCreate(cleaned, UriKind.Absolute, out var uri) &&
-                (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-                 uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
-                !string.IsNullOrWhiteSpace(uri.Host))
+            return AddUrl(cleaned) ? new string(' ', match.Length) : match.Value;
+        });
+
+        foreach (var match in Each(OtherProtocolRegex(), refanged))
+        {
+            var host = match.Groups[1].Value;
+            if (IPAddress.TryParse(host, out var hostIp))
             {
-                AddIoc(IocType.Url, cleaned);
+                AddIp(hostIp);
+            }
+            else if (IsValidDomain(host, isAddress: true))
+            {
+                AddIoc(IocType.Domain, host.ToLowerInvariant());
+            }
+        }
 
-                var host = uri.DnsSafeHost.TrimEnd('.');
-                if (IPAddress.TryParse(host, out var hostIp))
-                {
-                    AddIoc(IocType.IpAddress, hostIp.ToString());
-                }
-                else if (IsValidDomain(host, allowAmbiguousFileExtensions: true))
-                {
-                    AddIoc(IocType.Domain, host.ToLowerInvariant());
-                }
-
-                return new string(' ', match.Length);
+        // Addresses that are a part of another one, to which it redirects its visitors
+        foreach (var match in Each(EncodedUrlRegex(), refanged))
+        {
+            var plain = match.Value;
+            for (var layer = 0; layer < 3 && plain.Contains('%', StringComparison.Ordinal); layer++)
+            {
+                plain = Uri.UnescapeDataString(plain);
             }
 
-            return match.Value;
-        });
+            AddUrl(TrimTrailingUrlPunctuation(UrlRegex().Match(plain).Value));
+        }
 
         // 4. Emails (mask matched emails before bare domain extraction)
         maskedForBareDomains = EmailRegex().Replace(maskedForBareDomains, match =>
@@ -192,7 +264,7 @@ public sealed partial class IocExtractor : IIocExtractor
             if (atIndex > 0 && atIndex < email.Length - 1)
             {
                 var domain = email[(atIndex + 1)..];
-                if (IsValidDomain(domain, allowAmbiguousFileExtensions: false))
+                if (IsValidDomain(domain, isAddress: false))
                 {
                     AddIoc(IocType.Email, email);
                     AddIoc(IocType.Domain, domain);
@@ -208,7 +280,7 @@ public sealed partial class IocExtractor : IIocExtractor
         {
             if (IPAddress.TryParse(match.Value, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
             {
-                AddIoc(IocType.IpAddress, ip.ToString());
+                AddIp(ip);
             }
         }
 
@@ -220,7 +292,7 @@ public sealed partial class IocExtractor : IIocExtractor
                 IPAddress.TryParse(candidate, out var ip) &&
                 ip.AddressFamily == AddressFamily.InterNetworkV6)
             {
-                AddIoc(IocType.IpAddress, ip.ToString());
+                AddIp(ip);
             }
         }
 
@@ -233,7 +305,17 @@ public sealed partial class IocExtractor : IIocExtractor
                 continue;
             }
 
-            if (IsValidDomain(domain, allowAmbiguousFileExtensions: false))
+            if (IsValidDomain(domain, isAddress: false))
+            {
+                AddIoc(IocType.Domain, domain);
+            }
+        }
+
+        // 8. Whoever makes a name harmless says that it is one, even if it could be the name of a file
+        foreach (var match in ReferenceEquals(refanged, rawText) || isProgramCode ? [] : Each(DefangedDomainRegex(), rawText))
+        {
+            var domain = Refang(match.Value).TrimEnd('.').ToLowerInvariant();
+            if (match.Value.AsSpan().ContainsAny('[', '(', '{') && IsValidDomain(domain, isAddress: true))
             {
                 AddIoc(IocType.Domain, domain);
             }
@@ -270,7 +352,8 @@ public sealed partial class IocExtractor : IIocExtractor
         return value;
     }
 
-    private static bool IsValidDomain(string candidate, bool allowAmbiguousFileExtensions)
+    /// <param name="isAddress">True for the host of an address, which can neither be the name of a file nor two words of a text.</param>
+    private static bool IsValidDomain(string candidate, bool isAddress)
     {
         if (string.IsNullOrWhiteSpace(candidate) || candidate.Length > 253)
         {
@@ -284,12 +367,8 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         var tld = candidate[(dotIndex + 1)..];
-        if (!ValidTlds.Contains(tld))
-        {
-            return false;
-        }
-
-        if (!allowAmbiguousFileExtensions && AmbiguousFileExtensions.Contains(tld))
+        if (isAddress ? tld.Length < 2 || ReservedTlds.Contains(tld) || !(tld.All(char.IsAsciiLetter) || tld.StartsWith("xn--", StringComparison.OrdinalIgnoreCase))
+            : !ValidTlds.Contains(tld) || AmbiguousFileExtensions.Contains(tld))
         {
             return false;
         }
@@ -322,23 +401,33 @@ public sealed partial class IocExtractor : IIocExtractor
         return true;
     }
 
-    [GeneratedRegex(@"\[:\]", RegexOptions.CultureInvariant)]
-    private static partial Regex RefangColonRegex();
+    /// <summary>"[.]", "(dot)", "[://]" and "[at]", also with blanks around it.</summary>
+    [GeneratedRegex(@"(?<=\w) ?[\[({] ?(?<sign>\.|dot|@|at) ?[\])}] ?(?=\w)|[\[({](?<sign>\.|://|:|/|@)[\])}]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BracketedSign();
 
-    [GeneratedRegex(@"hxxps://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex RefangHttpsRegex();
+    /// <summary>In capitals only, because these are ordinary words.</summary>
+    [GeneratedRegex(@"\b([\w.+\-]{1,64}) AT ([\w\-]{1,63}(?: DOT [\w\-]{1,63}){1,10})\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SpelledOutEmail();
 
-    [GeneratedRegex(@"hxxp://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex RefangHttpRegex();
+    [GeneratedRegex(@"(?<=[A-Za-z0-9]) DOT (?=[A-Za-z0-9])|(?<=[A-Za-z0-9])[\u3002\uFF0E\uFF61](?=[A-Za-z0-9])", RegexOptions.CultureInvariant)]
+    private static partial Regex SpelledOutDot();
 
-    [GeneratedRegex(@"fxp://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex RefangFtpRegex();
+    [GeneratedRegex(@"(?<=[A-Za-z0-9]{2})(?:\[\.|\.\])(?=[A-Za-z]{2,24}\b(?![(\]]))", RegexOptions.CultureInvariant)]
+    private static partial Regex HalfBracketedDot();
 
-    [GeneratedRegex(@"\[\.\]|\(\.\)|\{\.\}", RegexOptions.CultureInvariant)]
-    private static partial Regex RefangDotRegex();
+    [GeneratedRegex(@"(?<![A-Za-z])(?:(?:h(?:[x*]{2}|t[x*]|[x*]t)p|ttp|meow)(s?)|f[x*]p)(?=:[\\/]{2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DefangedProtocol();
 
-    [GeneratedRegex(@"\[@\]|\(@\)|\{@\}", RegexOptions.CultureInvariant)]
-    private static partial Regex RefangAtRegex();
+    [GeneratedRegex(@"\b(https?):\\{2}(?=[A-Za-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TurnedSlashes();
+
+    /// <summary>"*.contoso.com" stands for all of its hosts.</summary>
+    [GeneratedRegex(@"(?<![\w.*])\*\.(?=[A-Za-z0-9\-]{1,63}\.[A-Za-z0-9])", RegexOptions.CultureInvariant)]
+    private static partial Regex AnyHost();
+
+    /// <summary>A name with at least one dot in brackets.</summary>
+    [GeneratedRegex(@"(?<![\w\-@./\])}])(?=[\w\-.]{0,253}[\[({])[A-Za-z0-9](?:[A-Za-z0-9\-]{0,62}(?:\.|[\[({](?:\.|dot)[\])}])){1,20}[A-Za-z]{2,24}(?![\w\-@])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DefangedDomainRegex();
 
     [GeneratedRegex(@"https://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DefangHttpsRegex();
@@ -364,8 +453,22 @@ public sealed partial class IocExtractor : IIocExtractor
     [GeneratedRegex(@"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])", RegexOptions.CultureInvariant)]
     private static partial Regex Md5Regex();
 
-    [GeneratedRegex(@"https?://[^\s<>""'`\)\]\},;]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// Brackets only belong to an address in pairs. A bar can separate it from the next one, which can also follow without
+    /// anything between them. As a part of the address, the next one is behind a slash or a sign of a query.
+    /// </summary>
+    [GeneratedRegex(@"https?://(?:[^\s<>""'`()\]\},;|h]|h(?!ttps?://)|(?<=[^A-Za-z0-9.])h|\([^\s<>""'`()]{0,200}\)|\(|\|(?!https?:))+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UrlRegex();
+
+    /// <summary>The next byte behind an address in a certificate looks like a zero.</summary>
+    [GeneratedRegex(@"(?<=\.(?:crl|crt|cer|p7c))0\S{0,2}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EndInCertificate();
+
+    [GeneratedRegex(@"\b(?:s?ftps?|wss?|smb|ldaps?|tcp|udp|tls|ssh|telnet|rdp|irc|socks[45]?)://(?:[^\s/@<>""']{1,100}@)?([a-zA-Z0-9](?:[a-zA-Z0-9\-.]{0,250}[a-zA-Z0-9])?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OtherProtocolRegex();
+
+    [GeneratedRegex(@"\bhttps?%(?:25){0,2}3A(?:%(?:25){0,2}2F){2}[^\s<>""'`()\]\},;&|]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedUrlRegex();
 
     // Starting only at the beginning of a run, and stopping at the 64-character limit of RFC 5321, keeps this linear.
     // Without both, a long dotted string without an "@" is rescanned from every position.
@@ -378,6 +481,7 @@ public sealed partial class IocExtractor : IIocExtractor
     [GeneratedRegex(@"(?<![0-9a-zA-Z:])(?:(?:(?:::(?:ffff(?::0{1,4})?:)?)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}|:(?::[0-9a-fA-F]{1,4}){1,7})(?![0-9a-zA-Z:])", RegexOptions.CultureInvariant)]
     private static partial Regex Ipv6Regex();
 
-    [GeneratedRegex(@"(?<![a-zA-Z0-9\-_@./])(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}(?![a-zA-Z0-9\-_])", RegexOptions.CultureInvariant)]
+    // One backslash in front is that of a path, and two are those of a server
+    [GeneratedRegex(@"(?<![a-zA-Z0-9\-_@./%])(?<!(?<!\\)\\)(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}(?![a-zA-Z0-9\-_])", RegexOptions.CultureInvariant)]
     private static partial Regex DomainRegex();
 }
