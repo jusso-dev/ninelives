@@ -443,6 +443,14 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 sb.AppendLine(
                     $"- **{safeFileName}** (`{safeFileType}`, {artifact.SizeBytes} bytes, Entropy: {artifact.ShannonEntropy:F2}) — " +
                     $"SHA-256: `{artifact.Sha256}` | Verdict: **{artifact.Verdict}** ({artifact.RiskScore}/100) | YARA: {yaraList}");
+                if (artifact.Email is { } email)
+                {
+                    // As code, because Sentinel would make a link of an address
+                    var sender = AsCode(email.From, "an unnamed sender");
+                    sb.AppendLine(email.IsReport is true
+                        ? $"  - Reported by {sender}"
+                        : $"  - From {sender}, replies go to {AsCode(email.ReplyTo, "the sender")}. Subject: {AsCode(email.Subject, "none")}. Sender checks: {AsCode(email.Authentication, "none recorded")}");
+                }
             }
 
             sb.AppendLine();
@@ -577,6 +585,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         return sb.ToString();
     }
 
+    private static string AsCode(string? value, string otherwise) => SanitizeMarkdownCell(value) is { Length: > 0 } text ? $"`{text}`" : otherwise;
+
     private static string Shorten(string value) => value.Length <= 200 ? value : value[..200] + "…";
 
     private static List<string> BuildThreatTypes(InvestigationCase investigationCase)
@@ -601,7 +611,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
     }
 
     /// <summary>
-    /// Strips Markdown control/injection characters (\r, \n, `, [, ], | and other control chars)
+    /// Strips Markdown control/injection characters (\r, \n, `, [, ], | and other control chars, and those that turn
+    /// the direction of the text)
     /// and bounds length before interpolating untrusted values into Sentinel Markdown comments. Sentinel turns a bare
     /// address into a link, so addresses are defanged unless an analyst wrote them.
     /// </summary>
@@ -624,7 +635,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         var sb = new StringBuilder(Math.Min(value.Length, limit));
         foreach (var ch in value)
         {
-            if (ch is '\r' or '\n' or '`' or '[' or ']' or '|' || char.IsControl(ch))
+            if (ch is '\r' or '\n' or '`' or '[' or ']' or '|' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') || char.IsControl(ch))
             {
                 continue;
             }
