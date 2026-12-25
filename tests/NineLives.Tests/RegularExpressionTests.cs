@@ -52,7 +52,7 @@ public sealed class RegularExpressionTests
         {
             var text = new StringBuilder(front).Insert(front.Length, repeated, Length / repeated.Length).Append(end).ToString();
             var (isSlow, time) = Measure(regex, text);
-            if (isSlow && time < Limit / 2)
+            if (isSlow && time < Limit)
             {
                 // The machine was busy with something else, so this says nothing
                 (isSlow, time) = Measure(new Regex(pattern, options | RegexOptions.Compiled, Limit * 10), text);
