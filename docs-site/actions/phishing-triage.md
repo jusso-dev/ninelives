@@ -85,7 +85,8 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 | Signal | Points |
 | :--- | ---: |
 | The page asks for a password and copies Microsoft's sign-in page | +60 |
-| The page copies a command and tells the visitor to run it with Win+R (ClickFix) | +60 |
+| The page copies a command and tells the visitor to paste it after Win+R, Win+X or in a folder's address bar, or asks to prove that they are human (ClickFix) | +60 |
+| The page copies a command and explains Win+R, without asking to paste anything | +30 |
 | The page asks for a password, and its title names a brand that does not own the site together with words such as "log in" | +50 |
 | The page asks for a password and has a script that sends messages to a Telegram or Discord chat | +40 |
 | The page hides its password form in encoded text (Base64, escapes, numbers, pieces or backwards) | +30 |

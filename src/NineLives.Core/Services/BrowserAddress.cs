@@ -39,7 +39,6 @@ internal static partial class BrowserAddress
             return host;
         }
 
-        const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         var hasJoinedLetters = host.AsSpan().ContainsAnyInRange('\u0600', '\u0DFF');
         var plain = new StringBuilder(host.Length);
         foreach (var rune in host.EnumerateRunes())
@@ -52,12 +51,7 @@ internal static partial class BrowserAddress
                 // These two are a part of names in Persian and in Indian languages
                 0x200C or 0x200D when !hasJoinedLetters => plain,
 
-                // Wide, in a circle, and in the alphabets for formulas, each of which has capitals first
-                >= 0xFF01 and <= 0xFF5E => plain.Append((char)(rune.Value - 0xFEE0)),
-                >= 0x24B6 and <= 0x24E9 => plain.Append(letters[rune.Value - 0x24B6]),
-                >= 0x1D400 and <= 0x1D6A3 => plain.Append(letters[(rune.Value - 0x1D400) % letters.Length]),
-                >= 0x1D7CE and <= 0x1D7FF => plain.Append((char)('0' + (rune.Value - 0x1D7CE) % 10)),
-                _ => plain.Append(rune.ToString())
+                _ => ReadableText.PlainLetter(rune.Value) is { } letter ? plain.Append(letter) : plain.Append(rune.ToString())
             };
         }
 

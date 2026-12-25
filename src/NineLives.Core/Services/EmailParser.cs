@@ -95,8 +95,11 @@ internal static partial class EmailParser
             .Select(h => (h.Name, OnOneLine(h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value) : h.Value)))
             .ToList();
 
-    /// <summary>Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name.</summary>
-    private static string OnOneLine(string value) => string.Concat(value.Select(ch => IsVisible(ch) ? ch : ' '));
+    /// <summary>
+    /// Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name. This is what the
+    /// reader of the email sees.
+    /// </summary>
+    private static string OnOneLine(string value) => string.Concat(ReadableText.InOrder(value).Where(ch => char.GetUnicodeCategory(ch) != UnicodeCategory.Format).Select(ch => IsVisible(ch) ? ch : ' '));
 
     internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;
 

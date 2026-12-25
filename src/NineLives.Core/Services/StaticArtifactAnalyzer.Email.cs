@@ -61,7 +61,7 @@ public sealed partial class StaticArtifactAnalyzer
             .ToList();
         var hasPicture = email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
-        var asksToScan = hasPicture ? ScanRequest().Match($"{email.Header("Subject")}\n{shown}") : Match.Empty;
+        var asksToScan = hasPicture ? ScanRequest().Match(ReadableText.Of($"{email.Header("Subject")}\n{shown}")) : Match.Empty;
         if (asksToScan.Success)
         {
             matches.Add(new YaraRuleMatch(

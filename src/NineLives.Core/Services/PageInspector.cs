@@ -58,9 +58,11 @@ internal static partial class PageInspector
             findings.Add($"The page contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
         }
 
+        var words = page.Text;
         if (hidden.HoldsPage)
         {
             var revealed = HtmlReader.Read(hidden.Text);
+            words = $"{words}\n{revealed.Text}";
             if (revealed.AsksForPassword && !page.AsksForPassword)
             {
                 Count(30, "The page hides its password form in encoded text, which keeps it from filters.");
@@ -89,7 +91,7 @@ internal static partial class PageInspector
             var brand = BrandImpersonation.FindInDisplayName(title, site);
             var copiesMicrosoft = !WellKnownDomains.HasOnlyOwnContent(address.SafeHost()) &&
                 (html.Contains("aadcdn.ms", StringComparison.OrdinalIgnoreCase) ||
-                 (title.Equals("Sign in to your account", StringComparison.OrdinalIgnoreCase) && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase)));
+                 (BrandImpersonation.ReadLetters(title) == "sign in to your account" && html.Contains("microsoft", StringComparison.OrdinalIgnoreCase)));
             if (copiesMicrosoft)
             {
                 Count(60, $"The page asks for a password and copies Microsoft's sign-in page, but {owner} does not belong to Microsoft.");
@@ -97,7 +99,7 @@ internal static partial class PageInspector
             else if (brand is not null)
             {
                 // Forums show a password field on every page, so a brand in the title alone is not enough
-                var isSignIn = SignInWords().IsMatch(title);
+                var isSignIn = SignInWords().IsMatch(BrandImpersonation.ReadLetters(title));
                 Count(isSignIn ? 50 : 20, $"The page asks for a password and names '{brand}' in its title, but {owner} does not belong to it.");
             }
             else
@@ -146,9 +148,20 @@ internal static partial class PageInspector
             findings.Add($"The page has another page in a text field and a script that can show it, so what a visitor sees {AnalysisGap.Marker}.");
         }
 
-        if (RunDialog().IsMatch(html) && CommandInterpreter().IsMatch(html) && ClipboardWrite().IsMatch(html))
+        if (ClipboardWrite().IsMatch(html) && CommandInterpreter().IsMatch(html))
         {
-            Count(60, $"The page copies a command and tells the visitor to run it with Win+R, a trick known as {ClickFix}.");
+            // The text can be in the page or in a script that writes it
+            words = ReadableText.Of(words);
+            bool Says(Regex pattern) => pattern.IsMatch(html) || pattern.IsMatch(words);
+            var (opensRunDialog, tellsToPaste) = (Says(RunDialog()), Says(PasteKeys()));
+            if (tellsToPaste && (opensRunDialog || Says(OtherPrompt())) || Says(HumanCheck()))
+            {
+                Count(60, $"The page copies a command and tells the visitor to run it{(opensRunDialog ? " with Win+R" : string.Empty)}, a trick known as {ClickFix}.");
+            }
+            else if (opensRunDialog)
+            {
+                Count(30, "The page copies a command and explains how to run commands with Win+R. Instructions for computers do this, too.");
+            }
         }
 
         // The evidence is here, wherever the page leads afterwards
@@ -257,6 +270,16 @@ internal static partial class PageInspector
 
     [GeneratedRegex(@"\b(?:powershell|pwsh|mshta|msiexec|cmd(?:\.exe)?\s*/c|rundll32|conhost|regsvr32|certutil|bitsadmin|wscript|cscript|forfiles|wmic|curl(?:\.exe)?\s|schtasks|explorer(?:\.exe)?\s|ssh(?:\.exe)?\s)|(?:Text|copy)[^\r\n]{0,300}\\\\\\\\\w", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CommandInterpreter();
+
+    [GeneratedRegex(@"\b(?:ctrl|control|strg|cmd|command)(?:<[^<>]{0,80}>|\s|&nbsp;|key){0,8}(?:\+|and\b|&plus;|&#43;|-)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}V\b|\bpaste\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PasteKeys();
+
+    /// <summary>The menu that has a terminal, and the address bar of a folder, which starts programs as well.</summary>
+    [GeneratedRegex(@"\bwin(?:dows)?(?:<[^<>]{0,80}>|\s|&nbsp;|key|logo|button){0,8}(?:\+|and\b|&plus;|&#43;)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}X\b|\b(?:file explorer|address bar)\b[^\r\n]{0,300}\b(?:ctrl|strg|alt)(?:<[^<>]{0,80}>|\s|&nbsp;){0,8}\+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OtherPrompt();
+
+    [GeneratedRegex(@"\b(?:verify|prove|confirm|check)(?:ing)?\b[^.<>]{0,30}\b(?:human|not (?:a )?(?:ro)?bot)\b|\bnot a robot\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HumanCheck();
 
     [GeneratedRegex(@"clipboard\s*\.\s*write|execCommand\s*\(\s*['""]copy|clipboardData", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ClipboardWrite();

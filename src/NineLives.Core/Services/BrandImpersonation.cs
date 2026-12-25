@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
@@ -29,7 +30,7 @@ internal sealed record BrandFinding(BrandMatch Match, string Brand, int Points, 
 }
 
 /// <summary>Finds brand names in host names and paths of sites that the brand does not own.</summary>
-internal static class BrandImpersonation
+internal static partial class BrandImpersonation
 {
     // Shorter ones differ from too many other words in one letter
     private const int MinTypoLength = 6;
@@ -111,13 +112,22 @@ internal static class BrandImpersonation
     /// <summary>Finds a brand in the display name of a sender whose address does not belong to it.</summary>
     public static string? FindInDisplayName(string displayName, string registrableDomain)
     {
-        var name = displayName.ToLowerInvariant();
-        var plain = ToAsciiLookalike(name);
+        // A bar is as good as an "l" there, and "Micro-soft" is not a name of its own
+        var name = ReadableText.Of(displayName).ToLowerInvariant();
+        var plain = ToAsciiLookalike(name).Replace('|', 'l');
+        var joined = NameSeparator().Replace(plain, string.Empty);
+        var (nameWords, plainWords, joinedWords) = (Words(name), Words(plain), Words(joined));
         return Brands.FirstOrDefault(brand =>
             !brand.IsOrdinaryWord &&
             !IsOwnedBy(brand, registrableDomain) &&
-            (Mentions(brand, name, Words(name)) || Mentions(brand, plain, Words(plain))))?.Name;
+            (Mentions(brand, name, nameWords) || Mentions(brand, plain, plainWords) || Mentions(brand, joined, joinedWords) || IsSameHeight(brand, plainWords)))?.Name;
     }
+
+    /// <summary>The text with ordinary letters for those that only look like them.</summary>
+    public static string ReadLetters(string text) => ToAsciiLookalike(ReadableText.Of(text).ToLowerInvariant());
+
+    [GeneratedRegex(@"(?<=\p{L})[\-._](?=\p{L})", RegexOptions.CultureInvariant)]
+    private static partial Regex NameSeparator();
 
     /// <param name="brands">With the names of the organisation, or only the known ones.</param>
     public static BrandFinding Find(string unicodeHost, string registrableDomain, string path, IReadOnlyList<Brand>? brands = null)
