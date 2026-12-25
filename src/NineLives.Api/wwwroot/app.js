@@ -1274,7 +1274,7 @@
     const email = ((report && emails.find((artifact) => artifact.containedIn === report.fileName)) || emails[0])?.email;
     if (email) {
       section.appendChild(createParagraph(
-        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${email.authentication || "none recorded"}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}.` : ""}`, "cell-sub"));
+        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${email.authentication || "none recorded"}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (the sender is not confirmed)"}.` : ""}`, "cell-sub"));
     }
 
     const gaps = listGaps(caseData);

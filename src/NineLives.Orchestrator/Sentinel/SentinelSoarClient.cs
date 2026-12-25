@@ -448,7 +448,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                     // As code, because Sentinel would make a link of an address
                     var sender = AsCode(email.From, "an unnamed sender");
                     sb.AppendLine(email.IsReport is true
-                        ? $"  - Reported by {sender}"
+                        ? $"  - Reported by {sender}{(email.IsFromColleague is true ? string.Empty : " (the sender is not confirmed)")}"
                         : $"  - From {sender}, replies go to {AsCode(email.ReplyTo, "the sender")}. Subject: {AsCode(email.Subject, "none")}. Sender checks: {AsCode(email.Authentication, "none recorded")}");
                 }
             }

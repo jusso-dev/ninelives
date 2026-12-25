@@ -328,7 +328,7 @@ public sealed partial class StaticArtifactAnalyzer
                 Text = BeginningOf(asSeen),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
                 Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter), null),
-                IsFromColleague = isFromUs,
+                IsFromColleague = isFromUs ? true : null,
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
@@ -424,7 +424,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         // Some write that they have entered their password, and that must not be a detail of the evidence
         var (from, text) = (result.Email!.From, WordsOfReporter(result.Email, FindReportedEmail(result)!.Email!));
-        return $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague ? string.Empty : " (the sender is not confirmed)")}" +
+        return $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague is true ? string.Empty : " (the sender is not confirmed)")}" +
                $"{(text is not { Length: > 0 } ? string.Empty : $": \u201C{(text.Length > maxText ? $"{text[..maxText]}…" : text)}\u201D")}";
     }
 

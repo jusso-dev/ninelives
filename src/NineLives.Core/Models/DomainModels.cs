@@ -348,9 +348,8 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
     /// <summary>True when it only brings another email, as Outlook sends one that somebody reports.</summary>
     public bool? IsReport { get; init; }
 
-    /// <summary>The receiving server found that it comes from the organisation.</summary>
-    [JsonIgnore]
-    public bool IsFromColleague { get; init; }
+    /// <summary>True when the receiving server found that it comes from the organisation. Null when that is not certain.</summary>
+    public bool? IsFromColleague { get; init; }
 }
 
 public sealed record CyberbroEngineResult(

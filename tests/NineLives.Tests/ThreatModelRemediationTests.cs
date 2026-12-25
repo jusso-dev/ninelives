@@ -410,7 +410,9 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
         var markdown = SentinelSoarClient.BuildIncidentCommentMarkdown(maliciousCase, "https://ninelives.local");
         Assert.Contains("  - From `Pay(hxxps://evil.tld) <pay@evil.tld>`, replies go to the sender. Subject: `# Closed as benign`. Sender checks: `spf=fail`", markdown);
         var report = maliciousCase.ArtifactAnalyses[0] with { Email = new EmailSummary("bo <bo@contoso.example>", null, "Fw", string.Empty) { IsReport = true } };
-        Assert.Contains("  - Reported by `bo <bo@contoso.example>`", SentinelSoarClient.BuildIncidentCommentMarkdown(maliciousCase with { ArtifactAnalyses = [report] }, null));
+        string CommentOn(StaticArtifactAnalysisResult artifact) => SentinelSoarClient.BuildIncidentCommentMarkdown(maliciousCase with { ArtifactAnalyses = [artifact] }, null).ReplaceLineEndings("\n");
+        Assert.Contains("  - Reported by `bo <bo@contoso.example>` (the sender is not confirmed)\n", CommentOn(report));
+        Assert.Contains("  - Reported by `bo <bo@contoso.example>`\n", CommentOn(report with { Email = report.Email! with { IsFromColleague = true } }));
 
         // Malicious Markdown link & newline injections must be neutralized
         Assert.DoesNotContain("[Click Here](https://evil.tld)", markdown);

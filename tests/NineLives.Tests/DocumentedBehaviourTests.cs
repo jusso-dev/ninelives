@@ -321,6 +321,7 @@ public sealed class DocumentedBehaviourTests
         var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
 
         Assert.Equal(("Your plan", "Ana <ana@contoso.com>"), (StaticArtifactAnalyzer.FindReportedEmail(result)?.Email?.Subject, StaticArtifactAnalyzer.FindReporter(result)));
+        Assert.Equal((true, null), (result.Email!.IsFromColleague, StaticArtifactAnalyzer.FindReportedEmail(result)!.Email!.IsFromColleague));
         Assert.Equal(["hr@garden-club.org", "garden-club.org"], result.CarvedIocs.Where(i => i.Type is IocType.Email or IocType.Domain).Select(i => i.Value));
     }
 
