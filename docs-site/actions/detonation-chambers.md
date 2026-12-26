@@ -90,6 +90,12 @@ Clicking **Open Chamber** (`[data-testid="open-chamber-btn"]`) on a `Running` ch
   :roles="['DetonationOperator', 'PlatformAdmin']"
 />
 
+### Chambers of the Neko backend
+
+Neko opens in the same way. The link signs you in to the page of the chamber, and the browser in it has already opened the target. Its traffic goes through the egress proxy, and it cannot resolve names by itself. The ad blocker of the Neko image is left out, because it would hide what a hostile page does.
+
+These chambers have the address of the console, so NineLives treats them as hostile. Caddy passes them no cookies and accepts none from them, lets their page talk only to its own path, and refuses redirects. If you use another proxy, it has to do the same for `/chambers/*`; the rules are in `deploy/caddy/Caddyfile`.
+
 ## 5. Burning a Life (`Burn Life`) & Automatic TTL Reaping
 
 - **One-Click Disposal**: Click **Burn Life** (`[data-testid="burn-chamber-btn"]`) to call `POST /api/v1/chambers/{chamberId}/burn`. NineLives invokes Kasm CE `POST /api/public/destroy_kasm` (`force: true`)—or force-removes the legacy container—destroying all memory, cookies, downloads, and filesystem state, and appends a `chamber.burn` audit entry.

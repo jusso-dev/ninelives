@@ -154,7 +154,7 @@ public sealed class OrchestratorTests
             chamberId: "chm-hardened01",
             caseId: "CASE-100",
             profile: NekoBrowserProfile.Firefox,
-            targetUrl: "https://1.1.1.1/login",
+            targetUrl: "https://1.1.1.1/login\" --no-proxy-server \\x?a=%25'b",
             udpPortStart: 52000,
             udpPortEnd: 52009,
             adminPassword: "admin-ephemeral-secret",
@@ -168,6 +168,11 @@ public sealed class OrchestratorTests
         Assert.Equal(spec.HostConfig.Memory, spec.HostConfig.MemorySwap);
         Assert.Equal(opts.ContainerPidsLimit, spec.HostConfig.PidsLimit);
         Assert.Equal(opts.NetworkName, spec.HostConfig.NetworkMode);
+
+        // The start script writes the link into the command of the browser, because Neko has no setting for it
+        Assert.Contains("NINELIVES_TARGET_URL=https://1.1.1.1/login%22%20--no-proxy-server%20/x?a=%25'b", spec.Env);
+        Assert.Equal(["python3", "-I", "-c"], spec.Cmd![..3]);
+        Assert.Contains("NINELIVES_TARGET_URL", spec.Cmd[3]);
 
         Assert.Contains("NEKO_WEBRTC_EPR=52000-52009", spec.Env);
         Assert.Contains($"HTTP_PROXY={opts.EgressProxyUrl}", spec.Env);

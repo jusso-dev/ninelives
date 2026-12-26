@@ -23,6 +23,33 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
     private const string ExpiryLabel = "ninelives.expires_at";
     private const string PasswordSetting = "NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD=";
 
+    /// <summary>
+    /// Neko has no setting for the first page, so this adds it to the command of the browser, and then starts what the image
+    /// starts. It also leaves out the extensions that the image installs: one opens a page of its own in front, and the
+    /// other hides what a hostile page does.
+    /// </summary>
+    private const string StartScript = """
+        import glob, json, os, re, shlex
+        link = os.environ.pop('NINELIVES_TARGET_URL', '')
+        try:
+            for path in glob.glob('/etc/neko/supervisord/*.conf'):
+                programs = re.split(r'(?m)^(?=\[program:)', open(path).read())
+                for i, program in enumerate(programs):
+                    if link and program.startswith('[program:') and not program.startswith('[program:openbox]'):
+                        programs[i] = re.sub(r'(?m)^command=.*$', lambda m: m[0] + ' ' + shlex.quote(link).replace('%', '%%'), program, count=1)
+                open(path, 'w').write(''.join(programs))
+            for path in glob.glob('/usr/lib/firefox*/distribution/policies.json') + glob.glob('/etc/chromium/policies/managed/*.json'):
+                content = json.load(open(path))
+                policies = content.get('policies', content)
+                policies.pop('ExtensionInstallForcelist', None)
+                if 'ExtensionSettings' in policies:
+                    policies['ExtensionSettings'] = {'*': {'installation_mode': 'blocked'}}
+                json.dump(content, open(path, 'w'))
+        except Exception as error:
+            print('NineLives could not prepare the browser:', error, flush=True)
+        os.execv('/usr/bin/supervisord', ['/usr/bin/supervisord', '-c', '/etc/neko/supervisord.conf'])
+        """;
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly NekoOptions _options;
     private readonly ILogger<NekoChamberOrchestrator> _logger;
@@ -221,7 +248,8 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
 
         if (!string.IsNullOrWhiteSpace(targetUrl))
         {
-            env.Add($"NEKO_TARGET_URL={targetUrl}");
+            // Without anything that has a meaning in a command
+            env.Add($"NINELIVES_TARGET_URL={(Uri.TryCreate(targetUrl, UriKind.Absolute, out var target) ? target.AbsoluteUri : targetUrl)}");
         }
 
         var exposedPorts = new Dictionary<string, DockerEmptyObject>
@@ -249,6 +277,7 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
         return new DockerCreateContainerRequest
         {
             Image = ImageFor(profile),
+            Cmd = ["python3", "-I", "-c", StartScript],
             Env = env,
             Labels = new Dictionary<string, string>
             {

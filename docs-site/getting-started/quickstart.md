@@ -129,6 +129,11 @@ With the Neko backend, then start the stack with `--profile neko` to create it a
 
 ::: tip Legacy Docker / `m1k1o/neko` Fallback
 If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestrator instead of Kasm Workspaces CE, set `KASM_ENABLED=false` and start the stack with `docker compose --profile neko up -d`. The profile adds `tecnativa/docker-socket-proxy`, which only `ninelives-api` can reach, with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, and `BUILD=0`.
+
+- Pull the images of the browsers first, because NineLives must not do it: `docker pull ghcr.io/m1k1o/neko/firefox:latest`, and the same for `chromium` and `tor-browser`. They have about 2 GB each.
+- Set `NEKO_PUBLIC_BASE_URL` to `https://<your domain>/chambers`, and `NEKO_WEBRTC_NAT1TO1` to the IP address at which your analysts reach this host.
+- The picture comes over UDP. Let the ports 52000 to 52199 through, or the page of a chamber keeps waiting for it.
+- Chambers have the same address as the console here. The Caddy file of this repository [keeps them apart](/actions/detonation-chambers#chambers-of-the-neko-backend). Any other proxy has to do the same.
 :::
 
 Before you give it to your team, work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
