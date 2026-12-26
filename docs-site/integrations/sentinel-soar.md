@@ -206,6 +206,8 @@ These are never published, whatever the evidence:
 - email addresses, because NineLives cannot tell a sender from a recipient
 - anything from a case closed as a false or benign positive
 
+When a case is closed as a false positive or as harmless, write it back once more: NineLives deletes the indicators that it has published for it.
+
 A case publishes at most 50 indicators. Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports follow the same rules. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
 
 ## 6. KQL Analytics & Hunting Pack (`deploy/sentinel/kql/ninelives-hunting.kql`)

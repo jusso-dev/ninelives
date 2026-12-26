@@ -57,9 +57,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - A colleague who reports an email is no longer among the indicators of the case, once `DEFENDER_PROTECTED_DOMAIN` is set.
 - The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it. Like the case, it says when somebody else can have written these checks, or have used the name of a colleague.
 
-### Microsoft Defender
+### Taking back a mistake
 
 - **Blocks can be removed in NineLives,** and closing a case as a false positive offers it. Before, a mistake stayed blocked on every device until the block expired, unless somebody remembered to look in the Defender portal.
+- **Indicators in Sentinel can be withdrawn,** too: close the case as a false positive and write it back. NineLives deletes what it has published for it since this version. Older ones have to be deleted in Sentinel.
 
 ### Deleting old cases
 

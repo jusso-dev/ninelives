@@ -93,7 +93,15 @@ public sealed record SentinelWriteBackResult(
     int ThreatIndicatorsPushed,
     string? Message,
     IReadOnlyList<string>? PublishedIndicators = null,
-    int ThreatIndicatorsFailed = 0);
+    int ThreatIndicatorsFailed = 0)
+{
+    /// <summary>What Sentinel calls those that it has just received.</summary>
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, string>? IndicatorNames { get; init; }
+
+    /// <summary>Those that Sentinel no longer has, because the case was closed as harmless.</summary>
+    public IReadOnlyList<string>? WithdrawnIndicators { get; init; }
+}
 
 public sealed record SentinelIngestResponse(
     InvestigationCase Case,

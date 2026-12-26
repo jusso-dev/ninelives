@@ -58,6 +58,33 @@ public sealed class SentinelIntegrationTests
         Assert.Null(await workflow.WriteBackCaseAsync("CASE-UNKNOWN", Playbook, "203.0.113.9"));
     }
 
+    /// <summary>Otherwise, a mistake goes on raising alerts for a month.</summary>
+    [Fact]
+    public async Task WriteBackOfAHarmlessCase_WithdrawsWhatWasPublished()
+    {
+        var sentinel = new FakeSentinel();
+        await using var factory = new ApiFactory(sentinel);
+        var (store, workflow) = Services(factory);
+        await store.SaveCaseAsync(MaliciousCase(new(IocType.Domain, "evil.example", ""), new(IocType.Sha256, Sha256, "")));
+        await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+        Assert.Equal(["name-1", "name-2"], (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.IndicatorNames!.Values.Order());
+
+        await store.UpdateCaseAsync("CASE-1", c => c with { Status = CaseStatus.Closed, Resolution = new CaseResolution(CaseClassification.FalsePositive, "Survey", "ana@corp.local", DateTimeOffset.UtcNow) });
+        sentinel.WithdrawStatus = HttpStatusCode.Forbidden;
+        var refused = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+        Assert.Equal((0, 1), (refused!.WithdrawnIndicators!.Count, refused.ThreatIndicatorsFailed));
+        Assert.Equal(2, (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.PublishedIndicators.Count);
+
+        sentinel.WithdrawStatus = HttpStatusCode.NoContent;
+        var result = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+
+        Assert.Contains("Withdrew 2 indicator(s)", result!.Message);
+        Assert.Equal(["name-1", "name-2"], sentinel.Withdrawn.Distinct().Order());
+        var sync = (await store.GetCaseAsync("CASE-1"))!.SentinelSync!;
+        Assert.Equal((0, null), (sync.PublishedIndicators.Count, sync.IndicatorNames));
+        Assert.Equal(2, sentinel.Indicators.Count);
+    }
+
     [Fact]
     public async Task WriteBack_PublishesOnlyIndicatorsWithTheirOwnEvidence()
     {
@@ -531,13 +558,15 @@ public sealed class SentinelIntegrationTests
         public Action? OnTokenRequest { get; init; }
         public ConcurrentBag<string> Comments { get; } = [];
         public ConcurrentBag<string> Indicators { get; } = [];
+        public ConcurrentBag<string> Withdrawn { get; } = [];
+        public HttpStatusCode WithdrawStatus { get; set; } = HttpStatusCode.OK;
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            var body = await request.Content!.ReadAsStringAsync(ct);
+            var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(ct);
             var url = request.RequestUri!.AbsoluteUri;
             if (request.RequestUri.Host == "login.microsoftonline.com")
             {
@@ -555,6 +584,12 @@ public sealed class SentinelIntegrationTests
                 return new(CommentStatus) { Content = new StringContent("{}") };
             }
 
+            if (request.Method == HttpMethod.Delete)
+            {
+                Withdrawn.Add(request.RequestUri.Segments[^1]);
+                return new(WithdrawStatus) { Content = new StringContent(string.Empty) };
+            }
+
             Assert.Contains("/threatIntelligence/main/createIndicator?", url);
             if (IndicatorStatus != HttpStatusCode.OK)
             {
@@ -562,7 +597,7 @@ public sealed class SentinelIntegrationTests
             }
 
             Indicators.Add(JsonDocument.Parse(body).RootElement.GetProperty("properties").GetProperty("pattern").GetString()!);
-            return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            return new(HttpStatusCode.OK) { Content = new StringContent($$"""{"name":"name-{{Indicators.Count}}","kind":"indicator"}""") };
         }
     }
 

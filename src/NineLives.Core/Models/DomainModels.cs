@@ -503,9 +503,10 @@ public sealed record InvestigationCase(
     /// case was harmless overrules the automated verdict.
     /// </summary>
     [JsonIgnore]
-    public bool AssertsMaliciousActivity =>
-        Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious &&
-        Resolution?.Classification is not (CaseClassification.FalsePositive or CaseClassification.BenignPositive);
+    public bool AssertsMaliciousActivity => Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious && !IsFoundHarmless;
+
+    [JsonIgnore]
+    public bool IsFoundHarmless => Resolution?.Classification is CaseClassification.FalsePositive or CaseClassification.BenignPositive;
 
     public InvestigationCase WithActivity(string actor, string summary, string? comment = null) => this with
     {
@@ -533,6 +534,9 @@ public sealed record SentinelSyncState(
     DateTimeOffset? IndicatorsExpireAtUtc = null)
 {
     public static readonly TimeSpan IndicatorLifetime = TimeSpan.FromDays(30);
+
+    /// <summary>What Sentinel calls the published indicators, by which they can be withdrawn. Older cases do not have it.</summary>
+    public IReadOnlyDictionary<string, string>? IndicatorNames { get; init; }
 
     /// <summary>The indicators Sentinel still holds.</summary>
     public IReadOnlyList<string> CurrentIndicators(DateTimeOffset now) => IndicatorsExpireAtUtc <= now ? [] : PublishedIndicators;

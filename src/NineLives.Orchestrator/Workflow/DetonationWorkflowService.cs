@@ -642,7 +642,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
         var result = await _sentinelClient.WriteCaseSummaryToSentinelAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
         var published = result.PublishedIndicators ?? [];
-        if (result.CommentPosted || published.Count > 0)
+        var withdrawn = result.WithdrawnIndicators ?? [];
+        if (result.CommentPosted || published.Count > 0 || withdrawn.Count > 0)
         {
             investigationCase = await _store.UpdateCaseAsync(
                 investigationCase.CaseId,
@@ -650,14 +651,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
                 {
                     var now = DateTimeOffset.UtcNow;
                     var current = c.SentinelSync?.CurrentIndicators(now) ?? [];
+                    var names = (c.SentinelSync?.IndicatorNames ?? new Dictionary<string, string>()).Concat(result.IndicatorNames ?? new Dictionary<string, string>())
+                        .Where(n => !withdrawn.Contains(n.Key)).GroupBy(n => n.Key).ToDictionary(n => n.Key, n => n.Last().Value);
                     return c with
                     {
                         SentinelSync = new SentinelSyncState(
                             result.CommentPosted ? now : c.SentinelSync?.CommentedAtUtc,
-                            [.. current.Union(published)],
+                            [.. current.Union(published).Except(withdrawn)],
                             current.Count > 0 ? c.SentinelSync!.IndicatorsExpireAtUtc
                                 : published.Count > 0 ? now + SentinelSyncState.IndicatorLifetime
-                                : null)
+                                : null) { IndicatorNames = names.Count > 0 ? names : null }
                     };
                 },
                 CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
@@ -678,6 +681,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
                     ["sentinelIncidentId"] = investigationCase.SentinelIncidentId ?? string.Empty,
                     ["commentPosted"] = result.CommentPosted.ToString(),
                     ["indicatorsPushed"] = result.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture),
+                    ["indicatorsWithdrawn"] = withdrawn.Count.ToString(CultureInfo.InvariantCulture),
                     ["message"] = result.Message ?? string.Empty
                 },
                 OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);

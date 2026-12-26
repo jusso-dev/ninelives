@@ -443,9 +443,10 @@ public sealed class CaseLifecycleTests : IDisposable
             {
                 InvestigationCase Case(string id, CaseStatus status, int daysOld) =>
                     NewCase(id, $"garden-secret-{id}", ThreatVerdict.Benign, $"{id}.example.org", null) with { Status = status, UpdatedAtUtc = clock.GetUtcNow().AddDays(-daysOld) };
+                static DefenderIndicatorBlock Block(int days) => new("x.example", IocType.Domain, true, "1", "Block", DateTimeOffset.UtcNow.AddDays(days), "a", DateTimeOffset.UtcNow);
                 DetonationChamber Chamber(string id, string caseId, ChamberStatus status, int daysOld) =>
                     new(id, caseId, "x", "x", NekoBrowserProfile.Firefox, $"https://garden-secret-{id}.example.org/", null, 0, 0, "", "", "", status, "a", clock.GetUtcNow().AddDays(-daysOld), clock.GetUtcNow().AddDays(-daysOld));
-                foreach (var stored in new[] { Case("old", CaseStatus.Closed, 31), Case("open", CaseStatus.Open, 31), Case("new", CaseStatus.Closed, 29), Case("running", CaseStatus.Closed, 31) })
+                foreach (var stored in new[] { Case("old", CaseStatus.Closed, 31), Case("open", CaseStatus.Open, 31), Case("new", CaseStatus.Closed, 29), Case("running", CaseStatus.Closed, 31), Case("blocked", CaseStatus.Closed, 31) with { DefenderBlocks = [Block(1)] }, Case("expired", CaseStatus.Closed, 31) with { DefenderBlocks = [Block(-1)] } })
                 {
                     await store.SaveCaseAsync(stored);
                 }
@@ -461,15 +462,16 @@ public sealed class CaseLifecycleTests : IDisposable
 
                 using var service = new CaseRetentionService(store, Options.Create(new StorageOptions()), clock, NullLogger<CaseRetentionService>.Instance);
 
-                Assert.Equal(3, await service.DeleteOldCasesAsync(30, CancellationToken.None));
+                Assert.Equal(4, await service.DeleteOldCasesAsync(30, CancellationToken.None));
                 Assert.Equal(0, await service.DeleteOldCasesAsync(30, CancellationToken.None));
 
-                Assert.Equal(["new", "open", "running"], (await store.QueryCasesAsync(new CaseQuery())).Cases.Select(c => c.CaseId).Order());
+                Assert.Equal(["blocked", "new", "open", "running"], (await store.QueryCasesAsync(new CaseQuery())).Cases.Select(c => c.CaseId).Order());
                 Assert.Empty((await store.QueryCasesAsync(new CaseQuery { Search = "old.example.org" })).Cases);
                 Assert.Equal(["chm-open", "chm-recent", "chm-running"], (await store.ListChambersAsync()).Select(c => c.ChamberId).Order());
                 var entry = Assert.Single(await store.GetAuditEntriesAsync(10, 0));
                 Assert.Equal(("case-retention", "case.delete"), (entry.Actor, entry.Action));
-                Assert.Contains("\"cases\":\"old\"", entry.DetailsJson);
+                Assert.Contains("\"caseCount\":\"2\"", entry.DetailsJson);
+                Assert.Matches("\"cases\":\"(old, expired|expired, old)\"", entry.DetailsJson);
                 Assert.True((await store.VerifyAuditChainAsync()).IsValid);
             }
 

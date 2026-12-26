@@ -959,7 +959,7 @@
     comment.required = true;
 
     const harmlessNote = createParagraph(
-      "NineLives will not publish or export this case's indicators. Remove any that Sentinel already received in its threat intelligence page.",
+      `NineLives will not publish or export this case's indicators.${(caseData.sentinelSync?.publishedIndicators || []).length ? " Write the case back to Sentinel afterwards to withdraw those that it has already received." : ""}`,
       "cell-sub hidden"
     );
     // A mistake that is blocked for everybody goes on costing something after the case is closed

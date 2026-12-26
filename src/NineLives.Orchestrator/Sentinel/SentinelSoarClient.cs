@@ -75,6 +75,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         // Declared outside the try block so that a failure part-way still reports what Sentinel already has.
         var commentPosted = false;
         var published = new List<string>();
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var withdrawn = new List<string>();
         var failed = 0;
 
         try
@@ -180,6 +182,10 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                     if (tiResponse.IsSuccessStatusCode)
                     {
                         published.Add(stixPattern);
+                        if (await ReadNameAsync(tiResponse, ct).ConfigureAwait(false) is { } name)
+                        {
+                            names[stixPattern] = name;
+                        }
                     }
                     else
                     {
@@ -199,9 +205,46 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 }
             }
 
+            // 3. A mistake must not go on raising alerts until the indicators expire
+            var unnamed = 0;
+            foreach (var pattern in investigationCase.IsFoundHarmless ? alreadyPublished : [])
+            {
+                if (investigationCase.SentinelSync?.IndicatorNames?.GetValueOrDefault(pattern) is not { } name)
+                {
+                    unnamed++;
+                    continue;
+                }
+
+                using var request = new HttpRequestMessage(HttpMethod.Delete, $"{baseWorkspaceUrl}/threatIntelligence/main/indicators/{Uri.EscapeDataString(name)}?api-version={SentinelApiVersion}");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+                using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    withdrawn.Add(pattern);
+                    continue;
+                }
+
+                _logger.LogWarning("Sentinel did not delete indicator {Name} (HTTP {StatusCode}).", name, (int)response.StatusCode);
+                failed++;
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                {
+                    break;
+                }
+            }
+
             var message = commentPosted
                 ? $"Posted Sentinel incident comment and pushed {published.Count} STIX 2.1 indicator(s)."
                 : $"Failed to post Sentinel incident comment; pushed {published.Count} STIX 2.1 indicator(s).";
+            if (withdrawn.Count > 0)
+            {
+                message += $" Withdrew {withdrawn.Count} indicator(s), because the case was found harmless.";
+            }
+
+            if (unnamed > 0)
+            {
+                message += $" {unnamed} indicator(s) from an earlier version have to be deleted in the threat intelligence page of Sentinel.";
+            }
+
             if (failed > 0)
             {
                 message += " Sentinel refused other indicators. Check that NineLives has the Microsoft Sentinel Contributor role.";
@@ -213,7 +256,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 ThreatIndicatorsPushed: published.Count,
                 Message: message,
                 PublishedIndicators: published,
-                ThreatIndicatorsFailed: failed);
+                ThreatIndicatorsFailed: failed) { IndicatorNames = names, WithdrawnIndicators = withdrawn };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -232,7 +275,22 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 CommentPosted: commentPosted,
                 ThreatIndicatorsPushed: published.Count,
                 Message: $"Sentinel write-back failed: {ex.Message}",
-                PublishedIndicators: published);
+                PublishedIndicators: published) { IndicatorNames = names, WithdrawnIndicators = withdrawn };
+        }
+    }
+
+    /// <summary>The indicator was accepted either way, so an answer that cannot be read is no failure.</summary>
+    private static async Task<string?> ReadNameAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
