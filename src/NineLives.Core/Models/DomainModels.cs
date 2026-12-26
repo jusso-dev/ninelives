@@ -571,6 +571,9 @@ public sealed record InvestigationCase(
     /// <summary>When a message about it went to Teams, also when it was one message for several cases.</summary>
     public DateTimeOffset? NotifiedAtUtc { get; init; }
 
+    /// <summary>What the message said about it.</summary>
+    public ThreatVerdict? NotifiedVerdict { get; init; }
+
     /// <summary>
     /// How the case was closed before somebody opened it again. The time that a report took, and who decided, must not
     /// change because a colleague corrects it weeks later.

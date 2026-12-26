@@ -494,15 +494,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // The details name what an entry is about, for example the case of a chamber. The time is as the console shows it.
             // In the details, a "&" is written as "\u0026", and so are letters that are not English, in capitals and small.
-            // Each column by itself is several times faster than one text of all of them.
+            // Each column by itself is several times faster than one text of all of them, but only words with a space can be in two.
             const int maxLength = 2000;
             string[] columns = ["replace(substr(timestamp_utc, 1, 19), 'T', ' ')", "actor", "actor_role", "source_ip", "action", "resource_type || ':' || resource_id", "outcome", "details_json"];
             string[] typed = [query.Search.Trim(), query.RefangedSearch?.Trim() ?? string.Empty];
-            var plain = typed.Where(t => t.Length > 0).SelectMany(t => CaseIndex.FormsOf(t[..Math.Min(t.Length, maxLength)])).Distinct(StringComparer.Ordinal).ToList();
+            var plain = typed.Where(t => t.Length > 0).SelectMany(t => CaseIndex.FormsOf(Cut(t))).Distinct(StringComparer.Ordinal).ToList();
             var escaped = plain.Select(t => JsonEncodedText.Encode(t).ToString().ToLowerInvariant()).Distinct(StringComparer.Ordinal).Except(plain).ToList();
-            var tests = plain.SelectMany((_, n) => columns.Select(c => $"{c} LIKE $plain{n} ESCAPE '\\'")).Concat(escaped.Select((_, n) => $"details_json LIKE $escaped{n} ESCAPE '\\'"));
+            var tests = plain.SelectMany((t, n) => (t.Contains(' ', StringComparison.Ordinal) ? [string.Join(" || ' ' || ", columns)] : columns).Select(c => $"{c} LIKE $plain{n} ESCAPE '\\'")).Concat(escaped.Select((_, n) => $"details_json LIKE $escaped{n} ESCAPE '\\'"));
             filters.Add($"({string.Join(" OR ", tests)})");
             parameters.AddRange(plain.Select((term, n) => new SqliteParameter($"$plain{n}", Pattern(term))).Concat(escaped.Select((term, n) => new SqliteParameter($"$escaped{n}", Pattern(term)))));
+            // Half of an emoji cannot be written as JSON
+            static string Cut(string text) => text.Length <= maxLength ? text : text[..(char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength)];
             static string Pattern(string text) => $"%{text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal)}%";
         }
 
@@ -1441,9 +1443,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"case_id IN (SELECT case_id FROM case_values WHERE value = lower({name}) AND kind = {CaseIndex.Text}) AND json_extract(payload_json, '$.title') = {name}");
         }
 
-        if (query.NotNotified)
+        const string wordsOfColleague = "(json_extract(payload_json, '$.reporter.message') IS NOT NULL AND json_extract(payload_json, '$.reporter.isConfirmed') AND verdict <> 'Benign')";
+        if (query.UntoldFrom is { } lowest)
         {
-            filters.Add("json_extract(payload_json, '$.notifiedAtUtc') IS NULL");
+            static string Rank(string verdict) => $"CASE {verdict} WHEN 'Malicious' THEN {(int)ThreatVerdict.Malicious} WHEN 'Suspicious' THEN {(int)ThreatVerdict.Suspicious} WHEN 'Benign' THEN {(int)ThreatVerdict.Benign} ELSE {(int)ThreatVerdict.Unknown} END";
+            filters.Add($"""
+                json_extract(payload_json, '$.triagedAtUtc') IS NOT NULL AND
+                (json_extract(payload_json, '$.createdBy') LIKE {Bind($"%{Automation.ApiKeyDomain}")} OR json_extract(payload_json, '$.createdBy') = {Bind(Automation.SentinelWebhook)}) AND
+                iif(json_extract(payload_json, '$.notifiedAtUtc') IS NULL, {Rank("verdict")} >= {(int)lowest} OR {wordsOfColleague},
+                    {Rank("verdict")} >= {(int)lowest} AND {Rank("verdict")} > {Rank("json_extract(payload_json, '$.notifiedVerdict')")})
+                """);
         }
 
         if (query.CreatedAfter is { } createdAfter)
@@ -1567,6 +1576,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                   created_at_utc, case_id
                   """
                 : "updated_at_utc DESC, case_id";
+            if (query.UntoldFrom is not null)
+            {
+                order = $"{wordsOfColleague} DESC, {order}";
+            }
+
             if (query.ChangedSince is { } shift && !query.OldestFirst && !query.MostUrgentFirst)
             {
                 // What the shift before has written for this one, and not the reports that came in this morning
@@ -1615,8 +1629,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.isSeverityChosen'),
                        {(query.IsExport ? """
                            (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
-                           """ : "NULL")},
-                       json_extract(payload_json, '$.notifiedAtUtc')
+                           """ : "NULL")}
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1659,8 +1672,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     FirstClassification = reader.IsDBNull(29) ? null : Enum.Parse<CaseClassification>(reader.GetString(29)),
                     ReopenCount = reader.IsDBNull(30) ? null : reader.GetInt32(30),
                     IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
-                    Rules = reader.IsDBNull(32) ? null : reader.GetString(32),
-                    NotifiedAtUtc = ReadTime(reader, 33)
+                    Rules = reader.IsDBNull(32) ? null : reader.GetString(32)
                 });
             }
         }

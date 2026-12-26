@@ -3,6 +3,9 @@
  */
 
 :root {
+  /* The page allows both, so the fields of a browser on a dark system would be dark in the light colours */
+  color-scheme: light;
+
   /* Enterprise Neutral Surfaces */
   --color-canvas: oklch(96.8% 0.004 250);
   --color-surface: oklch(100% 0 0);

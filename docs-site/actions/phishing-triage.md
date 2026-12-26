@@ -49,7 +49,7 @@ A link must not lead NineLives into your own network, whoever has sent it. Befor
 | A redirect into a private network, or a link to the service of a cloud that gives out passwords | Counts as an attack. |
 | To a host that no longer exists | Says so. Phishing sites are often gone within hours. |
 
-A refused link that somebody has entered is in the audit ledger as `phishing.inspect.blocked_ssrf`, and Sentinel can [alert on it](/integrations/sentinel-soar). One that has arrived in an email or an incident is not, because it is nobody's attempt.
+A refused link that somebody has entered is in the audit ledger as `phishing.inspect.blocked_ssrf`, and Sentinel can [alert on it](/integrations/sentinel-soar). One that has arrived in an email or an incident is there only when it counts as an attack. The entry names whoever brought the email in, who has not entered the link.
 
 ## How a link is judged
 

@@ -57,6 +57,8 @@ public sealed class OperationsTests : IDisposable
         ]);
         var (everything, total) = await store.SearchAuditAsync(new AuditQuery());
 
+        // Somebody copies two cells of a row, or an emoji is where a long text is cut
+        Assert.Equal((1L, 1L, 0L), ((await store.SearchAuditAsync(new AuditQuery("ana@contoso.com socanalyst"))).TotalMatching, (await store.SearchAuditAsync(new AuditQuery("case.update Case:CASE-1 Success"))).TotalMatching, (await store.SearchAuditAsync(new AuditQuery($"{new string('a', 1999)}\U0001F600"))).TotalMatching));
         Assert.Equal((1L, 1L), (actorTotal, Assert.Single(byActor).SequenceId));
         Assert.Equal((3L, 2), (deniedTotal, denied.Count));
         Assert.True(denied[0].SequenceId > denied[1].SequenceId);

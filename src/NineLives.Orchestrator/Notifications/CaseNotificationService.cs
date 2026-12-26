@@ -15,7 +15,8 @@ namespace NineLives.Orchestrator.Notifications;
 /// <summary>
 /// Tells a channel of Teams about dangerous cases that a playbook has brought in and nobody has taken yet. Somebody who
 /// uploads a file sees the result, but nobody sees an email that was reported at night. What was told is stored with the
-/// case, so a restart neither loses a message nor repeats one.
+/// case, so a restart neither loses a message nor repeats one. Several reports are one message only when they are about the
+/// same email as <see cref="SameEmail"/> sees it, because the sender chooses the subject.
 /// </summary>
 public sealed class CaseNotificationService(
     IAuditAndCaseStore store,
@@ -28,12 +29,19 @@ public sealed class CaseNotificationService(
     public const string ClientName = "notifications";
     private const string Action = "notification.send";
 
-    // Teams takes four requests a second, and a person far fewer
+    // Whoever can write to the mailbox for reports must not be able to bury a message below a hundred others
     private const int MaxMessagesAtOnce = 5;
+    private const int MaxMessagesInAnHour = 20;
+    private static readonly TimeSpan BetweenSummaries = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan OnlySince = TimeSpan.FromHours(24);
-    private static readonly TimeSpan SameThingAgain = TimeSpan.FromHours(1);
+    private static readonly TimeSpan SameEmailAgain = TimeSpan.FromHours(1);
 
+    // Lost with a restart. Then a campaign that goes on is told once more.
+    private readonly Dictionary<object, (DateTimeOffset AtUtc, ThreatVerdict Verdict)> _told = [];
+    private readonly HashSet<object> _refused = [];
+    private readonly Queue<DateTimeOffset> _sentAt = [];
+    private DateTimeOffset _summaryAt;
     private bool _isFailing;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -74,44 +82,99 @@ public sealed class CaseNotificationService(
 
         const int maxCases = 200;
         var now = clock.GetUtcNow();
-        var open = await store.QueryCasesAsync(new CaseQuery([CaseStatus.Open], Unassigned: true, MostUrgentFirst: true, Limit: maxCases) { CreatedAfter = now - OnlySince, NotNotified = true }, ct).ConfigureAwait(false);
-        var (tries, sent, rest) = (0, 0, new List<CaseSummary>());
-        foreach (var group in open.Cases.Where(c => c.TriagedAtUtc is not null && Automation.IsName(c.CreatedBy) && IsWorthAMessage(c)).GroupBy(c => SameEmail.IsTitle(c.Title) ? c.Title : c.CaseId, StringComparer.Ordinal))
+        while (_sentAt.TryPeek(out var oldest) && oldest <= now.AddHours(-1))
         {
-            // What a colleague has written matters more than how often the email came
-            var cases = group.OrderByDescending(HasWords).ToList();
-            if (!HasWords(cases[0]) && await WasToldAsync(cases, now, ct).ConfigureAwait(false))
+            _sentAt.Dequeue();
+        }
+
+        foreach (var old in _told.Where(t => t.Value.AtUtc <= now - SameEmailAgain).Select(t => t.Key).ToList())
+        {
+            _told.Remove(old);
+        }
+
+        var untold = (await store.QueryCasesAsync(new CaseQuery([CaseStatus.Open], Unassigned: true, MostUrgentFirst: true, Limit: maxCases) { CreatedAfter = now - OnlySince, UntoldFrom = options.Value.MinimumVerdict }, ct).ConfigureAwait(false)).Cases;
+        var mayAddUp = now >= _summaryAt + BetweenSummaries;
+        if (untold.Count == 0 || (_sentAt.Count >= MaxMessagesInAnHour && !mayAddUp && !untold[0].HasWordsOfColleague))
+        {
+            return 0;
+        }
+
+        var (tries, sent, rest) = (0, 0, new List<CaseSummary>());
+        foreach (var (about, group) in await GroupAsync(untold, ct).ConfigureAwait(false))
+        {
+            var cases = group.OrderByDescending(c => c.Verdict).ThenByDescending(c => c.HasWordsOfColleague).ToList();
+            var worst = cases[0];
+            var written = cases.Where(c => c.HasWordsOfColleague).ToList();
+            if (written.Count == 0 && _told.TryGetValue(about, out var told) && told.Verdict >= worst.Verdict)
             {
                 // Forty people report the same email in one morning
-                await MarkAsync(cases, now).ConfigureAwait(false);
+                await MarkAsync(cases, told.AtUtc, told.Verdict).ConfigureAwait(false);
             }
-            else if (tries == MaxMessagesAtOnce)
+            else if (_refused.Contains(about) || (written.Count == 0 && (tries == MaxMessagesAtOnce || _sentAt.Count >= MaxMessagesInAnHour)))
             {
                 rest.AddRange(cases);
             }
-            else if (await store.GetCaseAsync(cases[0].CaseId, ct).ConfigureAwait(false) is { } first)
+            else if (tries < MaxMessagesAtOnce && await store.GetCaseAsync(worst.CaseId, ct).ConfigureAwait(false) is { } first)
             {
+                // What does not fit into this message is the next one
+                var shown = written.Take(TeamsCard.MaxReporters).ToList();
+                var covered = cases.Where(c => !c.HasWordsOfColleague || shown.Contains(c)).ToList();
                 tries++;
-                var problem = await SendAsync(TeamsCard.ForCase(first, cases.Count - 1, sentinelOptions.Value.PublicPortalBaseUrl, now), first.CaseId, cases.Count, ct).ConfigureAwait(false);
+                var problem = await SendAsync(TeamsCard.ForCase(first, covered.Count - 1, shown, sentinelOptions.Value.PublicPortalBaseUrl, now), first.CaseId, covered.Count, ct).ConfigureAwait(false);
                 if (problem is null)
                 {
-                    await MarkAsync(cases, now).ConfigureAwait(false);
+                    await MarkAsync(covered, now, worst.Verdict).ConfigureAwait(false);
+                    _told[about] = (now, worst.Verdict);
+                    _sentAt.Enqueue(now);
                     sent++;
                 }
-                else if (!problem.IsAboutMessage)
+                else if (problem.IsAboutMessage)
+                {
+                    _refused.Add(about);
+                    rest.AddRange(cases);
+                }
+                else
                 {
                     return sent;
                 }
             }
         }
 
-        if (rest.Count > 0 && await SendAsync(TeamsCard.ForMany(rest.Count, sentinelOptions.Value.PublicPortalBaseUrl), "queue", rest.Count, ct).ConfigureAwait(false) is null)
+        if (rest.Count > 0 && mayAddUp && await SendAsync(TeamsCard.ForMany(rest.Count, sentinelOptions.Value.PublicPortalBaseUrl), "queue", rest.Count, ct).ConfigureAwait(false) is null)
         {
-            await MarkAsync(rest, now).ConfigureAwait(false);
+            foreach (var c in rest)
+            {
+                await MarkAsync([c], now, c.Verdict).ConfigureAwait(false);
+            }
+
+            _summaryAt = now;
+            _refused.Clear();
             sent++;
         }
 
         return sent;
+    }
+
+    /// <summary>Those about the same email together. Many different incidents of Sentinel have the same title, and each of them is on its own.</summary>
+    private async Task<List<(object About, List<CaseSummary> Cases)>> GroupAsync(IReadOnlyList<CaseSummary> cases, CancellationToken ct)
+    {
+        var groups = new List<(object About, List<CaseSummary> Cases)>();
+        var known = new Dictionary<object, List<CaseSummary>>();
+        foreach (var c in cases)
+        {
+            object about = await store.GetCaseAsync(c.CaseId, ct).ConfigureAwait(false) is { } whole && SameEmail.KeyOf(whole) is { } email ? email : c.CaseId;
+            if (known.TryGetValue(about, out var group))
+            {
+                group.Add(c);
+            }
+            else
+            {
+                known[about] = [c];
+                groups.Add((about, known[about]));
+            }
+        }
+
+        return groups;
     }
 
     /// <summary>Returns what is wrong, or null when Teams has taken the message.</summary>
@@ -128,21 +191,11 @@ public sealed class CaseNotificationService(
         return problem?.Text;
     }
 
-    /// <summary>A colleague who writes something with a report can have entered a password, whatever the verdict is.</summary>
-    private bool IsWorthAMessage(CaseSummary c) => c.Verdict >= options.Value.MinimumVerdict || HasWords(c);
-
-    private static bool HasWords(CaseSummary c) => c.ReporterMessage is not null && c.IsReporterConfirmed is true && c.Verdict != ThreatVerdict.Benign;
-
-    /// <summary>True when a message in the last hour was about the same email, and it was not less dangerous then.</summary>
-    private async Task<bool> WasToldAsync(List<CaseSummary> cases, DateTimeOffset now, CancellationToken ct) =>
-        SameEmail.IsTitle(cases[0].Title) && (await store.QueryCasesAsync(new CaseQuery(Limit: 200) { Title = cases[0].Title, ChangedSince = now - SameThingAgain }, ct).ConfigureAwait(false)).Cases
-            .Any(c => c.NotifiedAtUtc > now - SameThingAgain && c.Verdict >= cases.Max(other => other.Verdict));
-
-    private async Task MarkAsync(IEnumerable<CaseSummary> cases, DateTimeOffset now)
+    private async Task MarkAsync(IEnumerable<CaseSummary> cases, DateTimeOffset toldAt, ThreatVerdict verdict)
     {
         foreach (var c in cases)
         {
-            await store.UpdateCaseAsync(c.CaseId, current => current with { NotifiedAtUtc = now }, CancellationToken.None).ConfigureAwait(false);
+            await store.UpdateCaseAsync(c.CaseId, current => current with { NotifiedAtUtc = toldAt, NotifiedVerdict = verdict }, CancellationToken.None).ConfigureAwait(false);
         }
     }
 

@@ -97,8 +97,12 @@ public sealed record CaseQuery(
     /// </summary>
     public bool OldestFirst { get; init; }
 
-    /// <summary>Only cases that no message to Teams was about.</summary>
-    public bool NotNotified { get; init; }
+    /// <summary>
+    /// Only cases that Teams has to hear of, those with the words of a colleague first: they come from a playbook, are checked,
+    /// and have at least this verdict or something that a confirmed colleague has written. Without those that a message was
+    /// about, unless their verdict has become worse since.
+    /// </summary>
+    public ThreatVerdict? UntoldFrom { get; init; }
 
     public DateTimeOffset? CreatedAfter { get; init; }
 
@@ -148,8 +152,8 @@ public sealed record CaseSummary(
     /// <summary>When a person first did something with the case.</summary>
     public DateTimeOffset? FirstLookUtc { get; init; }
 
-    /// <summary>When a message about it went to Teams.</summary>
-    public DateTimeOffset? NotifiedAtUtc { get; init; }
+    /// <summary>True when a colleague has written something with the report and the email is not harmless.</summary>
+    public bool HasWordsOfColleague => ReporterMessage is not null && IsReporterConfirmed is true && Verdict != ThreatVerdict.Benign;
 
     /// <summary>The first decision. It differs from the current one when somebody has opened the case again.</summary>
     public DateTimeOffset? FirstClosedAtUtc { get; init; }

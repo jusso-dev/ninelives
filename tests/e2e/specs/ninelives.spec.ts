@@ -1627,6 +1627,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       await audit(`the ${tab} tab of a case`);
     }
 
+    // Light colours on a dark system: its empty boxes would be dark, as if somebody had ticked them
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const scheme = () => page.evaluate(() => getComputedStyle(document.querySelector('input[type="checkbox"]')!).colorScheme);
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    expect(await scheme()).toBe('light');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    expect(await scheme()).toBe('dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+
     // The arrow keys move between the tabs, as in every list of tabs
     await drawer.getByTestId('drawer-tab-raw').focus();
     await page.keyboard.press('ArrowRight');

@@ -81,42 +81,74 @@ public sealed class NotificationTests
     }
 
     [Fact]
-    public async Task SameEmailFromFortyPeople_IsOneMessageAnHour()
+    public async Task SameEmailFromFortyPeople_IsOneMessage()
     {
         await using var channel = new Channel();
         for (var i = 0; i < 40; i++)
         {
-            await channel.AddAsync("Reported email: Your plan", c => c with { Reporter = new CaseReporter($"p{i} <p{i}@contoso.example>", true, null) });
+            await channel.AddAsync("Reported email: Your plan", c => c with { Reporter = new CaseReporter($"p{i} <p{i}@contoso.example>", true, null), ArtifactAnalyses = [EmailFrom("hr@evil.invalid")] });
         }
 
         Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
-        Assert.EndsWith("and 39 more", TextsOf(channel.Messages[0]).Single(t => t.Contains("@contoso.example", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("in 39 more cases", TextsOf(channel.Messages[0]));
 
-        await channel.AddAsync("Reported email: Your plan", c => c);
+        await channel.AddAsync("Reported email: Your plan", c => c with { ArtifactAnalyses = [EmailFrom("hr@evil.invalid")] });
         Assert.Equal(0, await channel.Service.TellAsync(CancellationToken.None));
 
-        // Somebody writes something with the same email
-        await channel.AddAsync("Reported email: Your plan", c => c with { Reporter = new CaseReporter("Di <di@contoso.example>", true, "I have paid it") });
-        Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
-        Assert.Contains("I have paid it", TextsOf(channel.Messages[1]));
+        // Several people write something with the same email, and each of them can have entered a password
+        foreach (var (name, words) in new[] { ("Di", "Is this real?"), ("Ed", "I have entered my password") })
+        {
+            await channel.AddAsync("Reported email: Your plan", c => c with { Reporter = new CaseReporter($"{name} <{name}@contoso.example>", true, words), ArtifactAnalyses = [EmailFrom("hr@evil.invalid")] });
+        }
 
-        // The campaign goes on after an hour
-        channel.Clock.Offset = TimeSpan.FromHours(1.1);
-        await channel.AddAsync("Reported email: Your plan", c => c);
+        Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
+        Assert.Subset(TextsOf(channel.Messages[1]).ToHashSet(), new HashSet<string> { "Is this real?", "I have entered my password" });
+        Assert.Contains("Ed <Ed@contoso.example> wrote: ", channel.Messages[1].Replace("\\u003C", "<", StringComparison.Ordinal).Replace("\\u003E", ">", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    /// <summary>A report that comes in every 50 minutes must not keep the channel silent for the whole day.</summary>
+    [Fact]
+    public async Task CampaignThatGoesOn_IsToldAgainAfterAnHour()
+    {
+        await using var channel = new Channel();
+        channel.Clock.Offset = TimeSpan.FromHours(-20);
+        for (var i = 0; i < 24; i++)
+        {
+            await channel.AddAsync("Reported email: Your plan", c => c with { ArtifactAnalyses = [EmailFrom("hr@evil.invalid")] });
+            await channel.Service.TellAsync(CancellationToken.None);
+            channel.Clock.Offset += TimeSpan.FromMinutes(50);
+        }
+
+        Assert.Equal(12, channel.Messages.Count);
+    }
+
+    /// <summary>The sender chooses the subject, and an email without one has the name of the file, which is the same in every report.</summary>
+    [Fact]
+    public async Task DifferentEmailsWithTheSameSubject_AreToldOneByOne()
+    {
+        await using var channel = new Channel();
+        await channel.AddAsync("Reported email: user-report.eml", c => c with { ArtifactAnalyses = [EmailFrom("a@evil.invalid")] });
+        Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
+
+        await channel.AddAsync("Reported email: user-report.eml", c => c with { ArtifactAnalyses = [EmailFrom("b@evil.invalid")] });
         Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
     }
 
-    /// <summary>The subject is the choice of the attacker, so a harmless email must not silence a dangerous one with the same.</summary>
+    /// <summary>A link can turn out to be harmful later, and "Not judged yet" was not a warning.</summary>
     [Fact]
-    public async Task WorseCaseWithTheSameSubject_IsTold()
+    public async Task CaseThatBecomesWorse_IsToldAgain()
     {
         await using var channel = new Channel();
-        channel.Options.MinimumVerdict = ThreatVerdict.Suspicious;
-        await channel.AddAsync("Reported email: Your plan", c => c with { Verdict = ThreatVerdict.Suspicious });
+        InvestigationCase Reported(InvestigationCase c, string? words) => c with { Verdict = ThreatVerdict.Unknown, Reporter = new CaseReporter("Bo <bo@contoso.example>", true, words), ArtifactAnalyses = [EmailFrom("hr@evil.invalid")] };
+        var id = await channel.AddAsync("Reported email: Your plan", c => Reported(c, "Is this real?"));
         Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
 
-        await channel.AddAsync("Reported email: Your plan", c => c);
+        await channel.Store.UpdateCaseAsync(id, c => c with { Verdict = ThreatVerdict.Malicious });
         Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
+        Assert.StartsWith("Malicious", TextsOf(channel.Messages[1])[0], StringComparison.Ordinal);
+
+        await channel.AddAsync("Reported email: Your plan", c => Reported(c, null) with { Verdict = ThreatVerdict.Malicious });
+        Assert.Equal(0, await channel.Service.TellAsync(CancellationToken.None));
     }
 
     /// <summary>Sentinel gives many incidents the same title, and they are about different people.</summary>
@@ -134,19 +166,49 @@ public sealed class NotificationTests
         Assert.Equal(0, await channel.Service.TellAsync(CancellationToken.None));
     }
 
-    /// <summary>Two hundred cases that were told of already must not hide the next one.</summary>
+    /// <summary>Cases that are not told of, or were already, must not hide what a colleague has written.</summary>
     [Fact]
-    public async Task NewCaseBehindManyOldOnes_IsTold()
+    public async Task WordsOfAColleagueBehindManyOtherCases_AreTold()
     {
         await using var channel = new Channel();
         for (var i = 0; i < 205; i++)
         {
-            await channel.AddAsync($"old {i}", c => c with { RiskScore = 100, NotifiedAtUtc = DateTimeOffset.UtcNow });
+            await channel.AddAsync($"{i}", c => i % 2 == 0 ? c with { Verdict = ThreatVerdict.Suspicious, RiskScore = 60 } : c with { RiskScore = 100, NotifiedAtUtc = DateTimeOffset.UtcNow, NotifiedVerdict = ThreatVerdict.Malicious });
         }
 
-        await channel.AddAsync("new", c => c with { RiskScore = 70 });
+        await channel.AddAsync("Reported email: Your plan", c => c with { Verdict = ThreatVerdict.Suspicious, RiskScore = 40, Reporter = new CaseReporter("Bo <bo@contoso.example>", true, "I have entered my password") });
 
         Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
+        Assert.Contains("I have entered my password", TextsOf(channel.Messages[0]));
+    }
+
+    /// <summary>Whoever can write to the mailbox for reports could otherwise bury a message below hundreds of others.</summary>
+    [Fact]
+    public async Task FloodOfDifferentEmails_IsAddedUpAndDoesNotHoldUpAColleague()
+    {
+        await using var channel = new Channel();
+        channel.Clock.Offset = TimeSpan.FromHours(-2);
+        for (var round = 0; round < 120; round++)
+        {
+            await channel.AddAsync($"Reported email: {round}", c => c with { ArtifactAnalyses = [EmailFrom($"a{round}@evil.invalid")] });
+            if (round == 100)
+            {
+                await channel.AddAsync("Reported email: Your plan", c => c with { RiskScore = 1, Reporter = new CaseReporter("Bo <bo@contoso.example>", true, "I have entered my password") });
+            }
+
+            await channel.Service.TellAsync(CancellationToken.None);
+            if (round == 100)
+            {
+                Assert.Contains(channel.Messages, m => TextsOf(m).Contains("I have entered my password"));
+            }
+
+            channel.Clock.Offset += TimeSpan.FromSeconds(30);
+        }
+
+        Assert.InRange(channel.Messages.Count, 21, 27);
+        channel.Clock.Offset += TimeSpan.FromMinutes(10);
+        await channel.Service.TellAsync(CancellationToken.None);
+        Assert.Empty((await channel.Store.QueryCasesAsync(new CaseQuery { UntoldFrom = ThreatVerdict.Malicious })).Cases);
     }
 
     /// <summary>Teams would show a link in the name of NineLives, and people trust that.</summary>
@@ -155,7 +217,7 @@ public sealed class NotificationTests
     {
         await using var channel = new Channel();
         await channel.AddAsync(
-            "Reported email: [Sign in here](https://evil.sbs/a) <at>everyone</at> \u202Egnp.exe\r\n\"}],\"actions\":[] www.evil.sbs/b " + new string('x', 2000),
+            "Reported email: [Sign in here](https://evil.sbs/a) <at>everyone</at> \u202Egnp.exe\r\n\"}],\"actions\":[] www.evil.sbs/b evil.sbs:8443 login.evil.sbs " + new string('x', 2000),
             c => c with { Reporter = new CaseReporter("Bo [x](https://evil.sbs) <bo@contoso.example>", true, "**Hi** ![a](https://evil.sbs/p.png)\n\n# Big") });
 
         await channel.Service.TellAsync(CancellationToken.None);
@@ -168,11 +230,11 @@ public sealed class NotificationTests
         Assert.All(TextsOf(card), text =>
         {
             Assert.DoesNotContain("https://evil", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("www.evil.sbs", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("evil.sbs", text, StringComparison.Ordinal);
             Assert.DoesNotContain("](", text, StringComparison.Ordinal);
             Assert.DoesNotContain('\u202E', text);
             Assert.DoesNotContain('\n', text);
-            Assert.InRange(text.Length, 1, 301);
+            Assert.InRange(text.Length, 1, 400);
         });
         Assert.InRange(card.Length, 1, 28 * 1024);
     }
@@ -204,14 +266,17 @@ public sealed class NotificationTests
     }
 
     [Fact]
-    public async Task MessageThatTeamsRefuses_DoesNotHoldUpTheOthers()
+    public async Task MessageThatTeamsRefuses_IsOneOfThoseThatAreOnlyCounted()
     {
         await using var channel = new Channel();
         await channel.AddAsync("bad", c => c with { RiskScore = 100 });
         await channel.AddAsync("good", c => c with { RiskScore = 80 });
         channel.Answer = () => new HttpResponseMessage(channel.Messages[^1].Contains("\"bad\"", StringComparison.Ordinal) ? HttpStatusCode.BadRequest : HttpStatusCode.Accepted);
 
-        Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
+        Assert.Equal(2, await channel.Service.TellAsync(CancellationToken.None));
+        Assert.Equal(0, await channel.Service.TellAsync(CancellationToken.None));
+        Assert.Equal("One more dangerous case has come in, and nobody has it yet.", TextsOf(channel.Messages[^1]).Single());
+        Assert.Single(await channel.EntriesAsync(), e => e.Outcome == "Failed");
     }
 
     [Theory]
@@ -293,6 +358,9 @@ public sealed class NotificationTests
         Assert.Contains("workflows.test", ledger, StringComparison.Ordinal);
         Assert.All(new[] { refused, system, ledger, log.ToString() }, text => Assert.DoesNotContain(Secret, text, StringComparison.Ordinal));
     }
+
+    private static StaticArtifactAnalysisResult EmailFrom(string sender) =>
+        new StaticArtifactAnalyzer(new IocExtractor()).Analyze("user-report.eml", "a"u8.ToArray()) with { Email = new EmailSummary(sender, null, "Your plan", "dmarc=fail") { Fingerprint = "the same text" } };
 
     private static List<string> TextsOf(string card)
     {

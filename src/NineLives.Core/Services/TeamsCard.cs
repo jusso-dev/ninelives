@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using NineLives.Core.Models;
 
 namespace NineLives.Core.Services;
@@ -11,22 +12,29 @@ namespace NineLives.Core.Services;
 public static class TeamsCard
 {
     private const int MaxLength = 300;
+    private static readonly IocExtractor Sites = new();
 
-    /// <param name="others">How many more cases there are about the same thing.</param>
-    public static byte[] ForCase(InvestigationCase investigationCase, int others, string portalUrl, DateTimeOffset now)
+    /// <summary>How many people one message quotes.</summary>
+    public const int MaxReporters = 10;
+
+    /// <param name="others">How many more cases there are about the same email.</param>
+    /// <param name="written">Those cases, and this one, in which a colleague has written something.</param>
+    public static byte[] ForCase(InvestigationCase investigationCase, int others, IReadOnlyList<CaseSummary> written, string portalUrl, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(investigationCase);
+        ArgumentNullException.ThrowIfNull(written);
         const int maxReasons = 3;
         var c = investigationCase;
         var lines = new List<(string? Label, string Text)> { (null, c.Title) };
-        if (c.Reporter is { } reporter)
+        lines.AddRange(written.Take(MaxReporters).Select(w => ((string?)$"{Harmless(w.ReportedBy ?? "A colleague")} wrote", w.ReporterMessage ?? string.Empty)));
+        if (c.Reporter is { } reporter && written.Count == 0)
         {
-            lines.Add(("Reported by", $"{reporter.Name}{(reporter.IsConfirmed ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}{(others > 0 ? $" and {others.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}"));
-            lines.AddRange(reporter.Message is { } message ? [("They wrote", message)] : []);
+            lines.Add(("Reported by", $"{reporter.Name}{(reporter.IsConfirmed ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}"));
         }
-        else if (others > 0)
+
+        if (others > 0)
         {
-            lines.Add(("The same", $"in {others.ToString(CultureInfo.InvariantCulture)} more cases"));
+            lines.Add(("The same email", $"in {(others == 1 ? "one more case" : $"{others.ToString(CultureInfo.InvariantCulture)} more cases")}"));
         }
 
         lines.AddRange(CaseExplainer.Explain(c, now).Reasons.Take(maxReasons).Select(r => ((string?)"Why", r.Text)));
@@ -34,7 +42,8 @@ public static class TeamsCard
     }
 
     public static byte[] ForMany(int cases, string portalUrl) => Write(
-        $"{cases.ToString(CultureInfo.InvariantCulture)} more dangerous cases have come in, and nobody has them yet.", [], "Open Queue", $"{portalUrl.TrimEnd('/')}/#casesCard?assignee=none");
+        cases == 1 ? "One more dangerous case has come in, and nobody has it yet." : $"{cases.ToString(CultureInfo.InvariantCulture)} more dangerous cases have come in, and nobody has them yet.",
+        [], "Open Queue", $"{portalUrl.TrimEnd('/')}/#casesCard?assignee=none&sort=urgent");
 
     public static byte[] ForTest(string person, string portalUrl) => Write("This is a test. NineLives can write to this channel.", [("Sent by", person)], "Open NineLives", portalUrl);
 
@@ -110,10 +119,19 @@ public static class TeamsCard
         json.WriteEndObject();
     }
 
-    /// <summary>On one line, with no link that works. A text run knows no Markdown, but not every page of Microsoft agrees, so a link in it is broken as well.</summary>
+    /// <summary>
+    /// On one line, with no link that works, also when it is only the name of a site. A text run knows no Markdown, but not
+    /// every page of Microsoft agrees, so a link in it is broken as well.
+    /// </summary>
     private static string Harmless(string text)
     {
         var line = string.Join(' ', CaseExplainer.DefangText(CaseExplainer.WithoutInvisible(text)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace("](", "] (", StringComparison.Ordinal);
-        return line.Length <= MaxLength ? line : $"{line[..MaxLength]}…";
+        line = line.Length <= MaxLength ? line : $"{line[..MaxLength]}…";
+        foreach (var site in Sites.Extract(line).Where(i => i.Type == IocType.Domain).Select(i => i.Value).Distinct())
+        {
+            line = Regex.Replace(line, $@"(?<![\w@.-]){Regex.Escape(site)}(?![\w-])", CaseExplainer.Defang(site), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        return line;
     }
 }

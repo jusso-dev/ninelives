@@ -18,13 +18,6 @@ public static class SameEmail
         return $"{Title}{(email.Subject.Length is 0 || email.Subject.Length + Title.Length > MaxTitleLength ? fileName : email.Subject)}";
     }
 
-    /// <summary>True for the title of a reported email. Many different incidents of Sentinel have the same title, but these name the email.</summary>
-    public static bool IsTitle(string title)
-    {
-        ArgumentNullException.ThrowIfNull(title);
-        return title.StartsWith(Title, StringComparison.Ordinal);
-    }
-
     public static bool IsAbout(InvestigationCase investigationCase) => OriginalOf(investigationCase)?.Email?.Fingerprint is not null;
 
     /// <summary>
@@ -57,10 +50,13 @@ public static class SameEmail
         return files.Count + indicators.Count > 0 && files.IsSubsetOf(other.ArtifactAnalyses.Select(a => a.Sha256)) && indicators.IsSubsetOf(other.ExtractedIocs.Select(i => i.Value));
     }
 
-    private static bool HasSameEmail(InvestigationCase one, InvestigationCase other) =>
-        OriginalOf(one) is { Email: { Fingerprint: { } fingerprint } email } first && OriginalOf(other) is { Email: { } second } last && fingerprint == second.Fingerprint &&
-        first.Verdict == last.Verdict && (email.From, email.ReplyTo, email.Authentication) == (second.From, second.ReplyTo, second.Authentication) &&
-        first.MatchedRules.Select(r => r.RuleId).ToHashSet().SetEquals(last.MatchedRules.Select(r => r.RuleId));
+    private static bool HasSameEmail(InvestigationCase one, InvestigationCase other) => KeyOf(one) is { } key && key == KeyOf(other);
+
+    /// <summary>What two reports of the same email have in common. Null when a case is not about an email, or that cannot be told.</summary>
+    public static EmailKey? KeyOf(InvestigationCase investigationCase) =>
+        OriginalOf(investigationCase) is { Email: { Fingerprint: { } fingerprint } email } original
+            ? new EmailKey(fingerprint, original.Verdict, email.From, email.ReplyTo, email.Authentication, string.Join(' ', original.MatchedRules.Select(r => r.RuleId).Distinct().Order(StringComparer.Ordinal)))
+            : null;
 
     /// <summary>Who has sent the report that has the email in it. Anyone can write to a mailbox with the name of a colleague.</summary>
     public static string? ReporterOf(InvestigationCase investigationCase)
@@ -76,3 +72,6 @@ public static class SameEmail
         ReportOf(investigationCase) is null ? investigationCase.ArtifactAnalyses is [{ Email: not null } email, ..] ? email : null
         : investigationCase.ArtifactAnalyses.Skip(1).FirstOrDefault(a => a.Email is not null && a.ContainedIn == investigationCase.ArtifactAnalyses[0].FileName);
 }
+
+/// <param name="Rules">The numbers of the rules that it matched.</param>
+public sealed record EmailKey(string Fingerprint, ThreatVerdict Verdict, string From, string? ReplyTo, string Authentication, string Rules);

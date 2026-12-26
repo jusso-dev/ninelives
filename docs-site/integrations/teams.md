@@ -12,7 +12,9 @@ A message goes out within about half a minute after the automated checks of a ca
 
 The message has the title of the case, the verdict with its most important reasons, who has reported the email and what they have written, and a button that opens the case. It has no files, no notes and no links to the site of the attacker.
 
-**A campaign is one message.** When forty people report the same email, the channel gets one message that says so, and at most one more every hour while the reports go on. You still hear at once about a report in which a colleague has written something, or whose verdict is worse than the one before. Incidents of Sentinel are not grouped, because many different ones have the same title. When more than five messages are due at once, the rest is one message with their number.
+**A campaign is one message.** When forty people report the same email, the channel gets one message that says so, and at most one more every hour while the reports go on. You still hear within the minute when a colleague has written something, or when a verdict is worse than the message said. The same subject is not enough: emails count as the same only with the same text, sender and result of the checks. Incidents of Sentinel are never grouped.
+
+**A flood is added up.** At most five messages go out at once and twenty in an hour. The other cases are one message with their number, every ten minutes at most. What a colleague has written is never only a number.
 
 ## 1. Make a workflow
 
@@ -45,7 +47,7 @@ If nothing arrives although NineLives says that the workflow has taken the messa
 
 ## When Teams does not answer
 
-NineLives tries again every 30 seconds, and forgets a case only when it is older than a day or when somebody has taken it. **System** shows **Microsoft Teams** as failing with the reason, and the [metric](/getting-started/operations#monitoring) `ninelives_connection_failing` does the same for your monitoring. A restart neither loses a message nor repeats one.
+NineLives tries again every 30 seconds, and forgets a case only when it is older than a day or when somebody has taken it. **System** shows **Microsoft Teams** as failing with the reason, and the [metric](/getting-started/operations#monitoring) `ninelives_connection_failing` does the same for your monitoring. A restart loses no message, but a campaign that goes on can be told once more.
 
 Every message has an entry `notification.send` in the [audit ledger](/actions/audit-and-compliance), with the case and the number of cases that it was about.
 
