@@ -91,22 +91,7 @@ public sealed class AuditHashChain : IAuditHashChain
                     VerifiedAtUtc: verifiedAt);
             }
 
-            var recomputedHash = ComputeEntryHash(
-                entry.SequenceId,
-                entry.EntryId,
-                entry.TimestampUtc,
-                entry.Actor,
-                entry.ActorRole,
-                entry.AuthMethod,
-                entry.SourceIp,
-                entry.Action,
-                entry.ResourceType,
-                entry.ResourceId,
-                entry.Outcome,
-                entry.DetailsJson,
-                entry.PreviousHash);
-
-            if (!FixedTimeEqualsHex(entry.EntryHash, recomputedHash))
+            if (!IsUnchanged(entry))
             {
                 return new AuditVerificationResult(
                     IsValid: false,
@@ -116,7 +101,7 @@ public sealed class AuditHashChain : IAuditHashChain
                     VerifiedAtUtc: verifiedAt);
             }
 
-            expectedPreviousHash = recomputedHash;
+            expectedPreviousHash = entry.EntryHash;
         }
 
         return new AuditVerificationResult(
@@ -125,6 +110,25 @@ public sealed class AuditHashChain : IAuditHashChain
             FirstBrokenSequenceId: null,
             FailureReason: null,
             VerifiedAtUtc: verifiedAt);
+    }
+
+    public bool IsUnchanged(AuditEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return FixedTimeEqualsHex(entry.EntryHash, ComputeEntryHash(
+            entry.SequenceId,
+            entry.EntryId,
+            entry.TimestampUtc,
+            entry.Actor,
+            entry.ActorRole,
+            entry.AuthMethod,
+            entry.SourceIp,
+            entry.Action,
+            entry.ResourceType,
+            entry.ResourceId,
+            entry.Outcome,
+            entry.DetailsJson,
+            entry.PreviousHash));
     }
 
     public string FormatAsCef(AuditEntry entry)

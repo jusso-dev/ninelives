@@ -14,6 +14,7 @@ public static partial class NineLivesEndpoints
         app.MapGet("/api/v1/audit", async (
             HttpContext http,
             IAuditAndCaseStore store,
+            IAuditHashChain hashChain,
             int? limit,
             long? afterSequenceId,
             string? q,
@@ -26,16 +27,16 @@ public static partial class NineLivesEndpoints
             }
 
             var count = Math.Clamp(limit ?? 100, 1, 1000);
-            var health = await store.GetRecentAuditVerificationAsync(TimeSpan.Zero, ct);
-            if (afterSequenceId is not null)
-            {
-                // Reading the ledger page by page, oldest first
-                var page = await store.GetAuditEntriesAsync(count, afterSequenceId, ct);
-                return Results.Ok(new AuditQueryResponse(page, page.Count, health, health.TotalEntries));
-            }
+            // Reading the ledger page by page, oldest first, or the newest that match
+            var (entries, matching) = afterSequenceId is not null
+                ? (await store.GetAuditEntriesAsync(count, afterSequenceId, ct), 0)
+                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count), ct);
 
-            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, count), ct);
-            return Results.Ok(new AuditQueryResponse(entries, entries.Count, health, matching));
+            // Everything is read again only every 15 minutes, but nobody should see an altered entry that is called valid
+            var health = entries.Any(e => !hashChain.IsUnchanged(e))
+                ? await store.VerifyAuditChainAsync(ct)
+                : await store.GetRecentAuditVerificationAsync(TimeSpan.Zero, ct);
+            return Results.Ok(new AuditQueryResponse(entries, entries.Count, health, afterSequenceId is null ? matching : health.TotalEntries));
         });
 
         app.MapGet("/api/v1/audit/verify", async (

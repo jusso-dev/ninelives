@@ -168,6 +168,21 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("a trigger", result.FailureReason);
     }
 
+    /// <summary>Whoever looks at an altered entry sees at once that it is one, although everything is only read again later.</summary>
+    [Fact]
+    public async Task AlteredEntryOnTheScreen_IsNotCalledValid()
+    {
+        using var database = new SharedMemoryDatabase();
+        await using var factory = new ApiFactory(new FakeAzure(), database.Name);
+        using var client = AdminClient(factory);
+        var before = await client.GetFromJsonAsync("/api/v1/audit", NineLivesJsonContext.Default.AuditQueryResponse);
+        Execute(database.Name, "UPDATE audit_ledger SET actor = 'somebody else' WHERE sequence_id = 1;");
+
+        var after = await client.GetFromJsonAsync("/api/v1/audit?q=somebody", NineLivesJsonContext.Default.AuditQueryResponse);
+
+        Assert.Equal((true, false, 1L), (before!.ChainHealth.IsValid, after!.ChainHealth.IsValid, after.ChainHealth.FirstBrokenSequenceId));
+    }
+
     /// <summary>A crash between the two would have the same effect as this trigger: a change that nobody can account for.</summary>
     [Fact]
     public async Task ChangeOfACase_IsNotStoredWithoutItsEntry()

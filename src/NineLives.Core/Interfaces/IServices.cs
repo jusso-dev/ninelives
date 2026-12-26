@@ -71,6 +71,8 @@ public interface IAuditHashChain
         string previousHash);
     /// <summary>Verifies entries that follow <paramref name="after"/>, or the start of the chain when it is null.</summary>
     AuditVerificationResult VerifyChain(IReadOnlyList<AuditEntry> orderedEntries, AuditChainPosition? after = null);
+    /// <summary>Whether the hash of the entry fits its fields. It says nothing about the entries around it.</summary>
+    bool IsUnchanged(AuditEntry entry);
     string FormatAsCef(AuditEntry entry);
 }
 
