@@ -183,6 +183,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 CREATE INDEX IF NOT EXISTS idx_cases_sentinel_incident
                     ON cases (sentinel_incident_id);
 
+                CREATE INDEX IF NOT EXISTS idx_cases_created_by
+                    ON cases (json_extract(payload_json, '$.createdBy'), json_extract(payload_json, '$.source'), created_at_utc);
+
                 CREATE INDEX IF NOT EXISTS idx_cases_status_updated
                     ON cases (json_extract(payload_json, '$.status'), updated_at_utc DESC);
 
@@ -830,6 +833,49 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return people;
+    }
+
+    public async Task<IReadOnlyList<CaseSource>> GetCaseSourcesAsync(IReadOnlyList<string> names, DateTimeOffset now, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        const int severalCases = 5;
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+
+        // A weekend is shorter than three days. Asked for each kind, the index answers it and no case is read.
+        cmd.CommandText = """
+            WITH newest AS (
+                SELECT column1 AS kind, (SELECT MAX(created_at_utc) FROM cases WHERE json_extract(payload_json, '$.createdBy') = $name AND json_extract(payload_json, '$.source') = column1) AS at
+                FROM (VALUES ('Manual'), ('MicrosoftSentinel'), ('SampleUpload')))
+            SELECT kind, at,
+                   (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.createdBy') = $name AND json_extract(payload_json, '$.source') = kind AND created_at_utc >= $week),
+                   at < $quiet AND (SELECT COUNT(*) FROM cases WHERE json_extract(payload_json, '$.createdBy') = $name AND json_extract(payload_json, '$.source') = kind
+                                    AND created_at_utc >= strftime('%Y-%m-%dT%H:%M:%S', at, '-14 days')) >= $several
+            FROM newest WHERE at IS NOT NULL ORDER BY kind;
+            """;
+        cmd.Parameters.AddWithValue("$week", now.AddDays(-7).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$quiet", now.AddDays(-3).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$several", severalCases);
+        var name = cmd.Parameters.Add("$name", SqliteType.Text);
+        var sources = new List<CaseSource>();
+        foreach (var source in names)
+        {
+            name.Value = source;
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            var before = sources.Count;
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                sources.Add(new CaseSource(source, reader.GetString(0), reader.GetInt32(2), ReadTime(reader, 1), reader.GetBoolean(3)));
+            }
+
+            if (sources.Count == before)
+            {
+                sources.Add(new CaseSource(source, null, 0, null, false));
+            }
+        }
+
+        return sources;
     }
 
     public async Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default)

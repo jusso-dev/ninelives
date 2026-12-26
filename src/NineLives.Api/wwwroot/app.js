@@ -3090,7 +3090,7 @@
     closeAccountPopover();
     setVisible("standaloneChamberFormWrap", false);
 
-    for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody", "sessionsBody", "groupsBody", "connectionsBody", "settingsBody", "warningsList"]) {
+    for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody", "sessionsBody", "groupsBody", "connectionsBody", "sourcesBody", "settingsBody", "warningsList"]) {
       const tbody = el(tbodyId);
       if (tbody) tbody.replaceChildren();
     }
@@ -4874,13 +4874,15 @@
     const isLow = typeof freeBytes === "number" && freeBytes < 1024 ** 3;
     setText("storageNotice", problem ? `NineLives cannot save anything. ${problem}` : `The disk with the database has only ${formatBytes(freeBytes)} left. When it is full, nobody can sign in.`);
     setVisible("storageNotice", Boolean(problem) || isLow);
-    const count = failing.length + (problem || isLow ? 1 : 0);
+    const count = failing.length + system.sources.filter((source) => source.isQuiet).length + (problem || isLow ? 1 : 0);
     const words = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: count === 1 ? " problem" : " problems" });
     el("navSystemCount").replaceChildren(String(count), words);
     setVisible("navSystemCount", count > 0);
 
     el("connectionsBody").replaceChildren(...system.connections.map(createConnectionRow));
     setVisible("sendTestMessageBtn", system.connections.some((c) => c.name === "Microsoft Teams" && c.isEnabled));
+    el("sourcesBody").replaceChildren(...system.sources.map(createSourceRow));
+    setVisible("sourcesDeck", system.sources.length > 0);
     el("warningsList").replaceChildren(...system.warnings.map((warning) => Object.assign(document.createElement("li"), { textContent: warning })));
     setVisible("warningsDeck", system.warnings.length > 0);
     const facts = [
@@ -4917,6 +4919,24 @@
     } else {
       state.textContent = connection.lastSuccessUtc || check ? "Works" : "Not used since the start";
       if (!connection.lastSuccessUtc && !check) state.className = "muted";
+    }
+    tr.append(name, state, last);
+    return tr;
+  }
+
+  /** A playbook that somebody has switched off looks the same as a quiet day. */
+  function createSourceRow(source) {
+    const tr = document.createElement("tr");
+    const [name, state, last] = [1, 2, 3].map(() => document.createElement("td"));
+    const kinds = { SampleUpload: "Reported emails and files", MicrosoftSentinel: "Incidents of Sentinel", Manual: "Text and links" };
+    name.append(source.name, createCellNote(source.kind ? kinds[source.kind] || source.kind : "Has never brought a case"));
+    last.textContent = source.newestUtc ? formatMinute(source.newestUtc).replace(" UTC", "") : "–";
+    if (source.isQuiet) {
+      const badge = Object.assign(document.createElement("span"), { className: "badge pill-warn", textContent: "Quiet" });
+      state.append(badge, createCellNote("Nothing for three days. Check that the playbook is still on."));
+    } else {
+      state.textContent = source.lastWeek ? pluralise(source.lastWeek, "case") : "None";
+      if (!source.lastWeek) state.className = "muted";
     }
     tr.append(name, state, last);
     return tr;

@@ -32,6 +32,33 @@ public sealed class OperationsTests : IDisposable
     // Audit shipping
     // =========================================================================
 
+    /// <summary>Somebody switches a Logic App off, and the queue is only quiet. One key can serve the playbooks for emails and for incidents.</summary>
+    [Fact]
+    public async Task PlaybookThatBringsNothingAnyMore_IsNoticed()
+    {
+        await using var store = new SqliteAuditAndCaseStore(
+            Options.Create(new StorageOptions { SqliteConnectionString = "Data Source=:memory:", AuditLogExportPath = string.Empty }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+        var now = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        var count = 0;
+        Task Bring(string by, string kind, double daysAgo) => store.SaveCaseAsync(new InvestigationCase(
+            $"NL-{++count}", "a", kind, null, null, null, null, null, "High", CaseStatus.Open, by, now.AddDays(-daysAgo), now.AddDays(-daysAgo), 0, ThreatVerdict.Unknown, string.Empty, [], [], [], null, []));
+        for (var day = 0; day < 6; day++)
+        {
+            await Bring("soar", "SampleUpload", 3.1 + day);
+            await Bring("soar", "MicrosoftSentinel", 0.5 + day);
+            await Bring("long ago", "SampleUpload", 100 + day);
+        }
+
+        await Bring("rare", "SampleUpload", 40);
+        await Bring("weekend", "SampleUpload", 2.9);
+
+        Assert.Equal(
+        [
+            new CaseSource("soar", "MicrosoftSentinel", 6, now.AddDays(-0.5), false), new CaseSource("soar", "SampleUpload", 4, now.AddDays(-3.1), true), new CaseSource("long ago", "SampleUpload", 0, now.AddDays(-100), true),
+            new CaseSource("rare", "SampleUpload", 0, now.AddDays(-40), false), new CaseSource("weekend", "SampleUpload", 1, now.AddDays(-2.9), false), new CaseSource("never", null, 0, null, false)
+        ], await store.GetCaseSourcesAsync(["soar", "long ago", "rare", "weekend", "never"], now));
+    }
+
     [Fact]
     public async Task AuditSearch_CoversTheWholeLedgerAndNotOnlyTheNewestEntries()
     {

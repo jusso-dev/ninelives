@@ -21,7 +21,7 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Ok(new SystemStatusResponse(
-                BuildInfo.Version, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct)));
+                BuildInfo.Version, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
         });
 
         // Asks each service once, and only reads
@@ -32,6 +32,23 @@ public static partial class NineLivesEndpoints
         app.MapPost("/api/v1/system/test-message", async (HttpContext http, CaseNotificationService notifications, CancellationToken ct) =>
             RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult!
             : Results.Ok(new ConnectionCheck(ConnectionMonitor.Teams, await notifications.SendTestAsync(AuditActor.From(principal!, http.GetClientIp()), ct))));
+    }
+
+    /// <summary>The API keys that can create cases, and the signed webhook when it is set up.</summary>
+    private static async Task<IReadOnlyList<CaseSource>> SourcesOfAsync(SettingsInForce settings, IAuditAndCaseStore store, CancellationToken ct)
+    {
+        const string webhook = "Signed webhook";
+        string[] creating = [NineLivesPermissions.CasesCreate, NineLivesPermissions.ArtifactsAnalyze, NineLivesPermissions.SentinelIngest];
+        var names = settings.Security.ApiKeys
+            .Where(k => !string.IsNullOrWhiteSpace(k.Name) && !string.IsNullOrWhiteSpace(k.Secret) && k.Roles.SelectMany(NineLivesRbacPolicy.GetRolePermissions).Intersect(creating).Any())
+            .Select(k => $"{k.Name}{Automation.ApiKeyDomain}").Distinct(StringComparer.Ordinal).ToList();
+        if (!string.IsNullOrWhiteSpace(settings.Sentinel.WebhookHmacSecret))
+        {
+            names.Add(Automation.SentinelWebhook);
+        }
+
+        return [.. (await store.GetCaseSourcesAsync(names, DateTimeOffset.UtcNow, ct))
+            .Select(s => s with { Name = s.Name == Automation.SentinelWebhook ? webhook : s.Name[..^Automation.ApiKeyDomain.Length] })];
     }
 
     /// <summary>Those that the settings switch on, and the others as switched off.</summary>

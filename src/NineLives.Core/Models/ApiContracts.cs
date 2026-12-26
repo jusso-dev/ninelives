@@ -270,7 +270,14 @@ public sealed record SystemStatusResponse(
     IReadOnlyList<ConnectionState> Connections,
     IReadOnlyList<string> Warnings,
     StorageHealth Storage,
-    IReadOnlyList<SystemSetting> Settings);
+    IReadOnlyList<SystemSetting> Settings,
+    IReadOnlyList<CaseSource> Sources);
+
+/// <summary>A playbook or script that brings cases in. When one stops, everything else only looks quiet.</summary>
+/// <param name="Kind">What it brings, as in <see cref="InvestigationCase.Source"/>, because one key can serve several playbooks. Null when it has never brought anything.</param>
+/// <param name="LastWeek">How many cases it has brought in the last seven days.</param>
+/// <param name="IsQuiet">True when it has brought nothing for three days, but several cases in the two weeks before.</param>
+public sealed record CaseSource(string Name, string? Kind, int LastWeek, DateTimeOffset? NewestUtc, bool IsQuiet);
 
 public sealed record SystemSetting(string Name, string Value);
 

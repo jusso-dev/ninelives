@@ -109,6 +109,9 @@ public interface IAuditAndCaseStore
     /// </summary>
     Task<AuditVerificationResult> GetRecentAuditVerificationAsync(TimeSpan maxAge, CancellationToken ct = default);
 
+    /// <summary>When each of these, by the name that it has in <see cref="InvestigationCase.CreatedBy"/>, has last brought a case in, for each kind of case.</summary>
+    Task<IReadOnlyList<CaseSource>> GetCaseSourcesAsync(IReadOnlyList<string> names, DateTimeOffset now, CancellationToken ct = default);
+
     Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default);
 
     /// <summary>The active cases of each person, most first, and those that nobody has.</summary>

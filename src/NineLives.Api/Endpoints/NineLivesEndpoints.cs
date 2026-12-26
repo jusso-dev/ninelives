@@ -164,6 +164,17 @@ public static partial class NineLivesEndpoints
                 sb.Append("ninelives_connection_failing{connection=\"").Append(connection.Name).Append("\"} ").AppendLine(connection.Problem is null ? "0" : "1");
             }
 
+            sb.AppendLine("# HELP ninelives_newest_case_timestamp_seconds When a playbook or script has last brought a case in.");
+            sb.AppendLine("# TYPE ninelives_newest_case_timestamp_seconds gauge");
+            foreach (var source in await SourcesOfAsync(settings, store, ct))
+            {
+                if (source.NewestUtc is { } newest)
+                {
+                    var name = source.Name.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+                    sb.Append("ninelives_newest_case_timestamp_seconds{source=\"").Append(name).Append("\",kind=\"").Append(source.Kind).Append("\"} ").AppendLine(newest.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+                }
+            }
+
             sb.AppendLine("# HELP ninelives_native_aot 1 if running as a compiled .NET Native AOT binary.");
             sb.AppendLine("# TYPE ninelives_native_aot gauge");
             sb.Append("ninelives_native_aot ").AppendLine(isAot.ToString(CultureInfo.InvariantCulture));

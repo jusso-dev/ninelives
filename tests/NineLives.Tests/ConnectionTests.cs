@@ -202,10 +202,30 @@ public sealed class ConnectionTests
     public async Task SystemPage_ShowsProblemsAndSettingsWithoutSecrets()
     {
         await using var factory = new ApiFactory(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{}") },
-            new() { ["Sentinel:Enabled"] = "true", ["Storage:DeleteClosedCasesAfterDays"] = "365", ["Storage:Typo"] = "x", ["Defender:ProtectedDomains:0"] = "contoso.com", ["Security:AdminSessionTtlMinutes"] = "60" });
+            new()
+            {
+                ["Sentinel:Enabled"] = "true",
+                ["Storage:DeleteClosedCasesAfterDays"] = "365",
+                ["Storage:Typo"] = "x",
+                ["Defender:ProtectedDomains:0"] = "contoso.com",
+                ["Security:AdminSessionTtlMinutes"] = "60",
+                ["Security:ApiKeys:0:Name"] = "soar",
+                ["Security:ApiKeys:0:Secret"] = "nl_soar_key_0123456789abcdef",
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation,
+                ["Security:ApiKeys:1:Name"] = "reader",
+                ["Security:ApiKeys:1:Secret"] = "nl_reader_key_0123456789abcdef",
+                ["Security:ApiKeys:1:Roles:0"] = NineLivesRoles.SocViewer,
+                ["Security:ApiKeys:2:Name"] = "empty",
+                ["Security:ApiKeys:2:Roles:0"] = NineLivesRoles.SoarAutomation,
+                ["Sentinel:WebhookHmacSecret"] = "0123456789abcdef0123456789abcdef"
+            });
         using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
         using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
         using var checking = await admin.PostAsync("/api/v1/system/check", null);
+        using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/cases") { Content = JsonContent.Create(new CreateCaseRequest("a", "text", null, null) { RunCyberbro = false }, NineLivesJsonContext.Default.CreateCaseRequest) };
+        create.Headers.Add("X-Api-Key", "nl_soar_key_0123456789abcdef");
+        using var created = await factory.CreateClient().SendAsync(create);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var text = await admin.GetStringAsync("/api/v1/system");
         var system = (await admin.GetFromJsonAsync("/api/v1/system", NineLivesJsonContext.Default.SystemStatusResponse))!;
 
@@ -216,6 +236,10 @@ public sealed class ConnectionTests
         var settings = system.Settings.ToDictionary(s => s.Name, s => s.Value);
         Assert.Equal(("contoso.com", "Deleted 365 days after the last change", "End after 8 hours, those of administrators after 1 hour"), (settings["Your domains"], settings["Closed cases"], settings["Sessions"]));
         Assert.DoesNotContain("top-secret", text);
+
+        // Who only reads brings no cases in, and an empty secret is no key
+        Assert.Equal([new CaseSource("soar", "Manual", 1, system.Sources[0].NewestUtc, false), new CaseSource("Signed webhook", null, 0, null, false)], system.Sources);
+        Assert.Contains($"ninelives_newest_case_timestamp_seconds{{source=\"soar\",kind=\"Manual\"}} {system.Sources[0].NewestUtc!.Value.ToUnixTimeSeconds()}\n", (await admin.GetStringAsync("/metrics")).ReplaceLineEndings("\n"));
         Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden), ((await analyst.GetAsync("/api/v1/system")).StatusCode, (await analyst.PostAsync("/api/v1/system/check", null)).StatusCode));
         Assert.Contains("ninelives_connection_failing{connection=\"Microsoft Entra ID\"} 1\n", (await admin.GetStringAsync("/metrics")).ReplaceLineEndings("\n"));
     }

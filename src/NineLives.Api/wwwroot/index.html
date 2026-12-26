@@ -821,6 +821,24 @@
             </div>
           </section>
 
+          <section class="deck deck-flush hidden" aria-labelledby="sourcesHeading" id="sourcesDeck">
+            <header class="deck-title-bar">
+              <h3 id="sourcesHeading">Where cases come from</h3>
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Playbooks and scripts that bring cases in">
+              <table class="connections-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Playbook or script</th>
+                    <th scope="col">Last 7 days</th>
+                    <th scope="col">Last case (UTC)</th>
+                  </tr>
+                </thead>
+                <tbody id="sourcesBody" data-testid="sources-body"></tbody>
+              </table>
+            </div>
+          </section>
+
           <section class="deck deck-flush hidden" aria-labelledby="warningsHeading" id="warningsDeck">
             <header class="deck-title-bar">
               <h3 id="warningsHeading">Settings to correct</h3>

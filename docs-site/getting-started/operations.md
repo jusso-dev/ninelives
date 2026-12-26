@@ -102,6 +102,7 @@ An API key with `audit:read` works too, but it can also read every case and the 
 | `ninelives_storage_writable` | `== 0` | Nothing can be saved, so nobody can sign in and no report arrives. See [below](#the-disk-is-full). |
 | `ninelives_storage_free_bytes` | `< 2e9` | The disk with the database will soon be full. `ninelives_database_bytes` says how much of it is the database. |
 | `ninelives_connection_failing` | `== 1` for 15 minutes | The last request to the service in the label `connection` failed. **System** in the console says why, for example that a client secret has expired. |
+| `ninelives_newest_case_timestamp_seconds` | `time() -` it is more than 3 days, or what is unusual for you | The playbook or script in the label `source` brings nothing of this `kind` in any more, which is `SampleUpload` for reported emails and `MicrosoftSentinel` for incidents, for example because somebody has switched the Logic App off or its API key is wrong. Without this, it looks like a quiet week. **System** says it, too. |
 | `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
 | `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
 | `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
@@ -127,6 +128,9 @@ groups:
       - alert: NineLivesConnectionFailing
         expr: ninelives_connection_failing == 1
         for: 15m
+        labels: { severity: warning }
+      - alert: NineLivesPlaybookIsQuiet
+        expr: time() - ninelives_newest_case_timestamp_seconds{kind="SampleUpload"} > 3 * 86400
         labels: { severity: warning }
       - alert: NineLivesAuditNotShipping
         expr: ninelives_audit_unshipped_seconds > 3600
