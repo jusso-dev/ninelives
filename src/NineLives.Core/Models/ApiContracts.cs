@@ -105,7 +105,11 @@ public sealed record SentinelWriteBackResult(
 
 public sealed record SentinelIngestResponse(
     InvestigationCase Case,
-    SentinelWriteBackResult? SentinelWriteBack);
+    SentinelWriteBackResult? SentinelWriteBack)
+{
+    /// <summary>Why the chamber that the caller asked for was not started.</summary>
+    public string? DetonationError { get; init; }
+}
 
 public sealed record ChamberAccessTokenResponse(
     string ChamberId,

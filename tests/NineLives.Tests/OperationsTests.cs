@@ -168,6 +168,25 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("a trigger", result.FailureReason);
     }
 
+    /// <summary>A crash between the two would have the same effect as this trigger: a change that nobody can account for.</summary>
+    [Fact]
+    public async Task ChangeOfACase_IsNotStoredWithoutItsEntry()
+    {
+        using var database = new SharedMemoryDatabase();
+        await using var factory = new ApiFactory(new FakeAzure(), database.Name);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        using var client = AdminClient(factory);
+        await store.SaveCaseAsync(NewCase("CASE-1"));
+        Execute(database.Name, "CREATE TRIGGER broken BEFORE INSERT ON audit_ledger BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;");
+
+        using var noted = await client.PatchAsJsonAsync("/api/v1/cases/CASE-1", new UpdateCaseRequest(Comment: "Seen"), NineLivesJsonContext.Default.UpdateCaseRequest);
+        using var created = await client.PostAsJsonAsync("/api/v1/cases", new CreateCaseRequest("New", "text", null, null, RunCyberbro: false), NineLivesJsonContext.Default.CreateCaseRequest);
+
+        Assert.Equal((HttpStatusCode.InternalServerError, HttpStatusCode.InternalServerError), (noted.StatusCode, created.StatusCode));
+        Assert.Null((await store.GetCaseAsync("CASE-1"))!.Activity);
+        Assert.Equal(1, (await store.GetStatisticsAsync()).TotalCases);
+    }
+
     /// <summary>A new ledger with hashes of its own is a valid one. Looking again must not make the alarm go away.</summary>
     [Theory]
     [InlineData(false)]

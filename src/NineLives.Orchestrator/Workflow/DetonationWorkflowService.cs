@@ -145,7 +145,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             Chambers: []), [], phishingInspections, cyberbroReport);
         investigationCase = investigationCase with { Severity = NormalizeSeverity(request.Severity, investigationCase.Verdict) };
 
-        await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+        await _store.SaveCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);
 
         if (request.LaunchDetonationChamber)
@@ -165,24 +165,29 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             }
             catch (Exception launchFailure)
             {
-                // The case is already stored, so it is audited even though the launch that followed it failed.
+                // The case is already stored, so the caller has to know which one it is
                 launchFailure.Data[ErrorResponse.CaseIdKey] = caseId;
-                try
-                {
-                    await AuditCaseCreatedAsync(investigationCase, launchFailure.GetType().Name, actor, principal, sourceIp)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception auditFailure)
-                {
-                    _logger.LogError(auditFailure, "Could not audit case {CaseId} after its chamber launch failed.", caseId);
-                }
-
+                await NoteFailedLaunchAsync(caseId, actor, launchFailure).ConfigureAwait(false);
                 throw;
             }
         }
 
-        await AuditCaseCreatedAsync(investigationCase, launchFailure: null, actor, principal, sourceIp).ConfigureAwait(false);
         return investigationCase;
+    }
+
+    /// <summary>Whoever opens the case later has to see that nobody has looked at the page.</summary>
+    private async Task<(InvestigationCase? Case, string Reason)> NoteFailedLaunchAsync(string caseId, string actor, Exception failure)
+    {
+        var reason = failure is ArgumentException or InvalidOperationException or UpstreamServiceException ? failure.Message : "The log has the reason.";
+        try
+        {
+            return (await _store.UpdateCaseAsync(caseId, c => c.WithActivity(actor, "The isolated browser was not started", reason), CancellationToken.None).ConfigureAwait(false), reason);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not note on case {CaseId} that its chamber was not started.", caseId);
+            return (null, reason);
+        }
     }
 
     /// <summary>A link to an address inside the network can be an attempt to reach it through NineLives, whoever sent the link.</summary>
@@ -196,53 +201,25 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         const int maxEntries = 10;
         foreach (var inspection in inspections.Where(i => i.BlockedReason is not null && (i.RiskScore > 0 || isTyped?.Invoke(i.OriginalUrl) == true)).Take(maxEntries))
         {
-            await _store.AppendAuditAsync(
-                actor: ResolveActor(principal),
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: NormalizeSourceIp(sourceIp),
-                action: "phishing.inspect.blocked_ssrf",
-                resourceType: "Url",
-                resourceId: caseId,
-                outcome: "Denied",
-                detailsJson: JsonSerializer.Serialize(new Dictionary<string, string> { ["url"] = inspection.OriginalUrl, ["reason"] = inspection.BlockedReason! }, OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
+            await _store.AppendAuditAsync(new LedgerEntry(
+                AuditActor.From(principal, sourceIp), "phishing.inspect.blocked_ssrf", "Url", caseId, "Denied",
+                new() { ["url"] = inspection.OriginalUrl, ["reason"] = inspection.BlockedReason! })).ConfigureAwait(false);
         }
     }
 
-    private async Task AuditCaseCreatedAsync(
-        InvestigationCase investigationCase,
-        string? launchFailure,
-        string actor,
-        AuthenticatedPrincipal principal,
-        string sourceIp)
-    {
-        var details = new Dictionary<string, string>
+    private static LedgerEntry CaseCreated(InvestigationCase investigationCase, AuthenticatedPrincipal principal, string sourceIp, string? targetUrl = null) => new(
+        AuditActor.From(principal, sourceIp), "case.create", "InvestigationCase", investigationCase.CaseId, "Success",
+        new()
         {
             ["title"] = investigationCase.Title,
             ["source"] = investigationCase.Source,
+            ["sentinelIncidentId"] = investigationCase.SentinelIncidentId ?? string.Empty,
+            ["targetUrl"] = targetUrl ?? string.Empty,
             ["verdict"] = investigationCase.Verdict.ToString(),
             ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
             ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
-            ["phishingCount"] = investigationCase.PhishingInspections.Count.ToString(CultureInfo.InvariantCulture),
-            ["chamberCount"] = investigationCase.Chambers.Count.ToString(CultureInfo.InvariantCulture)
-        };
-        if (launchFailure is not null)
-        {
-            details["chamberLaunchFailure"] = launchFailure;
-        }
-
-        await _store.AppendAuditAsync(
-            actor: actor,
-            actorRole: principal.PrimaryRole,
-            authMethod: principal.AuthMethod,
-            sourceIp: NormalizeSourceIp(sourceIp),
-            action: "case.create",
-            resourceType: "InvestigationCase",
-            resourceId: investigationCase.CaseId,
-            outcome: "Success",
-            detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString))
-            .ConfigureAwait(false);
-    }
+            ["phishingCount"] = investigationCase.PhishingInspections.Count.ToString(CultureInfo.InvariantCulture)
+        });
 
     public async Task<SentinelIngestResponse> HandleSentinelIncidentAsync(
         SentinelIncidentWebhookPayload payload,
@@ -283,14 +260,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var investigationCase = duplicate ?? NewIncidentCase(payload, normalizedInput, actor);
         if (duplicate is null)
         {
-            await _store.SaveCaseAsync(investigationCase, ct).ConfigureAwait(false);
+            await _store.SaveCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp), ct).ConfigureAwait(false);
         }
 
         var caseId = investigationCase.CaseId;
         primaryTargetUrl ??= ResolvePrimaryUrl(null, investigationCase.ExtractedIocs);
-        investigationCase = await TriageIncidentAsync(investigationCase, payload, primaryTargetUrl, actor).ConfigureAwait(false);
+        investigationCase = await TriageIncidentAsync(investigationCase, payload, primaryTargetUrl, principal, sourceIp).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, investigationCase.PhishingInspections, principal, sourceIp).ConfigureAwait(false);
 
+        string? detonationError = null;
         if (payload.AutoLaunchDetonation)
         {
             try
@@ -313,40 +291,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     "Automatic detonation failed for Sentinel incident {IncidentId} (case {CaseId}); continuing write-back.",
                     payload.IncidentId,
                     caseId);
+                (var noted, detonationError) = await NoteFailedLaunchAsync(caseId, actor, ex).ConfigureAwait(false);
+                investigationCase = noted ?? investigationCase;
             }
         }
 
-        var ingestAuditDetails = JsonSerializer.Serialize(
-            new Dictionary<string, string>
-            {
-                ["sentinelIncidentId"] = payload.IncidentId,
-                ["sentinelIncidentNumber"] = payload.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                ["severity"] = investigationCase.Severity,
-                ["verdict"] = investigationCase.Verdict.ToString(),
-                ["riskScore"] = investigationCase.RiskScore.ToString(CultureInfo.InvariantCulture),
-                ["iocCount"] = investigationCase.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
-                ["autoDetonationLaunched"] = (investigationCase.Chambers.Count > 0).ToString(),
-                ["defenderDevicesExposed"] = (investigationCase.Exposure?.DeviceCount ?? 0).ToString(CultureInfo.InvariantCulture),
-                ["defenderUsersExposed"] = (investigationCase.Exposure?.UserCount ?? 0).ToString(CultureInfo.InvariantCulture),
-                ["writeBackRequested"] = payload.WriteBackToSentinel.ToString()
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
-
-        await _store.AppendAuditAsync(
-            actor: actor,
-            actorRole: principal.PrimaryRole,
-            authMethod: principal.AuthMethod,
-            sourceIp: NormalizeSourceIp(sourceIp),
-            action: "sentinel.incident.ingest",
-            resourceType: "InvestigationCase",
-            resourceId: investigationCase.CaseId,
-            outcome: "Success",
-            detailsJson: ingestAuditDetails,
-            ct: ct).ConfigureAwait(false);
-
-        return payload.WriteBackToSentinel
+        var response = payload.WriteBackToSentinel
             ? await WriteBackAsync(investigationCase, principal, sourceIp).ConfigureAwait(false)
             : new SentinelIngestResponse(investigationCase, SentinelWriteBack: null);
+        return response with { DetonationError = detonationError };
     }
 
     private InvestigationCase NewIncidentCase(SentinelIncidentWebhookPayload payload, string normalizedInput, string actor)
@@ -382,8 +335,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         InvestigationCase investigationCase,
         SentinelIncidentWebhookPayload payload,
         string? primaryTargetUrl,
-        string actor)
+        AuthenticatedPrincipal principal,
+        string sourceIp)
     {
+        var actor = ResolveActor(principal);
         using var limit = new CancellationTokenSource(_triageTimeLimit);
         var inspecting = InspectUrlsAsync(CollectDistinctUrls(primaryTargetUrl, investigationCase.ExtractedIocs), limit.Token);
         var enriching = EnrichIncidentAsync(investigationCase, limit.Token);
@@ -415,6 +370,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     TriagedAtUtc = DateTimeOffset.UtcNow
                 }).WithActivity(actor, $"Finished automated triage: {triaged.Verdict}, risk {triaged.RiskScore}/100");
             },
+            triaged => new LedgerEntry(
+                AuditActor.From(principal, sourceIp), "sentinel.incident.ingest", "InvestigationCase", triaged.CaseId, "Success",
+                new()
+                {
+                    ["sentinelIncidentId"] = payload.IncidentId,
+                    ["sentinelIncidentNumber"] = payload.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    ["severity"] = triaged.Severity,
+                    ["verdict"] = triaged.Verdict.ToString(),
+                    ["riskScore"] = triaged.RiskScore.ToString(CultureInfo.InvariantCulture),
+                    ["iocCount"] = triaged.ExtractedIocs.Count.ToString(CultureInfo.InvariantCulture),
+                    ["autoDetonationRequested"] = payload.AutoLaunchDetonation.ToString(),
+                    ["defenderDevicesExposed"] = (triaged.Exposure?.DeviceCount ?? 0).ToString(CultureInfo.InvariantCulture),
+                    ["defenderUsersExposed"] = (triaged.Exposure?.UserCount ?? 0).ToString(CultureInfo.InvariantCulture),
+                    ["writeBackRequested"] = payload.WriteBackToSentinel.ToString()
+                }),
             CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
     }
 
@@ -506,7 +476,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var actor = ResolveActor(principal);
         var changes = new Dictionary<string, string>();
 
-        var updated = await _store.UpdateCaseAsync(
+        return await _store.UpdateCaseAsync(
             caseId,
             current =>
             {
@@ -526,6 +496,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     if (!string.Equals(assignee, current.AssignedTo, StringComparison.OrdinalIgnoreCase))
                     {
                         changes["assignedTo"] = assignee ?? string.Empty;
+                        changes["previousAssignedTo"] = current.AssignedTo ?? string.Empty;
                         next = (next with { AssignedTo = assignee })
                             .WithActivity(actor, assignee is null ? "Cleared the assignee" : $"Assigned to {assignee}");
                     }
@@ -534,6 +505,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 if (severity is not null && severity != current.Severity)
                 {
                     changes["severity"] = severity;
+                    changes["previousSeverity"] = current.Severity;
                     next = (next with { Severity = severity })
                         .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
                 }
@@ -541,17 +513,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 if (request is { Status: CaseStatus.Closed, Classification: { } classification })
                 {
                     changes["status"] = nameof(CaseStatus.Closed);
+                    changes["previousStatus"] = current.Status.ToString();
                     changes["classification"] = classification.ToString();
+                    changes["verdict"] = current.Verdict.ToString();
+                    changes["riskScore"] = current.RiskScore.ToString(CultureInfo.InvariantCulture);
                     return (next with
                     {
                         Status = CaseStatus.Closed,
-                        Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow)
+                        Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow) { Verdict = current.Verdict, RiskScore = current.RiskScore }
                     }).WithActivity(actor, $"Closed as {classification}", comment);
                 }
 
                 if (request.Status is { } status && status != current.Status)
                 {
                     changes["status"] = status.ToString();
+                    changes["previousStatus"] = current.Status.ToString();
                     var summary = current.Status == CaseStatus.Closed ? "Reopened the case"
                         : status == CaseStatus.InProgress ? "Started the investigation"
                         : "Returned the case to the queue";
@@ -560,29 +536,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
                 return comment is null ? next : next.WithActivity(actor, "Added a note", comment);
             },
+            updated =>
+            {
+                if (changes.Count == 0 && comment is null)
+                {
+                    return null;
+                }
+
+                if (comment is not null)
+                {
+                    changes["comment"] = comment;
+                }
+
+                return new LedgerEntry(AuditActor.From(principal, sourceIp), "case.update", "InvestigationCase", caseId, "Success", changes);
+            },
             ct).ConfigureAwait(false);
-
-        if (updated is null || (changes.Count == 0 && comment is null))
-        {
-            return updated;
-        }
-
-        if (comment is not null)
-        {
-            changes["comment"] = comment;
-        }
-
-        await _store.AppendAuditAsync(
-            actor: actor,
-            actorRole: principal.PrimaryRole,
-            authMethod: principal.AuthMethod,
-            sourceIp: NormalizeSourceIp(sourceIp),
-            action: "case.update",
-            resourceType: "InvestigationCase",
-            resourceId: caseId,
-            outcome: "Success",
-            detailsJson: JsonSerializer.Serialize(changes, OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
-        return updated;
     }
 
     /// <summary>Returns the requested severity in its canonical spelling, or null when it is not being changed.</summary>
@@ -646,51 +614,44 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var result = await _sentinelClient.WriteCaseSummaryToSentinelAsync(investigationCase, CancellationToken.None).ConfigureAwait(false);
         var published = result.PublishedIndicators ?? [];
         var withdrawn = result.WithdrawnIndicators ?? [];
-        if (result.CommentPosted || published.Count > 0 || withdrawn.Count > 0)
+        var entry = new LedgerEntry(
+            AuditActor.From(principal, sourceIp), "sentinel.writeback", "InvestigationCase", investigationCase.CaseId,
+            !result.Succeeded ? "Failed" : result.ThreatIndicatorsFailed > 0 ? "Partial" : "Success",
+            new()
+            {
+                ["sentinelIncidentId"] = investigationCase.SentinelIncidentId ?? string.Empty,
+                ["commentPosted"] = result.CommentPosted.ToString(),
+                ["indicatorsPushed"] = result.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture),
+                ["indicatorsWithdrawn"] = withdrawn.Count.ToString(CultureInfo.InvariantCulture),
+                ["message"] = result.Message ?? string.Empty
+            });
+        if (!result.CommentPosted && published.Count == 0 && withdrawn.Count == 0)
         {
-            investigationCase = await _store.UpdateCaseAsync(
-                investigationCase.CaseId,
-                c =>
-                {
-                    var now = DateTimeOffset.UtcNow;
-                    var current = c.SentinelSync?.CurrentIndicators(now) ?? [];
-                    var names = (c.SentinelSync?.IndicatorNames ?? new Dictionary<string, string>()).Concat(result.IndicatorNames ?? new Dictionary<string, string>())
-                        .Where(n => !withdrawn.Contains(n.Key)).DistinctBy(n => n.Key).ToDictionary();
-                    return c with
-                    {
-                        SentinelSync = new SentinelSyncState(
-                            result.CommentPosted ? now : c.SentinelSync?.CommentedAtUtc,
-                            [.. current.Union(published).Where(pattern => withdrawn.Count == 0 || names.ContainsValue(pattern))],
-                            current.Count > 0 ? c.SentinelSync!.IndicatorsExpireAtUtc
-                                : published.Count > 0 ? now + SentinelSyncState.IndicatorLifetime
-                                : null)
-                        { IndicatorNames = names.Count > 0 ? names : null }
-                    };
-                },
-                CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
+            await _store.AppendAuditAsync(entry).ConfigureAwait(false);
+            return new SentinelIngestResponse(investigationCase, result);
         }
 
-        await _store.AppendAuditAsync(
-            actor: ResolveActor(principal),
-            actorRole: principal.PrimaryRole,
-            authMethod: principal.AuthMethod,
-            sourceIp: NormalizeSourceIp(sourceIp),
-            action: "sentinel.writeback",
-            resourceType: "InvestigationCase",
-            resourceId: investigationCase.CaseId,
-            outcome: !result.Succeeded ? "Failed" : result.ThreatIndicatorsFailed > 0 ? "Partial" : "Success",
-            detailsJson: JsonSerializer.Serialize(
-                new Dictionary<string, string>
+        var recorded = await RecordAsync(
+            investigationCase.CaseId,
+            c =>
+            {
+                var now = DateTimeOffset.UtcNow;
+                var current = c.SentinelSync?.CurrentIndicators(now) ?? [];
+                var names = (c.SentinelSync?.IndicatorNames ?? new Dictionary<string, string>()).Concat(result.IndicatorNames ?? new Dictionary<string, string>())
+                    .Where(n => !withdrawn.Contains(n.Key)).DistinctBy(n => n.Key).ToDictionary();
+                return c with
                 {
-                    ["sentinelIncidentId"] = investigationCase.SentinelIncidentId ?? string.Empty,
-                    ["commentPosted"] = result.CommentPosted.ToString(),
-                    ["indicatorsPushed"] = result.ThreatIndicatorsPushed.ToString(CultureInfo.InvariantCulture),
-                    ["indicatorsWithdrawn"] = withdrawn.Count.ToString(CultureInfo.InvariantCulture),
-                    ["message"] = result.Message ?? string.Empty
-                },
-                OrchestratorJsonContext.Default.DictionaryStringString)).ConfigureAwait(false);
-
-        return new SentinelIngestResponse(investigationCase, result);
+                    SentinelSync = new SentinelSyncState(
+                        result.CommentPosted ? now : c.SentinelSync?.CommentedAtUtc,
+                        [.. current.Union(published).Where(pattern => withdrawn.Count == 0 || names.ContainsValue(pattern))],
+                        current.Count > 0 ? c.SentinelSync!.IndicatorsExpireAtUtc
+                            : published.Count > 0 ? now + SentinelSyncState.IndicatorLifetime
+                            : null)
+                    { IndicatorNames = names.Count > 0 ? names : null }
+                };
+            },
+            entry).ConfigureAwait(false);
+        return new SentinelIngestResponse(recorded ?? investigationCase, result);
     }
 
     /// <summary>The launch already linked the chamber in the store; this picks up that copy and any concurrent change.</summary>
@@ -711,22 +672,18 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         var exposure = await _defenderClient.HuntAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
-        var updated = await _store.UpdateCaseAsync(caseId, c => (c with { Exposure = exposure }).WithActivity(ResolveActor(principal), "Searched Defender XDR"), CancellationToken.None).ConfigureAwait(false);
-
-        await AuditDefenderActionAsync(
-            "defender.hunt",
+        return await RecordAsync(
             caseId,
-            exposure.ErrorMessage is null ? "Success" : "Failed",
-            new Dictionary<string, string>
-            {
-                ["devices"] = exposure.DeviceCount.ToString(CultureInfo.InvariantCulture),
-                ["users"] = exposure.UserCount.ToString(CultureInfo.InvariantCulture),
-                ["lookbackDays"] = exposure.LookbackDays.ToString(CultureInfo.InvariantCulture),
-                ["error"] = exposure.ErrorMessage ?? string.Empty
-            },
-            principal,
-            sourceIp).ConfigureAwait(false);
-        return updated;
+            c => (c with { Exposure = exposure }).WithActivity(ResolveActor(principal), "Searched Defender XDR"),
+            new LedgerEntry(
+                AuditActor.From(principal, sourceIp), "defender.hunt", "InvestigationCase", caseId, exposure.ErrorMessage is null ? "Success" : "Failed",
+                new()
+                {
+                    ["devices"] = exposure.DeviceCount.ToString(CultureInfo.InvariantCulture),
+                    ["users"] = exposure.UserCount.ToString(CultureInfo.InvariantCulture),
+                    ["lookbackDays"] = exposure.LookbackDays.ToString(CultureInfo.InvariantCulture),
+                    ["error"] = exposure.ErrorMessage ?? string.Empty
+                })).ConfigureAwait(false);
     }
 
     public async Task<InvestigationCase?> BlockCaseIndicatorsAsync(
@@ -765,7 +722,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             .ConfigureAwait(false);
 
         // A new result replaces the earlier one, except that a failed retry does not end a block that is still active.
-        var updated = await _store.UpdateCaseAsync(
+        var succeeded = blocks.Count(b => b.Succeeded);
+        return await RecordAsync(
             caseId,
             c => (c with
             {
@@ -775,24 +733,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                         (b.Succeeded || !existing.Succeeded)))
                     .Concat(blocks)
                     .ToList()
-            }).WithActivity(ResolveActor(principal), $"Blocked {blocks.Count(b => b.Succeeded)} of {blocks.Count} indicators in Defender", request.Reason.Trim()),
-            CancellationToken.None).ConfigureAwait(false);
-
-        var succeeded = blocks.Count(b => b.Succeeded);
-        await AuditDefenderActionAsync(
-            "defender.indicator.block",
-            caseId,
-            succeeded == blocks.Count ? "Success" : succeeded == 0 ? "Failed" : "Partial",
-            new Dictionary<string, string>
-            {
-                ["blocked"] = string.Join(' ', blocks.Where(b => b.Succeeded).Select(b => b.Value)),
-                ["failed"] = string.Join(' ', blocks.Where(b => !b.Succeeded).Select(b => b.Value)),
-                ["expiresAtUtc"] = blocks[0].ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
-                ["reason"] = request.Reason.Trim()
-            },
-            principal,
-            sourceIp).ConfigureAwait(false);
-        return updated;
+            }).WithActivity(ResolveActor(principal), $"Blocked {succeeded} of {blocks.Count} indicators in Defender", request.Reason.Trim()),
+            new LedgerEntry(
+                AuditActor.From(principal, sourceIp), "defender.indicator.block", "InvestigationCase", caseId,
+                succeeded == blocks.Count ? "Success" : succeeded == 0 ? "Failed" : "Partial",
+                new()
+                {
+                    ["blocked"] = string.Join(' ', blocks.Where(b => b.Succeeded).Select(b => b.Value)),
+                    ["failed"] = string.Join(' ', blocks.Where(b => !b.Succeeded).Select(b => b.Value)),
+                    ["expiresAtUtc"] = blocks[0].ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
+                    ["reason"] = request.Reason.Trim()
+                })).ConfigureAwait(false);
     }
 
     public async Task<InvestigationCase?> UnblockCaseIndicatorsAsync(
@@ -851,7 +802,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var actor = ResolveActor(principal);
         var removed = results.Where(r => r.Error is null).ToList();
         var kept = removed.Where(r => r.KeptFor is not null).ToList();
-        var updated = await _store.UpdateCaseAsync(
+        return await RecordAsync(
             caseId,
             c => (c with
             {
@@ -865,22 +816,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 actor,
                 $"Removed {removed.Count} of {targets.Count} blocks in Defender" + (kept.Count == 0 ? string.Empty : $". Still blocked for another case: {string.Join(", ", kept.Select(r => $"{r.Block.Value} ({r.KeptFor})"))}"),
                 request.Reason.Trim()),
-            CancellationToken.None).ConfigureAwait(false);
-
-        await AuditDefenderActionAsync(
-            "defender.indicator.unblock",
-            caseId,
-            removed.Count == targets.Count ? "Success" : removed.Count == 0 ? "Failed" : "Partial",
-            new Dictionary<string, string>
-            {
-                ["removed"] = string.Join(' ', removed.Where(r => r.KeptFor is null).Select(r => r.Block.Value)),
-                ["stillBlockedForOtherCases"] = string.Join(' ', kept.Select(r => r.Block.Value)),
-                ["failed"] = string.Join(' ', results.Where(r => r.Error is not null).Select(r => r.Block.Value)),
-                ["reason"] = request.Reason.Trim()
-            },
-            principal,
-            sourceIp).ConfigureAwait(false);
-        return updated;
+            new LedgerEntry(
+                AuditActor.From(principal, sourceIp), "defender.indicator.unblock", "InvestigationCase", caseId,
+                removed.Count == targets.Count ? "Success" : removed.Count == 0 ? "Failed" : "Partial",
+                new()
+                {
+                    ["removed"] = string.Join(' ', removed.Where(r => r.KeptFor is null).Select(r => r.Block.Value)),
+                    ["stillBlockedForOtherCases"] = string.Join(' ', kept.Select(r => r.Block.Value)),
+                    ["failed"] = string.Join(' ', results.Where(r => r.Error is not null).Select(r => r.Block.Value)),
+                    ["reason"] = request.Reason.Trim()
+                })).ConfigureAwait(false);
     }
 
     private async Task<string?> FindOtherCaseWithBlockAsync(string caseId, string indicator, DateTimeOffset now, CancellationToken ct)
@@ -897,23 +842,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return null;
     }
 
-    private Task AuditDefenderActionAsync(
-        string action,
-        string caseId,
-        string outcome,
-        Dictionary<string, string> details,
-        AuthenticatedPrincipal principal,
-        string sourceIp) =>
-        _store.AppendAuditAsync(
-            actor: ResolveActor(principal),
-            actorRole: principal.PrimaryRole,
-            authMethod: principal.AuthMethod,
-            sourceIp: NormalizeSourceIp(sourceIp),
-            action: action,
-            resourceType: "InvestigationCase",
-            resourceId: caseId,
-            outcome: outcome,
-            detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString));
+    /// <summary>For what has already happened elsewhere, which is recorded even when the case has been deleted meanwhile.</summary>
+    private async Task<InvestigationCase?> RecordAsync(string caseId, Func<InvestigationCase, InvestigationCase> change, LedgerEntry entry)
+    {
+        var updated = await _store.UpdateCaseAsync(caseId, change, _ => entry, CancellationToken.None).ConfigureAwait(false);
+        if (updated is null)
+        {
+            await _store.AppendAuditAsync(entry).ConfigureAwait(false);
+        }
+
+        return updated;
+    }
 
     public void Dispose() => _blockLock.Dispose();
 
@@ -968,7 +907,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         string caseId,
         AuthenticatedPrincipal principal,
         CyberbroAnalysisReport? lookup = null,
-        PhishingInspectionResult? inspection = null)
+        PhishingInspectionResult? inspection = null,
+        LedgerEntry? entry = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
 
@@ -990,20 +930,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         // The check has already run, so a caller who has stopped waiting must not cost the case its result
-        return _store.UpdateCaseAsync(
-            caseId,
-            c =>
-            {
-                var answered = lookup is { Completed: true } ? lookup with { SkippedIndicatorCount = CountNotLookedUp(c, lookup) } : lookup;
-                var checkedCase = WithEvidence(c, [], inspection is null ? [] : [inspection], answered);
-                if (c.Verdict == ThreatVerdict.Unknown && checkedCase.Verdict == ThreatVerdict.Benign && HasUnopenedLinks(checkedCase))
-                {
-                    checkedCase = checkedCase with { Verdict = ThreatVerdict.Unknown };
-                }
+        return entry is null
+            ? _store.UpdateCaseAsync(caseId, WithCheck, CancellationToken.None)
+            : _store.UpdateCaseAsync(caseId, WithCheck, _ => entry, CancellationToken.None);
 
-                return checkedCase.WithActivity(ResolveActor(principal), string.Join(". ", activity));
-            },
-            CancellationToken.None);
+        InvestigationCase WithCheck(InvestigationCase c)
+        {
+            var answered = lookup is { Completed: true } ? lookup with { SkippedIndicatorCount = CountNotLookedUp(c, lookup) } : lookup;
+            var checkedCase = WithEvidence(c, [], inspection is null ? [] : [inspection], answered);
+            if (c.Verdict == ThreatVerdict.Unknown && checkedCase.Verdict == ThreatVerdict.Benign && HasUnopenedLinks(checkedCase))
+            {
+                checkedCase = checkedCase with { Verdict = ThreatVerdict.Unknown };
+            }
+
+            return checkedCase.WithActivity(ResolveActor(principal), string.Join(". ", activity));
+        }
     }
 
     private static bool HasUnopenedLinks(InvestigationCase investigationCase) =>
@@ -1117,25 +1058,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         analysisResult = analysisResult with { Verdict = sampleCase.Verdict, RiskScore = sampleCase.RiskScore };
-        string targetCaseId;
-        if (!string.IsNullOrWhiteSpace(sample.CaseId))
-        {
-            var updatedCase = await _store.UpdateCaseAsync(
-                sample.CaseId,
-                c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]) }, artifacts, inspections, cyberbroReport)
-                    .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {reporter}")}"),
-                ct).ConfigureAwait(false)
-                ?? throw new KeyNotFoundException($"Investigation case '{sample.CaseId}' was not found.");
-            targetCaseId = updatedCase.CaseId;
-        }
-        else
-        {
-            targetCaseId = sampleCase.CaseId;
-            await _store.SaveCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict) }, ct).ConfigureAwait(false);
-        }
-
-        var auditDetails = JsonSerializer.Serialize(
-            new Dictionary<string, string>
+        var targetCaseId = string.IsNullOrWhiteSpace(sample.CaseId) ? sampleCase.CaseId : sample.CaseId;
+        var entry = new LedgerEntry(
+            AuditActor.From(principal, sourceIp), "sample.analyze", "StaticArtifact", analysisResult.Sha256, "Success",
+            new()
             {
                 ["caseId"] = targetCaseId,
                 ["fileName"] = analysisResult.FileName,
@@ -1146,22 +1072,22 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 ["riskScore"] = analysisResult.RiskScore.ToString(CultureInfo.InvariantCulture),
                 ["yaraMatchCount"] = analysisResult.MatchedRules.Count.ToString(CultureInfo.InvariantCulture),
                 ["cyberbroHashLookup"] = sample.RunCyberbroHashLookup.ToString()
-            },
-            OrchestratorJsonContext.Default.DictionaryStringString);
+            });
+        if (targetCaseId == sampleCase.CaseId)
+        {
+            await _store.SaveCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict) }, entry, ct).ConfigureAwait(false);
+        }
+        else if (await _store.UpdateCaseAsync(
+            targetCaseId,
+            c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]) }, artifacts, inspections, cyberbroReport)
+                .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {reporter}")}"),
+            _ => entry,
+            ct).ConfigureAwait(false) is null)
+        {
+            throw new KeyNotFoundException($"Investigation case '{targetCaseId}' was not found.");
+        }
 
         await AuditBlockedLinksAsync(targetCaseId, inspections, principal, sourceIp).ConfigureAwait(false);
-        await _store.AppendAuditAsync(
-            actor: actor,
-            actorRole: principal.PrimaryRole,
-            authMethod: principal.AuthMethod,
-            sourceIp: NormalizeSourceIp(sourceIp),
-            action: "sample.analyze",
-            resourceType: "StaticArtifact",
-            resourceId: analysisResult.Sha256,
-            outcome: "Success",
-            detailsJson: auditDetails,
-            ct: ct).ConfigureAwait(false);
-
         return analysisResult with { CaseId = targetCaseId };
     }
 
@@ -1404,9 +1330,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     private static string ResolveActor(AuthenticatedPrincipal principal) =>
         !string.IsNullOrWhiteSpace(principal.Email) ? principal.Email : principal.Subject;
-
-    private static string NormalizeSourceIp(string? sourceIp) =>
-        string.IsNullOrWhiteSpace(sourceIp) ? "unknown" : sourceIp.Trim();
 
     private static string NormalizeSeverity(string? requestedSeverity, ThreatVerdict verdict)
     {

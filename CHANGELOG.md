@@ -71,6 +71,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Ledger
 
+- **A change of a case and its entry are stored together.** Before, a crash between the two could lose the entry.
+- **Entries say more:** the address that a chamber opened, what was looked up in threat intelligence, the values before a change, and the verdict at the time of closing. The case shows that verdict too when evidence was added later, and so does the table for reports. A case from Sentinel has its own `case.create` when it arrives. `sentinel.incident.ingest` follows when it is triaged, with `autoDetonationRequested` instead of `autoDetonationLaunched`.
+- **A chamber that did not start is in the case and in the ledger,** also when all were busy. The answer to an incident has the reason as `detonationError`.
 - **More kinds of tampering are noticed:** a trigger in the database that keeps entries out of the ledger, entries with a number below 1, and a ledger that is replaced while NineLives runs. An action whose entry the database does not keep now fails with an error.
 - **Import the third query for Sentinel again.** After a day without entries, it did not compare the next one with the last one from before. Give its rule 14 days of data.
 - **NineLives checks the ledger every five minutes by itself.** A problem is in the log and in the ledger as `audit.chain.broken`, so it also reaches Sentinel.

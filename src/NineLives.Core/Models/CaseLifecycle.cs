@@ -25,7 +25,16 @@ public sealed record CaseResolution(
     CaseClassification Classification,
     string Comment,
     string ClosedBy,
-    DateTimeOffset ClosedAtUtc);
+    DateTimeOffset ClosedAtUtc)
+{
+    /// <summary>
+    /// The automated verdict that the analyst had before them. Evidence can still be added to a closed case, and then its
+    /// verdict changes. Null for cases that were closed before this was recorded.
+    /// </summary>
+    public ThreatVerdict? Verdict { get; init; }
+
+    public int? RiskScore { get; init; }
+}
 
 /// <summary>One entry in a case's timeline: a note, or a change with an optional explanation.</summary>
 public sealed record CaseActivity(
@@ -103,6 +112,9 @@ public sealed record CaseSummary(
     public DateTimeOffset? ClosedAtUtc { get; init; }
 
     public string? ClosedBy { get; init; }
+
+    /// <summary>The verdict changes when somebody adds evidence to a closed case.</summary>
+    public ThreatVerdict? VerdictWhenClosed { get; init; }
 
     /// <summary>How many open cases have the title of this reported email, when there are several.</summary>
     public int? OpenReportCount { get; init; }
@@ -182,3 +194,12 @@ public sealed record AuditActor(string Name, string Role, string AuthMethod, str
         principal.AuthMethod,
         string.IsNullOrWhiteSpace(sourceIp) ? "unknown" : sourceIp.Trim());
 }
+
+/// <summary>What the ledger is told about an action. It adds the number, the time and the hashes itself.</summary>
+public sealed record LedgerEntry(
+    AuditActor Actor,
+    string Action,
+    string ResourceType,
+    string ResourceId,
+    string Outcome,
+    Dictionary<string, string> Details);

@@ -117,7 +117,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         }
 
         var isDryRun = IsDryRun;
-        var image = isDryRun ? string.Empty : await ResolveImageAsync(profile, ct).ConfigureAwait(false);
+        var image = isDryRun ? string.Empty : await OrRecordAsync(() => ResolveImageAsync(profile, ct), caseId, targetUrl, actor).ConfigureAwait(false);
         var maxMinutes = Math.Max(1, Limits.MaxMinutes);
         var createdAtUtc = DateTimeOffset.UtcNow;
         var chamber = new DetonationChamber(
@@ -141,7 +141,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         // Whoever burns or holds this chamber meanwhile waits until the product has said which session it is
         using (await _transitions.AcquireAsync(chamber.ChamberId, ct).ConfigureAwait(false))
         {
-            chamber = await StoreWithinLimitAsync(chamber, ct).ConfigureAwait(false);
+            chamber = await OrRecordAsync(() => StoreWithinLimitAsync(chamber, ct), caseId, targetUrl, actor).ConfigureAwait(false);
             var isStarted = false;
             try
             {
@@ -169,6 +169,8 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         await ChamberCaseLink.SyncAsync(store, chamber, logger).ConfigureAwait(false);
         await AuditAsync(actor, "chamber.launch", chamber, "Success", new()
         {
+            ["targetUrl"] = chamber.TargetUrl ?? string.Empty,
+            ["sampleSha256"] = chamber.SampleSha256 ?? string.Empty,
             ["profile"] = chamber.BrowserProfile.ToString(),
             ["expiresAtUtc"] = chamber.ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
             ["dryRun"] = isDryRun ? "true" : "false"
@@ -176,12 +178,31 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         return chamber;
     }
 
+    /// <summary>Until a chamber is stored, there is nothing that <see cref="FailLaunchAsync"/> could record.</summary>
+    private async Task<T> OrRecordAsync<T>(Func<Task<T>> step, string caseId, string? targetUrl, AuditActor actor)
+    {
+        try
+        {
+            return await step().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await RecordRefusedLaunchAsync(caseId, targetUrl, actor, ex.Message).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private Task RecordRefusedLaunchAsync(string caseId, string? targetUrl, AuditActor actor, string reason) => store.AppendAuditAsync(new LedgerEntry(
+        actor, "chamber.launch", "DetonationChamber", "none", "Failed",
+        new() { ["provider"] = Provider, ["caseId"] = caseId, ["targetUrl"] = targetUrl ?? string.Empty, ["reason"] = reason }));
+
     /// <summary>Fail-closed, and before anything else is asked.</summary>
     private async Task RefuseInternalTargetAsync(string caseId, string targetUrl, AuditActor actor, CancellationToken ct)
     {
         var target = await ssrfGuard.ValidateUrlAsync(targetUrl, ct).ConfigureAwait(false);
         if (target.HostNotFound)
         {
+            await RecordRefusedLaunchAsync(caseId, targetUrl, actor, target.Reason ?? "The host was not found.").ConfigureAwait(false);
             throw new InvalidOperationException($"The target cannot be opened. {target.Reason}");
         }
 
@@ -312,7 +333,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             logger.LogError(ex, "Could not store that the launch of chamber {ChamberId} failed.", chamber.ChamberId);
         }
 
-        await AuditAsync(actor, "chamber.launch", chamber, "Failed", new() { ["reason"] = reason }).ConfigureAwait(false);
+        await AuditAsync(actor, "chamber.launch", chamber, "Failed", new() { ["targetUrl"] = chamber.TargetUrl ?? string.Empty, ["reason"] = reason }).ConfigureAwait(false);
     }
 
     /// <summary>Without an answer there is no ID to end the session with, so all we can do is tell someone.</summary>

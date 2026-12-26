@@ -87,17 +87,17 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
 | **Auth / Session** | `auth.permission.denied` | `Denied` | A signed-in user or API key asked for something that the role does not allow. |
 | **Auth / Session** | `auth.api_key.rejected` | `Denied` | A request came with an API key that is not known. |
-| **Cases & Triage** | `case.create` | `Success` | New `InvestigationCase` created manually or via Sentinel ingest. |
-| **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed. |
+| **Cases & Triage** | `case.create` | `Success` | A case was created by hand or from an incident of Sentinel, with the address that was entered. |
+| **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed, with the values from before. Closing also records the verdict at that time. |
 | **Cases & Triage** | `case.export.stix` | `Success` | A case was saved as a STIX bundle. |
 | **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), up to 10 for each case. For links that arrive in an email or a Sentinel incident, only attacks count: a link to your own intranet is no entry. |
-| **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, and how many. |
+| **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, how many, and with which filters. |
 | **Cases & Triage** | `case.delete` | `Success` | Old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
-| **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro with `POST /api/v1/enrich/cyberbro`. The lookup of a new case is part of `case.create`. |
+| **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | Indicators were looked up with `POST /api/v1/enrich/cyberbro`. The first 50 are named, because services outside know them now. The lookup of a new case is part of `case.create`. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
-| **Chambers** | `chamber.launch` | `Success` / `Failed` | Ephemeral Kasm CE or legacy Neko browser chamber provisioned, or a launch that failed after Kasm or Docker was asked, with the reason. |
+| **Chambers** | `chamber.launch` | `Success` / `Failed` | An isolated browser was started, with the address that it opened, or could not be started, with the reason. |
 | **Chambers** | `chamber.launch.blocked_ssrf` | `Denied` | A chamber was asked to open an address inside a network. |
 | **Chambers** | `chamber.access_token.issued` | `Success` | Short-lived AES-256-GCM chamber token minted (`Open Chamber`). |
 | **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
@@ -115,6 +115,12 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
 
 Some actions can be caused by anyone who reaches the server: `saml.authn_request.issued`, `saml.acs.rejected`, `auth.api_key.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. The same goes for `auth.permission.denied`, which a script can repeat. The ledger is never emptied, so a flood of them is recorded in part. The first 20 of a kind from one network or user in an hour are recorded, then number 100, 1,000 and so on, and the entry names its number. The access log of the reverse proxy has every request.
+
+A change of a case and its entry are stored together, so a crash cannot leave one without the other. For everything that happens elsewhere, such as a block in Defender or a session in Kasm, the entry follows when the answer has arrived.
+
+**Reading leaves no entry,** except for the exports above and for opening a chamber. Everybody with a role can read all cases and the whole ledger. The access log of the reverse proxy has the address of every request, but not who made it.
+
+**The ledger is never shortened,** also not when old cases are deleted. It then still has their notes and closing comments, the names of files, links and people. Say so in your records of personal data.
 
 ## Continuous Shipping to Microsoft Sentinel
 

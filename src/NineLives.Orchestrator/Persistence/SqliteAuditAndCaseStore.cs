@@ -244,22 +244,26 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         CancellationToken ct = default) =>
         // By the time an action is audited it has already happened. Honouring the request token here would let a
         // caller keep an action out of the ledger simply by disconnecting.
-        (await AppendAuditAsync(actor, actorRole, authMethod, sourceIp, action, resourceType, resourceId, outcome, (_, _) => Task.FromResult<string?>(detailsJson)).ConfigureAwait(false))!;
+        (await AppendAuditAsync((_, _) => Task.FromResult<EntryText?>(
+            new EntryText(new AuditActor(actor, actorRole, authMethod, sourceIp), action, resourceType, resourceId, outcome, detailsJson))).ConfigureAwait(false))!;
+
+    public async Task<AuditEntry> AppendAuditAsync(LedgerEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return (await AppendAuditAsync((_, _) => Task.FromResult<EntryText?>(EntryText.From(entry))).ConfigureAwait(false))!;
+    }
+
+    private sealed record EntryText(AuditActor Actor, string Action, string ResourceType, string ResourceId, string Outcome, string DetailsJson)
+    {
+        public static EntryText From(LedgerEntry entry) => new(
+            entry.Actor, entry.Action, entry.ResourceType, entry.ResourceId, entry.Outcome, JsonSerializer.Serialize(entry.Details, OrchestratorJsonContext.Default.DictionaryStringString));
+    }
 
     /// <summary>
     /// Writes an entry together with the change that it is about, so that there is never one without the other.
     /// </summary>
-    /// <param name="change">Returns the details of the entry, or null when nothing was changed and there is nothing to record.</param>
-    private async Task<AuditEntry?> AppendAuditAsync(
-        string actor,
-        string actorRole,
-        string authMethod,
-        string sourceIp,
-        string action,
-        string resourceType,
-        string resourceId,
-        string outcome,
-        Func<SqliteConnection, SqliteTransaction, Task<string?>> change)
+    /// <param name="change">Returns the entry, or null when nothing was changed and there is nothing to record.</param>
+    private async Task<AuditEntry?> AppendAuditAsync(Func<SqliteConnection, SqliteTransaction, Task<EntryText?>> change)
     {
         var ct = CancellationToken.None;
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -269,7 +273,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-            if (await change(connection, transaction).ConfigureAwait(false) is not { } detailsJson)
+            if (await change(connection, transaction).ConfigureAwait(false) is not var ((actor, actorRole, authMethod, sourceIp), action, resourceType, resourceId, outcome, detailsJson))
             {
                 return null;
             }
@@ -859,9 +863,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         try
         {
             var count = 0;
-            await AppendAuditAsync(
-                "case-retention", "System", "Internal", "127.0.0.1", "case.delete", "InvestigationCase", "closed-cases", "Success",
-                async (connection, transaction) =>
+            await AppendAuditAsync(async (connection, transaction) =>
                 {
                     async Task<List<string>> RunAsync(string sql)
                     {
@@ -899,7 +901,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         RETURNING chamber_id;
                         """).ConfigureAwait(false);
                     count = cases.Count + chambers.Count;
-                    return count == 0 ? null : JsonSerializer.Serialize(
+                    return count == 0 ? null : EntryText.From(new LedgerEntry(
+                        AuditActor.System("case-retention"), "case.delete", "InvestigationCase", "closed-cases", "Success",
                         new Dictionary<string, string>
                         {
                             ["unchangedSince"] = unchangedSince.ToString("O", CultureInfo.InvariantCulture),
@@ -907,8 +910,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                             ["cases"] = string.Join(", ", cases),
                             ["chamberCount"] = chambers.Count.ToString(CultureInfo.InvariantCulture),
                             ["chambers"] = string.Join(", ", chambers)
-                        },
-                        OrchestratorJsonContext.Default.DictionaryStringString);
+                        }));
                 }).ConfigureAwait(false);
             if (count > 0)
             {
@@ -942,12 +944,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var transaction = connection.BeginTransaction(deferred: false);
 
-            await using var select = connection.CreateCommand();
-            select.Transaction = transaction;
-            select.CommandText = "SELECT payload_json FROM cases WHERE case_id = $case_id LIMIT 1;";
-            select.Parameters.AddWithValue("$case_id", caseId);
-            if (await select.ExecuteScalarAsync(ct).ConfigureAwait(false) is not string payloadJson ||
-                JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase) is not { } current)
+            if (await ReadCaseAsync(connection, transaction, caseId, ct).ConfigureAwait(false) is not { } current)
             {
                 return null;
             }
@@ -961,6 +958,68 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             _caseUpdateLock.Release();
         }
+    }
+
+    public async Task<InvestigationCase?> UpdateCaseAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        Func<InvestigationCase, LedgerEntry?> describe,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(describe);
+
+        await _caseUpdateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            InvestigationCase? result = null;
+            await AppendAuditAsync(async (connection, transaction) =>
+            {
+                result = await ReadCaseAsync(connection, transaction, caseId, CancellationToken.None).ConfigureAwait(false);
+                if (result is null)
+                {
+                    return null;
+                }
+
+                var updated = change(result) with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+                if (describe(updated) is not { } entry)
+                {
+                    return null;
+                }
+
+                await WriteCaseAsync(connection, transaction, updated, CancellationToken.None).ConfigureAwait(false);
+                result = updated;
+                return EntryText.From(entry);
+            }).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            _caseUpdateLock.Release();
+        }
+    }
+
+    public async Task SaveCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(investigationCase);
+        ArgumentNullException.ThrowIfNull(entry);
+        ct.ThrowIfCancellationRequested();
+        await AppendAuditAsync(async (connection, transaction) =>
+        {
+            await WriteCaseAsync(connection, transaction, investigationCase, CancellationToken.None).ConfigureAwait(false);
+            return EntryText.From(entry);
+        }).ConfigureAwait(false);
+    }
+
+    private static async Task<InvestigationCase?> ReadCaseAsync(SqliteConnection connection, SqliteTransaction? transaction, string caseId, CancellationToken ct)
+    {
+        await using var select = connection.CreateCommand();
+        select.Transaction = transaction;
+        select.CommandText = "SELECT payload_json FROM cases WHERE case_id = $case_id LIMIT 1;";
+        select.Parameters.AddWithValue("$case_id", caseId);
+        return await select.ExecuteScalarAsync(ct).ConfigureAwait(false) is string payloadJson
+            ? JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase)
+            : null;
     }
 
     private static async Task WriteCaseAsync(
@@ -1015,17 +1074,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT payload_json FROM cases WHERE case_id = $case_id LIMIT 1;";
-        cmd.Parameters.AddWithValue("$case_id", caseId);
-
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        if (result is not string payloadJson)
-        {
-            return null;
-        }
-
-        return JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase);
+        return await ReadCaseAsync(connection, transaction: null, caseId, ct).ConfigureAwait(false);
     }
 
     public async Task<InvestigationCase?> FindRecentCaseByIncidentAsync(
@@ -1198,7 +1247,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        {matchedIndicator},
                        {matchedFile},
                        json_extract(payload_json, '$.resolution.closedAtUtc'),
-                       json_extract(payload_json, '$.resolution.closedBy')
+                       json_extract(payload_json, '$.resolution.closedBy'),
+                       json_extract(payload_json, '$.resolution.verdict')
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1228,7 +1278,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
                     MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
                     ClosedAtUtc = reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
-                    ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19)
+                    ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19),
+                    VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20))
                 });
             }
         }

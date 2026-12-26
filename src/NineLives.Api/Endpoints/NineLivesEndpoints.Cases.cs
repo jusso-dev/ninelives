@@ -145,19 +145,19 @@ public static partial class NineLivesEndpoints
                 resourceType: "InvestigationCase",
                 resourceId: "queue",
                 outcome: "Success",
-                detailsJson: SerializeDetails("cases", found.Cases.Count.ToString(CultureInfo.InvariantCulture)),
+                detailsJson: SerializeDetails("cases", found.Cases.Count.ToString(CultureInfo.InvariantCulture), "filters", http.Request.QueryString.Value ?? string.Empty),
                 ct: ct);
             static string Time(DateTimeOffset? time) => time?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty;
             string?[] headings =
             [
                 "Case", "Title", "Source", "Sentinel incident", "Severity", "Status", "Verdict", "Risk score", "Classification", "Assigned to", "Created by",
-                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Hours until closed", "Last note"
+                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note"
             ];
             return Results.File(
                 CsvTable.Write(found.Cases.Select(c => (IReadOnlyList<string?>)
                 [
                     c.CaseId, c.Title, c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
-                    c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy,
+                    c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
                     c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
@@ -388,22 +388,17 @@ public static partial class NineLivesEndpoints
             }
 
             var result = await inspector.InspectAsync(iocExtractor.CompleteLink(request.Url), ct);
-            if (!string.IsNullOrWhiteSpace(request.CaseId))
+            var entry = new LedgerEntry(
+                AuditActor.From(principal!, http.GetClientIp()),
+                result.BlockedReason is not null ? "phishing.inspect.blocked_ssrf" : "phishing.inspect",
+                "Url",
+                request.CaseId ?? "standalone",
+                result.BlockedReason is not null ? "Denied" : "Success",
+                new() { ["url"] = request.Url, ["verdict"] = result.Verdict.ToString(), ["riskScore"] = result.RiskScore.ToString(CultureInfo.InvariantCulture) });
+            if (string.IsNullOrWhiteSpace(request.CaseId) || await workflow.AddCheckToCaseAsync(request.CaseId, principal!, inspection: result, entry: entry) is null)
             {
-                await workflow.AddCheckToCaseAsync(request.CaseId, principal!, inspection: result);
+                await store.AppendAuditAsync(entry);
             }
-
-            await store.AppendAuditAsync(
-                actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: http.GetClientIp(),
-                action: result.BlockedReason is not null ? "phishing.inspect.blocked_ssrf" : "phishing.inspect",
-                resourceType: "Url",
-                resourceId: request.CaseId ?? "standalone",
-                outcome: result.BlockedReason is not null ? "Denied" : "Success",
-                detailsJson: SerializeDetails("url", request.Url, "verdict", result.Verdict.ToString(), "riskScore", result.RiskScore.ToString(CultureInfo.InvariantCulture)),
-                ct: ct);
 
             return Results.Ok(result);
         });
@@ -428,22 +423,25 @@ public static partial class NineLivesEndpoints
             }
 
             var report = await cyberbro.AnalyzeAsync(request.RawText, request.Engines, ct);
-            if (!string.IsNullOrWhiteSpace(request.CaseId))
+            const int maxNamed = 50;
+            var entry = new LedgerEntry(
+                AuditActor.From(principal!, http.GetClientIp()),
+                "cyberbro.enrich",
+                "ThreatIntel",
+                string.IsNullOrWhiteSpace(report.AnalysisId) ? "none" : report.AnalysisId,
+                report.Completed ? "Success" : "Degraded",
+                new()
+                {
+                    ["malicious"] = report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture),
+                    ["caseId"] = request.CaseId ?? "standalone",
+                    // Services outside the organisation know these now
+                    ["indicators"] = string.Join(' ', report.SubmittedIndicators.Take(maxNamed)),
+                    ["indicatorCount"] = report.SubmittedIndicators.Count.ToString(CultureInfo.InvariantCulture)
+                });
+            if (string.IsNullOrWhiteSpace(request.CaseId) || await workflow.AddCheckToCaseAsync(request.CaseId, principal!, lookup: report, entry: entry) is null)
             {
-                await workflow.AddCheckToCaseAsync(request.CaseId, principal!, lookup: report);
+                await store.AppendAuditAsync(entry);
             }
-
-            await store.AppendAuditAsync(
-                actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
-                authMethod: principal.AuthMethod,
-                sourceIp: http.GetClientIp(),
-                action: "cyberbro.enrich",
-                resourceType: "ThreatIntel",
-                resourceId: string.IsNullOrWhiteSpace(report.AnalysisId) ? "none" : report.AnalysisId,
-                outcome: report.Completed ? "Success" : "Degraded",
-                detailsJson: SerializeDetails("malicious", report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture), "caseId", request.CaseId ?? "standalone"),
-                ct: ct);
 
             return Results.Ok(report);
         });

@@ -163,7 +163,7 @@ STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS=365
 - A **closed** case is deleted this many days after its last change, with its evidence, its notes and its chambers. A note or reopening it starts the time again. Open cases stay, and so do those with a chamber that is still running or a block in Defender that is still active.
 - It starts 15 minutes after NineLives and repeats every 6 hours. The log says at every start that it is on. `case.delete` in the ledger names each deleted case.
 - **There is no way back** except a backup. Try a large number first, and look at the ledger.
-- **The ledger stays,** because its entries prove each other. It names who did what and when, and also links and file names. The copy in Sentinel has a retention of its own.
+- **The ledger stays,** because its entries prove each other. It names who did what and when, and also has the notes and closing comments of the cases, links and file names. The copy in Sentinel has a retention of its own.
 - Backups keep what they have. Delete old ones, too.
 
 The space in the database is used again for new cases, so the file does not shrink. What was deleted is overwritten at once. For this, NineLives rewrites the database once when it starts with the setting for the first time, which can take minutes and needs twice the space of the database for that time.

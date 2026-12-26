@@ -90,6 +90,8 @@ public interface IAuditAndCaseStore
         string detailsJson,
         CancellationToken ct = default);
 
+    Task<AuditEntry> AppendAuditAsync(LedgerEntry entry);
+
     Task<IReadOnlyList<AuditEntry>> GetAuditEntriesAsync(int limit = 100, long? afterSequenceId = null, CancellationToken ct = default);
 
     /// <summary>Finds the newest matching entries in the whole ledger, and counts all that match.</summary>
@@ -112,6 +114,9 @@ public interface IAuditAndCaseStore
     Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default);
 
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
+
+    /// <summary>Stores a case together with its entry in the ledger, so that a crash cannot leave one without the other.</summary>
+    Task SaveCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
 
     /// <summary>All cases that can have an active block of the indicator in Defender. Their blocks have to be looked at, because the case of letters is ignored here.</summary>
@@ -127,6 +132,14 @@ public interface IAuditAndCaseStore
     Task<InvestigationCase?> UpdateCaseAsync(
         string caseId,
         Func<InvestigationCase, InvestigationCase> change,
+        CancellationToken ct = default);
+
+    /// <summary>Like the other one, and writes the entry for the ledger in the same transaction.</summary>
+    /// <param name="describe">Gets the changed case. When it returns null, there was nothing to change, and nothing is stored.</param>
+    Task<InvestigationCase?> UpdateCaseAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        Func<InvestigationCase, LedgerEntry?> describe,
         CancellationToken ct = default);
 
     /// <summary>
@@ -318,12 +331,16 @@ public interface IDetonationWorkflowService
         string sourceIp,
         CancellationToken ct = default);
 
-    /// <summary>Adds a single lookup or link inspection to a case. Returns null when the case does not exist.</summary>
+    /// <summary>
+    /// Adds a single lookup or link inspection to a case, together with its entry for the ledger. Returns null when the case
+    /// does not exist, and then there is no entry either.
+    /// </summary>
     Task<InvestigationCase?> AddCheckToCaseAsync(
         string caseId,
         AuthenticatedPrincipal principal,
         CyberbroAnalysisReport? lookup = null,
-        PhishingInspectionResult? inspection = null);
+        PhishingInspectionResult? inspection = null,
+        LedgerEntry? entry = null);
 
     /// <summary>Checks and analyses an uploaded file. Nothing is stored, and the result does not hold the content.</summary>
     Task<AnalyzedSample> AnalyzeSampleAsync(AnalyzeSampleRequest request, CancellationToken ct = default);

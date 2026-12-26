@@ -416,7 +416,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     }
 
     [Fact]
-    public async Task FailedChamberLaunch_StillAuditsTheStoredCase()
+    public async Task FailedChamberLaunch_IsInTheLedgerAndInTheStoredCase()
     {
         using var client = await SignedInClientAsync([NineLivesRoles.PlatformAdmin]);
 
@@ -436,8 +436,11 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         var audit = await client.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
         Assert.Contains(audit!.Entries, e =>
             e.Action == "case.create" &&
-            e.DetailsJson.Contains("Launch rejected by SSRF guard") &&
-            e.DetailsJson.Contains("chamberLaunchFailure"));
+            e.DetailsJson.Contains("Launch rejected by SSRF guard"));
+        var caseId = (await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.CaseId;
+        Assert.Contains(audit.Entries, e => e.Action == "chamber.launch.blocked_ssrf" && e.ResourceId == caseId);
+        var stored = await client.GetFromJsonAsync($"/api/v1/cases/{caseId}", NineLivesJsonContext.Default.InvestigationCase);
+        Assert.Contains(stored!.Activity!, a => a.Summary == "The isolated browser was not started" && a.Comment!.Contains("SSRF"));
     }
 
     [Fact]

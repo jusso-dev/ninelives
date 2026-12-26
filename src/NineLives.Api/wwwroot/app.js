@@ -811,7 +811,7 @@
   function buildCaseWorkSections(caseData) {
     const sections = [];
     if (caseData.resolution) {
-      const { classification, comment, closedBy, closedAtUtc } = caseData.resolution;
+      const { classification, comment, closedBy, closedAtUtc, verdict, riskScore } = caseData.resolution;
       const section = createDrawerSection("Resolution", "caseResolutionHeading");
       section.dataset.testid = "case-resolution";
       section.append(
@@ -819,6 +819,9 @@
         createParagraph(comment, "activity-comment"),
         createParagraph(`${closedBy}, ${formatUtcTimestamp(closedAtUtc)}`, "cell-sub")
       );
+      if (verdict && (verdict !== caseData.verdict || riskScore !== caseData.riskScore)) {
+        section.append(createParagraph(`The verdict was ${verdict} then, with a risk of ${riskScore}. Evidence has been added since.`, "response-notice response-notice-warn"));
+      }
       sections.push(section);
     }
     if (!hasPerm("cases:update")) return sections;

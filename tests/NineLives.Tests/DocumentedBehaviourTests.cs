@@ -137,6 +137,51 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((expected, expected), (entered.Verdict, incident!.Case.Verdict));
     }
 
+    /// <summary>Whoever reads the closed case later has to know which verdict the analyst agreed with.</summary>
+    [Fact]
+    public async Task EvidenceForAClosedCase_DoesNotChangeWhatTheAnalystHadSeen()
+    {
+        var inspector = new CalmInspector();
+        using var factory = new ApiFactory() { Inspector = inspector };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var id = (await CreateAsync(analyst, new CreateCaseRequest("a", "https://garden-club.org/plan", null, null, RunCyberbro: false))).CaseId;
+
+        using var closing = await analyst.PatchAsJsonAsync($"/api/v1/cases/{id}",
+            new UpdateCaseRequest(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Nothing there"), NineLivesJsonContext.Default.UpdateCaseRequest);
+        inspector.Verdict = ThreatVerdict.Malicious;
+        using var inspecting = await analyst.PostAsJsonAsync("/api/v1/inspect/url", new InspectUrlRequest("https://flowers.example.org/", id), NineLivesJsonContext.Default.InspectUrlRequest);
+        var stored = (await analyst.GetFromJsonAsync($"/api/v1/cases/{id}", NineLivesJsonContext.Default.InvestigationCase))!;
+
+        Assert.Equal((ThreatVerdict.Malicious, ThreatVerdict.Benign, 0), (stored.Verdict, stored.Resolution!.Verdict, stored.Resolution.RiskScore));
+        var entry = Assert.Single(await EntriesAsync(factory, "case.update", expected: 1));
+        Assert.Contains("\"verdict\":\"Benign\"", entry.DetailsJson, StringComparison.Ordinal);
+        Assert.Contains("\"previousStatus\":\"Open\"", entry.DetailsJson, StringComparison.Ordinal);
+    }
+
+    /// <summary>A playbook that asked for a chamber would otherwise believe that somebody has looked at the page.</summary>
+    [Fact]
+    public async Task ChamberOfAnIncidentThatDoesNotStart_IsReported()
+    {
+        using var factory = new ApiFactory(("Kasm:MaxConcurrentChambers", "1")) { Inspector = new CalmInspector() };
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        async Task<SentinelIngestResponse> IngestAsync(string id)
+        {
+            using var answer = await soar.PostAsJsonAsync("/api/v1/sentinel/incidents/ingest",
+                new SentinelIncidentWebhookPayload(id, 1, "Links", null, "Low", null, null, null, [new SentinelEntityDto("Url", "https://1.1.1.1/")], AutoLaunchDetonation: true, WriteBackToSentinel: false),
+                NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+            return (await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.SentinelIngestResponse))!;
+        }
+
+        var first = await IngestAsync("inc-1");
+        var second = await IngestAsync("inc-2");
+
+        Assert.Equal((1, null), (first.Case.Chambers.Count, first.DetonationError));
+        Assert.Contains("Maximum concurrent detonation chambers (1)", second.DetonationError);
+        Assert.Contains(second.Case.Activity!, a => a.Summary == "The isolated browser was not started" && a.Comment == second.DetonationError);
+        Assert.Contains(await EntriesAsync(factory, "chamber.launch", expected: 2), e => e.Outcome == "Failed" && e.DetailsJson.Contains(second.Case.CaseId) && e.DetailsJson.Contains("https://1.1.1.1/"));
+    }
+
     /// <summary>Anyone can put pages at a hoster, so one of them says nothing about the others. Neither does a short link.</summary>
     [Theory]
     [InlineData("https://storage.googleapis.com/garden-{0}/index.html")]

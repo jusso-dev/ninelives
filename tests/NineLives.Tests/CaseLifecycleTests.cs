@@ -439,7 +439,7 @@ public sealed class CaseLifecycleTests : IDisposable
         {
             CreatedAtUtc = created,
             Status = CaseStatus.Closed,
-            Resolution = new CaseResolution(CaseClassification.TruePositive, "Blocked", "ana@corp.local", created.AddHours(2.5))
+            Resolution = new CaseResolution(CaseClassification.TruePositive, "Blocked", "ana@corp.local", created.AddHours(2.5)) { Verdict = ThreatVerdict.Benign, RiskScore = 0 }
         });
         await Store.SaveCaseAsync(NewCase("CASE-2", "Plan", ThreatVerdict.Benign, "garden.example", null));
 
@@ -453,7 +453,7 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(2, lines.Length);
         Assert.StartsWith("CASE-1,\"'=HYPERLINK(\"\"https://evil.example\"\",\"\"Übersicht\"\")\",", lines[1]);
         Assert.Contains(",TruePositive,", lines[1]);
-        Assert.Contains(",2026-12-01 10:30:00,ana@corp.local,2.5,", lines[1]);
+        Assert.Contains(",2026-12-01 10:30:00,ana@corp.local,Benign,2.5,", lines[1]);
         Assert.Contains(await Store.GetAuditEntriesAsync(50, 0), e => e.Action == "case.export" && e.Actor == "lead@corp.local");
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/cases/export.csv?status=nonsense")).StatusCode);
         using var nobody = _factory.CreateClient();
@@ -512,7 +512,7 @@ public sealed class CaseLifecycleTests : IDisposable
                 Assert.Empty((await store.QueryCasesAsync(new CaseQuery { Search = "old.example.org" })).Cases);
                 Assert.Equal(["chm-open", "chm-recent", "chm-running"], (await store.ListChambersAsync()).Select(c => c.ChamberId).Order());
                 var entry = Assert.Single(await store.GetAuditEntriesAsync(10, 0));
-                Assert.Equal(("case-retention", "case.delete"), (entry.Actor, entry.Action));
+                Assert.Equal(("system:case-retention", "case.delete"), (entry.Actor, entry.Action));
                 Assert.Contains("\"caseCount\":\"2\"", entry.DetailsJson);
                 Assert.Matches("\"cases\":\"(old, expired|expired, old)\"", entry.DetailsJson);
                 Assert.True((await store.VerifyAuditChainAsync()).IsValid);
