@@ -67,6 +67,7 @@ never_direct allow all
 
 - **The proxy has to refuse addresses inside your network.** NineLives checks where a name leads before it opens a link, but the proxy looks the name up again and could get another answer.
 - **NineLives needs a DNS server that knows public names,** because it does not open a link whose address it cannot check. Such a link is Unknown.
+- **Give Caddy [a certificate of your own](/getting-started/quickstart#a-certificate-of-your-own).** It does not ask Let's Encrypt through the proxy.
 - A proxy that opens TLS connections replaces their certificates, so NineLives has to [trust its certificate authority](/getting-started/quickstart#trusting-the-certificate-of-kasm), as it does with that of Kasm. It cannot judge the certificate of a site any more.
 
 ## Monitoring

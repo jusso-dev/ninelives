@@ -7,7 +7,7 @@
 
 {
 	admin off
-	email {$CADDY_ACME_EMAIL:security@example.com}
+	{$CADDY_EMAIL_OPTION}
 	servers {
 		protocols h1 h2
 	}

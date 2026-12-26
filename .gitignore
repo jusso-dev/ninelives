@@ -19,6 +19,7 @@ coverage/
 *.pem
 data/
 /certs/
+/tls/
 *.db
 *.db-wal
 *.db-shm

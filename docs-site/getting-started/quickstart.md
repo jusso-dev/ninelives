@@ -53,7 +53,6 @@ SAML2_SLO_URL=https://soar.example.com/saml/slo
 SENTINEL_PUBLIC_PORTAL_BASE_URL=https://soar.example.com
 # An empty value gets a certificate from Let's Encrypt. Without this line, Caddy signs one itself.
 CADDY_TLS_DIRECTIVE=
-CADDY_ACME_EMAIL=security@example.com
 
 # Enterprise SAML 2.0 SSO, from the metadata of your identity provider
 SAML2_ENABLED=true
@@ -82,6 +81,29 @@ docker compose up -d --build
 ```
 
 This expects a Kasm server on a host of its own, with the browsers *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host).
+
+### A certificate of your own
+
+Let's Encrypt has to reach the host from the internet. Otherwise, use a certificate from the authority of your organisation:
+
+1. Put the certificate, followed by those of any intermediate authorities, into `tls/soar.crt`, and its key into `tls/soar.key`. Caddy runs with few rights and reads the key only when it belongs to `root`:
+
+   ```bash
+   sudo chown root:root tls/soar.key && sudo chmod 400 tls/soar.key
+   ```
+
+2. Give Caddy the folder in `docker-compose.override.yml`:
+
+   ```yaml
+   services:
+     caddy:
+       volumes:
+         - ./tls:/tls:ro
+   ```
+
+3. Set `CADDY_TLS_DIRECTIVE=tls /tls/soar.crt /tls/soar.key` in `.env`, and run `docker compose up -d`.
+
+Caddy does not notice a new file. After you have replaced the certificate, run `docker compose restart caddy`.
 
 ### An API key for Kasm
 

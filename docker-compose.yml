@@ -46,7 +46,8 @@ services:
       - "443:443/udp"
     environment:
       NINELIVES_DOMAIN: ${NINELIVES_DOMAIN:-localhost}
-      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-security@example.com}
+      # The whole line of the Caddyfile, because Let's Encrypt needs no address but refuses one at example.com
+      CADDY_EMAIL_OPTION: ${CADDY_ACME_EMAIL:+email ${CADDY_ACME_EMAIL}}
       # "-" rather than ":-", so an explicitly empty value selects Let's Encrypt instead of a self-signed cert
       CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE-tls internal}
     volumes:
