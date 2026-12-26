@@ -49,6 +49,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private volatile AuditVerificationResult? _lastVerification;
     private volatile VerifiedChain? _verifiedChain;
 
+    // The newest entry that this process has written or checked. A ledger that was replaced as a whole can have a valid
+    // chain, but not this entry. The reason stays until the next start, because looking again proves nothing.
+    private volatile AuditChainPosition? _knownEntry;
+    private volatile string? _replaced;
+
     private SqliteConnection? _keeperConnection;
     private volatile bool _initialized;
 
@@ -290,6 +295,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 }
             }
 
+            await CompareWithKnownEntryAsync(connection, transaction, _knownEntry).ConfigureAwait(false);
+
             // Never reuses the number of a removed entry. That would close the gap that proves it was removed, and
             // Sentinel would take the new entry for one it already has.
             await using (var counterCmd = connection.CreateCommand())
@@ -388,6 +395,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             await transaction.CommitAsync(ct).ConfigureAwait(false);
+            _knownEntry = new AuditChainPosition(nextSequenceId, entryHash);
 
             var entry = new AuditEntry(
                 nextSequenceId,
@@ -412,6 +420,24 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         finally
         {
             _auditWriteLock.Release();
+        }
+    }
+
+    private async Task CompareWithKnownEntryAsync(SqliteConnection connection, SqliteTransaction transaction, AuditChainPosition? known)
+    {
+        if (known is null || _replaced is not null)
+        {
+            return;
+        }
+
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT entry_hash FROM audit_ledger WHERE sequence_id = $sequence_id;";
+        command.Parameters.AddWithValue("$sequence_id", known.SequenceId);
+        if (await command.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) as string != known.EntryHash)
+        {
+            _replaced = $"The ledger was changed while NineLives was running: entry {known.SequenceId} is not the one that it had written, which has the hash {known.EntryHash}.";
+            _logger.LogCritical("{Reason}", _replaced);
         }
     }
 
@@ -518,6 +544,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
 
+        // Taken before the transaction starts, which would not contain an entry that is written in the meantime
+        var known = _knownEntry;
+
         // One read transaction, so the entries and the counter below describe the same moment.
         await using var snapshot = connection.BeginTransaction(deferred: true);
         await using var cmd = connection.CreateCommand();
@@ -589,6 +618,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             {
                 result = result with { IsValid = false, FailureReason = reason };
             }
+        }
+
+        if (result.IsValid)
+        {
+            await CompareWithKnownEntryAsync(connection, snapshot, known).ConfigureAwait(false);
+            result = _replaced is { } reason ? result with { IsValid = false, FailureReason = reason } : result;
+        }
+
+        if (result.IsValid && position is not null && !(_knownEntry?.SequenceId > position.SequenceId))
+        {
+            _knownEntry = position;
         }
 
         _verifiedChain = result.IsValid && position is not null ? new VerifiedChain(position, resumeFrom?.FullyVerifiedAtUtc ?? startedAt) : null;

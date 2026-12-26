@@ -27,13 +27,11 @@ public sealed class AuditHashChain : IAuditHashChain
         string detailsJson,
         string previousHash)
     {
-        var canonicalTimestamp = timestampUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-
         var sb = new StringBuilder(512);
         sb.Append(sequenceId.ToString(CultureInfo.InvariantCulture)).Append('|');
         AppendCanonicalField(sb, entryId);
         sb.Append('|');
-        sb.Append(canonicalTimestamp).Append('|');
+        sb.Append(CanonicalTime(timestampUtc)).Append('|');
         AppendCanonicalField(sb, actor);
         sb.Append('|');
         AppendCanonicalField(sb, actorRole);
@@ -154,6 +152,10 @@ public sealed class AuditHashChain : IAuditHashChain
         sb.Append(" cs4=").Append(EscapeCefExtension(entry.EntryHash)).Append(" cs4Label=EntryHash");
         sb.Append(" cn1=").Append(entry.SequenceId.ToString(CultureInfo.InvariantCulture)).Append(" cn1Label=SequenceId");
 
+        // Without these two, nobody could compute the hash of the entry from this export
+        sb.Append(" cs5=").Append(EscapeCefExtension(entry.PreviousHash)).Append(" cs5Label=PreviousHash");
+        sb.Append(" cs6=").Append(CanonicalTime(entry.TimestampUtc)).Append(" cs6Label=TimestampUtc");
+
         if (!string.IsNullOrEmpty(entry.DetailsJson))
         {
             sb.Append(" msg=").Append(EscapeCefExtension(entry.DetailsJson));
@@ -161,6 +163,8 @@ public sealed class AuditHashChain : IAuditHashChain
 
         return sb.ToString();
     }
+
+    private static string CanonicalTime(DateTimeOffset time) => time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
     private static void AppendCanonicalField(StringBuilder sb, string? value)
     {

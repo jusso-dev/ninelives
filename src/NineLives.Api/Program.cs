@@ -208,6 +208,7 @@ builder.Services.AddSingleton<IDefenderClient, DefenderClient>();
 builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowService>();
 builder.Services.AddHostedService<ChamberReaperService>();
 builder.Services.AddHostedService<CaseRetentionService>();
+builder.Services.AddHostedService<LedgerWatchService>();
 builder.Services.AddSingleton<AuditShippingService>();
 builder.Services.AddSingleton<IAuditShipper>(sp => sp.GetRequiredService<AuditShippingService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditShippingService>());

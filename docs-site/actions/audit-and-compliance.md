@@ -16,17 +16,51 @@ Every authentication, triage, enrichment, static analysis, chamber launch, quara
   :roles="['All Authenticated']"
 />
 
-## How Cryptographic Hash Chaining Works
+## What the chain proves, and what it does not
 
-Each row (`AuditEntry`) stores:
-- `SequenceId` (monotonically increasing integer)
-- `PreviousHash` (exact `EntryHash` of row `SequenceId - 1`, or the genesis seed for row `1`)
-- `EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | Actor | ActorRole | AuthMethod | SourceIp | Action | ResourceType | ResourceId | Outcome | DetailsJson | PreviousHash)`
+Every entry has a number, the hash of the entry before it, and a hash of its own over all of its fields. Whoever changes, removes or inserts an entry with a database tool breaks the chain:
 
-If **any** field in **any** historical row is altered, deleted (including from the end of the ledger), or inserted out of order directly in SQLite:
-- `GET /api/v1/audit/verify` immediately, and `GET /readyz` within 15 minutes, report `isValid: false` with `firstBrokenSequenceId` and `failureReason` (`GET /readyz` returns **HTTP `503 Service Unavailable`** so Kubernetes pulls the tampered replica from rotation).
-- The topbar `#chainPill` switches to **`Audit Chain: TAMPER DETECTED`** (red) and the Executive KPI card displays **`Tamper Alert`**.
-- The Sentinel KQL rule (**Audit Hash Chain Integrity Break**, `Critical`) detects chain breaks independently inside Log Analytics `NineLivesAudit_CL`.
+- **Verify Chain** and `GET /api/v1/audit/verify` report it at once, with the number of the first broken entry and the reason. The console shows **Audit Chain: TAMPER DETECTED**.
+- NineLives checks new entries every five minutes and all of them every 15 minutes, also when nobody looks. What it finds goes into the log and into the ledger as `audit.chain.broken`, and `/readyz` answers `503`.
+- A ledger that is replaced while NineLives runs is reported until the next start, also when the new one has a valid chain.
+- Triggers in the database that could keep entries out of the ledger are reported as well.
+
+::: warning Somebody who can write to the database can compute a new chain
+The hashes need no secret, so the chain alone does not prove that the ledger is the original one. An administrator of the host can stop NineLives, replace the ledger, and compute every hash again. **Only a copy that they cannot change shows it:** [send the ledger to Sentinel](#continuous-shipping-to-microsoft-sentinel), or write down the number and the hash of the newest entry regularly. For the same reason, the chain does not cover the cases, only what the ledger says about them.
+:::
+
+### Checking the ledger without NineLives
+
+An auditor should not have to trust the program that is being audited. [`scripts/verify-ledger.py`](https://github.com/jusso-dev/ninelives/blob/main/scripts/verify-ledger.py) needs nothing but Python. It reads `audit.jsonl`, the CEF export, and answers of `GET /api/v1/audit?afterSequenceId=0`:
+
+```bash
+python3 verify-ledger.py audit.jsonl
+# Is it still the ledger from which I know entry 4711, for example from Sentinel?
+python3 verify-ledger.py audit.jsonl 4711 <hash of entry 4711>
+```
+
+To write a check of your own, join these fields with `|`, encode the text as UTF-8, and compute its SHA-256 hash in lower case:
+
+`SequenceId`, `EntryId`, `TimestampUtc`, `Actor`, `ActorRole`, `AuthMethod`, `SourceIp`, `Action`, `ResourceType`, `ResourceId`, `Outcome`, `DetailsJson`, `PreviousHash`
+
+- The time has seven decimals and ends with `+00:00`. JSON leaves out zeros at the end, so put them back.
+- In all other fields, `\` becomes `\\` and `|` becomes `\|`.
+- `DetailsJson` is the text as it is after reading the entry, not formatted again.
+- The first entry has 64 zeros as `PreviousHash`.
+
+For example, this entry
+
+```json
+{"sequenceId": 1, "entryId": "aud_0f8fad5bd9cb469fa16570867728950e", "timestampUtc": "2026-12-26T02:15:04.12345+00:00", "actor": "ana@contoso.com", "actorRole": "SocAnalyst", "authMethod": "SAML2", "sourceIp": "203.0.113.7", "action": "case.update", "resourceType": "InvestigationCase", "resourceId": "CASE-20261226-1A2B3C4D", "outcome": "Success", "detailsJson": "{\"comment\":\"Mail | web\"}", "previousHash": "0000000000000000000000000000000000000000000000000000000000000000", "entryHash": "adac3693b71e841e2a6fc5393e3ee4f5359f8ab29e2d6458ded1d6d3c2d72d5e"}
+```
+
+gives this text, whose hash is `entryHash`:
+
+```text
+1|aud_0f8fad5bd9cb469fa16570867728950e|2026-12-26T02:15:04.1234500+00:00|ana@contoso.com|SocAnalyst|SAML2|203.0.113.7|case.update|InvestigationCase|CASE-20261226-1A2B3C4D|Success|{"comment":"Mail \| web"}|0000000000000000000000000000000000000000000000000000000000000000
+```
+
+The numbers give the order of the entries. The times come from the clock of the host, so an entry can have an earlier time than the one before it when somebody has set the clock back.
 
 ## Audit Ledger Toolbar & Interactive Actions (`#auditCard`)
 
@@ -71,6 +105,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
 | **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it, and `requestedBy` who asked for the end, also when the reaper had to finish it. |
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
+| **Audit** | `audit.chain.broken` | `Failed` | NineLives noticed that the ledger was changed by something else, with the reason. Recorded once for each reason until the next start. |
 | **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |
 | **Defender** | `defender.indicator.block` | `Success` / `Partial` / `Failed` | Indicators were blocked on managed devices. |
 | **Defender** | `defender.indicator.unblock` | `Success` / `Partial` / `Failed` | Blocks were removed before their time, with the reason. |

@@ -114,6 +114,16 @@ curl -sf "${AUTH[@]}" "$API/api/v1/chambers/$CHAMBER" | grep -q '"status":"Burne
 curl -sf "${AUTH[@]}" "$API/api/v1/audit/verify" | grep -q '"isValid":true' || fail "audit chain is invalid after restart"
 pass "cases and the audit chain survive a restart"
 
+LEDGER="$(mktemp -d)"
+curl -sf "${AUTH[@]}" "$API/api/v1/audit/export/cef?complete=true" -o "$LEDGER/ledger.cef" || fail "export of the ledger"
+docker cp -q "$ID-api:/data/audit.jsonl" "$LEDGER/audit.jsonl"
+for export in ledger.cef audit.jsonl; do
+  python3 "$ROOT/scripts/verify-ledger.py" "$LEDGER/$export" >/dev/null || fail "the ledger in $export cannot be verified without NineLives"
+  rm "$LEDGER/$export"
+done
+rmdir "$LEDGER"
+pass "an auditor can verify the exported ledger without NineLives"
+
 # --- Backup of the running service, restored into an empty volume ----------------------------------------------
 docker exec "$ID-api" /app/NineLives.Api --backup /data/backup.db >/dev/null || fail "backup of a running container"
 docker volume create "$ID-restored" >/dev/null

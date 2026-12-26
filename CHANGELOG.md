@@ -71,7 +71,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Ledger
 
-- **More kinds of tampering are noticed:** a trigger in the database that keeps entries out of the ledger, and entries with a number below 1. An action whose entry the database does not keep now fails with an error.
+- **More kinds of tampering are noticed:** a trigger in the database that keeps entries out of the ledger, entries with a number below 1, and a ledger that is replaced while NineLives runs. An action whose entry the database does not keep now fails with an error.
+- **NineLives checks the ledger every five minutes by itself.** A problem is in the log and in the ledger as `audit.chain.broken`, so it also reaches Sentinel.
+- **An auditor can verify the ledger without NineLives.** The [guide](docs-site/actions/audit-and-compliance.md#what-the-chain-proves-and-what-it-does-not) has the exact rules and a script for it, and now also says what the chain cannot prove without a copy elsewhere. The CEF export has the hash before (`cs5`) and the exact time (`cs6`) of each entry, which the check needs.
 
 ### Deleting old cases
 

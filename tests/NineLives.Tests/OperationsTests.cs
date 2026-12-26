@@ -168,6 +168,41 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("a trigger", result.FailureReason);
     }
 
+    /// <summary>A new ledger with hashes of its own is a valid one. Looking again must not make the alarm go away.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LedgerThatWasReplacedWhileItRan_StaysSuspicious(bool writesFirst)
+    {
+        using var database = new SharedMemoryDatabase();
+        using var other = new SharedMemoryDatabase();
+        using var store = OpenStore(database.Name);
+        using var forged = OpenStore(other.Name);
+        await AppendAsync(store, 5);
+        await AppendAsync(forged, 8);
+        var watch = new LedgerWatchService(store, TimeProvider.System, NullLogger<LedgerWatchService>.Instance);
+        await watch.CheckAsync(CancellationToken.None);
+        Execute(database.Name, "DELETE FROM audit_ledger;");
+        foreach (var e in await forged.GetAuditEntriesAsync(100, 0))
+        {
+            Execute(database.Name, $"INSERT INTO audit_ledger VALUES ({e.SequenceId}, '{e.EntryId}', '{e.TimestampUtc:O}', '{e.Actor}', '{e.ActorRole}', '{e.AuthMethod}', '{e.SourceIp}', '{e.Action}', '{e.ResourceType}', '{e.ResourceId}', '{e.Outcome}', '{e.DetailsJson}', '{e.PreviousHash}', '{e.EntryHash}');");
+        }
+
+        if (writesFirst)
+        {
+            await AppendAsync(store, 1);
+        }
+
+        var first = await store.VerifyAuditChainAsync();
+        var second = await store.VerifyAuditChainAsync();
+        await watch.CheckAsync(CancellationToken.None);
+        await watch.CheckAsync(CancellationToken.None);
+
+        Assert.Equal((false, false), (first.IsValid, second.IsValid));
+        Assert.Contains("entry 5 is not the one", second.FailureReason);
+        Assert.Single(await store.GetAuditEntriesAsync(100, 0), e => e.Action == "audit.chain.broken" && e.DetailsJson.Contains("entry 5", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task EntryInFrontOfTheFirst_IsNoticed()
     {

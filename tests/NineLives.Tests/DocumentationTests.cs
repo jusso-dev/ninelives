@@ -1,10 +1,14 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Serialization;
 using Xunit;
 
@@ -28,6 +32,24 @@ public sealed partial class DocumentationTests
         Assert.InRange(settings.Count, 80, 200);
         Assert.DoesNotContain(settings, name => !Regex.IsMatch(reference, $"(?<![A-Za-z]){name}(?![A-Za-z])"));
     }
+
+    /// <summary>An auditor writes a check of the ledger from this example.</summary>
+    [Fact]
+    public void TheExampleOfAnEntry_HasTheHashThatTheServiceComputes()
+    {
+        var page = Read("docs-site/actions/audit-and-compliance.md");
+        var entry = JsonSerializer.Deserialize(JsonExample().Match(page).Groups[1].Value, NineLivesJsonContext.Default.AuditEntry)!;
+        var text = TextExample().Match(page).Groups[1].Value.Trim();
+
+        Assert.True(new AuditHashChain().VerifyChain([entry]).IsValid);
+        Assert.Equal(entry.EntryHash, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text))));
+    }
+
+    [GeneratedRegex("```json\n(\\{\"sequenceId\".*)\n```")]
+    private static partial Regex JsonExample();
+
+    [GeneratedRegex("```text\n(1\\|aud_.*)\n```")]
+    private static partial Regex TextExample();
 
     /// <summary>Azure throws away a column that the rule does not know, and reports success.</summary>
     [Fact]

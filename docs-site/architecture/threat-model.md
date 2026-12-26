@@ -48,7 +48,7 @@ Seven security findings were identified during deep threat modelling, fixed in c
 | **T-04** | Spoofing / Repudiation | Client IP / Rate Limit | `TrustedProxyCidrs` peer validation before reading `X-Forwarded-For` / `X-Real-IP` (`TM-07`). |
 | **T-05** | Tampering / EoP | Authenticated SPA | `CsrfOriginValidationMiddleware` (a header that only the console sends, or a matching `Origin`, `TM-04`). |
 | **T-06** | Tampering / Info Disc. | Sentinel Comments | Markdown escaping, control-char stripping, and IOC defanging (`TM-06`). |
-| **T-07** | Tampering / Repudiation | Audit Ledger | SHA-256 hash chain + `/readyz` tamper gate + independent Sentinel KQL integrity rule. |
+| **T-07** | Tampering / Repudiation | Audit Ledger | SHA-256 hash chain, checked every five minutes, and a copy in Sentinel with an alert of its own. Only the copy shows a ledger that was [replaced as a whole](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not). |
 | **T-08** | Info Disclosure | `/metrics` | `RequireAuthForMetrics=true` enforcing `audit:read` (`TM-06`). |
 | **T-09** | EoP / Info Disclosure | `detonation_net` → Cyberbro | Dedicated `cti_egress_net` (`10.219.4.0/28`), zero L3 route from chambers (`TM-02`). |
 | **T-10** | Info Disclosure / EoP | Chamber Egress | `Dns=["127.0.0.1"]` sinkhole, control-char rejection, Squid 6 / Azure Firewall ACLs, `PlatformAdmin` instant quarantine (`TM-03`). |
