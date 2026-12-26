@@ -53,6 +53,7 @@ Answers three questions in order: is this malicious, why, and what was not check
 - **Latest Note** shows what a colleague left for whoever goes on with the case.
 - **Why This Verdict** lists what counts against the case in plain words, strongest first: detection rules, suspicious links and threat intelligence. For a reported email it also names the sender and the results of the sender checks.
 - **Not Checked** lists what was left out or gave no answer, for example links that could not be opened, engines without an API key, or more attachments than are analysed. A short list here is as important as a good verdict.
+- **Reply to the Reporter** drafts a short answer to whoever reported the email. It says what was found and what to do now, and nothing internal. Change it as you like, then copy it or open it in your email app. NineLives does not send it. The address is left out when the sender of the report is unverified, because an attacker would like to know what you have found.
 - **Seen Before** lists other cases with the same file, link or address, and what became of them. It leaves out what connects nothing, such as your own domains, shared platforms and logos.
 - **Work This Case** *(requires `cases:update`)*:
   - **Take Case** assigns the case to you and starts it. If a colleague owns it, the button names them.
@@ -64,7 +65,8 @@ Answers three questions in order: is this malicious, why, and what was not check
 - **Metadata Grid**: Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.
 - **Contextual Action Bar**:
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
-  - **Export Report** *(all roles)*: Saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons for the verdict, what nobody has checked, who had contact, what was done, the evidence and the whole history with all notes. Read it before you pass it on: it names people, and colleagues may have written notes for the team only.
+  - **Export Report** *(all roles)*: Saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons for the verdict, what nobody has checked, who had contact, what was done, the evidence and the whole history with all notes. Read it before you pass it on, because it names people.
+  - **Export Without Notes** *(all roles)*: The same report without the history and without anything that analysts have written, for readers outside the team.
   - **Export STIX 2.1** *(all roles)*: Saves the case with its indicators and ATT&CK techniques as a STIX bundle.
   - **Open Live Threat Intel Report** *(requires `enrich:cyberbro` + existing Cyberbro report)*: Closes the case and opens its report in **Threat intelligence**.
   - **Write Back to Sentinel** *(requires `sentinel:writeback` + `sentinelIncidentId`)*: Invokes `POST /api/v1/sentinel/cases/{caseId}/writeback` to post a sanitised Markdown summary comment to the Microsoft Sentinel Incident and upload confirmed STIX 2.1 Threat Intelligence indicators, then refreshes the audit ledger (`sentinel.writeback`).

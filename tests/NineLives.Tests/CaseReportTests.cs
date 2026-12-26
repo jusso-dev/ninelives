@@ -96,6 +96,81 @@ public sealed class CaseReportTests
         Assert.DoesNotContain("Who had contact</h2>\n<p>According", open);
     }
 
+    [Fact]
+    public void ReportForReadersOutside_LeavesOutWhatAnalystsWrote()
+    {
+        var report = Write(NewCase() with
+        {
+            Resolution = new CaseResolution(CaseClassification.TruePositive, "Ana again, third time.", "bo@contoso.com", Created),
+            Activity = [new CaseActivity(Created, "bo@contoso.com", "Added a note", "Called the manager of Ana.")]
+        }, withNotes: false);
+
+        Assert.Contains("True positive: the threat was real.", report);
+        Assert.Contains("The history of the case and the notes of the analysts are left out.", report);
+        Assert.DoesNotContain("third time", report);
+        Assert.DoesNotContain("manager", report);
+        Assert.DoesNotContain("history, if", report);
+    }
+
+    /// <summary>What the reporter gets to read depends on the outcome, and never has something internal in it.</summary>
+    [Theory]
+    [InlineData(null, "We are checking it now. Please do not open anything in it until you hear from us.")]
+    [InlineData(CaseClassification.TruePositive, "it is dangerous.")]
+    [InlineData(CaseClassification.BenignPositive, "we know where it comes from")]
+    [InlineData(CaseClassification.FalsePositive, "You can use it as usual. Please go on reporting")]
+    [InlineData(CaseClassification.Undetermined, "could not find out for certain")]
+    public void Reply_SaysWhatTheReporterShouldDo(CaseClassification? outcome, string expected)
+    {
+        var reply = ReporterReply.For(Reported(outcome));
+
+        Assert.Equal(("ana@contoso.com", "Your report: Your plan at hxxps://garden-club[.]example/a"), (reply.To, reply.Subject));
+        Assert.Contains(expected, reply.Text);
+        Assert.StartsWith("Hello,\n\nThank you for reporting \u201CYour plan at hxxps://garden-club[.]example/a\u201D. We ", reply.Text);
+        Assert.EndsWith("The number of your report is CASE-20261201-0000ABCD.", reply.Text);
+        Assert.Equal(outcome is null or CaseClassification.TruePositive or CaseClassification.Undetermined, reply.Text.Contains("entered a password?"));
+        Assert.All(["internal", "bo@", "boss@"], text => Assert.DoesNotContain(text, reply.Text));
+    }
+
+    [Fact]
+    public void Reply_OnlySaysThatAnEmailIsGoneWhenItIs()
+    {
+        var copy = new EmailCopy("n", "ANA@contoso.com", "a@b.example", "Your plan", Created, "Inbox", ["message"], true, true) { RemovedAtUtc = Created };
+        static string TextFor(CaseClassification outcome, params EmailCopy[] copies) => ReporterReply.For(Reported(outcome) with { EmailCopies = new EmailCopies(Created, "bo@contoso.com", 30, false, copies) }).Text;
+
+        Assert.Contains("We have removed it from your mailbox.", TextFor(CaseClassification.TruePositive, copy));
+        Assert.All(
+            [copy with { RemovedAtUtc = null }, copy with { Recipient = "boss@contoso.com" }, copy with { IsRemovalUnconfirmed = true }, copy with { StillThereAtUtc = Created }, copy with { ReturnedAtUtc = Created }, copy with { IsCertain = false }],
+            other => Assert.Contains("and delete it.", TextFor(CaseClassification.TruePositive, other)));
+        Assert.Contains("and delete it.", TextFor(CaseClassification.TruePositive, copy, copy with { NetworkMessageId = "m", StillThereAtUtc = Created }));
+        Assert.Contains("because we had it removed", TextFor(CaseClassification.FalsePositive, copy, copy with { NetworkMessageId = "m", ReturnedAtUtc = Created }));
+        Assert.Contains("It is there again", TextFor(CaseClassification.FalsePositive, copy with { ReturnedAtUtc = Created }));
+    }
+
+    /// <summary>Whoever only claims to be a colleague can be the attacker, who would like to know what was found.</summary>
+    [Fact]
+    public void Reply_HasNoAddressOfAnUnverifiedReporter()
+    {
+        var reported = Reported(CaseClassification.TruePositive);
+
+        Assert.Null(ReporterReply.For(reported with { Reporter = reported.Reporter! with { IsConfirmed = false } }).To);
+        Assert.Null(ReporterReply.For(reported with { Reporter = null }).To);
+        Assert.Contains("Thank you for reporting this to us. We have", ReporterReply.For(reported with { ArtifactAnalyses = [] }).Text);
+    }
+
+    private static InvestigationCase Reported(CaseClassification? outcome)
+    {
+        static StaticArtifactAnalysisResult Email(string name, string subject, bool? isReport, string? containedIn) => new(
+            name, 10, "", "", "", "Email", 4, false, [], [], [], 0, ThreatVerdict.Unknown, Created, new EmailSummary("a@b.example", null, subject, "") { IsReport = isReport }, containedIn);
+        return NewCase() with
+        {
+            Title = "internal title",
+            Reporter = new CaseReporter("\"boss@contoso.com\" <ana@contoso.com>", true, "internal"),
+            ArtifactAnalyses = [Email("report.eml", "FW: Is this real?", true, null), Email("other.eml", "Other", null, "x.eml"), Email("a.eml", "Your plan at https://garden-club.example/a", null, "report.eml")],
+            Activity = [new CaseActivity(Created, "bo@contoso.com", "Added a note", "internal")],
+            Resolution = outcome is { } classification ? new CaseResolution(classification, "internal", "bo@contoso.com", Created) : null
+        };
+    }
+
     /// <summary>What only looks similar can be anything, and what was stopped before a mailbox needs nobody's attention.</summary>
     [Fact]
     public void Report_SaysWhoGotTheEmailAndWhatBecameOfIt()
@@ -138,10 +213,10 @@ public sealed class CaseReportTests
         Assert.Contains("<h2>Another email, in r.eml</h2>\n<dl>\n<dt>From</dt><dd>original@contoso.com</dd>", written);
     }
 
-    private static string Write(InvestigationCase investigationCase) => Encoding.UTF8.GetString(CaseReport.Write(investigationCase, new CaseReportOrigin(
+    private static string Write(InvestigationCase investigationCase, bool withNotes = true) => Encoding.UTF8.GetString(CaseReport.Write(investigationCase, new CaseReportOrigin(
         "ana@contoso.com",
         new AuditEntry(4711, "aud_1", Created.AddDays(1), "ana@contoso.com", "SocAnalyst", "SAML2", "203.0.113.7", "case.export.report", "InvestigationCase", "CASE", "Success", "{}", "", "abcdef"),
-        "1.1.0", "https://soar.example.com")));
+        "1.1.0", "https://soar.example.com"), withNotes));
 
     private static InvestigationCase NewCase() => new(
         "CASE-20261201-0000ABCD", "Reported email: Your plan", "SampleUpload", null, null, null, null, null, "High", CaseStatus.Open, "ana@contoso.com", Created, Created, 90, ThreatVerdict.Malicious, "raw",

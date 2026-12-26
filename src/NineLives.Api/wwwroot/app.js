@@ -1379,6 +1379,53 @@
     return [section];
   }
 
+  /** People who hear nothing stop reporting. The draft comes from the server, and nothing is sent from here. */
+  function buildReplySection(caseData) {
+    if (!caseData.reporter && !(caseData.artifactAnalyses || []).some((artifact) => artifact.email)) return [];
+    const section = createDrawerSection("Reply to the reporter");
+    section.dataset.testid = "reporter-reply";
+    const start = createButton("Draft Reply", "btn-secondary", async () => {
+      try {
+        const reply = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/reply`);
+        start.replaceWith(...createReply(caseData, reply));
+        section.querySelector("textarea").focus();
+      } catch (err) {
+        showToast(`The reply could not be written: ${err.message}`, "danger");
+      }
+    });
+    section.appendChild(start);
+    return [section];
+  }
+
+  function createReply(caseData, { to, subject, text }) {
+    const field = document.createElement("label");
+    field.className = "field";
+    const label = document.createElement("span");
+    label.className = "field-label";
+    label.textContent = to ? `To ${to}` : "Text";
+    const message = document.createElement("textarea");
+    message.rows = 11;
+    message.value = text;
+    // Another outcome needs another reply
+    message.name = `reply-${caseData.resolution?.classification || "open"}`;
+    keepDraft(caseData.caseId, message);
+    field.append(label, message);
+
+    const open = document.createElement("a");
+    open.className = "btn btn-secondary btn-sm";
+    open.textContent = "Open in Email App";
+    const address = () => {
+      open.href = `mailto:${encodeURIComponent(to || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message.value.replace(/\r?\n/g, "\r\n"))}`;
+    };
+    address();
+    message.addEventListener("input", address);
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    actions.append(createButton("Copy Reply", "btn-secondary", () => copyToClipboard(message.value, "Reply")), open);
+    const warning = caseData.reporter && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${caseData.reporter.name}`, "response-notice response-notice-warn")] : [];
+    return [...warning, field, actions];
+  }
+
   function buildLatestNote(caseData) {
     const entry = [...(caseData.activity || [])].reverse().find((e) => e.comment);
     if (!entry || caseData.status === "Closed") return [];
@@ -2481,7 +2528,12 @@
       reportLink.download = `${caseData.caseId}-report.html`;
       reportLink.textContent = "Export Report";
       reportLink.title = "A document for people without access. Open it in a browser and print it to get a PDF.";
-      actionBar.appendChild(reportLink);
+      const outsideLink = reportLink.cloneNode();
+      outsideLink.dataset.testid = "export-report-without-notes-link";
+      outsideLink.href += "?notes=false";
+      outsideLink.textContent = "Export Without Notes";
+      outsideLink.title = "The same report without the history and what analysts have written, for readers outside the team.";
+      actionBar.append(reportLink, outsideLink);
 
       const stixLink = document.createElement("a");
       stixLink.className = "btn btn-secondary btn-sm";
@@ -2532,7 +2584,7 @@
       }
 
       metaSection.appendChild(actionBar);
-      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildRelatedSection(caseData), buildVerdictSection(caseData));
+      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), ...buildReplySection(caseData), buildRelatedSection(caseData), buildVerdictSection(caseData));
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {

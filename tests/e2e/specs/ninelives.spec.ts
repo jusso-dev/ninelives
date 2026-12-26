@@ -1363,6 +1363,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('.toast').filter({ hasText: '3 cases closed.' })).toBeVisible();
     await expect(rows).toHaveCount(0);
 
+    // Whoever reported it hears what came out, without what the team wrote. The address of an unverified sender is left out.
+    const reply = page.getByTestId('reporter-reply');
+    await reply.getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(reply.getByLabel('Text')).toHaveValue(/Thank you for reporting “Your new plan”\. We have checked it, and it is dangerous\.[^]*The number of your report is CASE-/);
+    await expect(reply).toContainText('The sender of the report is unverified, so the address is left out: bo <bo@contoso.com>');
+    await reply.getByLabel('Text').fill('Hello Bo,\nthank you & good night');
+    await expect(reply.getByRole('link', { name: 'Open in Email App' })).toHaveAttribute('href', 'mailto:?subject=Your%20report%3A%20Your%20new%20plan&body=Hello%20Bo%2C%0D%0Athank%20you%20%26%20good%20night');
+    const savingReport = page.waitForEvent('download');
+    await page.getByTestId('export-report-without-notes-link').click();
+    expect(readFileSync(await (await savingReport).path(), 'utf8')).not.toContain('reset the password');
+
     // For the monthly report, the lead takes what the queue shows along
     await page.locator('#caseDrawerCloseBtn').click();
     await openWorkspace(page, 'casesCard');

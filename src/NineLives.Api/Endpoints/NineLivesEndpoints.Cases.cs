@@ -222,6 +222,11 @@ public static partial class NineLivesEndpoints
                 ct));
         });
 
+        // A draft for people and for playbooks. NineLives sends nothing itself.
+        app.MapGet("/api/v1/cases/{caseId}/reply", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
+            : await store.GetCaseAsync(caseId, ct) is { } reported ? Results.Ok(ReporterReply.For(reported)) : CaseNotFound(caseId));
+
         app.MapGet("/api/v1/cases/{caseId}/same-email", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
             : await store.GetCaseAsync(caseId, ct) is { } investigationCase ? Results.Ok(await FindSameEmailAsync(store, investigationCase, ct))
@@ -354,6 +359,7 @@ public static partial class NineLivesEndpoints
         app.MapGet("/api/v1/cases/{caseId}/export/report", async (
             HttpContext http,
             string caseId,
+            bool? notes,
             IAuditAndCaseStore store,
             IOptions<SentinelOptions> sentinelOptions,
             CancellationToken ct) =>
@@ -371,10 +377,10 @@ public static partial class NineLivesEndpoints
             // The report names its own entry, so that a reader can ask whether it is the original
             var entry = await store.AppendAuditAsync(new LedgerEntry(
                 AuditActor.From(principal!, http.GetClientIp()), "case.export.report", "InvestigationCase", caseId, "Success",
-                new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture) }));
+                new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture), ["notes"] = notes is false ? "left out" : "included" }));
             http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             return Results.File(
-                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl)),
+                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl), withNotes: notes is not false),
                 "text/html; charset=utf-8",
                 $"{found.CaseId}-report.html");
         });

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 
 namespace NineLives.Core.Serialization;
 
@@ -35,6 +36,7 @@ namespace NineLives.Core.Serialization;
 [JsonSerializable(typeof(UpdateCaseRequest))]
 [JsonSerializable(typeof(CaseQueueResponse))]
 [JsonSerializable(typeof(RelatedCases))]
+[JsonSerializable(typeof(ReporterReply))]
 [JsonSerializable(typeof(SameEmailCases))]
 [JsonSerializable(typeof(CloseSameEmailRequest))]
 [JsonSerializable(typeof(ClosedSameEmail))]

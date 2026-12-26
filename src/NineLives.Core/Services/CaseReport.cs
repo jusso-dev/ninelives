@@ -21,7 +21,8 @@ public static class CaseReport
     // Everything that means something in HTML is still replaced, but a report in Japanese stays readable in an editor
     private static readonly HtmlEncoder Encoder = HtmlEncoder.Create(UnicodeRanges.All);
 
-    public static byte[] Write(InvestigationCase investigationCase, CaseReportOrigin origin)
+    /// <param name="withNotes">False for readers outside the team: without the history, and without what people have written.</param>
+    public static byte[] Write(InvestigationCase investigationCase, CaseReportOrigin origin, bool withNotes = true)
     {
         ArgumentNullException.ThrowIfNull(investigationCase);
         ArgumentNullException.ThrowIfNull(origin);
@@ -38,15 +39,23 @@ public static class CaseReport
             """);
         page.Append("<title>").Append(Text(investigationCase.CaseId)).Append(" – investigation report</title>\n<style>").Append(Style).Append("</style>\n</head>\n<body>\n<main>\n");
         WriteHead(page, investigationCase);
-        WriteConclusion(page, investigationCase);
+        if (withNotes)
+        {
+            WriteConclusion(page, investigationCase);
+        }
+
         WriteEmails(page, investigationCase);
         WriteExplanation(page, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
         WriteCopies(page, investigationCase.EmailCopies);
-        WriteMeasures(page, investigationCase);
+        WriteMeasures(page, investigationCase, withNotes);
         WriteEvidence(page, investigationCase);
-        WriteTimeline(page, investigationCase);
-        WriteOrigin(page, investigationCase, origin);
+        if (withNotes)
+        {
+            WriteTimeline(page, investigationCase);
+        }
+
+        WriteOrigin(page, investigationCase, origin, withNotes);
         page.Append("</main>\n</body>\n</html>\n");
         return Encoding.UTF8.GetBytes(page.ToString());
     }
@@ -184,7 +193,7 @@ public static class CaseReport
         }
     }
 
-    private static void WriteMeasures(StringBuilder page, InvestigationCase c)
+    private static void WriteMeasures(StringBuilder page, InvestigationCase c, bool withNotes)
     {
         var measures = new List<string>();
         measures.AddRange((c.DefenderBlocks ?? []).Select(b =>
@@ -212,7 +221,7 @@ public static class CaseReport
         measures.AddRange(c.Chambers.Where(b => b.Status != ChamberStatus.Failed).Select(b =>
             $"{b.CreatedBy} looked at {(string.IsNullOrEmpty(b.TargetUrl) ? "a page" : CaseExplainer.Defang(b.TargetUrl))} in an isolated {b.BrowserProfile} on {Time(b.CreatedAtUtc)}."));
         Heading(page, "What was done");
-        WriteList(page, measures, "Nothing was blocked or passed on from NineLives. Measures elsewhere are in the history, if somebody noted them.");
+        WriteList(page, measures, $"Nothing was blocked or passed on from NineLives.{(withNotes ? " Measures elsewhere are in the history, if somebody noted them." : string.Empty)}");
     }
 
     private static void WriteEvidence(StringBuilder page, InvestigationCase c)
@@ -260,9 +269,14 @@ public static class CaseReport
         ], "entries");
     }
 
-    private static void WriteOrigin(StringBuilder page, InvestigationCase c, CaseReportOrigin origin)
+    private static void WriteOrigin(StringBuilder page, InvestigationCase c, CaseReportOrigin origin, bool withNotes)
     {
         Heading(page, "About this report");
+        if (!withNotes)
+        {
+            Paragraph(page, "The history of the case and the notes of the analysts are left out.");
+        }
+
         Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, and “[.]” for a dot.");
         WriteFacts(page,
         [
