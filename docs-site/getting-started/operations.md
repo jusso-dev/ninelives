@@ -104,7 +104,7 @@ An API key with `audit:read` works too, but it can also read every case and the 
 | `ninelives_storage_writable` | `== 0` | Nothing can be saved, so nobody can sign in and no report arrives. See [below](#the-disk-is-full). |
 | `ninelives_storage_free_bytes` | `< 2e9` | The disk with the database will soon be full. `ninelives_database_bytes` says how much of it is the database. |
 | `ninelives_connection_failing` | `== 1` for 15 minutes | The last request to the service in the label `connection` failed. **System** in the console says why, for example that a client secret has expired. |
-| `ninelives_newest_case_timestamp_seconds` | `time() -` it is more than 3 days, or what is unusual for you | The playbook or script in the label `source` brings nothing of this `kind` in any more, which is `SampleUpload` for reported emails and `MicrosoftSentinel` for incidents, for example because somebody has switched the Logic App off or its API key is wrong. Without this, it looks like a quiet week. **System** says it, too. |
+| `ninelives_newest_case_timestamp_seconds` | `time() -` it is more than 3 days, or what is unusual for you | The playbook or script in the label `source` brings nothing of this `kind` in any more, which is `SampleUpload` for reported emails and `MicrosoftSentinel` for incidents, for example because somebody has switched the Logic App off or its API key is wrong. Without this, it looks like a quiet week. **System** says it, too. A source has this metric from its first case on, so ask with `absent()` as well, and write the rule once for each `kind` that you expect. |
 | `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
 | `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
 | `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
@@ -132,7 +132,11 @@ groups:
         for: 15m
         labels: { severity: warning }
       - alert: NineLivesPlaybookIsQuiet
-        expr: time() - ninelives_newest_case_timestamp_seconds{kind="SampleUpload"} > 3 * 86400
+        # The second part is for a playbook that has never brought anything
+        expr: >
+          time() - ninelives_newest_case_timestamp_seconds{kind="SampleUpload"} > 3 * 86400
+          or absent(ninelives_newest_case_timestamp_seconds{kind="SampleUpload"})
+        for: 1h
         labels: { severity: warning }
       - alert: NineLivesAuditNotShipping
         expr: ninelives_audit_unshipped_seconds > 3600
@@ -275,7 +279,7 @@ COMPOSE_ENV_FILES=.env,/run/ninelives.env docker compose up -d
 | Secret | Effect |
 | :--- | :--- |
 | `SECURITY_SESSION_ENCRYPTION_KEY_BASE64` | Everyone has to sign in again. Do this if a session may have been stolen. |
-| `SOAR_API_KEY_SECRET` | Update the Key Vault secret at the same time. Playbook runs in between are refused with `401`; resubmit them from the run history. |
+| `SOAR_API_KEY_SECRET` | Update the Key Vault secret at the same time. Playbook runs in between are refused with `401`; resubmit them from the run history. Or [without an interruption](#a-second-api-key). |
 | `KASM_API_KEY_SECRET` | Burn running chambers first. NineLives cannot destroy sessions while the key is wrong, and keeps retrying. |
 | `SENTINEL_CLIENT_SECRET` | **It expires,** after a year if you followed the guide. Then nothing reaches Sentinel, and Defender is neither searched nor told to block. Create the next one with `az ad app credential reset --id <appId> --append --years 1`, which keeps the old one valid until you delete it. A managed identity has no secret. |
 | `SENTINEL_WEBHOOK_HMAC_SECRET` | Change it in the clients that sign their requests at the same time. |
@@ -284,6 +288,23 @@ COMPOSE_ENV_FILES=.env,/run/ninelives.env docker compose up -d
 | SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
 
 Apply a change with `docker compose up -d`. This starts NineLives anew, which takes less than a second. Requests wait for it, and a form that somebody is filling in is not lost.
+
+### A second API key
+
+Give each tool a key of its own, so that the ledger names it and you can take it away again. `.env` has room for one, so put the others into `docker-compose.override.yml`, next to `docker-compose.yml`:
+
+```yaml
+services:
+  ninelives-api:
+    environment:
+      Security__ApiKeys__1__Name: mail-gateway
+      Security__ApiKeys__1__Secret: ${MAIL_GATEWAY_KEY:?}   # in .env, from: openssl rand -hex 32
+      Security__ApiKeys__1__Roles__0: SoarAutomation
+```
+
+**To change a key without an interruption,** add the new one with the same name and the next number. Both work then. Change the tool, look in the ledger whether anything is refused as `auth.api_key.rejected`, and take the old one out.
+
+Take the role that is just enough: a tool that only reads, such as a SIEM or a dashboard, needs [`SocViewer`](/roles/soc-viewer).
 
 ## The disk is full
 

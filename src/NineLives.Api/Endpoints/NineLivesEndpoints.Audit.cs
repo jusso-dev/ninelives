@@ -40,7 +40,12 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "'afterSequenceId' reads the whole ledger page by page, so it cannot be used with 'from' or 'before'."));
             }
 
-            var count = Math.Clamp(limit ?? 100, 1, 1000);
+            if (RefuseUnlessInRange("limit", limit, 1, 1000) is { } refusal)
+            {
+                return refusal;
+            }
+
+            var count = limit ?? 100;
             // Reading the ledger page by page, oldest first, or the newest that match
             var (entries, matching) = afterSequenceId is not null
                 ? (await store.GetAuditEntriesAsync(count, afterSequenceId, ct), 0)
@@ -114,12 +119,17 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
+            if (RefuseUnlessInRange("limit", limit, 1, 5000) is { } refusal)
+            {
+                return refusal;
+            }
+
             if (complete == true)
             {
                 return await ExportWholeLedgerAsync(http, store, hashChain, principal!, ct);
             }
 
-            var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 500, 1, 5000), afterSequenceId, ct);
+            var entries = await store.GetAuditEntriesAsync(limit ?? 500, afterSequenceId, ct);
             if ((entries.Count > 0 ? entries.Max(e => e.SequenceId) : afterSequenceId) is { } last)
             {
                 // Lets a collector page through the whole ledger by passing this back as afterSequenceId

@@ -21,6 +21,7 @@ An existing database is read as it is. Going back to the version before was test
 - **Remove `CADDY_ACME_EMAIL=security@example.com` from `.env`,** or put in a real address. Let's Encrypt gives no certificate to one at `example.com`, which was the default. No address is needed. The [quickstart](docs-site/getting-started/quickstart.md#a-certificate-of-your-own) also says how to use a certificate of your own.
 - **If you used the firewall commands from the architecture page, replace them.** They left the direct way out of a chamber open. Restoring a protected backup and running the Sentinel playbooks need a step that the documentation left out, too.
 - **The API refuses fields and parameters that it does not know,** with `400` and their name. Before, a misspelt one was ignored: a filter selected every case, and a protection did nothing. Check your own clients. Those in `deploy/sentinel` send only what exists. The error code for too many requests is `RateLimitExceeded` now, like all others, and every error has a `correlationId`. The [reference](docs-site/reference/api.md) lists the codes.
+- **The API refuses numbers that are out of range,** such as `limit=500` where 200 is the most. Before, a script got 200 and believed that it had everything. `changedWithinHours=0` selected every case.
 - **The image is 72 MB instead of 199.** It had the debug symbols of the program in it. The program can no longer change its own files either, also where the file system is not read-only.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
 - **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.
@@ -159,6 +160,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### API
 
+- **A script can read what has changed,** with `sort=changed` and `changedAfter` in `/cases/queue`, and misses nothing while people go on working. The [documented script](docs-site/reference/api.md#reading-the-queue-with-a-script) for new cases no longer skips one when a case is deleted.
+- **The answer to an upload has the `explanation` of the case:** the reasons in plain words, and what nobody has checked.
+- **The ledger says why an incident was refused:** a wrong secret, a wrong clock or a repeated request. A `401` tells an unknown key from a missing one.
+- **`/healthz` and `/readyz` do not count as requests,** and the metrics token has its own allowance, so a script with a wrong key cannot make NineLives look down.
 - **Every case comes with an `explanation`:** the reasons for its verdict in plain words, and what nobody has checked. Only the console had these before.
 - **`sort=created` reads the queue without missing a case,** and `createdAfter` and `createdBefore` choose a time, also for the table of a report. The reference has a [script](docs-site/reference/api.md#reading-the-queue-with-a-script). An unknown `sort` is refused.
 - **`triagedAtUtc` says when the automated checks of a case had finished,** also in the queue. The console shows that checks are running.

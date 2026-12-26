@@ -48,29 +48,37 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
         return SignaturePrefix + Convert.ToHexStringLower(mac);
     }
 
-    public bool ValidateSignature(
-        ReadOnlySpan<byte> requestBody,
-        string? signatureHeader,
-        string? timestampHeader = null)
+    public bool ValidateSignature(ReadOnlySpan<byte> requestBody, string? signatureHeader, string? timestampHeader = null) =>
+        FindProblem(requestBody, signatureHeader, timestampHeader) is null;
+
+    public string? FindProblem(ReadOnlySpan<byte> requestBody, string? signatureHeader, string? timestampHeader = null)
+    {
+        var problem = Check(requestBody, signatureHeader, timestampHeader);
+        if (problem is not null)
+        {
+            SecurityLogMessages.SentinelHmacFailed(_logger, problem);
+        }
+
+        return problem;
+    }
+
+    private string? Check(ReadOnlySpan<byte> requestBody, string? signatureHeader, string? timestampHeader)
     {
         var secret = _options.Value.WebhookHmacSecret;
         if (string.IsNullOrWhiteSpace(secret))
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "WebhookHmacSecret is not configured.");
-            return false;
+            return "WebhookHmacSecret is not configured.";
         }
 
         if (string.IsNullOrWhiteSpace(signatureHeader))
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "Missing signature header.");
-            return false;
+            return "Missing signature header.";
         }
 
         var trimmedSignature = signatureHeader.Trim();
         if (!trimmedSignature.StartsWith(SignaturePrefix, StringComparison.OrdinalIgnoreCase))
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "Signature header does not begin with 'sha256='.");
-            return false;
+            return "Signature header does not begin with 'sha256='.";
         }
 
         // Validate the Unix epoch or ISO-8601 timestamp header (±5 minutes skew)
@@ -79,27 +87,23 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
         {
             if (!TryParseTimestamp(timestampHeader.Trim(), out signedAt))
             {
-                SecurityLogMessages.SentinelHmacFailed(_logger, "Invalid X-NineLives-Timestamp header format.");
-                return false;
+                return "Invalid X-NineLives-Timestamp header format.";
             }
 
             if ((_timeProvider.GetUtcNow() - signedAt).Duration() > MaxTimestampSkew)
             {
-                SecurityLogMessages.SentinelHmacFailed(_logger, "Webhook timestamp outside permitted ±5 minute skew window.");
-                return false;
+                return "The time of the signature is more than five minutes away from the time of this server. Check both clocks.";
             }
         }
         else if (_options.Value.RequireWebhookTimestamp)
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "Missing X-NineLives-Timestamp header.");
-            return false;
+            return "Missing X-NineLives-Timestamp header.";
         }
 
         var hexPart = trimmedSignature.AsSpan(SignaturePrefix.Length);
         if (hexPart.Length != 64)
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "Signature hex length is invalid.");
-            return false;
+            return "Signature hex length is invalid.";
         }
 
         byte[] providedMac;
@@ -109,8 +113,7 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
         }
         catch (FormatException)
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "Signature hex payload is malformed.");
-            return false;
+            return "Signature hex payload is malformed.";
         }
 
         Span<byte> expectedMac = stackalloc byte[32];
@@ -119,8 +122,7 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
         var isValid = CryptographicOperations.FixedTimeEquals(expectedMac, providedMac);
         if (!isValid)
         {
-            SecurityLogMessages.SentinelHmacFailed(_logger, "HMAC-SHA256 digest mismatch.");
-            return false;
+            return "The signature does not belong to this body and time. The secret differs, or something has changed the body on its way.";
         }
 
         // Single-use replay protection for timestamped webhooks within the ±5 minute skew window
@@ -145,12 +147,11 @@ public sealed class SentinelHmacValidator : ISentinelHmacValidator
             // Remember the signature for as long as its own timestamp stays acceptable, including future-dated ones.
             if (!_seenSignatures.TryAdd(replayKey, signedAt + MaxTimestampSkew))
             {
-                SecurityLogMessages.SentinelHmacFailed(_logger, "Webhook signature replay detected within skew window.");
-                return false;
+                return "The same signature has arrived before. A repeated request needs a new time and a new signature.";
             }
         }
 
-        return true;
+        return null;
     }
 
     /// <summary>

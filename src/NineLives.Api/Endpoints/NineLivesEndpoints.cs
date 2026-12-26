@@ -20,7 +20,7 @@ public static partial class NineLivesEndpoints
     private static readonly DateTimeOffset StartedAtUtc = DateTimeOffset.UtcNow;
 
     // The project setting switches dynamic code off in an ordinary build, too, but that one has its program in a library
-    private static readonly bool IsNativeAot = !RuntimeFeature.IsDynamicCodeSupported && !File.Exists(Path.Combine(AppContext.BaseDirectory, "NineLives.Api.dll"));
+    internal static readonly bool IsNativeAot = !RuntimeFeature.IsDynamicCodeSupported && !File.Exists(Path.Combine(AppContext.BaseDirectory, "NineLives.Api.dll"));
 
     // A full ledger scan grows with history, so probes and scrapes share one result for this long.
     private static readonly TimeSpan ProbeVerificationMaxAge = TimeSpan.FromSeconds(30);
@@ -198,7 +198,7 @@ public static partial class NineLivesEndpoints
             var principal = http.GetPrincipal();
             if (principal is null)
             {
-                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."));
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", SayWhoIsMissing(http)));
             }
 
             var response = new RbacMeResponse(
@@ -267,7 +267,18 @@ public static partial class NineLivesEndpoints
         });
     }
 
+    /// <summary>
+    /// Refuses a number that is out of range. A script that asks for 500 and gets 200 would believe that it has everything.
+    /// </summary>
+    private static IResult? RefuseUnlessInRange(string name, int? value, int min, int max) => value is null || (value >= min && value <= max) ? null
+        : Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"The parameter '{name}' must be {(max == int.MaxValue ? $"{min} or more" : $"from {min} to {max}")}."));
+
     private static IResult CaseNotFound(string caseId) => Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."));
+
+    /// <summary>A header that a proxy has dropped looks like a wrong key otherwise.</summary>
+    private static string SayWhoIsMissing(HttpContext http) => http.Request.Headers.ContainsKey(NineLivesAuthKeys.ApiKeyHeaderName)
+        ? "The API key is not known. It is wrong, or an operator has replaced it."
+        : "Sign in, or send an API key in the header X-Api-Key. The request had neither a session nor a key.";
 
     private static bool RequirePermission(
         HttpContext http,
@@ -283,7 +294,7 @@ public static partial class NineLivesEndpoints
                 AuditRefusal(http, "auth.api_key.rejected", "ApiKey", requiredPermission, "The API key is not known.");
             }
 
-            errorResult = Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."));
+            errorResult = Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", SayWhoIsMissing(http)));
             return true;
         }
 

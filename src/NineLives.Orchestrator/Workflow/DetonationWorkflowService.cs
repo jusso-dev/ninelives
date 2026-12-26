@@ -1349,7 +1349,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         await AuditBlockedLinksAsync(targetCaseId, inspections, principal, sourceIp).ConfigureAwait(false);
-        return analysisResult with { CaseId = targetCaseId, CaseVerdict = updatedCase.Verdict, CaseRiskScore = updatedCase.RiskScore };
+        return analysisResult with { CaseId = targetCaseId, CaseVerdict = updatedCase.Verdict, CaseRiskScore = updatedCase.RiskScore, Explanation = CaseExplainer.Explain(updatedCase, DateTimeOffset.UtcNow) };
     }
 
     public static (int RiskScore, ThreatVerdict Verdict) ComputeCompositeRisk(

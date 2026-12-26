@@ -1288,7 +1288,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 return null;
             }
 
-            var updated = change(current) with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+            var updated = change(current) with { UpdatedAtUtc = NextTime() };
             await WriteCaseAsync(connection, transaction, updated, ct).ConfigureAwait(false);
             await transaction.CommitAsync(ct).ConfigureAwait(false);
             return updated;
@@ -1320,7 +1320,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     return null;
                 }
 
-                var updated = change(result) with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+                var updated = change(result) with { UpdatedAtUtc = NextTime() };
                 if (describe(updated) is not { } entry)
                 {
                     return null;
@@ -1345,19 +1345,27 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         ct.ThrowIfCancellationRequested();
         await AppendAuditAsync(async (connection, transaction) =>
         {
-            // Nobody else writes now, so whoever reads the cases in this order never finds a new one in front of an old one
-            var now = DateTimeOffset.UtcNow;
-            _newestCase = now > _newestCase ? now : _newestCase.AddTicks(1);
+            var now = NextTime();
             investigationCase = investigationCase with
             {
-                CreatedAtUtc = _newestCase,
-                UpdatedAtUtc = _newestCase,
-                TriagedAtUtc = investigationCase.TriagedAtUtc is null ? null : _newestCase
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+                TriagedAtUtc = investigationCase.TriagedAtUtc is null ? null : now
             };
             await WriteCaseAsync(connection, transaction, investigationCase, CancellationToken.None).ConfigureAwait(false);
             return EntryText.From(entry);
         }).ConfigureAwait(false);
         return investigationCase;
+    }
+
+    /// <summary>
+    /// Only inside a transaction that writes. Nobody else writes then, so whoever reads the cases in the order of their creation
+    /// or of their last change never finds a new time in front of an old one, and no time twice.
+    /// </summary>
+    private DateTimeOffset NextTime()
+    {
+        var now = DateTimeOffset.UtcNow;
+        return _newestCase = now > _newestCase ? now : _newestCase.AddTicks(1);
     }
 
     private static async Task<InvestigationCase?> ReadCaseAsync(SqliteConnection connection, SqliteTransaction? transaction, string caseId, CancellationToken ct)
@@ -1527,6 +1535,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"{firstClosed} < julianday({Bind(closedBefore.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})");
         }
 
+        if (query.ChangedAfter is { } changedAfter)
+        {
+            filters.Add($"updated_at_utc > {Bind(changedAfter.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
+        }
+
         if (query.ChangedSince is { } changedSince)
         {
             filters.Add($"updated_at_utc >= {Bind(changedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
@@ -1617,7 +1630,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using (var select = connection.CreateCommand())
         {
             // The case ID settles ties, so a page boundary never repeats or skips a case.
-            var order = query.OldestFirst ? "created_at_utc, case_id" : query.MostUrgentFirst
+            var order = query.OldestFirst ? "created_at_utc, case_id" : query.OldestChangeFirst ? "updated_at_utc, case_id" : query.MostUrgentFirst
                 ? $"""
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL,
                   iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END,
@@ -1633,13 +1646,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 order = $"{wordsOfColleague} DESC, {order}";
             }
 
-            if (query.ChangedSince is { } shift && !query.OldestFirst && !query.MostUrgentFirst)
+            if (query.ChangedSince is { } shift && !query.OldestFirst && !query.OldestChangeFirst && !query.MostUrgentFirst)
             {
                 // What the shift before has written for this one, and not the reports that came in this morning
                 order = $"EXISTS (SELECT 1 FROM json_each(payload_json, '$.activity') a WHERE json_extract(a.value, '$.comment') <> '' AND {IsNotAboutChamber("a.value")} AND julianday(json_extract(a.value, '$.atUtc')) >= julianday({Bind(shift.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})) DESC, {order}";
             }
 
-            if (!string.IsNullOrWhiteSpace(query.Search) && !query.OldestFirst)
+            if (!string.IsNullOrWhiteSpace(query.Search) && !query.OldestFirst && !query.OldestChangeFirst)
             {
                 // "files.example" is also a part of "other-files.example", which is another site
                 order = $"EXISTS (SELECT 1 FROM case_values v WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND value = {Bind(query.Search.Trim().ToLowerInvariant())}) DESC, {order}";
@@ -1697,7 +1710,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.reporterAnswer.atUtc')
                 FROM {rows}
                 ORDER BY {order}
-                LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
+                LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, CaseQuery.MaxPage))} OFFSET {Bind(Math.Max(query.Offset, 0))};
                 """;
             select.Parameters.AddRange(parameters);
             await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);

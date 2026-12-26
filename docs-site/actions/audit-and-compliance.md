@@ -121,7 +121,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Teams** | `notification.send` | `Success` / `Failed` | A message about a case went to the channel of Teams, with the number of cases that it was about. The resource is `queue` when it was about many different ones. An outage has one entry `Failed`. |
 | **Teams** | `notification.test` | `Success` / `Failed` | An administrator sent a test message. |
 | **Sentinel SOAR** | `sentinel.incident.ingest` | `Success` | An incident arrived and was triaged. |
-| **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
+| **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | An incident was refused. `reason` says why: a signature that does not belong to the body, a clock that is more than five minutes off, one that has arrived before (`TM-05`), or neither a signature nor a key. |
 | **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
 
 Some actions can be caused by anyone who reaches the server: `saml.authn_request.issued`, `saml.acs.rejected`, `auth.api_key.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. The same goes for `auth.permission.denied`, which a script can repeat. The ledger is never emptied, so a flood of them is recorded in part. The first 20 of a kind from one network or user in an hour are recorded, then number 100, 1,000 and so on, and the entry names its number. The access log of the reverse proxy has every request.
@@ -131,6 +131,23 @@ A change of a case and its entry are stored together, so a crash cannot leave on
 **Reading leaves no entry,** except for the exports above and for opening a chamber. Everybody with a role can read all cases and the whole ledger. The access log of the reverse proxy has the address of every request, but not who made it.
 
 **The ledger is never shortened,** also not when old cases are deleted. It then still has their notes and closing comments, the names of files, links and people. Say so in your records of personal data.
+
+## Read the ledger into another SIEM
+
+Give the collector [a key of its own](/getting-started/operations#a-second-api-key) with the role `SocViewer`. It can read, and change nothing. Let it ask for the entries after the last one that it has, oldest first:
+
+```bash
+last=$(cat /var/lib/collector/ninelives-last 2>/dev/null || echo 0)
+while :; do
+  page=$(curl -fsS -H "X-Api-Key: $NINELIVES_API_KEY" "https://soar.example.com/api/v1/audit?limit=1000&afterSequenceId=$last") || exit 1
+  jq -c '.entries[]' <<<"$page" >> /var/log/ninelives/audit.jsonl
+  last=$(jq -r --arg last "$last" '.entries[-1].sequenceId // $last' <<<"$page")
+  echo "$last" > /var/lib/collector/ninelives-last
+  [ "$(jq '.entries | length' <<<"$page")" -eq 1000 ] || break
+done
+```
+
+Reading the ledger adds no entry to it. The CEF export needs `audit:export`, which only roles have that can also change cases.
 
 ## Continuous Shipping to Microsoft Sentinel
 

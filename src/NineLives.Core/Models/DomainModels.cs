@@ -338,6 +338,9 @@ public sealed record StaticArtifactAnalysisResult(
 
     public int? CaseRiskScore { get; init; }
 
+    /// <summary>What speaks against the whole case and what nobody has checked, in plain words. Only in the answer to an upload.</summary>
+    public CaseExplanation? Explanation { get; init; }
+
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
         (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });

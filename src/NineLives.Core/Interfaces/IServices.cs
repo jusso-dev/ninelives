@@ -458,5 +458,8 @@ public interface ISessionTokenService
 public interface ISentinelHmacValidator
 {
     bool ValidateSignature(ReadOnlySpan<byte> requestBody, string? signatureHeader, string? timestampHeader = null);
+
+    /// <summary>The same, with the reason for whoever looks into the ledger. A valid signature has none.</summary>
+    string? FindProblem(ReadOnlySpan<byte> requestBody, string? signatureHeader, string? timestampHeader = null);
     string ComputeSignature(ReadOnlySpan<byte> requestBody, string? timestampHeader = null);
 }

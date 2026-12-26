@@ -260,7 +260,7 @@ try
         resourceType: "Service",
         resourceId: "ninelives-api",
         outcome: "Success",
-        detailsJson: $"{{\"isNativeAot\":{(!RuntimeFeature.IsDynamicCodeSupported).ToString().ToLowerInvariant()},\"runtime\":\"{Environment.Version}\"}}");
+        detailsJson: $"{{\"isNativeAot\":{NineLivesEndpoints.IsNativeAot.ToString().ToLowerInvariant()},\"runtime\":\"{Environment.Version}\"}}");
 }
 catch (Microsoft.Data.Sqlite.SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)
 {

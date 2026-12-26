@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -7,12 +8,14 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
+using NineLives.Security.Auth;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -21,6 +24,7 @@ namespace NineLives.Tests;
 public sealed class DocumentedBehaviourTests
 {
     private const string ApiKey = "documented-behaviour-0123456789abcdef";
+    private const string HmacSecret = "documented-behaviour-of-the-webhook-0123456789";
 
     [Fact]
     public async Task Refusals_AreInTheLedger()
@@ -147,9 +151,16 @@ public sealed class DocumentedBehaviourTests
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entites":[]}""", "There is no field 'entites'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entities":[{"kind":"Url","properties":{"url":"https://a.example"}}]}""", "There is no field 'properties'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","browserProfile":"Safari"}""", "The field 'browserProfile' does not accept this value.")]
-    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedWithinHours, classification, closedBefore, closedFrom, createdAfter, createdBefore, limit, offset, onePerEmail, q, sort, status, verdict.")]
+    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedAfter, changedWithinHours, classification, closedBefore, closedFrom, createdAfter, createdBefore, limit, offset, onePerEmail, q, sort, status, verdict.")]
     [InlineData("GET", "/api/v1/cases/export.csv?severity=High", null, "There is no parameter 'severity'")]
     [InlineData("GET", "/api/v1/cases/queue?limit=ten", null, "The parameter 'limit' does not accept this value.")]
+    [InlineData("GET", "/api/v1/cases/queue?limit=500", null, "The parameter 'limit' must be from 1 to 200.")]
+    [InlineData("GET", "/api/v1/cases/queue?offset=-1", null, "The parameter 'offset' must be 0 or more.")]
+    [InlineData("GET", "/api/v1/cases/queue?changedWithinHours=0", null, "The parameter 'changedWithinHours' must be from 1 to 8784.")]
+    [InlineData("GET", "/api/v1/cases/export.csv?changedWithinHours=-1", null, "The parameter 'changedWithinHours' must be from 1 to 8784.")]
+    [InlineData("GET", "/api/v1/cases/queue?changedAfter=yesterday", null, "Unknown status")]
+    [InlineData("GET", "/api/v1/cases?limit=0", null, "The parameter 'limit' must be from 1 to 200.")]
+    [InlineData("GET", "/api/v1/audit?limit=5000", null, "The parameter 'limit' must be from 1 to 1000.")]
     [InlineData("GET", "/api/v1/cases/people?q=a", null, "There is no parameter 'q' at this address. It has none.")]
     [InlineData("GET", "/api/v1/cases/queue?status=Open,InProgress", null, "Unknown status")]
     [InlineData("GET", "/api/v1/cases/queue?verdict=Benign,Suspicious", null, "Unknown status")]
@@ -308,6 +319,67 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
     }
 
+    /// <summary>A script mirrors the cases to a ticket system while analysts change them. None may be missing in the end.</summary>
+    [Fact]
+    public async Task QueueInTheOrderOfChanges_EndsWithTheNewestStateOfEveryCase()
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var ids = new List<string>();
+        for (var i = 0; i < 7; i++)
+        {
+            ids.Add((await CreateAsync(soar, new CreateCaseRequest($"Case {i}", "text", null, null, RunCyberbro: false))).CaseId);
+        }
+
+        var mirror = new Dictionary<string, DateTimeOffset>();
+        var last = DateTimeOffset.UtcNow.AddMinutes(-5);
+        List<CaseSummary> page;
+        var rounds = 0;
+        do
+        {
+            page = [.. (await soar.GetFromJsonAsync($"/api/v1/cases/queue?status=all&sort=changed&limit=2&changedAfter={last:O}", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases];
+            foreach (var found in page)
+            {
+                Assert.True(found.UpdatedAtUtc > last);
+                mirror[found.CaseId] = last = found.UpdatedAtUtc;
+            }
+
+            if (rounds++ < 5)
+            {
+                // One that was read already, and one that comes later
+                await Task.WhenAll(new[] { ids[0], ids[6] }.Select(id => soar.PatchAsJsonAsync($"/api/v1/cases/{id}", new UpdateCaseRequest(Comment: "Seen"), NineLivesJsonContext.Default.UpdateCaseRequest)));
+            }
+        }
+        while (page.Count == 2);
+
+        var stored = (await soar.GetFromJsonAsync("/api/v1/cases/queue?status=all", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases;
+        Assert.Equal(stored.OrderBy(c => c.CaseId).Select(c => (c.CaseId, c.UpdatedAtUtc)), mirror.OrderBy(m => m.Key).Select(m => (m.Key, m.Value)));
+        Assert.Equal(7, mirror.Count);
+    }
+
+    /// <summary>A clock that is wrong looks like a wrong secret when the ledger only says "invalid".</summary>
+    [Theory]
+    [InlineData(-400, true, "more than five minutes away")]
+    [InlineData(0, false, "does not belong to this body")]
+    public async Task RefusedSignature_HasItsReasonInTheLedger(int seconds, bool isRightSecret, string expected)
+    {
+        using var factory = new ApiFactory(("Sentinel:WebhookHmacSecret", HmacSecret));
+        using var playbook = factory.CreateClient();
+        const string body = """{"incidentId":"1","title":"t","severity":"Low"}""";
+        var time = DateTimeOffset.UtcNow.AddSeconds(seconds).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        var signer = new SentinelHmacValidator(Options.Create(new SentinelOptions { WebhookHmacSecret = isRightSecret ? HmacSecret : "another-secret-for-the-signature" }), NullLogger<SentinelHmacValidator>.Instance);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/sentinel/incidents/ingest") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Add("X-NineLives-Timestamp", time);
+        request.Headers.Add("X-NineLives-Signature", signer.ComputeSignature(Encoding.UTF8.GetBytes(body), time));
+
+        using var answer = await playbook.SendAsync(request);
+        var entry = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().SearchAuditAsync(new AuditQuery("sentinel.ingest.rejected"))).Entries.Single();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, answer.StatusCode);
+        Assert.Contains(expected, entry.DetailsJson, StringComparison.Ordinal);
+    }
+
     /// <summary>The verdict of a harmless file must not read as that of the case to which it was added.</summary>
     [Fact]
     public async Task HarmlessFileInACase_ComesWithTheVerdictOfTheCase()
@@ -320,6 +392,11 @@ public sealed class DocumentedBehaviourTests
         var result = (await upload.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!;
 
         Assert.Equal((ThreatVerdict.Benign, ThreatVerdict.Malicious, 90), (result.Verdict, result.CaseVerdict, result.CaseRiskScore));
+
+        // A mail gateway that shows the answer to somebody needs no second request for what nobody has checked
+        var stored = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(id))!;
+        Assert.Equal(CaseExplainer.Explain(stored, DateTimeOffset.UtcNow).NotChecked, result.Explanation!.NotChecked);
+        Assert.All(stored.ArtifactAnalyses, a => Assert.Null(a.Explanation));
     }
 
     [Fact]

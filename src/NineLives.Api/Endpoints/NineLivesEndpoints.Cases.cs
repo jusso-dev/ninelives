@@ -23,12 +23,11 @@ public static partial class NineLivesEndpoints
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
         AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
-        string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore)
+        string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter)
     {
-        const int maxHours = 24 * 366;
         return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ||
             !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) ||
-            !TryParseTime(closedFrom, out var firstClosed) || !TryParseTime(closedBefore, out var lastClosed) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created") ? null
+            !TryParseTime(closedFrom, out var firstClosed) || !TryParseTime(closedBefore, out var lastClosed) || !TryParseTime(changedAfter, out var lastChange) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created" or "changed") ? null
             : new CaseQuery(
                 Statuses: statuses,
                 AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal.Email : assignedTo,
@@ -40,11 +39,13 @@ public static partial class NineLivesEndpoints
             {
                 Classification = parsedClassification,
                 OldestFirst = string.Equals(sort, "created", StringComparison.OrdinalIgnoreCase),
+                OldestChangeFirst = string.Equals(sort, "changed", StringComparison.OrdinalIgnoreCase),
+                ChangedAfter = lastChange,
                 CreatedAfter = after,
                 CreatedBefore = before,
                 ClosedFrom = firstClosed,
                 ClosedBefore = lastClosed,
-                ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, maxHours)) : null
+                ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-hours) : null
             };
     }
 
@@ -101,7 +102,12 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var newest = await store.QueryCasesAsync(new CaseQuery(Limit: Math.Clamp(limit ?? 50, 1, 200)), ct);
+            if (RefuseUnlessInRange("limit", limit, 1, CaseQuery.MaxPage) is { } refusal)
+            {
+                return refusal;
+            }
+
+            var newest = await store.QueryCasesAsync(new CaseQuery(Limit: limit ?? 50), ct);
             return Results.Ok(ReadCasesAsync(newest.Cases, store, ct));
         });
 
@@ -120,6 +126,7 @@ public static partial class NineLivesEndpoints
             string? createdBefore,
             string? closedFrom,
             string? closedBefore,
+            string? changedAfter,
             int? limit,
             int? offset,
             bool? onePerEmail,
@@ -130,7 +137,12 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore) is { } query
+            if ((RefuseUnlessInRange("limit", limit, 1, CaseQuery.MaxPage) ?? RefuseUnlessInRange("offset", offset, 0, int.MaxValue) ?? RefuseUnlessInRange("changedWithinHours", changedWithinHours, 1, CaseQuery.MaxHours)) is { } refusal)
+            {
+                return refusal;
+            }
+
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true }, ct))
                 : UnknownFilter();
         });
@@ -151,6 +163,7 @@ public static partial class NineLivesEndpoints
             string? createdBefore,
             string? closedFrom,
             string? closedBefore,
+            string? changedAfter,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -158,7 +171,12 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore) is not { } query)
+            if (RefuseUnlessInRange("changedWithinHours", changedWithinHours, 1, CaseQuery.MaxHours) is { } refusal)
+            {
+                return refusal;
+            }
+
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter) is not { } query)
             {
                 return UnknownFilter();
             }

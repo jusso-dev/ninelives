@@ -104,6 +104,15 @@ public sealed record CaseQuery(
     public bool OldestFirst { get; init; }
 
     /// <summary>
+    /// In the order in which they were last changed. Each change has a time of its own, so whoever asks for what comes after
+    /// the last one misses none: a case that changes meanwhile comes again at the end.
+    /// </summary>
+    public bool OldestChangeFirst { get; init; }
+
+    /// <summary>Only cases whose last change is later than this.</summary>
+    public DateTimeOffset? ChangedAfter { get; init; }
+
+    /// <summary>
     /// Only cases that Teams has to hear of, those with the words of a colleague first: they come from a playbook, are checked,
     /// and have at least this verdict or something that a confirmed colleague has written. Without those that a message was
     /// about, unless their verdict has become worse since.
@@ -130,6 +139,10 @@ public sealed record CaseQuery(
     public bool IsExport { get; init; }
 
     public const int MaxExport = 50_000;
+
+    public const int MaxPage = 200;
+
+    public const int MaxHours = 24 * 366;
 }
 
 /// <summary>What the queue shows of a case. The whole case can hold megabytes of input, indicators and evidence.</summary>

@@ -187,21 +187,22 @@ public static partial class NineLivesEndpoints
 
             var sigHeader = http.Request.Headers[NineLivesAuthKeys.SentinelSignatureHeaderName].ToString();
             var tsHeader = http.Request.Headers[NineLivesAuthKeys.SentinelTimestampHeaderName].ToString();
-            var hmacValid = !string.IsNullOrWhiteSpace(sigHeader) &&
-                            hmacValidator.ValidateSignature(rawBody, sigHeader, string.IsNullOrWhiteSpace(tsHeader) ? null : tsHeader);
+            var problem = string.IsNullOrWhiteSpace(sigHeader)
+                ? "The request has no signature and no API key with sentinel:ingest."
+                : hmacValidator.FindProblem(rawBody, sigHeader, string.IsNullOrWhiteSpace(tsHeader) ? null : tsHeader);
 
-            if (!hmacValid && !hasSoarPermission)
+            if (problem is not null && !hasSoarPermission)
             {
                 await AuditOpenEndpointAsync(
                     http, store, "sentinel.ingest.rejected", "SentinelWebhook", "SentinelIncident", "unknown",
-                    "Invalid HMAC signature and missing sentinel:ingest permission");
+                    problem);
 
                 if (principal is not null)
                 {
                     return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{NineLivesPermissions.SentinelIngest}'."));
                 }
 
-                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Valid Sentinel HMAC signature or SoarAutomation credential required."));
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "A valid signature or an API key with the role SoarAutomation is required. The audit ledger has the reason."));
             }
 
             SentinelIncidentWebhookPayload? payload;
