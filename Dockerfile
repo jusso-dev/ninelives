@@ -21,13 +21,15 @@ RUN dotnet restore src/NineLives.Api/NineLives.Api.csproj
 # Copy full source tree and compile Native AOT binary
 COPY src/ src/
 
+# The symbols are three times as large as the program. Its log names methods without them.
 RUN dotnet publish src/NineLives.Api/NineLives.Api.csproj \
     -c Release \
     -o /app/publish \
     /p:PublishAot=true \
     /p:InvariantGlobalization=true \
     /p:StripSymbols=true \
-    /p:Version="$VERSION"
+    /p:Version="$VERSION" \
+  && find /app/publish \( -name '*.dbg' -o -name '*.pdb' \) -delete
 
 # Pre-create writable /data mount point owned by the chiseled non-root APP_UID (1654)
 RUN mkdir -p /data && chown 1654:1654 /data
@@ -36,13 +38,13 @@ RUN mkdir -p /data && chown 1654:1654 /data
 FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled AS final
 
 LABEL org.opencontainers.image.title="NineLives Cyber SOAR" \
-      org.opencontainers.image.description="Burn a life, not an endpoint — Security-first .NET 11 Native AOT Cyber SOAR & Ephemeral Neko Detonation Platform" \
+      org.opencontainers.image.description="Triage and browser isolation for security teams that work with Microsoft Sentinel and Defender" \
       org.opencontainers.image.source="https://github.com/jusso-dev/ninelives" \
       org.opencontainers.image.licenses="MIT"
 
+# Owned by root, so that the program cannot change itself. WORKDIR would create the folder for the user of the base image.
+COPY --from=build /app/publish /app
 WORKDIR /app
-
-COPY --from=build --chown=$APP_UID:$APP_UID /app/publish /app
 COPY --from=build --chown=$APP_UID:$APP_UID /data /data
 
 # SQLite rewrites a database in a temporary file, for which the small /tmp of a container has no room

@@ -84,6 +84,12 @@ docker run -d --name "$ID-api" --network "$ID-net" --network-alias ninelives-api
 wait_healthy
 pass "healthy with a read-only root filesystem and no capabilities"
 
+FILES="$(docker export "$ID-api" | tar --numeric-owner -tvf - app)"
+if grep -qE '\.(dbg|pdb)$' <<<"$FILES"; then fail "the image has debug symbols"; fi
+# "0/0" from GNU tar, and "0 0 0" from the one of macOS
+if grep -vqE '^[^ ]+ +(0/0|0 +0 +0) ' <<<"$FILES"; then fail "the program can change its own files"; fi
+pass "has only the program and the console, and the program cannot change them"
+
 API="http://$(docker port "$ID-api" 8080/tcp | head -1)"
 AUTH=(-H "X-Api-Key: $API_KEY")
 JSON=(-H "Content-Type: application/json")
