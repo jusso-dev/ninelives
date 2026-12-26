@@ -6,16 +6,41 @@ NineLives integrates bidirectionally with **Microsoft Sentinel**:
 2. **Outbound Sentinel Write-Back**: NineLives posts sanitised Markdown triage summaries as **Sentinel Incident Comments** (`TM-06`) and uploads confirmed malicious/suspicious IoCs as **STIX 2.1 Threat Intelligence Indicators**.
 3. **Tamper-Evident Audit Streaming**: NineLives ships its SHA-256 hash-chained audit ledger (including `chamber.quarantine`, `chamber.quarantine.released`, and `chamber.burn`) into the custom Log Analytics table **`NineLivesAudit_CL`** via an **Azure Monitor Data Collection Rule (DCR)**.
 
-## 1. Prerequisites & Shared Secrets
+## 1. Before you start
 
-Generate strong random credentials and store them in **Azure Key Vault** (never hardcode secrets in ARM templates or Logic App definitions):
+**Azure has to reach NineLives.** The playbooks run in Azure and call `https://soar.example.com`, so that name needs a public DNS entry, port 443 has to be open for the [outbound addresses of Logic Apps](https://learn.microsoft.com/azure/logic-apps/logic-apps-limits-and-config#firewall-ip-configuration) in your region, and the certificate has to come from an authority that Azure trusts. With `CADDY_TLS_DIRECTIVE=` (empty) in `.env`, Caddy gets one from Let's Encrypt. With the `tls internal` of the template, every run of a playbook fails.
+
+**NineLives needs an identity in Azure** to write to Sentinel. On a virtual machine in Azure, that can be its [managed identity](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/overview). Everywhere else, create an app registration:
 
 ```bash
-# Scoped SOAR Automation API key (Security__ApiKeys__0__Secret)
-openssl rand -hex 32
+# Prints appId, password and tenant. The password is shown only once and expires after a year.
+az ad sp create-for-rbac --name NineLives --years 1
 ```
 
-Store it in Azure Key Vault as `ninelives-soar-api-key` and set the same value as `SOAR_API_KEY_SECRET` in NineLives.
+```dotenv
+SENTINEL_TENANT_ID=<tenant>
+SENTINEL_CLIENT_ID=<appId>
+SENTINEL_CLIENT_SECRET=<password>
+# With a managed identity instead: leave all three empty, or set the client ID of a user-assigned one
+SENTINEL_USE_MANAGED_IDENTITY=false
+```
+
+Give it the role for the workspace. For the role assignments on this page, you need to be **Owner** or **User Access Administrator**.
+
+```bash
+# For a managed identity, take its object ID from the page "Identity" of the machine
+ninelives=$(az ad sp show --id <appId> --query id --output tsv)
+workspace=$(az monitor log-analytics workspace show --resource-group rg-sentinel-soc --workspace-name law-sentinel-soc --query id --output tsv)
+
+az role assignment create --role "Microsoft Sentinel Contributor" \
+  --assignee-object-id "$ninelives" --assignee-principal-type ServicePrincipal --scope "$workspace"
+```
+
+**The playbooks need the API key of NineLives.** Generate it with `openssl rand -hex 32`, set it as `SOAR_API_KEY_SECRET` in `.env`, and store the same value in Azure Key Vault, never in a template or a Logic App:
+
+```bash
+az keyvault secret set --vault-name kv-sentinel-soc --name ninelives-soar-api-key --value "<the key>" --output none
+```
 
 ## 2. Deploy the Audit DCR & Custom Table (`NineLivesAudit_CL`)
 
@@ -26,16 +51,30 @@ az deployment group create \
   --resource-group rg-sentinel-soc \
   --template-file deploy/sentinel/NineLives-Audit-DCR.json \
   --parameters WorkspaceName=law-sentinel-soc
+
+# What NineLives has to know, and the rule that it may write to
+az deployment group show --resource-group rg-sentinel-soc --name NineLives-Audit-DCR --query properties.outputs
+
+az role assignment create --role "Monitoring Metrics Publisher" \
+  --assignee-object-id "$ninelives" --assignee-principal-type ServicePrincipal \
+  --scope "$(az deployment group show --resource-group rg-sentinel-soc --name NineLives-Audit-DCR --query properties.outputs.dcrResourceId.value --output tsv)"
 ```
 
-Capture the outputs (`dcrImmutableId`, `dceLogsIngestionEndpoint`, `auditStreamName`) and configure NineLives:
+Complete `.env` with the outputs and the workspace, and start NineLives again with `docker compose up -d`:
 
 ```dotenv
 SENTINEL_ENABLED=true
+SENTINEL_SUBSCRIPTION_ID=<az account show --query id>
+SENTINEL_RESOURCE_GROUP=rg-sentinel-soc
+SENTINEL_WORKSPACE_NAME=law-sentinel-soc
+# dcrImmutableId, dceLogsIngestionEndpoint and auditStreamName
 SENTINEL_DCR_IMMUTABLE_ID=dcr-...
 SENTINEL_DCE_ENDPOINT=https://dce-ninelives-audit-xxxx.australiaeast-1.ingest.monitor.azure.com
 SENTINEL_AUDIT_STREAM_NAME=Custom-NineLivesAudit_CL
+SENTINEL_PUBLIC_PORTAL_BASE_URL=https://soar.example.com
 ```
+
+NineLives sends its ledger every minute. A new role, and the first entries of a new table, can take some minutes. `docker logs ninelives-api` says when Azure refuses something.
 
 ## 3. Deploy Microsoft Sentinel Logic App Playbooks
 
@@ -68,6 +107,21 @@ az deployment group create \
 ```
 
 The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
+
+### Roles for playbooks A and B
+
+Each playbook has an identity of its own. Give both the API key and the incidents:
+
+```bash
+for playbook in NineLives-AutoTriage-Phishing NineLives-Malware-Detonation; do
+  id=$(az deployment group show --resource-group rg-sentinel-soc --name "$playbook" --query properties.outputs.playbookPrincipalId.value --output tsv)
+  az role assignment create --role "Key Vault Secrets User" --assignee-object-id "$id" --assignee-principal-type ServicePrincipal \
+    --scope "$(az keyvault show --name kv-sentinel-soc --query id --output tsv)"
+  az role assignment create --role "Microsoft Sentinel Responder" --assignee-object-id "$id" --assignee-principal-type ServicePrincipal --scope "$workspace"
+done
+```
+
+The first line works when the vault has the permission model *Azure role-based access control*. For one with access policies, use `az keyvault set-policy --name kv-sentinel-soc --object-id "$id" --secret-permissions get`.
 
 ### Playbook C: Emails That Users Report (`NineLives-Reported-Email.json`)
 When somebody chooses **Report** in Outlook, Exchange Online can send the untouched message to a **reporting mailbox** of yours. This playbook checks that mailbox every five minutes, sends each report to NineLives for a full analysis (sender checks, attachments, QR codes and links), and marks it with a category such as **NineLives: Malicious**. The case is named after the reported email, and its history names who reported it.
@@ -154,7 +208,9 @@ A deployed playbook does nothing until Sentinel may run it and a rule calls it:
 2. **Rule:** Under **Automation**, create an automation rule with the trigger *When incident is created* for playbook A, or *When alert is created* for playbook B. Limit it to the analytics rules that should be triaged, and choose the action **Run playbook**.
 3. **Test:** Run playbook A by hand on one incident, and check that the comment of NineLives arrives.
 
-## 4. Required Azure RBAC & Managed Identity Permissions
+## 4. What each identity may do
+
+The steps above have assigned all of these. This is for whoever has to approve them.
 
 All Logic Apps use **System-Assigned Managed Identities** with `secureData` masking enabled. NineLives supports either **Azure Managed Identity** (`SENTINEL_USE_MANAGED_IDENTITY=true`) or an **Entra ID App Registration** (`SENTINEL_TENANT_ID`, `SENTINEL_CLIENT_ID`, `SENTINEL_CLIENT_SECRET`).
 
