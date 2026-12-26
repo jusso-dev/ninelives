@@ -636,11 +636,25 @@ public sealed class EmailAnalysisTests
         Assert.DoesNotContain(found, value => value.EndsWith("@contoso.com", StringComparison.Ordinal) || value == "contoso.com" || value.Contains("4240595624@", StringComparison.Ordinal));
     }
 
+    /// <summary>These find the same message in other mailboxes. An identifier that no server would write is none.</summary>
+    [Theory]
+    [InlineData("<a.b=c@mail.example.org>", "<a.b=c@mail.example.org>")]
+    [InlineData("  <a@mail.example.org> (added by relay)", "<a@mail.example.org>")]
+    [InlineData("a@mail.example.org", null)]
+    [InlineData("<a b@mail.example.org>", null)]
+    public void MessageIdAndSender_AreKept(string header, string? expected)
+    {
+        var email = Read($"Message-ID: {header}\r\n{Message("Plan", "text/plain")}").Email!;
+
+        Assert.Equal((expected, "ana@contoso.example", (bool?)null), (email.MessageId, email.SenderAddress, email.IsForward));
+        Assert.Null(Read($"Message-ID: <{new string('a', 1000)}>\r\n{Message("Plan", "text/plain")}").Email!.MessageId);
+    }
+
     /// <summary>What a style hides from the reader is no way to hide the forward from the check.</summary>
     [Fact]
     public void ForwardThatAStyleHides_IsFound() =>
         Assert.Contains(
-            Read(Message("<div style='display:none'><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Subject:</b> Payroll</div>", "text/html").Replace("Subject: ", "Subject: FW: ", StringComparison.Ordinal)).Findings,
+            Read(Message("<div style='display:none'><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Subject:</b> Payroll</div>", "text/html").Replace("Subject: ", "Subject: FW: ", StringComparison.Ordinal)) is { Email.IsForward: true } forward ? forward.Findings : [],
             f => f.Contains("The email is a forward.", StringComparison.Ordinal));
 
     /// <summary>Templates bring a long style, and a forward to a whole team has a long list between the sender and the subject.</summary>

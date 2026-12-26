@@ -164,7 +164,8 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
         }
 
-        if (steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen) ?? FindOriginalSender(email.Header("Subject"), shown[..Math.Min(shown.Length, MaxSeen)]), null) is { } original)
+        var originalSender = steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen) ?? FindOriginalSender(email.Header("Subject"), shown[..Math.Min(shown.Length, MaxSeen)]), null);
+        if (originalSender is { } original)
         {
             // Someone who reports an email this way passes every check
             findings.Add($"The email is a forward. The checks are about {(sender.Address.Length > 0 ? ArchiveInspector.Printable(sender.Address) : "whoever sent it on")}, not about the original sender{(original.Length > 0 ? $" '{original}'" : string.Empty)}, so a forged one {AnalysisGap.Marker}. Ask for the original as an attachment.");
@@ -330,6 +331,9 @@ public sealed partial class StaticArtifactAnalyzer
                 Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter), null),
                 IsFromColleague = isFromUs ? true : null,
                 HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
+                MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,
+                SenderAddress = sender.Address.Length > 0 ? sender.Address : null,
+                IsForward = originalSender is null ? null : true,
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
@@ -747,6 +751,10 @@ public sealed partial class StaticArtifactAnalyzer
             ? (string.Empty, EmailAddress().Match(header).Value)
             : (header[..open].Trim(' ', '"'), EmailAddress().Match(header, open).Value);
     }
+
+    /// <summary>RFC 5322 has angle brackets around it, and 998 is the length of a line.</summary>
+    [GeneratedRegex(@"<[^<>\s]{1,996}>", RegexOptions.CultureInvariant)]
+    private static partial Regex MessageId();
 
     private static string DomainOf(string address) => address[(address.LastIndexOf('@') + 1)..].ToLowerInvariant();
 

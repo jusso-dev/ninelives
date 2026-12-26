@@ -15,6 +15,7 @@ internal static class OutlookMessage
     private const string SenderSmtpAddress = "5D01";
     private const string PlainBody = "1000";
     private const string RichBody = "1009";
+    private const string MessageId = "1035";
     private const string HtmlBody = "1013";
     private const string AttachmentData = "3701";
     private const string AttachmentShortName = "3704";
@@ -58,6 +59,7 @@ internal static class OutlookMessage
         var address = Text(message, SenderSmtpAddress) is { Length: > 0 } smtp ? smtp : Text(message, SenderAddress);
         AddMissing("From", address.Contains('@') ? $"\"{Text(message, SenderName)}\" <{address}>" : Text(message, SenderName));
         AddMissing("Subject", Text(message, Subject));
+        AddMissing("Message-ID", Text(message, MessageId));
 
         var text = Text(message, PlainBody);
         var html = Binary(message, HtmlBody) is { } bytes ? Decode(bytes) : Text(message, HtmlBody);

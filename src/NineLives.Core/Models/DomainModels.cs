@@ -358,6 +358,15 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
 
     /// <summary>True when the receiving server found that it comes from the organisation. Null when that is not certain.</summary>
     public bool? IsFromColleague { get; init; }
+
+    /// <summary>What the first server called this message. All of its recipients have the same, and its sender can choose it.</summary>
+    public string? MessageId { get; init; }
+
+    /// <summary>The address in <see cref="From"/>, without the name.</summary>
+    public string? SenderAddress { get; init; }
+
+    /// <summary>True when somebody sent another email on in the text of this one, so that its own sender is not the suspect.</summary>
+    public bool? IsForward { get; init; }
 }
 
 public sealed record CyberbroEngineResult(

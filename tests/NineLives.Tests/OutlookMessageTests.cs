@@ -22,6 +22,7 @@ public sealed class OutlookMessageTests
         Text("001A", "IPM.Note"),
         Text("0037", "Your account is limited"),
         Text("007D", "Authentication-Results: spf=fail (sender IP is 203.0.113.9); dmarc=fail\r\nFrom: \"PayPal Support\" <support@paypal.com>\r\nTo: ana@contoso.com\r\n"),
+        Text("1035", "<1@paypal.com>"),
         new("__substg1.0_10090102", Compress(RichBody)),
         new("__attach_version1.0_#00000000", Children: [Text("3707", "invoice.pdf.js"), new("__substg1.0_37010102", Encoding.UTF8.GetBytes(Dropper))])
     ];
@@ -32,7 +33,7 @@ public sealed class OutlookMessageTests
         var result = Analyzer.Analyze("report.msg", Write(Phish));
 
         Assert.Equal(("Outlook Email Message", ThreatVerdict.Malicious), (result.DetectedFileType, result.Verdict));
-        Assert.Equal(new EmailSummary("\"PayPal Support\" <support@paypal.com>", null, "Your account is limited", "spf=fail dmarc=fail") { Text = "https://www.paypal.com/ Grüße {x}" }, result.Email);
+        Assert.Equal(new EmailSummary("\"PayPal Support\" <support@paypal.com>", null, "Your account is limited", "spf=fail dmarc=fail") { Text = "https://www.paypal.com/ Grüße {x}", MessageId = "<1@paypal.com>", SenderAddress = "support@paypal.com" }, result.Email);
         Assert.Equal(["NL-MAIL-001", "NL-MAIL-003", "NL-MAIL-005"], result.MatchedRules.Select(r => r.RuleId));
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://paypal-login.invalid/verify?a=1&b=2");
         Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("ignored") || i.Value.Contains("contoso"));
