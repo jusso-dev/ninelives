@@ -2,81 +2,40 @@
 aside: false
 ---
 
-# Roles & RBAC Governance Matrix
+# Roles
 
-NineLives enforces least-privilege access control across **five built-in roles** (`NineLivesRoles`) and **22 granular permissions** (`NineLivesPermissions`) evaluated consistently across both the web control plane UI and every backend Minimal API endpoint.
+Five roles decide who may do what. They combine **22 granular permissions**. The console only shows what your role can use, and the server checks every request again, so a hidden button is a convenience and not the protection.
 
-## Interactive Role Permission Matrix
+## Which role does somebody need?
 
-Filter by permission name, API endpoint, capability keyword, or click any role button below to isolate its exact permissions. Click any role pill in the table header to jump to its exhaustive role guide.
+| Role | App role in Entra ID | Suggested group | Permissions | For |
+| :--- | :--- | :--- | :---: | :--- |
+| **[SocViewer](/roles/soc-viewer)** | `NineLives.SocViewer` | `SG-NineLives-SocViewer` | **3** | Managers and auditors, who read cases, chambers and the audit ledger. |
+| **[SocAnalyst](/roles/soc-analyst)** | `NineLives.SocAnalyst` | `SG-NineLives-SocAnalyst` | **11** | Analysts, who check emails, files and links, and decide cases. |
+| **[DetonationOperator](/roles/detonation-operator)** | `NineLives.DetonationOperator` | `SG-NineLives-DetonationOperator` | **14** | Analysts who also open links in disposable browsers. |
+| **[SoarAutomation](/roles/soar-automation)** | `NineLives.SoarAutomation` | *API key* | **13** | Playbooks and scripts. It can start a browser, but not look into one. |
+| **[PlatformAdmin](/roles/platform-admin)** | `NineLives.PlatformAdmin` | `SG-NineLives-PlatformAdmin` | **22** | Whoever runs NineLives, or has to stop something for everybody. |
+
+Somebody with several roles has the permissions of all of them.
+
+## What each role may do
+
+Search for a permission or an endpoint, or choose a role to see only its permissions.
 
 <RolePermissionMatrix />
 
-## Role Summary & Microsoft Entra ID Mapping
+## How somebody gets a role
 
-| Role | Entra ID App Role Value | Recommended Security Group | Permission Count | Primary Responsibility |
-| :--- | :--- | :--- | :---: | :--- |
-| **[SocViewer](/roles/soc-viewer)** | `NineLives.SocViewer` | `SG-NineLives-SocViewer` | **3** | Strict read-only monitoring of cases, chambers, and hash-chained audit ledger. |
-| **[SocAnalyst](/roles/soc-analyst)** | `NineLives.SocAnalyst` | `SG-NineLives-SocAnalyst` | **11** | Case intake, SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artefact triage, CEF export, Sentinel write-back. |
-| **[DetonationOperator](/roles/detonation-operator)** | `NineLives.DetonationOperator` | `SG-NineLives-DetonationOperator` | **14** | All `SocAnalyst` capabilities plus launching, interactively accessing (KasmVNC), and burning ephemeral browser sandboxes. |
-| **[SoarAutomation](/roles/soar-automation)** | `NineLives.SoarAutomation` | *HMAC / Scoped API Key* | **13** | Headless SOAR identity for Microsoft Sentinel incident ingestion, enrichment, and chamber lifecycle—**no interactive KasmVNC access**. |
-| **[PlatformAdmin](/roles/platform-admin)** | `NineLives.PlatformAdmin` | `SG-NineLives-PlatformAdmin` | **22** | Full platform governance: exclusive **Workspace Quarantine / Release**, searchable RBAC Matrix, Sentinel DCR audit shipping, and unrestricted operations. |
+At the sign-in, NineLives reads the groups and roles that Entra ID sends (`Saml2:RoleAttributeNames`) and accepts any of these:
 
-## How Roles Resolve at Sign-In
+1. **A group that you have mapped.** `Saml2:GroupToRoleMap` leads from the object ID or the name of a group to a role.
+2. **An app role of the enterprise application.** `NineLives.SocAnalyst` gives the role `SocAnalyst`. The prefix is `Saml2:AppRolePrefix`.
+3. **The name of a role itself,** such as `SocAnalyst`.
 
-During SAML 2.0 assertion validation (`Saml2ServiceProvider`), NineLives extracts claims from `Saml2:RoleAttributeNames` (`groups`, `roles`, `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, `.../claims/role`, etc.) and evaluates **all three** enterprise patterns:
+Somebody with none of these is refused. Only for local development, `Saml2:RequireMappedRole=false` gives them `Saml2:DefaultRole` instead, which is `SocViewer`.
 
-1. **Explicit `GroupToRoleMap`**: Maps Microsoft Entra ID Security Group Object GUIDs (e.g., `44444444-4444-4444-4444-444444444444 → PlatformAdmin`) or group names (`SOC-Analysts → SocAnalyst`).
-2. **Entra ID App Roles (`AppRolePrefix`, default `NineLives.`)**: Automatically strips the prefix and maps `NineLives.DetonationOperator → DetonationOperator` (case-insensitive).
-3. **Direct Valid Role Claim**: Maps direct role names matching `NineLivesRoles.All` (e.g., `SocAnalyst`).
+A session keeps its roles until it ends. When somebody loses a role or leaves, [end their sessions](/roles/platform-admin#when-somebody-leaves-or-loses-a-role).
 
-### Multi-Role Union Resolution
-If a user belongs to multiple mapped Entra ID groups or App Roles (for example both `SG-NineLives-SocAnalyst` and `SG-NineLives-PlatformAdmin`), NineLives assigns **all matched roles** and resolves the **deduplicated union** of all their permissions. All active roles appear in the topbar identity pill and Session Account Popover.
+## When something is refused
 
-### Fail-Closed Mode (`Saml2:RequireMappedRole=true`)
-In production, set `Saml2__RequireMappedRole=true`. Any IdP-authenticated user with **zero** matching groups, `NineLives.*` App Roles, or direct role claims is immediately **rejected with HTTP `401 Unauthorized`** (`SamlValidationFailed`) rather than silently falling back to `DefaultRole` (`SocViewer`).
-
-## UI Surface Visibility Matrix by Role
-
-The console only shows what your role can use. The server checks the same permissions again for every request.
-
-| UI Surface / Control | Required Permission | `SocViewer` | `SocAnalyst` | `DetonationOperator` | `SoarAutomation` | `PlatformAdmin` |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Topbar Telemetry (`Audit ledger`, `Chambers`, Account Popover, Sign Out)** | Authenticated | Visible | Visible | Visible | Visible | Visible |
-| **Global `⌘K` Command Palette** *(filtered to allowed items)* | Authenticated | Visible | Visible | Visible | Visible | Visible |
-| **Refresh Button** | Authenticated | Visible | Visible | Visible | Visible | Visible |
-| **Guided Tour & Banner** | `cases:create` or `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
-| **Look Up Indicator** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
-| **Quick Tile: Inspect Suspicious URL** | `cases:create` | Hidden | Visible | Visible | Visible | Visible |
-| **Quick Tile: Scan Suspicious File** | `artifacts:analyze` | Hidden | Visible | Visible | Visible | Visible |
-| **Quick Tile: Manage Detonation Chambers** | `chambers:read` | Visible | Visible | Visible | Visible | Visible |
-| **Threat intelligence and its analyser (`/cyberbro`)** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
-| **Link or text Form** | `cases:create` | Hidden | Visible | Visible | Visible | Visible |
-| **Checkbox: Open in a chamber (inside Triage)** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
-| **Email or file Form (25 MiB)** | `artifacts:analyze` | Hidden | Visible | Visible | Visible | Visible |
-| **Detonation Chambers Table & Status Filter** | `chambers:read` | Visible | Visible | Visible | Visible | Visible |
-| **Kasm CE Browser Profile Launcher Shelf & Open Link in Chamber** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
-| **Case Inspector Action: `Open Isolated`** *(links)* | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
-| **Chamber Row Button: `Open Chamber`** | `chambers:access` | Hidden | Hidden | Visible | **Hidden** | Visible |
-| **Chamber Row Button: `Burn Life`** | `chambers:burn` | Hidden | Hidden | Visible | Visible | Visible |
-| **Admin Workspace Quarantine Bar (`Quarantine All Running`)** | `chambers:quarantine` | Hidden | Hidden | Hidden | Hidden | **Visible** |
-| **Chamber Row Buttons: `Quarantine` & `Release`** | `chambers:quarantine` | Hidden | Hidden | Hidden | Hidden | **Visible** |
-| **Investigation Cases Table, Facet Pills & 4-Tab Case Inspector** | `cases:read` | Visible | Visible | Visible | Visible | Visible |
-| **Case Inspector Action: `Enrich` IoC Pivot & `Open Live Report`** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
-| **Case Inspector Action: `Write Back to Sentinel`** *(when linked)* | `sentinel:writeback` | Hidden | Visible | Visible | Visible | Visible |
-| **Audit Ledger, Expandable Forensic Rows & `Verify Ledger`** | `audit:read` | Visible | Visible | Visible | Visible | Visible |
-| **Audit Ledger Button: `Export CEF`** | `audit:export` | Hidden | Visible | Visible | Hidden | Visible |
-| **Access Control / Enterprise RBAC Matrix Card** | `admin:rbac_read` | Hidden | Hidden | Hidden | Hidden | **Visible** |
-| **System** | `admin:system` | Hidden | Hidden | Hidden | Hidden | **Visible** |
-
-::: tip Defence in Depth
-Hiding UI controls is purely a usability measure. Every single REST API route independently enforces `RequirePermission(...)` on the server and returns **HTTP `403 Forbidden`** with an explicit message (e.g., `Insufficient permissions for role 'SocAnalyst'. Required permission: 'chambers:launch'`) whenever an unauthorised caller invokes it directly.
-:::
-
-## Dive Into Each Role Guide
-
-- **[SocViewer](/roles/soc-viewer)** — Strict read-only auditor / SOC observer
-- **[SocAnalyst](/roles/soc-analyst)** — Tier 1/2 phishing, IoC, CTI, and static malware triage analyst
-- **[DetonationOperator](/roles/detonation-operator)** — Tier 2/3 interactive browser detonation operator
-- **[SoarAutomation](/roles/soar-automation)** — Headless Microsoft Sentinel Logic App & automation workload identity
-- **[PlatformAdmin](/roles/platform-admin)** — Security platform administrator & containment controller
+The answer is `403 Forbidden` and names the permission that is missing, for example `Insufficient permissions for role 'SocAnalyst'. Required permission: 'chambers:launch'`. The audit ledger has an entry `auth.permission.denied`.

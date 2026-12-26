@@ -1,38 +1,36 @@
-# Platform Overview
+# What NineLives does
 
-> ***"Burn a life, not an endpoint."***
+NineLives is for security teams that have to decide, many times a day, whether an email, a file or a link is dangerous. It checks them, says in plain words what speaks against them, opens suspicious pages in a disposable browser, and keeps a record that holds up later. It runs on your own server and works with Microsoft Sentinel, Microsoft Defender and Entra ID.
 
-**NineLives** (`jusso-dev/ninelives`) is a security-first, **.NET 11 Native AOT** Cyber SOAR and ephemeral **Kasm Workspaces Community Edition** browser detonation platform engineered for SOC teams running **Microsoft Sentinel**, **Cyberbro** CTI enrichment, and **Enterprise SAML 2.0 SSO** (Microsoft Entra ID, Okta, Ping, or Authentik/BlakID).
+## From a report to a decision
 
-Instead of SOC analysts clicking suspicious phishing links or inspecting malicious attachments on corporate endpoints—or sharing dirty, persistent sandboxes—NineLives automates pre-flight inspection, enriches indicators of compromise (IoCs) through an air-gapped Cyberbro sidecar, provisions disposable isolated browser sessions streamed over **KasmVNC**, gives **`PlatformAdmin`** immediate workspace quarantine and containment controls, writes findings and STIX 2.1 Threat Intelligence back to Microsoft Sentinel, and **destroys the session** on TTL expiry or a single click (**Burn Life**).
+1. **It comes in.** Somebody reports an email in Outlook, Sentinel raises an incident, or an analyst enters a link or uploads a file. Each becomes a [case](/actions/investigation-cases).
+2. **NineLives checks it.** It reads the [email or file](/actions/artifact-analysis) without running anything, follows [links](/actions/phishing-triage) from the server, and asks [threat intelligence](/actions/live-threat-intel). The case gets a verdict with its reasons, and a list of what nobody has checked.
+3. **An analyst decides.** They see what became of similar cases, who else had [contact](/integrations/defender) with it, and what a colleague has already done.
+4. **Somebody looks at the page, if it has to be seen.** A [chamber](/actions/detonation-chambers) is a browser on another machine that is destroyed afterwards. A password or a download in it harms nobody.
+5. **The result goes where it is needed.** Into the Sentinel incident, into Defender as a block, to the person who reported it as an answer, and into a report for those without access.
 
-## Core Platform Capabilities
+Everything that somebody does is in the [audit ledger](/actions/audit-and-compliance). [Reports](/actions/reports) shows what became of the cases of a month.
 
-| Capability | Summary | Primary Documentation |
-| :--- | :--- | :--- |
-| **Zero-Leak Enterprise SSO Portal** | Unauthenticated visitors see only the Enterprise SSO Gate—all SOC panels, cases, chambers, audit entries, and API routes fail closed (`401`). | [Authentication & Sessions](/getting-started/authentication) |
-| **Five Least-Privilege RBAC Roles** | Granular 19-permission RBAC policy (`SocViewer`, `SocAnalyst`, `DetonationOperator`, `SoarAutomation`, `PlatformAdmin`) mapped from Entra ID App Roles (`NineLives.*`) or Security Group GUIDs. | [Roles & RBAC Matrix](/roles/) |
-| **Threat intelligence (Cyberbro)** | Runs `ghcr.io/stanfrbd/cyberbro` without host ports on two Docker networks: an internal one that only NineLives shares, and one through which it asks the intelligence services, exposing multi-engine CTI lookups and an interactive embedded preview behind NineLives RBAC. | [Live Threat Intel](/actions/live-threat-intel) |
-| **Pre-Flight Link or text** | Automatic IoC extraction & defanging (URL, Domain, IP, SHA-256/SHA-1/MD5, Email, CVE), SSRF-guarded redirect chain following, TLS certificate inspection, and punycode/IDN detection. | [Link or text](/actions/phishing-triage) |
-| **In-Memory Email or file** | Zero-execution file analysis up to **25 MiB**: SHA-256/SHA-1/MD5 hashes, magic-byte type & extension-masquerading detection, Shannon entropy (`>= 7.2`), 29 built-in YARA-style rules (`NL-YARA-001`–`NL-YARA-029`), and IoC carving. | [Static Artefact Analysis](/actions/artifact-analysis) |
-| **Kasm Workspaces CE Detonation Chambers** | One-click and custom-configured disposable browser sandboxes (**Firefox**, **Chromium**, **Tor Browser**) over HTTPS/KasmVNC with short-lived AES-256-GCM access tokens, `forward_auth`, and automatic TTL reaping (`ChamberReaperService`). | [Detonation Chambers](/actions/detonation-chambers) |
-| **PlatformAdmin Workspace Quarantine** | Single-workspace or bulk (`Quarantine All Running`) containment that immediately locks analyst access (`423 Locked` on `/token`, `403 Forbidden` on `/authorize`) while holding the workspace for forensic review, release, or burn. | [Admin Workspace Quarantine](/actions/workspace-quarantine) |
-| **Microsoft Sentinel Bidirectional SOAR** | Logic App playbooks with an API key, replay-protected HMAC-SHA256 webhooks for clients that can sign, sanitised Markdown Incident Comments, STIX 2.1 Threat Intelligence upload, Azure Monitor DCR audit streaming (`NineLivesAudit_CL`), and 6 KQL hunting rules. | [Microsoft Sentinel SOAR](/integrations/sentinel-soar) |
-| **Tamper-Evident Audit Ledger** | Every security-relevant event is SHA-256 hash-chained in SQLite (`EntryHash = SHA256(... | PreviousHash)`), verifiable via UI/API/readiness probe (`/readyz`), and exportable in ArcSight/Sentinel CEF v0. | [Audit & Compliance](/actions/audit-and-compliance) |
-| **Zero-JIT Chiseled Native AOT** | Single native Linux binary compiled with `.NET 11` (`PublishAot=true`, `StripSymbols=true`) running on `runtime-deps:11.0-resolute-chiseled` as non-root `UID 1654` (`read_only: true`, `cap_drop: [ALL]`, zero shell). | [System Architecture](/architecture/overview) |
+## What it is not
 
-## End-to-End Investigation Lifecycle
+- **It does not run files.** It reads them. For the behaviour of a program, you need a sandbox that runs it. NineLives says so in the case when it could not read something.
+- **It does not replace Sentinel or Defender.** It takes work from them and gives results back.
+- **It runs once.** There is one server with one database, and no cluster. See [operations](/getting-started/operations).
 
-1. **Authenticate** via Enterprise SAML 2.0 SSO (Microsoft Entra ID / Authentik) and receive an AES-256-GCM encrypted `__Host-ninelives_session` cookie scoped to your mapped RBAC roles.
-2. **Intake or Ingest** a suspicious alert—either manually through **Link or text** / **Email or file**, or automatically via a **Microsoft Sentinel Logic App**.
-3. **Enrich & Correlate** extracted IoCs against multi-engine threat intelligence in the **Threat intelligence (Cyberbro)** without exposing Cyberbro directly to the network.
-4. **Detonate Safely** inside an ephemeral **Kasm Workspaces CE** browser (**Firefox**, **Chromium**, or **Tor Browser**) streamed via KasmVNC—completely isolated from corporate endpoints and internal networks.
-5. **Contain if Needed**: `PlatformAdmin` can immediately **Quarantine** any suspect workspace (or all active workspaces), locking analyst access while preserving forensic metadata before **Releasing** or **Burning** the chamber.
-6. **Close the Loop**: Inspect full telemetry in the **Case Inspector Drawer**, **Write Back to Sentinel** (Incident Comment + STIX 2.1 TI), **Burn Life** to destroy the sandbox, and verify/export the **SHA-256 Hash-Chained Audit Ledger**.
+## What it is made of
 
-## Next Steps
+| Part | Task |
+| :--- | :--- |
+| NineLives | The console, the API and the checks: one program with an SQLite database, in a container without a shell |
+| [Cyberbro](/actions/live-threat-intel) | Asks threat intelligence services. Only NineLives can reach it. |
+| Kasm Workspaces | Runs the disposable browsers, on a server of its own |
+| Caddy and Squid | What comes in, and what goes out |
 
-- Deploy NineLives locally or in production: **[Quickstart & Deployment](/getting-started/quickstart)**
-- Understand SSO, sessions, and fail-closed access: **[Authentication & Sessions](/getting-started/authentication)**
-- Explore every role and permission: **[Roles & RBAC Matrix](/roles/)**
-- Walk through every screen and action: **[Finding your way in the console](/actions/navigation-and-workspace)**
+[Architecture](/architecture/overview) shows how they are connected, and the [threat model](/architecture/threat-model) what can go wrong and what stops it.
+
+## Next
+
+- [Install it](/getting-started/quickstart), on your computer first
+- [Set up the sign-in](/getting-started/authentication) and decide [who gets which role](/roles/)
+- [Find your way in the console](/actions/navigation-and-workspace)

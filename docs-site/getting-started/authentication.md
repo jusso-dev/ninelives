@@ -1,98 +1,52 @@
-# Authentication, SSO & Session Management
+# Signing in
 
-NineLives enforces a **Zero-Leak Authentication Gate**: unauthenticated visitors receive zero telemetry, zero case or chamber metadata, and HTTP `401 Unauthorized` on every protected API endpoint.
-
-## Zero-Leak Enterprise SSO Portal
-
-When you navigate to NineLives without a valid session cookie, the portal displays only the split-panel **Enterprise SSO Gate** (`#authGate`):
-
-- **Left panel**: High-level platform overview (Isolated Detonation Chambers, Unified Threat Intelligence & Triage, Immutable Hash-Chained Audit Ledger).
-- **Right panel**: Primary **Sign in with SSO** action (`GET /saml/login`) that initiates an SP-initiated SAML 2.0 `AuthnRequest` redirect to your configured Identity Provider (Microsoft Entra ID, Okta, Ping, or Authentik/BlakID).
-- **Nothing else is shown**: the menu, the search and all data stay hidden until you have signed in.
+Without a sign-in, NineLives shows its sign-in page and nothing else. The API answers `401 Unauthorized`, and `/healthz` does not say how many chambers run.
 
 <ScreenshotFigure
   src="/screenshots/01-sso-gate.png"
-  alt="NineLives Zero-Leak Enterprise SSO Portal Gate"
-  title="Zero-Leak Enterprise SSO Portal Gate"
-  caption="Unauthenticated view showing the primary 'Sign in with SSO' CTA. The 'Local Development Bootstrap' form below the divider is only rendered when Security:EnableDevBootstrapAuth=true (strictly disabled in production)."
+  alt="The sign-in page"
+  title="The sign-in page"
+  caption="People sign in with their work account. The form for local development only appears when it is switched on."
   :roles="['Unauthenticated']"
 />
 
-### Zero-Leak Enforcement Guarantees
+## Who signs in how
 
-When unauthenticated:
-- All SOC workspace sections (`soc-workspace`, `triage-card`, `sample-card`, `chambers-card`, `cases-card`, `audit-card`, `rbac-card`) remain hidden in the DOM and contain zero fetched data.
-- `/healthz` reports `activeChambers: 0` to unauthenticated callers to avoid leaking operational volume.
-- Direct requests to `/api/v1/cases`, `/api/v1/chambers`, `/api/v1/audit`, `/api/v1/rbac/me`, `/api/v1/rbac/matrix`, `/cyberbro`, and `/metrics` (unless `RequireAuthForMetrics=false`) fail closed with **HTTP `401 Unauthorized`**.
+| Who | How | In production |
+| :--- | :--- | :---: |
+| People | **Sign In with SSO**, through SAML 2.0 with Entra ID, Okta, Ping, Authentik or another identity provider | **Yes** |
+| Playbooks and scripts | An API key in the header `X-Api-Key`, see [SoarAutomation](/roles/soar-automation) | **Yes** |
+| Clients that can sign a webhook | An HMAC over the request, only for incidents from Sentinel | **Yes** |
+| Developers | A form without a password (`Security__EnableDevBootstrapAuth=true`) | **No** |
 
-## Authentication Methods Supported
+NineLives refuses to start in production when the form for developers is switched on.
 
-NineLives supports **four** distinct authentication mechanisms depending on whether the caller is a human SOC operator, a developer running locally, or a headless SOAR playbook:
+## What happens when somebody signs in
 
-| Auth Method | Target Audience | Credential / Transport | Production Allowed? |
-| :--- | :--- | :--- | :---: |
-| **Enterprise SAML 2.0 SSO** (`SAML2`) | Human SOC users (`SocViewer`, `SocAnalyst`, `DetonationOperator`, `PlatformAdmin`) | SP-initiated SAML 2.0 `AuthnRequest` → `POST /saml/acs` → AES-256-GCM `__Host-ninelives_session` cookie | **Yes (Primary)** |
-| **Sentinel HMAC-SHA256 Webhook** (`SentinelHMAC`) | SOAR clients that can sign (Logic Apps use an API key) | `X-NineLives-Timestamp` + `X-NineLives-Signature: sha256=<hex>` (single-use replay cache) | **Yes** |
-| **Scoped API Keys** (`ApiKey`) | Headless SOAR / automation (`SoarAutomation` or scoped roles) | `X-Api-Key: <secret>` header mapped to `Security:ApiKeys` | **Yes** |
-| **Local Dev Bootstrap** (`DevBootstrap`) | Local workstation development only | `POST /api/v1/auth/dev-login` (email + selectable role) | **No** (`EnableDevBootstrapAuth=false`) |
+1. The browser goes to the identity provider with a request that is valid once. The password, MFA and Conditional Access are its business, and NineLives sees none of them.
+2. The identity provider sends the browser back with a signed answer. NineLives accepts it when:
+   - it is signed with a certificate that you have configured (`Saml2:IdpSigningCertificatesPem`), and not with one that it brings along,
+   - it is meant for this address, belongs to a sign-in that this browser has started, is in time, and was not used before,
+   - it gives the person [a role](/roles/#how-somebody-gets-a-role).
+3. NineLives sets an encrypted cookie that scripts cannot read. The session ends after 8 hours (`Security:SessionTtlMinutes`), whatever the identity provider says. For [PlatformAdmin](/roles/platform-admin) it can be shorter (`Security:AdminSessionTtlMinutes`).
 
-## Enterprise SAML 2.0 Sign-In Flow
+Each sign-in is in the audit ledger as `saml.acs.authenticated`, and each refusal as `saml.acs.rejected` with the reason. [Entra ID and SAML](/integrations/saml-entra-id) explains the setup and what to do when it does not work.
 
-1. Click **Sign in with SSO** (`#samlLoginBtn` → `GET /saml/login`).
-2. NineLives generates a unique `AuthnRequest` ID, records a `saml.authn_request.issued` audit entry, and redirects your browser to `Saml2:IdpSsoUrl`.
-3. Authenticate with your enterprise IdP (including Conditional Access & MFA).
-4. The IdP posts a signed `SAMLResponse` form back to `POST /saml/acs`.
-5. `Saml2ServiceProvider` validates:
-   - Strict XML parsing (`DtdProcessing.Prohibit`, `XmlResolver = null`) blocking XXE / Billion Laughs.
-   - Enveloped XMLDSig RSA-SHA256 signature over canonicalised XML (`xml-exc-c14n#`) verified strictly against pinned `Saml2:IdpSigningCertificatesPem` (blocking XSW 1–8 and rogue `<KeyInfo>` certs).
-   - A `bearer` subject confirmation whose `Recipient` is this service's ACS URL, sent back by the browser that started the sign-in.
-   - `InResponseTo` correlation from the signed part of the response, `Conditions/@NotBefore` / `@NotOnOrAfter` clock skew, `AudienceRestriction`, and single-use `Assertion/@ID` replay cache.
-   - Role resolution via `GroupToRoleMap`, `NineLives.*` App Role prefix, or direct valid role claim.
-6. **Fail-Closed Role Check (`RequireMappedRole=true`)**: If the user has **zero** matching Entra ID groups or App Roles, `/saml/acs` rejects the assertion with **HTTP `401 Unauthorized` (`SamlValidationFailed`)** and logs `saml.acs.rejected` instead of silently granting `DefaultRole`.
-7. On success, NineLives mints an **AES-256-GCM encrypted session token**, sets the `HttpOnly; Secure; SameSite=Lax; Path=/` cookie (`__Host-ninelives_session`), logs `saml.acs.authenticated`, and redirects (`302`) to the SOC Control Plane.
+## See your own session
 
-::: info Session Lifetime vs SAML Assertion Validity
-SAML `Conditions/@NotOnOrAfter` governs only the short assertion validation window (commonly 5 minutes in Microsoft Entra ID and Authentik). Once validated, your authenticated NineLives session uses `Security:SessionTtlMinutes` (default **480 minutes / 8 hours**, clamped between 5 and 1440 minutes).
-:::
-
-## Local Development Bootstrap Sign-In
-
-When running locally with `Security__EnableDevBootstrapAuth=true` (such as via `docker-compose.dev.yml`), the **Local Development Bootstrap** section appears on the auth gate:
-
-1. Enter any **Analyst Email** (e.g. `analyst@ninelives.local`).
-2. Choose an **RBAC Role** from the dropdown (`PlatformAdmin`, `DetonationOperator`, `SocAnalyst`, `SocViewer`, or `SoarAutomation`) to test any role perspective immediately.
-3. Click **Sign In Without a Password** (`POST /api/v1/auth/dev-login`).
-
-Every dev bootstrap login is audited under `auth.dev_login` with `AuthMethod: DevBootstrap`. In production (`EnableDevBootstrapAuth=false`), the UI section is hidden and the API returns `403 Forbidden`.
-
-## Inspecting Your Active Session (Account Popover)
-
-Once signed in, click your identity pill in the top-right navigation bar (e.g., `admin@ninelives.corp.au (PlatformAdmin)`) to open the Okta/Entra-style **Session Account Popover** (`#accountPopover`).
+Choose your address at the top right. It shows how you have signed in, your roles, when the session ends, and what you may do.
 
 <ScreenshotFigure
   src="/screenshots/12-account-popover.png"
-  alt="NineLives Session Account Popover showing identity metadata and granted permissions"
-  title="Session Account Popover — Identity, Session Metadata & Granted Permissions"
-  caption="Clicking the topbar identity pill opens the Session Account Popover showing Display Name, Email, Auth Method, Session ID, Assigned Roles, Session Expiry (UTC), and every resolved granular RBAC permission chip. Press Escape or click outside to dismiss."
+  alt="The account menu with the roles and permissions of the session"
+  title="Your session"
+  caption="Your roles, the end of the session, and what you may do."
   :roles="['All Authenticated']"
 />
 
-The popover displays live data from `GET /api/v1/auth/status` (and is also queryable via `GET /api/v1/rbac/me`):
-- **Display Name & Email**
-- **Auth Method** (`SAML2`, `DevBootstrap`, `ApiKey`, etc.)
-- **Session ID** (e.g. `sess-...` or `dev-...`)
-- **Roles** (all resolved roles—including multi-group union roles such as `SocAnalyst, PlatformAdmin`)
-- **Expires (UTC)** (exact session cookie expiration timestamp)
-- **Granted Permissions** (sorted list of every permission active for your session)
+## Signing out
 
-## Signing Out & Immediate Session Lockout
-
-Click **Sign Out** (`#logoutBtn`) in the top-right corner at any time to terminate your session:
-
-1. Calls `POST /api/v1/auth/logout` with the `X-Requested-With: NineLives` CSRF header.
-2. Deletes the `__Host-ninelives_session` cookie server-side and appends an `auth.logout` entry to the SHA-256 audit ledger.
-3. Clears **all** in-memory client state (cached cases, chambers, audit rows, RBAC matrix, active drawer/modals, the embedded analyser, and filter inputs).
-4. Immediately returns the browser to the Zero-Leak SSO Gate; subsequent API requests return `401 Unauthorized`.
+**Sign Out** ends the session on the server, and clears what the browser has loaded and any text that you have not saved. When a session ends by itself, for example after 8 hours, that text stays in the tab until you have signed in again.
 
 ### At the identity provider, too
 
@@ -100,9 +54,10 @@ Signing out of NineLives does not sign you out of Microsoft or another identity 
 
 It also works the other way round. When someone signs out at the identity provider, it calls `/saml/slo` (alias `/api/auth/saml/slo`), and NineLives ends the sessions that began with that sign-in. For this, register the address as **Logout URL**. The request names the session by its `SessionIndex`, which nobody else knows, so it needs no signature, and it also works when the browser sends no cookie with it.
 
-## CSRF Protection on Cookie-Authenticated Actions (`TM-04`)
+## Requests from other websites
 
-All cookie-authenticated state-changing API requests (`POST`, `PUT`, `PATCH`, `DELETE`) are protected by `CsrfOriginValidationMiddleware`:
-- A request needs one proof that it comes from the console itself: the header **`X-Requested-With: NineLives`** (which the console always sends, and which a browser lets another site send only after asking the server), `Sec-Fetch-Site: same-origin`, or an `Origin` that matches the address of the server.
-- Everything else is rejected with **HTTP `403 Forbidden` (`CsrfValidationFailed`)**. `Referer` is not used.
-- SAML ACS (`POST /saml/acs`) and HMAC/API-key-authenticated automation endpoints are explicitly exempted from cookie CSRF checks.
+A page that you visit must not be able to act in your name. So a request that changes something needs a proof that it comes from the console: the header `X-Requested-With: NineLives`, `Sec-Fetch-Site: same-origin`, or an `Origin` with the address of the server. Without one, the answer is `403 Forbidden` (`CsrfValidationFailed`). This does not apply to requests with an API key or a signature.
+
+## Development without an identity provider
+
+With `Security__EnableDevBootstrapAuth=true`, for example in `docker-compose.dev.yml`, the sign-in page also has a form for an address and a role. **Sign In Without a Password** signs you in as that role, which is recorded as `auth.dev_login`.

@@ -1,4 +1,4 @@
-# SocAnalyst Role Guide (Triage, CTI & Artefacts)
+# SocAnalyst
 
 <RoleBadges
   :roles="['SocAnalyst']"
@@ -6,67 +6,28 @@
   label="Role:"
 />
 
-**`SocAnalyst`** (Entra ID App Role: `NineLives.SocAnalyst` · Recommended Security Group: `SG-NineLives-SocAnalyst`) is designed for Tier 1 and Tier 2 SOC analysts performing phishing triage, observable threat intelligence enrichment (Cyberbro), in-memory static malware analysis, CEF audit export, and Microsoft Sentinel incident write-back—**without** the ability to launch, interactively open, quarantine, or burn remote browser detonation chambers.
-
-## Workspace Screenshot (`SocAnalyst`)
+For everybody who works through cases: reported emails, alerts from Microsoft Sentinel, and links or files that somebody asks about.
 
 <ScreenshotFigure
   src="/screenshots/10-role-soc-analyst.png"
-  alt="NineLives SOC Console rendered for a SocAnalyst user"
-  title="The console for a SocAnalyst"
-  caption="SocAnalyst has full access to triage, threat intelligence, and the export of the ledger. The controls that start or quarantine a chamber, and the access control, are not there."
+  alt="The console of a SocAnalyst"
+  title="The console of a SocAnalyst"
+  caption="Triage and threat intelligence are there. Starting a chamber and the administration are not."
   :roles="['SocAnalyst']"
 />
 
-## Granted Permissions (11 of 22)
+## A shift
 
-Includes all **3** `SocViewer` permissions (`cases:read`, `chambers:read`, `audit:read`) plus **8** active analyst permissions:
+1. **Start with the overview.** It has what others have changed in your cases, your own cases, and the unassigned ones with the highest risk first. For the notes of the shift before, choose **Changed in the last 12 hours** in the [queue](/actions/investigation-cases).
+2. **Take a case** with **Take Case**. A colleague sees at once that it is yours. A lead can give several cases to somebody with the boxes in front of them.
+3. **Read why it has its verdict.** The case says what speaks against it, in plain words, and what nobody has checked. **Seen before** shows what became of other cases with the same file, link or email.
+4. **Check more, if you need to.** **Inspect** follows a link from the server, **Enrich** asks [threat intelligence](/actions/live-threat-intel), and [Defender](/integrations/defender) tells who else had contact with it.
+5. **Close it** with a classification and what you have found. The form offers to close other reports of the same email along with it.
+6. **Answer the person who reported it.** The case has a draft. For an alert from Sentinel, **Write Back to Sentinel** adds a summary to the incident.
 
-| Permission | What It Unlocks |
-| :--- | :--- |
-| `cases:create` | Create new investigation cases via **Link or text** (`POST /api/v1/cases` without chamber launch) and run the **Interactive Guided Demo**. |
-| `cases:update` | Take, assign and close cases, change their severity and add notes (`PATCH /api/v1/cases/{caseId}`). |
-| `inspect:url` | Run SSRF-guarded pre-flight URL redirect-chain, DNS, TLS certificate, and punycode inspection (`POST /api/v1/inspect/url` or inline during case creation). |
-| `enrich:cyberbro` | Submit observables in the **Threat intelligence**, click quick sample chips, pivot from extracted case IoCs (`Enrich`), and open the RBAC-gated embedded `/cyberbro` live workbench & history. |
-| `artifacts:analyze` | Upload files up to **25 MiB** in **Email or file** for in-memory SHA-256/SHA-1/MD5 hashing, magic-byte & extension-masquerading checks, Shannon entropy scoring, 29 YARA-style heuristic rules, IoC carving, and optional Cyberbro hash lookup. |
-| `defender:hunt` | Search Defender XDR for who already met a case's indicators (`POST /api/v1/cases/{caseId}/defender/hunt`), and for copies of its emails (`POST /api/v1/cases/{caseId}/defender/emails`). |
-| `audit:export` | Click **Export CEF** (`GET /api/v1/audit/export/cef`) in the Audit Ledger to download ArcSight/Sentinel CEF v0 formatted audit records. |
-| `sentinel:writeback` | Click **Write Back to Sentinel** inside the Case Inspector Drawer (for Sentinel-linked cases) to post sanitised Markdown triage comments and push confirmed STIX 2.1 Threat Intelligence indicators. |
+New evidence comes in through [Triage](/actions/phishing-triage): **Check Email or File**, or **Check Link or Text**. Each becomes a case. Files are read in memory and not kept.
 
-## Complete List of Allowed User Actions
+## What you cannot do
 
-In addition to every [`SocViewer`](/roles/soc-viewer) read-only action, `SocAnalyst` can perform:
-
-1. **Interactive Guided Demo**
-   - Click **Guided Tour** (`#startDemoBtn`) in the workspace header or launch it via `⌘K` to step through sample IoC triage, live preview launch, and audit verification.
-2. **Threat intelligence**
-   - Enter an indicator and click **Look Up**. **Open Here**, **History** and **New Tab** open the full analyser.
-   - Paste raw observables (IPs, domains, URLs, SHA-256 hashes, CVEs) or click sample chips (`1.1.1.1`, `8.8.8.8`, `hxxps://example[.]com/oauth`, `CVE-2026-1337`) and submit **Look Up**.
-   - In the **Case Inspector Drawer**, click **Enrich** next to an indicator to add the answers to the case, or **Open Live Threat Intel Report** to see the full report.
-3. **Link or text**
-   - Enter Case Title, optional Target URL, and Raw Threat Text / Defanged IoCs / Email Headers.
-   - Toggle **Open the links** and **Look up in threat intelligence** (`Open in a chamber` is hidden and blocked server-side).
-   - Submit **Create Case**, inspect the resulting Verdict Card, click **Open Case**, or open **Raw Result (JSON)** to copy it.
-4. **Static Malware Email or file**
-   - Select any suspicious file up to 25 MiB (`#sampleFile`), toggle **Look up file hashes and email links in threat intelligence**, and click **Check File**.
-   - Review the in-memory Verdict Card (Risk Score, detected file type, Shannon entropy, matched YARA rule count, carved IoCs) and copy the full JSON output.
-5. **Microsoft Sentinel Write-Back & CEF Export**
-   - Open any Sentinel-ingested case in the **Case Inspector Drawer** and click **Write Back to Sentinel**.
-   - Click **Export CEF** in the **Audit Ledger** toolbar for offline SIEM archival or incident tickets.
-
-## Explicitly Blocked Actions (HTTP `403 Forbidden`)
-
-Separation of duties prevents `SocAnalyst` from provisioning or entering live detonation chambers or modifying platform containment/governance:
-
-| Blocked Capability | Blocked Endpoint(s) | Server Response |
-| :--- | :--- | :--- |
-| Launching a chamber (standalone or via case triage) | `POST /api/v1/chambers/launch`, `POST /api/v1/cases` (`launchDetonationChamber: true`) | `403 Forbidden` |
-| Minting chamber tokens or connecting to KasmVNC | `POST /api/v1/chambers/{id}/token`, `GET /api/v1/chambers/{id}/authorize` | `403 Forbidden` |
-| Burning a detonation chamber | `POST /api/v1/chambers/{id}/burn` | `403 Forbidden` |
-| Quarantining or releasing workspaces | `POST /api/v1/chambers/{id}/quarantine`, `/{id}/release` | `403 Forbidden` |
-| Direct Sentinel incident ingestion | `POST /api/v1/sentinel/incidents/ingest` *(unless HMAC-signed)* | `403 Forbidden` |
-| Viewing RBAC Matrix or DCR audit shipping | `GET /api/v1/rbac/matrix`, `POST /api/v1/audit/ship-sentinel` | `403 Forbidden` |
-
-::: tip Escalating to Interactive Detonation
-When a `SocAnalyst` confirms a suspicious phishing lure needs interactive browsing (e.g., to inspect multi-step OAuth consent or dynamic JavaScript), they create the case and hand off the Case ID to a [`DetonationOperator`](/roles/detonation-operator) (or `PlatformAdmin`) to provision and detonate a disposable Kasm CE browser chamber.
-:::
+- **Open a link in a disposable browser.** When only the page itself can tell, for example behind a sign-in form, ask a [DetonationOperator](/roles/detonation-operator). They find the link in your case and start from there.
+- **Block something for everybody, or remove emails.** This needs a [PlatformAdmin](/roles/platform-admin).

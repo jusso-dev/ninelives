@@ -1,4 +1,4 @@
-# SoarAutomation Role Guide (Headless SOAR)
+# SoarAutomation
 
 <RoleBadges
   :roles="['SoarAutomation']"
@@ -6,13 +6,13 @@
   label="Role:"
 />
 
-**`SoarAutomation`** (Entra ID App Role: `NineLives.SoarAutomation`) is a dedicated **headless workload identity** engineered for **Microsoft Sentinel Logic Apps** and automated SOAR pipelines.
+For playbooks and scripts, not for people. It can take in incidents, check files and links, work on cases, and start and burn chambers.
 
-It can ingest Sentinel incidents, create cases, run phishing URL inspection, enrich IoCs through Cyberbro, analyse artefacts, provision and burn ephemeral detonation chambers, and write findings + STIX 2.1 indicators back to Sentinel—while **intentionally omitting** interactive KasmVNC browser access (`chambers:access`), CEF export (`audit:export`), workspace quarantine (`chambers:quarantine`), and RBAC/DCR admin controls.
+It cannot look into a chamber. A stolen API key must not lead into a browser that somebody is working in, so only a [DetonationOperator](/roles/detonation-operator) or a [PlatformAdmin](/roles/platform-admin) can open one. It cannot export the ledger, quarantine a chamber, or do anything else that belongs to an administrator either.
 
-## What Uses This Role
+## What uses this role
 
-Three playbooks come with NineLives, and all three use this role. [Sentinel & SOAR](/integrations/sentinel-soar) explains how to install them:
+Three playbooks come with NineLives. [Sentinel & SOAR](/integrations/sentinel-soar) explains how to install them:
 
 | Playbook | Starts | Calls |
 | :--- | :--- | :--- |
@@ -20,45 +20,11 @@ Three playbooks come with NineLives, and all three use this role. [Sentinel & SO
 | `NineLives-Malware-Detonation` | For a Sentinel alert | `sentinel/incidents/ingest` |
 | `NineLives-Reported-Email` | Every few minutes, for emails that people reported in Outlook | `artifacts/analyze` |
 
-## Why `chambers:access` Is Intentionally Omitted
+[The API](/reference/api) has everything else that a script can do.
 
-::: important Least-Privilege Design Principle
-An automated SOAR playbook or compromised Logic App API key should **never** be able to mint interactive KasmVNC session tokens (`POST /api/v1/chambers/{id}/token`) or pass browser `forward_auth` (`GET /api/v1/chambers/{id}/authorize`). `SoarAutomation` can pre-stage a disposable chamber (`chambers:launch`) and clean it up (`chambers:burn`), while only a SAML-authenticated human [`DetonationOperator`](/roles/detonation-operator) or [`PlatformAdmin`](/roles/platform-admin) can interactively connect to the live browser stream.
-:::
+## Sign in with an API key
 
-## Granted Permissions (13 of 22)
-
-| Permission | Automated SOAR Purpose |
-| :--- | :--- |
-| `sentinel:ingest` | Invoke `POST /api/v1/sentinel/incidents/ingest` (in addition to or paired with HMAC-SHA256 webhook verification). |
-| `sentinel:writeback` | Post sanitised Markdown triage comments and STIX 2.1 Threat Intelligence indicators back to Microsoft Sentinel. |
-| `cases:read`, `cases:create`, `cases:update` | Create and query cases, and assign, annotate or close them. |
-| `defender:hunt` | Search Defender XDR for who already met a case's indicators, and for copies of its emails. |
-| `inspect:url` | Execute automated SSRF-guarded URL redirect & TLS pre-flight inspection on Sentinel URL entities. |
-| `enrich:cyberbro` | Submit extracted incident IoCs to the internal Cyberbro CTI engine. |
-| `artifacts:analyze` | Run in-memory static analysis on suspicious attachments forwarded by playbooks. |
-| `chambers:read`, `chambers:launch`, `chambers:burn` | Pre-provision ephemeral browser chambers for high-severity incidents and tear them down programmatically. |
-| `audit:read` | Verify audit chain health and scrape Prometheus `/metrics`. |
-
-## Authentication Modes for `SoarAutomation`
-
-`SoarAutomation` workloads authenticate in one of two ways. Use one of them. With a valid API key, the signature is not checked, so sending both does not make a request safer:
-
-### 1. Timestamped HMAC-SHA256 Webhook Signatures (clients that can sign)
-Logic Apps has no HMAC function, so the shipped playbooks use the API key below. Signed calls to `POST /api/v1/sentinel/incidents/ingest` include:
-- `X-NineLives-Timestamp`: Unix epoch seconds or ISO-8601 UTC timestamp (enforced within a ±5-minute clock skew window).
-- `X-NineLives-Signature`: `sha256=<64-char-lowercase-hex>` computed as `HMAC-SHA256(Sentinel:WebhookHmacSecret, "{timestamp}.{rawRequestBody}")`.
-
-NineLives validates signatures in constant time (`CryptographicOperations.FixedTimeEquals`) and caches every accepted signature/nonce in a **single-use replay cache (`TM-05`)**. Replaying the identical request even 1 second later is rejected with **HTTP `401 Unauthorized`**.
-
-When authenticated solely via valid HMAC, NineLives synthesises an audited principal:
-- `Subject`: `sentinel-playbook`
-- `Email`: `sentinel-soar@azure.local`
-- `Roles`: `["SoarAutomation"]`
-- `AuthMethod`: `SentinelHMAC`
-
-### 2. Scoped API Key (`X-Api-Key`, used by the Sentinel playbooks)
-Configure scoped automation keys in `Security:ApiKeys` (stored in Azure Key Vault):
+The playbooks use this. Give each of them a key of its own, so that the ledger tells them apart and you can [replace one](/getting-started/operations#rotating-secrets) without the others:
 
 ```json
 {
@@ -66,7 +32,7 @@ Configure scoped automation keys in `Security:ApiKeys` (stored in Azure Key Vaul
     "ApiKeys": [
       {
         "Name": "sentinel-soar-playbook",
-        "Secret": "<32-byte-random-hex-from-key-vault>",
+        "Secret": "<at least 24 random characters>",
         "Roles": ["SoarAutomation"]
       }
     ]
@@ -74,7 +40,18 @@ Configure scoped automation keys in `Security:ApiKeys` (stored in Azure Key Vaul
 }
 ```
 
-Pass the key via the `X-Api-Key` header on any permitted REST endpoint (no CSRF cookie check is required for API-key-authenticated requests).
+Send it as the header `X-Api-Key`. In the ledger and in the history of a case, the playbook is `sentinel-soar-playbook@automation.ninelives.local`.
+
+## Or sign a request
+
+Clients that can compute an HMAC can sign calls to `POST /api/v1/sentinel/incidents/ingest` instead. Logic Apps cannot, so the playbooks use a key. A signed request has two headers:
+
+- `X-NineLives-Timestamp`: the time, as seconds since 1970 or as `2026-12-31T08:00:00Z`. It may be 5 minutes off at most.
+- `X-NineLives-Signature`: `sha256=` and 64 small hexadecimal digits, the `HMAC-SHA256` of `{timestamp}.{body}` with `Sentinel:WebhookHmacSecret` as the key.
+
+Each signature works once, so a request that somebody has recorded cannot be sent again. In the ledger, the caller is `sentinel-soar@azure.local`.
+
+Use one of the two ways. With a valid API key, the signature is not checked, so sending both does not make a request safer.
 
 ## Example: Send an Email as It Is
 
@@ -100,14 +77,3 @@ curl -sS -X POST "https://soar.example.com/api/v1/sentinel/incidents/ingest" \
   -H "X-NineLives-Signature: ${SIG}" \
   -d "$BODY" | jq
 ```
-
-## Explicitly Blocked Actions (HTTP `403 Forbidden`)
-
-| Blocked Capability | Blocked Endpoint(s) | Reason |
-| :--- | :--- | :--- |
-| Interactive browser access | `POST /api/v1/chambers/{id}/token`, `GET /api/v1/chambers/{id}/authorize` | Headless workloads must never access interactive KasmVNC sessions. |
-| Workspace quarantine & release | `POST /api/v1/chambers/{id}/quarantine`, `/{id}/release` | Containment holds are exclusive to `PlatformAdmin`. |
-| CEF audit export | `GET /api/v1/audit/export/cef` | Audit exports are restricted to human analysts/admins. |
-| RBAC matrix & DCR audit shipping | `GET /api/v1/rbac/matrix`, `POST /api/v1/audit/ship-sentinel` | Platform governance is exclusive to `PlatformAdmin`. |
-
-See the **[Microsoft Sentinel SOAR Integration Guide](/integrations/sentinel-soar)** for deployable Logic App ARM templates (`NineLives-AutoTriage-Phishing.json`, `NineLives-Malware-Detonation.json`) and Managed Identity RBAC setup.
