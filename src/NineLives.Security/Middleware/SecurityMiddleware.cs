@@ -22,6 +22,9 @@ public static class NineLivesAuthKeys
     public const string ClientIp = "NineLives.ClientIp";
     public const string IsMonitoring = "NineLives.IsMonitoring";
     public const string ApiKeyHeaderName = "X-Api-Key";
+
+    /// <summary>For whom a page was drawn, escaped like a part of an address.</summary>
+    public const string PersonHeaderName = "X-NineLives-Person";
     public const string ChamberTokenHeaderName = "X-NineLives-Chamber-Token";
     public const string SentinelSignatureHeaderName = "X-NineLives-Signature";
     public const string SentinelTimestampHeaderName = "X-NineLives-Timestamp";
@@ -363,6 +366,14 @@ public sealed class NineLivesAuthMiddleware
                     SecurityLogMessages.InvalidApiKeyAttempt(_logger, clientIp);
                 }
             }
+        }
+
+        // All tabs of a browser share one session. Whoever has signed in with another account in one of them would act with it
+        // in the others as well, which still show the first name.
+        if (principal is not null && context.Request.Headers.TryGetValue(NineLivesAuthKeys.PersonHeaderName, out var person) &&
+            !string.Equals(Uri.UnescapeDataString(person.ToString()), principal.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            return ExceptionHandlingMiddleware.RefuseAsync(context, StatusCodes.Status409Conflict, "SessionChanged", $"This browser is now signed in as {principal.Email}. Nothing was changed.");
         }
 
         if (principal is not null)

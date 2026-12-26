@@ -122,6 +122,7 @@ public static partial class NineLivesEndpoints
             string? closedBefore,
             int? limit,
             int? offset,
+            bool? onePerEmail,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -130,7 +131,7 @@ public static partial class NineLivesEndpoints
             }
 
             return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore) is { } query
-                ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0 }, ct))
+                ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true }, ct))
                 : UnknownFilter();
         });
 

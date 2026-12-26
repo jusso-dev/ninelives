@@ -698,6 +698,27 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 
+    /// <summary>Forty reports of one email must not push another one off the overview, in which somebody has entered a password.</summary>
+    [Fact]
+    public async Task OnePerEmail_LeavesRoomForEverythingElse()
+    {
+        for (var i = 0; i < 8; i++)
+        {
+            await SeedAsync("Reported email: Your plan", risk: 50 + i);
+        }
+
+        var asked = await SeedAsync("Reported email: Your plan", risk: 20);
+        await Store.UpdateCaseAsync(asked, c => c with { Reporter = new CaseReporter("Bo", false, "Is this real?") });
+        var (other, first, second) = (await SeedAsync("Reported email: Your bill", risk: 10), await SeedAsync("Incident", risk: 5), await SeedAsync("Incident", risk: 4));
+
+        var page = await Store.QueryCasesAsync(new CaseQuery([CaseStatus.Open], MostUrgentFirst: true, Limit: 6) { OnePerEmail = true });
+
+        Assert.Equal(12, page.Total);
+        Assert.Equal([57, 20, 10, 5, 4], page.Cases.Select(c => c.RiskScore));
+        Assert.Equal([asked, other, first, second], page.Cases.Skip(1).Select(c => c.CaseId));
+        Assert.Equal([9, 9, null, null, null], page.Cases.Select(c => c.OpenReportCount));
+    }
+
     [Fact]
     public async Task Queue_FiltersSearchesAndPagesAcrossEveryCase()
     {

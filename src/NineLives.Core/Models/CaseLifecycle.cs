@@ -117,6 +117,12 @@ public sealed record CaseQuery(
 
     public DateTimeOffset? ClosedBefore { get; init; }
 
+    /// <summary>
+    /// Of the reports with the same subject only the most urgent one, and next to it the most urgent one in which somebody has
+    /// written something and waits for an answer. A wave of one email would otherwise push everything else off a short list.
+    /// </summary>
+    public bool OnePerEmail { get; init; }
+
     /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
     public bool IsExport { get; init; }
 

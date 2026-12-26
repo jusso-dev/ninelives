@@ -147,7 +147,7 @@ public sealed class DocumentedBehaviourTests
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entites":[]}""", "There is no field 'entites'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entities":[{"kind":"Url","properties":{"url":"https://a.example"}}]}""", "There is no field 'properties'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","browserProfile":"Safari"}""", "The field 'browserProfile' does not accept this value.")]
-    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedWithinHours, classification, closedBefore, closedFrom, createdAfter, createdBefore, limit, offset, q, sort, status, verdict.")]
+    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedWithinHours, classification, closedBefore, closedFrom, createdAfter, createdBefore, limit, offset, onePerEmail, q, sort, status, verdict.")]
     [InlineData("GET", "/api/v1/cases/export.csv?severity=High", null, "There is no parameter 'severity'")]
     [InlineData("GET", "/api/v1/cases/queue?limit=ten", null, "The parameter 'limit' does not accept this value.")]
     [InlineData("GET", "/api/v1/cases/people?q=a", null, "There is no parameter 'q' at this address. It has none.")]
@@ -460,6 +460,26 @@ public sealed class DocumentedBehaviourTests
         using var viewer = await SignInAsync(factory, NineLivesRoles.SocViewer);
         using var refused = await viewer.PostAsJsonAsync($"/api/v1/cases/{first.CaseId}/same-email/close", new CloseCasesRequest(CaseClassification.TruePositive, "Blocked", [new(later.CaseId, 1)]), NineLivesJsonContext.Default.CloseCasesRequest);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+    }
+
+    /// <summary>All tabs of a browser share one session. A page that still shows another name must not act with it.</summary>
+    [Theory]
+    [InlineData("socanalyst%40corp.local", HttpStatusCode.OK)]
+    [InlineData("somebody.else%40corp.local", HttpStatusCode.Conflict)]
+    [InlineData("%zz", HttpStatusCode.Conflict)]
+    public async Task PageOfAnotherPerson_ChangesNothing(string person, HttpStatusCode expected)
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var stored = await CreateAsync(analyst, new CreateCaseRequest("a", "text", null, null) { RunCyberbro = false });
+        var name = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(stored.CaseId))!.CreatedBy;
+        analyst.DefaultRequestHeaders.Add("X-NineLives-Person", person.Replace("socanalyst%40corp.local", Uri.EscapeDataString(name), StringComparison.Ordinal));
+
+        using var response = await analyst.PatchAsJsonAsync($"/api/v1/cases/{stored.CaseId}", new UpdateCaseRequest(Comment: "noted"), NineLivesJsonContext.Default.UpdateCaseRequest);
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.Conflict, (await response.Content.ReadAsStringAsync()).Contains("SessionChanged", StringComparison.Ordinal));
+        Assert.Equal(expected == HttpStatusCode.OK, (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(stored.CaseId))!.Activity?.Any(a => a.Comment == "noted") ?? false);
     }
 
     /// <summary>Two analysts have the case open, and the reporter must not hear two different things.</summary>

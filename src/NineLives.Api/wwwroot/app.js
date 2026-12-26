@@ -64,6 +64,7 @@
   let chamberRequest = 0;
   let chamberToBurn = null;
   let chambersMovedAt = -Infinity;
+  let casesMovedAt = -Infinity;
   let reportRequest = 0;
   let drawnReport = null;
   let loadedAt = {};
@@ -90,6 +91,7 @@
 
   // Sentinel comments link to /cases/<id>. Kept here so the case still opens after a sign-in in between.
   const CASE_PATH = /^\/cases\/([\w-]+)$/;
+  const MAX_CHANGES = 50;
   let linkedCaseId = CASE_PATH.exec(window.location.pathname)?.[1] ?? null;
 
   const hasPerm = (permission) => currentPermissions.has(permission);
@@ -287,6 +289,7 @@
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "NineLives",
+        ...(currentPrincipal && { "X-NineLives-Person": encodeURIComponent(currentPrincipal.email) }),
         ...(customHeaders || {})
       }
     });
@@ -296,6 +299,11 @@
     if (response.status === 401 && currentPrincipal) {
       // Without this, an expired session leaves the console showing old data as if it were current.
       endExpiredSession();
+    }
+    if (json?.error === "SessionChanged") {
+      // Somebody has signed in with another account in another tab, and this page still shows the old name
+      window.sessionStorage.setItem("ninelives:notice", json.message);
+      window.location.reload();
     }
     if (!response.ok) {
       const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
@@ -500,7 +508,14 @@
     showSeenBefore(containerId, caseData.caseId);
   }
 
-  const findRelated = (caseId) => apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/related`);
+  let related = null;
+
+  /** Three parts of a case need it when it is opened. */
+  function findRelated(caseId) {
+    const isFresh = 5000;
+    if (related?.caseId !== caseId || performance.now() - related.at > isFresh) related = { caseId, at: performance.now(), answer: apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/related`) };
+    return related.answer;
+  }
 
   /**
    * Whether the decision about the other case says something about this one. A true positive warns when it has the same file or
@@ -919,12 +934,14 @@
     const body = isNote ? change : { ...change, expectedActivityCount: (seen.activity || []).length };
     try {
       const updated = await apiFetch(caseUrl, { method: "PATCH", body: JSON.stringify(body) });
+      related = null;
       clearDrafts(caseData.caseId, ...drafts);
       wasCaseChanged ||= activeDrawerCase?.caseId === updated.caseId;
       showUpdatedCase(updated, focusId);
       keepSelectionCurrent(updated);
       const more = andThen ? await andThen() : null;
       // What it says about the other reports of the same email is from before they were closed
+      related = more ? null : related;
       if (more && activeDrawerCase === updated) showUpdatedCase(updated, focusId);
       showToast(more?.message || message, more?.tone || "ok");
       await loadCases();
@@ -992,6 +1009,23 @@
     return node;
   }
 
+  /** A colleague can close a case while somebody writes. Without this, the text is only gone. */
+  function buildUnsentFinding(caseData) {
+    const finding = window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:finding`);
+    if (!finding || !caseData.resolution) return [];
+    const section = createDrawerSection("Your finding was not sent");
+    section.dataset.testid = "unsent-finding";
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    const forget = () => clearDrafts(caseData.caseId, "classification", "finding");
+    actions.append(
+      createButton("Add as Note", "btn-secondary", () => updateCase(caseData, { comment: finding }, { message: "Note added.", focusId: "caseWorkHeading", drafts: ["classification", "finding"] })),
+      createButton("Discard", "btn-secondary", () => { forget(); section.remove(); el("caseWorkHeading")?.focus(); })
+    );
+    section.append(createParagraph(`${caseData.resolution.closedBy} has closed the case while you were writing:`), createParagraph(finding, "activity-comment"), actions);
+    return [section];
+  }
+
   function buildCaseWorkSections(caseData) {
     const sections = [];
     if (caseData.resolution) {
@@ -1024,7 +1058,7 @@
         "case-reopen-btn"
       ));
       section.appendChild(bar);
-      return [...sections, section];
+      return [...sections, ...buildUnsentFinding(caseData), section];
     }
 
     const owner = caseData.assignedTo || "";
@@ -3257,8 +3291,8 @@
       emailRemovalEnabled = h.emailRemovalEnabled === true;
       setText("chamberPill", `Chambers: ${h.activeChambers}`);
       el("chamberPill")?.classList.remove("status-warn");
-    } catch {
-      setText("chamberPill", "NineLives does not answer");
+    } catch (err) {
+      setText("chamberPill", err.status === 429 ? "Too many requests, wait a moment" : "NineLives does not answer");
       el("chamberPill")?.classList.add("status-warn");
     }
   }
@@ -3281,6 +3315,8 @@
       if (status && status.authenticated && status.principal) {
         currentPrincipal = status.principal;
         currentPermissions = new Set(status.permissions || []);
+        showToast(window.sessionStorage.getItem("ninelives:notice"), "warn");
+        window.sessionStorage.removeItem("ninelives:notice");
 
         const authPill = el("authPill");
         if (authPill) {
@@ -3932,6 +3968,19 @@
     setVisible("selectAllHead", canSelect);
     refreshSelection();
 
+    const rowOf = (caseId) => (caseId ? tbody.querySelector(`tr[data-case="${CSS.escape(caseId)}"]`) : null);
+    const hovered = tbody.querySelector("tr:hover")?.dataset.case;
+    const hoveredAt = rowOf(hovered)?.getBoundingClientRect().top;
+    const focused = document.activeElement?.closest("#casesBody") ? document.activeElement : null;
+    const focusedCase = focused?.closest("tr")?.dataset.case;
+    // After the new rows are there
+    queueMicrotask(() => {
+      if (hovered && Math.abs((rowOf(hovered)?.getBoundingClientRect().top ?? Infinity) - hoveredAt) > 2) casesMovedAt = performance.now();
+      if (!focused || focused.isConnected) return;
+      const row = rowOf(focusedCase);
+      (row?.querySelector(focused.matches("[data-selects]") ? "[data-selects]" : "button") || el("workspaceTitle")).focus({ preventScroll: true });
+    });
+
     tbody.replaceChildren();
     if (!cachedCases.length) {
       const tr = document.createElement("tr");
@@ -3962,6 +4011,15 @@
       }
       const tr = document.createElement("tr");
       tr.className = "is-clickable";
+      tr.dataset.case = c.caseId;
+      // New reports move the rows, and the click would hit the one that is there now
+      tr.addEventListener("click", (evt) => {
+        const settled = 800;
+        if (evt.detail === 0 || performance.now() - casesMovedAt > settled) return;
+        evt.preventDefault();
+        evt.stopPropagation();
+        showToast("The list has just moved. Check the row, then click again.", "warn");
+      }, true);
       tr.addEventListener("click", () => openCaseDrawer(c.caseId));
 
       if (canSelect) tr.appendChild(createCaseSelector(c));
@@ -4302,8 +4360,10 @@
     const news = caseChanges.filter(({ caseId, atUtc }) => !(Date.parse(seen[caseId]) >= Date.parse(atUtc)));
     setVisible("changesCard", news.length > 0);
     setVisible("navChangesCount", news.length > 0);
-    setText("changesCount", String(news.length));
-    el("navChangesCount").replaceChildren(String(news.length), Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: " changed by others" }));
+    // The server names the newest ones
+    const count = caseChanges.length >= MAX_CHANGES ? `${news.length}+` : String(news.length);
+    setText("changesCount", count);
+    el("navChangesCount").replaceChildren(count, Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: " changed by others" }));
     fillOverviewList("changesList", news.slice(0, shown), createChangeRow, "");
   }
 
@@ -4329,16 +4389,13 @@
   /** The start page has its own lists, because somebody can have set other filters in the queue. */
   async function loadOverview() {
     const shown = 6;
-    const queue = (assignedTo) => apiFetch(`/api/v1/cases/queue?${new URLSearchParams({ status: "active", assignedTo, sort: "urgent", limit: "50" })}`);
-
     // Many people report the same email, and it is one thing to look at. Somebody who has written something is another.
-    const isLikeOthers = (c) => c.openReportCount && !c.reporterMessage;
-    const oneOfEach = (cases) => cases.filter((c, i) => !isLikeOthers(c) || cases.findIndex((other) => isLikeOthers(other) && other.title === c.title) === i).slice(0, shown);
+    const queue = (assignedTo) => apiFetch(`/api/v1/cases/queue?${new URLSearchParams({ status: "active", assignedTo, sort: "urgent", limit: String(shown), onePerEmail: "true" })}`);
     if (!hasPerm("cases:read")) return true;
     try {
       const [open, mine] = await Promise.all([queue("none"), queue("me")]);
-      fillOverviewList("attentionList", oneOfEach(open.cases), createCaseRow, "Every active case is assigned.");
-      fillOverviewList("mineList", oneOfEach(mine.cases), createCaseRow, "");
+      fillOverviewList("attentionList", open.cases, createCaseRow, "Every active case is assigned.");
+      fillOverviewList("mineList", mine.cases, createCaseRow, "");
       setVisible("mineCard", mine.total > 0);
       setText("mineCount", String(mine.total));
       setText("unassignedCount", String(open.total));
@@ -4428,7 +4485,7 @@
       const report = await apiFetch(`/api/v1/reports/period?${new URLSearchParams({ from, before })}`);
       if (request !== reportRequest) return true;
       setVisible("reportNotice", false);
-      drawnReport = { report, from, to };
+      drawnReport = { report, from, to, at: new Date().toISOString() };
       renderReport();
       return true;
     } catch (err) {
@@ -4453,6 +4510,7 @@
     const before = report.before || { received: 0 };
     const days = report.days.length;
     setText("reportHeading", `Cases that came in from ${from} to ${to}`);
+    setText("reportCounted", `Counted at ${formatUtcTimestamp(drawnReport.at)}`);
     const csv = new URLSearchParams({ status: "all", createdAfter: from, createdBefore: dayAfter(to) });
     el("reportCsvLink").href = `/api/v1/cases/export.csv?${csv}`;
 
@@ -5665,6 +5723,8 @@
     if (hasPerm("cases:read")) loadCases();
     if (hasPerm("admin:system")) loadSystem();
     if (hasPerm("chambers:read")) loadChambers();
+    // Its latest entries stand next to numbers that go on
+    if (hasPerm("audit:read") && currentWorkspace === "overview") loadAudit();
   }, REFRESH_INTERVAL_MS);
   window.setInterval(refreshCountdowns, 1000);
 

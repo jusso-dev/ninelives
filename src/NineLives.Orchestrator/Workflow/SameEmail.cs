@@ -9,7 +9,7 @@ namespace NineLives.Orchestrator.Workflow;
 /// </summary>
 public static class SameEmail
 {
-    private const string Title = "Reported email: ";
+    public const string Title = "Reported email: ";
     private const int MaxTitleLength = 500;
 
     public static string TitleOf(EmailSummary email, string fileName)

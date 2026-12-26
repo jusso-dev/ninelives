@@ -43,6 +43,13 @@ public sealed class ExceptionHandlingMiddleware
         }
     }
 
+    /// <summary>For the other middleware, which has no endpoint that could answer.</summary>
+    internal static Task RefuseAsync(HttpContext context, int status, string error, string message)
+    {
+        context.Response.StatusCode = status;
+        return WriteBodyAsync(context, new ErrorResponse(error, message, context.TraceIdentifier));
+    }
+
     /// <summary>The framework answers with a number alone when a parameter, a path or a method is wrong.</summary>
     private static Task WriteMissingBodyAsync(HttpContext context)
     {

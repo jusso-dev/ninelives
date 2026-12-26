@@ -1641,6 +1641,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 order = $"EXISTS (SELECT 1 FROM case_values v WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND value = {Bind(query.Search.Trim().ToLowerInvariant())}) DESC, {order}";
             }
 
+            var rows = !query.OnePerEmail ? $"cases {where}" : $"""
+                cases WHERE case_id IN (SELECT case_id FROM (SELECT case_id, ROW_NUMBER() OVER (PARTITION BY
+                    iif(json_extract(payload_json, '$.title') LIKE {Bind($"{Workflow.SameEmail.Title}%")}, json_extract(payload_json, '$.title'), case_id),
+                    json_extract(payload_json, '$.reporter.message') IS NOT NULL AND json_extract(payload_json, '$.reporterAnswer') IS NULL ORDER BY {order}) AS place FROM cases {where}) WHERE place = 1)
+                """;
             select.CommandText = $"""
                 SELECT case_id,
                        json_extract(payload_json, '$.title'),
@@ -1680,7 +1685,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                            """ : "NULL")},
                        coalesce(json_array_length(payload_json, '$.activity'), 0),
                        json_extract(payload_json, '$.reporterAnswer.atUtc')
-                FROM cases {where}
+                FROM {rows}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
                 """;

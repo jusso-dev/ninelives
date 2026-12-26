@@ -1398,6 +1398,22 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await loginViaSamlPost(theirs, E2E_BASE_URL, { email: 'second.opinion@contoso.com', displayName: 'Second Opinion', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST] });
     const corrected = await theirs.request.patch(`/api/v1${casePath}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { status: 'Closed', classification: 'FalsePositive', comment: 'Known newsletter.' } });
     expect(corrected.ok()).toBe(true);
+
+    // A colleague closes a case while somebody writes a finding for it, and the text is not lost
+    const created = await (await page.request.post('/api/v1/cases', { headers: { 'X-Requested-With': 'NineLives' }, data: { title: 'Two at once', rawInput: 'text', runCyberbro: false } })).json();
+    await page.goto(`/cases/${created.caseId}`);
+    await drawer.getByTestId('case-close-btn').click();
+    await closeForm.getByLabel('Classification').selectOption('TruePositive');
+    await closeForm.getByLabel('What did you find?').fill('The sender is known from last week.');
+    expect((await theirs.request.patch(`/api/v1/cases/${created.caseId}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { status: 'Closed', classification: 'FalsePositive', comment: 'Harmless.' } })).ok()).toBe(true);
+    await closeForm.getByTestId('case-close-confirm-btn').click();
+    const unsent = drawer.getByTestId('unsent-finding');
+    await expect(unsent).toContainText('second.opinion@contoso.com has closed the case while you were writing:');
+    await expect(unsent).toContainText('The sender is known from last week.');
+    await unsent.getByRole('button', { name: 'Add as Note' }).click();
+    await expect(unsent).toHaveCount(0);
+    await drawer.getByTestId('drawer-tab-activity').click();
+    await expect(drawer.getByTestId('case-activity')).toContainText('The sender is known from last week.');
     await other.close();
     await page.keyboard.press('Escape');
     await openWorkspace(page, 'overviewView');
@@ -1412,6 +1428,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.reload();
     await expect(page.getByTestId('attention-list').locator('li').first()).toBeVisible();
     await expect(change).toHaveCount(0);
+
+    // All tabs share one session. A tab that still shows the first name does nothing with the second account.
+    await page.goto(`/cases/${created.caseId}`);
+    await expect(drawer.getByTestId('case-reopen-btn')).toBeVisible();
+    const secondTab = await page.context().newPage();
+    await loginViaSamlPost(secondTab, E2E_BASE_URL, { email: 'case.admin@contoso.com', displayName: 'Case Admin', entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN] });
+    await drawer.getByTestId('case-reopen-btn').click();
+    await expect(page.locator('#toastRegion')).toContainText('This browser is now signed in as case.admin@contoso.com. Nothing was changed.');
+    await expect(drawer.getByTestId('case-resolution')).toContainText('Harmless.');
+    await expect(page.locator('#authPill')).toContainText('case.admin@contoso.com');
   });
 
   test('Journey 15 — A Reported Phishing Email Becomes a Case With Its Links and Attachments', async ({ page }) => {
