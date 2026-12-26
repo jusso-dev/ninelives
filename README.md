@@ -129,7 +129,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 | :--- | :--- | :--- |
 | `GET /healthz` | Public | Liveness, runtime, Native AOT status, active chamber count (authenticated only), and integration status. |
 | `GET /readyz` | Public | Verifies SHA-256 audit hash-chain integrity (`503` on tamper). |
-| `GET /metrics` | `SocViewer`+ (when auth-gated) | Prometheus metrics for active chambers, quarantined chambers, cases, audit entries, chain validity, and uptime. |
+| `GET /metrics` | A token of its own, or `SocViewer`+ | Prometheus metrics for chambers, cases, connections, disk space and the audit ledger. |
 | `GET /saml/metadata` | Public | SAML 2.0 Service Provider Metadata XML for Entra ID / Okta / Ping import (alias: `/api/auth/saml/metadata`). |
 | `GET /saml/login` | Public | Initiates SP-initiated SAML 2.0 `AuthnRequest` redirect to configured IdP (alias: `/api/auth/saml/login`). |
 | `POST /saml/acs` | SAML Assertion | Assertion Consumer Service: verifies XMLDSig, prevents XSW/replay, and issues AES-256-GCM session cookies. |

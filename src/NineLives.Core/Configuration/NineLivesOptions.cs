@@ -29,6 +29,9 @@ public sealed class NineLivesSecurityOptions
     }
     public bool RequireHttpsCookies { get; set; } = true;
     public bool RequireAuthForMetrics { get; set; } = true;
+
+    /// <summary>Opens <c>/metrics</c> and nothing else, unlike an API key, which can read every case. Empty means that there is none.</summary>
+    public string MetricsToken { get; set; } = string.Empty;
     public List<string> TrustedProxyCidrs { get; set; } = ["127.0.0.1/32", "::1/128", "10.219.1.0/28"];
 
     /// <summary>

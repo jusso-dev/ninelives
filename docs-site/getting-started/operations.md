@@ -75,31 +75,25 @@ never_direct allow all
 
 ## Monitoring
 
-`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken, or when nothing can be saved, for example because the disk is full. `/metrics` needs `audit:read`.
+`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken, or when nothing can be saved, for example because the disk is full. `/metrics` has more, for Prometheus.
 
-Give Prometheus a key of its own with the role `SocViewer`, which can only read. Add it in `docker-compose.override.yml`:
+Prometheus gets a token of its own, which opens `/metrics` and nothing else. Set it in `.env`, and put the same value into a file on the server of Prometheus:
 
-```yaml
-services:
-  ninelives-api:
-    environment:
-      Security__ApiKeys__1__Name: prometheus
-      Security__ApiKeys__1__Secret: ${PROMETHEUS_API_KEY:?Generate it with openssl rand -hex 32}
-      Security__ApiKeys__1__Roles__0: SocViewer
+```bash
+SECURITY_METRICS_TOKEN=<openssl rand -hex 32>
 ```
-
-The key goes into the header `X-Api-Key`. `Authorization: Bearer` is only for sessions.
 
 ```yaml
 scrape_configs:
   - job_name: ninelives
     scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/ninelives-token
     static_configs:
       - targets: ["soar.example.com"]
-    http_headers:
-      X-Api-Key:
-        files: ["/etc/prometheus/ninelives-api-key"]
 ```
+
+An API key with `audit:read` works too, but it can also read every case and the whole ledger.
 
 | Metric | Alert when | Meaning |
 | :--- | :--- | :--- |
@@ -242,7 +236,7 @@ The database is updated when the new version starts. To go back, set the previou
 | `KASM_API_KEY_SECRET` | Burn running chambers first. NineLives cannot destroy sessions while the key is wrong, and keeps retrying. |
 | `SENTINEL_CLIENT_SECRET` | **It expires,** after a year if you followed the guide. Then nothing reaches Sentinel, and Defender is neither searched nor told to block. Create the next one with `az ad app credential reset --id <appId> --append --years 1`, which keeps the old one valid until you delete it. A managed identity has no secret. |
 | `SENTINEL_WEBHOOK_HMAC_SECRET` | Change it in the clients that sign their requests at the same time. |
-| `PROMETHEUS_API_KEY` | Change it in Prometheus at the same time. |
+| `SECURITY_METRICS_TOKEN` | Change it in Prometheus at the same time. |
 | `CYBERBRO_…` | Replaces the keys of the engines. Checks that are running are lost. |
 | SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
 

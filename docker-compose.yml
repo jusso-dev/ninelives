@@ -115,6 +115,7 @@ services:
       Security__AdminSessionTtlMinutes: ${SECURITY_ADMIN_SESSION_TTL_MINUTES:-0}
       Security__RequireHttpsCookies: ${SECURITY_REQUIRE_HTTPS_COOKIES:-true}
       Security__RequireAuthForMetrics: "true"
+      Security__MetricsToken: ${SECURITY_METRICS_TOKEN:-}
       Security__EnableDevBootstrapAuth: "false"
       Security__RateLimitRequestsPerMinute: ${SECURITY_RATE_LIMIT_RPM:-120}
       Security__MaxSampleSizeBytes: ${SECURITY_MAX_SAMPLE_SIZE_BYTES:-26214400}

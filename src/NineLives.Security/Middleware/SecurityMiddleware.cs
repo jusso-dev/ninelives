@@ -20,6 +20,7 @@ public static class NineLivesAuthKeys
 {
     public const string Principal = "NineLives.AuthenticatedPrincipal";
     public const string ClientIp = "NineLives.ClientIp";
+    public const string IsMonitoring = "NineLives.IsMonitoring";
     public const string ApiKeyHeaderName = "X-Api-Key";
     public const string ChamberTokenHeaderName = "X-NineLives-Chamber-Token";
     public const string SentinelSignatureHeaderName = "X-NineLives-Signature";
@@ -290,6 +291,13 @@ public sealed class NineLivesAuthMiddleware
         var opts = _options.Value;
         var clientIp = ResolveClientIp(context, opts.TrustedProxyCidrs);
         context.Items[NineLivesAuthKeys.ClientIp] = clientIp;
+        if (context.Request.Path == "/metrics" && IsMetricsToken(context.Request, opts.MetricsToken))
+        {
+            // It belongs to no person and gives no role, so it cannot do anything else
+            context.Items[NineLivesAuthKeys.IsMonitoring] = true;
+            return _next(context);
+        }
+
         AuthenticatedPrincipal? principal = null;
 
         // 1. Encrypted session cookie
@@ -364,6 +372,13 @@ public sealed class NineLivesAuthMiddleware
         }
 
         return _next(context);
+    }
+
+    private static bool IsMetricsToken(HttpRequest request, string? expected)
+    {
+        var header = request.Headers.Authorization.ToString();
+        return !string.IsNullOrWhiteSpace(expected) && header.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
+            CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(header[BearerPrefix.Length..].Trim())), SHA256.HashData(Encoding.UTF8.GetBytes(expected.Trim())));
     }
 
     private AuthenticatedPrincipal? ValidateActiveSession(string token)

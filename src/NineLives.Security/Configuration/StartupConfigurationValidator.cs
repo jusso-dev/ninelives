@@ -103,6 +103,7 @@ public static class StartupConfigurationValidator
             }
         }
 
+        CheckSharedSecret("Security:MetricsToken", security.MetricsToken, errors, warnings);
         foreach (var apiKey in security.ApiKeys)
         {
             CheckSharedSecret($"Security:ApiKeys '{apiKey.Name}'", apiKey.Secret, errors, warnings);

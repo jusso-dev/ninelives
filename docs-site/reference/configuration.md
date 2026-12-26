@@ -27,6 +27,7 @@ services:
 | `AdminSessionTtlMinutes` | `0` | The same for a `PlatformAdmin`, at most as long as `SessionTtlMinutes`. `0` means no difference. A session keeps its roles until it ends, so with Privileged Identity Management make this as long as an activation. |
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
 | `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
+| `MetricsToken` | `""` | Opens `/metrics` and nothing else, as `Authorization: Bearer <token>`. An API key with `audit:read` works too, but it can also read every case. |
 | `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. |
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |

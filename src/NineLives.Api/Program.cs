@@ -5,6 +5,7 @@ using NineLives.Api;
 using NineLives.Api.Endpoints;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator;
@@ -233,7 +234,17 @@ if (!ConfigurationIsSafe(app))
 
 // Initialize tamper-evident SQLite WAL store before serving requests
 var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
-await store.InitializeAsync();
+try
+{
+    await store.InitializeAsync();
+}
+catch (Microsoft.Data.Sqlite.SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)
+{
+    StorageProblems.LogUnusableDatabase(app.Services.GetRequiredService<ILoggerFactory>(), app.Services.GetRequiredService<IOptions<StorageOptions>>().Value, problem);
+    await app.DisposeAsync();
+    return 1;
+}
+
 await store.AppendAuditAsync(
     actor: "system",
     actorRole: "PlatformAdmin",

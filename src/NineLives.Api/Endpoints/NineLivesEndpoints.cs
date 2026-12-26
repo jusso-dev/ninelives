@@ -100,7 +100,7 @@ public static partial class NineLivesEndpoints
             SettingsInForce settings,
             CancellationToken ct) =>
         {
-            if (securityOptions.Value.RequireAuthForMetrics &&
+            if (securityOptions.Value.RequireAuthForMetrics && !http.Items.ContainsKey(NineLivesAuthKeys.IsMonitoring) &&
                 RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditRead))
             {
                 return errorResult!;

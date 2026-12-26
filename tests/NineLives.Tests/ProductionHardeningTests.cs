@@ -824,6 +824,41 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Contains("the role 'Reader'", Assert.Single(findings.Warnings));
     }
 
+    /// <summary>A file on the server of the monitoring must not open all reported emails.</summary>
+    [Fact]
+    public async Task MetricsToken_OpensTheMetricsAndNothingElse()
+    {
+        const string token = "0123456789abcdef0123456789abcdef";
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:MetricsToken"] = token
+            }));
+        });
+        async Task<HttpStatusCode> GetAsync(string path, string? bearer)
+        {
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Authorization = bearer is null ? null : new AuthenticationHeaderValue("Bearer", bearer);
+            return (await client.GetAsync(path)).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await GetAsync("/metrics", token));
+        foreach (var (path, bearer) in new (string, string?)[] { ("/metrics", null), ("/metrics", token[..^1]), ("/api/v1/cases/queue", token), ("/api/v1/audit", token), ("/api/v1/system", token) })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await GetAsync(path, bearer));
+        }
+
+        var security = ProductionSecurity();
+        security.MetricsToken = "short";
+        Assert.Contains("Security:MetricsToken is shorter", Assert.Single(StartupConfigurationValidator.Validate(security, ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings));
+    }
+
     /// <summary>.NET ignores what it does not know, and an administrator believes that it is in force.</summary>
     [Fact]
     public void SettingThatDoesNotExist_IsNamedAtTheStart()
