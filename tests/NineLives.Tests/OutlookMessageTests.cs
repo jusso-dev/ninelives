@@ -33,7 +33,7 @@ public sealed class OutlookMessageTests
         var result = Analyzer.Analyze("report.msg", Write(Phish));
 
         Assert.Equal(("Outlook Email Message", ThreatVerdict.Malicious), (result.DetectedFileType, result.Verdict));
-        Assert.Equal(new EmailSummary("\"PayPal Support\" <support@paypal.com>", null, "Your account is limited", "spf=fail dmarc=fail") { Text = "https://www.paypal.com/ Grüße {x}", MessageId = "<1@paypal.com>", SenderAddress = "support@paypal.com" }, result.Email);
+        Assert.Equal(new EmailSummary("\"PayPal Support\" <support@paypal.com>", null, "Your account is limited", "spf=fail dmarc=fail") { Text = "https://www.paypal.com/ Grüße {x}", MessageId = "<1@paypal.com>", SenderAddress = "support@paypal.com", Recipients = "ana@contoso.com" }, result.Email);
         Assert.Equal(["NL-MAIL-001", "NL-MAIL-003", "NL-MAIL-005"], result.MatchedRules.Select(r => r.RuleId));
         Assert.Contains(result.CarvedIocs, i => i.Value == "https://paypal-login.invalid/verify?a=1&b=2");
         Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("ignored") || i.Value.Contains("contoso"));
@@ -46,14 +46,14 @@ public sealed class OutlookMessageTests
     public void MessageForwardedInsideAnOutlookMessage_IsAnalysedToo()
     {
         var report = Write([
-            Text("001A", "IPM.Note"), Text("0037", "Is this real?"), Text("0C1A", "Ana"), Text("0C1F", "/O=CONTOSO/CN=ANA"), Text("5D01", "ana@contoso.com"),
+            Text("001A", "IPM.Note"), Text("0037", "Is this real?"), Text("0C1A", "Ana"), Text("0C1F", "/O=CONTOSO/CN=ANA"), Text("5D01", "ana@contoso.com"), Text("0E04", "Service Desk; Bo"),
             Text("1000", "Please check. " + new string('x', 6000)), // long enough for sectors of its own
             new("__attach_version1.0_#00000000", Children: [new("__substg1.0_3701000D", Children: Phish)])
         ]);
 
         var result = Analyzer.Analyze("ticket.msg", report);
 
-        Assert.Equal("\"Ana\" <ana@contoso.com>", result.Email!.From);
+        Assert.Equal(("\"Ana\" <ana@contoso.com>", "Service Desk; Bo"), (result.Email!.From, result.Email.Recipients));
         Assert.Equal(["ticket.msg", "forwarded-message.msg", "invoice.pdf.js"], result.WithAttachments().Select(a => a.FileName));
         Assert.Equal(ThreatVerdict.Malicious, result.Verdict);
         Assert.Contains(result.CarvedIocs, i => i.Value.StartsWith("https://paypal-login.invalid/", StringComparison.Ordinal));

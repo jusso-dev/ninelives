@@ -301,6 +301,22 @@
     for (const name of names) window.sessionStorage.removeItem(`${draftPrefix()}${caseId}:${name}`);
   }
 
+  // A report that somebody is still typing is kept like a note. It has no case yet.
+  const NEW_CASE_FIELDS = ["caseTitle", "targetUrl", "rawInput"];
+  const newCaseKey = (id) => `${draftPrefix()}new:${id}`;
+
+  function keepNewCase() {
+    for (const id of NEW_CASE_FIELDS) {
+      const { value } = el(id);
+      if (value) window.sessionStorage.setItem(newCaseKey(id), value);
+      else window.sessionStorage.removeItem(newCaseKey(id));
+    }
+  }
+
+  function restoreNewCase() {
+    for (const id of NEW_CASE_FIELDS) el(id).value ||= window.sessionStorage.getItem(newCaseKey(id)) || "";
+  }
+
   /** Several facts in one line. The space between them separates them, so that no character has to. */
   function createFacts(...facts) {
     const line = document.createElement("span");
@@ -1437,7 +1453,7 @@
       [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : []), ...buildEmailText(email)],
       [
         ...(email ? [
-          ["From", email.from], ["Subject", email.subject], ["Replies Go To", email.replyTo || "The sender"],
+          ["From", email.from], ["To", email.recipients], ["Subject", email.subject], ["Replies Go To", email.replyTo || "The sender"],
           ["Sender Checks", describeSenderChecks(email)]
         ] : []),
         ["File Type & Size", `${artifact.detectedFileType} (${formatBytes(artifact.sizeBytes)})`],
@@ -2993,6 +3009,7 @@
         setVisible("logoutBtn", true);
 
         applyRolePermissions();
+        restoreNewCase();
         showWorkspace(linkedCaseId ? "overview" : readAddress().name);
         await syncAllWorkspace(false);
         if (linkedCaseId && hasPerm("cases:read")) await openCaseDrawer(linkedCaseId);
@@ -4162,6 +4179,7 @@
     }
   });
 
+  el("caseForm").addEventListener("input", keepNewCase);
   el("caseForm").addEventListener("submit", async (evt) => {
     evt.preventDefault();
     const out = el("triageOutput");
@@ -4169,14 +4187,16 @@
     setVisible("triageOutputPanel", false);
     renderCardMessage("triageSummaryCard", "Running triage...");
     if (submitBtn) submitBtn.disabled = true;
+    const sent = NEW_CASE_FIELDS.map((id) => el(id).value);
 
     try {
+      const [title, targetUrl, rawInput] = sent;
       const result = await apiFetch("/api/v1/cases", {
         method: "POST",
         body: JSON.stringify({
-          title: el("caseTitle").value,
-          targetUrl: el("targetUrl").value || null,
-          rawInput: el("rawInput").value || null,
+          title,
+          targetUrl: targetUrl || null,
+          rawInput: rawInput || null,
           runPhishingInspection: el("runPhishing").checked,
           runCyberbro: el("runCyberbro").checked,
           launchDetonationChamber: hasPerm("chambers:launch") && el("launchNeko").checked,
@@ -4188,6 +4208,10 @@
       if (result.cyberbroReport && result.cyberbroReport.analysisId) {
         lastAnalysisId = result.cyberbroReport.analysisId;
       }
+
+      // The next report starts empty, unless somebody has begun it in the meantime
+      if (NEW_CASE_FIELDS.every((id, i) => el(id).value === sent[i])) for (const id of NEW_CASE_FIELDS) el(id).value = "";
+      keepNewCase();
 
       const notStarted = result.detonationError;
       renderCaseSummary("triageSummaryCard", result, notStarted ? `The case is stored, but its chamber was not launched: ${notStarted}` : `Case ${result.caseId}`);

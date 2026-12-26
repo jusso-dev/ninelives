@@ -71,6 +71,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **The overview starts with your own cases,** then those that nobody has taken. Several reports of the same email are one row.
 - **A case names its assignee, severity and status at the top.** A score of an unknown case is a dash, because "0/100" read as safe.
 - **What somebody writes with a report is shown in the queue** and at the top of the case. "I have entered my password!" was only under Activity before. The CSV has the reporter and the message, too.
+- **The result of a check says when a link or file is already known,** and names the case in which a colleague has confirmed it.
+- **An email shows to whom it was sent,** in the case and in the report. The sender can write anybody there.
+- **A half-written new case survives a reload** and signing in again, like a note. The form is empty after the case was created.
 - **Access control is a table** with a row for each permission and a column for each role.
 - **New logo, larger text and fewer words.** Some buttons have new names: *Check File* was *Analyse Artefact*, *Create Case* was *Run Triage*, *Verify Ledger* was *Verify Chain*, and **Sign Out** is behind your address at the top right.
 

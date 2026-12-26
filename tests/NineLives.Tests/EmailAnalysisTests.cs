@@ -59,7 +59,7 @@ public sealed class EmailAnalysisTests
         var result = Analyze("report.eml", Phish);
 
         Assert.Equal((ThreatVerdict.Malicious, "Email Message"), (result.Verdict, result.DetectedFileType));
-        Assert.Equal("Your account is limited", result.Email!.Subject.Trim());
+        Assert.Equal(("Your account is limited", "ana@contoso.com"), (result.Email!.Subject.Trim(), result.Email.Recipients));
         Assert.Equal("spf=fail dkim=none dmarc=fail", result.Email.Authentication);
         Assert.Equal(["NL-MAIL-001", "NL-MAIL-004", "NL-MAIL-003", "NL-MAIL-005"], result.MatchedRules.Select(r => r.RuleId));
         Assert.Contains("www.paypal.com opens paypal-login.invalid", result.MatchedRules[2].MatchedIndicators);
@@ -76,6 +76,14 @@ public sealed class EmailAnalysisTests
         Assert.Equal(("invoice.pdf.js", "report.eml", ThreatVerdict.Malicious), (attachment.FileName, attachment.ContainedIn, attachment.Verdict));
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Dropper))), attachment.Sha256);
     }
+
+    [Theory]
+    [InlineData("To: Ana <ana@contoso.com>, \"Bo, Finance\" <bo@contoso.com>\r\nCc: ANA@contoso.com, cy@contoso.com", "ana@contoso.com, bo@contoso.com, cy@contoso.com")]
+    [InlineData("To: undisclosed-recipients:;", "undisclosed-recipients:;")]
+    [InlineData("Cc: 1@a.example, 2@a.example, 3@a.example, 4@a.example, 5@a.example, 6@a.example, 7@a.example, 8@a.example, 9@a.example, 10@a.example, 11@a.example, 12@a.example", "1@a.example, 2@a.example, 3@a.example, 4@a.example, 5@a.example, 6@a.example, 7@a.example, 8@a.example, 9@a.example, 10@a.example and 2 more")]
+    [InlineData("X-Other: ana@contoso.com", null)]
+    public void Email_NamesWhoItWasSentTo(string header, string? expected) =>
+        Assert.Equal(expected, Analyze("a.eml", $"From: a@garden-club.org\r\nMIME-Version: 1.0\r\nSubject: Plan\r\n{header}\r\n\r\nHello").Email!.Recipients);
 
     [Fact]
     public void ForwardedAsAttachment_TheOriginalIsWhatCounts()

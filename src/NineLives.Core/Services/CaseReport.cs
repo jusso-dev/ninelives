@@ -112,6 +112,7 @@ public static class CaseReport
             WriteFacts(page,
             [
                 ("From", email.From.Length > 0 ? email.From : "An unnamed sender"),
+                ("To", email.Recipients),
                 ("Replies go to", email.ReplyTo),
                 ("Subject", email.Subject),
                 ("Sender checks", $"{(email.Authentication.Length > 0 ? email.Authentication : "None recorded")}{(email.HasUnprovenChecks is true ? " (whoever attached the email can have written them)" : string.Empty)}"),

@@ -13,6 +13,8 @@ internal static class OutlookMessage
     private const string SenderName = "0C1A";
     private const string SenderAddress = "0C1F";
     private const string SenderSmtpAddress = "5D01";
+    private const string DisplayedTo = "0E04";
+    private const string DisplayedCc = "0E03";
     private const string PlainBody = "1000";
     private const string RichBody = "1009";
     private const string MessageId = "1035";
@@ -58,6 +60,8 @@ internal static class OutlookMessage
         // Messages inside an organisation never had internet headers
         var address = Text(message, SenderSmtpAddress) is { Length: > 0 } smtp ? smtp : Text(message, SenderAddress);
         AddMissing("From", address.Contains('@') ? $"\"{Text(message, SenderName)}\" <{address}>" : Text(message, SenderName));
+        AddMissing("To", Text(message, DisplayedTo));
+        AddMissing("Cc", Text(message, DisplayedCc));
         AddMissing("Subject", Text(message, Subject));
         AddMissing("Message-ID", Text(message, MessageId));
 

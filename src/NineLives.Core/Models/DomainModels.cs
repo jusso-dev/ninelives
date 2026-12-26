@@ -365,6 +365,9 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
     /// <summary>The address in <see cref="From"/>, without the name.</summary>
     public string? SenderAddress { get; init; }
 
+    /// <summary>The first people in To and Cc. The sender can write anybody there, and does not have to name those who got it.</summary>
+    public string? Recipients { get; init; }
+
     /// <summary>What this one says about the email in its text that somebody has sent on. Its own sender is not the suspect then.</summary>
     public ForwardedEmail? Forwarded { get; init; }
 }

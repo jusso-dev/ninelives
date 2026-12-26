@@ -1379,10 +1379,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', 'Link in a text message');
     await page.fill('#rawInput', 'hxxps://garden-club[.]invalid/plan?for=ana');
+    await page.reload();
+    await expect(page.locator('#rawInput')).toHaveValue('hxxps://garden-club[.]invalid/plan?for=ana');
     await page.uncheck('#runPhishing');
     await page.uncheck('#runCyberbro');
     await page.click('#runTriageBtn');
     await expect(page.locator('#triageSummaryCard').getByTestId('seen-before')).toHaveText('Confirmed as a true positive before: Reported email: Your new plan');
+    await expect(page.locator('#caseTitle')).toHaveValue('');
     await page.locator('#sampleFile').setInputFiles({ name: 'invoice.html', mimeType: 'text/html', buffer: Buffer.from(form) });
     await page.click('#analyzeArtifactBtn');
     await expect(card.getByTestId('seen-before')).toHaveText('The same file is in another case: Suspicious file: invoice.html');

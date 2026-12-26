@@ -333,6 +333,7 @@ public sealed partial class StaticArtifactAnalyzer
                 HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
                 MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,
                 SenderAddress = sender.Address.Length > 0 ? sender.Address : null,
+                Recipients = steps.Run(() => RecipientsOf(email), null),
                 Forwarded = originalSender is null ? null : new ForwardedEmail(EmailAddress().Match(originalSender.Value.Sender) is { Success: true } writer ? writer.Value : null, originalSender.Value.Subject is { Length: > 0 } quoted ? quoted : ForwardedSubject().Replace(email.Header("Subject"), string.Empty).Trim()),
             },
             Attachments: attachments,
@@ -340,6 +341,22 @@ public sealed partial class StaticArtifactAnalyzer
         {
             QrCodes = codesInPage.Count > 0 ? codesInPage : null
         };
+    }
+
+    private static string? RecipientsOf(ParsedEmail email)
+    {
+        const int most = 10;
+        const int maxText = 200;
+        string[] fields = [.. ((string[])[email.Header("To"), email.Header("Cc")]).Select(f => f.Trim()).Where(f => f.Length > 0)];
+        var addresses = fields.SelectMany(f => EmailAddress().Matches(f)).Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (addresses.Count > 0)
+        {
+            return $"{string.Join(", ", addresses.Take(most))}{(addresses.Count > most ? $" and {addresses.Count - most} more" : string.Empty)}";
+        }
+
+        // Outlook keeps the names only, and an email to a hidden list says so
+        var text = string.Join(", ", fields);
+        return text.Length > maxText ? $"{text[..maxText]}…" : text.Length > 0 ? text : null;
     }
 
     private static string? BeginningOf(string text)
