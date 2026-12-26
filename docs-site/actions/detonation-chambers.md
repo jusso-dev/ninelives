@@ -94,7 +94,7 @@ Clicking **Open Chamber** (`[data-testid="open-chamber-btn"]`) on a `Running` ch
 
 Neko opens in the same way. The link signs you in to the page of the chamber, and the browser in it has already opened the target. Its traffic goes through the egress proxy, and it cannot resolve names by itself. The ad blocker of the Neko image is left out, because it would hide what a hostile page does.
 
-These chambers have the address of the console, so NineLives treats them as hostile. Caddy passes them no cookies and accepts none from them, lets their page talk only to its own path, and refuses redirects. If you use another proxy, it has to do the same for `/chambers/*`; the rules are in `deploy/caddy/Caddyfile`.
+These chambers have the address of the console, so NineLives treats them as hostile. Caddy passes them no cookies, and of their answers only the headers that a page needs. It lets their page talk only to its own path, and refuses redirects. A hostile page can still sign you out of the console, but not act as you. If you use another proxy, it has to do the same for `/chambers/*`; the rules are in `deploy/caddy/Caddyfile`.
 
 ## 5. Burning a Life (`Burn Life`) & Automatic TTL Reaping
 

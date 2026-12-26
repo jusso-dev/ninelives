@@ -3,8 +3,14 @@
 	header Set-Cookie "planted=1; Path=/"
 	header Clear-Site-Data `"cookies"`
 	header Refresh "0; url=/"
+	header Report-To `{"group":"x","max_age":31536000,"endpoints":[{"url":"https://elsewhere.example/"}]}`
+	header Nel `{"report_to":"x","max_age":31536000,"success_fraction":1}`
+	header Strict-Transport-Security "max-age=0"
+	header X-Something-New "1"
 	header Content-Security-Policy "default-src * 'unsafe-inline'"
 	@away path */away
 	redir @away /api/v1/cases
+	@unchanged path */unchanged
+	respond @unchanged 304
 	respond "I am the chamber and see these cookies: {http.request.header.Cookie}"
 }
