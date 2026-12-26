@@ -385,6 +385,10 @@ public sealed class CaseLifecycleTests : IDisposable
     [InlineData("ana: Added a note|ben: Closed as TruePositive", "ben", null)]
     [InlineData("ben: Added a note|ana: Added a note", "ana", null)]
     [InlineData("ben: Added a note|soar: Blocked 1 of 1 indicators in Defender", "ana", "Blocked 1 of 1 indicators in Defender")]
+    [InlineData("ben: Added a note|ben: Opened an isolated Firefox|ben: Burned an isolated Firefox", "ana", "Added a note")]
+    [InlineData("ben: Started an isolated Firefox|ben: Burned an isolated Firefox", "ana", "Burned an isolated Firefox")]
+    [InlineData("ana: Assigned to ana|ana: Assigned to ben|ben: Assigned to carl", "carl", null)]
+    [InlineData("ana: Assigned to ana|ana: Cleared the assignee|ben: Assigned to ben", "ben", null)]
     [InlineData("", "ana", null)]
     public void Change_IsWhatConcernsThePerson(string history, string? assignedTo, string? expected)
     {

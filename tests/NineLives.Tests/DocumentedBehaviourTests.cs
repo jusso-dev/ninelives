@@ -649,6 +649,37 @@ public sealed class DocumentedBehaviourTests
         }
     }
 
+    /// <summary>What an administrator does with a browser must not hide a colleague's note, or stop an analyst who closes the case.</summary>
+    [Fact]
+    public async Task ChamberInTheHistory_HidesNoNoteAndStopsNobody()
+    {
+        using var factory = new ApiFactory();
+        using var ana = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+        using var root = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "root@contoso.example");
+        var id = (await CreateAsync(ana, new CreateCaseRequest("a", "https://1.1.1.1/login", null, null) { RunCyberbro = false, RunPhishingInspection = false })).CaseId;
+        using var noted = await ana.PatchAsJsonAsync($"/api/v1/cases/{id}", new UpdateCaseRequest(Comment: "Waiting for the user"), NineLivesJsonContext.Default.UpdateCaseRequest);
+        var seen = (await noted.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.Activity!.Count;
+        using var launch = await ana.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest(id, "https://1.1.1.1/other", null, NekoBrowserProfile.Firefox, 10), NineLivesJsonContext.Default.LaunchChamberRequest);
+        var chamber = (await launch.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.ChamberId;
+        foreach (var (client, path) in new[] { (ana, "token"), (root, "quarantine"), (root, "release") })
+        {
+            using var done = await client.PostAsync($"/api/v1/chambers/{chamber}/{path}", null);
+            Assert.True(done.IsSuccessStatusCode);
+        }
+
+        var queue = await ana.GetFromJsonAsync("/api/v1/cases/queue", NineLivesJsonContext.Default.CaseQueueResponse);
+        var stored = await ana.GetFromJsonAsync($"/api/v1/cases/{id}", NineLivesJsonContext.Default.InvestigationCase);
+        using var closed = await ana.PatchAsJsonAsync(
+            $"/api/v1/cases/{id}", new UpdateCaseRequest(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Fine", ExpectedActivityCount: seen), NineLivesJsonContext.Default.UpdateCaseRequest);
+
+        Assert.Equal("Waiting for the user", Assert.Single(queue!.Cases).LastNote);
+        Assert.Equal(["Started", "Opened", "Quarantined", "Released"], stored!.Activity!.Where(a => a.IsAboutChamber).Select(a => a.Summary.Split(' ')[0]));
+
+        // The link that somebody has opened is not the one in the case
+        Assert.Contains("The link was not opened.", stored.Explanation!.NotChecked);
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+    }
+
     /// <summary>Nobody should have to start again because the time ran out in the middle of a page.</summary>
     [Fact]
     public async Task ChamberCanGetMoreTime_AsLongAsItRuns()
@@ -668,15 +699,24 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((HttpStatusCode.OK, 25), await ExtendAsync(ana, null));
         Assert.Equal((HttpStatusCode.Forbidden, 25), await ExtendAsync(analyst, 5));
         Assert.Equal((HttpStatusCode.OK, 60), await ExtendAsync(ana, 500));
+        Assert.Equal((HttpStatusCode.BadRequest, 60), await ExtendAsync(ana, 0));
+
+        // Others wait for its place
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await store.SaveChamberAsync((await store.GetChamberAsync(chamber.ChamberId))! with { CreatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-470), ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(5) });
+        Assert.Equal(HttpStatusCode.OK, (await ExtendAsync(ana, 15)).Status);
+        Assert.InRange(((await store.GetChamberAsync(chamber.ChamberId))!.ExpiresAtUtc - DateTimeOffset.UtcNow).TotalMinutes, 9, 10);
+        Assert.Equal(HttpStatusCode.Conflict, (await ExtendAsync(ana, 15)).Status);
         using var burned = await ana.PostAsync($"/api/v1/chambers/{chamber.ChamberId}/burn", null);
         Assert.Equal(HttpStatusCode.Conflict, (await ExtendAsync(ana, 5)).Status);
-        Assert.Equal(2, (await EntriesAsync(factory, "chamber.extend", 2)).Count);
+        Assert.Equal(3, (await EntriesAsync(factory, "chamber.extend", 3)).Count);
     }
 
     [Theory]
     [InlineData("https://1.1.1.1/a https://1.1.1.1/b", "These are several links.")]
     [InlineData("hxxps://1[.]1[.]1[.]1/a, hxxps://1[.]1[.]1[.]1/b", "These are several links.")]
     [InlineData("https://bank.example@1.1.1.1/login", "Without it, the link leads to hxxps://1[.]1[.]1[.]1/login")]
+    [InlineData("https://a:b@1.1.1.1:8443/login", "Without it, the link leads to hxxps://1[.]1[.]1[.]1:8443/login")]
     public async Task ChamberForALinkThatIsNotOne_SaysWhatToDo(string target, string expected)
     {
         using var factory = new ApiFactory();

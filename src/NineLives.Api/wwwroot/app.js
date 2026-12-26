@@ -63,7 +63,6 @@
   let chamberRequest = 0;
   let chamberToBurn = null;
   let chambersMovedAt = -Infinity;
-  const warnedChambers = new Set();
   let reportRequest = 0;
   let drawnReport = null;
   let loadedAt = {};
@@ -3068,7 +3067,7 @@
     caseChanges = [];
     selectedCases.clear();
     chamberToBurn = null;
-    warnedChambers.clear();
+    showEndingChamber(null);
     for (const list of document.querySelectorAll("#overviewView [data-content]")) {
       delete list.dataset.content;
       list.replaceChildren();
@@ -3343,8 +3342,10 @@
     button.type = "button";
     button.dataset.testid = testId;
     button.textContent = label;
+    // A disabled button loses the keyboard focus, and the list that is drawn next could not give it back
     const run = async () => {
-      button.disabled = true;
+      if (button.getAttribute("aria-disabled") === "true") return;
+      button.setAttribute("aria-disabled", "true");
       button.textContent = busy;
       try {
         const result = await apiFetch(`/api/v1/chambers/${encodeURIComponent(ch.chamberId)}/${action}`, {
@@ -3358,13 +3359,14 @@
         showToast(`${failed}: ${err.message}`, "danger");
       } finally {
         button.textContent = label;
-        button.disabled = false;
+        button.removeAttribute("aria-disabled");
       }
     };
-    button.addEventListener("click", () => {
-      // A new chamber of a colleague moves the rows, and the next click would hit the one that is there now
+    button.addEventListener("click", (evt) => {
+      // A new chamber of a colleague moves the rows, and the next click would hit the one that is there now. The keyboard
+      // stays on its button.
       const settled = 800;
-      if (performance.now() - chambersMovedAt < settled) return showToast("The list has just moved. Check the row, then click again.", "warn");
+      if (evt.detail > 0 && performance.now() - chambersMovedAt < settled) return showToast("The list has just moved. Check the row, then click again.", "warn");
       if (!ask) return run();
       chamberToBurn = ch.chamberId;
       renderChambersTable();
@@ -3431,12 +3433,12 @@
   /** Burning cannot be undone, so nobody ends the work of somebody else with one click. */
   function createBurnQuestion(ch, burnButton) {
     const tr = document.createElement("tr");
-    tr.dataset.confirm = "";
+    tr.dataset.confirm = ch.chamberId;
     const td = tr.insertCell();
     td.colSpan = 5;
     const facts = [
       `${isMine(ch) ? "You have" : `${ch.createdBy} has`} started this chamber.`,
-      ch.status === "Quarantined" && `${ch.quarantinedBy || "An administrator"} wants to keep it: \u201C${ch.quarantineReason}\u201D.`,
+      ch.status === "Quarantined" && `${ch.quarantinedBy || "An administrator"} wants to keep it: \u201C${ch.quarantineReason?.replace(/\.$/, "")}\u201D.`,
       "Everything in its browser is lost."
     ];
     const actions = document.createElement("div");
@@ -3446,8 +3448,12 @@
       renderChambersTable();
       el("chambersBody").querySelector(`[data-chamber="${ch.chamberId}"] [data-testid="burn-chamber-btn"]`)?.focus();
     });
-    actions.append(createButton("Burn It", "btn-danger", burnButton.run, "burn-confirm-btn"), cancel);
-    td.append(createParagraph(facts.filter(Boolean).join(" "), ""), actions);
+    const question = createParagraph(facts.filter(Boolean).join(" "), "");
+    question.id = "burnQuestion";
+    const confirm = createButton("Burn It", "btn-danger", burnButton.run, "burn-confirm-btn");
+    for (const button of [confirm, cancel]) button.setAttribute("aria-describedby", question.id);
+    actions.append(confirm, cancel);
+    td.append(question, actions);
     return tr;
   }
 
@@ -3468,9 +3474,11 @@
 
     // The rows are drawn again on every refresh. Neither the keyboard nor the mouse may end up on another one.
     const focused = document.activeElement?.closest?.("#chambersBody") ? document.activeElement : null;
-    const focusedRow = focused?.closest("tr")?.dataset.chamber;
-    const before = [...tbody.querySelectorAll("[data-chamber]")].map((row) => row.dataset.chamber);
-    if (tbody.matches(":hover") && before.some((id, i) => visible[i]?.chamberId !== id)) chambersMovedAt = performance.now();
+    const { chamber, confirm } = focused?.closest("tr")?.dataset || {};
+    const focusedRow = chamber || confirm;
+    const rowOf = (id) => tbody.querySelector(`[data-chamber="${id}"]`);
+    const hovered = tbody.querySelector("[data-chamber]:hover")?.dataset.chamber;
+    const hoveredAt = hovered && rowOf(hovered).getBoundingClientRect().top;
 
     tbody.replaceChildren();
     if (!visible.length) {
@@ -3518,8 +3526,7 @@
         const left = document.createElement("span");
         left.className = "ttl-sub";
         left.dataset.until = ch.expiresAtUtc;
-        left.title = `Until ${time} UTC`;
-        statusTd.appendChild(left);
+        statusTd.append(left, createCellNote(`${formatMinute(ch.createdAtUtc).slice(11, 16)} to ${time.slice(11)} UTC`));
       } else {
         statusTd.appendChild(createCellNote(ch.status === "Quarantined" ? `Until ${time} UTC` : `${time} UTC${note && `, ${note}`}`));
       }
@@ -3550,10 +3557,13 @@
       if (chamberToBurn === ch.chamberId && burnButton) tbody.appendChild(createBurnQuestion(ch, burnButton));
     }
     refreshCountdowns();
+
+    // A row can also move because one above it has grown, for example by the reason of a quarantine
+    if (hovered && Math.abs((rowOf(hovered)?.getBoundingClientRect().top ?? Infinity) - hoveredAt) > 2) chambersMovedAt = performance.now();
     if (focused && !document.activeElement?.closest?.("#chambersBody")) {
-      const row = focusedRow ? tbody.querySelector(`[data-chamber="${focusedRow}"]`) : tbody.querySelector("[data-confirm]");
-      const same = focused.dataset.testid ? row?.querySelector(`[data-testid="${focused.dataset.testid}"]`) : [...row?.querySelectorAll("button") || []].find((button) => button.textContent === focused.textContent);
-      (same || row?.querySelector("button"))?.focus({ preventScroll: true });
+      const row = (confirm && tbody.querySelector(`[data-confirm="${confirm}"]`)) || rowOf(focusedRow);
+      const same = [...row?.querySelectorAll("button") || []].find((button) => (focused.dataset.testid ? button.dataset.testid === focused.dataset.testid : button.textContent === focused.textContent));
+      (same || row?.querySelector(".btn-group button, button") || el("workspaceTitle")).focus({ preventScroll: true });
     }
   }
 
@@ -3564,15 +3574,36 @@
       node.textContent = formatRemainingTtl(node.dataset.until);
       node.classList.toggle("is-soon", Date.parse(node.dataset.until) - Date.now() < soon);
     }
-    if (!currentPrincipal) return;
-    const me = currentPrincipal.email.toLowerCase();
-    for (const ch of cachedChambers) {
+    const me = currentPrincipal?.email.toLowerCase();
+    const ending = !me ? null : cachedChambers.filter((ch) => {
       const left = Date.parse(ch.expiresAtUtc) - Date.now();
-      if (ch.status !== "Running" || left <= 0 || left >= soon || warnedChambers.has(ch.chamberId + ch.expiresAtUtc)) continue;
-      if (!isMine(ch) && !(ch.openedBy || []).some((o) => o.person.toLowerCase() === me)) continue;
-      warnedChambers.add(ch.chamberId + ch.expiresAtUtc);
-      showToast(`${ch.chamberId} ends in ${formatRemainingTtl(ch.expiresAtUtc).replace(" remaining", "")}. Give it more time under Detonation chambers.`, "warn");
+      return ch.status === "Running" && left > 0 && left < soon && (isMine(ch) || (ch.openedBy || []).some((o) => o.person.toLowerCase() === me));
+    }).sort((a, b) => Date.parse(a.expiresAtUtc) - Date.parse(b.expiresAtUtc))[0];
+    showEndingChamber(ending);
+  }
+
+  /** They work in another tab, so the warning is in the title of this one, and stays until the chamber ends or gets more time. */
+  function showEndingChamber(ch) {
+    const notice = el("endingNotice");
+    if (!ch) {
+      if (notice.classList.contains("hidden")) return;
+      notice.classList.add("hidden");
+      delete notice.dataset.chamber;
+      setText("endingText", "");
+      document.title = `${WORKSPACES[currentWorkspace].title} - NineLives`;
+      return;
     }
+    document.title = `${formatRemainingTtl(ch.expiresAtUtc).replace(" remaining", "")} left: ${ch.chamberId}`;
+    // The text is read out once, and not every second
+    const text = `${ch.targetUrl ? shorten(defang(ch.targetUrl)) : ch.chamberId} ends at ${formatMinute(ch.expiresAtUtc).slice(11)}, and everything in its browser is lost.`;
+    if (notice.dataset.chamber !== ch.chamberId + ch.expiresAtUtc) {
+      notice.dataset.chamber = ch.chamberId + ch.expiresAtUtc;
+      setText("endingText", text);
+      const more = el("endingMoreBtn");
+      setVisible("endingMoreBtn", hasPerm("chambers:launch"));
+      more.onclick = () => buildChamberActions(ch).find((button) => button.dataset.testid === "extend-chamber-btn")?.run();
+    }
+    notice.classList.remove("hidden");
   }
 
   /** Whoever takes over the shift has to know what still runs, and whose it is. */

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using NineLives.Core.Interfaces;
@@ -62,7 +63,7 @@ public sealed class SsrfGuard : ISsrfGuard
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
-            return new SsrfValidationResult(false, $"What stands in front of the \"@\" only misleads its reader, and links with it are not opened. Without it, the link leads to {uri.Scheme.Replace("http", "hxxp", StringComparison.Ordinal)}://{uri.SafeHost().Replace(".", "[.]", StringComparison.Ordinal)}{uri.PathAndQuery}", []);
+            return new SsrfValidationResult(false, $"What stands in front of the \"@\" only misleads its reader, and links with it are not opened. Without it, the link leads to {uri.Scheme.Replace("http", "hxxp", StringComparison.Ordinal)}://{uri.SafeHost().Replace(".", "[.]", StringComparison.Ordinal)}{(uri.IsDefaultPort ? string.Empty : $":{uri.Port.ToString(CultureInfo.InvariantCulture)}")}{uri.PathAndQuery}", []);
         }
 
         var rawHost = uri.DnsSafeHost;

@@ -184,7 +184,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var reason = failure is ArgumentException or InvalidOperationException or UpstreamServiceException ? failure.Message : "The log has the reason.";
         try
         {
-            return (await _store.UpdateCaseAsync(caseId, c => c.WithActivity(actor, "The isolated browser was not started", reason), CancellationToken.None).ConfigureAwait(false), reason);
+            return (await _store.UpdateCaseAsync(caseId, c => c.Activity?.LastOrDefault()?.Summary == ChamberCaseLink.NotStarted ? c : c.WithActivity(actor, ChamberCaseLink.NotStarted, reason), CancellationToken.None).ConfigureAwait(false), reason);
         }
         catch (Exception ex)
         {
@@ -560,9 +560,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 throw new InvalidOperationException("Somebody has taken or closed this case in the meantime.");
             }
 
-            if (request.ExpectedActivityCount is { } seen && current.Activity is { } activity && activity.Count > seen)
+            if (request.ExpectedActivityCount is { } seen && current.Activity?.Skip(seen).LastOrDefault(a => !a.IsAboutChamber) is { } latest)
             {
-                var latest = activity[^1];
                 throw new InvalidOperationException(
                     $"{latest.Actor} changed this case while you had it open ({latest.Summary}). Check the case and try again.");
             }

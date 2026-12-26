@@ -150,6 +150,12 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status404NotFound, new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."));
             }
 
+            chamber = await orchestrator.RecordOpeningAsync(chamberId, AuditActor.From(principal!, http.GetClientIp()), ct) ?? chamber;
+            if (chamber.Status != ChamberStatus.Running)
+            {
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("ChamberUnavailable", $"Somebody has changed the chamber in this moment. It is {chamber.Status.ToString().ToLowerInvariant()} now."));
+            }
+
             var tokenExpiry = DateTimeOffset.UtcNow.AddMinutes(5);
             if (chamber.ExpiresAtUtc < tokenExpiry)
             {
@@ -170,7 +176,6 @@ public static partial class NineLivesEndpoints
                 outcome: "Success",
                 detailsJson: SerializeDetails("expiresAtUtc", tokenExpiry.ToString("O"), "caseId", chamber.CaseId, "targetUrl", chamber.TargetUrl ?? string.Empty),
                 ct: ct);
-            await orchestrator.RecordOpeningAsync(chamber.ChamberId, AuditActor.From(principal, http.GetClientIp()), CancellationToken.None);
 
             var isKasmFragmentUrl = chamber.AccessUrl.Contains('#');
             var cleanAccessUrl = isKasmFragmentUrl || chamber.AccessUrl.EndsWith('/')
@@ -193,6 +198,11 @@ public static partial class NineLivesEndpoints
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersLaunch))
             {
                 return errorResult!;
+            }
+
+            if (request?.Minutes is <= 0)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "'minutes' must be at least 1."));
             }
 
             try
@@ -219,7 +229,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = NormalizeReason(request?.Reason, "Ended by hand");
+            var reason = NormalizeReason(request?.Reason, string.Empty);
 
             var burned = await orchestrator.BurnChamberAsync(chamberId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
             return burned is null
@@ -239,7 +249,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = NormalizeReason(request?.Reason, "Administrator quarantined workspace for containment");
+            var reason = NormalizeReason(request?.Reason, string.Empty);
 
             try
             {
@@ -272,7 +282,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = NormalizeReason(request?.Reason, "Administrator released workspace from quarantine");
+            var reason = NormalizeReason(request?.Reason, string.Empty);
 
             try
             {

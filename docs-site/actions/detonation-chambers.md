@@ -56,7 +56,7 @@ Use the status dropdown (`#chamberStatusFilter`) to filter by `All statuses`, `P
 | Chamber Status | Meaning & Behaviour |
 | :--- | :--- |
 | **`Provisioning`** | The session is starting. Counts against the quota and can be burned, which also ends the wait of whoever launched it. If NineLives restarts meanwhile, the session is ended within a few minutes. |
-| **`Running`** | Active sandbox counting against concurrency quota; the time that is left counts down (`Xm Ys remaining`), and whoever has started or opened it is warned two minutes before the end. **Open Chamber**, **+15 Minutes** (up to `Kasm:MaxTtlMinutes` from now), **Quarantine** (`PlatformAdmin`), and **Burn Life** available. |
+| **`Running`** | Active sandbox counting against concurrency quota; the time that is left counts down (`Xm Ys remaining`), and whoever has started or opened it is warned two minutes before the end, on the page and in the title of its tab. **Open Chamber**, **+15 Minutes** (up to `Kasm:MaxTtlMinutes` from now, and 8 hours in all), **Quarantine** (`PlatformAdmin`), and **Burn Life** available. |
 | **`Quarantined`** | Frozen by `PlatformAdmin`; shows until when it is kept, by whom and why; **Open Chamber** removed (`423 Locked` / `403 Forbidden`); **Release** (`PlatformAdmin`) and **Burn Life** available. |
 | **`Terminating`** | The session is being ended, or Kasm has not confirmed that yet. Access is blocked before Kasm is asked, and NineLives retries every 30 seconds. |
 | **`Burned`** | Destroyed via **Burn Life** or automatic TTL reaper (`ChamberReaperService`); zero persistent container state. The row says when it ended, how long it ran, why, and by whom. |

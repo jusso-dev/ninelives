@@ -76,7 +76,7 @@ internal static class CaseIndex
     public static IReadOnlyList<IReadOnlyList<string>> EachWordOf(string typed) => [.. typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(FormsOf)];
 
     /// <summary>The ways to write one word.</summary>
-    private static IReadOnlyList<string> FormsOf(string typed)
+    public static IReadOnlyList<string> FormsOf(string typed)
     {
         string With(Func<char, int, char> form) => string.Concat(typed.Select((ch, i) => char.IsAscii(ch) ? char.ToLowerInvariant(ch) : form(ch, i)));
         return [.. new[]

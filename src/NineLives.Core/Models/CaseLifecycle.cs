@@ -41,7 +41,14 @@ public sealed record CaseActivity(
     DateTimeOffset AtUtc,
     string Actor,
     string Summary,
-    string? Comment = null);
+    string? Comment = null)
+{
+    private static readonly string[] ChamberVerbs = ["Started ", "Opened ", "Quarantined ", "Released ", "Burned "];
+
+    /// <summary>Somebody did something with an isolated browser of the case, which changes nothing in the case itself.</summary>
+    [JsonIgnore]
+    public bool IsAboutChamber => Summary.Contains(" an isolated ", StringComparison.Ordinal) && Array.Exists(ChamberVerbs, verb => Summary.StartsWith(verb, StringComparison.Ordinal));
+}
 
 /// <summary>
 /// Changes to a case. Omitted fields stay as they are, and an empty <paramref name="AssignedTo"/> clears the assignee.
@@ -214,15 +221,23 @@ public sealed record CaseChange(string CaseId, string Title, string Actor, strin
         foreach (var entry in activity)
         {
             var isDecision = entry.Summary.StartsWith(closed, StringComparison.Ordinal);
+            var givesAway = !GivesTo(entry) && (entry.Summary.StartsWith("Assigned to ", StringComparison.Ordinal) || entry.Summary == "Cleared the assignee");
             if (IsPerson(entry.Actor))
             {
+                // Whoever has given a case away themselves does not have to know where it goes
                 news = null;
                 hasDecided |= isDecision;
-                hadIt |= GivesTo(entry);
+                hadIt = (hadIt || GivesTo(entry)) && !givesAway;
                 continue;
             }
 
-            var isLoss = hadIt && !GivesTo(entry) && (entry.Summary.StartsWith("Assigned to ", StringComparison.Ordinal) || entry.Summary == "Cleared the assignee");
+            if (news is { IsAboutChamber: false } && entry.IsAboutChamber)
+            {
+                // A browser that was opened and burned must not hide what somebody has written before
+                continue;
+            }
+
+            var isLoss = hadIt && givesAway;
             if (isTheirs || isLoss || (hasDecided && (isDecision || entry.Summary == "Reopened the case")))
             {
                 news = entry;
@@ -301,7 +316,7 @@ public sealed record ClosedSameEmail(IReadOnlyList<string> Closed, IReadOnlyList
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)
 {
-    private const string SystemPrefix = "system:";
+    public const string SystemPrefix = "system:";
 
     [JsonIgnore]
     public bool IsSystem => Name.StartsWith(SystemPrefix, StringComparison.Ordinal);

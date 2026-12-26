@@ -115,8 +115,11 @@ public static partial class CaseExplainer
             .Select(t => $"Only the first {t.Value} indicators of the type {TypeName(t.Key)} are kept."));
         var inspections = investigationCase.PhishingInspections;
         var links = investigationCase.ExtractedIocs.Count(i => i.Type == IocType.Url);
-        var checkedLinks = inspections.Select(i => i.OriginalUrl).ToHashSet(IndicatorComparer.Instance);
-        var opened = inspections.Count + investigationCase.Chambers.Where(c => c.OpenedBy is { Count: > 0 } && !string.IsNullOrEmpty(c.TargetUrl)).Select(c => c.TargetUrl!).Where(u => !checkedLinks.Contains(u)).Distinct(IndicatorComparer.Instance).Count();
+
+        // Somebody can also have opened a link in a chamber that is not in the case
+        var notInspected = investigationCase.ExtractedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value).ToHashSet(IndicatorComparer.Instance);
+        notInspected.ExceptWith(inspections.Select(i => i.OriginalUrl));
+        var opened = inspections.Count + investigationCase.Chambers.Where(c => c.OpenedBy is { Count: > 0 } && c.TargetUrl is not null).Select(c => c.TargetUrl!).Distinct(IndicatorComparer.Instance).Count(notInspected.Contains);
         if (links > opened)
         {
             gaps.Add(links == 1 ? "The link was not opened." : opened == 0 ? $"None of the {links} links was opened." : $"{links - opened} of {links} links were not opened.");

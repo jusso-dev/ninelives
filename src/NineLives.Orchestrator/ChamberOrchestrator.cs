@@ -168,6 +168,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
                 chamber = isDryRun ? Simulate(chamber) : await StartAsync(chamber, image, actor).ConfigureAwait(false);
                 isStarted = true;
                 await store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
+                await NoteAsync(chamber, actor, "Started").ConfigureAwait(false);
                 if (chamber.Status == ChamberStatus.Provisioning)
                 {
                     _starting[chamber.ChamberId] = new CancellationTokenSource();
@@ -185,7 +186,6 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             chamber = await FinishLaunchAsync(chamber, actor, ct).ConfigureAwait(false);
         }
 
-        await NoteAsync(chamber, actor, "Started").ConfigureAwait(false);
         try
         {
             await AuditAsync(actor, "chamber.launch", chamber, "Success", new()
@@ -320,10 +320,9 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             ready = ready with { QuarantineWarning = isHeld && !isConfirmed ? HoldFailedWarning : null };
         }
 
-        await store.SaveChamberAsync(ready, CancellationToken.None).ConfigureAwait(false);
+        await SaveAsync(ready).ConfigureAwait(false);
         if (failure is not null)
         {
-            await ChamberCaseLink.SyncAsync(store, ready, logger).ConfigureAwait(false);
             await AuditAsync(actor, "chamber.launch", ready, "Success", new() { ["note"] = $"The caller stopped waiting. {ready.QuarantinedBy} holds the chamber, so it was not ended." }).ConfigureAwait(false);
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
@@ -356,6 +355,8 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
                 reason = isGone ? reason : $"{reason} {HowToFind(chamber)}";
                 await SaveAsync(chamber with { Status = ChamberStatus.Failed, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = reason }).ConfigureAwait(false);
             }
+
+            await store.UpdateCaseAsync(chamber.CaseId, c => c.WithActivity(actor.Name, ChamberCaseLink.NotStarted, reason), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -376,21 +377,29 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     private static bool IsSimulated(DetonationChamber chamber) =>
         chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) || chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Tells the case what a person has done with its chamber. What NineLives does by itself is no news.</summary>
-    private Task NoteAsync(DetonationChamber chamber, AuditActor actor, string verb, string? comment = null) =>
-        ChamberCaseLink.SyncAsync(store, chamber, logger, actor.IsSystem ? null : new CaseActivity(DateTimeOffset.UtcNow, actor.Name, $"{verb} {ChamberCaseLink.Describe(chamber)}", comment));
+    /// <summary>However often it gets more time. Others wait for its place, and nobody works longer than a shift.</summary>
+    private static readonly TimeSpan LongestLife = TimeSpan.FromHours(8);
 
-    public async Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default)
+    /// <summary>Tells the case what a person has done with its chamber. What NineLives does by itself is no news.</summary>
+    /// <param name="reason">Only what somebody has typed. It counts as a note, and must not hide one that a colleague has written.</param>
+    private Task NoteAsync(DetonationChamber chamber, AuditActor actor, string verb, string? reason = null) => NoteAsync(chamber, actor.IsSystem ? null : actor.Name, verb, reason);
+
+    private Task NoteAsync(DetonationChamber chamber, string? person, string verb, string? reason) =>
+        ChamberCaseLink.SyncAsync(store, chamber, logger, person is null ? null : new CaseActivity(DateTimeOffset.UtcNow, person, $"{verb} {ChamberCaseLink.Describe(chamber)}", string.IsNullOrWhiteSpace(reason) ? null : reason.Trim()));
+
+    public async Task<DetonationChamber?> RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default)
     {
         using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
-        if (await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false) is not { } chamber || (chamber.OpenedBy ?? []).Any(o => o.Person.Equals(actor.Name, StringComparison.OrdinalIgnoreCase)))
+        if (await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false) is not { Status: ChamberStatus.Running } chamber || (chamber.OpenedBy ?? []).Any(o => o.Person.Equals(actor.Name, StringComparison.OrdinalIgnoreCase)))
         {
-            return;
+            // Somebody can have quarantined or burned it while this one waited
+            return await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
         }
 
         chamber = chamber with { OpenedBy = [.. chamber.OpenedBy ?? [], new ChamberOpening(actor.Name, DateTimeOffset.UtcNow)] };
         await store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
         await NoteAsync(chamber, actor, "Opened").ConfigureAwait(false);
+        return chamber;
     }
 
     public async Task<DetonationChamber?> ExtendChamberAsync(string chamberId, int minutes, AuditActor actor, CancellationToken ct = default)
@@ -408,11 +417,14 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         }
 
         var maxMinutes = Math.Max(1, Limits.MaxMinutes);
-        var latest = now.AddMinutes(maxMinutes);
+        var (fromNow, atAll) = (now.AddMinutes(maxMinutes), chamber.CreatedAtUtc + LongestLife);
+        var latest = fromNow < atAll ? fromNow : atAll;
         var end = chamber.ExpiresAtUtc.AddMinutes(Math.Clamp(minutes, 1, maxMinutes)) is var wanted && wanted < latest ? wanted : latest;
         if (end <= chamber.ExpiresAtUtc)
         {
-            throw new InvalidOperationException($"It already has the longest time, which is {maxMinutes.ToString(CultureInfo.InvariantCulture)} minutes from now.");
+            throw new InvalidOperationException(atAll < fromNow
+                ? $"A chamber can run for {LongestLife.TotalHours.ToString(CultureInfo.InvariantCulture)} hours at most. Start a new one."
+                : $"It already has the longest time, which is {maxMinutes.ToString(CultureInfo.InvariantCulture)} minutes from now.");
         }
 
         var previous = chamber.ExpiresAtUtc;
@@ -442,7 +454,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         }
 
         // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Manual chamber burn" : reason;
+        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Ended by hand" : reason;
         var isSimulated = IsSimulated(chamber);
         if (!isSimulated && !chamber.UpstreamTerminated)
         {
@@ -476,15 +488,16 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
         var burned = chamber with { Status = ChamberStatus.Burned, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = effectiveReason, BurnedBy = chamber.BurnedBy ?? actor.Name };
         await store.SaveChamberAsync(burned, CancellationToken.None).ConfigureAwait(false);
-        await NoteAsync(burned, actor, "Burned").ConfigureAwait(false);
+        // The reaper finishes what the product did not confirm when a person asked for it
+        await NoteAsync(burned, burned.BurnedBy is { } by && !by.StartsWith(AuditActor.SystemPrefix, StringComparison.Ordinal) ? by : null, "Burned", reason: null).ConfigureAwait(false);
         await AuditAsync(actor, "chamber.burn", burned, "Success", new()
         {
             ["reason"] = effectiveReason,
             ["launchedBy"] = burned.CreatedBy,
 
             // Somebody may have wanted to keep it
-            ["quarantinedBy"] = chamber.Status == ChamberStatus.Quarantined || chamber.HeldSecondsLeft is not null ? chamber.QuarantinedBy ?? string.Empty : string.Empty,
-            ["quarantineReason"] = chamber.Status == ChamberStatus.Quarantined || chamber.HeldSecondsLeft is not null ? chamber.QuarantineReason ?? string.Empty : string.Empty,
+            ["quarantinedBy"] = chamber.QuarantinedBy ?? string.Empty,
+            ["quarantineReason"] = chamber.QuarantineReason ?? string.Empty,
 
             // NineLives can have been stopped before, and then the reaper finishes what somebody has asked for
             ["requestedBy"] = burned.BurnedBy ?? actor.Name,
@@ -587,7 +600,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         await SaveAsync(held).ConfigureAwait(false);
         if (isNew)
         {
-            await NoteAsync(held, actor, "Quarantined", effectiveReason).ConfigureAwait(false);
+            await NoteAsync(held, actor, "Quarantined", reason).ConfigureAwait(false);
         }
 
         if (isKnown)
@@ -642,7 +655,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             QuarantineWarning = null
         };
         await store.SaveChamberAsync(released, CancellationToken.None).ConfigureAwait(false);
-        await NoteAsync(released, actor, "Released", effectiveReason).ConfigureAwait(false);
+        await NoteAsync(released, actor, "Released", reason).ConfigureAwait(false);
         await AuditAsync(actor, "chamber.quarantine.released", released, "Success", new() { ["reason"] = effectiveReason }).ConfigureAwait(false);
         logger.LogInformation("Released {Product} detonation chamber {ChamberId} from quarantine by {Actor}: {Reason}", Product, released.ChamberId, actor.Name, effectiveReason);
         return released;
@@ -856,7 +869,7 @@ public sealed class ChamberOrchestrators(ChamberOrchestrator current, ChamberOrc
     public async Task<DetonationChamber?> ReleaseChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) =>
         await (await FindAsync(chamberId, ct).ConfigureAwait(false)).ReleaseChamberAsync(chamberId, reason, actor, ct).ConfigureAwait(false);
 
-    public async Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default) =>
+    public async Task<DetonationChamber?> RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default) =>
         await (await FindAsync(chamberId, ct).ConfigureAwait(false)).RecordOpeningAsync(chamberId, actor, ct).ConfigureAwait(false);
 
     public async Task<DetonationChamber?> ExtendChamberAsync(string chamberId, int minutes, AuditActor actor, CancellationToken ct = default) =>
