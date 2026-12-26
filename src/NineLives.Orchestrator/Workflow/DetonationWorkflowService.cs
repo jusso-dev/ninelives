@@ -21,6 +21,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     // The verdict of such a case is about the file. All others are about their links, whatever is added to them.
     private const string UploadSource = "SampleUpload";
+    private const string NothingToOpen = "The incident has no link to open, and NineLives does not run files.";
     private static readonly string[] Severities = ["High", "Medium", "Low", "Informational"];
 
     // Longer than a Logic Apps HTTP action keeps retrying, short enough that a deliberate re-run is a new case.
@@ -255,12 +256,18 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
             // The earlier delivery may have failed before the incident got its chamber or its comment. This retry is the last chance.
             string? stillNotStarted = null;
-            if (payload.AutoLaunchDetonation && duplicate.Chambers.All(c => c.Status == ChamberStatus.Failed))
+            var link = primaryTargetUrl ?? ResolvePrimaryUrl(null, duplicate.ExtractedIocs);
+            if (payload.AutoLaunchDetonation && link is null)
+            {
+                // The case says it already, and another entry would look like a change of somebody else
+                stillNotStarted = NothingToOpen;
+            }
+            else if (payload.AutoLaunchDetonation && duplicate.Chambers.All(c => c.Status == ChamberStatus.Failed))
             {
                 // Kasm may run the session of a launch that it did not answer, and must not run two
                 (duplicate, stillNotStarted) = duplicate.Chambers.FirstOrDefault(c => !c.HasNeverRun) is { } unclear
                     ? (duplicate, unclear.BurnReason)
-                    : await LaunchForIncidentAsync(duplicate, payload, primaryTargetUrl ?? ResolvePrimaryUrl(null, duplicate.ExtractedIocs), principal, sourceIp).ConfigureAwait(false);
+                    : await LaunchForIncidentAsync(duplicate, payload, link, principal, sourceIp).ConfigureAwait(false);
             }
 
             var known = payload.WriteBackToSentinel && duplicate.SentinelSync?.CommentedAtUtc is null
@@ -309,7 +316,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             if (targetUrl is null)
             {
                 // An empty browser shows nothing, but Sentinel would say that something was detonated
-                throw new InvalidOperationException("The incident has no link to open, and NineLives does not run files.");
+                throw new InvalidOperationException(NothingToOpen);
             }
 
             var chamber = await _nekoOrchestrator.LaunchChamberAsync(
@@ -1321,7 +1328,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
         else if ((updatedCase = await _store.UpdateCaseAsync(
             targetCaseId,
-            c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]), Reporter = CaseReporter.Of(c.Reporter, reporter) }, artifacts, inspections, cyberbroReport)
+            c => WithEvidence(c with
+            {
+                ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]),
+                Reporter = CaseReporter.Of(c.Reporter, reporter),
+
+                // Somebody else waits now
+                ReporterAnswer = reporter?.Message is null ? c.ReporterAnswer : null
+            }, artifacts, inspections, cyberbroReport)
                 .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {StaticArtifactAnalyzer.Describe(reporter)}")}"),
             _ => entry,
             ct).ConfigureAwait(false)) is null)

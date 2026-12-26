@@ -47,7 +47,9 @@ public sealed record CaseActivity(
 
     /// <summary>Somebody did something with an isolated browser of the case, which changes nothing in the case itself.</summary>
     [JsonIgnore]
-    public bool IsAboutChamber => Summary.Contains(" an isolated ", StringComparison.Ordinal) && Array.Exists(ChamberVerbs, verb => Summary.StartsWith(verb, StringComparison.Ordinal));
+    public bool IsAboutChamber => Summary == ChamberNotStarted || (Summary.Contains(" an isolated ", StringComparison.Ordinal) && Array.Exists(ChamberVerbs, verb => Summary.StartsWith(verb, StringComparison.Ordinal)));
+
+    public const string ChamberNotStarted = "The isolated browser was not started";
 }
 
 /// <summary>
@@ -118,8 +120,9 @@ public sealed record CaseQuery(
     public DateTimeOffset? ClosedBefore { get; init; }
 
     /// <summary>
-    /// Of the reports with the same subject only the most urgent one, and next to it the most urgent one in which somebody has
-    /// written something and waits for an answer. A wave of one email would otherwise push everything else off a short list.
+    /// Of the reports with the same subject only the most urgent one, and next to it those in which somebody has written
+    /// something and waits for an answer: up to three confirmed colleagues, and one other sender. A wave of one email would
+    /// otherwise push everything else off a short list.
     /// </summary>
     public bool OnePerEmail { get; init; }
 

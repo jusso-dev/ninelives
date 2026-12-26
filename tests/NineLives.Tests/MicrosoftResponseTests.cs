@@ -515,6 +515,10 @@ public sealed partial class MicrosoftResponseTests
             Assert.Empty(answer.Case.Chambers);
             Assert.Contains("Only the hash of a file is known. The file itself was not seen.", answer.Case.Explanation!.NotChecked);
             Assert.Single(answer.Case.Activity!, a => a.Comment == answer.DetonationError);
+
+            // The next alert must not look like a change of somebody else to whoever works on the case
+            using var noted = await client.PatchAsJsonAsync($"/api/v1/cases/{answer.Case.CaseId}", new UpdateCaseRequest(Comment: "Asked the user."), NineLivesJsonContext.Default.UpdateCaseRequest);
+            noted.EnsureSuccessStatusCode();
         }
 
         Assert.Empty((await client.GetFromJsonAsync("/api/v1/chambers", NineLivesJsonContext.Default.ListDetonationChamber))!);

@@ -609,9 +609,23 @@ public static partial class NineLivesEndpoints
             return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {maxCases} cases with their activityCount."));
         }
 
-        var (closed, left) = (new List<string>(), new List<string>());
+        var (closed, left, already) = (new List<string>(), new List<string>(), new List<string>());
         foreach (var seen in cases.OfType<SeenCase>().DistinctBy(c => c.CaseId))
         {
+            // A finding that somebody has written is not replaced by one for many cases, and a colleague decides about their own
+            var current = await store.GetCaseAsync(seen.CaseId, ct);
+            if (current?.Status == CaseStatus.Closed)
+            {
+                already.Add(seen.CaseId);
+                continue;
+            }
+
+            if (current?.AssignedTo is { Length: > 0 } owner && !owner.Equals(principal.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                left.Add(seen.CaseId);
+                continue;
+            }
+
             try
             {
                 var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
@@ -620,8 +634,8 @@ public static partial class NineLivesEndpoints
             }
             catch (InvalidOperationException)
             {
-                // Somebody else has changed it
-                left.Add(seen.CaseId);
+                // Somebody else has changed it, or closed it since it was read
+                (await store.GetCaseAsync(seen.CaseId, ct) is { Status: CaseStatus.Closed } ? already : left).Add(seen.CaseId);
             }
             catch (ArgumentException ex)
             {
@@ -629,16 +643,7 @@ public static partial class NineLivesEndpoints
             }
         }
 
-        var already = new List<string>();
-        foreach (var caseId in left)
-        {
-            if (await store.GetCaseAsync(caseId, ct) is { Status: CaseStatus.Closed })
-            {
-                already.Add(caseId);
-            }
-        }
-
-        return Results.Ok(new ClosedCases(closed, [.. left.Except(already)], already));
+        return Results.Ok(new ClosedCases(closed, left, already));
     }
 
     private static async Task<SameEmailCases> FindSameEmailAsync(IAuditAndCaseStore store, InvestigationCase investigationCase, CancellationToken ct)

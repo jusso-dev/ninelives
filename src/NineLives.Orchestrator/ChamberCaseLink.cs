@@ -23,7 +23,7 @@ internal static class ChamberCaseLink
         }
     }
 
-    public const string NotStarted = "The isolated browser was not started";
+    public const string NotStarted = CaseActivity.ChamberNotStarted;
 
     /// <summary>Such as "an isolated Firefox with hxxps://a[.]example".</summary>
     public static string Describe(DetonationChamber chamber) =>

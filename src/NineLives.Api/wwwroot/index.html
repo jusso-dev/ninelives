@@ -614,7 +614,7 @@
               <tbody id="casesBody" data-testid="cases-body"></tbody>
             </table>
           </div>
-          <p class="visually-hidden" id="selectionHint">Enter leads to the field for the assignee.</p>
+          <p class="visually-hidden" id="selectionHint">Enter leads to what you can do with the selected cases.</p>
           <form class="selection-bar hidden" id="selectionBar" data-testid="selection-bar" aria-label="Selected cases">
             <strong id="selectionCount" role="status"></strong>
             <label class="selection-field" for="selectionAssignee">Assign to</label>
@@ -632,9 +632,9 @@
             <label class="field"><span class="field-label">Finding, which is noted on each of them</span>
               <textarea id="closeSelectionFinding" rows="2" maxlength="3800" required></textarea>
             </label>
-            <ul class="response-notice response-notice-warn hidden" id="closeSelectionNotes"></ul>
+            <div class="response-notice response-notice-warn hidden" id="closeSelectionNotes" role="status"><ul></ul></div>
             <div class="btn-group">
-              <button class="btn btn-primary btn-sm" id="closeSelectionConfirmBtn" type="submit"></button>
+              <button class="btn btn-primary btn-sm" id="closeSelectionConfirmBtn" type="submit" aria-describedby="closeSelectionNotes"></button>
               <button class="btn btn-secondary btn-sm" id="closeSelectionCancelBtn" type="button">Cancel</button>
             </div>
           </form>

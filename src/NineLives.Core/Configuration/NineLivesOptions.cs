@@ -60,6 +60,9 @@ public sealed class ScopedApiKeyConfig
     public string Name { get; set; } = string.Empty;
     public string Secret { get; set; } = string.Empty;
     public List<string> Roles { get; set; } = [];
+
+    /// <summary>A key without a role is one for a playbook.</summary>
+    public IReadOnlyList<string> RolesInForce => Roles is { Count: > 0 } ? Roles : [NineLivesRoles.SoarAutomation];
 }
 
 public sealed class Saml2Options

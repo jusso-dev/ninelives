@@ -345,9 +345,7 @@ public sealed class NineLivesAuthMiddleware
                 if (matchedConfig is not null)
                 {
                     var now = _timeProvider.GetUtcNow();
-                    var roles = matchedConfig.Roles is { Count: > 0 }
-                        ? matchedConfig.Roles.ToArray()
-                        : [NineLivesRoles.SoarAutomation];
+                    var roles = matchedConfig.RolesInForce.ToArray();
 
                     principal = new AuthenticatedPrincipal(
                         Subject: $"apikey:{matchedConfig.Name}",
@@ -370,7 +368,7 @@ public sealed class NineLivesAuthMiddleware
 
         // All tabs of a browser share one session. Whoever has signed in with another account in one of them would act with it
         // in the others as well, which still show the first name.
-        if (principal is not null && context.Request.Headers.TryGetValue(NineLivesAuthKeys.PersonHeaderName, out var person) &&
+        if (principal is not null && context.Request.Path != "/api/v1/auth/logout" && context.Request.Headers.TryGetValue(NineLivesAuthKeys.PersonHeaderName, out var person) &&
             !string.Equals(Uri.UnescapeDataString(person.ToString()), principal.Email, StringComparison.OrdinalIgnoreCase))
         {
             return ExceptionHandlingMiddleware.RefuseAsync(context, StatusCodes.Status409Conflict, "SessionChanged", $"This browser is now signed in as {principal.Email}. Nothing was changed.");

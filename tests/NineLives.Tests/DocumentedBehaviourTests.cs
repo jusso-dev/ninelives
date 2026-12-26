@@ -480,6 +480,9 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(expected, response.StatusCode);
         Assert.Equal(expected == HttpStatusCode.Conflict, (await response.Content.ReadAsStringAsync()).Contains("SessionChanged", StringComparison.Ordinal));
         Assert.Equal(expected == HttpStatusCode.OK, (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(stored.CaseId))!.Activity?.Any(a => a.Comment == "noted") ?? false);
+
+        // Whoever signs out wants nobody to be signed in
+        Assert.Equal(HttpStatusCode.OK, (await analyst.PostAsync("/api/v1/auth/logout", null)).StatusCode);
     }
 
     /// <summary>Two analysts have the case open, and the reporter must not hear two different things.</summary>
@@ -509,6 +512,17 @@ public sealed class DocumentedBehaviourTests
         using var back = await AnswerAsync(colleague, false, reported.Activity.Count + 2);
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (later.StatusCode, back.StatusCode));
         Assert.Null((await store.GetCaseAsync(reported.CaseId))!.ReporterAnswer);
+
+        // Somebody else writes something, and nobody has answered them
+        using var again = await AnswerAsync(colleague, true, reported.Activity.Count + 3);
+        again.EnsureSuccessStatusCode();
+        foreach (var (person, words, isAnswered) in new[] { ("Bo", "", true), ("Cy", "I have entered my password!", false) })
+        {
+            using var added = await analyst.PostAsJsonAsync(
+                "/api/v1/artifacts/analyze", new AnalyzeSampleRequest("user-report.eml", Encoding.UTF8.GetBytes(ReportedEmail(person, words)), reported.CaseId) { RunCyberbroHashLookup = false }, NineLivesJsonContext.Default.AnalyzeSampleRequest);
+            added.EnsureSuccessStatusCode();
+            Assert.Equal(isAnswered, (await store.GetCaseAsync(reported.CaseId))!.ReporterAnswer is not null);
+        }
     }
 
     /// <summary>Forty newsletters in a morning get one finding, but nothing is closed that has changed since somebody saw the list.</summary>
@@ -544,6 +558,10 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal([CaseStatus.Closed, CaseStatus.Open, CaseStatus.Closed, CaseStatus.Open], await Task.WhenAll(ids.Select(async id => (await store.GetCaseAsync(id))!.Status)));
         Assert.Equal("Subscribed to it.", (await store.GetCaseAsync(ids[0]))!.Resolution!.Comment);
         Assert.Equal([ids[2], ids[0]], (await store.GetAuditEntriesAsync(50)).Where(e => e.DetailsJson.Contains("FalsePositive", StringComparison.Ordinal)).Select(e => e.ResourceId));
+
+        // A colleague decides about their own case, also when nothing has changed since
+        using var own = await CloseAsync(analyst, CaseClassification.FalsePositive, "a", new SeenCase(ids[1], (await store.GetCaseAsync(ids[1]))!.Activity!.Count));
+        Assert.Equal([ids[1]], (await own.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ClosedCases))!.Left);
 
         using var viewer = await SignInAsync(factory, NineLivesRoles.SocViewer);
         Assert.Equal(

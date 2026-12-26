@@ -876,7 +876,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.fill('#caseFilter', 'cleo@contoso.com');
     await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
     await expect(closing.getByRole('button', { name: 'Close 2 Cases' })).toBeVisible();
-    await expect(page.locator('#selectionCount')).toHaveText('2 cases selected, 2 of them not in this list');
+    await expect(closing).toContainText('2 of them are not in this list: Newsletter ');
     await page.reload();
     await expect(closing.getByLabel('Finding, which is noted on each of them')).toHaveValue('People have subscribed to them.');
     await page.fill('#caseFilter', 'Newsletter');

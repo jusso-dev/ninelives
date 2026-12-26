@@ -88,7 +88,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **The overview says what others have changed in your cases,** for example when somebody gives you a case, takes one over or corrects your decision. An entry disappears when you open the case.
 - **A search for several words finds them in different places of a case,** for example a person and a word of the title, when nothing has them next to each other.
 - **A new page "Reports"** says what became of the cases of a month or any other period: how many were threats, how long it took, what the automated verdict was worth, and which rules raise false alarms. It can be printed, and it compares no people. `GET /api/v1/reports/period` has the same figures.
-- **A wave of one email no longer hides everything else on the overview.** It is one row, and one more for somebody who waits for an answer.
+- **A wave of one email no longer hides everything else on the overview.** It is one row, and a few more for colleagues who wait for an answer.
 - **A finding is not lost when a colleague closes the case first.** The case shows it, and you can add it as a note.
 - **Signing in with a second account in another tab** no longer lets the first tab act with it, while it still shows the first name. It says so and loads again.
 - **A list that moves while you click** asks you to look again, and the keyboard stays on its case.

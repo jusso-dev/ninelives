@@ -302,8 +302,10 @@
     }
     if (json?.error === "SessionChanged") {
       // Somebody has signed in with another account in another tab, and this page still shows the old name
-      window.sessionStorage.setItem("ninelives:notice", json.message);
+      try { window.sessionStorage.setItem("ninelives:notice", json.message); } catch { /* The page shows the other name anyway */ }
       window.location.reload();
+      // Whoever has asked must not go on with a page that ends now
+      return new Promise(() => {});
     }
     if (!response.ok) {
       const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
@@ -3764,7 +3766,7 @@
     box.addEventListener("keydown", (evt) => {
       if (evt.key !== "Enter" || !selectedCases.size) return;
       evt.preventDefault();
-      el("selectionAssignee").focus();
+      el(el("closeSelectionForm").classList.contains("hidden") ? "selectionAssignee" : "closeSelectionOutcome").focus();
     });
     box.setAttribute("aria-describedby", "selectionHint");
     td.appendChild(box);
@@ -3776,9 +3778,11 @@
     const chosen = selectedCases.get(updated.caseId);
     if (!chosen) return;
     if (updated.status === "Closed") selectedCases.delete(updated.caseId);
-    else selectedCases.set(updated.caseId, { ...chosen, assignedTo: updated.assignedTo, activityCount: (updated.activity || []).length });
+    else selectedCases.set(updated.caseId, asSelected(chosen, updated));
     refreshSelection();
   }
+
+  const asSelected = (chosen, now) => ({ ...chosen, assignedTo: now.assignedTo, activityCount: now.activityCount ?? (now.activity || []).length, reporterAnsweredAtUtc: now.reporterAnsweredAtUtc ?? now.reporterAnswer?.atUtc });
 
   /** New reports can push a selected case off the page. It stays selected, because nobody else decides what somebody has chosen. */
   function refreshSelection() {
@@ -3855,13 +3859,17 @@
     const isHarmless = ["FalsePositive", "BenignPositive"].includes(el("closeSelectionOutcome").value);
     const bad = mine.filter((c) => ["Malicious", "Suspicious"].includes(c.verdict));
     const waiting = mine.filter((c) => c.reporterMessage && !c.reporterAnsweredAtUtc);
-    const words = waiting.slice(0, 5).map((c) => `${nameOf(c.reportedBy || "Somebody")}: \u201C${c.reporterMessage}\u201D`);
+    const words = waiting.slice(0, 5).map((c) => `${nameOf(c.reportedBy || "Somebody")}${unverified(c)}: \u201C${defangText(c.reporterMessage)}\u201D`);
+    const elsewhere = mine.filter((c) => !cachedCases.some((shown) => shown.caseId === c.caseId));
     const notes = [
+      elsewhere.length && `${elsewhere.length === 1 ? "One of them is" : `${elsewhere.length} of them are`} not in this list: ${nameCases(elsewhere)}`,
       colleagues && `${pluralise(colleagues, "case")} ${colleagues === 1 ? "belongs" : "belong"} to colleagues and ${colleagues === 1 ? "stays" : "stay"} open.`,
       isHarmless && bad.length && `NineLives calls ${bad.length === 1 ? "one of them" : `${bad.length} of them`} malicious or suspicious: ${nameCases(bad)}`,
       waiting.length && `${waiting.length === 1 ? "One reporter has" : `${waiting.length} reporters have`} written something and ${waiting.length === 1 ? "waits" : "wait"} for an answer. ${words.join(" ")}${waiting.length > words.length ? ` And ${waiting.length - words.length} more.` : ""}`
     ].filter(Boolean);
-    el("closeSelectionNotes").replaceChildren(...notes.map((note) => Object.assign(document.createElement("li"), { textContent: note })));
+    // Said again only when it says something else
+    const list = el("closeSelectionNotes").firstElementChild;
+    if (notes.join("\n") !== [...list.children].map((item) => item.textContent).join("\n")) list.replaceChildren(...notes.map((note) => Object.assign(document.createElement("li"), { textContent: note })));
     setVisible("closeSelectionNotes", notes.length > 0);
     setText("closeSelectionHeading", `Close ${pluralise(mine.length, "case")} with one finding`);
     setText("closeSelectionConfirmBtn", `Close ${mine.length} ${mine.length === 1 ? "Case" : "Cases"}`);
@@ -3933,13 +3941,22 @@
       });
       const { message, tone } = describeClosed(result, chosen);
       showToast(message, tone);
-      selectCases([]);
-      el("workspaceTitle").focus({ preventScroll: true });
+      for (const caseId of [...result.closed, ...result.alreadyClosed]) selectedCases.delete(caseId);
       await loadCases();
+      // What is still open keeps its finding. Whoever closes it now has read that somebody has changed it.
+      for (const caseId of result.left) {
+        const now = cachedCases.find((c) => c.caseId === caseId);
+        if (now) selectedCases.set(caseId, asSelected(selectedCases.get(caseId), now));
+        else selectedCases.delete(caseId);
+      }
+      if (!result.left.length) selectedCases.clear();
+      refreshSelection();
+      if (!selectedCases.size) el("workspaceTitle").focus({ preventScroll: true });
     } catch (err) {
-      // Without an answer, nobody knows how far the server has come
-      if (currentPrincipal) showToast(err.status ? `The cases were not closed: ${err.message}` : "The connection broke off, so some of the cases can be closed already. Try again for the rest.", "danger");
-      if (!err.status) loadCases();
+      // Without an answer of NineLives itself, nobody knows how far it has come
+      const isUnclear = !err.status || err.status >= 500;
+      if (currentPrincipal) showToast(isUnclear ? "The answer got lost, so some of the cases can be closed already. Try again for the rest." : `The cases were not closed: ${err.message}`, "danger");
+      if (isUnclear) loadCases();
     } finally {
       button.disabled = false;
     }
@@ -5560,6 +5577,17 @@
         setVisible("providerSignOut", true);
       }
     }
+  });
+
+  // A download has no header that could name the person of the page, so ask before
+  document.addEventListener("click", async (evt) => {
+    const link = evt.target.closest?.('a[href^="/api/"]');
+    if (!link || !currentPrincipal || link.dataset.isChecked) return;
+    evt.preventDefault();
+    try { await apiFetch("/api/v1/auth/status"); } catch { /* The download says what is wrong */ }
+    link.dataset.isChecked = "true";
+    link.click();
+    delete link.dataset.isChecked;
   });
 
   el("caseForm").addEventListener("input", keepNewCase);

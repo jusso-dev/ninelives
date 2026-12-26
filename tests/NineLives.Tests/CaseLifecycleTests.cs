@@ -717,6 +717,19 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal([57, 20, 10, 5, 4], page.Cases.Select(c => c.RiskScore));
         Assert.Equal([asked, other, first, second], page.Cases.Skip(1).Select(c => c.CaseId));
         Assert.Equal([9, 9, null, null, null], page.Cases.Select(c => c.OpenReportCount));
+
+        // Anybody can send a report with this subject, so it must not take the place of a colleague
+        var colleagues = new List<string>();
+        for (var i = 0; i < 4; i++)
+        {
+            colleagues.Add(await SeedAsync("Reported email: Your plan", risk: i));
+            await Store.UpdateCaseAsync(colleagues[i], c => c with { Verdict = ThreatVerdict.Unknown, Reporter = new CaseReporter($"C{i}", true, "I have entered my password") });
+        }
+
+        await Store.UpdateCaseAsync(asked, c => c with { RiskScore = 99 });
+        page = await Store.QueryCasesAsync(new CaseQuery([CaseStatus.Open], MostUrgentFirst: true, Limit: 6) { OnePerEmail = true });
+        Assert.Equal([asked, colleagues[0], colleagues[1], colleagues[2]], page.Cases.Take(4).Select(c => c.CaseId));
+        Assert.Equal([57, 10], page.Cases.Skip(4).Select(c => c.RiskScore));
     }
 
     [Fact]

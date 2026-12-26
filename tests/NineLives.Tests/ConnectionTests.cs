@@ -217,6 +217,8 @@ public sealed class ConnectionTests
                 ["Security:ApiKeys:1:Roles:0"] = NineLivesRoles.SocViewer,
                 ["Security:ApiKeys:2:Name"] = "empty",
                 ["Security:ApiKeys:2:Roles:0"] = NineLivesRoles.SoarAutomation,
+                ["Security:ApiKeys:3:Name"] = "without role",
+                ["Security:ApiKeys:3:Secret"] = "nl_other_key_0123456789abcdef",
                 ["Sentinel:WebhookHmacSecret"] = "0123456789abcdef0123456789abcdef"
             });
         using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
@@ -238,7 +240,7 @@ public sealed class ConnectionTests
         Assert.DoesNotContain("top-secret", text);
 
         // Who only reads brings no cases in, and an empty secret is no key
-        Assert.Equal([new CaseSource("soar", "Manual", 1, system.Sources[0].NewestUtc, false), new CaseSource("Signed webhook", null, 0, null, false)], system.Sources);
+        Assert.Equal([new CaseSource("soar", "Manual", 1, system.Sources[0].NewestUtc, false), new CaseSource("without role", null, 0, null, false), new CaseSource("Signed webhook", null, 0, null, false)], system.Sources);
         Assert.Contains($"ninelives_newest_case_timestamp_seconds{{source=\"soar\",kind=\"Manual\"}} {system.Sources[0].NewestUtc!.Value.ToUnixTimeSeconds()}\n", (await admin.GetStringAsync("/metrics")).ReplaceLineEndings("\n"));
         Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden), ((await analyst.GetAsync("/api/v1/system")).StatusCode, (await analyst.PostAsync("/api/v1/system/check", null)).StatusCode));
         Assert.Contains("ninelives_connection_failing{connection=\"Microsoft Entra ID\"} 1\n", (await admin.GetStringAsync("/metrics")).ReplaceLineEndings("\n"));

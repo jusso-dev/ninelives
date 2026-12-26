@@ -1641,10 +1641,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 order = $"EXISTS (SELECT 1 FROM case_values v WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND value = {Bind(query.Search.Trim().ToLowerInvariant())}) DESC, {order}";
             }
 
+            // Colleagues who wait for an answer are different people, and anybody can send a report with their subject
+            const int waitingShown = 3;
             var rows = !query.OnePerEmail ? $"cases {where}" : $"""
-                cases WHERE case_id IN (SELECT case_id FROM (SELECT case_id, ROW_NUMBER() OVER (PARTITION BY
-                    iif(json_extract(payload_json, '$.title') LIKE {Bind($"{Workflow.SameEmail.Title}%")}, json_extract(payload_json, '$.title'), case_id),
-                    json_extract(payload_json, '$.reporter.message') IS NOT NULL AND json_extract(payload_json, '$.reporterAnswer') IS NULL ORDER BY {order}) AS place FROM cases {where}) WHERE place = 1)
+                cases WHERE case_id IN (SELECT case_id FROM (
+                    SELECT case_id, waiting, ROW_NUMBER() OVER (PARTITION BY about, waiting ORDER BY place) AS place_of_its_kind FROM (
+                        SELECT case_id, iif(json_extract(payload_json, '$.title') LIKE {Bind($"{Workflow.SameEmail.Title}%")}, json_extract(payload_json, '$.title'), case_id) AS about,
+                               CASE WHEN json_extract(payload_json, '$.reporter.message') IS NULL OR json_extract(payload_json, '$.reporterAnswer') IS NOT NULL THEN 0 WHEN {wordsOfColleague} THEN 2 ELSE 1 END AS waiting,
+                               ROW_NUMBER() OVER (ORDER BY {order}) AS place
+                        FROM cases {where}))
+                    WHERE place_of_its_kind <= iif(waiting = 2, {waitingShown}, 1))
                 """;
             select.CommandText = $"""
                 SELECT case_id,
