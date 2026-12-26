@@ -1911,29 +1911,30 @@ th {
    QUICK LAUNCH HUB, GUIDED DEMO & LIVE PREVIEW WORKSPACE
    ========================================================================== */
 .demo-banner {
-  margin-top: var(--space-sm);
-  padding: var(--space-sm);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-accent-border);
-  border-left: 4px solid var(--color-accent);
-  background-color: var(--color-accent-soft);
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-accent-soft);
 }
 
 .demo-banner-head {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
+}
+
+.demo-banner-head p {
+  margin: 0.15rem 0 0;
 }
 
 .demo-title {
-  margin: 0.15rem 0 0;
-  font-size: 0.96rem;
-  font-weight: 700;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
   color: var(--color-ink);
 }
 
@@ -1950,13 +1951,9 @@ th {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.3rem 0.65rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  color: var(--color-muted);
-  font-size: 0.78rem;
-  font-weight: 500;
+  padding-right: var(--space-xs);
+  color: var(--color-ink-secondary);
+  font-size: 0.8125rem;
 }
 
 .step-num {
@@ -1974,7 +1971,6 @@ th {
 }
 
 .demo-step.is-current {
-  border-color: var(--color-accent);
   color: var(--color-ink);
   font-weight: 600;
 }
@@ -1984,15 +1980,9 @@ th {
   color: var(--color-accent-ink);
 }
 
-.demo-step.is-done {
-  border-color: var(--color-border);
-  background-color: var(--color-surface);
-  color: var(--color-ink);
-}
-
 .demo-step.is-done .step-num {
   background-color: var(--color-ok);
-  color: #ffffff;
+  color: var(--color-accent-ink);
 }
 
 .quick-intel-bar {

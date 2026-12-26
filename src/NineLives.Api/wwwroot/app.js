@@ -20,7 +20,7 @@
 
   /** The workspaces, by the section that the menu and links from Sentinel name. */
   const WORKSPACES = {
-    overview: { section: "quickStartHub", title: "Overview", about: "What needs somebody now." },
+    overview: { section: "quickStartHub", title: "Overview", about: "What needs attention now." },
     cases: { section: "casesCard", title: "Cases", about: "Take a case, write down what you find, and close it." },
     triage: { section: "analystFormsGrid", title: "Triage", about: "Everything that you check here becomes a case." },
     intel: { section: "cyberbroCard", title: "Threat intelligence", about: "What others know about an address, a domain, a link or a file." },
@@ -3643,7 +3643,7 @@
       noteListLoaded("audit");
       cachedAuditEntries = data.entries || [];
       auditMatching = data.totalMatching || 0;
-      if (!search && outcome === "all") fillOverviewList("recentList", cachedAuditEntries.slice(0, 8), createEventRow, "Nothing has happened yet.");
+      if (!search && outcome === "all") fillOverviewList("recentList", cachedAuditEntries.slice(0, 6), createEventRow, "Nothing has happened yet.");
       cachedChainHealth = data.chainHealth || null;
       setText("navAuditCount", String(cachedChainHealth?.totalEntries ?? 0));
 

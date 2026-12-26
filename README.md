@@ -1,62 +1,54 @@
 <p align="center">
-  <img src="./docs/assets/ninelives-banner.png" alt="NineLives: Burn a life, not an endpoint." width="100%" />
+  <img src="./docs/assets/ninelives-banner.png" alt="NineLives: Burn a life, not an endpoint. The overview of the console with cases that wait for an owner." width="100%" />
 </p>
 
-# NineLives Cyber SOAR
+# NineLives
 
-> ***"Burn a life, not an endpoint."***
+**Triage and browser isolation for security teams that work with Microsoft Sentinel and Defender.**
 
-[![.NET 11 Native AOT](https://img.shields.io/badge/.NET_11-Native_AOT-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![Chiseled Distroless](https://img.shields.io/badge/Container-Chiseled_Non--Root-0db7ed?logo=docker&logoColor=white)](./Dockerfile)
-[![Microsoft Sentinel](https://img.shields.io/badge/SIEM%2FSOAR-Microsoft_Sentinel-0078D4?logo=microsoftazure&logoColor=white)](./docs-site/integrations/sentinel-soar.md)
-[![SAML 2.0 SSO](https://img.shields.io/badge/SSO-SAML_2.0_Entra_ID-00A4EF)](./docs-site/integrations/saml-entra-id.md)
-[![Documentation](https://img.shields.io/badge/Docs-GitHub_Pages-0C66E4?logo=githubpages&logoColor=white)](https://jusso-dev.github.io/ninelives/)
-[![Licence: MIT](https://img.shields.io/badge/Licence-MIT-green.svg)](./LICENSE)
+[![Documentation](https://img.shields.io/badge/Docs-GitHub_Pages-0B5CD7)](https://jusso-dev.github.io/ninelives/)
+[![Microsoft Sentinel](https://img.shields.io/badge/Microsoft-Sentinel-0B5CD7)](./docs-site/integrations/sentinel-soar.md)
+[![Microsoft Defender](https://img.shields.io/badge/Microsoft-Defender_XDR-0B5CD7)](./docs-site/integrations/defender.md)
+[![SAML 2.0](https://img.shields.io/badge/SSO-SAML_2.0-0B5CD7)](./docs-site/integrations/saml-entra-id.md)
+[![.NET 11 Native AOT](https://img.shields.io/badge/.NET_11-Native_AOT-101F38)](https://dotnet.microsoft.com/)
+[![Licence: MIT](https://img.shields.io/badge/Licence-MIT-101F38)](./LICENSE)
 
-**NineLives** (`jusso-dev/ninelives`) is a security-first, **.NET 11 Native AOT** Cyber SOAR and Ephemeral **Kasm Workspaces Community Edition** Browser Detonation Platform engineered for SOC teams running **Microsoft Sentinel**, **Cyberbro** CTI enrichment, and **Enterprise SAML 2.0 SSO**.
+Somebody reports a suspicious email. NineLives reads it, its attachments and its links, says whether it is malicious and why, and names what it could not check. A page that nobody should open on their own computer opens in a disposable browser, which is destroyed after use.
 
-Instead of analysts clicking phishing links or inspecting suspicious payloads on corporate endpoints or shared static sandboxes, NineLives automates pre-flight inspection, enriches IOCs through an air-gapped Cyberbro sidecar, provisions disposable **Kasm Workspaces CE** browser sessions (Firefox, Chromium, or Tor Browser) streamed over KasmVNC via the Kasm Developer API, provides **`PlatformAdmin` workspace quarantine controls** to isolate suspect sessions immediately, writes findings and STIX Threat Intelligence back to Microsoft Sentinel, and **destroys the session** on TTL expiry or one click.
+| | |
+| :--- | :--- |
+| **Triage** | Reported emails, files, links and text become cases, with a verdict, the reasons for it, and the MITRE ATT&CK techniques behind it. Incidents from Sentinel arrive on their own. |
+| **Isolation** | Firefox, Chromium or Tor Browser in [Kasm Workspaces](https://www.kasmweb.com/), with a time limit, one-click destruction, and a quarantine that locks a session for an investigation. |
+| **Response** | Findings go back to the Sentinel incident. Defender shows who already met an indicator or got the same email, and blocks it on every device. |
+| **Evidence** | Every action is in a hash-chained ledger that can be checked without NineLives. Each case can be exported as a report, as STIX 2.1 or as JSON. |
 
-## Architecture Overview
+[Quickstart](#quickstart) · [Documentation](https://jusso-dev.github.io/ninelives/) · [Threat model](./docs/THREAT_MODEL.md) · [Changelog](./CHANGELOG.md)
+
+## The console
+
+| Every verdict comes with its reasons | The queue, with the riskiest case first |
+| :---: | :---: |
+| ![An open case with the reasons for its verdict](./docs-site/public/screenshots/04-case-inspector-drawer.png) | ![The queue of cases with verdicts and risk scores](./docs-site/public/screenshots/17-investigation-cases-queue.png) |
+
+| Disposable browsers | Who has met an indicator, and what is blocked |
+| :---: | :---: |
+| ![The list of isolated browsers](./docs-site/public/screenshots/03-kasm-chambers-and-cases.png) | ![Devices and users that met the indicators of a case](./docs-site/public/screenshots/21-exposure-and-response.png) |
+
+| An isolated Firefox, streamed from Kasm Workspaces | A sealed record of every action |
+| :---: | :---: |
+| ![A Firefox session in Kasm Workspaces with its control panel open](./docs-site/public/screenshots/07-live-kasm-firefox-workspace.png) | ![The audit ledger with an entry opened](./docs-site/public/screenshots/06-audit-and-rbac.png) |
+
+## Architecture
 
 ![NineLives Enterprise Microsoft Azure Hosting Architecture](./docs/diagrams/azure-hosting-architecture.png)
 
 For full **Azure Enterprise** and **Homelab Docker Compose** network segmentation, Kasm Workspaces CE detonation and quarantine sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md). For the formal **STRIDE Threat Model**, Data Flow Diagram, and verified security audit remediations (`TM-01` to `TM-07`), see [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
 
-## Admin Workspace Quarantine & Containment Controls
-
-NineLives includes dedicated **`PlatformAdmin`-only workspace quarantine controls** (`chambers:quarantine`) so security administrators can contain a compromised or misbehaving detonation workspace without disrupting the rest of the SOC:
-
-- **Single-Workspace or Bulk Quarantine:** Quarantine an individual running Kasm CE workspace via the **Quarantine** action in the Detonation Chambers table (`POST /api/v1/chambers/{chamberId}/quarantine`) or freeze every active session at once via the **Admin Workspace Containment** bar (`Quarantine All Running`) with a custom containment reason.
-- **Immediate Analyst Access Lockout:** The moment a workspace enters `Quarantined` status, NineLives blocks new ephemeral token issuance (`423 Locked` on `/api/v1/chambers/{chamberId}/token`) and denies reverse-proxy `forward_auth` checks (`403 Forbidden` on `/api/v1/chambers/{chamberId}/authorize`), while keeping the session counted against concurrency quotas and automatic TTL reaping.
-- **Forensic Hold, Release, or Burn:** Admins can inspect the quarantined workspace metadata (`quarantinedBy`, `quarantinedAtUtc`, `quarantineReason`), optionally terminate the upstream container immediately (`terminateUpstreamSession: true`), restore analyst access via **Release** (`POST /api/v1/chambers/{chamberId}/release`), or permanently destroy the container via **Burn Life**.
-- **Tamper-Evident Audit Trail:** Every quarantine, access denial, release, and burn event is cryptographically chained in SQLite (`chamber.quarantine`, `chamber.access_token.denied`, `chamber.authorize.denied`, `chamber.quarantine.released`, `chamber.burn`) and exportable to Microsoft Sentinel (`NineLivesAudit_CL`) or CEF.
-
-## Enterprise Control Plane & Live Kasm Workspaces Preview
-
-Benchmarked against **10 leading enterprise control planes** (ServiceNow Next Experience, Jira Service Management / Confluence, Kasm Workspaces, Microsoft Sentinel, CrowdStrike Falcon, Cloudflare Zero Trust, Okta / Microsoft Entra, Cortex XSOAR, Datadog / Elastic Security, and VirusTotal Enterprise). See [`design.md`](./design.md).
-
-| Zero-Leak Enterprise SSO Portal | Operations Control Plane Overview |
-| :---: | :---: |
-| ![Enterprise SSO Portal Gate](./docs/screenshots/01-sso-gate.png) | ![Operations Control Plane Overview](./docs/screenshots/02-control-plane-overview.png) |
-
-| Admin Workspace Quarantine & Live Kasm CE Chambers | Tabbed Case Inspector Drawer |
-| :---: | :---: |
-| ![Live Kasm CE Chambers & Admin Quarantine Controls](./docs/screenshots/03-kasm-chambers-and-cases.png) | ![Tabbed Case Inspector Slide-Over Drawer](./docs/screenshots/04-case-inspector-drawer.png) |
-
-| Live Kasm Workspaces CE: Anti-Fingerprint Firefox (KasmVNC Control Panel) | Live Kasm Workspaces CE: Isolated Brave (CISA KEV Triage) |
-| :---: | :---: |
-| ![Live Kasm CE Anti-Fingerprint Firefox Session](./docs/screenshots/07-live-kasm-firefox-workspace.png) | ![Live Kasm CE Isolated Brave Session](./docs/screenshots/08-live-kasm-brave-threat-intel.png) |
-
-| Global `⌘K` Command Palette | Expandable Audit Ledger & RBAC Matrix |
-| :---: | :---: |
-| ![Global Command Palette](./docs/screenshots/05-command-palette.png) | ![Expandable Hash-Chained Audit Ledger & RBAC](./docs/screenshots/06-audit-and-rbac.png) |
-
-## Feature Matrix
+## Capabilities
 
 | Capability | Details |
 | :--- | :--- |
-| **Enterprise Security Operations Portal** | Benchmarked against 10 enterprise control planes (ServiceNow, Jira/Confluence, Kasm Workspaces, Microsoft Sentinel, CrowdStrike, Cloudflare Zero Trust, Okta/Entra, Cortex XSOAR, Datadog/Elastic, VirusTotal): full-bleed docked sidebar shell, global `⌘K` Command Palette, Okta-style Session Account Popover, Kasm CE one-click browser profile launcher cards with live TTL countdowns, `PlatformAdmin` workspace quarantine bar, faceted incident queue with visual risk meters, tabbed slide-over Case Inspector, expandable hash-chained Audit Ledger rows, and strict CSP compliance (zero external CDNs). |
+| **Console** | Workspaces for cases, triage, threat intelligence, isolated browsers, the ledger and access control. `⌘K` finds cases and commands. Works with a keyboard and a screen reader (checked against WCAG 2.2 AA in CI), from 320 px on, without anything from another server. |
 | **Kasm Workspaces CE Detonation Backend** | Provisions disposable isolated browser sessions (`Firefox`, `Chromium`, `TorBrowser`) via the Kasm Workspaces Community Edition Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`), auto-discovers enabled browser images, streams over KasmVNC, enforces SSRF and concurrency guards, and reaps expired sessions automatically (`ChamberReaperService`). Optional legacy Docker/`m1k1o/neko` fallback remains available via `Kasm:Enabled=false`. |
 | **Admin Workspace Quarantine Controls** | `PlatformAdmin`-exclusive (`chambers:quarantine`) containment controls for single-session or bulk quarantine (`POST /api/v1/chambers/{chamberId}/quarantine`), immediate `423 Locked` / `403 Forbidden` analyst lockout, forensic hold release (`/release`), hard upstream termination, and SHA-256 hash-chained audit logging. |
 | **Cyberbro CTI Enrichment** | Runs `ghcr.io/stanfrbd/cyberbro` without host ports, because it has no authentication of its own. Only NineLives reaches it, over an `internal: true` network, and it asks the intelligence services through the egress proxy. Multi-engine enrichment (VirusTotal, AbuseIPDB, ThreatFox, Google Safe Browsing, RDAP/WHOIS, MDE) is behind NineLives RBAC. |
