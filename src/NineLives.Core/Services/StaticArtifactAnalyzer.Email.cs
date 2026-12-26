@@ -631,7 +631,7 @@ public sealed partial class StaticArtifactAnalyzer
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-002", "Email_Sender_Imitates_Someone", "High",
-                "The sender's name or domain names a brand or an address that the message does not come from.", [$"{imitated} from {domain}"]);
+                "The sender poses as a brand or an address that did not send this message.", [$"{imitated} from {domain}"]);
         }
         else if (match.Match is BrandMatch.Typo or BrandMatch.Host)
         {

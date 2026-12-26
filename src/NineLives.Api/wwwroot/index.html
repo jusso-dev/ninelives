@@ -71,9 +71,9 @@
             <div class="perm-list" id="popoverPermissions"></div>
           </details>
           <label class="popover-choice">
-            Colours
+            Theme
             <select id="themeSelect" class="filter-select">
-              <option value="system">As the system</option>
+              <option value="system">System</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>
@@ -113,11 +113,11 @@
           <div class="divider"><span>Development sign-in</span></div>
           <div class="stack">
             <label class="field">
-              <span class="field-label">Analyst Email</span>
+              <span class="field-label">Analyst email</span>
               <input type="email" id="devEmail" data-testid="dev-email" placeholder="analyst@contoso.com" value="analyst@ninelives.local">
             </label>
             <label class="field">
-              <span class="field-label">RBAC Role</span>
+              <span class="field-label">Role</span>
               <select id="devRole" data-testid="dev-role">
                 <option value="PlatformAdmin">PlatformAdmin</option>
                 <option value="DetonationOperator">DetonationOperator</option>
@@ -228,7 +228,7 @@
             <button class="btn btn-primary btn-sm" id="quickLaunchFileBtn" data-only-view="overview" type="button">Check Email or File</button>
             <button class="btn btn-secondary btn-sm" id="quickLaunchUrlBtn" data-only-view="overview" type="button">Check Link or Text</button>
             <button class="btn btn-secondary btn-sm" id="quickLaunchIntelBtn" data-only-view="overview" type="button">Look Up Indicator</button>
-            <button class="btn btn-primary btn-sm hidden" id="toggleLaunchChamberBtn" data-only-view="chambers" type="button">Open Link in Chamber</button>
+            <button class="btn btn-primary btn-sm hidden" id="toggleLaunchChamberBtn" data-only-view="chambers" type="button" aria-expanded="false" aria-controls="standaloneChamberFormWrap">Open Link in Chamber</button>
             <button class="btn btn-secondary btn-sm" id="refreshAllBtn" type="button">Refresh</button>
           </div>
         </header>
@@ -290,7 +290,7 @@
             </section>
             <section class="deck deck-flush hidden" aria-labelledby="teamHeading" id="teamCard">
               <header class="deck-title-bar">
-                <h3 id="teamHeading">Who has how many</h3>
+                <h3 id="teamHeading">Open cases by person</h3>
               </header>
               <ul class="event-list" id="teamList" data-testid="team-list"></ul>
             </section>
@@ -374,7 +374,7 @@
               <div>
                 <label class="checkbox">
                   <input type="checkbox" id="sampleInspect" checked aria-describedby="sampleInspectHint">
-                  <span>Open the links in it</span>
+                  <span>Open the links</span>
                 </label>
                 <span class="cell-sub checkbox-hint" id="sampleInspectHint">Their owner may notice the visit.</span>
               </div>
@@ -384,7 +384,7 @@
               </div>
             </form>
 
-            <div class="verdict-card hidden" id="sampleSummaryCard"></div>
+            <div class="verdict-card hidden" id="sampleSummaryCard" aria-live="polite"></div>
             <details class="output-panel hidden" id="sampleOutputPanel">
               <summary class="output-summary">Raw Result (JSON)</summary>
               <pre class="output" id="sampleOutput" tabindex="0" role="region" aria-label="Artefact analysis result"></pre>
@@ -415,23 +415,25 @@
                 <textarea id="rawInput" rows="4" placeholder="Logs, headers or indicators"></textarea>
               </label>
 
-              <div class="toggle-strip">
+              <label class="checkbox">
+                <input type="checkbox" id="runCyberbro" checked>
+                <span>Look up in threat intelligence</span>
+              </label>
+
+              <div>
                 <label class="checkbox">
-                  <input type="checkbox" id="runPhishing" checked>
+                  <input type="checkbox" id="runPhishing" checked aria-describedby="runPhishingHint">
                   <span>Open the links</span>
                 </label>
-                <label class="checkbox">
-                  <input type="checkbox" id="runCyberbro" checked>
-                  <span>Look up in threat intelligence</span>
-                </label>
-                <label class="checkbox" id="launchNekoWrap" data-testid="launch-neko-wrap">
-                  <input type="checkbox" id="launchNeko">
-                  <span>Open in a chamber</span>
-                </label>
+                <span class="cell-sub checkbox-hint" id="runPhishingHint">Their owner may notice the visit.</span>
               </div>
 
-              <div class="form-action-row">
-                <label class="field field-compact" data-chamber-option>
+              <label class="checkbox" id="launchNekoWrap" data-testid="launch-neko-wrap">
+                <input type="checkbox" id="launchNeko">
+                <span>Open in a chamber</span>
+              </label>
+              <div class="form-action-row chamber-options">
+                <label class="field field-compact">
                   <span class="field-label">Browser</span>
                   <select id="browserProfile">
                     <option value="Firefox">Firefox</option>
@@ -439,15 +441,18 @@
                     <option value="TorBrowser">Tor Browser</option>
                   </select>
                 </label>
-                <label class="field field-ttl" data-chamber-option>
+                <label class="field field-ttl">
                   <span class="field-label">Minutes</span>
                   <input type="number" id="chamberTtl" min="1" max="60" value="15">
                 </label>
-                <button class="btn btn-secondary" type="submit" id="runTriageBtn">Create Case</button>
+              </div>
+
+              <div class="form-action-row">
+                <button class="btn btn-primary" type="submit" id="runTriageBtn">Create Case</button>
               </div>
             </form>
 
-            <div class="verdict-card hidden" id="triageSummaryCard"></div>
+            <div class="verdict-card hidden" id="triageSummaryCard" aria-live="polite"></div>
             <details class="output-panel hidden" id="triageOutputPanel">
               <summary class="output-summary">Raw Result (JSON)</summary>
               <pre class="output" id="triageOutput" tabindex="0" role="region" aria-label="Case telemetry"></pre>
@@ -476,7 +481,7 @@
               <div class="btn-group hidden" id="kasmLauncherShelf" data-testid="kasm-launcher-shelf">
                 <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="Firefox" title="A blank Firefox for 15 minutes">Launch Firefox</button>
                 <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="Chromium" title="A blank Chromium for 15 minutes, for pages that need Chrome">Launch Chromium</button>
-                <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="TorBrowser" title="A blank Tor Browser for 15 minutes, for onion sites and to hide your location">Launch Tor</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="TorBrowser" title="A blank Tor Browser for 15 minutes, for onion sites and to hide your location">Launch Tor Browser</button>
               </div>
             </div>
             <div class="admin-containment-bar hidden" id="adminQuarantineBar" data-testid="admin-quarantine-bar" role="region" aria-label="Administrator workspace quarantine controls">
@@ -498,12 +503,12 @@
           <div class="inline-form-drawer hidden" id="standaloneChamberFormWrap">
             <form id="standaloneChamberForm" class="inline-form-grid">
               <label class="field">
-                <span class="field-label">Case</span>
-                <input type="text" id="standaloneCaseId" placeholder="CASE-ADHOC" value="CASE-ADHOC" required>
-              </label>
-              <label class="field">
                 <span class="field-label">Link <span class="label-optional">(optional)</span></span>
                 <input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" id="standaloneTargetUrl" placeholder="hxxps://example[.]org/login">
+              </label>
+              <label class="field">
+                <span class="field-label">Case <span class="label-optional">(optional)</span></span>
+                <input type="text" id="standaloneCaseId" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CASE-20261226-8EB0E229">
               </label>
               <label class="field">
                 <span class="field-label">Browser</span>
@@ -532,7 +537,6 @@
                 <tr>
                   <th>Chamber</th>
                   <th>Link and case</th>
-                  <th>Started by</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -574,7 +578,7 @@
                 <option value="none">Unassigned</option>
               </select>
               <select id="caseSort" class="filter-select" aria-label="Order of the cases">
-                <option value="">Usual order</option>
+                <option value="">Default order</option>
                 <option value="created">Oldest first</option>
                 <option value="urgent">Most urgent first</option>
                 <option value="recent">Latest change first</option>
@@ -629,7 +633,7 @@
             <label class="field"><span class="field-label">Classification</span>
               <select id="closeSelectionOutcome" required></select>
             </label>
-            <label class="field"><span class="field-label">Finding, which is noted on each of them</span>
+            <label class="field"><span class="field-label">Finding (added to each case)</span>
               <textarea id="closeSelectionFinding" rows="2" maxlength="3800" required></textarea>
             </label>
             <div class="response-notice response-notice-warn hidden" id="closeSelectionNotes" role="status"><ul></ul></div>

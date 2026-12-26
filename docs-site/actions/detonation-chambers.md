@@ -20,7 +20,7 @@ A chamber is a browser on another machine. You see its screen and can use it, bu
 
 - **From a case:** **Open Isolated** next to a link fills in the case and the link. Below a link you see who has opened it already.
 - **For any link:** **Open Link in Chamber** at the top of the page. A link that nobody can click, such as `hxxps://example[.]org`, works as well.
-- **Without a link:** **Launch Firefox**, **Launch Chromium** or **Launch Tor** starts a blank browser for 15 minutes. The search (`⌘K`) can do the same.
+- **Without a link:** **Launch Firefox**, **Launch Chromium** or **Launch Tor Browser** starts a blank browser for 15 minutes. The search (`⌘K`) can do the same.
 - **While you create a case:** **Open in a chamber** in [Triage](/actions/phishing-triage). It opens the first link.
 
 <ScreenshotFigure
@@ -33,8 +33,8 @@ A chamber is a browser on another machine. You see its screen and can use it, bu
 
 | Field | Meaning |
 | :--- | :--- |
-| **Case** | The number of the case, whose history then has what was opened, and by whom. `CASE-ADHOC` stands for no case. |
 | **Link** | One link. Several are refused, and so are links into your own network. |
+| **Case** | The number of the case, whose history then has what was opened, and by whom. Without a number, the chamber belongs to no case. |
 | **Browser** | Firefox is the usual one. Take Chromium for pages that need Chrome, and Tor Browser for onion sites or to hide where you are. |
 | **Minutes** | Up to 60, unless `Kasm:MaxTtlMinutes` says otherwise. |
 

@@ -233,7 +233,7 @@ public static class CaseReport
     /// <summary>To start a browser is not to look at the page, and it can be somebody else who does.</summary>
     private static string DescribeVisit(DetonationChamber chamber)
     {
-        var started = $"{chamber.CreatedBy} started an isolated {chamber.BrowserProfile}{(string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}")} on {Time(chamber.CreatedAtUtc)}";
+        var started = $"{chamber.CreatedBy} started an isolated {chamber.BrowserName}{(string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}")} on {Time(chamber.CreatedAtUtc)}";
         var ended = chamber.BurnedAtUtc is { } end ? $" It ended on {Time(end)}." : string.Empty;
         return chamber.OpenedBy switch
         {

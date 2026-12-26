@@ -19,7 +19,7 @@
 
 1. Choose **Check Email or File** on the overview, or open **Triage**. Choose a file of up to **25 MiB**, or drop it anywhere on the page.
 2. **Look up in threat intelligence** asks others whether they know the hash of the file, or the links and attachments of an email. The file itself is never sent.
-3. **Open the links in it** requests the links of an email, a document, a shortcut or a QR code from the server. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. An email, a shortcut or a QR code is then **Unknown** unless something else is suspicious. For a document, the case lists the links that were not opened under **Not checked**.
+3. **Open the links** requests the links of an email, a document, a shortcut or a QR code from the server. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. An email, a shortcut or a QR code is then **Unknown** unless something else is suspicious. For a document, the case lists the links that were not opened under **Not checked**.
 4. **Check File** shows the verdict, the strongest reasons and what was not checked. **Open Case** has the rest.
 
 ## Reported emails

@@ -387,7 +387,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // The next launch is not for that case any more
     await page.click('#cancelStandaloneChamberBtn');
     await page.click('#toggleLaunchChamberBtn');
-    await expect(page.locator('#standaloneCaseId')).toHaveValue('CASE-ADHOC');
+    await expect(page.locator('#standaloneCaseId')).toHaveValue('');
     await expect(page.locator('#standaloneTargetUrl')).toHaveValue('');
     await page.click('#cancelStandaloneChamberBtn');
 
@@ -870,7 +870,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.locator('#selectAllCases').check();
     await page.getByRole('button', { name: 'Close Cases…' }).click();
     await closing.getByLabel('Classification').selectOption('FalsePositive');
-    await closing.getByLabel('Finding, which is noted on each of them').fill('People have subscribed to them.');
+    await closing.getByLabel('Finding (added to each case)').fill('People have subscribed to them.');
 
     // New reports push a case off the page, and a session ends. The finding stays with the cases that it was written for.
     await page.fill('#caseFilter', 'cleo@contoso.com');
@@ -878,14 +878,14 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(closing.getByRole('button', { name: 'Close 2 Cases' })).toBeVisible();
     await expect(closing).toContainText('2 of them are not in this list: Newsletter ');
     await page.reload();
-    await expect(closing.getByLabel('Finding, which is noted on each of them')).toHaveValue('People have subscribed to them.');
+    await expect(closing.getByLabel('Finding (added to each case)')).toHaveValue('People have subscribed to them.');
     await page.fill('#caseFilter', 'Newsletter');
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(2);
     await closing.getByRole('button', { name: 'Close 2 Cases' }).click();
     await expect(page.locator('#toastRegion')).toContainText('2 cases closed.');
     await expect(page.getByTestId('cases-body')).toContainText('No cases match these filters.');
     await expect(closing).toBeHidden();
-    await expect(closing.getByLabel('Finding, which is noted on each of them')).toHaveValue('');
+    await expect(closing.getByLabel('Finding (added to each case)')).toHaveValue('');
 
     // The report of a period leads to its cases, with the mouse and with the keyboard
     await openWorkspace(page, 'reportsCard');
@@ -1013,7 +1013,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // It is the chamber of somebody else, so one click only asks. The list does not take one while it is moving.
     await expect(async () => {
       await row.getByTestId('burn-chamber-btn').click();
-      await expect(page.getByTestId('chambers-body')).toContainText('has started this chamber. Everything in its browser is lost.', { timeout: 500 });
+      await expect(page.getByTestId('chambers-body')).toContainText('started it. Everything in the browser will be lost.', { timeout: 500 });
     }).toPass();
     await expect(row).toContainText('Running');
     await page.getByTestId('burn-confirm-btn').click();
@@ -1472,7 +1472,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.uncheck('#sampleCyberbro');
     await page.click('#analyzeArtifactBtn');
     const card = page.locator('#sampleSummaryCard');
-    await expect(card).toContainText('Reported email: Your account is limited with 1 attachment');
+    await expect(card).toContainText('Your account is limited with 1 attachment');
     await expect(card).toContainText('Malicious');
     await expect(card).toContainText("The sender's domain failed authentication");
     await card.getByRole('button', { name: 'Open Case' }).click();
@@ -1545,7 +1545,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'analystFormsGrid');
     await card.getByRole('button', { name: 'Open Case' }).click();
     await expect(page.getByTestId('reporter-message')).toContainText('I have entered my password!');
-    await expect(reasons).toContainText('From hr@garden-club.invalid, replies go to the sender. Sender checks: none recorded. Reported by bo <bo@contoso.com> (unverified sender).');
+    await expect(reasons.locator('dl')).toHaveText('From hr@garden-club.invalid Replies go to The sender Sender checks None recorded Reported by bo <bo@contoso.com> (unverified sender)', { useInnerText: true });
     await drawer.getByTestId('drawer-tab-activity').click();
     await expect(page.getByTestId('case-activity')).toContainText('I have entered my password!');
     await drawer.getByTestId('drawer-tab-overview').click();
@@ -1574,7 +1574,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.reload();
     await reply.getByRole('button', { name: 'Draft Reply' }).click();
     await expect(reply.getByLabel('Text')).toHaveValue(/^Hello,/);
-    await reply.getByRole('button', { name: 'Note as Answered' }).click();
+    await reply.getByRole('button', { name: 'Mark as Answered' }).click();
     await expect(reply).toContainText(/Answered by \S+@\S+, \d{4}-/);
     await expect(reply.getByRole('button', { name: 'Draft Reply' })).toBeVisible();
     const savingReport = page.waitForEvent('download');
@@ -1616,7 +1616,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.uncheck('#runPhishing');
     await page.uncheck('#runCyberbro');
     await page.click('#runTriageBtn');
-    await expect(page.locator('#triageSummaryCard').getByTestId('seen-before')).toHaveText('Confirmed as a true positive before: Reported email: Your new plan');
+    await expect(page.locator('#triageSummaryCard').getByTestId('seen-before')).toHaveText('Confirmed as a true positive before: Your new plan');
 
     // Before they close it, they see how the others were closed, and why
     await page.locator('#triageSummaryCard').getByRole('button', { name: 'Open Case' }).click();

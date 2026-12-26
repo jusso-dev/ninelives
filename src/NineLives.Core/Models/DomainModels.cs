@@ -503,6 +503,10 @@ public sealed record DetonationChamber(
     /// <summary>What the reason of a failed launch contains when the product may run the session all the same.</summary>
     public const string SearchHint = "NINELIVES_CHAMBER_ID=";
 
+    /// <summary>The browser, as its makers write it.</summary>
+    [JsonIgnore]
+    public string BrowserName => BrowserProfile == NekoBrowserProfile.TorBrowser ? "Tor Browser" : BrowserProfile.ToString();
+
     /// <summary>A launch that failed for certain, so that another one cannot lead to two sessions.</summary>
     [JsonIgnore]
     public bool HasNeverRun => Status == ChamberStatus.Failed && BurnReason?.Contains(SearchHint, StringComparison.Ordinal) != true;

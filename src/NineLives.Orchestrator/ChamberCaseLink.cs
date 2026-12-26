@@ -27,5 +27,5 @@ internal static class ChamberCaseLink
 
     /// <summary>Such as "an isolated Firefox with hxxps://a[.]example".</summary>
     public static string Describe(DetonationChamber chamber) =>
-        $"an isolated {chamber.BrowserProfile}{(string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}")}";
+        $"an isolated {chamber.BrowserName}{(string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}")}";
 }

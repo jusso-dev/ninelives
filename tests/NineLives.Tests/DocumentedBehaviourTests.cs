@@ -799,7 +799,8 @@ public sealed class DocumentedBehaviourTests
         var chamber = (await launch.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.ChamberId;
         foreach (var (client, path) in new[] { (ana, "token"), (root, "quarantine"), (root, "release") })
         {
-            using var done = await client.PostAsync($"/api/v1/chambers/{chamber}/{path}", null);
+            using var reason = path == "quarantine" ? new StringContent("""{"reason":"It downloads something"}""", Encoding.UTF8, "application/json") : null;
+            using var done = await client.PostAsync($"/api/v1/chambers/{chamber}/{path}", reason);
             Assert.True(done.IsSuccessStatusCode);
         }
 

@@ -22,7 +22,8 @@ The console is a tool for people who work through a queue for eight hours. It sh
 - One word for one thing: case, chamber, indicator, assignee, audit ledger. Exact names such as `chamber.quarantine` or `SocAnalyst` appear only where somebody has to use them exactly.
 - Buttons name the action in Title Case ("Check File", "Verify Ledger"). Headings and labels are in sentence case.
 - No capitals for whole words, no labels above headings, no slogans, and no character between two facts. A gap separates them (`.facts`).
-- An input has one label. The placeholder is an example, and an error stands below.
+- An input has one label. The placeholder is an example, and an error stands below, in our own words.
+- A reported email is its subject. That it is an email stands next to its ID, and not in front of every title.
 - Say each fact once on a page.
 
 ## Colour
@@ -57,12 +58,13 @@ All colours are tokens in `styles.css`, in OKLCH.
 - System fonts, because the content policy allows no foreign server: `--font-sans`, and `--font-mono` for IDs, hashes, addresses and code only.
 - Six sizes: 12, 13, 14, 16, 20 and 24 px (`--text-xs` to `--text-2xl`). Nothing is smaller than 12 px.
 - Space in steps of 4 px (`--space-*`). The content of every panel starts 16 px from its edge.
-- Panels are flat, with one line around them and a radius of 4 px. A box never contains another box.
+- Panels are flat, with one line around them and a radius of 4 px. A box never contains another box. Only what lies on top of the page has a larger radius and a shadow: the sign-in card, the account menu and the search.
 - Numbers and times have digits of the same width, and numbers are aligned to the right.
 
 ## Behaviour
 
-- One filled button for each view.
+- One filled button for each task: one next to the title of a workspace, and one in each form. The last step of something that nobody can take back is filled in red.
+- A short message at the lower right says what the page does not show. When the result is on the page, there is no message.
 - Whoever acts on others gives a reason, sees what will happen, and confirms on a panel of its own. That button is never focused by itself.
 - A row that opens something has a blue title, so that it can be recognised without a mouse.
 - Long lists show the beginning and a button for the rest.

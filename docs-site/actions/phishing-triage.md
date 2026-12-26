@@ -22,8 +22,8 @@
 | **Case title** | What a colleague should read in the queue. |
 | **Link** | The link that matters most. A chamber opens this one. |
 | **Text** | Anything with links, addresses, hashes or CVE numbers in it: an alert, a log, a message, headers. |
-| **Open the links** | NineLives requests up to 10 links from the server. Their owner can see that somebody has been there. |
 | **Look up in threat intelligence** | Asks [Cyberbro](/actions/live-threat-intel) about the indicators. |
+| **Open the links** | NineLives requests up to 10 links from the server. Their owner can see that somebody has been there. |
 | **Open in a chamber** | Starts a [disposable browser](/actions/detonation-chambers) for the case, with **Browser** and **Minutes**. Only for roles with `chambers:launch`. |
 
 Paste links as you have them. NineLives reads `hxxps://example[.]com`, `example(dot)com` and most other ways to make a link harmless, and always shows them in such a form itself.

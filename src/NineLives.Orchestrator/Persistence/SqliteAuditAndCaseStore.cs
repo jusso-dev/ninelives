@@ -27,6 +27,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private const int VerificationBatchSize = 1000;
     private const int MaxNoteInQueue = 240;
 
+    /// <summary>The same as <see cref="CaseActivity.IsAboutChamber"/>. Why somebody has quarantined a chamber must not hide a note.</summary>
+    private static string IsNotAboutChamber(string entry) =>
+        $"json_extract({entry}, '$.summary') NOT GLOB '* an isolated *' AND json_extract({entry}, '$.summary') <> '{CaseActivity.ChamberNotStarted}'";
+
     // Somebody has deleted a single case, whose earlier versions can still be in the free space
     private const long CleanRequested = 2;
     private const int ExportBatchSize = 1000;
@@ -1632,7 +1636,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             if (query.ChangedSince is { } shift && !query.OldestFirst && !query.MostUrgentFirst)
             {
                 // What the shift before has written for this one, and not the reports that came in this morning
-                order = $"EXISTS (SELECT 1 FROM json_each(payload_json, '$.activity') a WHERE json_extract(a.value, '$.comment') <> '' AND julianday(json_extract(a.value, '$.atUtc')) >= julianday({Bind(shift.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})) DESC, {order}";
+                order = $"EXISTS (SELECT 1 FROM json_each(payload_json, '$.activity') a WHERE json_extract(a.value, '$.comment') <> '' AND {IsNotAboutChamber("a.value")} AND julianday(json_extract(a.value, '$.atUtc')) >= julianday({Bind(shift.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})) DESC, {order}";
             }
 
             if (!string.IsNullOrWhiteSpace(query.Search) && !query.OldestFirst)
@@ -1669,7 +1673,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_array_length(payload_json, '$.extractedIocs'),
                        json_extract(payload_json, '$.resolution.classification'),
                        (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(payload_json, '$.activity')
-                        WHERE json_extract(value, '$.comment') IS NOT NULL ORDER BY key DESC LIMIT 1),
+                        WHERE json_extract(value, '$.comment') IS NOT NULL AND {IsNotAboutChamber("value")} ORDER BY key DESC LIMIT 1),
                        {matchedIndicator},
                        {matchedFile},
                        json_extract(payload_json, '$.resolution.closedAtUtc'),

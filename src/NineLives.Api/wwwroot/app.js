@@ -36,6 +36,11 @@
 
   const SOURCE_LABELS = { SampleUpload: "Email or file", Manual: "Entered by hand", MicrosoftSentinel: "Microsoft Sentinel" };
   const sourceLabel = (source) => SOURCE_LABELS[source] || source || "Entered by hand";
+  // The server puts it in front of the subject. In a list, the subject is what differs, so the words are next to the ID.
+  const REPORTED = "Reported email: ";
+  const titleOf = (title) => (title?.startsWith(REPORTED) ? title.slice(REPORTED.length) || title : title);
+  const originOf = (c) => (c.title?.startsWith(REPORTED) ? "Reported email" : sourceLabel(c.source));
+  const browserName = (profile) => (profile === "TorBrowser" ? "Tor Browser" : profile);
 
   /** What happened, for people. The ledger itself shows the exact name, which searches and rules in Sentinel use. */
   const ACTION_LABELS = {
@@ -183,6 +188,7 @@
     }
   }
 
+  let fieldErrors = 0;
   const CASE_TABS = ["overview", "activity", "indicators", "evidence", "response", "raw"];
   let currentWorkspace = "overview";
 
@@ -197,6 +203,12 @@
       link.classList.toggle("is-active", isCurrent);
       if (isCurrent) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
+      // On a narrow screen the entries are in one line, of which some are out of view
+      if (isCurrent) {
+        const rail = link.closest(".rail-scroll");
+        const [place, room] = [link.getBoundingClientRect(), rail.getBoundingClientRect()];
+        rail.scrollLeft += place.left + place.width / 2 - room.left - room.width / 2;
+      }
     }
     setText("workspaceTitle", WORKSPACES[name].title);
     document.title = `${WORKSPACES[name].title} - NineLives`;
@@ -404,13 +416,8 @@
 
   function renderStatusBadge(status) {
     const span = document.createElement("span");
-    span.className = "badge";
     span.textContent = status || "Unknown";
-    if (status === "Running") span.classList.add("pill-ok");
-    else if (status === "Quarantined") span.classList.add("pill-quarantine");
-    else if (status === "Burned") span.classList.add("pill-warn");
-    else if (status === "Failed") span.classList.add("pill-danger");
-    else if (status === "Provisioning" || status === "Terminating") span.classList.add("pill-info");
+    span.className = { Quarantined: "badge pill-quarantine", Failed: "badge pill-danger", Burned: "muted" }[status] || "";
     return span;
   }
 
@@ -505,8 +512,6 @@
       reasons: caseData.explanation.reasons,
       gaps: caseData.explanation.notChecked
     });
-    const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
-    showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
     showSeenBefore(containerId, caseData.caseId);
   }
 
@@ -549,7 +554,7 @@
       : `The same file is in another case${other.classification ? `, closed as ${classificationName(other.classification)}` : ""}: `;
     const notice = createParagraph("", "response-notice response-notice-warn seen-before");
     notice.dataset.testid = "seen-before";
-    notice.append(text, createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)));
+    notice.append(text, createButton(titleOf(other.title), "btn-link", () => openCaseDrawer(other.caseId)));
     summary.after(notice);
   }
 
@@ -686,6 +691,18 @@
     }
   }
 
+  function createFactTable(rows) {
+    const table = document.createElement("dl");
+    table.className = "fact-table";
+    for (const [name, value] of rows.filter(Boolean)) {
+      table.append(
+        Object.assign(document.createElement("dt"), { textContent: name }),
+        Object.assign(document.createElement("dd"), { textContent: value })
+      );
+    }
+    return table;
+  }
+
   function createMetaItem(key, value, isMono = false) {
     const item = document.createElement("div");
     item.className = "meta-item";
@@ -810,13 +827,21 @@
     if (wasInList) el(buttonId)?.focus();
   }
 
+  function showChamberForm(isShown) {
+    setVisible("standaloneChamberFormWrap", isShown);
+    const opener = el("toggleLaunchChamberBtn");
+    opener.classList.toggle("btn-primary", !isShown);
+    opener.classList.toggle("btn-secondary", isShown);
+    opener.setAttribute("aria-expanded", String(isShown));
+  }
+
   /** Fills in the form, so that the analyst still chooses the browser and the time. */
   function prepareChamber(caseId, url) {
     closeCaseDrawer();
     el("standaloneChamberForm").reset();
-    el("standaloneCaseId").value = caseId;
+    el("standaloneCaseId").value = caseId === WITHOUT_CASE ? "" : caseId;
     el("standaloneTargetUrl").value = url;
-    setVisible("standaloneChamberFormWrap", true);
+    showChamberForm(true);
     scrollToSection("standaloneChamberFormWrap");
     el("standaloneLaunchBtn").focus({ preventScroll: true });
   }
@@ -973,6 +998,36 @@
     return field;
   }
 
+  /** In the words and the place of the console, and not in a bubble of the browser that is gone after a moment. */
+  document.addEventListener("invalid", (evt) => {
+    const control = evt.target;
+    const field = control.closest(".field");
+    if (!field) return;
+    evt.preventDefault();
+    let error = field.querySelector(".error-text");
+    if (!error) {
+      error = Object.assign(document.createElement("span"), { className: "error-text", id: `error-${++fieldErrors}` });
+      field.appendChild(error);
+      control.setAttribute("aria-invalid", "true");
+      control.setAttribute("aria-describedby", [control.getAttribute("aria-describedby"), error.id].filter(Boolean).join(" "));
+      const settle = () => {
+        if (!control.validity.valid) return;
+        control.removeEventListener("input", settle);
+        control.removeAttribute("aria-invalid");
+        const others = control.getAttribute("aria-describedby").split(" ").filter((id) => id !== error.id).join(" ");
+        if (others) control.setAttribute("aria-describedby", others);
+        else control.removeAttribute("aria-describedby");
+        error.remove();
+      };
+      control.addEventListener("input", settle);
+    }
+    const name = field.querySelector(".field-label")?.firstChild.textContent.trim().toLowerCase();
+    error.textContent = !control.validity.valueMissing ? control.validationMessage
+      : control.type === "file" ? "Choose a file."
+        : control.tagName === "SELECT" ? `Choose a ${name}.` : "Fill in this field.";
+    if (control.form?.querySelector(":invalid:not(fieldset)") === control) control.focus();
+  }, true);
+
   function createSelect(name, options, selected) {
     const select = document.createElement("select");
     select.name = name;
@@ -1065,7 +1120,8 @@
 
     const owner = caseData.assignedTo || "";
     const mine = owner.toLowerCase() === currentPrincipal.email.toLowerCase();
-    if (!mine || caseData.status === "Open") {
+    const isWorking = mine && caseData.status !== "Open";
+    if (!isWorking) {
       bar.appendChild(createButton(
         owner && !mine ? `Take Over from ${owner}` : mine ? "Start Work" : "Take Case",
         owner && !mine ? "btn-secondary" : "btn-primary",
@@ -1086,11 +1142,12 @@
       host.replaceChildren(bar);
       openClose.focus();
     }));
-    const openClose = createButton("Close Case", "btn-secondary", () => {
+    const openClose = createButton("Close Case", isWorking ? "btn-primary" : "btn-secondary", () => {
       showCloseForm();
       host.querySelector("select").focus();
     }, "case-close-btn");
-    bar.appendChild(openClose);
+    if (isWorking) bar.prepend(openClose);
+    else bar.appendChild(openClose);
     host.appendChild(bar);
     if (window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:finding`)) showCloseForm();
 
@@ -1271,14 +1328,14 @@
     let cases = [];
     apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/same-email`).then((found) => {
       cases = found.cases;
-      const differ = found.others ? `Look at ${pluralise(found.others, "more open report")} with this subject in the queue. Something is different, a colleague works on it, or somebody has written something with the report.` : "";
+      const differ = found.others ? `${pluralise(found.others, "more open report")} ${found.others === 1 ? "has" : "have"} this subject but ${found.others === 1 ? "differs" : "differ"}, or somebody has worked on ${found.others === 1 ? "it" : "them"}. Check ${found.others === 1 ? "it" : "them"} in the queue.` : "";
       if (cases.length) {
         const label = document.createElement("label");
         label.className = "checkbox";
         label.append(choice, ` Also close ${pluralise(cases.length, "other open report")} of this email`);
         const details = document.createElement("details");
         const summary = document.createElement("summary");
-        summary.textContent = "The same email with the same verdict, and nobody has worked on it";
+        summary.textContent = cases.length === 1 ? "Show the report" : `Show the ${cases.length} reports`;
         const list = document.createElement("ul");
         list.className = "related-list";
         for (const other of cases) {
@@ -1355,13 +1412,15 @@
     list.dataset.testid = "case-activity";
     for (const entry of activity) {
       const item = document.createElement("li");
+      const isNote = entry.comment && entry.summary === "Added a note";
       const summary = document.createElement("strong");
       summary.textContent = defangText(inWords(entry.summary));
       const byline = document.createElement("span");
       byline.className = "cell-sub";
       byline.textContent = `${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`;
-      item.append(summary, byline);
-      if (entry.comment) item.appendChild(createParagraph(defangText(entry.comment), "activity-comment"));
+      if (isNote) item.append(createParagraph(defangText(entry.comment), "activity-comment activity-note"), byline);
+      else item.append(summary, byline);
+      if (entry.comment && !isNote) item.appendChild(createParagraph(defangText(entry.comment), "activity-comment"));
       list.appendChild(item);
     }
     const created = document.createElement("li");
@@ -1501,8 +1560,12 @@
     const report = emails[0]?.email.isReport ? emails[0] : null;
     const email = ((report && emails.find((artifact) => artifact.containedIn === report.fileName)) || emails[0])?.email;
     if (email) {
-      section.appendChild(createParagraph(
-        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${describeSenderChecks(email).toLowerCase()}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (unverified sender)"}.` : ""}`, "cell-sub"));
+      section.appendChild(createFactTable([
+        ["From", email.from || "No sender"],
+        ["Replies go to", email.replyTo || "The sender"],
+        ["Sender checks", describeSenderChecks(email)],
+        report && email !== report.email && ["Reported by", `${report.email.from || "Somebody"}${report.email.isFromColleague ? "" : " (unverified sender)"}`]
+      ]));
     }
 
     if (gaps.length) {
@@ -1543,7 +1606,7 @@
     field.append(label, reason);
     const actions = document.createElement("div");
     actions.className = "btn-group";
-    const submit = createButton("Delete for Good", "btn-danger");
+    const submit = createButton("Delete for Good", "btn-danger-solid");
     actions.append(submit, createButton("Cancel", "btn-secondary", () => {
       form.remove();
       section.querySelector("[data-testid=delete-case-btn]").focus();
@@ -1627,7 +1690,7 @@
       clearDrafts(caseData.caseId, message.name);
     }), open);
     if (hasPerm("cases:update")) {
-      actions.append(createButton("Note as Answered", "btn-secondary", () =>
+      actions.append(createButton("Mark as Answered", "btn-secondary", () =>
         updateCase(caseData, { isReporterAnswered: true }, { message: "The case says that you have answered.", focusId: "caseReplyHeading" })));
     }
     const warning = caseData.reporter && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${caseData.reporter.name}`, "response-notice response-notice-warn")] : [];
@@ -1637,11 +1700,14 @@
   }
 
   function buildLatestNote(caseData) {
-    const entry = [...(caseData.activity || [])].reverse().find((e) => e.comment);
+    // Why somebody has quarantined a chamber must not hide what a colleague has left for the next one
+    const entry = [...(caseData.activity || [])].reverse().find((e) => e.comment && !/ an isolated |^The isolated browser /.test(e.summary));
     if (!entry || caseData.status === "Closed") return [];
     const section = createDrawerSection("Latest note");
     section.dataset.testid = "latest-note";
-    section.append(createParagraph(defangText(entry.comment), "activity-comment"), createParagraph(`${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`, "cell-sub"));
+    const facts = createFacts(entry.summary !== "Added a note" && defangText(inWords(entry.summary)), entry.actor, formatMinute(entry.atUtc));
+    facts.classList.add("cell-sub");
+    section.append(createParagraph(defangText(entry.comment), "activity-comment"), facts);
     return [section];
   }
 
@@ -1658,7 +1724,7 @@
       ...(other.sharedIndicators.length ? [`In both: ${other.sharedIndicators.map((value) => shorten(defang(value))).join(", ")}`] : []),
       ...(more > 0 ? [`${more} more`] : [])
     ];
-    item.append(createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)), createCellNote(`${other.caseId}, ${state}. ${shared.join(". ")}`));
+    item.append(createButton(titleOf(other.title), "btn-link", () => openCaseDrawer(other.caseId)), createCellNote(`${other.caseId}, ${state}. ${shared.join(". ")}`));
     if (other.finding && !isOther) item.append(createCellNote(`\u201C${defangText(other.finding.length > maxFinding ? `${other.finding.slice(0, maxFinding)}…` : other.finding)}\u201D`));
     return item;
   }
@@ -2713,8 +2779,8 @@
     if (!body) return;
     body.replaceChildren();
 
-    el("caseDrawerMeta").replaceChildren(createFacts(caseData.caseId, sourceLabel(caseData.source)));
-    setText("caseDrawerTitle", caseData.title || caseData.caseId);
+    el("caseDrawerMeta").replaceChildren(createFacts(caseData.caseId, originOf(caseData)));
+    setText("caseDrawerTitle", titleOf(caseData.title) || caseData.caseId);
     renderCaseDrawerVerdict(caseData);
     renderCaseDrawerTabs(caseData);
 
@@ -2820,7 +2886,10 @@
 
       metaSection.appendChild(actionBar);
       if (hasPerm("cases:delete")) {
-        actionBar.appendChild(createButton("Delete Case", "btn-danger", () => confirmDeletion(metaSection, caseData), "delete-case-btn"));
+        const last = document.createElement("div");
+        last.className = "btn-group delete-row";
+        last.appendChild(createButton("Delete Case", "btn-danger", () => confirmDeletion(metaSection, caseData), "delete-case-btn"));
+        metaSection.appendChild(last);
       }
       body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildVerdictSection(caseData), buildRelatedSection(caseData), ...buildReplySection(caseData));
 
@@ -2828,15 +2897,9 @@
       if (techniques.length > 0) {
         body.appendChild(buildAttackSection(techniques));
       }
-      body.appendChild(metaSection);
-
-      const iocSection = document.createElement("section");
-      iocSection.className = "drawer-section";
-      const iocHeading = document.createElement("h3");
-      iocHeading.className = "drawer-section-title";
-      iocHeading.textContent = "Indicators";
-      iocSection.append(iocHeading, buildIocListElement(caseData, iocs, true));
-      body.appendChild(iocSection);
+      const iocSection = createDrawerSection("Indicators");
+      iocSection.appendChild(buildIocListElement(caseData, iocs, true));
+      body.append(iocSection, metaSection);
     } else if (activeDrawerTab === "indicators") {
       const iocSection = document.createElement("section");
       iocSection.className = "drawer-section";
@@ -2878,10 +2941,10 @@
           const [time, note] = describeLife(ch);
           text.append(
             Object.assign(document.createElement("span"), { className: "ioc-value", textContent: ch.targetUrl ? defang(ch.targetUrl) : "Blank browser" }),
-            createCellNote(`${ch.browserProfile}, ${ch.chamberId}. Started by ${ch.createdBy} on ${formatMinute(ch.createdAtUtc)}.`)
+            createCellNote(`${browserName(ch.browserProfile)}, ${ch.chamberId}. Started by ${ch.createdBy} on ${formatMinute(ch.createdAtUtc)}.`)
           );
           if (ch.openedBy) text.appendChild(createCellNote(ch.openedBy.length ? `Opened by ${ch.openedBy.map((o) => `${o.person} on ${formatMinute(o.atUtc)}`).join(", ")}.` : "Nobody has opened it."));
-          if (ch.status === "Burned") text.appendChild(createCellNote(`Ended on ${time} UTC ${note}: ${ch.burnReason}.`));
+          if (ch.status === "Burned") text.appendChild(createCellNote(`Ended on ${time} UTC ${note}: ${ch.burnReason?.replace(/\.$/, "")}.`));
           const left = document.createElement("div");
           left.className = "ioc-row-left";
           left.append(renderStatusBadge(ch.status), text);
@@ -2940,8 +3003,8 @@
     drawerRow = cachedCases.indexOf(outline);
     wasCaseChanged = false;
     activeDrawerCase = { caseId };
-    el("caseDrawerMeta").replaceChildren(createFacts(caseId, outline && sourceLabel(outline.source)));
-    setText("caseDrawerTitle", outline?.title || caseId);
+    el("caseDrawerMeta").replaceChildren(createFacts(caseId, outline && originOf(outline)));
+    setText("caseDrawerTitle", titleOf(outline?.title) || caseId);
     renderCaseDrawerVerdict(outline);
     el("caseDrawerTabs")?.replaceChildren();
     el("caseDrawerBody")?.replaceChildren(createParagraph("Loading the case…"));
@@ -2991,14 +3054,14 @@
     ].filter((a) => a.allowed);
 
     const caseItems = cachedCases.map((c) => ({
-      label: c.title,
+      label: titleOf(c.title),
       note: c.caseId,
       sub: c.verdict,
       run: () => openCaseDrawer(c.caseId)
     }));
 
     const chamberItems = cachedChambers.map((ch) => ({
-      label: `${ch.chamberId} (${ch.browserProfile})`,
+      label: `${ch.chamberId} (${browserName(ch.browserProfile)})`,
       sub: ch.status,
       run: () => scrollToSection("chambersCard")
     }));
@@ -3137,7 +3200,7 @@
     closeCaseDrawer();
     closeCommandPalette();
     closeAccountPopover();
-    setVisible("standaloneChamberFormWrap", false);
+    showChamberForm(false);
 
     for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody", "sessionsBody", "groupsBody", "connectionsBody", "sourcesBody", "settingsBody", "warningsList"]) {
       const tbody = el(tbodyId);
@@ -3244,12 +3307,11 @@
     setVisible("toggleLaunchChamberBtn", canLaunchChambers);
     setVisible("kasmLauncherShelf", canLaunchChambers);
     setVisible("chamberRoleHint", !canLaunchChambers);
-    for (const option of document.querySelectorAll("[data-chamber-option]")) option.classList.toggle("hidden", !canLaunchChambers);
     setVisible("adminQuarantineBar", canQuarantineChambers);
     if (!canLaunchChambers) {
       const launchNeko = el("launchNeko");
       if (launchNeko) launchNeko.checked = false;
-      setVisible("standaloneChamberFormWrap", false);
+      showChamberForm(false);
     }
 
     setVisible("sampleCard", canAnalyzeArtifacts);
@@ -3487,11 +3549,11 @@
     const tr = document.createElement("tr");
     tr.dataset.confirm = ch.chamberId;
     const td = tr.insertCell();
-    td.colSpan = 5;
+    td.colSpan = 4;
     const facts = [
-      `${isMine(ch) ? "You have" : `${ch.createdBy} has`} started this chamber.`,
+      isMine(ch) ? "Burn this chamber?" : `Burn this chamber? ${ch.createdBy} started it.`,
       ch.status === "Quarantined" && `${ch.quarantinedBy || "An administrator"} wants to keep it: \u201C${ch.quarantineReason?.replace(/\.$/, "")}\u201D.`,
-      "Everything in its browser is lost."
+      "Everything in the browser will be lost."
     ];
     const actions = document.createElement("div");
     actions.className = "btn-group";
@@ -3502,7 +3564,7 @@
     });
     const question = createParagraph(facts.filter(Boolean).join(" "), "");
     question.id = "burnQuestion";
-    const confirm = createButton("Burn It", "btn-danger", burnButton.run, "burn-confirm-btn");
+    const confirm = createButton("Burn It", "btn-danger-solid", burnButton.run, "burn-confirm-btn");
     for (const button of [confirm, cancel]) button.setAttribute("aria-describedby", question.id);
     actions.append(confirm, cancel);
     td.append(question, actions);
@@ -3536,7 +3598,7 @@
     if (!visible.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 5;
+      td.colSpan = 4;
       td.className = "muted";
       td.textContent = cachedChambers.length
         ? "No chamber has this status."
@@ -3551,7 +3613,13 @@
       tr.dataset.chamber = ch.chamberId;
 
       const idTd = document.createElement("td");
-      idTd.append(Object.assign(document.createElement("span"), { className: "mono", textContent: ch.chamberId }), createCellNote(ch.browserProfile));
+      const others = (ch.openedBy || []).map((o) => o.person).filter((person) => person.toLowerCase() !== ch.createdBy.toLowerCase());
+      idTd.append(
+        Object.assign(document.createElement("span"), { className: "mono", textContent: ch.chamberId }),
+        createCellNote(browserName(ch.browserProfile)),
+        createCellNote(`Started by ${ch.createdBy}`)
+      );
+      if (ch.openedBy) idTd.appendChild(createCellNote(!ch.openedBy.length ? "Nobody has opened it" : others.length ? `Opened by ${others.length < ch.openedBy.length ? "them and " : ""}${others.join(", ")}` : "Opened by them"));
       // Only the older backend has ports, and a firewall has to let them through
       if (ch.allocatedUdpStart > 0) idTd.appendChild(createCellNote(`UDP ${ch.allocatedUdpStart}–${ch.allocatedUdpEnd}`));
 
@@ -3566,11 +3634,6 @@
         targetTd.appendChild(link);
       }
 
-      const whoTd = document.createElement("td");
-      whoTd.append(ch.createdBy);
-      const others = (ch.openedBy || []).map((o) => o.person).filter((person) => person.toLowerCase() !== ch.createdBy.toLowerCase());
-      if (ch.openedBy) whoTd.appendChild(createCellNote(!ch.openedBy.length ? "Nobody has opened it" : others.length ? `Opened by ${others.length < ch.openedBy.length ? "them and " : ""}${others.join(", ")}` : "Opened by them"));
-
       const statusTd = document.createElement("td");
       const [time, note] = describeLife(ch);
       statusTd.appendChild(renderStatusBadge(ch.status));
@@ -3582,14 +3645,14 @@
       } else {
         statusTd.appendChild(createCellNote(ch.status === "Quarantined" ? `Until ${time} UTC` : `${time} UTC${note && `, ${note}`}`));
       }
-      if (ch.status === "Quarantined" && ch.quarantineReason) statusTd.appendChild(createCellNote(`\u201C${ch.quarantineReason}\u201D${ch.quarantinedBy ? `, ${ch.quarantinedBy}` : ""}`));
+      if (ch.status === "Quarantined" && ch.quarantineReason) statusTd.appendChild(createCellNote(`\u201C${ch.quarantineReason.replace(/\.$/, "")}\u201D${ch.quarantinedBy ? `, ${ch.quarantinedBy}` : ""}`));
       if (ch.status === "Quarantined" && ch.quarantineWarning) {
         const warning = document.createElement("span");
         warning.className = "quarantine-note quarantine-warning";
         warning.textContent = ch.quarantineWarning;
         statusTd.appendChild(warning);
       }
-      if (["Burned", "Failed"].includes(ch.status)) statusTd.appendChild(createCellNote([ch.burnReason, ch.status === "Burned" && ch.burnedBy && `by ${ch.burnedBy}`].filter(Boolean).join(", ")));
+      if (["Burned", "Failed"].includes(ch.status)) statusTd.appendChild(createCellNote([ch.burnReason?.replace(/\.$/, ""), ch.status === "Burned" && ch.burnedBy && `by ${ch.burnedBy}`].filter(Boolean).join(ch.burnReason === "Ended by hand" ? " " : ", ")));
 
       const actionTd = document.createElement("td");
       const actions = buildChamberActions(ch);
@@ -3603,7 +3666,7 @@
         actionTd.textContent = { Provisioning: "Starting…", Running: "Read-only", Quarantined: "Quarantined (Admin Hold)", Terminating: "Ending the session…" }[ch.status] || "";
       }
 
-      tr.append(idTd, targetTd, whoTd, statusTd, actionTd);
+      tr.append(idTd, targetTd, statusTd, actionTd);
       tbody.appendChild(tr);
       const burnButton = actions.find((button) => button.dataset.testid === "burn-chamber-btn");
       if (chamberToBurn === ch.chamberId && burnButton) tbody.appendChild(createBurnQuestion(ch, burnButton));
@@ -3756,7 +3819,7 @@
     box.type = "checkbox";
     box.checked = selectedCases.has(c.caseId);
     box.dataset.selects = c.caseId;
-    box.setAttribute("aria-label", `Select ${c.title}`);
+    box.setAttribute("aria-label", `Select ${titleOf(c.title)}`);
     box.addEventListener("change", () => {
       if (box.checked) selectedCases.set(c.caseId, c);
       else selectedCases.delete(c.caseId);
@@ -3844,9 +3907,9 @@
 
   /** Each title once, because a wave of the same email has many cases with it. */
   function nameCases(cases) {
-    const titles = [...new Set(cases.map((c) => c.title))];
+    const titles = [...new Set(cases.map((c) => titleOf(c.title)))];
     const named = titles.slice(0, 3).map((title) => {
-      const count = cases.filter((c) => c.title === title).length;
+      const count = cases.filter((c) => titleOf(c.title) === title).length;
       return count > 1 ? `${title} (${count} cases)` : title;
     });
     return `${named.join(", ")}${titles.length > 3 ? ` and ${titles.length - 3} more` : ""}`;
@@ -4046,13 +4109,13 @@
       titleText.className = "row-link title-clamp";
       titleText.dataset.testid = "inspect-case-btn";
       titleText.dataset.caseId = c.caseId;
-      titleText.textContent = c.title;
-      titleText.title = c.title;
+      titleText.textContent = titleOf(c.title);
+      titleText.title = titleOf(c.title);
       titleText.addEventListener("click", (evt) => {
         evt.stopPropagation();
         openCaseDrawer(c.caseId);
       });
-      const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : sourceLabel(c.source), c.openReportCount && `${c.openReportCount} open reports`);
+      const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : originOf(c), c.openReportCount && `${c.openReportCount} open reports`);
       idText.classList.add("cell-sub", "queue-id");
       titleTd.append(titleText, idText);
       if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c));
@@ -4081,7 +4144,9 @@
       assigneeTd.className = c.assignedTo ? "" : "muted";
       const assignee = c.assignedTo || "Unassigned";
       const domainAt = assignee.lastIndexOf("@") + 1;
-      assigneeTd.append(assignee.slice(0, domainAt), document.createElement("wbr"), assignee.slice(domainAt));
+      if (c.assignedTo || !isGrouped) assigneeTd.append(assignee.slice(0, domainAt), document.createElement("wbr"), assignee.slice(domainAt));
+      // The heading above says so already, but not to somebody who hears one row at a time
+      else assigneeTd.appendChild(Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: assignee }));
 
       const iocTd = document.createElement("td");
       iocTd.className = "col-number";
@@ -4291,9 +4356,9 @@
     const text = document.createElement("span");
     text.className = "case-row-text";
     const title = document.createElement("strong");
-    title.textContent = c.title;
-    title.title = c.title;
-    const facts = createFacts(`${c.severity || "Medium"} severity`, formatMinute(c.createdAtUtc), c.openReportCount && `${c.openReportCount} open reports`);
+    title.textContent = titleOf(c.title);
+    title.title = titleOf(c.title);
+    const facts = createFacts(`${c.severity || "Medium"} severity`, originOf(c), formatMinute(c.createdAtUtc), c.openReportCount && `${c.openReportCount} open reports`);
     facts.classList.add("cell-sub");
     text.append(title, facts);
     if (c.reporterMessage) {
@@ -4395,7 +4460,7 @@
     const facts = createFacts(change.actor, formatMinute(change.atUtc));
     facts.classList.add("cell-sub");
     text.append(
-      Object.assign(document.createElement("strong"), { textContent: change.title, title: change.title }),
+      Object.assign(document.createElement("strong"), { textContent: titleOf(change.title), title: titleOf(change.title) }),
       Object.assign(document.createElement("span"), { className: "change-text", textContent: isForMe ? "Assigned to you" : defangText(inWords(change.summary)) }),
       facts
     );
@@ -5055,7 +5120,7 @@
       tr.remove();
       row.querySelector("button")?.focus();
     });
-    actions.append(createButton(count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger", async () => {
+    actions.append(createButton(count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger-solid", async () => {
       try {
         const { ended } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
         tr.remove();
@@ -5342,6 +5407,11 @@
     el("sampleFile")?.focus();
   });
 
+  // A field that is out of sight must not stop the form
+  el("launchNeko").addEventListener("change", (evt) => {
+    if (!evt.target.checked && !el("chamberTtl").validity.valid) el("chamberTtl").value = "15";
+  });
+
   el("cyberbroLiveBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
   el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history"));
 
@@ -5351,12 +5421,12 @@
     const isHidden = wrap.classList.contains("hidden");
     // The last launch was for another case
     if (isHidden) el("standaloneChamberForm").reset();
-    setVisible("standaloneChamberFormWrap", isHidden);
-    if (isHidden) el("standaloneCaseId")?.focus();
+    showChamberForm(isHidden);
+    if (isHidden) el("standaloneTargetUrl")?.focus();
   });
 
   el("cancelStandaloneChamberBtn")?.addEventListener("click", () => {
-    setVisible("standaloneChamberFormWrap", false);
+    showChamberForm(false);
   });
 
   el("standaloneChamberForm")?.addEventListener("submit", async (evt) => {
@@ -5373,8 +5443,8 @@
         method: "POST",
         body: JSON.stringify({ caseId, targetUrl, browserProfile, ttlMinutes })
       });
-      showToast(`${created.chamberId} is ready (${created.browserProfile}).`, "ok");
-      setVisible("standaloneChamberFormWrap", false);
+      showToast(`${created.chamberId} is ready (${browserName(created.browserProfile)}).`, "ok");
+      showChamberForm(false);
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
       showToast(`The chamber was not started: ${err.message}`, "danger");
@@ -5676,7 +5746,7 @@
       // The case also has the inspected links and the attachments' indicators
       const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);
       renderCaseSummary("sampleSummaryCard", opened, result.email
-        ? `${opened.title}${(result.attachments || []).length ? ` with ${pluralise(result.attachments.length, "attachment")}` : ""}`
+        ? `${titleOf(opened.title)}${(result.attachments || []).length ? ` with ${pluralise(result.attachments.length, "attachment")}` : ""}`
         : `${result.detectedFileType}, ${formatBytes(result.sizeBytes)}`);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("sampleOutputPanel", true);
