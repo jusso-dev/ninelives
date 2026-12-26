@@ -370,6 +370,53 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("\"sequenceId\":51,", lines[1], StringComparison.Ordinal);
     }
 
+    /// <summary>A copy that stays in the volume of the container fills the disk, one more every day.</summary>
+    [Fact]
+    public async Task Backup_ToTheStandardOutputLeavesNothingBehind()
+    {
+        var live = Database("streamed");
+        using var output = new MemoryStream();
+        using (var store = OpenStore(live))
+        using (UseLiveDatabase(live))
+        {
+            await store.SaveCaseAsync(NewCase("CASE-KEPT"));
+            await AppendAsync(store, 3);
+            await File.WriteAllTextAsync($"{live}.backup", "interrupted earlier");
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync("-", output));
+            Assert.Contains("\"file\":\"the standard output\"", (await store.GetAuditEntriesAsync(1))[0].DetailsJson, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(_directory.GetFiles("*.backup*"));
+        await File.WriteAllBytesAsync(Database("received"), output.ToArray());
+        using var received = OpenStore(Database("received"));
+        Assert.NotNull(await received.GetCaseAsync("CASE-KEPT"));
+        Assert.Equal((true, 3), Summarise(await received.VerifyAuditChainAsync()));
+    }
+
+    /// <summary>Somebody who changes one entry must not end all backups, because new cases still arrive.</summary>
+    [Fact]
+    public async Task Backup_OfAChangedLedgerIsKeptAndSaysSo()
+    {
+        var (live, backup) = (Database("changed"), Database("changed-backup"));
+        using (var store = OpenStore(live))
+        {
+            await store.SaveCaseAsync(NewCase("CASE-KEPT"));
+            await AppendAsync(store, 5);
+        }
+
+        Execute(live, "UPDATE audit_ledger SET actor = 'x' WHERE sequence_id = 3;");
+        using var output = new MemoryStream();
+        using (UseLiveDatabase(live))
+        {
+            Assert.Equal(2, await DatabaseMaintenance.BackupAsync(backup));
+            Assert.Equal(2, await DatabaseMaintenance.BackupAsync("-", output));
+        }
+
+        Assert.True(output.Length > 0);
+        using var copy = OpenStore(backup);
+        Assert.NotNull(await copy.GetCaseAsync("CASE-KEPT"));
+    }
+
     /// <summary>The service rewrites the database once when it is told to delete old cases, which takes minutes. A backup must not make it do so again.</summary>
     [Fact]
     public async Task Backup_LeavesTheMarkOfADatabaseThatWasCleaned()

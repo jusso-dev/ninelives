@@ -103,6 +103,7 @@ scrape_configs:
 
 | Metric | Alert when | Meaning |
 | :--- | :--- | :--- |
+| `up` | `== 0` for 5 minutes | Prometheus gets no answer. NineLives cannot report its own absence, and the other metrics disappear with it. |
 | `ninelives_audit_chain_valid` | `== 0` | The ledger was changed outside NineLives. See [below](#the-audit-chain-is-broken). |
 | `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
 | `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
@@ -113,6 +114,10 @@ scrape_configs:
 groups:
   - name: ninelives
     rules:
+      - alert: NineLivesDown
+        expr: up{job="ninelives"} == 0
+        for: 5m
+        labels: { severity: critical }
       - alert: NineLivesAuditChainBroken
         expr: ninelives_audit_chain_valid == 0
         labels: { severity: critical }
@@ -132,13 +137,28 @@ groups:
 
 The backup command is safe while NineLives runs. It writes one file, checks it for damage and verifies its audit chain. Copying `ninelives.db` yourself is not safe, because recent writes live in a second file.
 
+Save this as `/etc/cron.daily/ninelives-backup`, and make it executable:
+
 ```bash
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /srv/backups
 file="ninelives-$(date +%Y%m%d).db"
-docker exec ninelives-api /app/NineLives.Api --backup "/data/$file"
-docker cp "ninelives-api:/data/$file" "/srv/backups/$file"
+result=0
+docker exec ninelives-api /app/NineLives.Api --backup - > "$file" || result=$?
+if [ "$result" = 0 ]; then
+  find . -name 'ninelives-*.db' -mtime +30 -delete
+elif [ "$result" != 2 ]; then
+  rm "$file"
+fi
+exit "$result"
 ```
 
-The file contains case evidence and the names of your users. Encrypt it, and restrict who can read it. Remove old copies from the volume with `docker run --rm -v ninelives_ninelives_data:/data alpine rm "/data/$file"`. Back up `.env` separately in your secret manager.
+- With `-`, the backup goes straight to your disk. NineLives needs room for one more copy of the database while it runs, and removes it afterwards. With a path such as `/data/copy.db` instead, the file stays in the volume.
+- `2` means that the copy is complete, but that somebody has [changed the ledger](#the-audit-chain-is-broken). It is kept, and so are the older ones. Everything else is a failure, and the message says which.
+- The file contains case evidence and the names of your users. Encrypt it, restrict who can read it, and store it on another machine.
+- Back up `.env` separately in your secret manager.
 
 ## Restore
 
@@ -173,7 +193,11 @@ The space in the database is used again for new cases, so the file does not shri
 
 ## Upgrade
 
-These steps use a published [release](https://github.com/jusso-dev/ninelives/releases). If you build from source, check out the release tag and run `docker compose up -d --build` instead.
+::: tip No release yet?
+As long as the list of [releases](https://github.com/jusso-dev/ninelives/releases) is empty, build from source: note the commit that you run (`git rev-parse HEAD`), take a backup, then `git pull` and `docker compose up -d --build`. To go back, check out the commit that you noted, build again and restore the backup.
+:::
+
+These steps use a published release, for example `1.1.0`.
 
 1. Read the release notes and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a backup.
 2. Set the version in `.env`, for example `NINELIVES_VERSION=1.1.0`. Avoid `latest` in production.
@@ -205,7 +229,7 @@ Apply a change with `docker compose up -d`.
 
 ## The audit chain is broken
 
-`/readyz` returns `503` and the console shows **TAMPER DETECTED**. The console keeps working, so you can still investigate.
+`/readyz` returns `503` and the console shows **Audit ledger: changed by something else**. The console keeps working, so you can still investigate.
 
 1. Preserve the evidence before anything else: `docker cp ninelives-api:/data ./evidence`.
 2. `GET /api/v1/audit/verify` returns `firstBrokenSequenceId` and the reason.

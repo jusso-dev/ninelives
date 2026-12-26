@@ -31,7 +31,7 @@ For all production deployments, set **`Saml2__RequireMappedRole=true`**:
 
 ## 3. Configuring Microsoft Entra ID
 
-NineLives has to run already, with your domain in `.env` as the [quickstart](/getting-started/quickstart) shows. Nobody can sign in until step 4 is done.
+NineLives has to run already, with your domain in `.env`, as after step 2 of the [quickstart](/getting-started/quickstart#in-this-order). Nobody can sign in until step 4 is done.
 
 ### Step 1: Create the Enterprise Application
 1. Sign in to the [Microsoft Entra admin centre](https://entra.microsoft.com).
@@ -67,15 +67,17 @@ NineLives has to run already, with your domain in `.env` as the [quickstart](/ge
 2. Assign `SG-NineLives-PlatformAdmin`, `SG-NineLives-DetonationOperator`, `SG-NineLives-SocAnalyst`, and `SG-NineLives-SocViewer` to the Enterprise Application.
 
 ### Step 4: Pin the IdP Signing Certificate & Endpoints
-1. In **SAML Certificates**, download **Certificate (Base64)** (`.cer` / PEM).
+1. In **SAML Certificates**, download **Certificate (Base64)**. `.env` needs it in one line, which this command writes:
+
+   ```bash
+   awk 'NF {sub(/\r/, ""); printf "%s\\n", $0}' "NineLives Cyber SOAR.cer"
+   ```
+
 2. Copy **Login URL** (`SAML2_IDP_SSO_URL`), **Microsoft Entra Identifier** (`SAML2_IDP_ENTITY_ID`), and **Logout URL** (`SAML2_IDP_SLO_URL`).
 3. Configure `.env` / Azure Key Vault secrets:
 
 ```dotenv
 SAML2_ENABLED=true
-SAML2_ENTITY_ID=https://soar.example.com/saml/metadata
-SAML2_ACS_URL=https://soar.example.com/saml/acs
-SAML2_SLO_URL=https://soar.example.com/saml/slo
 SAML2_IDP_ENTITY_ID=https://sts.windows.net/<TENANT-GUID>/
 SAML2_IDP_SSO_URL=https://login.microsoftonline.com/<TENANT-GUID>/saml2
 SAML2_IDP_SLO_URL=https://login.microsoftonline.com/<TENANT-GUID>/saml2
@@ -110,8 +112,8 @@ The page shows the person a reason. For you, there is more in the audit ledger u
 | `… has no NineLives role. Entra ID has left out its groups …` | Choose **Groups assigned to the application** in step 3B, or use App Roles. |
 | `… has no NineLives role. The identity provider sent no groups or roles for it.` | The account is not assigned to an App Role, or the group claim of step 3B is missing. |
 | `XMLDSig signature verification failed against all pinned trusted IdP certificates.` | Entra ID signs with another certificate than the one in `.env`. See [certificate rotation](#_4-zero-downtime-signing-certificate-rotation). |
-| `… AudienceRestriction does not match SP EntityId` | **Identifier** in step 2 and `SAML2_ENTITY_ID` have to be equal, to the letter. |
-| `… does not match AssertionConsumerServiceUrl` | The same for **Reply URL** and `SAML2_ACS_URL`. |
+| `… AudienceRestriction does not match SP EntityId` | **Identifier** in step 2 has to be `https://<NINELIVES_DOMAIN>/saml/metadata`, or what you have set as `SAML2_ENTITY_ID`, to the letter. |
+| `… does not match AssertionConsumerServiceUrl` | The same for **Reply URL** and `https://<NINELIVES_DOMAIN>/saml/acs`, or `SAML2_ACS_URL`. |
 | `… Issuer … does not match configured IdpEntityId` | Copy **Microsoft Entra Identifier** into `SAML2_IDP_ENTITY_ID`, with the slash at its end. |
 | `… not yet valid` or `… has expired` | The clock of this host is wrong. |
 

@@ -73,7 +73,6 @@ SENTINEL_WORKSPACE_NAME=law-sentinel-soc
 SENTINEL_DCR_IMMUTABLE_ID=dcr-...
 SENTINEL_DCE_ENDPOINT=https://dce-ninelives-audit-xxxx.australiaeast-1.ingest.monitor.azure.com
 SENTINEL_AUDIT_STREAM_NAME=Custom-NineLivesAudit_CL
-SENTINEL_PUBLIC_PORTAL_BASE_URL=https://soar.example.com
 ```
 
 NineLives sends its ledger every minute. A new role, and the first entries of a new table, can take some minutes. `docker logs ninelives-api` says when Azure refuses something.

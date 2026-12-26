@@ -32,55 +32,82 @@ Once running:
 
 ## Option 2: Production Hardened Deployment (with Kasm Workspaces CE)
 
-For production or homelab deployments using **Kasm Workspaces Community Edition** as the primary detonation backend:
+### What you need
 
-```bash
-cp .env.example .env
+| | |
+| :--- | :--- |
+| **Server** | Linux with Docker and Compose, 4 CPU cores and 8 GB of memory. The containers may use up to 5 GB together, and building the image needs some, too. A small reported email takes about 15 KB with its entries in the ledger, so the database stays small. Plan 20 GB of disk for images, logs and the database, plus your backups. |
+| **Browsers for detonation** | A Kasm server on a host of its own, with *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host). Everything else works without it. |
+| **Name** | A DNS name such as `soar.example.com` for the server, and a certificate for it. |
+| **In Microsoft Entra ID** | Somebody who may create an enterprise application. For Sentinel and Defender, also somebody who may give consent for the tenant. |
 
-# 1. Generate a 256-bit AES-GCM master session encryption key
-openssl rand -base64 32
-```
+Open these in your firewall:
 
-Populate `.env` (stored with mode `0600` or injected from a secret manager / Azure Key Vault):
+| Direction | Port | What for |
+| :--- | :--- | :--- |
+| In | 443 TCP and UDP | The console and the API, for your team, Sentinel's playbooks and Prometheus |
+| In | 80 TCP, from the internet | Only when Let's Encrypt makes the certificate |
+| Out | 443 to `login.microsoftonline.com`, `graph.microsoft.com`, `api.security.microsoft.com`, `management.azure.com` and `*.ingest.monitor.azure.com` | Sentinel and Defender, when you turn them on |
+| Out | 443 to your Kasm server | Detonation. The browsers of your analysts need to reach it, too. |
+| Out | 80 and 443 to every website | Opening reported links, and the services that Cyberbro asks |
+| Out | 443 to `ghcr.io` and `docker.io` | Images |
 
-```dotenv
-SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<32-byte-base64-key>
-# Your own domain, in all of these
-NINELIVES_DOMAIN=soar.example.com
-SAML2_ENTITY_ID=https://soar.example.com/saml/metadata
-SAML2_ACS_URL=https://soar.example.com/saml/acs
-SAML2_SLO_URL=https://soar.example.com/saml/slo
-SENTINEL_PUBLIC_PORTAL_BASE_URL=https://soar.example.com
-# An empty value gets a certificate from Let's Encrypt. Without this line, Caddy signs one itself.
-CADDY_TLS_DIRECTIVE=
+NineLives sends nothing to its authors. If your servers only reach the internet through a proxy, see [Behind an outbound proxy](/getting-started/operations#behind-an-outbound-proxy).
 
-# Enterprise SAML 2.0 SSO, from the metadata of your identity provider
-SAML2_ENABLED=true
-SAML2_IDP_ENTITY_ID=https://sts.windows.net/<tenant-id>/
-SAML2_IDP_SSO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
-SAML2_IDP_SLO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
-SAML2_IDP_SIGNING_CERT_PEM=-----BEGIN CERTIFICATE-----\n<base64>\n-----END CERTIFICATE-----
-SAML2_REQUIRE_MAPPED_ROLE=true
-SAML2_ALLOW_IDP_INITIATED=false
+### In this order
 
-# Your primary domain. It is never blocked or published, and the analysis notices who imitates it.
-DEFENDER_PROTECTED_DOMAIN=example.com
+1. **Settings.** Copy the template, and keep it readable for you alone:
 
-# Kasm Workspaces CE Developer API (Settings -> Developers -> Add API Key)
-KASM_ENABLED=true
-KASM_BASE_URL=https://kasm.example.com
-KASM_PUBLIC_BASE_URL=https://kasm.example.com
-KASM_API_KEY=<kasm-developer-api-key>
-KASM_API_KEY_SECRET=<kasm-developer-api-secret>
-```
+   ```bash
+   cp .env.example .env && chmod 600 .env
+   openssl rand -base64 32   # the session key
+   ```
 
-Bring up the hardened stack:
+   These are enough for the first start. Everything else in the template can wait:
 
-```bash
-docker compose up -d --build
-```
+   ```dotenv
+   SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<the output of the command above>
+   # The name of the server. The addresses for the sign-in follow from it.
+   NINELIVES_DOMAIN=soar.example.com
+   # Empty gets a certificate from Let's Encrypt. Without this line, Caddy signs one itself.
+   CADDY_TLS_DIRECTIVE=
+   # Your primary domain. It is never blocked or published, and the analysis notices who imitates it.
+   DEFENDER_PROTECTED_DOMAIN=example.com
+   ```
 
-This expects a Kasm server on a host of its own, with the browsers *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host).
+2. **Start it** with `docker compose up -d --build`, and look at what it says about its settings:
+
+   ```bash
+   docker logs ninelives-api 2>&1 | grep "Configuration warning"
+   ```
+
+   It warns that nobody can sign in yet.
+
+3. **Sign-in.** Follow [the guide for Entra ID](/integrations/saml-entra-id#_3-configuring-microsoft-entra-id). It uploads the metadata of your running server, gives your team their roles, and ends with these lines for `.env`:
+
+   ```dotenv
+   SAML2_IDP_ENTITY_ID=https://sts.windows.net/<tenant-id>/
+   SAML2_IDP_SSO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
+   SAML2_IDP_SLO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
+   SAML2_IDP_SIGNING_CERT_PEM=<the certificate in one line>
+   ```
+
+   Whoever has the app role `NineLives.PlatformAdmin` is an administrator. There is no first account and no password.
+
+4. **Detonation.** Create [an API key for Kasm](#an-api-key-for-kasm):
+
+   ```dotenv
+   KASM_BASE_URL=https://kasm.example.com
+   KASM_PUBLIC_BASE_URL=https://kasm.example.com
+   KASM_API_KEY=<key>
+   KASM_API_KEY_SECRET=<secret>
+   ```
+
+5. **Apply** the settings with `docker compose up -d`. It starts only what has changed. Sign in, and launch a chamber.
+
+6. **Connect** [Sentinel](/integrations/sentinel-soar), [Defender](/integrations/defender) and [threat intelligence](/actions/live-threat-intel) as you need them.
+
+7. **Before you give it to your team,** work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
 
 ### A certificate of your own
 
@@ -197,8 +224,6 @@ If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestra
 - The picture comes over UDP. Let the ports 52000 to 52199 through, or the page of a chamber keeps waiting for it.
 - Chambers have the same address as the console here. The Caddy file of this repository [keeps them apart](/actions/detonation-chambers#chambers-of-the-neko-backend). Any other proxy has to do the same.
 :::
-
-Before you give it to your team, work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
 
 ## Option 3: Local .NET 11 Build, Unit Tests & Playwright E2E Suite
 

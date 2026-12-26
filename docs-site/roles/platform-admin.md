@@ -49,8 +49,8 @@ See the dedicated **[Admin Workspace Quarantine Guide](/actions/workspace-quaran
 
 ### 2. Enterprise RBAC & Entra ID Mapping Matrix (`admin:rbac_read`)
 Navigate to **Governance → Access Control** (`#rbacCard`, backed by `GET /api/v1/rbac/matrix`) to audit live identity configuration:
-- Verify **`RequireMappedRole: true (fail-closed)`** is active in production.
-- Confirm **`DefaultRole`**, **`AppRolePrefix`** (`NineLives.`), and total **Mapped Groups** count.
+- The sentence at the top says what happens to somebody without a role. In production, it has to say that they cannot sign in.
+- The table shows what each role may do. Who has a role is decided in Entra ID.
 - Use the live search bar (`#rbacFilter`) to filter roles, Entra ID App Role values, descriptions, or specific permissions (e.g., type `quarantine` or `sentinel` to see exactly which roles hold matching permissions).
 
 ### 3. On-Demand Azure Monitor DCR Audit Shipping (`admin:audit_ship`)

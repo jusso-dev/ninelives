@@ -14,8 +14,47 @@ namespace NineLives.Api;
 /// </summary>
 internal static class DatabaseMaintenance
 {
-    /// <summary>Safe while NineLives is running.</summary>
-    public static async Task<int> BackupAsync(string target)
+    private const int ChangedLedger = 2;
+
+    /// <summary>
+    /// Safe while NineLives is running. Answers 0, or 2 when the copy is complete but somebody has changed the ledger: the
+    /// cases of today need a backup then more than ever. With "-", the backup goes to the standard output, so nothing of it
+    /// stays in the volume of the container.
+    /// </summary>
+    public static async Task<int> BackupAsync(string target, Stream? output = null)
+    {
+        if (target != "-")
+        {
+            return await BackUpToFileAsync(target, target);
+        }
+
+        // Beside the database, because the container has no other place that is large enough
+        var file = $"{new SqliteConnectionStringBuilder(LiveConnectionString()).DataSource}.backup";
+        DeleteDatabase(file);
+        try
+        {
+            var result = await BackUpToFileAsync(file, "the standard output");
+            if (result is 0 or ChangedLedger)
+            {
+                output ??= Console.OpenStandardOutput();
+                await using var content = File.OpenRead(file);
+                await content.CopyToAsync(output);
+                await output.FlushAsync();
+            }
+
+            return result;
+        }
+        catch (IOException ex)
+        {
+            return Fail(ex.Message);
+        }
+        finally
+        {
+            DeleteDatabase(file);
+        }
+    }
+
+    private static async Task<int> BackUpToFileAsync(string target, string name)
     {
         if (File.Exists(target))
         {
@@ -25,24 +64,36 @@ internal static class DatabaseMaintenance
         try
         {
             await CopyAsync(LiveConnectionString(), ConnectionString(target));
-            if (await FindProblemAsync(target) is { } problem)
+            var (problem, isLedger) = await FindProblemAsync(target);
+            if (problem is not null && !isLedger)
             {
-                return Fail($"The backup is not usable: {problem}");
+                DeleteDatabase(target);
+                return Fail($"The backup is not usable, so it was deleted: {problem}");
             }
 
             // Whoever has the file has all cases, so the ledger says that there is one. A running service adds the entry to
             // its file for log collectors with the next one.
             try
             {
-                await RecordAsync("platform.backup", new() { ["file"] = target, ["newestEntry"] = await DescribeNewestEntryAsync(ConnectionString(target)) });
+                await RecordAsync("platform.backup", new() { ["file"] = name, ["newestEntry"] = await DescribeNewestEntryAsync(ConnectionString(target)) });
             }
-            catch (Exception ex) when (ex is SqliteException or LedgerException)
+            catch (Exception ex) when (ex is SqliteException or LedgerException && !isLedger)
             {
                 DeleteDatabase(target);
                 return Fail($"The backup could not be recorded in the ledger, so it was deleted again: {ex.Message}");
             }
+            catch (LedgerException)
+            {
+                // A ledger that is broken at its end takes no more entries
+            }
 
-            return Succeed($"Backup written to {target} and verified.");
+            if (isLedger)
+            {
+                Fail($"The backup was written to {name} and is complete, but somebody has changed the ledger: {problem!.TrimEnd('.')}. Keep it as evidence, and keep the older ones. It cannot be restored.");
+                return ChangedLedger;
+            }
+
+            return Succeed($"Backup written to {name} and verified.");
         }
         catch (SqliteException ex)
         {
@@ -67,7 +118,7 @@ internal static class DatabaseMaintenance
             var candidate = $"{livePath}.restoring";
             DeleteDatabase(candidate);
             File.Copy(source, candidate);
-            if (await FindProblemAsync(candidate) is { } problem)
+            if (await FindProblemAsync(candidate) is { Problem: { } problem })
             {
                 DeleteDatabase(candidate);
                 return Fail($"The backup is not usable, so nothing was changed: {problem}");
@@ -84,7 +135,7 @@ internal static class DatabaseMaintenance
                     return Fail(refusal);
                 }
 
-                Console.WriteLine($"The previous database was kept as {previous}.");
+                Console.Error.WriteLine($"The previous database was kept as {previous}.");
             }
 
             details["restoredNewestEntry"] = await DescribeNewestEntryAsync(ConnectionString(candidate));
@@ -165,7 +216,8 @@ internal static class DatabaseMaintenance
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task<string?> FindProblemAsync(string path)
+    /// <summary>What is wrong with a copy, and whether it is only that somebody has changed the ledger.</summary>
+    private static async Task<(string? Problem, bool IsLedger)> FindProblemAsync(string path)
     {
         await using (var connection = new SqliteConnection(ConnectionString(path)))
         {
@@ -174,20 +226,19 @@ internal static class DatabaseMaintenance
             command.CommandText = "PRAGMA integrity_check;";
             if (await command.ExecuteScalarAsync() is not "ok")
             {
-                return "SQLite reports that the file is damaged.";
+                return ("SQLite reports that the file is damaged.", false);
             }
 
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('audit_ledger', 'cases', 'chambers');";
             if (await command.ExecuteScalarAsync() is not 3L)
             {
-                return "this is not a NineLives database.";
+                return ("this is not a NineLives database.", false);
             }
         }
 
         await using var store = OpenStore(ConnectionString(path));
         var chain = await store.VerifyAuditChainAsync();
-        Console.WriteLine($"{chain.TotalEntries} audit entries checked.");
-        return chain.IsValid ? null : chain.FailureReason;
+        return (chain.IsValid ? null : chain.FailureReason ?? "it cannot be verified.", !chain.IsValid);
     }
 
     private static SqliteAuditAndCaseStore OpenStore(string connectionString, string exportPath = "") => new(
@@ -240,7 +291,8 @@ internal static class DatabaseMaintenance
 
     private static int Succeed(string message)
     {
-        Console.WriteLine(message);
+        // The standard output can be the backup itself
+        Console.Error.WriteLine(message);
         return 0;
     }
 
