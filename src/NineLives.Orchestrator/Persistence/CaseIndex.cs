@@ -70,7 +70,10 @@ internal static class CaseIndex
     /// because any of them can have a capital.
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<string>> WordsOf(string typed) =>
-        typed.All(char.IsAscii) ? [[typed.ToLowerInvariant()]] : [.. typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(FormsOf)];
+        typed.All(char.IsAscii) ? [[typed.ToLowerInvariant()]] : EachWordOf(typed);
+
+    /// <summary>For words that are in different places, such as the name of a person and a part of the subject.</summary>
+    public static IReadOnlyList<IReadOnlyList<string>> EachWordOf(string typed) => [.. typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(FormsOf)];
 
     /// <summary>The ways to write one word.</summary>
     private static IReadOnlyList<string> FormsOf(string typed)

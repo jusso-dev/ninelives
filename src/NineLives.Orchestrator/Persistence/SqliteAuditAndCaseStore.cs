@@ -1445,28 +1445,46 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // Matches the case's own fields, its indicators, emails, notes and the names of its files, so "have we seen this before?" is one search
             const int maxWords = 20;
-            var words = CaseIndex.WordsOf(query.Search.Trim()).Take(maxWords).ToList();
-            var forms = words.SelectMany((word, w) => word.Select((form, i) => ($"$word{w}_{i}", form))).Append(("$typed", query.Search.Trim())).ToList();
-            string Has(string column) => $"({string.Join(" AND ", words.Select((word, w) => $"({string.Join(" OR ", word.Select((_, i) => $"instr({column}, $word{w}_{i})"))})"))})";
-            await using var search = connection.CreateCommand();
-            search.CommandText = $"""
+            var typed = query.Search.Trim();
+            var words = CaseIndex.WordsOf(typed).Take(maxWords).ToList();
+            var isInOnePlace = true;
+            string HasWord(string column, int w) => $"({string.Join(" OR ", words[w].Select((_, i) => $"instr({column}, $word{w}_{i})"))})";
+            string Has(string column) => $"({string.Join(isInOnePlace ? " AND " : " OR ", words.Select((_, w) => HasWord(column, w)))})";
+            List<SqliteParameter> Forms() => [.. words.SelectMany((word, w) => word.Select((form, i) => new SqliteParameter($"$word{w}_{i}", form))), new SqliteParameter("$typed", typed)];
+            async Task<List<string>> FindAsync(string sql)
+            {
+                await using var search = connection.CreateCommand();
+                search.CommandText = sql;
+                search.Parameters.AddRange(Forms());
+                var ids = new List<string>();
+                await using var reader = await search.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    ids.Add(reader.GetString(0));
+                }
+
+                return ids;
+            }
+
+            var found = await FindAsync($"""
                 SELECT DISTINCT case_id FROM case_values
                 WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}, {CaseIndex.Sender}, {CaseIndex.Subject}, {CaseIndex.Recipients}) AND {Has("value")})
                    OR (kind = {CaseIndex.Note} AND {Has("shown")})
                    OR (kind = {CaseIndex.File} AND {Has("lower(shown)")})
                    OR (kind = {CaseIndex.IncidentNumber} AND value = $typed);
-                """;
-            parameters.AddRange(forms.Select(form => new SqliteParameter(form.Item1, form.Item2)));
-            search.Parameters.AddRange(forms.Select(form => new SqliteParameter(form.Item1, form.Item2)));
-            var found = new List<string>();
-            await using (var reader = await search.ExecuteReaderAsync(ct).ConfigureAwait(false))
+                """).ConfigureAwait(false);
+            if (found.Count == 0 && CaseIndex.EachWordOf(typed) is { Count: > 1 } each)
             {
-                while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    found.Add(reader.GetString(0));
-                }
+                // Nobody remembers a title word by word. Then every word has to be somewhere in the case.
+                (words, isInOnePlace) = ([.. each.Take(maxWords)], false);
+                found = await FindAsync($"""
+                    SELECT case_id FROM (
+                        SELECT case_id, CASE kind WHEN {CaseIndex.Note} THEN shown WHEN {CaseIndex.File} THEN lower(shown) ELSE value END AS text FROM case_values)
+                    GROUP BY case_id HAVING {string.Join(" AND ", words.Select((_, w) => $"max({HasWord("text", w)})"))} AND $typed <> '';
+                    """).ConfigureAwait(false);
             }
 
+            parameters.AddRange(Forms());
             anywhere = found.Count;
             filters.Add($"case_id IN (SELECT value FROM json_each({Bind(JsonSerializer.Serialize(found, OrchestratorJsonContext.Default.ListString))}))");
             matchedIndicator = $"""

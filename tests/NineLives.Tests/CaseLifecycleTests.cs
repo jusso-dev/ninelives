@@ -349,6 +349,29 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
     }
 
+    /// <summary>People remember who had the case and one word of its title.</summary>
+    [Theory]
+    [InlineData("hana mailbox", "both")]
+    [InlineData("MAILBOX  Hana", "both")]
+    [InlineData("hana almost needle.example.org", "both")]
+    [InlineData("hana übersicht", "umlaut")]
+    [InlineData("mailbox is", "both", "phrase")]
+    [InlineData("hana nothing")]
+    public async Task Search_FindsWordsThatAreInDifferentPlaces(string typed, params string[] expected)
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        async Task CaseAsync(string id, string title, string person) =>
+            await Store.SaveCaseAsync(NewCase(id, title, ThreatVerdict.Unknown, id == "both" ? "needle.example.org" : "other.example.org", null) with { AssignedTo = person });
+        await CaseAsync("both", "Your mailbox is almost full", "hana@corp.local");
+        await CaseAsync("phrase", "The mailbox is empty", "ben@corp.local");
+        await CaseAsync("umlaut", "Rechnung Übersicht", "hana@corp.local");
+
+        var queue = await GetQueueAsync(viewer, $"q={Uri.EscapeDataString(typed)}");
+
+        Assert.Equal(expected.Order(), queue.Cases.Select(c => c.CaseId).Order());
+        Assert.Equal(expected.Length, queue.Total);
+    }
+
     [Fact]
     public async Task PeriodReport_CountsWhatCameInAndTheTimeBefore()
     {

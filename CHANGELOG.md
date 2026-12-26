@@ -73,6 +73,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **A search for several words finds them in different places of a case,** for example a person and a word of the title, when nothing has them next to each other.
 - **A new page "Reports"** says what became of the cases of a month or any other period: how many were threats, how long it took, what the automated verdict was worth, and which rules raise false alarms. It can be printed, and it compares no people. `GET /api/v1/reports/period` has the same figures.
 - **Several cases can be assigned at once.** Select them in the queue and name a colleague. A case that somebody has taken in the meantime stays with them. `POST /api/v1/cases/assign` does the same for playbooks.
 - **A case leads to its entries in the audit ledger, and its report lists them,** with number, time, person, action and the beginning of the hash. In the ledger, a change of a case says what it was, for example "Closed as true positive".
