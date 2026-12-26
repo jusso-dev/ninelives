@@ -333,6 +333,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('launch-neko-wrap')).toBeVisible();
     await expect(page.getByTestId('rbac-card')).not.toBeVisible();
 
+    // One click for a browser without a case
+    const quickLaunch = page.waitForResponse((r) => r.url().endsWith('/api/v1/chambers/launch'));
+    await page.getByTestId('kasm-launcher-shelf').getByRole('button', { name: 'Launch Firefox' }).click();
+    const quick = await quickLaunch;
+    expect(quick.status()).toBe(201);
+    const { chamberId: quickChamber } = (await quick.json()) as { chamberId: string };
+    await expect(page.locator('#toastRegion')).toContainText(`chamber ${quickChamber} is ready`);
+    await page.request.post(`/api/v1/chambers/${quickChamber}/burn`, { headers: { 'X-Requested-With': 'NineLives' }, data: { reason: 'Done' } });
+
     // A chamber never opens an address inside a network. The case is stored all the same, and can be opened from here.
     await page.fill('#caseTitle', 'E2E Refused Detonation');
     await page.fill('#targetUrl', 'http://10.1.1.1/a');
@@ -370,7 +379,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.click('#caseForm button[type="submit"]');
 
     const triageOutput = page.locator('#triageOutput');
-    await expect(triageOutput).toContainText('"chambers"');
+    // The answer to the refused detonation is still there
+    await expect(triageOutput).toContainText('E2E Ephemeral Neko Detonation');
 
     const triageJson = JSON.parse((await triageOutput.textContent()) ?? '{}') as {
       chambers?: Array<{ chamberId: string; status: string }>;

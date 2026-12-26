@@ -103,7 +103,9 @@ public static partial class NineLivesEndpoints
             }
             catch (ChamberLimitException ex)
             {
-                return AllChambersInUse(http, ex);
+                // One ends after some minutes, so asking again is worth it, unlike after other refusals
+                http.Response.Headers.RetryAfter = "60";
+                return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("ChamberLimitReached", ex.Message));
             }
             catch (InvalidOperationException ex)
             {

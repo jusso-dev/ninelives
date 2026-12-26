@@ -19,6 +19,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private const int MaxInputLength = 1024 * 1024;
     private const int MaxCommentLength = 4000;
 
+    // The verdict of such a case is about the file. All others are about their links, whatever is added to them.
+    private const string UploadSource = "SampleUpload";
     private static readonly string[] Severities = ["High", "Medium", "Low", "Informational"];
 
     // Longer than a Logic Apps HTTP action keeps retrying, short enough that a deliberate re-run is a new case.
@@ -166,10 +168,10 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             }
             catch (Exception launchFailure)
             {
-                // The case is already stored, so the caller has to know which one it is
-                launchFailure.Data[ErrorResponse.CaseIdKey] = caseId;
-                await NoteFailedLaunchAsync(caseId, actor, launchFailure).ConfigureAwait(false);
-                throw;
+                // The case is stored. With an error, a client would send it again and get a second one.
+                _logger.LogWarning(launchFailure, "The chamber of the new case {CaseId} was not started.", caseId);
+                var (noted, reason) = await NoteFailedLaunchAsync(caseId, actor, launchFailure).ConfigureAwait(false);
+                investigationCase = (noted ?? investigationCase) with { DetonationError = reason };
             }
         }
 
@@ -907,7 +909,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             PhishingInspections = allInspections,
             CyberbroReport = report,
             RiskScore = riskScore,
-            Verdict = verdict == ThreatVerdict.Benign && (allArtifacts.Count == 0 || allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks)) && LeadsToUnseenSite(iocs, allInspections)
+            Verdict = verdict == ThreatVerdict.Benign && (investigationCase.Source != UploadSource || allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks)) && LeadsToUnseenSite(iocs, allInspections)
                 ? ThreatVerdict.Unknown
                 : verdict
         };
@@ -1049,7 +1051,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var sampleCase = WithEvidence(new InvestigationCase(
             CaseId: GenerateCaseId(now),
             Title: (original ?? analysisResult).Email is { } email ? SameEmail.TitleOf(email, safeFileName) : $"Malware Artifact Triage: {safeFileName}",
-            Source: "SampleUpload",
+            Source: UploadSource,
             SentinelIncidentId: null,
             SentinelIncidentNumber: null,
             SentinelSubscriptionId: null,

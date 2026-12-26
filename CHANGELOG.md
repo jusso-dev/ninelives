@@ -29,7 +29,7 @@ An existing database is read as it is. Going back to the version before was test
 Check the rules and playbooks that act on a verdict. The same file can get another one than before.
 
 - **Benign now means that everything was read.** A file, email or page with something that was not opened or not understood is Unknown, and a finding says what it was. This concerns encrypted files, damaged archives, scripts that fetch their commands, Python and PHP files, and pages that show nothing without their scripts.
-- **An incident or a text with links to more than ten sites is no longer Benign** when the ten that were opened are harmless. It is Unknown, as an email already was. The case says how many links were not opened.
+- **An incident or a text with links to more than ten sites is no longer Benign** when the ten that were opened are harmless, also when somebody adds a harmless file. It is Unknown, as an email already was. The case says how many links were not opened.
 - **More is opened:** the files in archives, disk images, 7-Zip and cabinet files, `winmail.dat`, OneNote sections, Office documents, PDFs and Outlook messages, the original of a pasted or attached email, the files that links lead to, and files with a password when the email names it or when it is `infected`, the usual one for samples.
 - **QR codes are read,** in pictures, PDF, Office and RTF documents, and also when an email draws them with letters, table cells, boxes or an SVG picture. Their links are visited like all others, and an email whose code opens the site of somebody else has the new rule `NL-MAIL-016`. Before, such an email was Unknown at best.
 - **Phishing without a harmful link is noticed:** codes for another device, applications that want access to a mailbox, telephone numbers to cancel a payment, gift cards and changed bank details.
@@ -95,7 +95,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **`triagedAtUtc` says when the automated checks of a case had finished,** also in the queue. The console shows that checks are running.
 - The answer to an upload has the `caseVerdict` when the file was added to a case. A file that is too large is `413` with the code `SampleTooLarge`, as the reference said, and no longer `400`.
 - **An incident that arrives again is recognised by its indicators,** also when its title or the order has changed. The answer says `existing`, and a chamber or comment that failed the first time is tried again. `detonationError` says why a chamber did not start, and `ignoredEntityCount` how many entities had no value. The [reference](docs-site/reference/api.md#the-body-of-an-incident) describes every field.
-- **When all chambers are in use, the answer is `503` with `Retry-After`** and the code `ChamberLimitReached`, no longer `400`. A chamber for a case that does not exist is refused with `404`. Use `CASE-ADHOC` for one without a case.
+- **A case whose chamber did not start is `201` now,** with the reason as `detonationError`. It was an error with a `caseId`, which made clients send the case again.
+- **When all chambers are in use, a launch is answered with `503` and `Retry-After`** and the code `ChamberLimitReached`, no longer `400`. A chamber for a case that does not exist is refused with `404`. Use `CASE-ADHOC` for one without a case.
 - **An unknown severity is refused** when a case or an incident is created, as it was when one is changed.
 - `POST /api/v1/artifacts/analyze` also takes a file as it is, with the type `message/rfc822` or `application/octet-stream`.
 - `GET /api/v1/cases/{caseId}/same-email` lists other open reports of the same email, and `POST /api/v1/cases/{caseId}/same-email/close` closes them with one finding.

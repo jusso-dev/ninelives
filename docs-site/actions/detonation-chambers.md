@@ -20,7 +20,7 @@ The **Detonation Chambers** deck (`#chambersCard`) orchestrates disposable, netw
 
 ## 1. One-Click Kasm CE Browser Profile Launcher Shelf
 
-Roles holding `chambers:launch` see the Kasm-inspired **3-card Browser Profile Launcher Shelf** (`#kasmLauncherShelf`) for instant clean-room sessions (`caseId: CASE-CLEANROOM`, 15-minute TTL):
+Roles holding `chambers:launch` see the Kasm-inspired **3-card Browser Profile Launcher Shelf** (`#kasmLauncherShelf`) for instant clean-room sessions (`caseId: CASE-ADHOC`, 15-minute TTL):
 
 | Profile Card | Profile Enum | Typical SOC Use Case |
 | :--- | :--- | :--- |

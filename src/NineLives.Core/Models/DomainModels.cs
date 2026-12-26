@@ -524,6 +524,9 @@ public sealed record InvestigationCase(
         Activity = [.. Activity ?? [], new CaseActivity(DateTimeOffset.UtcNow, actor, summary, comment)]
     };
 
+    /// <summary>Why the chamber that was asked for did not start. Only in the answer to the creation of a case.</summary>
+    public string? DetonationError { get; init; }
+
     /// <summary>Removes live session URLs from every linked chamber. See <see cref="DetonationChamber.WithoutAccessUrl"/>.</summary>
     public InvestigationCase WithoutChamberAccessUrls() =>
         Chambers.Count == 0 ? this : this with { Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList() };

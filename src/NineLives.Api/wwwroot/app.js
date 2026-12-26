@@ -2,6 +2,8 @@
   "use strict";
 
   const MAX_SAMPLE_BYTES = 25 * 1024 * 1024;
+  // What the API takes for a chamber that belongs to no case
+  const WITHOUT_CASE = "CASE-ADHOC";
   const CASE_PAGE_SIZE = 50;
   const MAX_CASES_SHOWN = 200;
   const AUDIT_PAGE_SIZE = 100;
@@ -2675,7 +2677,7 @@
       const created = await apiFetch("/api/v1/chambers/launch", {
         method: "POST",
         body: JSON.stringify({
-          caseId: "CASE-CLEANROOM",
+          caseId: WITHOUT_CASE,
           targetUrl: null,
           browserProfile: profileName,
           ttlMinutes: 15
@@ -3531,7 +3533,7 @@
   el("standaloneChamberForm")?.addEventListener("submit", async (evt) => {
     evt.preventDefault();
     const btn = el("standaloneLaunchBtn");
-    const caseId = (el("standaloneCaseId")?.value || "").trim() || "CASE-ADHOC";
+    const caseId = (el("standaloneCaseId")?.value || "").trim() || WITHOUT_CASE;
     const targetUrl = (el("standaloneTargetUrl")?.value || "").trim() || null;
     const browserProfile = el("standaloneProfile")?.value || "Firefox";
     const ttlMinutes = Number(el("standaloneTtl")?.value) || 15;
@@ -3739,20 +3741,15 @@
         lastAnalysisId = result.cyberbroReport.analysisId;
       }
 
-      renderCaseSummary("triageSummaryCard", result, `Case ${result.caseId}`);
+      const notStarted = result.detonationError;
+      renderCaseSummary("triageSummaryCard", result, notStarted ? `The case is stored, but its chamber was not launched: ${notStarted}` : `Case ${result.caseId}`);
+      if (notStarted) showToast(`The chamber was not launched: ${notStarted}`, "danger");
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("triageOutputPanel", true);
       await Promise.all([loadCases(), loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
-      // Only the chamber failed. Sending the form again would make a second case.
-      const stored = err.caseId ? await apiFetch(`/api/v1/cases/${encodeURIComponent(err.caseId)}`).catch(() => null) : null;
-      if (stored) {
-        renderCaseSummary("triageSummaryCard", stored, `The case is stored, but its chamber was not launched: ${err.message}`);
-        await Promise.all([loadCases(), loadHealth(true), loadAudit()]);
-      } else {
-        renderCardMessage("triageSummaryCard", `Triage failed: ${err.message}`, true);
-      }
-      showToast(stored ? `The chamber was not launched: ${err.message}` : `Triage failed: ${err.message}`, "danger");
+      renderCardMessage("triageSummaryCard", `Triage failed: ${err.message}`, true);
+      showToast(`Triage failed: ${err.message}`, "danger");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }

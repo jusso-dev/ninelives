@@ -31,7 +31,7 @@ Includes all **11** `SocAnalyst` permissions plus **3** detonation chamber permi
 ## Complete List of Additional Actions Beyond `SocAnalyst`
 
 1. **One-Click Clean-Room Browser Launch (Kasm Launcher Shelf)**
-   - In **Detonation Chambers**, click **Launch Firefox**, **Launch Chromium**, or **Launch Tor** to provision an instant clean-room chamber (`caseId: CASE-CLEANROOM`, 15-minute TTL).
+   - In **Detonation Chambers**, click **Launch Firefox**, **Launch Chromium**, or **Launch Tor** to provision an instant clean-room chamber (`caseId: CASE-ADHOC`, 15-minute TTL).
    - Or trigger any of the three profiles straight from the **`⌘K` Command Palette**.
 2. **Custom Detonation Chamber Launch**
    - Click **Custom Launch** (`#toggleLaunchChamberBtn`) to expand the inline provisioning form: specify **Case Reference**, optional **Target URL** (SSRF-validated and stripped of control characters), **Browser Profile**, and **TTL (1–60 minutes)**, then click **Provision**.

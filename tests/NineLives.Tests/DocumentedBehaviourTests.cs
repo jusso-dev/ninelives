@@ -615,18 +615,36 @@ public sealed class DocumentedBehaviourTests
     }
 
     [Fact]
-    public async Task FailedLaunch_NamesTheCaseThatWasStored()
+    public async Task FailedLaunch_LeavesTheCase()
     {
         using var factory = new ApiFactory();
         using var analyst = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
 
         using var response = await analyst.PostAsJsonAsync(
             "/api/v1/cases", new CreateCaseRequest("a", null, "http://10.1.1.1/a", null) { RunCyberbro = false, LaunchDetonationChamber = true }, NineLivesJsonContext.Default.CreateCaseRequest);
-        var error = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+        var created = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+        var stored = await analyst.GetFromJsonAsync($"/api/v1/cases/{created.CaseId}", NineLivesJsonContext.Default.InvestigationCase);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        using var stored = await analyst.GetAsync($"/api/v1/cases/{error!.CaseId}");
-        Assert.Equal(HttpStatusCode.OK, stored.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Contains("SSRF", created.DetonationError);
+        Assert.Null(stored!.DetonationError);
+        Assert.Contains(stored.Activity!, a => a.Comment == created.DetonationError);
+    }
+
+    /// <summary>Whatever is added to a case, its links stay unopened.</summary>
+    [Theory]
+    [InlineData(ThreatVerdict.Benign, 1)]
+    [InlineData(ThreatVerdict.Unknown, 11)]
+    public async Task HarmlessFile_DoesNotVouchForLinksThatNobodyOpened(ThreatVerdict expected, int sites)
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var id = (await CreateAsync(analyst, new CreateCaseRequest("a", string.Join('\n', Enumerable.Range(1, sites).Select(i => $"https://garden-{i}.org/")), null, null, RunCyberbro: false))).CaseId;
+
+        using var upload = await analyst.PostAsync($"/api/v1/artifacts/analyze?fileName=note.txt&caseId={id}", new ByteArrayContent("Hello"u8.ToArray()) { Headers = { ContentType = new("application/octet-stream") } });
+        var result = (await upload.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!;
+
+        Assert.Equal((ThreatVerdict.Benign, expected), (result.Verdict, result.CaseVerdict));
     }
 
     [Fact]

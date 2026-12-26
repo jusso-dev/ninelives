@@ -359,15 +359,7 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string });
-            }
-            catch (ChamberLimitException ex)
-            {
-                return AllChambersInUse(http, ex);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("PolicyViolation", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string });
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
         });
 

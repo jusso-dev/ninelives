@@ -106,6 +106,6 @@ public sealed class ExceptionHandlingMiddleware
 
         // Keep the headers already set by SecurityHeadersMiddleware; only replace the body.
         context.Response.StatusCode = statusCode;
-        await WriteBodyAsync(context, new ErrorResponse(error, message, correlationId) { CaseId = exception.Data[ErrorResponse.CaseIdKey] as string });
+        await WriteBodyAsync(context, new ErrorResponse(error, message, correlationId));
     }
 }

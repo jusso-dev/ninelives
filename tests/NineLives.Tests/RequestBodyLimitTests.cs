@@ -128,7 +128,7 @@ public sealed class RequestBodyLimitTests(ProductionHardeningTests.ApiFactory fa
 
     [Theory]
     [InlineData(0, HttpStatusCode.OK)]
-    [InlineData(1, HttpStatusCode.BadRequest)]
+    [InlineData(1, HttpStatusCode.RequestEntityTooLarge)]
     public async Task FileItself_HasTheSameLimitAsAnyOther(int more, HttpStatusCode expected)
     {
         using var client = factory.CreateClient();
