@@ -2981,6 +2981,53 @@ tbody tr.is-open {
   }
 }
 
+/* What happened comes first on a phone. The hash is in the details of the entry. */
+@media (max-width: 40rem) {
+  .audit-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .audit-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.2rem var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .deck-flush > .table-wrap .audit-table tr > td {
+    grid-column: 1 / -1;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .deck-flush > .table-wrap .audit-table tr.is-clickable > td:nth-child(4) {
+    grid-area: 1 / 1;
+  }
+
+  .deck-flush > .table-wrap .audit-table tr.is-clickable > td:nth-child(6) {
+    grid-area: 1 / 2;
+  }
+
+  .deck-flush > .table-wrap .audit-table tr.is-clickable > td:nth-child(2) {
+    grid-area: 4 / 1;
+    color: var(--color-muted);
+  }
+
+  .deck-flush > .table-wrap .audit-table tr.is-clickable > td:nth-child(1) {
+    grid-area: 4 / 2;
+    justify-self: end;
+  }
+
+  .audit-table tr.is-clickable > td:nth-child(7),
+  .audit-table td:is(:nth-child(3), :nth-child(5)) .cell-sub {
+    display: none;
+  }
+}
+
 @media (max-width: 40rem) {
   /* The bar stays in view, so it must leave room for the page. Both figures are in the overview as well. */
   :root {
