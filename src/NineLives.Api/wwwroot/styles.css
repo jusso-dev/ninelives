@@ -1241,6 +1241,7 @@ body:has(.auth-shell:not(.hidden)) {
   color: var(--color-muted);
 }
 
+.table-foot:empty,
 .deck-note:empty {
   display: none;
 }

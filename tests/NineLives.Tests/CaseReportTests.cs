@@ -92,6 +92,16 @@ public sealed class CaseReportTests
             ],
             text => Assert.Contains(text, closed, StringComparison.Ordinal));
         Assert.Contains("This is an interim report.", open);
+
+        // For whoever only reads the report, "nothing speaks against it" is an all-clear
+        Assert.Equal((true, false), Says(ThreatVerdict.Unknown));
+        Assert.Equal((false, true), Says(ThreatVerdict.Benign));
+        (bool IsUndecided, bool IsClear) Says(ThreatVerdict verdict)
+        {
+            var text = Write(NewCase() with { Verdict = verdict, ArtifactAnalyses = [], PhishingInspections = [], CyberbroReport = null });
+            return (text.Contains("Nothing that was checked allows a verdict.", StringComparison.Ordinal), text.Contains("Nothing that was checked speaks against this case.", StringComparison.Ordinal));
+        }
+
         Assert.Contains("A picture could not be read, so a link may have been missed. (2 times)", open);
         Assert.DoesNotContain("Who had contact</h2>\n<p>According", open);
     }

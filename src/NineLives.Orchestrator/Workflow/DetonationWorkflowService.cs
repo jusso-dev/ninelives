@@ -306,6 +306,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     {
         try
         {
+            if (targetUrl is null)
+            {
+                // An empty browser shows nothing, but Sentinel would say that something was detonated
+                throw new InvalidOperationException("The incident has no link to open, and NineLives does not run files.");
+            }
+
             var chamber = await _nekoOrchestrator.LaunchChamberAsync(
                 caseId: investigationCase.CaseId,
                 targetUrl: targetUrl,

@@ -474,11 +474,12 @@ public sealed partial class MicrosoftResponseTests
         await using var factory = new ApiFactory(new FakeMicrosoft
         {
             HuntingResponse = """{"results":[{"Source":"File on device","Device":"LAPTOP-1","Indicator":"x","Hits":1}]}"""
-        });
+        })
+        { OpensLinks = false };
         using var client = await SignInAsync(factory, NineLivesRoles.SoarAutomation);
         var payload = new SentinelIncidentWebhookPayload(
             "inc-retry", 7, "Malware", null, "High", null, null, null,
-            [new SentinelEntityDto("FileHash", Sha256)], AutoLaunchDetonation: true, WriteBackToSentinel: false);
+            [new SentinelEntityDto("FileHash", Sha256), new SentinelEntityDto("Url", "https://1.1.1.1/")], AutoLaunchDetonation: true, WriteBackToSentinel: false);
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.PostAsJsonAsync(
             "/api/v1/sentinel/incidents/ingest", payload, NineLivesJsonContext.Default.SentinelIncidentWebhookPayload)));
@@ -494,6 +495,29 @@ public sealed partial class MicrosoftResponseTests
         Assert.All(cases, c => Assert.Equal(1, c.Exposure!.DeviceCount));
         var chambers = await client.GetFromJsonAsync("/api/v1/chambers", NineLivesJsonContext.Default.ListDetonationChamber);
         Assert.Single(chambers!);
+    }
+
+    /// <summary>An empty browser would tell Sentinel that the malware was detonated, and take the place of one that somebody needs.</summary>
+    [Fact]
+    public async Task SentinelIngest_WithOnlyAHash_StartsNoBrowserAndSaysThatTheFileWasNotSeen()
+    {
+        await using var factory = new ApiFactory(new FakeMicrosoft(), defenderEnabled: false);
+        using var client = await SignInAsync(factory, NineLivesRoles.SoarAutomation);
+        var payload = new SentinelIncidentWebhookPayload(
+            "inc-hash", 7, "Malware", null, "High", null, null, null, [new SentinelEntityDto("FileHash", Sha256)], AutoLaunchDetonation: true, WriteBackToSentinel: false);
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var response = await client.PostAsJsonAsync("/api/v1/sentinel/incidents/ingest", payload, NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+            var answer = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.SentinelIngestResponse))!;
+
+            Assert.Equal("The incident has no link to open, and NineLives does not run files.", answer.DetonationError);
+            Assert.Empty(answer.Case.Chambers);
+            Assert.Contains("Only the hash of a file is known. The file itself was not seen.", answer.Case.Explanation!.NotChecked);
+            Assert.Single(answer.Case.Activity!, a => a.Comment == answer.DetonationError);
+        }
+
+        Assert.Empty((await client.GetFromJsonAsync("/api/v1/chambers", NineLivesJsonContext.Default.ListDetonationChamber))!);
     }
 
     // =========================================================================
@@ -674,6 +698,9 @@ public sealed partial class MicrosoftResponseTests
 
     private sealed class ApiFactory(FakeMicrosoft microsoft, bool defenderEnabled = true, string database = "Data Source=:memory:", bool emailRemoval = false) : WebApplicationFactory<Program>
     {
+        /// <summary>False for a test with an address that exists.</summary>
+        public bool OpensLinks { get; init; } = true;
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
@@ -690,7 +717,20 @@ public sealed partial class MicrosoftResponseTests
                 ["Sentinel:ClientSecret"] = "secret",
                 ["Security:EnableDevBootstrapAuth"] = "true"
             }));
-            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(microsoft));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IHttpClientFactory>(microsoft);
+                if (!OpensLinks)
+                {
+                    services.AddSingleton<IPhishingInspector, ClosedInspector>();
+                }
+            });
         }
+    }
+
+    private sealed class ClosedInspector : IPhishingInspector
+    {
+        public Task<PhishingInspectionResult> InspectAsync(string url, CancellationToken ct = default) =>
+            Task.FromResult(new PhishingInspectionResult(url, null, [], [], null, null, null, null, IsPunycode: false, HttpStatusCode: 0, Findings: [], RiskScore: 0, ThreatVerdict.Unknown, DateTimeOffset.UtcNow));
     }
 }

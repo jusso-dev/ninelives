@@ -20,6 +20,9 @@ public sealed record PeriodReport(
 {
     private const int MaxRows = 10;
 
+    /// <summary>Reports whose sender is not certain. They are cases like all others, but not in what is said about reporters and their emails.</summary>
+    public int UnverifiedReports { get; init; }
+
     /// <param name="cases">Those that were created in the period, with the rules that matched.</param>
     public static PeriodReport Of(IReadOnlyList<CaseSummary> cases, DateTimeOffset fromUtc, DateTimeOffset beforeUtc)
     {
@@ -44,7 +47,10 @@ public sealed record PeriodReport(
             // What the tool said before somebody decided. More evidence can have changed it since.
             [.. cases.GroupBy(c => c.VerdictWhenClosed ?? c.Verdict).OrderByDescending(g => g.Key).Select(g => OutcomesOf.From(g.Key.ToString(), g))],
             [.. rules.Select(g => OutcomesOf.From(g.Key, g)).OrderByDescending(r => r.Outcomes.FalsePositive).ThenByDescending(r => r.Received).ThenBy(r => r.Name, StringComparer.Ordinal).Take(MaxRows)],
-            Rank(emails));
+            Rank(emails))
+        {
+            UnverifiedReports = cases.Count(c => c.ReportedBy is not null && c.IsReporterConfirmed is false)
+        };
     }
 
     private static List<OutcomesOf> Rank(IEnumerable<IGrouping<string, CaseSummary>> groups) =>

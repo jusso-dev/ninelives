@@ -683,6 +683,11 @@ public sealed class CaseLifecycleTests : IDisposable
         await Store.UpdateCaseAsync(low, c => c with { Severity = "High", IsSeverityChosen = true });
         await Store.UpdateCaseAsync(high, c => c with { Severity = "Low", IsSeverityChosen = true });
         Assert.Equal([low, written, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
+
+        // An incident that Sentinel calls high must not sink below newsletters because nothing in it could be checked
+        var incident = await SeedAsync("incident", risk: 0);
+        await Store.UpdateCaseAsync(incident, c => c with { Severity = "High", Source = "MicrosoftSentinel" });
+        Assert.Equal([low, incident, written, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
         Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 

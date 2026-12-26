@@ -1616,7 +1616,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.MostUrgentFirst
                 ? """
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL,
-                  iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, 1),
+                  iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END,
+                      iif(json_extract(payload_json, '$.source') = 'MicrosoftSentinel' AND json_extract(payload_json, '$.severity') = 'High', 0, 1)),
                   risk_score DESC, json_extract(payload_json, '$.reporter.message') IS NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id

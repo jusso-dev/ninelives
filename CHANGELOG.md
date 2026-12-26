@@ -8,6 +8,7 @@ An existing database is read as it is. Going back to the version before was test
 
 ### Before you upgrade
 
+- **Look at your licence of Kasm.** Its Community Edition is for tests, non-profit organisations and non-commercial use. Earlier versions of this documentation recommended it for daily work without saying so. See [what it costs](docs-site/getting-started/quickstart.md#what-it-costs).
 - **The database must be on a local disk.** Earlier versions of the documentation recommended Azure Files, on which SQLite does not work. NineLives writes an error to its log when it finds its database on a network drive. Move it to a managed disk: make a backup, and restore it there.
 - **Set `DEFENDER_PROTECTED_DOMAIN` to your own domain, even without Defender.** The analysis now also uses it to notice sites, senders and links that imitate your organisation, and to tell your file servers from others. Hunts in Defender leave your own sites out; before, they found everybody who had opened one.
 - **`/metrics` needs a token.** Set `SECURITY_METRICS_TOKEN`, and give it to [Prometheus](docs-site/getting-started/operations.md#monitoring). An API key or a session with `audit:read` works too, but such a key can also read every case. Set `Security__RequireAuthForMetrics=false` only if nobody else can reach the port.
@@ -61,6 +62,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Microsoft Sentinel and Outlook
 
+- **An alert without a link starts no browser.** The playbook for malware alerts opened an empty one, and the comment in Sentinel called it a detonation. The case says now that only the hash of the file is known, and the answer has the reason in `detonationError`.
+- **An incident that Sentinel calls High is at the top of the queue,** like a severity that a person has chosen. With nothing in it that could be checked, it was below newsletters.
 - **A system-assigned managed identity works** with the template of `.env`. Its zeros in `SENTINEL_CLIENT_ID` stood for an identity that does not exist, so Sentinel and Defender refused everything. NineLives also gets its token where Container Apps and App Service offer it, and warns at the start when its identity or the destination of the ledger cannot work.
 - **Two new measurements in `/metrics`, with [alerts for them](docs-site/getting-started/operations.md#monitoring):** `ninelives_audit_unshipped_seconds` says how long the ledger has not reached Sentinel, for example because a secret has expired. The alert before waited for 500 entries, which can take weeks. `ninelives_saml_certificate_days_left` warns before your identity provider changes its certificate, and so does the log at the start.
 - **The table for the ledger deploys in a workspace of another region** than its resource group, with the new parameter `Location`. The [guide](docs-site/integrations/sentinel-soar.md) now has every step in the order in which it works, with the identity and its roles.

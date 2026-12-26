@@ -89,6 +89,11 @@ public static partial class CaseExplainer
         gaps.AddRange(investigationCase.ArtifactAnalyses.SelectMany(a => a.Findings).Where(AnalysisGap.IsIn).GroupBy(f => f)
             .Select(g => g.Count() > 1 ? $"{g.Key} ({g.Count()} times)" : g.Key));
 
+        if (investigationCase.ArtifactAnalyses.Count == 0 && investigationCase.ExtractedIocs.Any(i => i.Type is IocType.Sha256 or IocType.Sha1 or IocType.Md5))
+        {
+            gaps.Add("Only the hash of a file is known. The file itself was not seen.");
+        }
+
         switch (investigationCase.CyberbroReport)
         {
             case null:

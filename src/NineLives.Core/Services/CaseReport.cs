@@ -47,7 +47,7 @@ public static class CaseReport
         }
 
         WriteEmails(page, investigationCase);
-        WriteExplanation(page, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
+        WriteExplanation(page, investigationCase.Verdict, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
         WriteCopies(page, investigationCase.EmailCopies);
         WriteMeasures(page, investigationCase, withNotes);
@@ -78,7 +78,7 @@ public static class CaseReport
             ("Source", c.Source switch
             {
                 "MicrosoftSentinel" => $"Microsoft Sentinel{(c.SentinelIncidentNumber is { } number ? $", incident {number.ToString(CultureInfo.InvariantCulture)}" : string.Empty)}",
-                "SampleUpload" => "A file that was uploaded",
+                "SampleUpload" => c.Reporter is null ? "A file that was uploaded" : "An email that somebody has reported",
                 _ => "Entered by hand"
             }),
             ("Created", $"{Time(c.CreatedAtUtc)}, {c.CreatedBy}"),
@@ -137,12 +137,18 @@ public static class CaseReport
         WriteRest(page, shown.Count, "emails", maxEmails);
     }
 
-    private static void WriteExplanation(StringBuilder page, CaseExplanation explanation)
+    private static void WriteExplanation(StringBuilder page, ThreatVerdict verdict, CaseExplanation explanation)
     {
         Heading(page, "Why the automated verdict");
         if (explanation.Reasons.Count == 0)
         {
-            Paragraph(page, "Nothing that was checked speaks against this case.");
+            // For a manager or a lawyer, the first one is an all-clear
+            Paragraph(page, verdict switch
+            {
+                ThreatVerdict.Benign => "Nothing that was checked speaks against this case.",
+                ThreatVerdict.Unknown => "Nothing that was checked allows a verdict.",
+                _ => "The findings are listed with the evidence."
+            });
         }
         else
         {

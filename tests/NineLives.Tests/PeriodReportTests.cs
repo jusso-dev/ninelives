@@ -77,7 +77,7 @@ public sealed class PeriodReportTests
         var report = PeriodReport.Of(cases, Start, Start.AddDays(1));
 
         Assert.Equal(("Plan", 3), report.Emails.Select(e => (e.Name, e.Received)).Single());
-        Assert.Equal(2, report.Reporters);
+        Assert.Equal((2, 2), (report.Reporters, report.UnverifiedReports));
     }
 
     [Fact]

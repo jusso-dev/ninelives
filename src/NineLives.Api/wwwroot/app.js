@@ -34,7 +34,7 @@
     system: { section: "systemCard", title: "System" }
   };
 
-  const SOURCE_LABELS = { SampleUpload: "Uploaded file", Manual: "Entered by hand", MicrosoftSentinel: "Microsoft Sentinel" };
+  const SOURCE_LABELS = { SampleUpload: "Email or file", Manual: "Entered by hand", MicrosoftSentinel: "Microsoft Sentinel" };
   const sourceLabel = (source) => SOURCE_LABELS[source] || source || "Entered by hand";
 
   /** What happened, for people. The ledger itself shows the exact name, which searches and rules in Sentinel use. */
@@ -922,6 +922,8 @@
       wasCaseChanged ||= activeDrawerCase?.caseId === updated.caseId;
       showUpdatedCase(updated, focusId);
       const more = andThen ? await andThen() : null;
+      // What it says about the other reports of the same email is from before they were closed
+      if (more && activeDrawerCase === updated) showUpdatedCase(updated, focusId);
       showToast(more?.message || message, more?.tone || "ok");
       await loadCases();
     } catch (err) {
@@ -4461,7 +4463,7 @@
     el(id).replaceChildren(head, body);
   }
 
-  function renderReportTables({ verdicts, rules, emails, sources }) {
+  function renderReportTables({ verdicts, rules, emails, sources, unverifiedReports }) {
     const noThreat = (o) => o.benignPositive + o.falsePositive;
     fillReportTable("reportVerdicts", ["Verdict", "Threat", "Benign positive", "False positive", "Undetermined", "Open"],
       verdicts.map(({ name, outcomes: o }) => [name, o.truePositive, o.benignPositive, o.falsePositive, o.undetermined, o.open]));
@@ -4471,6 +4473,7 @@
 
     const threats = verdicts.reduce((total, v) => total + v.outcomes.truePositive, 0);
     const missed = verdicts.filter((v) => ["Benign", "Unknown"].includes(v.name)).reduce((total, v) => total + v.outcomes.truePositive, 0);
+    setText("reportEmailsNote", unverifiedReports ? `${pluralise(unverifiedReports, "report")} ${unverifiedReports === 1 ? "is" : "are"} not counted, because the sender of the report is not verified.` : "");
     setText("reportVerdictsNote", threats ? `The automated verdict was benign or unknown for ${missed} of ${pluralise(threats, "confirmed threat")}.` : "");
   }
 
@@ -4928,7 +4931,7 @@
   function createSourceRow(source) {
     const tr = document.createElement("tr");
     const [name, state, last] = [1, 2, 3].map(() => document.createElement("td"));
-    const kinds = { SampleUpload: "Reported emails and files", MicrosoftSentinel: "Incidents of Sentinel", Manual: "Text and links" };
+    const kinds = { SampleUpload: "Emails and files", MicrosoftSentinel: "Incidents of Sentinel", Manual: "Text and links" };
     name.append(source.name, createCellNote(source.kind ? kinds[source.kind] || source.kind : "Has never brought a case"));
     last.textContent = source.newestUtc ? formatMinute(source.newestUtc).replace(" UTC", "") : "–";
     if (source.isQuiet) {
