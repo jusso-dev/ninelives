@@ -17,7 +17,25 @@ NineLives uses the same managed identity or app registration as the [Sentinel in
 | API | Permission | Used for |
 | :--- | :--- | :--- |
 | Microsoft Graph | `ThreatHunting.Read.All` | Searching Defender XDR telemetry |
-| WindowsDefenderATP | `Ti.ReadWrite.All` | Creating block indicators. Omit it to keep NineLives read-only. |
+| WindowsDefenderATP | `Ti.ReadWrite.All` | Creating and removing block indicators. Omit it to keep NineLives read-only. |
+
+The portal cannot do this for a managed identity. These commands work for both kinds, and need a **Privileged Role Administrator**:
+
+```bash
+# For a managed identity, take its object ID from the page "Identity" of the machine
+ninelives=$(az ad sp show --id <appId> --query id --output tsv)
+
+grant() {
+  api=$(az ad sp show --id "$1" --query id --output tsv)
+  role=$(az ad sp show --id "$1" --query "appRoles[?value=='$2'].id" --output tsv)
+  az rest --method POST --url "https://graph.microsoft.com/v1.0/servicePrincipals/$ninelives/appRoleAssignments" \
+    --body "{\"principalId\": \"$ninelives\", \"resourceId\": \"$api\", \"appRoleId\": \"$role\"}"
+}
+grant 00000003-0000-0000-c000-000000000000 ThreatHunting.Read.All   # Microsoft Graph
+grant fc780465-2017-40d4-a0c5-307022471b92 Ti.ReadWrite.All         # WindowsDefenderATP
+```
+
+`WindowsDefenderATP` is only in tenants that use Defender for Endpoint. Azure can take up to a day to notice a new permission of a managed identity that is already in use.
 
 ## 2. Enable it
 

@@ -162,6 +162,10 @@ The database is updated when the new version starts. To go back, set the previou
 | `SECURITY_SESSION_ENCRYPTION_KEY_BASE64` | Everyone has to sign in again. Do this if a session may have been stolen. |
 | `SOAR_API_KEY_SECRET` | Update the Key Vault secret at the same time. Playbook runs in between are refused with `401`; resubmit them from the run history. |
 | `KASM_API_KEY_SECRET` | Burn running chambers first. NineLives cannot destroy sessions while the key is wrong, and keeps retrying. |
+| `SENTINEL_CLIENT_SECRET` | **It expires,** after a year if you followed the guide. Then nothing reaches Sentinel, and Defender is neither searched nor told to block. Create the next one with `az ad app credential reset --id <appId> --append --years 1`, which keeps the old one valid until you delete it. A managed identity has no secret. |
+| `SENTINEL_WEBHOOK_HMAC_SECRET` | Change it in the clients that sign their requests at the same time. |
+| `PROMETHEUS_API_KEY` | Change it in Prometheus at the same time. |
+| `CYBERBRO_…` | Replaces the keys of the engines. Checks that are running are lost. |
 | SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
 
 Apply a change with `docker compose up -d`.

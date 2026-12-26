@@ -78,6 +78,18 @@ New chambers use it only when `Kasm__Enabled=false`. Chambers that are already r
 | `PollIntervalMs` / `TimeoutSeconds` | `1000` / `45` | Analysis polling cadence and request timeout. |
 | `DefaultEngines` | 8 engines | `reverse_dns`, `rdap_whois`, `ipquery`, `threatfox`, `virustotal`, `abuseipdb`, `google_safe_browsing`, `mde`. A list of your own replaces this one, so an engine that you leave out gets no indicators. An empty list asks none. |
 
+Five of the engines need a key of their own, and find nothing without one. NineLives never sees these keys: Compose gives them from `.env` to Cyberbro only.
+
+| Engine | In `.env` | Where it comes from |
+| :--- | :--- | :--- |
+| `virustotal` | `CYBERBRO_VIRUSTOTAL_API_KEY` | An account at VirusTotal. The free key is not for commercial use. |
+| `abuseipdb` | `CYBERBRO_ABUSEIPDB_API_KEY` | An account at AbuseIPDB |
+| `google_safe_browsing` | `CYBERBRO_GOOGLE_SAFE_BROWSING_API_KEY` | A Google Cloud project with the Safe Browsing API |
+| `threatfox` | `CYBERBRO_THREATFOX_API_KEY` | An Auth-Key from abuse.ch |
+| `mde` | `CYBERBRO_MDE_TENANT_ID`, `CYBERBRO_MDE_CLIENT_ID`, `CYBERBRO_MDE_CLIENT_SECRET` | An app registration in Entra ID with the application permissions `File.Read.All`, `Ip.Read.All` and `Url.Read.All` of `WindowsDefenderATP`. Create one for Cyberbro alone: the identity of NineLives can block and write to Sentinel, which Cyberbro must not be able to do. |
+
+All engines except `mde` ask a service outside your organisation, which then knows the indicator. `virustotal` and `threatfox` do so even without a key, so leave an engine out of `DefaultEngines` if its service must not see what you investigate. See [Defender XDR](/integrations/defender#_1-grant-permissions) for commands that grant the permissions.
+
 ## `Sentinel` (`SentinelOptions`) & `Storage` (`StorageOptions`)
 
 | Config Key | Default | Description |
