@@ -1532,11 +1532,11 @@
       [...(rules.length ? [buildReasonList(rules)] : []), ...(other.length ? [buildFindings(other)] : []), ...buildEmailText(email)],
       [
         ...(email ? [
-          ["From", email.from], ["To", email.recipients], ["Subject", email.subject], ["Replies Go To", email.replyTo || "The sender"],
-          ["Sender Checks", describeSenderChecks(email)]
+          ["From", email.from], ["To", email.recipients], ["Subject", email.subject], ["Replies go to", email.replyTo || "The sender"],
+          ["Sender checks", describeSenderChecks(email)]
         ] : []),
-        ["File Type & Size", `${artifact.detectedFileType} (${formatBytes(artifact.sizeBytes)})`],
-        ["Shannon Entropy", artifact.isHighEntropy ? `${Number(artifact.shannonEntropy).toFixed(2)} (High)` : "", true],
+        ["Type and size", `${artifact.detectedFileType} (${formatBytes(artifact.sizeBytes)})`],
+        ["Entropy", artifact.isHighEntropy ? `${Number(artifact.shannonEntropy).toFixed(2)} (High)` : "", true],
         ["SHA-256", artifact.sha256, true]
       ]);
   }
@@ -1566,10 +1566,10 @@
       inspection.verdict,
       [...(inspection.findings?.length ? [buildFindings(inspection.findings)] : [])],
       [
-        ["Ends At", moved ? defang(inspection.finalUrl) : "", true],
+        ["Leads to", moved ? defang(inspection.finalUrl) : "", true],
         ["Blocked", inspection.blockedReason],
-        ["HTTP Status", inspection.httpStatusCode ? String(inspection.httpStatusCode) : "", true],
-        ["TLS Issuer", inspection.tlsIssuer]
+        ["HTTP status", inspection.httpStatusCode ? String(inspection.httpStatusCode) : "", true],
+        ["Certificate from", inspection.tlsIssuer]
       ]);
   }
 
@@ -1738,7 +1738,7 @@
     const ordered = [...sightings].sort((a, b) =>
       Number(hadContact(b)) - Number(hadContact(a)) || String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || "")));
 
-    return buildLongTable(["Activity", "Device / User", "Indicator", "Last Seen (UTC)"], ordered, visibleRows, (row, sighting) => {
+    return buildLongTable(["Activity", "Device or user", "Indicator", "Last seen (UTC)"], ordered, visibleRows, (row, sighting) => {
       const activity = row.insertCell();
       activity.textContent = sighting.source;
       activity.appendChild(createCellNote(pluralise(sighting.hits, "event")));
