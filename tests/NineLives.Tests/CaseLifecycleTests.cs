@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
@@ -14,6 +16,7 @@ using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Export;
+using NineLives.Orchestrator.Persistence;
 using NineLives.Orchestrator.Sentinel;
 using Xunit;
 
@@ -424,6 +427,76 @@ public sealed class CaseLifecycleTests : IDisposable
         var comment = SentinelSoarClient.BuildIncidentCommentMarkdown(harmless, null);
         Assert.Contains("**Closed as FalsePositive** by ana@corp.local: Newsletter", comment);
         Assert.DoesNotContain("[link]", comment);
+    }
+
+    /// <summary>Only what is closed, and nothing without an entry in the ledger. The content must be gone from the file, too.</summary>
+    [Fact]
+    public async Task OldClosedCases_AreDeletedWhenTheOperatorAsksForIt()
+    {
+        var folder = Directory.CreateTempSubdirectory("ninelives-");
+        var path = Path.Combine(folder.FullName, "nl.db");
+        try
+        {
+            var clock = new Tomorrow(DateTimeOffset.UtcNow.AddDays(40));
+            using (var store = new SqliteAuditAndCaseStore(
+                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance))
+            {
+                InvestigationCase Case(string id, CaseStatus status, int daysOld) =>
+                    NewCase(id, $"garden-secret-{id}", ThreatVerdict.Benign, $"{id}.example.org", null) with { Status = status, UpdatedAtUtc = clock.GetUtcNow().AddDays(-daysOld) };
+                DetonationChamber Chamber(string id, string caseId, ChamberStatus status, int daysOld) =>
+                    new(id, caseId, "x", "x", NekoBrowserProfile.Firefox, $"https://garden-secret-{id}.example.org/", null, 0, 0, "", "", "", status, "a", clock.GetUtcNow().AddDays(-daysOld), clock.GetUtcNow().AddDays(-daysOld));
+                foreach (var stored in new[] { Case("old", CaseStatus.Closed, 31), Case("open", CaseStatus.Open, 31), Case("new", CaseStatus.Closed, 29), Case("running", CaseStatus.Closed, 31) })
+                {
+                    await store.SaveCaseAsync(stored);
+                }
+
+                foreach (var chamber in new[]
+                {
+                    Chamber("chm-old", "old", ChamberStatus.Burned, 32), Chamber("chm-alone", "CASE-CLEANROOM", ChamberStatus.Failed, 32), Chamber("chm-open", "open", ChamberStatus.Burned, 32),
+                    Chamber("chm-running", "running", ChamberStatus.Terminating, 32), Chamber("chm-recent", "CASE-CLEANROOM", ChamberStatus.Burned, 1)
+                })
+                {
+                    await store.SaveChamberAsync(chamber);
+                }
+
+                using var service = new CaseRetentionService(store, Options.Create(new StorageOptions()), clock, NullLogger<CaseRetentionService>.Instance);
+
+                Assert.Equal(3, await service.DeleteOldCasesAsync(30, CancellationToken.None));
+                Assert.Equal(0, await service.DeleteOldCasesAsync(30, CancellationToken.None));
+
+                Assert.Equal(["new", "open", "running"], (await store.QueryCasesAsync(new CaseQuery())).Cases.Select(c => c.CaseId).Order());
+                Assert.Empty((await store.QueryCasesAsync(new CaseQuery { Search = "old.example.org" })).Cases);
+                Assert.Equal(["chm-open", "chm-recent", "chm-running"], (await store.ListChambersAsync()).Select(c => c.ChamberId).Order());
+                var entry = Assert.Single(await store.GetAuditEntriesAsync(10, 0));
+                Assert.Equal(("case-retention", "case.delete"), (entry.Actor, entry.Action));
+                Assert.Contains("\"cases\":\"old\"", entry.DetailsJson);
+                Assert.True((await store.VerifyAuditChainAsync()).IsValid);
+            }
+
+            var content = string.Concat(Directory.GetFiles(folder.FullName).Select(file => Encoding.Latin1.GetString(File.ReadAllBytes(file))));
+            Assert.Contains("garden-secret-open", content);
+            Assert.DoesNotContain("garden-secret-old", content);
+            Assert.DoesNotContain("garden-secret-chm-alone", content);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private sealed class Tomorrow(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task Cases_AreKeptByDefault()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var service = Assert.Single(_factory.Services.GetServices<IHostedService>().OfType<CaseRetentionService>());
+
+        // It has ended at once, because it has nothing to do
+        Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);
     }
 
     [Fact]

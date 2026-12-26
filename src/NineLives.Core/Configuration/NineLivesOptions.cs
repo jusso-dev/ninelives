@@ -281,7 +281,13 @@ public sealed class StorageOptions
     public string AuditLogExportPath { get; set; } = "/data/audit.jsonl";
 
     /// <summary>
-    /// Advisory retention horizon. NineLives never deletes cases, chambers or audit entries automatically.
+    /// Has no effect. It is in many configurations, so it must not start to delete anything either.
     /// </summary>
     public int RetentionDays { get; set; } = 90;
+
+    /// <summary>
+    /// Deletes a closed case this many days after its last change. Zero keeps every case. The ledger is always kept, because
+    /// its entries prove each other.
+    /// </summary>
+    public int DeleteClosedCasesAfterDays { get; set; }
 }

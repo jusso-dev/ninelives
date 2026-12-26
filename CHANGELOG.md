@@ -57,6 +57,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - A colleague who reports an email is no longer among the indicators of the case, once `DEFENDER_PROTECTED_DOMAIN` is set.
 - The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it. Like the case, it says when somebody else can have written these checks, or have used the name of a colleague.
 
+### Deleting old cases
+
+- **Closed cases can be deleted some time after their last change,** with `STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`. It is off, so nothing is deleted when you upgrade. See the [runbook](docs-site/getting-started/operations.md#deleting-old-cases). `STORAGE_RETENTION_DAYS` never had an effect and still has none; remove it from your `.env`.
+
 ### API
 
 - `POST /api/v1/artifacts/analyze` also takes a file as it is, with the type `message/rfc822` or `application/octet-stream`.

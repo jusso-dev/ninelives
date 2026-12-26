@@ -204,7 +204,7 @@ services:
       # --- Storage & Tamper-Evident Audit Ledger ---
       Storage__SqliteConnectionString: Data Source=/data/ninelives.db;Cache=Shared
       Storage__AuditLogExportPath: ${STORAGE_AUDIT_LOG_EXPORT_PATH-/data/audit.jsonl}
-      Storage__RetentionDays: ${STORAGE_RETENTION_DAYS:-90}
+      Storage__DeleteClosedCasesAfterDays: ${STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS:-0}
     networks:
       - frontend_net
       - internal_net

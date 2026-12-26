@@ -114,6 +114,9 @@ public interface IAuditAndCaseStore
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
 
+    /// <summary>Deletes closed cases that nobody has changed since then, with their chambers, and records which ones. Returns how many it was.</summary>
+    Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default);
+
     /// <summary>
     /// Applies a change to the stored case and returns the result, or null when the case does not exist. Reading and
     /// writing are one transaction, so simultaneous changes to a case are all kept. <paramref name="change"/> must not block.

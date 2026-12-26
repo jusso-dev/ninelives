@@ -96,4 +96,5 @@ New chambers use it only when `Kasm__Enabled=false`. Chambers that are already r
 | `Defender__ProtectedDomains__0` *(list)* | `[]` | Your own domains. They and their subdomains are never blocked in Defender, published to Sentinel or exported as STIX, even when Defender is disabled. The analysis also uses them to tell your own file and Remote Desktop servers from those of an attacker, and to notice senders and sites that imitate your name, such as `contosso.com` or `contoso-login.com`. |
 | `Storage__SqliteConnectionString` | `Data Source=/data/ninelives.db;Cache=Shared` | SQLite WAL store for cases, chambers, and hash-chained audit ledger. |
 | `Storage__AuditLogExportPath` | `/data/audit.jsonl` | Optional local append-only JSONL copy of the ledger. Set it to an empty value to turn it off. |
-| `Storage__RetentionDays` | `90` | Advisory only. NineLives never deletes cases, chambers or audit entries automatically. |
+| `Storage__DeleteClosedCasesAfterDays` | `0` | Deletes a closed case, with its evidence and its chambers, this many days after its last change. `0` keeps every case. See [Deleting old cases](/getting-started/operations#deleting-old-cases). |
+| `Storage__RetentionDays` | `90` | Has no effect. |

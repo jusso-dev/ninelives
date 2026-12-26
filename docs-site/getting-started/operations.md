@@ -16,7 +16,7 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 
 - **Run one instance.** Sessions in progress, replay protection and the SQLite database belong to one process. Two instances on one database are not supported. For a standby, restore a backup on a second host.
 - Detonation runs on the Kasm host, so size that host for the browsers and this one for the API and Cyberbro.
-- The database holds cases, chambers and the ledger. NineLives never deletes any of them; `STORAGE_RETENTION_DAYS` is advisory.
+- The database holds cases, chambers and the ledger. Nothing is deleted unless you [ask for it](#deleting-old-cases).
 - `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger. After a crash or a full disk, NineLives adds the entries the file lacks. You can rotate the file by moving it away: a new one starts with the next entry.
 - Container logs are limited to 250 MB per service. Squid's own logs in the `squid_logs` volume rotate at 50 MB and stay below about 1 GB.
 - Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Large uploads wait for their turn so that they stay within it. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when analysts wait too long.
@@ -121,6 +121,22 @@ docker compose start ninelives-api
 A damaged or altered backup is refused, and so is a restore while NineLives is running. In both cases nothing changes. Otherwise the replaced database stays in the volume as `ninelives.db.before-restore-<time>`.
 
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. Record the restore in that alert.
+
+## Deleting old cases
+
+Reported emails contain personal data, and most organisations may not keep them for ever. NineLives keeps every case unless you set a limit in `.env`:
+
+```bash
+STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS=365
+```
+
+- A **closed** case is deleted this many days after its last change, with its evidence, its notes and its chambers. A note or reopening it starts the time again. Open cases, and those with a chamber that is still running, stay.
+- It starts 15 minutes after NineLives and repeats every 6 hours. The log says at every start that it is on. `case.delete` in the ledger names each deleted case.
+- **There is no way back** except a backup. Try a large number first, and look at the ledger.
+- **The ledger stays,** because its entries prove each other. It names who did what and when, and also links and file names. The copy in Sentinel has a retention of its own.
+- Backups keep what they have. Delete old ones, too.
+
+The space in the database is used again for new cases, so the file does not shrink.
 
 ## Upgrade
 

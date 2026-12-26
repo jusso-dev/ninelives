@@ -230,12 +230,27 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         string resourceId,
         string outcome,
         string detailsJson,
-        CancellationToken ct = default)
-    {
+        CancellationToken ct = default) =>
         // By the time an action is audited it has already happened. Honouring the request token here would let a
         // caller keep an action out of the ledger simply by disconnecting.
-        ct = CancellationToken.None;
+        (await AppendAuditAsync(actor, actorRole, authMethod, sourceIp, action, resourceType, resourceId, outcome, (_, _) => Task.FromResult<string?>(detailsJson)).ConfigureAwait(false))!;
 
+    /// <summary>
+    /// Writes an entry together with the change that it is about, so that there is never one without the other.
+    /// </summary>
+    /// <param name="change">Returns the details of the entry, or null when nothing was changed and there is nothing to record.</param>
+    private async Task<AuditEntry?> AppendAuditAsync(
+        string actor,
+        string actorRole,
+        string authMethod,
+        string sourceIp,
+        string action,
+        string resourceType,
+        string resourceId,
+        string outcome,
+        Func<SqliteConnection, SqliteTransaction, Task<string?>> change)
+    {
+        var ct = CancellationToken.None;
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
         await _auditWriteLock.WaitAsync(ct).ConfigureAwait(false);
@@ -243,6 +258,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+            if (await change(connection, transaction).ConfigureAwait(false) is not { } detailsJson)
+            {
+                return null;
+            }
 
             long lastSequenceId = 0;
             string previousHash = _hashChain.GenesisHash;
@@ -726,6 +745,83 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await WriteCaseAsync(connection, transaction: null, investigationCase, ct).ConfigureAwait(false);
+    }
+
+    public async Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default)
+    {
+        // The write is not cancelled half-way
+        ct.ThrowIfCancellationRequested();
+        await _caseUpdateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var count = 0;
+            await AppendAuditAsync(
+                "case-retention", "System", "Internal", "127.0.0.1", "case.delete", "InvestigationCase", "closed-cases", "Success",
+                async (connection, transaction) =>
+                {
+                    async Task<List<string>> RunAsync(string sql)
+                    {
+                        await using var command = connection.CreateCommand();
+                        command.Transaction = transaction;
+                        command.CommandText = sql;
+                        command.Parameters.AddWithValue("$before", unchangedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                        command.Parameters.AddWithValue("$limit", limit);
+                        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+                        var ids = new List<string>();
+                        while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                        {
+                            ids.Add(reader.GetString(0));
+                        }
+
+                        return ids;
+                    }
+
+                    // The content is overwritten, and not only left for later use
+                    await RunAsync("PRAGMA secure_delete = ON;").ConfigureAwait(false);
+                    var cases = await RunAsync($"""
+                        DELETE FROM cases WHERE case_id IN (
+                            SELECT case_id FROM cases
+                            WHERE updated_at_utc < $before AND json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Closed)}'
+                              AND NOT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql}))
+                            ORDER BY updated_at_utc LIMIT $limit)
+                        RETURNING case_id;
+                        """).ConfigureAwait(false);
+
+                    // Also those that were launched without a case
+                    var chambers = await RunAsync($"""
+                        DELETE FROM chambers WHERE chamber_id IN (
+                            SELECT chamber_id FROM chambers
+                            WHERE created_at_utc < $before AND status NOT IN ({ActiveStatusSql}) AND NOT EXISTS (SELECT 1 FROM cases WHERE cases.case_id = chambers.case_id)
+                            LIMIT $limit)
+                        RETURNING chamber_id;
+                        """).ConfigureAwait(false);
+                    count = cases.Count + chambers.Count;
+                    return count == 0 ? null : JsonSerializer.Serialize(
+                        new Dictionary<string, string>
+                        {
+                            ["unchangedSince"] = unchangedSince.ToString("O", CultureInfo.InvariantCulture),
+                            ["caseCount"] = cases.Count.ToString(CultureInfo.InvariantCulture),
+                            ["cases"] = string.Join(", ", cases),
+                            ["chamberCount"] = chambers.Count.ToString(CultureInfo.InvariantCulture),
+                            ["chambers"] = string.Join(", ", chambers)
+                        },
+                        OrchestratorJsonContext.Default.DictionaryStringString);
+                }).ConfigureAwait(false);
+            if (count > 0)
+            {
+                // What was deleted is also in the file next to the database until that is emptied
+                await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+                await using var checkpoint = connection.CreateCommand();
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                await checkpoint.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return count;
+        }
+        finally
+        {
+            _caseUpdateLock.Release();
+        }
     }
 
     public async Task<InvestigationCase?> UpdateCaseAsync(
