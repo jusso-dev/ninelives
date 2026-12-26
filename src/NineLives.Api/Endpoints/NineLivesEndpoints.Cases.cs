@@ -316,7 +316,7 @@ public static partial class NineLivesEndpoints
         app.MapPost("/api/v1/cases/{caseId}/same-email/close", async (
             HttpContext http,
             string caseId,
-            CloseSameEmailRequest request,
+            CloseCasesRequest request,
             IAuditAndCaseStore store,
             IDetonationWorkflowService workflow,
             CancellationToken ct) =>
@@ -331,34 +331,17 @@ public static partial class NineLivesEndpoints
                 return CaseNotFound(caseId);
             }
 
-            if (request.Classification is not { } classification || string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 and <= MaxSameEmail } cases || cases.Any(c => c?.CaseId is not { Length: > 0 }))
-            {
-                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {MaxSameEmail} cases with their activityCount."));
-            }
-
             // Only what the analyst has seen in the list, and only as long as it still belongs there
             var same = (await FindSameEmailAsync(store, investigationCase, ct)).Cases.Select(c => c.CaseId).ToHashSet(StringComparer.Ordinal);
-            var (closed, left) = (new List<string>(), new List<string>());
-            foreach (var seen in cases.OfType<SeenCase>().DistinctBy(c => c.CaseId))
-            {
-                try
-                {
-                    var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
-                    var isClosed = same.Contains(seen.CaseId) && await workflow.UpdateCaseAsync(seen.CaseId, change, principal!, http.GetClientIp(), ct) is not null;
-                    (isClosed ? closed : left).Add(seen.CaseId);
-                }
-                catch (InvalidOperationException)
-                {
-                    // Somebody else has changed it
-                    left.Add(seen.CaseId);
-                }
-                catch (ArgumentException ex)
-                {
-                    return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
-                }
-            }
+            return await CloseCasesAsync(http, principal!, request, MaxSameEmail, same.Contains, workflow, ct);
+        });
 
-            return Results.Ok(new ClosedSameEmail(closed, left));
+        app.MapPost("/api/v1/cases/close", async (HttpContext http, CloseCasesRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
+        {
+            const int maxCases = 200;
+            return RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate)
+                ? errorResult!
+                : await CloseCasesAsync(http, principal!, request, maxCases, _ => true, workflow, ct);
         });
 
         app.MapPatch("/api/v1/cases/{caseId}", async (
@@ -615,6 +598,38 @@ public static partial class NineLivesEndpoints
     }
 
     private const int MaxSameEmail = 200;
+
+    /// <summary>Each case is closed on its own and has its own entry in the ledger. One that has changed since somebody saw it stays open.</summary>
+    private static async Task<IResult> CloseCasesAsync(
+        HttpContext http, AuthenticatedPrincipal principal, CloseCasesRequest request, int maxCases, Func<string, bool> mayClose, IDetonationWorkflowService workflow, CancellationToken ct)
+    {
+        if (request.Classification is not { } classification || string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 } cases || cases.Count > maxCases || cases.Any(c => c?.CaseId is not { Length: > 0 }))
+        {
+            return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {maxCases} cases with their activityCount."));
+        }
+
+        var (closed, left) = (new List<string>(), new List<string>());
+        foreach (var seen in cases.OfType<SeenCase>().DistinctBy(c => c.CaseId))
+        {
+            try
+            {
+                var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
+                var isClosed = mayClose(seen.CaseId) && await workflow.UpdateCaseAsync(seen.CaseId, change, principal, http.GetClientIp(), ct) is not null;
+                (isClosed ? closed : left).Add(seen.CaseId);
+            }
+            catch (InvalidOperationException)
+            {
+                // Somebody else has changed it
+                left.Add(seen.CaseId);
+            }
+            catch (ArgumentException ex)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
+            }
+        }
+
+        return Results.Ok(new ClosedCases(closed, left));
+    }
 
     private static async Task<SameEmailCases> FindSameEmailAsync(IAuditAndCaseStore store, InvestigationCase investigationCase, CancellationToken ct)
     {

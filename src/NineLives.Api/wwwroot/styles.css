@@ -2807,6 +2807,33 @@ tbody tr.is-open {
   margin-right: auto;
 }
 
+.selection-close {
+  align-items: flex-start;
+}
+
+.selection-close textarea {
+  min-height: 3.5rem;
+}
+
+.selection-close > strong,
+.selection-close > ul {
+  flex-basis: 100%;
+}
+
+.selection-close > ul {
+  margin: 0;
+  padding-left: var(--space-lg);
+  font-weight: 400;
+}
+
+.selection-close > .field {
+  flex: 0 1 18rem;
+}
+
+.selection-close > .field:has(textarea) {
+  flex: 1 1 22rem;
+}
+
 .selection-bar p {
   flex-basis: 100%;
   margin: 0;

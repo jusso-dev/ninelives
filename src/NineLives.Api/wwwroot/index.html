@@ -620,8 +620,23 @@
             <label class="selection-field" for="selectionAssignee">Assign to</label>
             <input type="text" id="selectionAssignee" class="filter-input" list="knownPeople" maxlength="254" autocomplete="off" required>
             <button class="btn btn-primary btn-sm" id="assignSelectedBtn" type="submit">Assign</button>
+            <button class="btn btn-secondary btn-sm" id="closeSelectionBtn" type="button">Close Cases…</button>
             <button class="btn btn-secondary btn-sm" id="clearSelectionBtn" type="button">Clear Selection</button>
             <p class="response-notice response-notice-warn hidden" id="selectionUnknown" role="alert"></p>
+          </form>
+          <form class="selection-bar selection-close hidden" id="closeSelectionForm" data-testid="close-selection" aria-labelledby="closeSelectionHeading">
+            <strong id="closeSelectionHeading"></strong>
+            <label class="field"><span class="field-label">Classification</span>
+              <select id="closeSelectionOutcome" required></select>
+            </label>
+            <label class="field"><span class="field-label">Finding, which is noted on each of them</span>
+              <textarea id="closeSelectionFinding" rows="2" maxlength="3800" required></textarea>
+            </label>
+            <ul class="response-notice response-notice-warn hidden" id="closeSelectionNotes"></ul>
+            <div class="btn-group">
+              <button class="btn btn-primary btn-sm" id="closeSelectionConfirmBtn" type="submit"></button>
+              <button class="btn btn-secondary btn-sm" id="closeSelectionCancelBtn" type="button">Cancel</button>
+            </div>
           </form>
           <div class="table-foot">
             <span class="cell-sub" id="casesPageInfo" role="status"></span>

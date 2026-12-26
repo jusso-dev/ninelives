@@ -854,6 +854,28 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.fill('#caseFilter', 'cleo@contoso.com');
     await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
 
+    // Closing several cases leaves those of colleagues alone, and Cancel leads back to the bar
+    await page.locator('#selectAllCases').check();
+    await page.getByRole('button', { name: 'Close Cases…' }).click();
+    const closing = page.getByTestId('close-selection');
+    await expect(closing).toContainText('1 case belongs to colleagues and stays open.');
+    await expect(closing.getByRole('button', { name: 'Close 0 Cases' })).toBeDisabled();
+    await closing.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#selectionBar')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Close Cases…' })).toBeFocused();
+    await page.getByRole('button', { name: 'Clear Selection' }).click();
+    for (const title of ['Newsletter one', 'Newsletter two']) await page.request.post('/api/v1/cases', { headers: { 'X-Requested-With': 'NineLives' }, data: { title, rawInput: 'text', runCyberbro: false } });
+    await page.fill('#caseFilter', 'Newsletter');
+    await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(2);
+    await page.locator('#selectAllCases').check();
+    await page.getByRole('button', { name: 'Close Cases…' }).click();
+    await closing.getByLabel('Classification').selectOption('FalsePositive');
+    await closing.getByLabel('Finding, which is noted on each of them').fill('People have subscribed to them.');
+    await closing.getByRole('button', { name: 'Close 2 Cases' }).click();
+    await expect(page.locator('#toastRegion')).toContainText('2 cases closed.');
+    await expect(page.getByTestId('cases-body')).toContainText('No cases match these filters.');
+    await expect(closing).toBeHidden();
+
     // The report of a period leads to its cases, with the mouse and with the keyboard
     await openWorkspace(page, 'reportsCard');
     await expect(page.locator('#reportHeading')).toHaveText(/^Cases that came in from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/);
@@ -1515,6 +1537,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.reload();
     await reply.getByRole('button', { name: 'Draft Reply' }).click();
     await expect(reply.getByLabel('Text')).toHaveValue(/^Hello,/);
+    await reply.getByRole('button', { name: 'Note as Answered' }).click();
+    await expect(reply).toContainText(/Answered by \S+@\S+, \d{4}-/);
+    await expect(reply.getByRole('button', { name: 'Draft Reply' })).toBeVisible();
     const savingReport = page.waitForEvent('download');
     await page.getByTestId('export-report-without-notes-link').click();
     expect(readFileSync(await (await savingReport).path(), 'utf8')).not.toContain('reset the password');

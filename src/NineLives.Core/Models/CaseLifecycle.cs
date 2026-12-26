@@ -149,6 +149,9 @@ public sealed record CaseSummary(
     /// <summary>The verdict changes when somebody adds evidence to a closed case.</summary>
     public ThreatVerdict? VerdictWhenClosed { get; init; }
 
+    /// <summary>What to send as <c>expectedActivityCount</c>, so that nothing is changed that has changed.</summary>
+    public int ActivityCount { get; init; }
+
     /// <summary>When a person first did something with the case.</summary>
     public DateTimeOffset? FirstLookUtc { get; init; }
 
@@ -312,16 +315,16 @@ public sealed record CaseOwner(string CaseId, string? AssignedTo = null);
 /// <param name="Left">Those that are as they were, because somebody has taken, closed or deleted them.</param>
 public sealed record AssignedCases(IReadOnlyList<string> Assigned, IReadOnlyList<string> Left);
 
-/// <summary>Closes other reports of the same email with the same finding.</summary>
+/// <summary>Closes several cases with the same finding: other reports of the same email, or cases that somebody has selected in the queue.</summary>
 /// <param name="Cases">Those that the analyst has seen in the list, each with the activity count that it had there.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CloseSameEmailRequest(CaseClassification? Classification, string Comment, IReadOnlyList<SeenCase?> Cases);
+public sealed record CloseCasesRequest(CaseClassification? Classification, string Comment, IReadOnlyList<SeenCase?> Cases);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SeenCase(string CaseId, int ActivityCount);
 
 /// <param name="Left">Those that are still open, because somebody has changed them or they do not look the same any more.</param>
-public sealed record ClosedSameEmail(IReadOnlyList<string> Closed, IReadOnlyList<string> Left);
+public sealed record ClosedCases(IReadOnlyList<string> Closed, IReadOnlyList<string> Left);
 
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)

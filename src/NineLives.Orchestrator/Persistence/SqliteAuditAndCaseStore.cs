@@ -1676,7 +1676,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.isSeverityChosen'),
                        {(query.IsExport ? """
                            (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
-                           """ : "NULL")}
+                           """ : "NULL")},
+                       coalesce(json_array_length(payload_json, '$.activity'), 0)
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1719,7 +1720,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     FirstClassification = reader.IsDBNull(29) ? null : Enum.Parse<CaseClassification>(reader.GetString(29)),
                     ReopenCount = reader.IsDBNull(30) ? null : reader.GetInt32(30),
                     IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
-                    Rules = reader.IsDBNull(32) ? null : reader.GetString(32)
+                    Rules = reader.IsDBNull(32) ? null : reader.GetString(32),
+                    ActivityCount = reader.GetInt32(33)
                 });
             }
         }

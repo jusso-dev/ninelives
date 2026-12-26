@@ -56,7 +56,7 @@
   let cachedChambers = [];
   let cachedCases = [];
   let caseQueue = { total: 0, verdictCounts: {} };
-  /** The selected cases of the queue, each with who had it when it was selected. */
+  /** The selected cases of the queue, each as it was when somebody selected it. */
   const selectedCases = new Map();
   let casePageSize = CASE_PAGE_SIZE;
   let caseRequest = 0;
@@ -1531,11 +1531,16 @@
     reason.focus({ preventScroll: true });
   }
 
+  /** How the note begins that somebody has answered the reporter. */
+  const ANSWERED = "Answered the reporter";
+
   /** People who hear nothing stop reporting. The draft comes from the server, and nothing is sent from here. */
   function buildReplySection(caseData) {
     if (!caseData.reporter && !(caseData.artifactAnalyses || []).some((artifact) => artifact.email)) return [];
-    const section = createDrawerSection("Reply to the reporter");
+    const section = createDrawerSection("Reply to the reporter", "caseReplyHeading");
     section.dataset.testid = "reporter-reply";
+    const answer = [...(caseData.activity || [])].reverse().find((entry) => entry.comment?.startsWith(ANSWERED));
+    if (answer) section.appendChild(createParagraph(`Answered by ${answer.actor}, ${formatUtcTimestamp(answer.atUtc)}`));
     const start = createButton("Draft Reply", "btn-secondary", async () => {
       try {
         const reply = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/reply`);
@@ -1587,6 +1592,10 @@
       await copyToClipboard(message.value, "Reply");
       clearDrafts(caseData.caseId, message.name);
     }), open);
+    if (hasPerm("cases:update")) {
+      actions.append(createButton("Note as Answered", "btn-secondary", () =>
+        updateCase(caseData, { comment: `${ANSWERED}${to ? `, ${to}` : ""}.` }, { message: "The case says that you have answered.", focusId: "caseReplyHeading" })));
+    }
     const warning = caseData.reporter && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${caseData.reporter.name}`, "response-notice response-notice-warn")] : [];
     return [...warning, field, actions];
   }
@@ -3069,6 +3078,8 @@
     drawnReport = null;
     caseChanges = [];
     selectedCases.clear();
+    el("closeSelectionForm").reset();
+    setVisible("closeSelectionForm", false);
     chamberToBurn = null;
     showEndingChamber(null);
     for (const list of document.querySelectorAll("#overviewView [data-content]")) {
@@ -3709,7 +3720,7 @@
     box.dataset.selects = c.caseId;
     box.setAttribute("aria-label", `Select ${c.title}`);
     box.addEventListener("change", () => {
-      if (box.checked) selectedCases.set(c.caseId, c.assignedTo || "");
+      if (box.checked) selectedCases.set(c.caseId, c);
       else selectedCases.delete(c.caseId);
       refreshSelection();
     });
@@ -3731,7 +3742,10 @@
     all.indeterminate = selectedCases.size > 0 && !all.checked;
     all.disabled = !active;
     setText("selectionCount", selectedCases.size ? `${pluralise(selectedCases.size, "case")} selected` : "");
-    setVisible("selectionBar", selectedCases.size > 0);
+    const isClosing = selectedCases.size > 0 && !el("closeSelectionForm").classList.contains("hidden");
+    setVisible("closeSelectionForm", isClosing);
+    setVisible("selectionBar", selectedCases.size > 0 && !isClosing);
+    if (isClosing) describeClosing();
     if (selectedCases.size) loadKnownPeople();
     el("selectionUnknown").classList.add("hidden");
     setText("assignSelectedBtn", "Assign");
@@ -3739,7 +3753,7 @@
 
   function selectCases(cases) {
     selectedCases.clear();
-    for (const c of cases) if (c.status !== "Closed") selectedCases.set(c.caseId, c.assignedTo || "");
+    for (const c of cases) if (c.status !== "Closed") selectedCases.set(c.caseId, c);
     for (const box of document.querySelectorAll("#casesBody [data-selects]")) box.checked = selectedCases.has(box.dataset.selects);
     refreshSelection();
   }
@@ -3756,7 +3770,7 @@
         setText("assignSelectedBtn", "Assign Anyway");
         return;
       }
-      const cases = [...selectedCases].map(([caseId, owner]) => ({ caseId, assignedTo: owner }));
+      const cases = [...selectedCases.values()].map((c) => ({ caseId: c.caseId, assignedTo: c.assignedTo || "" }));
       const { assigned, left } = await apiFetch("/api/v1/cases/assign", { method: "POST", body: JSON.stringify({ assignedTo, cases }) });
       showToast(
         `${pluralise(assigned.length, "case")} assigned to ${assignedTo}.${left.length ? ` ${left.length} stayed as ${left.length === 1 ? "it was" : "they were"}, because a colleague was faster.` : ""}`,
@@ -3768,6 +3782,65 @@
       await loadCases();
     } catch (err) {
       if (currentPrincipal) showToast(`The cases were not assigned: ${err.message}`, "danger");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const isColleagues = (c) => Boolean(c.assignedTo) && c.assignedTo.toLowerCase() !== currentPrincipal.email.toLowerCase();
+
+  /** What somebody could overlook who closes many cases at once. */
+  function describeClosing() {
+    const mine = [...selectedCases.values()].filter((c) => !isColleagues(c));
+    const colleagues = selectedCases.size - mine.length;
+    const isHarmless = ["FalsePositive", "BenignPositive"].includes(el("closeSelectionOutcome").value);
+    const bad = mine.filter((c) => ["Malicious", "Suspicious"].includes(c.verdict));
+    const waiting = mine.filter((c) => c.reporterMessage);
+    const name = (cases) => `${cases.slice(0, 3).map((c) => c.title).join(", ")}${cases.length > 3 ? ` and ${cases.length - 3} more` : ""}`;
+    const notes = [
+      colleagues && `${pluralise(colleagues, "case")} ${colleagues === 1 ? "belongs" : "belong"} to colleagues and ${colleagues === 1 ? "stays" : "stay"} open.`,
+      isHarmless && bad.length && `NineLives calls ${bad.length === 1 ? "one of them" : `${bad.length} of them`} malicious or suspicious: ${name(bad)}`,
+      waiting.length && `Somebody has written something with the report and waits for an answer: ${name(waiting)}`
+    ].filter(Boolean);
+    el("closeSelectionNotes").replaceChildren(...notes.map((note) => Object.assign(document.createElement("li"), { textContent: note })));
+    setVisible("closeSelectionNotes", notes.length > 0);
+    setText("closeSelectionHeading", `Close ${pluralise(mine.length, "case")} with one finding`);
+    setText("closeSelectionConfirmBtn", `Close ${mine.length} ${mine.length === 1 ? "Case" : "Cases"}`);
+    el("closeSelectionConfirmBtn").disabled = !mine.length;
+  }
+
+  function showCloseSelection(isShown) {
+    setVisible("closeSelectionForm", isShown);
+    refreshSelection();
+    el(isShown ? "closeSelectionOutcome" : "closeSelectionBtn").focus();
+  }
+
+  async function closeSelected() {
+    const button = el("closeSelectionConfirmBtn");
+    const chosen = [...selectedCases.values()].filter((c) => !isColleagues(c));
+    if (!chosen.length || button.disabled) return;
+    button.disabled = true;
+    const ending = chosen.length > 1 ? `\n\nClosed together with ${pluralise(chosen.length - 1, "other case")} from the queue.` : "";
+    try {
+      const { closed, left } = await apiFetch("/api/v1/cases/close", {
+        method: "POST",
+        body: JSON.stringify({
+          classification: el("closeSelectionOutcome").value,
+          comment: el("closeSelectionFinding").value.trim() + ending,
+          cases: chosen.map(({ caseId, activityCount }) => ({ caseId, activityCount }))
+        })
+      });
+      showToast(
+        `${pluralise(closed.length, "case")} closed.${left.length ? ` ${left.length} ${left.length === 1 ? "is" : "are"} still open, because somebody has changed ${left.length === 1 ? "it" : "them"}.` : ""}`,
+        left.length ? "warn" : "ok"
+      );
+      el("closeSelectionForm").reset();
+      setVisible("closeSelectionForm", false);
+      selectCases([]);
+      el("workspaceTitle").focus({ preventScroll: true });
+      await loadCases();
+    } catch (err) {
+      if (currentPrincipal) showToast(`The cases were not closed: ${err.message}`, "danger");
     } finally {
       button.disabled = false;
     }
@@ -5311,6 +5384,14 @@
   el("clearSelectionBtn").addEventListener("click", () => {
     selectCases([]);
     el("selectAllCases").focus();
+  });
+  el("closeSelectionOutcome").append(...[["", "Choose a classification"], ...Object.entries(CLASSIFICATION_LABELS)].map(([value, textContent]) => Object.assign(document.createElement("option"), { value, textContent })));
+  el("closeSelectionOutcome").addEventListener("change", describeClosing);
+  el("closeSelectionBtn").addEventListener("click", () => showCloseSelection(true));
+  el("closeSelectionCancelBtn").addEventListener("click", () => showCloseSelection(false));
+  el("closeSelectionForm").addEventListener("submit", (evt) => {
+    evt.preventDefault();
+    closeSelected();
   });
   el("selectionAssignee").addEventListener("input", refreshSelection);
   el("selectionBar").addEventListener("submit", (evt) => {
