@@ -462,6 +462,35 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
+    /// <summary>Two analysts have the case open, and the reporter must not hear two different things.</summary>
+    [Fact]
+    public async Task AnswerToTheReporter_IsKnownToEverybody()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        using var colleague = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+        var reported = await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Ana", "Is this real?"), visits: false);
+        Task<HttpResponseMessage> AnswerAsync(HttpClient client, bool isAnswered, int seen) =>
+            client.PatchAsJsonAsync($"/api/v1/cases/{reported.CaseId}", new UpdateCaseRequest(ExpectedActivityCount: seen) { IsReporterAnswered = isAnswered }, NineLivesJsonContext.Default.UpdateCaseRequest);
+
+        using var first = await AnswerAsync(analyst, true, reported.Activity!.Count);
+        using var second = await AnswerAsync(colleague, true, reported.Activity.Count);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.Conflict), (first.StatusCode, second.StatusCode));
+        Assert.Contains("Answered the reporter", await second.Content.ReadAsStringAsync());
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var reply = (await colleague.GetFromJsonAsync($"/api/v1/cases/{reported.CaseId}/reply", NineLivesJsonContext.Default.ReporterReply))!;
+        Assert.Equal((await store.GetCaseAsync(reported.CaseId))!.Activity![^1].Actor, reply.Answered?.By);
+        Assert.Equal(reply.Answered!.AtUtc, (await store.QueryCasesAsync(new CaseQuery())).Cases.Single(c => c.CaseId == reported.CaseId).ReporterAnsweredAtUtc);
+        Assert.Contains((await store.GetAuditEntriesAsync(5)), e => e.Action == "case.update" && e.DetailsJson.Contains("\"reporterAnswered\":\"true\"", StringComparison.Ordinal));
+
+        // Later there is a result to tell, or it was a mistake
+        using var later = await AnswerAsync(colleague, true, reported.Activity.Count + 1);
+        using var back = await AnswerAsync(colleague, false, reported.Activity.Count + 2);
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (later.StatusCode, back.StatusCode));
+        Assert.Null((await store.GetCaseAsync(reported.CaseId))!.ReporterAnswer);
+    }
+
     /// <summary>Forty newsletters in a morning get one finding, but nothing is closed that has changed since somebody saw the list.</summary>
     [Fact]
     public async Task SelectedCases_AreClosedTogetherUnlessSomebodyHasChangedThem()
@@ -486,6 +515,12 @@ public sealed class DocumentedBehaviourTests
         var answer = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ClosedCases))!;
 
         Assert.Equal(([ids[0], ids[2]], [ids[1], "CASE-NONE"]), (answer.Closed, answer.Left), (a, b) => a.Item1.SequenceEqual(b.Item1) && a.Item2.SequenceEqual(b.Item2));
+        Assert.Empty(answer.AlreadyClosed);
+
+        // The same request again, as after an answer that got lost
+        using var again = await CloseAsync(analyst, CaseClassification.TruePositive, "Another finding.", [.. seen.Take(3)]);
+        var second = (await again.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ClosedCases))!;
+        Assert.Equal(([], [ids[1]], [ids[0], ids[2]]), (second.Closed, second.Left, second.AlreadyClosed), (a, b) => a.Item1.SequenceEqual(b.Item1) && a.Item2.SequenceEqual(b.Item2) && a.Item3.SequenceEqual(b.Item3));
         Assert.Equal([CaseStatus.Closed, CaseStatus.Open, CaseStatus.Closed, CaseStatus.Open], await Task.WhenAll(ids.Select(async id => (await store.GetCaseAsync(id))!.Status)));
         Assert.Equal("Subscribed to it.", (await store.GetCaseAsync(ids[0]))!.Resolution!.Comment);
         Assert.Equal([ids[2], ids[0]], (await store.GetAuditEntriesAsync(50)).Where(e => e.DetailsJson.Contains("FalsePositive", StringComparison.Ordinal)).Select(e => e.ResourceId));

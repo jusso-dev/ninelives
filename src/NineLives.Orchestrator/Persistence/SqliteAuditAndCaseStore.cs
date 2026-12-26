@@ -1614,11 +1614,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.MostUrgentFirst
-                ? """
+                ? $"""
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL,
                   iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END,
                       iif(json_extract(payload_json, '$.source') = 'MicrosoftSentinel' AND json_extract(payload_json, '$.severity') = 'High', 0, 1)),
-                  risk_score DESC, json_extract(payload_json, '$.reporter.message') IS NULL,
+                  max(risk_score, iif({wordsOfColleague} AND json_extract(payload_json, '$.reporterAnswer') IS NULL, 60, 0)) DESC,
+                  json_extract(payload_json, '$.reporter.message') IS NULL OR json_extract(payload_json, '$.reporterAnswer') IS NOT NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id
                   """
@@ -1677,7 +1678,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        {(query.IsExport ? """
                            (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
                            """ : "NULL")},
-                       coalesce(json_array_length(payload_json, '$.activity'), 0)
+                       coalesce(json_array_length(payload_json, '$.activity'), 0),
+                       json_extract(payload_json, '$.reporterAnswer.atUtc')
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1721,7 +1723,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     ReopenCount = reader.IsDBNull(30) ? null : reader.GetInt32(30),
                     IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
                     Rules = reader.IsDBNull(32) ? null : reader.GetString(32),
-                    ActivityCount = reader.GetInt32(33)
+                    ActivityCount = reader.GetInt32(33),
+                    ReporterAnsweredAtUtc = ReadTime(reader, 34)
                 });
             }
         }

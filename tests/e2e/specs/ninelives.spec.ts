@@ -871,10 +871,21 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.getByRole('button', { name: 'Close Cases…' }).click();
     await closing.getByLabel('Classification').selectOption('FalsePositive');
     await closing.getByLabel('Finding, which is noted on each of them').fill('People have subscribed to them.');
+
+    // New reports push a case off the page, and a session ends. The finding stays with the cases that it was written for.
+    await page.fill('#caseFilter', 'cleo@contoso.com');
+    await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
+    await expect(closing.getByRole('button', { name: 'Close 2 Cases' })).toBeVisible();
+    await expect(page.locator('#selectionCount')).toHaveText('2 cases selected, 2 of them not in this list');
+    await page.reload();
+    await expect(closing.getByLabel('Finding, which is noted on each of them')).toHaveValue('People have subscribed to them.');
+    await page.fill('#caseFilter', 'Newsletter');
+    await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(2);
     await closing.getByRole('button', { name: 'Close 2 Cases' }).click();
     await expect(page.locator('#toastRegion')).toContainText('2 cases closed.');
     await expect(page.getByTestId('cases-body')).toContainText('No cases match these filters.');
     await expect(closing).toBeHidden();
+    await expect(closing.getByLabel('Finding, which is noted on each of them')).toHaveValue('');
 
     // The report of a period leads to its cases, with the mouse and with the keyboard
     await openWorkspace(page, 'reportsCard');

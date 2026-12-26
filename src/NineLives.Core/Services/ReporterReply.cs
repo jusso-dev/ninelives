@@ -10,6 +10,9 @@ namespace NineLives.Core.Services;
 /// <param name="To">The address of the reporter. Null when nobody proved that the report is from there.</param>
 public sealed record ReporterReply(string? To, string Subject, string Text)
 {
+    /// <summary>Who has already answered, so that nobody hears two different things.</summary>
+    public ReporterAnswer? Answered { get; init; }
+
     public static ReporterReply For(InvestigationCase investigationCase)
     {
         ArgumentNullException.ThrowIfNull(investigationCase);
@@ -44,7 +47,8 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
             $"Thank you for reporting {(name is null ? "this to us" : $"\u201C{name}\u201D")}. {paragraphs[0]}",
             .. paragraphs.Skip(1),
             $"The number of your report is {c.CaseId}."
-        ]));
+        ]))
+        { Answered = c.ReporterAnswer };
     }
 
     /// <summary>On one line, short, and without a link that works, because a reply is an email as well.</summary>

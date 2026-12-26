@@ -65,7 +65,11 @@ public sealed record UpdateCaseRequest(
     string? Severity = null,
     CaseClassification? Classification = null,
     string? Comment = null,
-    int? ExpectedActivityCount = null);
+    int? ExpectedActivityCount = null)
+{
+    /// <summary>True after somebody has answered whoever reported the email, and false to take that back.</summary>
+    public bool? IsReporterAnswered { get; init; }
+}
 
 /// <summary>Filters for the case queue. Null means any.</summary>
 /// <param name="MostUrgentFirst">
@@ -186,6 +190,9 @@ public sealed record CaseSummary(
 
     /// <summary>What they have written with it, shortened. Somebody can have entered a password.</summary>
     public string? ReporterMessage { get; init; }
+
+    /// <summary>When somebody has answered them last.</summary>
+    public DateTimeOffset? ReporterAnsweredAtUtc { get; init; }
 
     /// <summary>The indicator, or the sender or recipients of an email, that the search found, exactly or as a part of it.</summary>
     public string? MatchedIndicator { get; init; }
@@ -324,7 +331,8 @@ public sealed record CloseCasesRequest(CaseClassification? Classification, strin
 public sealed record SeenCase(string CaseId, int ActivityCount);
 
 /// <param name="Left">Those that are still open, because somebody has changed them or they do not look the same any more.</param>
-public sealed record ClosedCases(IReadOnlyList<string> Closed, IReadOnlyList<string> Left);
+/// <param name="AlreadyClosed">Those that somebody else has closed, or the same person with a request whose answer got lost.</param>
+public sealed record ClosedCases(IReadOnlyList<string> Closed, IReadOnlyList<string> Left, IReadOnlyList<string> AlreadyClosed);
 
 /// <summary>Who performed an action, as recorded in the audit ledger.</summary>
 public sealed record AuditActor(string Name, string Role, string AuthMethod, string SourceIp)

@@ -684,10 +684,17 @@ public sealed class CaseLifecycleTests : IDisposable
         await Store.UpdateCaseAsync(high, c => c with { Severity = "Low", IsSeverityChosen = true });
         Assert.Equal([low, written, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
 
+        // A colleague who has written something comes before cases that are only suspicious, until somebody has answered
+        var suspicious = await SeedAsync("suspicious", risk: 45);
+        Assert.Equal([low, written, suspicious, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
+        await Store.UpdateCaseAsync(written, c => c with { ReporterAnswer = new ReporterAnswer("ana@corp.local", DateTimeOffset.UtcNow) });
+        Assert.Equal([low, suspicious, written, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
+        await Store.UpdateCaseAsync(suspicious, c => c with { Status = CaseStatus.Closed, RiskScore = 0, AssignedTo = "ana@corp.local" });
+
         // An incident that Sentinel calls high must not sink below newsletters because nothing in it could be checked
         var incident = await SeedAsync("incident", risk: 0);
         await Store.UpdateCaseAsync(incident, c => c with { Severity = "High", Source = "MicrosoftSentinel" });
-        Assert.Equal([low, incident, written, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
+        Assert.Equal([low, incident, written, high, assigned, suspicious], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
         Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 

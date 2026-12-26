@@ -333,15 +333,15 @@ public static partial class NineLivesEndpoints
 
             // Only what the analyst has seen in the list, and only as long as it still belongs there
             var same = (await FindSameEmailAsync(store, investigationCase, ct)).Cases.Select(c => c.CaseId).ToHashSet(StringComparer.Ordinal);
-            return await CloseCasesAsync(http, principal!, request, MaxSameEmail, same.Contains, workflow, ct);
+            return await CloseCasesAsync(http, principal!, request, MaxSameEmail, same.Contains, workflow, store, ct);
         });
 
-        app.MapPost("/api/v1/cases/close", async (HttpContext http, CloseCasesRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
+        app.MapPost("/api/v1/cases/close", async (HttpContext http, CloseCasesRequest request, IDetonationWorkflowService workflow, IAuditAndCaseStore store, CancellationToken ct) =>
         {
             const int maxCases = 200;
             return RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate)
                 ? errorResult!
-                : await CloseCasesAsync(http, principal!, request, maxCases, _ => true, workflow, ct);
+                : await CloseCasesAsync(http, principal!, request, maxCases, _ => true, workflow, store, ct);
         });
 
         app.MapPatch("/api/v1/cases/{caseId}", async (
@@ -601,7 +601,7 @@ public static partial class NineLivesEndpoints
 
     /// <summary>Each case is closed on its own and has its own entry in the ledger. One that has changed since somebody saw it stays open.</summary>
     private static async Task<IResult> CloseCasesAsync(
-        HttpContext http, AuthenticatedPrincipal principal, CloseCasesRequest request, int maxCases, Func<string, bool> mayClose, IDetonationWorkflowService workflow, CancellationToken ct)
+        HttpContext http, AuthenticatedPrincipal principal, CloseCasesRequest request, int maxCases, Func<string, bool> mayClose, IDetonationWorkflowService workflow, IAuditAndCaseStore store, CancellationToken ct)
     {
         if (request.Classification is not { } classification || string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 } cases || cases.Count > maxCases || cases.Any(c => c?.CaseId is not { Length: > 0 }))
         {
@@ -628,7 +628,16 @@ public static partial class NineLivesEndpoints
             }
         }
 
-        return Results.Ok(new ClosedCases(closed, left));
+        var already = new List<string>();
+        foreach (var caseId in left)
+        {
+            if (await store.GetCaseAsync(caseId, ct) is { Status: CaseStatus.Closed })
+            {
+                already.Add(caseId);
+            }
+        }
+
+        return Results.Ok(new ClosedCases(closed, [.. left.Except(already)], already));
     }
 
     private static async Task<SameEmailCases> FindSameEmailAsync(IAuditAndCaseStore store, InvestigationCase investigationCase, CancellationToken ct)

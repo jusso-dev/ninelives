@@ -562,6 +562,9 @@ public sealed record InvestigationCase(
     /// <summary>Who has sent the email in as a report. Null for a case that came in another way.</summary>
     public CaseReporter? Reporter { get; init; }
 
+    /// <summary>Who has answered them last, and when.</summary>
+    public ReporterAnswer? ReporterAnswer { get; init; }
+
     /// <summary>Where else in the organisation the emails of the case are. Null until somebody has searched.</summary>
     public EmailCopies? EmailCopies { get; init; }
 
@@ -649,6 +652,8 @@ public sealed record CaseReporter(string Name, bool IsConfirmed, string? Message
     /// <summary>A case can have several reports. Whoever has written something first is the one who waits for an answer.</summary>
     public static CaseReporter? Of(CaseReporter? known, CaseReporter? added) => known?.Message is null && added?.Message is not null ? added : known ?? added;
 }
+
+public sealed record ReporterAnswer(string By, DateTimeOffset AtUtc);
 
 /// <summary>What Sentinel already has for a case, so a retry completes the write-back instead of repeating it.</summary>
 /// <param name="IndicatorsExpireAtUtc">When the first of the published indicators expires and all may be published again.</param>

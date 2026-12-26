@@ -18,7 +18,7 @@ Everything that NineLives has checked is a case: a reported email, an incident f
   :roles="['All Authenticated']"
 />
 
-Active cases are ordered by unassigned, a severity that a person has chosen or a high one from Sentinel, highest risk, a message from the reporter, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first. **Oldest first** finds what has been lying around.
+Active cases are ordered by unassigned, a severity that a person has chosen or a high one from Sentinel, highest risk, a message from the reporter that nobody has answered, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first. **Oldest first** finds what has been lying around.
 
 The queue refreshes every 30 seconds while the tab is visible. A warning appears above it when that fails.
 
@@ -36,7 +36,7 @@ The address keeps the filters, so you can send a view to a colleague.
 
 ### Work on several cases at once
 
-The boxes in front of the cases select some of them, and the one in the heading all that are shown. **Assign** gives them to one person. A case that a colleague has taken in the meantime stays with them. **Close Cases…** closes them with one classification and one finding, for example the newsletters of a morning. It leaves out the cases of colleagues and those that somebody has changed since you loaded the list, and it says which of the others are malicious or have a reporter who waits for an answer. Each closed case has its own entry in the audit ledger. The overview says who has how many, and since when the oldest one has been waiting.
+The boxes in front of the cases select some of them, and the one in the heading all that are shown. **Assign** gives them to one person. A case that a colleague has taken in the meantime stays with them. **Close Cases…** closes them with one classification and one finding, for example the newsletters of a morning. It leaves out the cases of colleagues and those that somebody has changed since you loaded the list, and it says which of the others are malicious or have a reporter who waits for an answer. Each closed case has its own entry in the audit ledger. A selection stays as it is while new reports arrive, also when they push a case off the page, and a finding that you have begun is still there with its cases after a reload or a new sign-in in the same tab. The overview says who has how many, and since when the oldest one has been waiting.
 
 ### Take the numbers along
 
@@ -103,7 +103,7 @@ What others do in your cases is on the overview, under **Changed by others**, un
 
 ## Tell others
 
-- **Reply to the reporter** drafts a short answer to whoever reported the email. It says what was found and what to do now, and nothing internal. If they wrote something, it quotes that and tells them to change a password they have entered. Change it as you like, then copy it or open it in your email app. NineLives does not send it. **Note as Answered** writes into the case who has answered and when, so that nobody does it twice. The address is left out when the sender of the report is unverified, because an attacker would like to know what you have found.
+- **Reply to the reporter** drafts a short answer to whoever reported the email. It says what was found and what to do now, and nothing internal. If they wrote something, it quotes that and tells them to change a password they have entered. Change it as you like, then copy it or open it in your email app. NineLives does not send it. **Note as Answered** writes into the case who has answered and when, so that nobody does it twice. When a colleague has answered while you had the case open, the draft says so. The address is left out when the sender of the report is unverified, because an attacker would like to know what you have found.
 - **Write Back to Sentinel** adds a summary to the incident, and publishes the indicators of a confirmed case. It needs `sentinel:writeback`.
 - **Export Report** saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons, what nobody has checked, who had contact, what was done, the evidence, the history with all notes, and the entries that the audit ledger has about the case. Read it before you pass it on, because it names people.
 - **Export Without Notes** is the same without the history and without anything that analysts have written, for readers outside the team.

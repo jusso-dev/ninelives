@@ -592,6 +592,13 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
             }
 
+            if (request.IsReporterAnswered is { } isAnswered && (isAnswered || current.ReporterAnswer is not null))
+            {
+                changes["reporterAnswered"] = isAnswered ? "true" : "false";
+                next = (next with { ReporterAnswer = isAnswered ? new ReporterAnswer(actor, DateTimeOffset.UtcNow) : null })
+                    .WithActivity(actor, isAnswered ? "Answered the reporter" : "Took back that the reporter was answered");
+            }
+
             if (request is { Status: CaseStatus.Closed, Classification: { } classification })
             {
                 changes["status"] = nameof(CaseStatus.Closed);
@@ -632,9 +639,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     /// <summary>Returns the requested severity in its canonical spelling, or null when it is not being changed.</summary>
     private static string? ValidateUpdate(UpdateCaseRequest request, string? comment)
     {
-        if (request is { Status: null, AssignedTo: null, Severity: null, Classification: null } && comment is null)
+        if (request is { Status: null, AssignedTo: null, Severity: null, Classification: null, IsReporterAnswered: null } && comment is null)
         {
-            throw new ArgumentException("Provide a status, assignee, severity or comment to change.");
+            throw new ArgumentException("Provide a status, assignee, severity, isReporterAnswered or comment to change.");
         }
 
         if (comment?.Length > MaxCommentLength)
