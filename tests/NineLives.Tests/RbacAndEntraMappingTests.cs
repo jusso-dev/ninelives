@@ -247,7 +247,7 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
     {
         // Launch an active chamber as DetonationOperator first
         using var operatorClient = await CreateAuthenticatedClientAsync("op-leak-test@corp.local", [NineLivesRoles.DetonationOperator]);
-        var chamber = await LaunchChamberAsync(operatorClient, "CASE-ZERO-LEAK");
+        var chamber = await LaunchChamberAsync(operatorClient, DetonationChamber.WithoutCase);
 
         try
         {

@@ -243,7 +243,7 @@ public sealed class OrchestratorTests
         Assert.True(chamber1.AllocatedUdpEnd < chamber2.AllocatedUdpStart);
 
         // 3. Launching a 3rd chamber exceeds MaxConcurrentChambers
-        var quotaEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var quotaEx = await Assert.ThrowsAsync<ChamberLimitException>(() =>
             orchestrator.LaunchChamberAsync(
                 caseId: "CASE-3",
                 targetUrl: "https://1.1.1.1/third",
@@ -472,7 +472,7 @@ public sealed class OrchestratorTests
         Assert.StartsWith("kasm-dryrun-", ch1.ContainerId);
         Assert.Contains("/#/connect/kasm/", ch1.AccessUrl);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<ChamberLimitException>(() =>
             orchestrator.LaunchChamberAsync(
                 caseId: "CASE-DRY-2",
                 targetUrl: "https://8.8.8.8/test",

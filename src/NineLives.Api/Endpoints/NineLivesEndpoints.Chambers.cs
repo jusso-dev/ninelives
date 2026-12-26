@@ -61,6 +61,21 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
+            if (string.IsNullOrWhiteSpace(request.CaseId))
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"CaseId is required. Use {DetonationChamber.WithoutCase} for a chamber without a case."));
+            }
+
+            if (request.CaseId != DetonationChamber.WithoutCase && await store.GetCaseAsync(request.CaseId, ct) is null)
+            {
+                return CaseNotFound(request.CaseId);
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.SampleSha256) && (request.SampleSha256.Length != 64 || !request.SampleSha256.All(char.IsAsciiHexDigit)))
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "SampleSha256 must be a SHA-256 hash with 64 characters."));
+            }
+
             // The console and most colleagues pass links on in a form that nobody can click
             var target = string.IsNullOrWhiteSpace(request.TargetUrl) ? null : iocExtractor.CompleteLink(request.TargetUrl);
             try
@@ -85,6 +100,10 @@ public static partial class NineLivesEndpoints
             catch (ArgumentException ex)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
+            }
+            catch (ChamberLimitException ex)
+            {
+                return AllChambersInUse(http, ex);
             }
             catch (InvalidOperationException ex)
             {

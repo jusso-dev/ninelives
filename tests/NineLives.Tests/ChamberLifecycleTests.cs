@@ -203,7 +203,7 @@ public sealed class ChamberLifecycleTests
         await using var factory = new Factory(kasm.HandleAsync, TimeSpan.FromSeconds(2));
         using var alice = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
         using var root = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
-        using var launched = await alice.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-1", "https://1.1.1.1/", null), NineLivesJsonContext.Default.LaunchChamberRequest);
+        using var launched = await alice.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-ADHOC", "https://1.1.1.1/", null), NineLivesJsonContext.Default.LaunchChamberRequest);
         var chamber = (await launched.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.ChamberId;
         using var open = await alice.PostAsync($"/api/v1/chambers/{chamber}/token", null);
         Assert.Equal(HttpStatusCode.OK, open.StatusCode);
@@ -420,7 +420,7 @@ public sealed class ChamberLifecycleTests
         var docker = new FakeDocker();
         await using var factory = new Factory(docker.HandleAsync, TimeSpan.FromSeconds(5), isKasm: false);
         using var alice = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
-        using var launched = await alice.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-1", null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+        using var launched = await alice.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-ADHOC", null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
         var chamber = (await launched.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!;
 
         using var response = await alice.PostAsync($"/api/v1/chambers/{chamber.ChamberId}/token", null);

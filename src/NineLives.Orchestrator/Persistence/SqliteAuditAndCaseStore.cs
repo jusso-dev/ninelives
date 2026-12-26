@@ -1077,11 +1077,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return await ReadCaseAsync(connection, transaction: null, caseId, ct).ConfigureAwait(false);
     }
 
-    public async Task<InvestigationCase?> FindRecentCaseByIncidentAsync(
-        string incidentId,
-        string rawInput,
-        DateTimeOffset sinceUtc,
-        CancellationToken ct = default)
+    public async Task<IReadOnlyList<InvestigationCase>> FindRecentCasesByIncidentAsync(string incidentId, DateTimeOffset sinceUtc, CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
@@ -1091,17 +1087,22 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             SELECT payload_json
             FROM cases
             WHERE sentinel_incident_id = $incident_id AND created_at_utc >= $since_utc
-              AND json_extract(payload_json, '$.rawInput') = $raw_input
             ORDER BY created_at_utc DESC
-            LIMIT 1;
+            LIMIT 50;
             """;
         cmd.Parameters.AddWithValue("$incident_id", incidentId);
-        cmd.Parameters.AddWithValue("$raw_input", rawInput);
         cmd.Parameters.AddWithValue("$since_utc", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        var cases = new List<InvestigationCase>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (JsonSerializer.Deserialize(reader.GetString(0), NineLivesJsonContext.Default.InvestigationCase) is { } found)
+            {
+                cases.Add(found);
+            }
+        }
 
-        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is string payloadJson
-            ? JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase)
-            : null;
+        return cases;
     }
 
     public async Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default)

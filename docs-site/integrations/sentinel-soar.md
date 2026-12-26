@@ -243,7 +243,7 @@ Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-S
 
 ### Retries
 
-Logic Apps retries a call that times out. NineLives stores the case before it runs any check, and finishes the first request even after Logic Apps stops waiting. Checks run at the same time and stop after `Sentinel__TriageTimeoutSeconds` (75). A link that never answers is listed as not assessed, and does not hold up the case. For 10 minutes, the same incident with the same indicators returns the existing case, so a retry does not create a second case, comment or detonation session. If the incident comment failed the first time, the retry posts it. Another alert in the same incident has different indicators and gets its own case. Run the playbook again after that to triage the incident afresh.
+Logic Apps retries a call that times out. NineLives stores the case before it runs any check, and finishes the first request even after Logic Apps stops waiting. Checks run at the same time and stop after `Sentinel__TriageTimeoutSeconds` (75). A link that never answers is listed as not assessed, and does not hold up the case. For 10 minutes, the same incident returns the existing case when it brings no new indicator, whatever else has changed. So a retry does not create a second case, comment or detonation session. If the comment or the chamber failed the first time, the retry tries it again. Another alert in the same incident with an indicator of its own gets its own case. Run the playbook again after that to triage the incident afresh.
 
 ### Which indicators are published
 

@@ -23,7 +23,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `NotFound`, `ChamberUnavailable` | `404` | The case or chamber does not exist, or no longer. |
 | `CaseChanged`, `InvalidChamberState` | `409` | Read the case or chamber again and decide anew. |
 | `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
-| `RateLimitExceeded`, `Busy` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
+| `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
 | `DefenderNotConfigured`, `SamlNotConfigured`, `ThreatIntelUnavailable` | `409`, `503` | Ask the operator. The function is switched off or not set up. |
 | `UpstreamUnavailable` | `502` | Repeat it later. |
 | `AuditChainCompromised` | `503` | Only from `/readyz`. See the [runbook](/getting-started/operations#the-audit-chain-is-broken). |
@@ -93,7 +93,7 @@ Hunting and blocking return `503` (`DefenderNotConfigured`) when `Defender__Enab
 | :--- | :--- | :--- | :--- | :--- |
 | `GET /api/v1/chambers?activeOnly=false&limit=200` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403` | Lists chambers, active ones first, then the newest. Without `limit`, returns every chamber ever launched. |
 | `GET /api/v1/chambers/{chamberId}` | `chambers:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns full `DetonationChamber` record including quarantine metadata. |
-| `POST /api/v1/chambers/launch` | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `201 Created`, `400`, `401`, `403`, `502` | Provisions a Kasm CE (or legacy Neko) browser session, and answers when it can be used (`{ caseId, targetUrl?, sampleSha256?, browserProfile, ttlMinutes? }`). |
+| `POST /api/v1/chambers/launch` | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` | `201 Created`, `400`, `401`, `403`, `404`, `502`, `503` | Provisions a Kasm CE (or legacy Neko) browser session, and answers when it can be used (`{ caseId, targetUrl?, sampleSha256?, browserProfile, ttlMinutes? }`). `caseId` is a case or `CASE-ADHOC`. `ttlMinutes` is kept between 1 and the limit of the operator. Each call starts a session, so do not repeat one that you did not get an answer for: look at `GET /api/v1/chambers?activeOnly=true` first. When all are in use, you get `503` with `Retry-After`. |
 | `POST /api/v1/chambers/{chamberId}/token` | `chambers:access` | `DetonationOperator`, `PlatformAdmin` | `200 OK`, `401`, `403`, `404`, **`423 Locked`** | Mints short-lived AES-256-GCM ephemeral chamber token (max 5m or TTL), sets chamber cookie, preserves Kasm `#/connect/kasm/...` fragment. Returns **`423 Locked`** when quarantined. |
 | `GET /api/v1/chambers/{chamberId}/authorize` | Chamber Token OR `chambers:access` | `DetonationOperator`, `PlatformAdmin`, valid chamber token | `200 OK`, `401`, `403`, `404` | Caddy/WAF `forward_auth` verification endpoint (accepts `?token=`, `X-NineLives-Chamber-Token`, chamber cookie, or operator session). Returns **`403 Forbidden`** when quarantined or expired. |
 | `POST /api/v1/chambers/{chamberId}/quarantine` | `chambers:quarantine` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404`, `409` | Immediately quarantines a `Running` workspace (`{ reason?, terminateUpstreamSession? }`), locks analyst access (`423`/`403`), and logs `chamber.quarantine`. |
@@ -104,9 +104,32 @@ Hunting and blocking return `503` (`DefenderNotConfigured`) when `Defender__Enab
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST /api/v1/sentinel/incidents/ingest` | Valid HMAC-SHA256 OR `sentinel:ingest` | Sentinel Playbook (HMAC), `SoarAutomation`, `PlatformAdmin` | `200 OK`, `400`, `401`, `403` | Ingests Sentinel Incident webhook, runs automated triage/enrichment/optional detonation, and optionally writes back comments & STIX TI. When the chamber that you asked for did not start, `detonationError` says why. Rejects replayed HMAC signatures (`401`, `TM-05`). |
+| `POST /api/v1/sentinel/incidents/ingest` | Valid HMAC-SHA256 OR `sentinel:ingest` | Sentinel Playbook (HMAC), `SoarAutomation`, `PlatformAdmin` | `200 OK`, `400`, `401`, `403` | Creates a case for an [incident](#the-body-of-an-incident), runs all checks, and answers when they are finished, after 75 seconds at most and the time for a chamber. Safe to repeat. Rejects replayed HMAC signatures (`401`, `TM-05`). |
 | `POST /api/v1/sentinel/cases/{caseId}/writeback` | `sentinel:writeback` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `401`, `403`, `404` | Posts a summary comment to the incident, publishes indicators that Sentinel does not have yet, and logs `sentinel.writeback`. Check `succeeded`: it is `false` in a `200` when Sentinel is off or refused something. |
 | `GET /api/v1/audit?limit=100&q=&outcome=&afterSequenceId=` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Returns the newest matching entries (`limit` `1–1000`), `totalMatching`, and the `chainHealth` summary. `q` searches the actor, role, address, action, resource, outcome and details in the whole ledger. With `afterSequenceId` it returns the entries after that one, oldest first, and ignores the filters. |
 | `GET /api/v1/audit/verify` | `audit:read` | All 5 roles | `200 OK`, `401`, `403` | Cryptographically re-verifies every row in the SHA-256 audit hash chain. |
 | `GET /api/v1/audit/export/cef?limit=500&afterSequenceId=` | `audit:export` | `SocAnalyst`, `DetonationOperator`, `PlatformAdmin` | `200 OK` (`text/plain`), `401`, `403` | Exports up to 5,000 audit entries in ArcSight / Sentinel CEF v0 format and logs `audit.export`. Without `afterSequenceId` it returns the newest. To page through the whole ledger, start at `0` and pass back the `X-NineLives-Last-Sequence-Id` response header. `complete=true` returns the whole ledger as a file instead, ending with the entry for the export itself. |
 | `POST /api/v1/audit/ship-sentinel` | `admin:audit_ship` | **`PlatformAdmin` only** | `200 OK`, `401`, `403` | Sends every entry Sentinel does not have yet now, instead of within a minute. Returns `{ "shipped": "true", "entryCount": "200" }`, with both values as text. |
+
+### The body of an incident
+
+| Field | Default | Meaning |
+| :--- | :--- | :--- |
+| `incidentId` | required | How you recognise the incident. For Sentinel, its resource name, where the comment goes. |
+| `title` | required | The title of the case, and searched for indicators. |
+| `incidentNumber`, `description` | none | The description is searched for indicators as well. |
+| `severity` | from the verdict | `High`, `Medium`, `Low` or `Informational`. |
+| `subscriptionId`, `resourceGroupName`, `workspaceName` | those of the operator | The workspace of the incident. |
+| `entities` | none | A list of `{ kind, value, additionalData? }`. `kind` is only a label, such as `Url`, `Ip` or `FileHash`. The indicator is in `value`, also in a form like `hxxps://a[.]example`. The entities of Sentinel look different and have to be converted, as the playbooks do. |
+| `autoLaunchDetonation`, `browserProfile` | `false`, `Firefox` | Starts a chamber with the first link. |
+| `writeBackToSentinel` | **`true`** | Writes the comment and the indicators to Sentinel. |
+
+The answer has these fields:
+
+| Field | Meaning |
+| :--- | :--- |
+| `case` | The case with `caseId`, `verdict` and `riskScore`. |
+| `existing` | `true` when the incident had arrived within the last 10 minutes with all of these indicators. Then this is its case, and nothing is checked again. A chamber or a comment that failed the first time is tried again. |
+| `ignoredEntityCount` | How many entities had no `value`. |
+| `detonationError` | Why the chamber that you asked for did not start. |
+| `sentinelWriteBack` | What reached Sentinel. Look at `succeeded`. |

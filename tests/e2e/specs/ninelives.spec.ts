@@ -781,7 +781,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
         'Content-Type': 'application/json'
       },
       data: {
-        caseId: 'CASE-QUARANTINE-E2E',
+        caseId: 'CASE-ADHOC',
         targetUrl: 'https://93.184.216.34/suspect',
         browserProfile: 'Chromium',
         ttlMinutes: 15
@@ -1377,7 +1377,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const launch = async () => {
       const response = await page.request.post('/api/v1/chambers/launch', {
         headers: { 'X-Requested-With': 'NineLives' },
-        data: { caseId: 'CASE-STALE-E2E', targetUrl: 'https://93.184.216.34/stale', browserProfile: 'Firefox', ttlMinutes: 5 }
+        data: { caseId: 'CASE-ADHOC', targetUrl: 'https://93.184.216.34/stale', browserProfile: 'Firefox', ttlMinutes: 5 }
       });
       expect(response.status()).toBe(201);
       return ((await response.json()) as { chamberId: string }).chamberId;

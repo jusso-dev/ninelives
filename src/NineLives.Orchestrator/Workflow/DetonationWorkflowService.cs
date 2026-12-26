@@ -82,6 +82,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException($"Title must be at most {MaxTitleLength} characters.");
         }
 
+        var severity = ParseSeverity(request.Severity);
         if (!string.IsNullOrWhiteSpace(request.TargetUrl))
         {
             request = request with { TargetUrl = _iocExtractor.CompleteLink(request.TargetUrl) };
@@ -143,7 +144,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ArtifactAnalyses: pastedEmail,
             CyberbroReport: null,
             Chambers: []), [], phishingInspections, cyberbroReport);
-        investigationCase = investigationCase with { Severity = NormalizeSeverity(request.Severity, investigationCase.Verdict) };
+        investigationCase = investigationCase with { Severity = NormalizeSeverity(severity, investigationCase.Verdict) };
 
         await _store.SaveCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);
@@ -230,16 +231,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(principal);
 
+        // Refused before anything is stored, so that the sender notices a value that Sentinel does not have
+        payload = payload with { Severity = ParseSeverity(payload.Severity) ?? string.Empty };
         var (normalizedInput, primaryTargetUrl) = NormalizeSentinelIncidentInput(payload);
+        var ignoredEntities = payload.Entities?.Count(e => string.IsNullOrWhiteSpace(e?.Value)) ?? 0;
 
         // Logic Apps retries a call that times out while the first one is still running. Without this, one incident
         // would produce several cases, comments and detonation sessions.
         using var incidentLock = await _incidentLocks.AcquireAsync(payload.IncidentId, ct).ConfigureAwait(false);
-        var duplicate = await _store.FindRecentCaseByIncidentAsync(
-            payload.IncidentId,
-            normalizedInput,
-            DateTimeOffset.UtcNow - DuplicateIncidentWindow,
-            ct).ConfigureAwait(false);
+        var recent = await _store.FindRecentCasesByIncidentAsync(payload.IncidentId, DateTimeOffset.UtcNow - DuplicateIncidentWindow, ct).ConfigureAwait(false);
+        var indicators = _iocExtractor.Extract(normalizedInput).Select(i => i.Value).ToList();
+        var duplicate = recent.FirstOrDefault(c => indicators.Count == 0
+            ? c.RawInput == normalizedInput
+            : c.ExtractedIocs.Select(i => i.Value).ToHashSet(IndicatorComparer.Instance).IsSupersetOf(indicators));
         if (duplicate?.TriagedAtUtc is not null)
         {
             _logger.LogInformation(
@@ -247,10 +251,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 payload.IncidentId,
                 duplicate.CaseId);
 
-            // The earlier delivery may have failed before the incident got its comment. This retry is the last chance.
-            return payload.WriteBackToSentinel && duplicate.SentinelSync?.CommentedAtUtc is null
+            // The earlier delivery may have failed before the incident got its chamber or its comment. This retry is the last chance.
+            string? stillNotStarted = null;
+            if (payload.AutoLaunchDetonation && duplicate.Chambers.Count == 0)
+            {
+                (duplicate, stillNotStarted) = await LaunchForIncidentAsync(duplicate, payload, primaryTargetUrl ?? ResolvePrimaryUrl(null, duplicate.ExtractedIocs), principal, sourceIp).ConfigureAwait(false);
+            }
+
+            var known = payload.WriteBackToSentinel && duplicate.SentinelSync?.CommentedAtUtc is null
                 ? await WriteBackAsync(duplicate, principal, sourceIp).ConfigureAwait(false)
                 : new SentinelIngestResponse(duplicate, SentinelWriteBack: null);
+            return known with { Existing = true, DetonationError = stillNotStarted, IgnoredEntityCount = ignoredEntities };
         }
 
         // Stored before any slow check, so that no incident is lost when one hangs or the caller gives up. From here on
@@ -271,35 +282,45 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         string? detonationError = null;
         if (payload.AutoLaunchDetonation)
         {
-            try
-            {
-                var chamber = await _nekoOrchestrator.LaunchChamberAsync(
-                    caseId: caseId,
-                    targetUrl: primaryTargetUrl,
-                    sampleSha256: null,
-                    profile: payload.BrowserProfile,
-                    ttlMinutes: null,
-                    actor: AuditActor.From(principal, sourceIp),
-                    ct: ct).ConfigureAwait(false);
-
-                investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Automatic detonation failed for Sentinel incident {IncidentId} (case {CaseId}); continuing write-back.",
-                    payload.IncidentId,
-                    caseId);
-                (var noted, detonationError) = await NoteFailedLaunchAsync(caseId, actor, ex).ConfigureAwait(false);
-                investigationCase = noted ?? investigationCase;
-            }
+            (investigationCase, detonationError) = await LaunchForIncidentAsync(investigationCase, payload, primaryTargetUrl, principal, sourceIp).ConfigureAwait(false);
         }
 
         var response = payload.WriteBackToSentinel
             ? await WriteBackAsync(investigationCase, principal, sourceIp).ConfigureAwait(false)
             : new SentinelIngestResponse(investigationCase, SentinelWriteBack: null);
-        return response with { DetonationError = detonationError };
+        return response with { DetonationError = detonationError, IgnoredEntityCount = ignoredEntities };
+    }
+
+    /// <summary>A chamber that does not start must not cost the incident its case and its comment.</summary>
+    private async Task<(InvestigationCase Case, string? Error)> LaunchForIncidentAsync(
+        InvestigationCase investigationCase,
+        SentinelIncidentWebhookPayload payload,
+        string? targetUrl,
+        AuthenticatedPrincipal principal,
+        string sourceIp)
+    {
+        try
+        {
+            var chamber = await _nekoOrchestrator.LaunchChamberAsync(
+                caseId: investigationCase.CaseId,
+                targetUrl: targetUrl,
+                sampleSha256: null,
+                profile: payload.BrowserProfile,
+                ttlMinutes: null,
+                actor: AuditActor.From(principal, sourceIp),
+                ct: CancellationToken.None).ConfigureAwait(false);
+            return (await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false), null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Automatic detonation failed for Sentinel incident {IncidentId} (case {CaseId}); continuing write-back.",
+                payload.IncidentId,
+                investigationCase.CaseId);
+            var (noted, reason) = await NoteFailedLaunchAsync(investigationCase.CaseId, ResolveActor(principal), ex).ConfigureAwait(false);
+            return (noted ?? investigationCase, reason);
+        }
     }
 
     private InvestigationCase NewIncidentCase(SentinelIncidentWebhookPayload payload, string normalizedInput, string actor)
@@ -586,11 +607,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException("The assignee must be an email address or name of up to 254 characters.");
         }
 
-        return request.Severity is null
-            ? null
-            : Severities.FirstOrDefault(s => string.Equals(s, request.Severity.Trim(), StringComparison.OrdinalIgnoreCase))
-              ?? throw new ArgumentException($"Severity must be one of {string.Join(", ", Severities)}.");
+        return request.Severity is null ? null : ParseSeverity(request.Severity) ?? throw UnknownSeverity();
     }
+
+    /// <summary>Returns the severity as Sentinel writes it, or null when there is none.</summary>
+    private static string? ParseSeverity(string? severity) => string.IsNullOrWhiteSpace(severity)
+        ? null
+        : Severities.FirstOrDefault(s => string.Equals(s, severity.Trim(), StringComparison.OrdinalIgnoreCase)) ?? throw UnknownSeverity();
+
+    private static ArgumentException UnknownSeverity() => new($"Severity must be one of {string.Join(", ", Severities)}.");
 
     public async Task<SentinelWriteBackResult?> WriteBackCaseAsync(
         string caseId,

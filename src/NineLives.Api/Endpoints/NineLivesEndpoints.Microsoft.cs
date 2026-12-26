@@ -175,8 +175,15 @@ public static partial class NineLivesEndpoints
                 IssuedAtUtc: DateTimeOffset.UtcNow,
                 ExpiresAtUtc: DateTimeOffset.UtcNow.AddMinutes(5));
 
-            var result = await workflow.HandleSentinelIncidentAsync(payload, effectivePrincipal, http.GetClientIp(), ct);
-            return Results.Ok(result with { Case = result.Case.WithoutChamberAccessUrls() });
+            try
+            {
+                var result = await workflow.HandleSentinelIncidentAsync(payload, effectivePrincipal, http.GetClientIp(), ct);
+                return Results.Ok(result with { Case = result.Case.WithoutChamberAccessUrls() });
+            }
+            catch (ArgumentException ex)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
+            }
         });
 
         app.MapPost("/api/v1/sentinel/cases/{caseId}/writeback", async (

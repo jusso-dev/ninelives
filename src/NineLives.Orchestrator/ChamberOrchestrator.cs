@@ -234,7 +234,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             var limit = Math.Max(1, Limits.MaxConcurrent);
             if (active.Count >= limit)
             {
-                throw new InvalidOperationException($"Maximum concurrent detonation chambers ({limit}) reached. Burn an existing chamber before launching another.");
+                throw new ChamberLimitException($"Maximum concurrent detonation chambers ({limit}) reached. Burn an existing chamber before launching another.");
             }
 
             chamber = Reserve(chamber, active);

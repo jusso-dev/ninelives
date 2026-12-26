@@ -142,15 +142,8 @@ public interface IAuditAndCaseStore
         Func<InvestigationCase, LedgerEntry?> describe,
         CancellationToken ct = default);
 
-    /// <summary>
-    /// Finds the newest case created from the same incident and the same input since <paramref name="sinceUtc"/>.
-    /// The input matters because one incident can group several alerts, each with its own indicators.
-    /// </summary>
-    Task<InvestigationCase?> FindRecentCaseByIncidentAsync(
-        string incidentId,
-        string rawInput,
-        DateTimeOffset sinceUtc,
-        CancellationToken ct = default);
+    /// <summary>The cases that were created for an incident since then, the newest first. One incident can have several alerts.</summary>
+    Task<IReadOnlyList<InvestigationCase>> FindRecentCasesByIncidentAsync(string incidentId, DateTimeOffset sinceUtc, CancellationToken ct = default);
 
     Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 

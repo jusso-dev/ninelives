@@ -227,10 +227,65 @@ public sealed class DocumentedBehaviourTests
         var first = await IngestAsync("inc-1");
         var second = await IngestAsync("inc-2");
 
+        // The retry of a playbook gets the chamber once there is room, and the severity has no part in what is a retry
+        var retried = await IngestAsync("inc-2");
+        using var burned = await soar.PostAsJsonAsync($"/api/v1/chambers/{first.Case.Chambers[0].ChamberId}/burn", new BurnChamberRequest("done"), NineLivesJsonContext.Default.BurnChamberRequest);
+        var last = await IngestAsync("inc-2");
+
+        Assert.Equal((false, true, true), (second.Existing, retried.Existing, last.Existing));
+        Assert.Equal((second.Case.CaseId, 0, 1), (last.Case.CaseId, retried.Case.Chambers.Count, last.Case.Chambers.Count));
+        Assert.Equal((second.DetonationError, null), (retried.DetonationError, last.DetonationError));
         Assert.Equal((1, null), (first.Case.Chambers.Count, first.DetonationError));
         Assert.Contains("Maximum concurrent detonation chambers (1)", second.DetonationError);
         Assert.Contains(second.Case.Activity!, a => a.Summary == "The isolated browser was not started" && a.Comment == second.DetonationError);
         Assert.Contains(await EntriesAsync(factory, "chamber.launch", expected: 2), e => e.Outcome == "Failed" && e.DetailsJson.Contains(second.Case.CaseId) && e.DetailsJson.Contains("https://1.1.1.1/"));
+    }
+
+    /// <summary>Whoever sends an incident again seldom sends it to the letter.</summary>
+    [Theory]
+    [InlineData("Another title", "https://a.example.org/|https://b.example.org/", true)]
+    [InlineData("Links", "https://b.example.org/|https://a.example.org/", true)]
+    [InlineData("Links", "https://a.example.org/", true)]
+    [InlineData("Links", "https://a.example.org/|https://c.example.org/", false)]
+    [InlineData("Links", "", false)]
+    public async Task IncidentThatArrivesAgain_IsKnownByItsIndicators(string title, string links, bool existing)
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        async Task<SentinelIngestResponse> IngestAsync(string name, string urls)
+        {
+            using var answer = await soar.PostAsJsonAsync("/api/v1/sentinel/incidents/ingest",
+                new SentinelIncidentWebhookPayload("inc-1", 1, name, null, "low", null, null, null, [.. urls.Split('|').Select(l => new SentinelEntityDto("Url", l))], WriteBackToSentinel: false),
+                NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+            return (await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.SentinelIngestResponse))!;
+        }
+
+        var first = await IngestAsync("Links", "https://a.example.org/|https://b.example.org/");
+        var second = await IngestAsync(title, links);
+
+        Assert.Equal((false, "Low"), (first.Existing, first.Case.Severity));
+        Assert.Equal((existing, existing), (second.Existing, second.Case.CaseId == first.Case.CaseId));
+        Assert.Equal(links.Length == 0 ? 1 : 0, second.IgnoredEntityCount);
+    }
+
+    /// <summary>A client has to know whether to wait, to correct something or to give up.</summary>
+    [Theory]
+    [InlineData("CASE-NOPE", null, HttpStatusCode.NotFound, "NotFound")]
+    [InlineData("CASE-ADHOC", "abc", HttpStatusCode.BadRequest, "ValidationError")]
+    [InlineData("CASE-ADHOC", null, HttpStatusCode.ServiceUnavailable, "ChamberLimitReached")]
+    public async Task LaunchThatIsNotPossible_SaysWhatToDo(string caseId, string? sample, HttpStatusCode status, string code)
+    {
+        using var factory = new ApiFactory(("Kasm:MaxConcurrentChambers", "1"));
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        using var first = await soar.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest("CASE-ADHOC", null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+        first.EnsureSuccessStatusCode();
+
+        using var second = await soar.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest(caseId, null, sample), NineLivesJsonContext.Default.LaunchChamberRequest);
+
+        Assert.Equal((status, code), (second.StatusCode, (await second.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Error));
+        Assert.Equal(status == HttpStatusCode.ServiceUnavailable, second.Headers.RetryAfter is not null);
     }
 
     /// <summary>Anyone can put pages at a hoster, so one of them says nothing about the others. Neither does a short link.</summary>

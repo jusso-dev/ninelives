@@ -121,6 +121,12 @@ public sealed record SentinelIngestResponse(
 {
     /// <summary>Why the chamber that the caller asked for was not started.</summary>
     public string? DetonationError { get; init; }
+
+    /// <summary>The incident had arrived before, with all of these indicators, so this is its case and not a new one.</summary>
+    public bool Existing { get; init; }
+
+    /// <summary>Entities of the incident without a value, which nobody has checked.</summary>
+    public int IgnoredEntityCount { get; init; }
 }
 
 public sealed record ChamberAccessTokenResponse(

@@ -294,6 +294,13 @@ public static partial class NineLivesEndpoints
     /// <summary>Every refusal has the same body, with the ID under which the log has the request.</summary>
     private static Refusal Refuse(int statusCode, ErrorResponse error) => new(statusCode, error);
 
+    /// <summary>A chamber ends after some minutes, so asking again is worth it, unlike after other refusals.</summary>
+    private static Refusal AllChambersInUse(HttpContext http, ChamberLimitException exception)
+    {
+        http.Response.Headers.RetryAfter = "60";
+        return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("ChamberLimitReached", exception.Message) { CaseId = exception.Data[ErrorResponse.CaseIdKey] as string });
+    }
+
     private sealed class Refusal(int statusCode, ErrorResponse error) : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext) => Results.Json(

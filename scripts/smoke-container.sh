@@ -169,7 +169,7 @@ launch_in_kasm() { # certificate-folders host
   local api
   api="http://$(docker port "$ID-with-kasm" 8080/tcp | head -1)"
   for _ in $(seq 1 40); do curl -sf -o /dev/null "$api/healthz" && break; sleep 0.5; done
-  curl -s "${AUTH[@]}" "${JSON[@]}" "$api/api/v1/chambers/launch" -d '{"caseId":"CASE-SMOKE"}'
+  curl -s "${AUTH[@]}" "${JSON[@]}" "$api/api/v1/chambers/launch" -d '{"caseId":"CASE-ADHOC"}'
 }
 ANSWER="$(launch_in_kasm /etc/ssl/certs:/certs kasm)"
 grep -q '"status":"Running"' <<<"$ANSWER" || fail "no chamber in a Kasm whose certificate is trusted: $ANSWER"
@@ -209,7 +209,7 @@ if grep -q "smoke-secret" <<<"$LOG"; then fail "Caddy logs chamber access tokens
 pass "Caddy keeps chamber access tokens out of its log"
 
 # --- A chamber that a hostile page has taken over ---------------------------------------------------------------
-CHAMBER="$(curl -sf -X POST "${AUTH[@]}" "${JSON[@]}" "$API/api/v1/chambers/launch" -d '{"caseId":"CASE-SMOKE"}' | grep -o 'chm-[a-z0-9]*' | head -1)"
+CHAMBER="$(curl -sf -X POST "${AUTH[@]}" "${JSON[@]}" "$API/api/v1/chambers/launch" -d '{"caseId":"CASE-ADHOC"}' | grep -o 'chm-[a-z0-9]*' | head -1)"
 docker create --name "$ID-chamber" --network "$ID-net" --network-alias "ninelives-$CHAMBER" "$CADDY_IMAGE" >/dev/null
 docker cp -q "$ROOT/scripts/hostile-chamber.Caddyfile" "$ID-chamber:/etc/caddy/Caddyfile"
 docker start "$ID-chamber" >/dev/null

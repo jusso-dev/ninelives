@@ -458,6 +458,9 @@ public sealed record DetonationChamber(
     bool UpstreamTerminated = false,
     string? QuarantineWarning = null)
 {
+    /// <summary>Stands for a case when somebody only wants to look at a page.</summary>
+    public const string WithoutCase = "CASE-ADHOC";
+
     /// <summary>Who has asked for the end. The session can end later, and somebody else can have finished it.</summary>
     public string? BurnedBy { get; init; }
 
@@ -629,6 +632,9 @@ public sealed record StoreStatistics(
     long TerminatingChambers,
     long ActiveCases,
     long UnassignedCases);
+
+/// <summary>All chambers are in use. Unlike other refusals, this one passes.</summary>
+public sealed class ChamberLimitException(string message) : InvalidOperationException(message);
 
 /// <summary>
 /// An upstream dependency (Kasm Workspaces, Docker) was unreachable or did not complete a requested operation.

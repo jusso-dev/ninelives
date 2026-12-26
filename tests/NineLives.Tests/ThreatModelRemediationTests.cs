@@ -48,8 +48,8 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
         operatorClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", opToken);
 
         // Launch two chambers so we can also test cross-chamber token rejection
-        var chamberA = await LaunchChamberAsync(operatorClient, "CASE-TM01-A");
-        var chamberB = await LaunchChamberAsync(operatorClient, "CASE-TM01-B");
+        var chamberA = await LaunchChamberAsync(operatorClient, DetonationChamber.WithoutCase);
+        var chamberB = await LaunchChamberAsync(operatorClient, DetonationChamber.WithoutCase);
 
         // Mint chamber access token for chamber A
         using var mintResp = await operatorClient.PostAsync($"/api/v1/chambers/{chamberA.ChamberId}/token", content: null);

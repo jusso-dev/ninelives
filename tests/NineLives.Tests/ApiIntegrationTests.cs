@@ -122,7 +122,7 @@ public sealed class ApiIntegrationTests : IClassFixture<ApiIntegrationTests.Nine
 
         // Forbidden: SocViewer attempts to launch a detonation chamber
         var launchReq = new LaunchChamberRequest(
-            CaseId: "CASE-RBAC-TEST",
+            CaseId: "CASE-ADHOC",
             TargetUrl: "https://1.1.1.1/login",
             SampleSha256: null,
             BrowserProfile: NekoBrowserProfile.Firefox,

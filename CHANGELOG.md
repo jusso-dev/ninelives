@@ -74,7 +74,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - **A change of a case and its entry are stored together.** Before, a crash between the two could lose the entry.
 - **Entries say more:** the address that a chamber opened, what was looked up in threat intelligence, the values before a change, and the verdict at the time of closing. The case shows that verdict too when evidence was added later, and so does the table for reports. A case from Sentinel has its own `case.create` when it arrives. `sentinel.incident.ingest` follows when it is triaged, with `autoDetonationRequested` instead of `autoDetonationLaunched`.
-- **A chamber that did not start is in the case and in the ledger,** also when all were busy. The answer to an incident has the reason as `detonationError`.
+- **A chamber that did not start is in the case and in the ledger,** also when all were busy.
 - **Backups and restores are in the ledger,** as `platform.backup` and `platform.restore` with the newest entry of each database.
 - **More kinds of tampering are noticed:** a trigger in the database that keeps entries out of the ledger, entries with a number below 1, and a ledger that is replaced while NineLives runs. An action whose entry the database does not keep now fails with an error.
 - **Import the third query for Sentinel again.** After a day without entries, it did not compare the next one with the last one from before. Give its rule 14 days of data.
@@ -91,6 +91,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### API
 
+- **An incident that arrives again is recognised by its indicators,** also when its title or the order has changed. The answer says `existing`, and a chamber or comment that failed the first time is tried again. `detonationError` says why a chamber did not start, and `ignoredEntityCount` how many entities had no value. The [reference](docs-site/reference/api.md#the-body-of-an-incident) describes every field.
+- **When all chambers are in use, the answer is `503` with `Retry-After`** and the code `ChamberLimitReached`, no longer `400`. A chamber for a case that does not exist is refused with `404`. Use `CASE-ADHOC` for one without a case.
+- **An unknown severity is refused** when a case or an incident is created, as it was when one is changed.
 - `POST /api/v1/artifacts/analyze` also takes a file as it is, with the type `message/rfc822` or `application/octet-stream`.
 - `GET /api/v1/cases/{caseId}/same-email` lists other open reports of the same email, and `POST /api/v1/cases/{caseId}/same-email/close` closes them with one finding.
 - Opening the links of an upload or a new case ends after `Sentinel__TriageTimeoutSeconds` (75), as it did for incidents.
