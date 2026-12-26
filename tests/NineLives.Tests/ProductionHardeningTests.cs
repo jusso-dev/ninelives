@@ -471,7 +471,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         // An error would make a client send it again, and get a second case
         Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
         var created = (await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
-        Assert.Contains("SSRF", created.DetonationError);
+        Assert.Contains("This link is not opened.", created.DetonationError);
 
         var audit = await client.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
         Assert.Contains(audit!.Entries, e =>
@@ -480,7 +480,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         var caseId = created.CaseId;
         Assert.Contains(audit.Entries, e => e.Action == "chamber.launch.blocked_ssrf" && e.ResourceId == caseId);
         var stored = await client.GetFromJsonAsync($"/api/v1/cases/{caseId}", NineLivesJsonContext.Default.InvestigationCase);
-        Assert.Contains(stored!.Activity!, a => a.Summary == "The isolated browser was not started" && a.Comment!.Contains("SSRF"));
+        Assert.Contains(stored!.Activity!, a => a.Summary == "The isolated browser was not started" && a.Comment!.Contains("This link is not opened."));
     }
 
     [Fact]

@@ -36,7 +36,7 @@
 2. **Monitoring Detonation Chambers (Read-Only)**
    - Filter chambers by status (`All statuses`, `Running`, `Quarantined`, `Burned`, `Failed`) and click **Refresh**.
    - Observe chamber profile, target URL/hash, status badge, transport (`KasmVNC (Kasm CE)` or legacy WebRTC UDP port range), remaining TTL countdown, and quarantine notices.
-   - Action column displays `Read-only` for `Running` chambers, `Quarantined (Admin Hold)` for `Quarantined` chambers, and the burn reason for `Burned` chambers.
+   - Action column displays `Read-only` for `Running` chambers and `Quarantined (Admin Hold)` for `Quarantined` chambers. The status says when, why and by whom a chamber was burned.
 3. **Inspecting Investigation Cases**
    - Search cases by Case ID, Title, Source, Verdict, or Creator (`#caseFilter`).
    - Filter by verdict via the dropdown or CrowdStrike-style facet pills (`All`, `Malicious`, `Suspicious`, `Benign`, `Unknown`).

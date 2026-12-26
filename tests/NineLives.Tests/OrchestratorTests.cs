@@ -215,7 +215,7 @@ public sealed class OrchestratorTests
                 profile: NekoBrowserProfile.Firefox,
                 ttlMinutes: 10,
                 actor: TestActor.Named("operator@corp.local")));
-        Assert.Contains("SSRF", ssrfEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("This link is not opened.", ssrfEx.Message, StringComparison.OrdinalIgnoreCase);
 
         // 2. Launch 2 chambers up to MaxConcurrentChambers and verify non-overlapping UDP port blocks
         var chamber1 = await orchestrator.LaunchChamberAsync(

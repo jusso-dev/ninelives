@@ -223,6 +223,10 @@ public interface INekoChamberOrchestrator
     /// <summary>Notes on the chamber and on its case that somebody has opened it, once for each person.</summary>
     Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default);
 
+    /// <summary>Gives a running chamber more time, at most the longest time of a new one from now.</summary>
+    /// <exception cref="InvalidOperationException">It does not run any more, or cannot get more.</exception>
+    Task<DetonationChamber?> ExtendChamberAsync(string chamberId, int minutes, AuditActor actor, CancellationToken ct = default);
+
     Task<DetonationChamber?> BurnChamberAsync(
         string chamberId,
         string reason,

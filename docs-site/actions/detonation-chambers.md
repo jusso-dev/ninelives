@@ -56,11 +56,13 @@ Use the status dropdown (`#chamberStatusFilter`) to filter by `All statuses`, `P
 | Chamber Status | Meaning & Behaviour |
 | :--- | :--- |
 | **`Provisioning`** | The session is starting. Counts against the quota and can be burned, which also ends the wait of whoever launched it. If NineLives restarts meanwhile, the session is ended within a few minutes. |
-| **`Running`** | Active sandbox counting against concurrency quota; live remaining countdown (`Xm Ys remaining`) displayed; **Open Chamber**, **Quarantine** (`PlatformAdmin`), and **Burn Life** available. |
-| **`Quarantined`** | Frozen by `PlatformAdmin`; displays `Access locked · Xm Ys remaining` plus admin reason & actor; **Open Chamber** removed (`423 Locked` / `403 Forbidden`); **Release** (`PlatformAdmin`) and **Burn Life** available. |
+| **`Running`** | Active sandbox counting against concurrency quota; the time that is left counts down (`Xm Ys remaining`), and whoever has started or opened it is warned two minutes before the end. **Open Chamber**, **+15 Minutes** (up to `Kasm:MaxTtlMinutes` from now), **Quarantine** (`PlatformAdmin`), and **Burn Life** available. |
+| **`Quarantined`** | Frozen by `PlatformAdmin`; shows until when it is kept, by whom and why; **Open Chamber** removed (`423 Locked` / `403 Forbidden`); **Release** (`PlatformAdmin`) and **Burn Life** available. |
 | **`Terminating`** | The session is being ended, or Kasm has not confirmed that yet. Access is blocked before Kasm is asked, and NineLives retries every 30 seconds. |
-| **`Burned`** | Destroyed via **Burn Life** or automatic TTL reaper (`ChamberReaperService`); zero persistent container state; action column records the burn reason. |
-| **`Failed`** | The session did not start, or not within `Kasm__PollReadyTimeoutSeconds`. The action column says why. When Kasm did not answer, it can have started a session that NineLives has no ID for. The reason then says what to look for in Kasm, see [below](#a-session-that-only-kasm-knows). |
+| **`Burned`** | Destroyed via **Burn Life** or automatic TTL reaper (`ChamberReaperService`); zero persistent container state. The row says when it ended, how long it ran, why, and by whom. |
+| **`Failed`** | The session did not start, or not within `Kasm__PollReadyTimeoutSeconds`. The row says why. When Kasm did not answer, it can have started a session that NineLives has no ID for. The reason then says what to look for in Kasm, see [below](#a-session-that-only-kasm-knows). |
+
+Each row also names who started the chamber, who has opened it, and its case. **Burn Life** ends your own chamber at once. For the chamber of a colleague, or one that is quarantined, it asks first, because nothing in the browser can be brought back.
 
 ## 4. Opening a Live Kasm Workspaces CE Browser Session (`Open Chamber`)
 

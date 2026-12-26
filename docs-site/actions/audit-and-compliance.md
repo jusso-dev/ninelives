@@ -108,6 +108,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |
 | **Quarantine** | `chamber.quarantine` | `Success` / `Degraded` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). Written when access is locked. A second entry says when Kasm or Docker has ended the session as well, or did not confirm the hold. |
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
+| **Chambers** | `chamber.extend` | `Success` | Somebody gave a chamber more time, with the time before and after. |
 | **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it, and `requestedBy` who asked for the end, also when the reaper had to finish it. When it was quarantined, `quarantinedBy` and `quarantineReason` say who wanted to keep it and why. |
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
 | **Audit** | `audit.chain.broken` | `Failed` | NineLives noticed that the ledger was changed by something else, with the reason. Recorded once for each reason until the next start. |

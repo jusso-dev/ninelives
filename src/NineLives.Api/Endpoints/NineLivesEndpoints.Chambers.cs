@@ -187,6 +187,26 @@ public static partial class NineLivesEndpoints
                 RoomPassword: roomPassword));
         });
 
+        app.MapPost("/api/v1/chambers/{chamberId}/extend", async (HttpContext http, string chamberId, ExtendChamberRequest? request, INekoChamberOrchestrator orchestrator, CancellationToken ct) =>
+        {
+            const int usualMinutes = 15;
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersLaunch))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                return await orchestrator.ExtendChamberAsync(chamberId, request?.Minutes ?? usualMinutes, AuditActor.From(principal!, http.GetClientIp()), ct) is { } extended
+                    ? Results.Ok(extended.WithoutAccessUrl())
+                    : Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("InvalidChamberState", ex.Message));
+            }
+        });
+
         app.MapPost("/api/v1/chambers/{chamberId}/burn", async (
             HttpContext http,
             string chamberId,

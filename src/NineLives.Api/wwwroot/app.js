@@ -44,7 +44,7 @@
     "case.create": "Created", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
     "sample.analyze": "Analysed a file", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence",
     "chamber.launch": "Launched", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
-    "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
+    "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
     "defender.email.remove": "Removed emails of", "defender.email.return": "Put back emails of", "defender.indicator.block": "Blocked indicators of", "defender.indicator.unblock": "Unblocked indicators of",
     "sentinel.incident.ingest": "Received an incident for", "sentinel.ingest.rejected": "Refused an incident", "sentinel.writeback": "Wrote back to Sentinel for", "audit.export": "Exported the ledger",
     "audit.chain.broken": "Found a changed ledger", "platform.startup": "NineLives started", "platform.backup": "Made a backup", "platform.restore": "Restored a backup"
@@ -61,6 +61,9 @@
   let caseRequest = 0;
   let drawnCaseTable = "";
   let chamberRequest = 0;
+  let chamberToBurn = null;
+  let chambersMovedAt = -Infinity;
+  const warnedChambers = new Set();
   let reportRequest = 0;
   let drawnReport = null;
   let loadedAt = {};
@@ -836,6 +839,8 @@
       if (checks.text) {
         text.appendChild(createParagraph(checks.text, "cell-sub"));
       }
+      const visits = ioc.type === "Url" ? (caseData.chambers || []).filter((ch) => ch.targetUrl === ioc.value).flatMap((ch) => ch.openedBy || []) : [];
+      if (visits.length) text.appendChild(createParagraph(`Opened in a chamber by ${visits.map((o) => `${o.person} on ${formatMinute(o.atUtc)}`).join(", ")}.`, "cell-sub"));
       left.append(type, text);
       if (checks.verdict) rowActions.appendChild(renderVerdictBadge(checks.verdict));
 
@@ -2816,14 +2821,22 @@
         for (const ch of chambers) {
           const row = document.createElement("div");
           row.className = "ioc-row";
+          const text = document.createElement("div");
+          const [time, note] = describeLife(ch);
+          text.append(
+            Object.assign(document.createElement("span"), { className: "ioc-value", textContent: ch.targetUrl ? defang(ch.targetUrl) : "Blank browser" }),
+            createCellNote(`${ch.browserProfile}, ${ch.chamberId}. Started by ${ch.createdBy} on ${formatMinute(ch.createdAtUtc)}.`)
+          );
+          if (ch.openedBy) text.appendChild(createCellNote(ch.openedBy.length ? `Opened by ${ch.openedBy.map((o) => `${o.person} on ${formatMinute(o.atUtc)}`).join(", ")}.` : "Nobody has opened it."));
+          if (ch.status === "Burned") text.appendChild(createCellNote(`Ended on ${time} UTC ${note}: ${ch.burnReason}.`));
           const left = document.createElement("div");
           left.className = "ioc-row-left";
-          left.appendChild(renderStatusBadge(ch.status));
-          const idSpan = document.createElement("span");
-          idSpan.className = "ioc-value";
-          idSpan.appendChild(createFacts(ch.chamberId, ch.browserProfile));
-          left.appendChild(idSpan);
+          left.append(renderStatusBadge(ch.status), text);
           row.appendChild(left);
+          if (ch.status === "Running") row.appendChild(createButton("Show Chamber", "btn-secondary btn-sm", () => {
+            closeCaseDrawer();
+            scrollToSection("chambersCard");
+          }));
           list.appendChild(row);
         }
         chSection.appendChild(list);
@@ -3048,6 +3061,8 @@
     drawnReport = null;
     caseChanges = [];
     selectedCases.clear();
+    chamberToBurn = null;
+    warnedChambers.clear();
     for (const list of document.querySelectorAll("#overviewView [data-content]")) {
       delete list.dataset.content;
       list.replaceChildren();
@@ -3317,13 +3332,13 @@
   }
 
   /** A button that calls the API for one chamber and reports how it went. */
-  function chamberButton(ch, { action, label, busy, style, testId, body, done, failed }) {
+  function chamberButton(ch, { action, label, busy, style, testId, body, done, failed, ask }) {
     const button = document.createElement("button");
     button.className = `btn ${style} btn-sm`;
     button.type = "button";
     button.dataset.testid = testId;
     button.textContent = label;
-    button.addEventListener("click", async () => {
+    const run = async () => {
       button.disabled = true;
       button.textContent = busy;
       try {
@@ -3331,6 +3346,7 @@
           method: "POST",
           ...(body ? { body: JSON.stringify(body()) } : {})
         });
+        chamberToBurn = null;
         showToast(...done(result));
         await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
       } catch (err) {
@@ -3339,50 +3355,101 @@
         button.textContent = label;
         button.disabled = false;
       }
+    };
+    button.addEventListener("click", () => {
+      // A new chamber of a colleague moves the rows, and the next click would hit the one that is there now
+      const settled = 800;
+      if (performance.now() - chambersMovedAt < settled) return showToast("The list has just moved. Check the row, then click again.", "warn");
+      if (!ask) return run();
+      chamberToBurn = ch.chamberId;
+      renderChambersTable();
+      el("chambersBody").querySelector("[data-confirm] .btn-secondary")?.focus();
     });
+    button.run = run;
     return button;
   }
+
+  const isMine = (ch) => ch.createdBy.toLowerCase() === currentPrincipal.email.toLowerCase();
 
   function buildChamberActions(ch) {
     const buttons = [];
     if (ch.status === "Running" && hasPerm("chambers:access")) {
       buttons.push(chamberButton(ch, {
-        action: "token", label: "Open Chamber", busy: "Authorising...", style: "btn-secondary", testId: "open-chamber-btn",
+        action: "token", label: "Open Chamber", busy: "Opening…", style: "btn-secondary", testId: "open-chamber-btn",
         done: (token) => {
           window.open(token.accessUrl, "_blank", "noopener,noreferrer");
-          return [`Ephemeral session token issued for ${ch.chamberId}.`, "ok"];
+          return [`${ch.chamberId} opens in a new tab.`, "ok"];
         },
-        failed: "Unable to authorise chamber"
+        failed: "The chamber was not opened"
       }));
+    }
+    if (ch.status === "Running" && hasPerm("chambers:launch")) {
+      const button = chamberButton(ch, {
+        action: "extend", label: "+15 Minutes", busy: "Adding…", style: "btn-secondary", testId: "extend-chamber-btn",
+        body: () => ({ minutes: 15 }),
+        done: (extended) => [`${ch.chamberId} runs until ${formatMinute(extended.expiresAtUtc)}.`, "ok"],
+        failed: "It has no more time"
+      });
+      buttons.push(button);
     }
     if (ch.status === "Running" && hasPerm("chambers:quarantine")) {
       buttons.push(chamberButton(ch, {
-        action: "quarantine", label: "Quarantine", busy: "Quarantining...", style: "btn-warn", testId: "quarantine-chamber-btn",
+        action: "quarantine", label: "Quarantine", busy: "Quarantining…", style: "btn-warn", testId: "quarantine-chamber-btn",
         body: () => ({
-          reason: (el("quarantineReasonInput")?.value || "").trim() || "Administrator quarantined workspace from SOC Console",
+          reason: (el("quarantineReasonInput")?.value || "").trim() || null,
           terminateUpstreamSession: false
         }),
-        done: (held) => [`Workspace ${ch.chamberId} quarantined. ${held.quarantineWarning || "Analyst access is locked."}`, held.quarantineWarning ? "danger" : "warn"],
-        failed: "Failed to quarantine workspace"
+        done: (held) => [`${ch.chamberId} is quarantined. ${held.quarantineWarning || "Nobody can open it now."}`, held.quarantineWarning ? "danger" : "warn"],
+        failed: "The chamber was not quarantined"
       }));
     }
     if (ch.status === "Quarantined" && hasPerm("chambers:quarantine")) {
       buttons.push(chamberButton(ch, {
-        action: "release", label: "Release", busy: "Releasing...", style: "btn-secondary", testId: "release-chamber-btn",
-        body: () => ({ reason: "Administrator released workspace from SOC Console" }),
-        done: () => [`Workspace ${ch.chamberId} released back to Running.`, "ok"],
-        failed: "Failed to release workspace"
+        action: "release", label: "Release", busy: "Releasing…", style: "btn-secondary", testId: "release-chamber-btn",
+        body: () => ({ reason: null }),
+        done: () => [`${ch.chamberId} is released and runs again.`, "ok"],
+        failed: "The chamber was not released"
       }));
     }
     if (["Provisioning", "Running", "Quarantined"].includes(ch.status) && hasPerm("chambers:burn")) {
       buttons.push(chamberButton(ch, {
-        action: "burn", label: "Burn Life", busy: "Burning...", style: "btn-danger", testId: "burn-chamber-btn",
-        body: () => ({ reason: ch.status === "Quarantined" ? "Administrator burned quarantined workspace" : "Analyst burned life from SOC Console" }),
-        done: () => [`Chamber ${ch.chamberId} burned and disposed.`, "ok"],
-        failed: "Failed to burn chamber"
+        action: "burn", label: "Burn Life", busy: "Burning…", style: "btn-danger", testId: "burn-chamber-btn",
+        body: () => ({ reason: null }),
+        done: () => [`${ch.chamberId} is burned.`, "ok"],
+        failed: "The chamber was not burned",
+        ask: ch.status === "Quarantined" || !isMine(ch)
       }));
     }
     return buttons;
+  }
+
+  /** Burning cannot be undone, so nobody ends the work of somebody else with one click. */
+  function createBurnQuestion(ch, burnButton) {
+    const tr = document.createElement("tr");
+    tr.dataset.confirm = "";
+    const td = tr.insertCell();
+    td.colSpan = 5;
+    const facts = [
+      `${isMine(ch) ? "You have" : `${ch.createdBy} has`} started this chamber.`,
+      ch.status === "Quarantined" && `${ch.quarantinedBy || "An administrator"} wants to keep it: \u201C${ch.quarantineReason}\u201D.`,
+      "Everything in its browser is lost."
+    ];
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    const cancel = createButton("Cancel", "btn-secondary", () => {
+      chamberToBurn = null;
+      renderChambersTable();
+      el("chambersBody").querySelector(`[data-chamber="${ch.chamberId}"] [data-testid="burn-chamber-btn"]`)?.focus();
+    });
+    actions.append(createButton("Burn It", "btn-danger", burnButton.run, "burn-confirm-btn"), cancel);
+    td.append(createParagraph(facts.filter(Boolean).join(" "), ""), actions);
+    return tr;
+  }
+
+  function describeLife(ch) {
+    const minutes = (from, to) => Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000));
+    if (ch.status === "Burned" && ch.burnedAtUtc) return [formatMinute(ch.burnedAtUtc).replace(" UTC", ""), `after ${minutes(ch.createdAtUtc, ch.burnedAtUtc)} min`];
+    return [formatMinute(ch.status === "Failed" ? ch.burnedAtUtc || ch.createdAtUtc : ch.expiresAtUtc).replace(" UTC", ""), ""];
   }
 
   function renderChambersTable() {
@@ -3394,15 +3461,21 @@
       ? cachedChambers
       : cachedChambers.filter((ch) => ch.status === statusFilter);
 
+    // The rows are drawn again on every refresh. Neither the keyboard nor the mouse may end up on another one.
+    const focused = document.activeElement?.closest?.("#chambersBody") ? document.activeElement : null;
+    const focusedRow = focused?.closest("tr")?.dataset.chamber;
+    const before = [...tbody.querySelectorAll("[data-chamber]")].map((row) => row.dataset.chamber);
+    if (tbody.matches(":hover") && before.some((id, i) => visible[i]?.chamberId !== id)) chambersMovedAt = performance.now();
+
     tbody.replaceChildren();
     if (!visible.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 7;
+      td.colSpan = 5;
       td.className = "muted";
       td.textContent = cachedChambers.length
-        ? "No detonation chambers match the selected status filter."
-        : "No detonation chambers provisioned yet.";
+        ? "No chamber has this status."
+        : "No chamber has been started yet.";
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -3410,48 +3483,49 @@
 
     for (const ch of visible) {
       const tr = document.createElement("tr");
+      tr.dataset.chamber = ch.chamberId;
 
       const idTd = document.createElement("td");
-      idTd.className = "mono";
-      idTd.textContent = ch.chamberId;
-
-      const profileTd = document.createElement("td");
-      profileTd.textContent = ch.browserProfile;
+      idTd.append(Object.assign(document.createElement("span"), { className: "mono", textContent: ch.chamberId }), createCellNote(ch.browserProfile));
+      // Only the older backend has ports, and a firewall has to let them through
+      if (ch.allocatedUdpStart > 0) idTd.appendChild(createCellNote(`UDP ${ch.allocatedUdpStart}–${ch.allocatedUdpEnd}`));
 
       const targetTd = document.createElement("td");
-      targetTd.className = ch.targetUrl || ch.sampleSha256 ? "mono" : "muted";
-      targetTd.textContent = ch.targetUrl || ch.sampleSha256 || "Blank browser";
-      if (ch.status === "Quarantined" && ch.quarantineReason) {
-        const qNote = document.createElement("span");
-        qNote.className = "quarantine-note";
-        qNote.textContent = `Quarantined: ${ch.quarantineReason}${ch.quarantinedBy ? ` (${ch.quarantinedBy})` : ""}`;
-        targetTd.appendChild(qNote);
-        if (ch.quarantineWarning) {
-          const warning = document.createElement("span");
-          warning.className = "quarantine-note quarantine-warning";
-          warning.textContent = ch.quarantineWarning;
-          targetTd.appendChild(warning);
-        }
+      targetTd.appendChild(Object.assign(document.createElement("span"), {
+        className: ch.targetUrl || ch.sampleSha256 ? "chamber-target mono" : "muted",
+        textContent: ch.targetUrl ? defang(ch.targetUrl) : ch.sampleSha256 || "Blank browser",
+        title: ch.targetUrl ? defang(ch.targetUrl) : ""
+      }));
+      if (ch.caseId !== WITHOUT_CASE) {
+        const link = createButton(ch.caseId, "btn-link chamber-case", () => openCaseDrawer(ch.caseId));
+        targetTd.appendChild(link);
       }
+
+      const whoTd = document.createElement("td");
+      whoTd.append(ch.createdBy);
+      const others = (ch.openedBy || []).map((o) => o.person).filter((person) => person.toLowerCase() !== ch.createdBy.toLowerCase());
+      if (ch.openedBy) whoTd.appendChild(createCellNote(!ch.openedBy.length ? "Nobody has opened it" : others.length ? `Opened by ${others.length < ch.openedBy.length ? "them and " : ""}${others.join(", ")}` : "Opened by them"));
 
       const statusTd = document.createElement("td");
+      const [time, note] = describeLife(ch);
       statusTd.appendChild(renderStatusBadge(ch.status));
-
-      // Only the older backend has ports, and a firewall has to let them through
-      if (ch.allocatedUdpStart > 0) profileTd.appendChild(createCellNote(`UDP ${ch.allocatedUdpStart}–${ch.allocatedUdpEnd}`));
-
-      const expTd = document.createElement("td");
-      expTd.className = "col-time";
-      expTd.title = ch.expiresAtUtc || "";
-      expTd.textContent = formatUtcTimestamp(ch.expiresAtUtc).replace(/ UTC$/, "");
-      if (ch.status === "Running" || ch.status === "Quarantined") {
-        const sub = document.createElement("span");
-        sub.className = "ttl-sub";
-        sub.textContent = ch.status === "Quarantined"
-          ? "Locked, and then destroyed"
-          : formatRemainingTtl(ch.expiresAtUtc);
-        expTd.appendChild(sub);
+      if (ch.status === "Running") {
+        const left = document.createElement("span");
+        left.className = "ttl-sub";
+        left.dataset.until = ch.expiresAtUtc;
+        left.title = `Until ${time} UTC`;
+        statusTd.appendChild(left);
+      } else {
+        statusTd.appendChild(createCellNote(ch.status === "Quarantined" ? `Until ${time} UTC` : `${time} UTC${note && `, ${note}`}`));
       }
+      if (ch.status === "Quarantined" && ch.quarantineReason) statusTd.appendChild(createCellNote(`\u201C${ch.quarantineReason}\u201D${ch.quarantinedBy ? `, ${ch.quarantinedBy}` : ""}`));
+      if (ch.status === "Quarantined" && ch.quarantineWarning) {
+        const warning = document.createElement("span");
+        warning.className = "quarantine-note quarantine-warning";
+        warning.textContent = ch.quarantineWarning;
+        statusTd.appendChild(warning);
+      }
+      if (["Burned", "Failed"].includes(ch.status)) statusTd.appendChild(createCellNote([ch.burnReason, ch.status === "Burned" && ch.burnedBy && `by ${ch.burnedBy}`].filter(Boolean).join(", ")));
 
       const actionTd = document.createElement("td");
       const actions = buildChamberActions(ch);
@@ -3462,16 +3536,37 @@
         actionTd.appendChild(group);
       } else {
         actionTd.className = "muted";
-        actionTd.textContent = {
-          Provisioning: "Starting…",
-          Running: "Read-only",
-          Quarantined: "Quarantined (Admin Hold)",
-          Terminating: "Ending the session…"
-        }[ch.status] || ch.burnReason || "Burned";
+        actionTd.textContent = { Provisioning: "Starting…", Running: "Read-only", Quarantined: "Quarantined (Admin Hold)", Terminating: "Ending the session…" }[ch.status] || "";
       }
 
-      tr.append(idTd, profileTd, targetTd, statusTd, expTd, actionTd);
+      tr.append(idTd, targetTd, whoTd, statusTd, actionTd);
       tbody.appendChild(tr);
+      const burnButton = actions.find((button) => button.dataset.testid === "burn-chamber-btn");
+      if (chamberToBurn === ch.chamberId && burnButton) tbody.appendChild(createBurnQuestion(ch, burnButton));
+    }
+    refreshCountdowns();
+    if (focused && !document.activeElement?.closest?.("#chambersBody")) {
+      const row = focusedRow ? tbody.querySelector(`[data-chamber="${focusedRow}"]`) : tbody.querySelector("[data-confirm]");
+      const same = focused.dataset.testid ? row?.querySelector(`[data-testid="${focused.dataset.testid}"]`) : [...row?.querySelectorAll("button") || []].find((button) => button.textContent === focused.textContent);
+      (same || row?.querySelector("button"))?.focus({ preventScroll: true });
+    }
+  }
+
+  /** The time that is left goes on between two refreshes, and somebody who works in a chamber should not lose it unawares. */
+  function refreshCountdowns() {
+    const soon = 120_000;
+    for (const node of document.querySelectorAll("[data-until]")) {
+      node.textContent = formatRemainingTtl(node.dataset.until);
+      node.classList.toggle("is-soon", Date.parse(node.dataset.until) - Date.now() < soon);
+    }
+    if (!currentPrincipal) return;
+    const me = currentPrincipal.email.toLowerCase();
+    for (const ch of cachedChambers) {
+      const left = Date.parse(ch.expiresAtUtc) - Date.now();
+      if (ch.status !== "Running" || left <= 0 || left >= soon || warnedChambers.has(ch.chamberId + ch.expiresAtUtc)) continue;
+      if (!isMine(ch) && !(ch.openedBy || []).some((o) => o.person.toLowerCase() === me)) continue;
+      warnedChambers.add(ch.chamberId + ch.expiresAtUtc);
+      showToast(`${ch.chamberId} ends in ${formatRemainingTtl(ch.expiresAtUtc).replace(" remaining", "")}. Give it more time under Detonation chambers.`, "warn");
     }
   }
 
@@ -4933,19 +5028,19 @@
     const browserProfile = el("standaloneProfile")?.value || "Firefox";
     const ttlMinutes = Number(el("standaloneTtl")?.value) || 15;
 
-    if (btn) btn.disabled = true;
+    if (btn) [btn.disabled, btn.textContent] = [true, "Starting…"];
     try {
       const created = await apiFetch("/api/v1/chambers/launch", {
         method: "POST",
         body: JSON.stringify({ caseId, targetUrl, browserProfile, ttlMinutes })
       });
-      showToast(`Chamber ${created.chamberId} provisioned (${created.browserProfile}).`, "ok");
+      showToast(`${created.chamberId} is ready (${created.browserProfile}).`, "ok");
       setVisible("standaloneChamberFormWrap", false);
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
-      showToast(`Chamber provisioning failed: ${err.message}`, "danger");
+      showToast(`The chamber was not started: ${err.message}`, "danger");
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) [btn.disabled, btn.textContent] = [false, "Launch"];
     }
   });
 
@@ -5287,8 +5382,9 @@
     loadHealth(true);
     if (hasPerm("cases:read")) loadCases();
     if (hasPerm("admin:system")) loadSystem();
-    if (hasPerm("chambers:read") && !el("chambersBody").contains(document.activeElement)) loadChambers();
+    if (hasPerm("chambers:read")) loadChambers();
   }, REFRESH_INTERVAL_MS);
+  window.setInterval(refreshCountdowns, 1000);
 
   loadAuthStatus();
 })();

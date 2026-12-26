@@ -649,6 +649,30 @@ public sealed class DocumentedBehaviourTests
         }
     }
 
+    /// <summary>Nobody should have to start again because the time ran out in the middle of a page.</summary>
+    [Fact]
+    public async Task ChamberCanGetMoreTime_AsLongAsItRuns()
+    {
+        using var factory = new ApiFactory();
+        using var ana = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        using var launch = await ana.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null, NekoBrowserProfile.Firefox, 10), NineLivesJsonContext.Default.LaunchChamberRequest);
+        var chamber = (await launch.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!;
+        async Task<(HttpStatusCode Status, double Minutes)> ExtendAsync(HttpClient client, int? minutes)
+        {
+            using var response = await client.PostAsJsonAsync($"/api/v1/chambers/{chamber.ChamberId}/extend", new ExtendChamberRequest(minutes), NineLivesJsonContext.Default.ExtendChamberRequest);
+            var stored = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetChamberAsync(chamber.ChamberId))!;
+            return (response.StatusCode, Math.Round((stored.ExpiresAtUtc - chamber.CreatedAtUtc).TotalMinutes));
+        }
+
+        Assert.Equal((HttpStatusCode.OK, 25), await ExtendAsync(ana, null));
+        Assert.Equal((HttpStatusCode.Forbidden, 25), await ExtendAsync(analyst, 5));
+        Assert.Equal((HttpStatusCode.OK, 60), await ExtendAsync(ana, 500));
+        using var burned = await ana.PostAsync($"/api/v1/chambers/{chamber.ChamberId}/burn", null);
+        Assert.Equal(HttpStatusCode.Conflict, (await ExtendAsync(ana, 5)).Status);
+        Assert.Equal(2, (await EntriesAsync(factory, "chamber.extend", 2)).Count);
+    }
+
     [Theory]
     [InlineData("https://1.1.1.1/a https://1.1.1.1/b", "These are several links.")]
     [InlineData("hxxps://1[.]1[.]1[.]1/a, hxxps://1[.]1[.]1[.]1/b", "These are several links.")]

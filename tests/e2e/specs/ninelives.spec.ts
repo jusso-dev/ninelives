@@ -977,7 +977,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(row).toContainText('Running');
     await expect(row.getByTestId('open-chamber-btn')).toBeVisible();
 
-    await row.getByTestId('burn-chamber-btn').click();
+    // It is the chamber of somebody else, so one click only asks. The list does not take one while it is moving.
+    await expect(async () => {
+      await row.getByTestId('burn-chamber-btn').click();
+      await expect(page.getByTestId('chambers-body')).toContainText('has started this chamber. Everything in its browser is lost.', { timeout: 500 });
+    }).toPass();
+    await expect(row).toContainText('Running');
+    await page.getByTestId('burn-confirm-btn').click();
     await expect(row).toContainText('Burned');
     await expect(page.getByTestId('audit-body')).toContainText('chamber.quarantine');
   });
@@ -1742,7 +1748,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     for (const chamber of chambers) {
       const row = page.getByTestId('chambers-body').locator('tr', { hasText: chamber });
       await expect(row).toContainText('Quarantined');
-      await row.getByTestId('burn-chamber-btn').click();
+      // They are on hold, so one click is not enough
+      await expect(async () => {
+        await row.getByTestId('burn-chamber-btn').click();
+        await expect(page.getByTestId('burn-confirm-btn')).toBeVisible({ timeout: 500 });
+      }).toPass();
+      await page.getByTestId('burn-confirm-btn').click();
       await expect(row).toContainText('Burned');
     }
   });

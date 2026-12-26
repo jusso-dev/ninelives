@@ -393,6 +393,39 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         await NoteAsync(chamber, actor, "Opened").ConfigureAwait(false);
     }
 
+    public async Task<DetonationChamber?> ExtendChamberAsync(string chamberId, int minutes, AuditActor actor, CancellationToken ct = default)
+    {
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
+        if (await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false) is not { } chamber)
+        {
+            return null;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (chamber.Status != ChamberStatus.Running || chamber.ExpiresAtUtc <= now)
+        {
+            throw new InvalidOperationException("Only a running chamber can get more time.");
+        }
+
+        var maxMinutes = Math.Max(1, Limits.MaxMinutes);
+        var latest = now.AddMinutes(maxMinutes);
+        var end = chamber.ExpiresAtUtc.AddMinutes(Math.Clamp(minutes, 1, maxMinutes)) is var wanted && wanted < latest ? wanted : latest;
+        if (end <= chamber.ExpiresAtUtc)
+        {
+            throw new InvalidOperationException($"It already has the longest time, which is {maxMinutes.ToString(CultureInfo.InvariantCulture)} minutes from now.");
+        }
+
+        var previous = chamber.ExpiresAtUtc;
+        chamber = chamber with { ExpiresAtUtc = end };
+        await SaveAsync(chamber).ConfigureAwait(false);
+        await AuditAsync(actor, "chamber.extend", chamber, "Success", new()
+        {
+            ["previousExpiresAtUtc"] = previous.ToString("O", CultureInfo.InvariantCulture),
+            ["expiresAtUtc"] = end.ToString("O", CultureInfo.InvariantCulture)
+        }).ConfigureAwait(false);
+        return chamber;
+    }
+
     [GeneratedRegex(@"\s\S*://")]
     private static partial Regex HasSecondLink();
 
@@ -825,6 +858,9 @@ public sealed class ChamberOrchestrators(ChamberOrchestrator current, ChamberOrc
 
     public async Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default) =>
         await (await FindAsync(chamberId, ct).ConfigureAwait(false)).RecordOpeningAsync(chamberId, actor, ct).ConfigureAwait(false);
+
+    public async Task<DetonationChamber?> ExtendChamberAsync(string chamberId, int minutes, AuditActor actor, CancellationToken ct = default) =>
+        await (await FindAsync(chamberId, ct).ConfigureAwait(false)).ExtendChamberAsync(chamberId, minutes, actor, ct).ConfigureAwait(false);
 
     public Task<string?> GetRoomPasswordAsync(DetonationChamber chamber, CancellationToken ct = default) =>
         (other.Owns(chamber) ? other : current).GetRoomPasswordAsync(chamber, ct);

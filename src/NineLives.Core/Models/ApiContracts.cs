@@ -28,6 +28,9 @@ public sealed record BurnChamberRequest(
     string? Reason);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ExtendChamberRequest(int? Minutes = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record QuarantineChamberRequest(
     string? Reason = null,
     bool TerminateUpstreamSession = false);
