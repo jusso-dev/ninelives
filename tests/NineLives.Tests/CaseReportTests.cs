@@ -136,6 +136,7 @@ public sealed class CaseReportTests
     [InlineData("I clicked it and\n entered my password. ", "\u201CI clicked it and entered my password\u201D. If you have entered a password, change it now")]
     [InlineData("Is https://garden-club.example/a real?", "\u201CIs hxxps://garden-club[.]example/a real?\u201D.")]
     [InlineData(" \n\u200B", null)]
+    [InlineData(" ... ", null)]
     public void Reply_DoesNotAskWhatTheReporterHasWritten(string message, string? expected)
     {
         var reported = Reported(CaseClassification.TruePositive);

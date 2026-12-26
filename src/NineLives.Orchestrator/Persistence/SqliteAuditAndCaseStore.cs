@@ -1690,9 +1690,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             UNION ALL
             SELECT v.case_id, {samePage}, v.value, v.shown
             FROM json_each($pages) p
-            JOIN case_values v ON v.value >= p.value AND v.value < p.value || char(1114111)
+            JOIN case_values v ON v.value = p.value OR (v.value >= p.value || '?' AND v.value < p.value || '@') OR (v.value >= p.value || '#' AND v.value < p.value || '$')
             WHERE v.case_id <> $case_id AND v.kind = {CaseIndex.Indicator}
-              AND substr(v.value, length(p.value) + 1, 1) IN ('', '?', '#')
               AND v.value NOT IN (SELECT value FROM json_each($indicators))
             """;
         void AddParameters(SqliteCommand command)
@@ -1711,7 +1710,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         cmd.CommandText = $"""
             SELECT v.case_id, v.kind, v.value, v.shown, c.updated_at_utc
             FROM ({matching}) v JOIN cases c ON c.case_id = v.case_id
-            ORDER BY v.kind DESC, c.updated_at_utc DESC LIMIT {maxMatches};
+            ORDER BY CASE v.kind WHEN {CaseIndex.File} THEN 0 WHEN {CaseIndex.Sender} THEN 1 WHEN {CaseIndex.Indicator} THEN 2 ELSE 3 END, c.updated_at_utc DESC LIMIT {maxMatches};
             """;
         AddParameters(cmd);
 
@@ -1763,19 +1762,23 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         foreach (var (id, other) in ranked.Take(maxCases))
         {
             await using var details = connection.CreateCommand();
+            // The index does not say which subject belongs to which sender when a case has several emails
             details.CommandText = """
-                SELECT json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'), verdict, updated_at_utc, json_extract(payload_json, '$.resolution.comment')
-                FROM cases WHERE case_id = $case_id;
+                SELECT json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'), verdict, updated_at_utc, json_extract(payload_json, '$.resolution.comment'),
+                       EXISTS (SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a JOIN json_each($emails) e
+                               ON json_extract(a.value, '$.email.from') = json_extract(e.value, '$[0]') COLLATE NOCASE AND json_extract(a.value, '$.email.subject') = json_extract(e.value, '$[1]') COLLATE NOCASE)
+                FROM cases WHERE case_id = $related_id;
                 """;
-            details.Parameters.AddWithValue("$case_id", id);
+            AddParameters(details);
+            details.Parameters.AddWithValue("$related_id", id);
             await using var reader = await details.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            if (await reader.ReadAsync(ct).ConfigureAwait(false) && (reader.GetBoolean(6) || other.Files.Count + other.Indicators.Count + other.Pages.Count > 0))
             {
                 cases.Add(new RelatedCase(
                     id, reader.GetString(0), Enum.Parse<CaseStatus>(reader.GetString(1)), reader.IsDBNull(2) ? null : Enum.Parse<CaseClassification>(reader.GetString(2)),
                     Enum.Parse<ThreatVerdict>(reader.GetString(3)), DateTimeOffset.ParseExact(reader.GetString(4), "O", CultureInfo.InvariantCulture),
                     [.. other.Files.Take(maxShared)], [.. other.Indicators.OrderBy(i => i.Contains("://", StringComparison.Ordinal) ? 0 : 1).Take(maxShared)], other.Files.Count + other.Indicators.Count,
-                    sameEmail.Contains(id), [.. other.Pages.Take(maxShared)], reader.IsDBNull(5) ? null : reader.GetString(5)));
+                    reader.GetBoolean(6), [.. other.Pages.Take(maxShared)], reader.IsDBNull(5) ? null : reader.GetString(5)));
             }
         }
 

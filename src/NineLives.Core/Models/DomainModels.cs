@@ -570,6 +570,18 @@ public sealed record InvestigationCase(
     [JsonIgnore]
     public bool IsFoundHarmless => Resolution?.Classification is CaseClassification.FalsePositive or CaseClassification.BenignPositive;
 
+    /// <summary>
+    /// When a person first worked on a case from a version that did not store it. Without this, a note on an old case would
+    /// count as the first look after weeks.
+    /// </summary>
+    public DateTimeOffset? FindEarlierLook()
+    {
+        const string automation = "@automation.ninelives.local";
+        string[] work = ["Started the investigation", "Returned the case", "Reopened the case", "Closed as ", "Added a note", "Changed severity"];
+        return (Activity ?? []).FirstOrDefault(a => !a.Actor.EndsWith(automation, StringComparison.OrdinalIgnoreCase) &&
+            (work.Any(w => a.Summary.StartsWith(w, StringComparison.Ordinal)) || a.Summary.Equals($"Assigned to {a.Actor}", StringComparison.OrdinalIgnoreCase)))?.AtUtc;
+    }
+
     public InvestigationCase WithActivity(string actor, string summary, string? comment = null) => this with
     {
         Activity = [.. Activity ?? [], new CaseActivity(DateTimeOffset.UtcNow, actor, summary, comment)]

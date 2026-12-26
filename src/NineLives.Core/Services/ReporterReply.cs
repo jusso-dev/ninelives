@@ -54,7 +54,7 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
         var words = string.Join(' ', CaseExplainer.DefangText(CaseExplainer.WithoutInvisible(message ?? string.Empty)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (words.Length <= maxLength)
         {
-            return words.Length == 0 ? null : words.TrimEnd('.');
+            return words.TrimEnd('.') is { Length: > 0 } said ? said : null;
         }
 
         var end = words.LastIndexOf(' ', maxLength);

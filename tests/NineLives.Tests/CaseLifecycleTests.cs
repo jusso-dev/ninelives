@@ -523,7 +523,7 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(longer, Assert.Single((await GetRelatedAsync(client, await ReceiveAsync("bo@mail.example", longSubject, "six.example"))).Cases).CaseId);
     }
 
-    /// <summary>Phishing links have a parameter for each reader, and forms on a shared platform have nothing else in common.</summary>
+    /// <summary>Phishing links have a parameter for each reader. On a shared platform, the parameter says whose page it is.</summary>
     [Theory]
     [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Ab?for=bo", true, true)]
     [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Ab#bo", true, true)]
@@ -531,7 +531,8 @@ public sealed class CaseLifecycleTests : IDisposable
     [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/aB?for=bo", true, false)]
     [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Abc?for=bo", true, false)]
     [InlineData("https://files.garden-club.org/?for=ana", "https://files.garden-club.org/?for=bo", true, false)]
-    [InlineData("https://docs.google.com/forms/d/e/1FAIpQLSdK3jX/viewform?a=ana", "https://docs.google.com/forms/d/e/1FAIpQLSdK3jX/viewform?a=bo", true, true)]
+    [InlineData("https://docs.google.com/forms/d/e/1FAIpQLSdK3jX/viewform?a=ana", "https://docs.google.com/forms/d/e/1FAIpQLSdK3jX/viewform?a=bo", false, false)]
+    [InlineData("https://forms.office.com/Pages/ResponsePage.aspx?id=ana", "https://forms.office.com/Pages/ResponsePage.aspx?id=bo", false, false)]
     [InlineData("https://www.google.com/url?q=ana", "https://www.google.com/url?q=bo", false, false)]
     public async Task RelatedCases_CanHaveALinkWithOtherParameters(string link, string otherLink, bool isRelated, bool isSamePage)
     {
@@ -542,6 +543,58 @@ public sealed class CaseLifecycleTests : IDisposable
 
         Assert.Equal(isRelated, related.Cases.Count == 1);
         Assert.Equal(isSamePage ? [otherLink] : [], related.Cases.SelectMany(c => c.SamePages));
+    }
+
+    /// <summary>A case can have several emails, and the sender of one with the subject of another is no email that was in it.</summary>
+    [Fact]
+    public async Task RelatedCases_DoNotMixTheEmailsOfACase()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        static StaticArtifactAnalysisResult Email(string from, string subject) => new($"{from}.eml", 10, "", "", "", "Email", 4, false, [], [], [], 0, ThreatVerdict.Unknown, DateTimeOffset.UtcNow, new EmailSummary(from, null, subject, ""));
+        await Store.SaveCaseAsync(NewCase("both", "Both", ThreatVerdict.Unknown, "one.example.org", null) with { ArtifactAnalyses = [Email("anna@mail.example", "Plan"), Email("bo@mail.example", "Bill")] });
+        await Store.SaveCaseAsync(NewCase("mixed", "Mixed", ThreatVerdict.Unknown, "two.example.org", null) with { ArtifactAnalyses = [Email("anna@mail.example", "Bill")] });
+        await Store.SaveCaseAsync(NewCase("same", "Same", ThreatVerdict.Unknown, "three.example.org", null) with { ArtifactAnalyses = [Email("Bo@mail.example", "bill")] });
+
+        Assert.Empty((await GetRelatedAsync(client, "mixed")).Cases);
+        Assert.Equal("both", Assert.Single((await GetRelatedAsync(client, "same")).Cases).CaseId);
+    }
+
+    /// <summary>The cases of an older version do not have the time of the first look, but their history has it.</summary>
+    [Fact]
+    public async Task FirstLook_OfAnOldCase_ComesFromItsHistory()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var created = DateTimeOffset.UtcNow.AddDays(-21);
+        async Task<DateTimeOffset?> LookAsync(string id, params CaseActivity[] activity)
+        {
+            await Store.SaveCaseAsync(NewCase(id, id, ThreatVerdict.Unknown, $"{id}.example.org", null) with { CreatedAtUtc = created, Activity = activity });
+            await PatchAsync(client, id, new(Comment: "Late"));
+            return (await Store.GetCaseAsync(id))!.FirstLookUtc;
+        }
+
+        Assert.Equal(created.AddHours(2), await LookAsync(
+            "old", new(created, "soar@automation.ninelives.local", "Added a note"), new(created.AddHours(1), "lead@corp.local", "Assigned to tom@corp.local"), new(created.AddHours(2), "tom@corp.local", "Closed as TruePositive")));
+        Assert.Equal(created.AddHours(1), await LookAsync("taken", new CaseActivity(created.AddHours(1), "tom@corp.local", "Assigned to Tom@corp.local")));
+        Assert.InRange((await LookAsync("new", new CaseActivity(created, "soar@automation.ninelives.local", "Finished automated triage")))!.Value, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>An outsider can send an email with hundreds of links in which each one begins like the next.</summary>
+    [Fact]
+    public async Task RelatedCases_AreNotSlowedDownByLinksThatContainEachOther()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        IReadOnlyList<ExtractedIoc> links = [.. Enumerable.Range(1, 500).Select(i => new ExtractedIoc(IocType.Url, $"https://files.garden-club.org/{new string('a', i)}", ""))];
+        for (var i = 0; i < 60; i++)
+        {
+            await Store.SaveCaseAsync(NewCase($"wave{i}", "Wave", ThreatVerdict.Unknown, "x.example.org", null) with { ExtractedIocs = [.. links.Select(l => l with { Value = $"{l.Value}{i}" })] });
+        }
+
+        await Store.SaveCaseAsync(NewCase("new", "New", ThreatVerdict.Unknown, "x.example.org", null) with { ExtractedIocs = links });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var related = await GetRelatedAsync(client, "new");
+
+        Assert.Equal(0, related.Total);
+        Assert.InRange(watch.Elapsed.TotalSeconds, 0, 2);
     }
 
     private static async Task<RelatedCases> GetRelatedAsync(HttpClient client, string id) =>

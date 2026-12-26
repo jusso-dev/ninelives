@@ -245,13 +245,8 @@ public static partial class NineLivesEndpoints
                 [.. indicators.Select(IndicatorComparer.PageOf).OfType<string>().Where(IsOnePage).Distinct(IndicatorComparer.Instance)],
                 ct));
 
-            // "google.com/url?q=" leads anywhere, while the path of a form or a shared document names it
-            bool IsOnePage(string page)
-            {
-                const int minPathOnPlatform = 20;
-                return Uri.TryCreate(page, UriKind.Absolute, out var uri)
-                    && (uri.AbsolutePath.Length >= minPathOnPlatform || indicatorPolicy.GetRefusal(new ExtractedIoc(IocType.Domain, uri.Host, uri.Host)) is null);
-            }
+            // On a platform, only the parameters say whose form or document it is: "forms.office.com/Pages/ResponsePage.aspx?id="
+            bool IsOnePage(string page) => Uri.TryCreate(page, UriKind.Absolute, out var uri) && indicatorPolicy.GetRefusal(new ExtractedIoc(IocType.Domain, uri.SafeHost(), uri.SafeHost())) is null;
         });
 
         // For a file that should never have been uploaded, or a person who asks for it

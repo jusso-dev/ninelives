@@ -548,7 +548,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         // A playbook that assigns a case has not looked at it
         InvestigationCase Looked(InvestigationCase before, InvestigationCase after) =>
-            ReferenceEquals(before, after) || before.FirstLookUtc is not null || principal.AuthMethod == "ApiKey" || listed is not null ? after : after with { FirstLookUtc = DateTimeOffset.UtcNow };
+            ReferenceEquals(before, after) || before.FirstLookUtc is not null || principal.AuthMethod == "ApiKey" || listed is not null ? after : after with { FirstLookUtc = before.FindEarlierLook() ?? DateTimeOffset.UtcNow };
 
         InvestigationCase Change(InvestigationCase current)
         {
@@ -583,7 +583,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             {
                 changes["severity"] = severity;
                 changes["previousSeverity"] = current.Severity;
-                next = (next with { Severity = severity, IsSeverityChosen = true })
+                next = (next with { Severity = severity, IsSeverityChosen = principal.AuthMethod == "ApiKey" ? null : true })
                     .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
             }
 

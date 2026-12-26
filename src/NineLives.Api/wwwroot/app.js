@@ -499,7 +499,10 @@
   const findRelated = (caseId) => apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/related`);
 
   /** A hacked site has harmless pages too, so the same site or address is not enough. */
-  const isSameThing = (other) => other.sharedFiles.length || other.hasSameEmail || other.samePages.length || other.sharedIndicators.some((value) => /^https?:/i.test(value));
+  const isSameThing = (other) => other.sharedFiles.length || other.sharedIndicators.some((value) => /^https?:/i.test(value));
+
+  /** An outsider writes the sender and the subject, and what follows the "?". That may warn an analyst, but never reassure. */
+  const isLikeThreat = (other) => other.classification === "TruePositive" && !isSameThing(other) && (other.hasSameEmail || other.samePages.length);
 
   /** What a colleague has already found out about the same link or file counts for more than a verdict of the machine. */
   async function showSeenBefore(containerId, caseId) {
@@ -508,14 +511,16 @@
     card.dataset.caseId = caseId;
     const { cases } = await findRelated(caseId).catch(() => ({ cases: [] }));
     const confirmed = cases.filter((other) => other.classification === "TruePositive");
-    const other = confirmed.find(isSameThing) || cases.find((c) => c.sharedFiles.length || c.hasSameEmail) || confirmed[0];
+    const other = confirmed.find(isSameThing) || confirmed.find(isLikeThreat) || cases.find((c) => c.sharedFiles.length) || confirmed[0];
     const summary = card.querySelector(".verdict-meta");
 
     // The next result can be there already
     if (!other || !summary || card.dataset.caseId !== caseId) return;
     const text = other.classification === "TruePositive"
-      ? (isSameThing(other) ? "Confirmed as a true positive before: " : "A confirmed case has the same site or address: ")
-      : `The same ${other.sharedFiles.length ? "file" : "email"} is in another case${other.classification ? `, closed as ${classificationName(other.classification)}` : ""}: `;
+      ? (isSameThing(other) ? "Confirmed as a true positive before: "
+        : isLikeThreat(other) ? `A true positive had ${other.hasSameEmail ? "the same sender and subject" : "a link to the same page"}: `
+          : "A confirmed case has the same site or address: ")
+      : `The same file is in another case${other.classification ? `, closed as ${classificationName(other.classification)}` : ""}: `;
     const notice = createParagraph("", "response-notice response-notice-warn seen-before");
     notice.dataset.testid = "seen-before";
     notice.append(text, createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)));
@@ -1590,7 +1595,7 @@
     const more = other.sharedCount - other.sharedFiles.length - other.sharedIndicators.length;
     const shared = [
       ...(other.sharedFiles.length ? [`Same file: ${other.sharedFiles.join(", ")}`] : []),
-      ...(other.hasSameEmail ? ["Same sender and subject"] : []),
+      ...(other.hasSameEmail ? ["Same sender and subject, which can be forged"] : []),
       ...(other.samePages.length ? [`Same page: ${other.samePages.slice(0, 1).map((value) => shorten(defang(value)))}`] : []),
       ...(other.sharedIndicators.length ? [`In both: ${other.sharedIndicators.map((value) => shorten(defang(value))).join(", ")}`] : []),
       ...(more > 0 ? [`${more} more`] : [])
@@ -1629,10 +1634,15 @@
     section.dataset.testid = "earlier-outcomes";
     findRelated(caseData.caseId).then(({ cases }) => {
       const closed = cases.filter((other) => other.classification && isSameThing(other));
-      if (!closed.length) return;
+      const similar = cases.filter(isLikeThreat);
+      if (!closed.length && !similar.length) return;
       const byOutcome = Object.keys(CLASSIFICATION_LABELS).map((name) => closed.filter((other) => other.classification === name)).filter((group) => group.length);
       const counts = byOutcome.map((group) => `${group.length} as ${classificationName(group[0].classification)}`);
-      section.append(createParagraph(`Already closed with the same file, link or email: ${counts.join(", ")}.`), createRelatedList(byOutcome.map(([first]) => first)));
+      const parts = [
+        closed.length && `Already closed with the same file or link: ${counts.join(", ")}.`,
+        similar.length && `${pluralise(similar.length, "true positive")} had a similar link, or the same sender and subject.`
+      ];
+      section.append(createParagraph(parts.filter(Boolean).join(" ")), createRelatedList([...byOutcome.map(([first]) => first), ...similar.slice(0, 1)]));
       section.classList.remove("hidden");
     }).catch(() => { /* The form works without it */ });
     return section;
