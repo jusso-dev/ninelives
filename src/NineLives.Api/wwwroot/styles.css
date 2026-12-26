@@ -900,6 +900,10 @@ body:has(.auth-shell:not(.hidden)) {
   white-space: nowrap;
 }
 
+.seen-before {
+  flex-basis: 100%;
+}
+
 .reporter-message {
   display: block;
   color: var(--color-warn);

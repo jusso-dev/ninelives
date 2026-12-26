@@ -437,6 +437,24 @@
     });
     const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
     showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
+    showSeenBefore(containerId, caseData.caseId);
+  }
+
+  /** What a colleague has already found out about the same link or file counts for more than a verdict of the machine. */
+  async function showSeenBefore(containerId, caseId) {
+    if (!hasPerm("cases:read")) return;
+    const card = el(containerId);
+    card.dataset.caseId = caseId;
+    const { cases } = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/related`).catch(() => ({ cases: [] }));
+    const confirmed = cases.find((other) => other.classification === "TruePositive");
+    const other = confirmed || cases.find((c) => c.sharedFiles.length);
+
+    // The next result can be there already
+    if (!other || card.dataset.caseId !== caseId) return;
+    const notice = createParagraph("", "response-notice response-notice-warn seen-before");
+    notice.dataset.testid = "seen-before";
+    notice.append(confirmed ? "Confirmed as a true positive before: " : "The same file is in another case: ", createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)));
+    card.querySelector(".verdict-meta").after(notice);
   }
 
   function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [] }) {
@@ -2498,7 +2516,7 @@
       }
 
       metaSection.appendChild(actionBar);
-      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildVerdictSection(caseData), buildRelatedSection(caseData));
+      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildRelatedSection(caseData), buildVerdictSection(caseData));
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {

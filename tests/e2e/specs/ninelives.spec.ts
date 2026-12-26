@@ -1374,6 +1374,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const table = readFileSync(await (await downloading).path(), 'utf8').trim().split('\r\n');
     expect(table).toHaveLength(4);
     expect(table[1]).toContain('Reported email: Your new plan');
+
+    // Whoever checks the same link later learns at once that somebody has confirmed it
+    await openWorkspace(page, 'analystFormsGrid');
+    await page.fill('#caseTitle', 'Link in a text message');
+    await page.fill('#rawInput', 'hxxps://garden-club[.]invalid/plan?for=ana');
+    await page.uncheck('#runPhishing');
+    await page.uncheck('#runCyberbro');
+    await page.click('#runTriageBtn');
+    await expect(page.locator('#triageSummaryCard').getByTestId('seen-before')).toHaveText('Confirmed as a true positive before: Reported email: Your new plan');
+    await page.locator('#sampleFile').setInputFiles({ name: 'invoice.html', mimeType: 'text/html', buffer: Buffer.from(form) });
+    await page.click('#analyzeArtifactBtn');
+    await expect(card.getByTestId('seen-before')).toHaveText('The same file is in another case: Suspicious file: invoice.html');
   });
 
   test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {
