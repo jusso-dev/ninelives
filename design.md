@@ -43,6 +43,15 @@ All colours are tokens in `styles.css`, in OKLCH.
 - A score without a verdict is a dash, because a zero reads as safe.
 - No gradients, glows, coloured stripes, or icons as decoration.
 
+### Light and dark
+
+`theme.js` sets `data-theme` on the page before it is drawn: as the system says, or as somebody has chosen in the account menu. Only the values of the tokens differ, so a new component works in both when it uses tokens and nothing else.
+
+- In the dark, `--color-accent` and `--color-danger` are lighter than the surface, and `--color-accent-ink` and `--color-danger-ink` on top of them are dark. Never write white on a filled button by hand.
+- The bar at the top stays darker than the page in both.
+- Paper is always white.
+- Journey 16 measures the contrast of every workspace in both.
+
 ## Type and space
 
 - System fonts, because the content policy allows no foreign server: `--font-sans`, and `--font-mono` for IDs, hashes, addresses and code only.

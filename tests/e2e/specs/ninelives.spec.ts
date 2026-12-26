@@ -1583,6 +1583,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
         return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
       });
       expect(problems, `accessibility problems in ${view}`).toEqual([]);
+
+      // The same with the dark colours. Only the contrast is different.
+      const faint = await page.evaluate(async () => {
+        const { axe } = window as unknown as { axe: { run(options: object): Promise<{ violations: { nodes: { target: string[]; failureSummary?: string }[] }[] }> } };
+        document.documentElement.dataset.theme = 'dark';
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const result = await axe.run({ runOnly: { type: 'rule', values: ['color-contrast'] } });
+        document.documentElement.dataset.theme = 'light';
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return result.violations.flatMap((v) => v.nodes.map((n) => `${n.target.join(' ')}: ${n.failureSummary?.match(/contrast of [\d.]+[^)]*\)/)?.[0] ?? ''}`));
+      });
+      expect(faint, `too little contrast in the dark in ${view}`).toEqual([]);
     };
     const title = 'Case for the keyboard';
     await audit('the overview');

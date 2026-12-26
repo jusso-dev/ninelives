@@ -7,6 +7,8 @@
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="alternate icon" type="image/png" href="/logo.png">
   <link rel="apple-touch-icon" href="/logo.png">
+  <meta name="color-scheme" content="light dark">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -68,6 +70,14 @@
             <summary class="popover-subhead">Permissions</summary>
             <div class="perm-list" id="popoverPermissions"></div>
           </details>
+          <label class="popover-choice">
+            Colours
+            <select id="themeSelect" class="filter-select">
+              <option value="system">As the system</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
           <button class="btn btn-ghost btn-sm" id="startDemoBtn" data-testid="start-demo-btn" type="button">Guided Tour</button>
           <button class="btn btn-secondary btn-sm hidden" id="logoutBtn" data-testid="logout-btn" type="button">Sign Out</button>
         </div>
@@ -80,7 +90,8 @@
     <div class="auth-portal">
       <div class="auth-portal-signin">
         <div class="auth-signin-header">
-          <img src="/logo-lockup.svg" alt="" width="180" height="40">
+          <img src="/logo-lockup.svg" alt="" width="180" height="40" class="only-light">
+          <img src="/logo-inverse.svg" alt="" width="180" height="40" class="only-dark">
           <h2 class="auth-panel-heading">Sign in</h2>
         </div>
 

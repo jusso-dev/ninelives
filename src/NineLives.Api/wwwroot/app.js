@@ -5255,6 +5255,8 @@
     return loadAudit();
   });
   el("rbacFilter")?.addEventListener("input", renderRbacMatrix);
+  el("themeSelect").value = window.ninelivesTheme.chosen();
+  el("themeSelect").addEventListener("change", (evt) => window.ninelivesTheme.choose(evt.target.value));
   for (const id of ["reportPeriod", "reportFrom", "reportTo"]) {
     el(id).addEventListener("change", () => {
       // The dates start with those that are shown

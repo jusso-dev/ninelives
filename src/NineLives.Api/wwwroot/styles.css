@@ -55,6 +55,10 @@
   /* The part of a chart that is not what it is about */
   --color-chart-context: oklch(66.0% 0.030 252);
 
+  --color-backdrop: rgba(9, 30, 66, 0.42);
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2344546f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --color-scroll-hint: rgba(9, 30, 66, 0.18);
+
   /* The top bar and the brand side of the sign-in page */
   --color-chrome: oklch(24.0% 0.047 260);
   --color-chrome-raised: oklch(31.0% 0.045 260);
@@ -103,6 +107,86 @@
   --sidebar-width: 15.25rem;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --dur-short: 140ms;
+}
+
+/* For the night. theme.js sets the attribute. Paper stays white. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --color-canvas: oklch(18.5% 0.018 258);
+    --color-surface: oklch(22.5% 0.020 258);
+    --color-surface-subtle: oklch(25.0% 0.021 258);
+    --color-surface-muted: oklch(28.0% 0.022 258);
+    --color-surface-hover: oklch(31.0% 0.023 258);
+
+    --color-ink: oklch(93.0% 0.008 250);
+    --color-ink-secondary: oklch(82.0% 0.014 252);
+    --color-muted: oklch(73.0% 0.018 252);
+
+    --color-border: oklch(33.5% 0.020 256);
+    --color-border-strong: oklch(47.0% 0.022 255);
+
+    /* Lighter than the surface, so what stands on it is dark */
+    --color-accent: oklch(74.0% 0.125 252);
+    --color-accent-hover: oklch(80.0% 0.100 252);
+    --color-accent-active: oklch(85.0% 0.080 252);
+    --color-accent-ink: oklch(20.0% 0.040 258);
+    --color-accent-soft: oklch(31.0% 0.050 256);
+    --color-accent-border: oklch(48.0% 0.085 254);
+
+    --color-ok: oklch(79.0% 0.130 155);
+    --color-ok-soft: oklch(29.5% 0.045 158);
+    --color-ok-border: oklch(45.0% 0.075 156);
+
+    --color-warn: oklch(83.0% 0.120 80);
+    --color-warn-soft: oklch(31.0% 0.050 75);
+    --color-warn-border: oklch(48.0% 0.080 76);
+
+    --color-danger: oklch(74.0% 0.145 24);
+    --color-danger-hover: oklch(80.0% 0.115 24);
+    --color-danger-ink: oklch(20.0% 0.045 24);
+    --color-danger-soft: oklch(30.0% 0.065 22);
+    --color-danger-border: oklch(48.0% 0.105 22);
+
+    --color-ember: oklch(78.0% 0.125 52);
+    --color-ember-soft: oklch(30.5% 0.050 50);
+    --color-ember-border: oklch(47.0% 0.085 50);
+
+    --color-purple: oklch(78.0% 0.105 295);
+    --color-purple-soft: oklch(30.5% 0.050 292);
+    --color-purple-border: oklch(47.0% 0.080 292);
+
+    --color-focus: oklch(78.0% 0.120 250);
+    --color-chart-context: oklch(60.0% 0.030 252);
+    --color-backdrop: rgba(0, 0, 0, 0.6);
+    --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b4bfcf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+    --color-scroll-hint: rgba(0, 0, 0, 0.5);
+
+    --color-chrome: oklch(15.0% 0.022 260);
+    --color-chrome-raised: oklch(23.0% 0.026 260);
+    --color-chrome-border: oklch(35.0% 0.028 260);
+
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.45);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+    --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.6);
+    --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.55);
+  }
+
+  :root[data-theme="dark"] .only-light {
+    display: none;
+  }
+}
+
+.only-dark {
+  display: none;
+}
+
+@media screen {
+  :root[data-theme="dark"] .only-dark {
+    display: inline;
+  }
 }
 
 *,
@@ -427,6 +511,15 @@ body {
   font-size: var(--text-xs);
   color: var(--color-ink);
   overflow-wrap: anywhere;
+}
+
+.popover-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
 }
 
 .popover-perms-wrap {
@@ -1087,6 +1180,11 @@ body:has(.auth-shell:not(.hidden)) {
   }
 }
 
+/* A link to a workspace shows it from the top, with its title and what may stand above it */
+.view[data-view] {
+  scroll-margin-top: 100vh;
+}
+
 .view-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1303,11 +1401,11 @@ textarea {
   transition: border-color var(--dur-short) var(--ease-out), background-color var(--dur-short) var(--ease-out);
 }
 
-/* The arrow of the browser sits on the border. A colour in an address cannot be a token. */
+/* The arrow of the browser sits on the border. A colour in an address cannot be a token, so the whole arrow is one. */
 select {
   appearance: none;
   padding-right: 2rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2344546f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  background-image: var(--icon-chevron);
   background-position: right 0.65rem center;
   background-size: 0.75rem;
   background-repeat: no-repeat;
@@ -1737,8 +1835,13 @@ th {
   overflow-wrap: anywhere;
 }
 
-#chambersBody .btn-group {
-  flex-wrap: nowrap;
+/* An administrator has four buttons, which take two lines when the table is narrow */
+#chambersBody [data-chamber] .btn-group {
+  min-width: 14.5rem;
+}
+
+.chambers-table .ttl-sub {
+  white-space: nowrap;
 }
 
 /* The whole row opens the case. The title is the button for the keyboard. */
@@ -1834,7 +1937,7 @@ tbody tr.is-open {
 
 .chamber-target {
   display: -webkit-box;
-  min-width: 15rem;
+  min-width: 13rem;
   max-width: 24rem;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -1873,8 +1976,8 @@ tbody tr.is-open {
     overflow-wrap: anywhere;
   }
 
-  #chambersBody .btn-group {
-    flex-wrap: wrap;
+  #chambersBody [data-chamber] .btn-group {
+    min-width: 0;
   }
 
   .deck-flush > .table-wrap .chambers-table [data-chamber] > td:nth-child(1) {
@@ -2148,7 +2251,7 @@ tbody tr.is-open {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background-color: rgba(9, 30, 66, 0.42);
+  background-color: var(--color-backdrop);
 }
 
 .detail-drawer:focus-visible {
@@ -2205,8 +2308,8 @@ tbody tr.is-open {
   background:
     linear-gradient(to right, var(--color-surface-subtle) 40%, transparent) left / 2.5rem 100% no-repeat local,
     linear-gradient(to left, var(--color-surface-subtle) 40%, transparent) right / 2.5rem 100% no-repeat local,
-    linear-gradient(to right, rgba(9, 30, 66, 0.18), transparent) left / 0.75rem calc(100% - 4px) no-repeat scroll,
-    linear-gradient(to left, rgba(9, 30, 66, 0.18), transparent) right / 0.75rem calc(100% - 4px) no-repeat scroll,
+    linear-gradient(to right, var(--color-scroll-hint), transparent) left / 0.75rem calc(100% - 4px) no-repeat scroll,
+    linear-gradient(to left, var(--color-scroll-hint), transparent) right / 0.75rem calc(100% - 4px) no-repeat scroll,
     var(--color-surface-subtle);
 }
 

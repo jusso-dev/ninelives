@@ -29,6 +29,8 @@ The menu on the left opens a workspace. It only shows those that your role can u
 | **System** | Whether the connections to other services work, warnings about settings, and the settings in force. | `admin:system` |
 | **Access control** | Who is signed in, which group gives which role, and what each role may do. | `admin:rbac_read` |
 
+The colours are light or dark, as your system says. To choose one yourself, open the menu under your address at the top right. The browser remembers it.
+
 ## Addresses
 
 Each view has an address: the workspace, its filters, the open case and its tab. You can send it to a colleague, keep it as a bookmark, or reload the page.

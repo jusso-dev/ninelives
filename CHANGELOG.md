@@ -73,6 +73,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **Dark colours for the night.** The console follows the system, and the account menu has a choice. What is printed stays light.
 - **A file can be dropped anywhere on the page to check it.** Before, the browser opened a file that somebody dropped next to the field, on the computer of the analyst.
 - **The list of chambers says who started each and for which case,** asks before somebody burns the chamber of a colleague or one that is quarantined, counts down every second, and can be read on a phone. A running chamber can get 15 more minutes (`POST /api/v1/chambers/{chamberId}/extend`), up to 8 hours in all, and whoever works in one is warned two minutes before it ends. The overview lists those that run now, for the handover.
 - **The record of a chamber names who opened it, and not only who started it.** The history of the case has who started, opened, quarantined and burned it, also when it was started from Triage. The report no longer says that no link was opened when somebody has looked at one in a chamber.
