@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -461,6 +462,29 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/cases/export.csv?status=nonsense")).StatusCode);
         using var nobody = _factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await nobody.GetAsync("/api/v1/cases/export.csv")).StatusCode);
+    }
+
+    /// <summary>An auditor asks who did what in a month, and must not get less without being told.</summary>
+    [Fact]
+    public async Task LedgerExport_HasTheEntriesOfTheChosenTime()
+    {
+        using var client = await SignInAsync("lead@corp.local", NineLivesRoles.SocAnalyst);
+        await Store.AppendAuditAsync("=cmd", "SocAnalyst", "SAML2", "203.0.113.7", "test.entry", "Case", "CASE-1", "Success", """{"note":"a,b"}""");
+        var (today, tomorrow) = (DateTimeOffset.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), DateTimeOffset.UtcNow.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+        using var response = await client.GetAsync($"/api/v1/audit/export.csv?from={today}&before={tomorrow}&q=test.entry");
+        var lines = (await response.Content.ReadAsStringAsync()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal((HttpStatusCode.OK, 2), (response.StatusCode, lines.Length));
+        Assert.Contains(",'=cmd,SocAnalyst,SAML2,203.0.113.7,test.entry,Case,CASE-1,Success,\"{\"\"note\"\":\"\"a,b\"\"}\",", lines[1]);
+        var entry = (await Store.GetAuditEntriesAsync(1))[0];
+        Assert.Equal(("audit.export", "csv"), (entry.Action, entry.ResourceId));
+        Assert.Contains($"from={today}", entry.DetailsJson);
+        Assert.Single((await client.GetStringAsync($"/api/v1/audit/export.csv?from={tomorrow}")).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("\"totalMatching\":0", await client.GetStringAsync($"/api/v1/audit?from={tomorrow}"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/audit?from=31.12.2026")).StatusCode);
+        using var viewer = await SignInAsync("viewer@corp.local", NineLivesRoles.SocViewer);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/audit/export.csv")).StatusCode);
     }
 
     /// <summary>Only what is closed, and nothing without an entry in the ledger. The content must be gone from the file, too.</summary>

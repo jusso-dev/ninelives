@@ -48,6 +48,13 @@ public sealed class OperationsTests : IDisposable
         var (byActor, actorTotal) = await store.SearchAuditAsync(new AuditQuery("ANA@"));
         var (denied, deniedTotal) = await store.SearchAuditAsync(new AuditQuery(Outcome: "denied", Limit: 2));
         var (byDetail, _) = await store.SearchAuditAsync(new AuditQuery("case-77%"));
+        var today = new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero);
+        Assert.Equal([actorTotal, 0, 0, actorTotal, actorTotal],
+        [
+            (await store.SearchAuditAsync(new AuditQuery("ANA@", From: today.AddDays(-1), Before: today.AddDays(2)))).TotalMatching, (await store.SearchAuditAsync(new AuditQuery(From: today.AddDays(2)))).TotalMatching,
+            (await store.SearchAuditAsync(new AuditQuery(Before: today.AddDays(-1)))).TotalMatching, (await store.SearchAuditAsync(new AuditQuery("ana@", Limit: 1, IsExport: true))).Entries.Count,
+            (await store.SearchAuditAsync(new AuditQuery($"{byActor[0].TimestampUtc:yyyy-MM-dd} ", IsExport: true))).Entries.Count(e => e.Actor.StartsWith("ana@", StringComparison.OrdinalIgnoreCase))
+        ]);
         var (everything, total) = await store.SearchAuditAsync(new AuditQuery());
 
         Assert.Equal((1L, 1L), (actorTotal, Assert.Single(byActor).SequenceId));

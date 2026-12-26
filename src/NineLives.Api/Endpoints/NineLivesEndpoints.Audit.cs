@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Security.Middleware;
 
 namespace NineLives.Api.Endpoints;
@@ -19,6 +20,8 @@ public static partial class NineLivesEndpoints
             long? afterSequenceId,
             string? q,
             string? outcome,
+            string? from,
+            string? before,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AuditRead))
@@ -26,11 +29,16 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
+            if (!TryParseTime(from, out var first) || !TryParseTime(before, out var end))
+            {
+                return UnknownTime();
+            }
+
             var count = Math.Clamp(limit ?? 100, 1, 1000);
             // Reading the ledger page by page, oldest first, or the newest that match
             var (entries, matching) = afterSequenceId is not null
                 ? (await store.GetAuditEntriesAsync(count, afterSequenceId, ct), 0)
-                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count), ct);
+                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count, first, end), ct);
 
             // Everything is read again only every 15 minutes, but nobody should see an altered entry that is called valid
             var health = entries.Any(e => !hashChain.IsUnchanged(e))
@@ -51,6 +59,39 @@ public static partial class NineLivesEndpoints
 
             var verification = await store.VerifyAuditChainAsync(ct);
             return Results.Ok(verification);
+        });
+
+        // For an auditor or a manager: who did what in this month
+        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, string? q, string? outcome, string? from, string? before, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AuditExport))
+            {
+                return errorResult!;
+            }
+
+            if (!TryParseTime(from, out var first) || !TryParseTime(before, out var end))
+            {
+                return UnknownTime();
+            }
+
+            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, From: first, Before: end, IsExport: true), ct);
+            if (matching > entries.Count)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{matching} entries match, and a table can have {AuditQuery.MaxExport}. Choose a shorter time."));
+            }
+
+            await store.AppendAuditAsync(new LedgerEntry(
+                AuditActor.From(principal!, http.GetClientIp()), "audit.export", "AuditLedger", "csv", "Success",
+                new() { ["entries"] = entries.Count.ToString(CultureInfo.InvariantCulture), ["filters"] = http.Request.QueryString.Value ?? string.Empty }));
+            string?[] headings = ["Entry", "Time (UTC)", "Actor", "Role", "Signed in with", "Address", "Action", "Kind", "Resource", "Outcome", "Details", "Hash"];
+            return Results.File(
+                CsvTable.Write(entries.Select(e => (IReadOnlyList<string?>)
+                [
+                    e.SequenceId.ToString(CultureInfo.InvariantCulture), e.TimestampUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), e.Actor, e.ActorRole, e.AuthMethod, e.SourceIp,
+                    e.Action, e.ResourceType, e.ResourceId, e.Outcome, e.DetailsJson, e.EntryHash
+                ]).Prepend(headings)),
+                "text/csv; charset=utf-8",
+                $"ninelives-ledger-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");
         });
 
         app.MapGet("/api/v1/audit/export/cef", async (
@@ -123,6 +164,9 @@ public static partial class NineLivesEndpoints
             });
         });
     }
+
+    private static IResult UnknownTime() =>
+        Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Write 'from' and 'before' as 2026-12-31 or 2026-12-31T08:00:00Z."));
 
     /// <summary>A file with every entry up to now, oldest first, which is written while it is read.</summary>
     private static async Task<IResult> ExportWholeLedgerAsync(

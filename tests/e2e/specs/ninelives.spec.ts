@@ -817,6 +817,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('audit-body')).toContainText('Is native aot');
     await expect(details).toBeFocused();
     await expect(details).toHaveAttribute('aria-expanded', 'true');
+    // Who did what on a day, for an auditor
+    const today = new Date().toISOString().slice(0, 10);
+    await page.fill('#auditTo', '2026-01-31');
+    await expect(page.getByTestId('audit-body')).toContainText('No matching audit entries.');
+    await page.fill('#auditTo', '');
+    await page.fill('#auditFrom', today);
+    await expect(page.getByTestId('audit-body')).toContainText('platform.startup');
+    await expect(page.getByTestId('export-audit-csv')).toHaveAttribute('href', `/api/v1/audit/export.csv?q=PLATFORM.startup&from=${today}`);
+    expect(page.url()).toContain(`from=${today}`);
+    await page.fill('#auditFrom', '');
     await page.fill('#auditFilter', 'no such entry');
     await expect(page.getByTestId('audit-body')).toContainText('No matching audit entries.');
   });

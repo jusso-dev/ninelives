@@ -195,7 +195,7 @@
   /** The filters of a workspace, by their name in the address, with what they are when nobody has set them. */
   const FILTERS = {
     cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"] },
-    audit: { q: ["auditFilter", ""], outcome: ["auditOutcomeFilter", "all"] }
+    audit: { q: ["auditFilter", ""], outcome: ["auditOutcomeFilter", "all"], from: ["auditFrom", ""], to: ["auditTo", ""] }
   };
 
   function addressOf(name) {
@@ -2963,7 +2963,7 @@
 
     // The next person at this computer can be somebody else
     for (const form of document.querySelectorAll("#socWorkspace form")) form.reset();
-    for (const inputId of ["caseFilter", "auditFilter", "quickIntelInput", "rbacFilter"]) {
+    for (const inputId of ["caseFilter", "auditFilter", "auditFrom", "auditTo", "quickIntelInput", "rbacFilter"]) {
       const input = el(inputId);
       if (input) input.value = "";
     }
@@ -3056,6 +3056,7 @@
     setVisible("analystFormsGrid", showForms);
     setVisible("navItemTriage", showForms);
     setVisible("exportCefBtn", canExportAudit);
+    setVisible("exportAuditCsvLink", canExportAudit);
     setVisible("rbacCard", canReadRbac);
     setVisible("navItemRbac", canReadRbac);
 
@@ -3841,23 +3842,36 @@
     }
   }
 
+  function auditQuery() {
+    const query = new URLSearchParams();
+    const [search, outcome, from, to] = ["auditFilter", "auditOutcomeFilter", "auditFrom", "auditTo"].map((id) => el(id).value.trim());
+    if (search) query.set("q", search);
+    if (outcome && outcome !== "all") query.set("outcome", outcome);
+    if (from) query.set("from", from);
+    if (to) {
+      // People mean the whole of the last day
+      const next = new Date(`${to}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      query.set("before", next.toISOString().slice(0, 10));
+    }
+    return query;
+  }
+
   async function loadAudit(announceResult = false) {
     const request = ++auditRequest;
     try {
       // The button promises a check of every entry. A routine refresh only checks what was added since the last one.
       if (announceResult) await apiFetch("/api/v1/audit/verify");
-      const query = new URLSearchParams({ limit: String(auditPageSize) });
-      const search = (el("auditFilter")?.value || "").trim();
-      const outcome = el("auditOutcomeFilter")?.value || "all";
-      if (search) query.set("q", search);
-      if (outcome !== "all") query.set("outcome", outcome);
-      const data = await apiFetch(`/api/v1/audit?${query}`);
+      const filters = auditQuery();
+      const isFiltered = filters.size > 0;
+      el("exportAuditCsvLink").href = `/api/v1/audit/export.csv?${filters}`;
+      const data = await apiFetch(`/api/v1/audit?${new URLSearchParams([["limit", String(auditPageSize)], ...filters])}`);
       // A slow answer to an earlier search must not replace the current one
       if (request !== auditRequest) return true;
       noteListLoaded("audit");
       cachedAuditEntries = data.entries || [];
       auditMatching = data.totalMatching || 0;
-      if (!search && outcome === "all") fillOverviewList("recentList", cachedAuditEntries.slice(0, 6), createEventRow, "Nothing has happened yet.");
+      if (!isFiltered) fillOverviewList("recentList", cachedAuditEntries.slice(0, 6), createEventRow, "Nothing has happened yet.");
       cachedChainHealth = data.chainHealth || null;
 
       const chainPill = el("chainPill");
@@ -4355,7 +4369,7 @@
     window.clearTimeout(auditSearchTimer);
     auditSearchTimer = window.setTimeout(applyAuditFilters, 250);
   });
-  el("auditOutcomeFilter")?.addEventListener("change", applyAuditFilters);
+  for (const id of ["auditOutcomeFilter", "auditFrom", "auditTo"]) el(id).addEventListener("change", applyAuditFilters);
   el("loadMoreAuditBtn")?.addEventListener("click", () => {
     auditPageSize = Math.min(auditPageSize * 2, MAX_AUDIT_SHOWN);
     return loadAudit();

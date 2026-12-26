@@ -570,7 +570,12 @@
                 <option value="Degraded">Degraded</option>
                 <option value="Failed">Failed</option>
               </select>
+              <label class="date-filter">From <input type="date" id="auditFrom" class="filter-input"></label>
+              <label class="date-filter">To <input type="date" id="auditTo" class="filter-input"></label>
+            </div>
+            <div class="toolbar-controls">
               <button class="btn btn-secondary btn-sm" id="verifyAuditBtn" data-testid="verify-audit-btn" type="button">Verify Ledger</button>
+              <a class="btn btn-secondary btn-sm" id="exportAuditCsvLink" data-testid="export-audit-csv" href="/api/v1/audit/export.csv" download title="The entries that match the filters, as a table for a spreadsheet">Download CSV</a>
               <a class="btn btn-secondary btn-sm" id="exportCefBtn" data-testid="export-cef-btn" href="/api/v1/audit/export/cef?complete=true" target="_blank" rel="noopener">Export CEF</a>
             </div>
           </div>

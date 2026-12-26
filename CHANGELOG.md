@@ -83,6 +83,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **The search of the cases finds notes, conclusions and the recipients of emails,** too.
 - **A half-written new case survives a reload** and signing in again, like a note. The form is empty after the case was created.
 - **Access control is a table** with a row for each permission and a column for each role.
+- **The ledger can be searched by date,** and the matching entries downloaded as a table, for example for an auditor. A date in the search field found only entries that had it in their details, which looked like all of them.
 - **New logo, larger text and fewer words.** Some buttons have new names: *Check File* was *Analyse Artefact*, *Create Case* was *Run Triage*, *Verify Ledger* was *Verify Chain*, and **Sign Out** is behind your address at the top right.
 
 ### Every copy of an email

@@ -155,7 +155,13 @@ public sealed record AuditQueryResponse(
     long TotalMatching);
 
 /// <param name="Search">Text that any field of an entry contains, whatever its case.</param>
-public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100);
+/// <param name="From">The first moment that counts.</param>
+/// <param name="Before">The first moment that no longer counts.</param>
+/// <param name="IsExport">All matches at once, up to <see cref="MaxExport"/>.</param>
+public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100, DateTimeOffset? From = null, DateTimeOffset? Before = null, bool IsExport = false)
+{
+    public const int MaxExport = 50_000;
+}
 
 public sealed record HealthStatusResponse(
     string Service,

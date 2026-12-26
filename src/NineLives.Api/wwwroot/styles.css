@@ -1224,6 +1224,7 @@ input[type="text"],
 input[type="url"],
 input[type="email"],
 input[type="number"],
+input[type="date"],
 input[type="search"],
 input[type="file"],
 select,
@@ -1315,6 +1316,30 @@ input[type="file"]::file-selector-button {
 input[type="file"]::file-selector-button:hover {
   background-color: var(--color-surface-muted);
   border-color: var(--color-ink-secondary);
+}
+
+.date-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-sm);
+}
+
+.date-filter input.filter-input {
+  width: 9.5rem;
+}
+
+@media (max-width: 40rem) {
+  .date-filter {
+    flex: 1 1 40%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toolbar-controls .date-filter input.filter-input {
+    width: 100%;
+  }
 }
 
 input.filter-input {
@@ -2834,6 +2859,7 @@ tbody tr.is-open {
 
 @media (max-width: 64rem) {
   .app-shell {
+    grid-template-rows: auto 1fr;
     grid-template-columns: minmax(0, 1fr);
   }
 

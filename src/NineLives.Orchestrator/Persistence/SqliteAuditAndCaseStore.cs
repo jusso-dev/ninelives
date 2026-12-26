@@ -474,10 +474,22 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             parameters.Add(new SqliteParameter("$outcome", query.Outcome.Trim()));
         }
 
+        if (query.From is { } from)
+        {
+            filters.Add("timestamp_utc >= $from");
+            parameters.Add(new SqliteParameter("$from", from.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)));
+        }
+
+        if (query.Before is { } before)
+        {
+            filters.Add("timestamp_utc < $before");
+            parameters.Add(new SqliteParameter("$before", before.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)));
+        }
+
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            // The details name what an entry is about, for example the case of a chamber
-            filters.Add("instr(lower(actor || ' ' || actor_role || ' ' || source_ip || ' ' || action || ' ' || resource_type || ':' || resource_id || ' ' || outcome || ' ' || details_json), $term)");
+            // The details name what an entry is about, for example the case of a chamber. The time is as the console shows it.
+            filters.Add("instr(lower(replace(substr(timestamp_utc, 1, 19), 'T', ' ') || ' ' || actor || ' ' || actor_role || ' ' || source_ip || ' ' || action || ' ' || resource_type || ':' || resource_id || ' ' || outcome || ' ' || details_json), $term)");
             parameters.Add(new SqliteParameter("$term", query.Search.Trim().ToLowerInvariant()));
         }
 
@@ -496,7 +508,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             ORDER BY sequence_id DESC
             LIMIT $limit;
             """;
-        cmd.Parameters.AddWithValue("$limit", Math.Clamp(query.Limit, 1, 1000));
+        cmd.Parameters.AddWithValue("$limit", query.IsExport ? AuditQuery.MaxExport : Math.Clamp(query.Limit, 1, 1000));
         var entries = new List<AuditEntry>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
