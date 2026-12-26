@@ -16,6 +16,19 @@ public static class IdpCertificates
             : X509CertificateLoader.LoadCertificate(Convert.FromBase64String(trimmed));
     }
 
+    public static bool CanRead(string text)
+    {
+        try
+        {
+            using var certificate = Read(text);
+            return true;
+        }
+        catch (Exception ex) when (IsUnreadable(ex))
+        {
+            return false;
+        }
+    }
+
     public static bool IsUnreadable(Exception ex) => ex is CryptographicException or FormatException or ArgumentException;
 
     /// <summary>
@@ -35,7 +48,7 @@ public static class IdpCertificates
             }
             catch (Exception ex) when (IsUnreadable(ex))
             {
-                // Reported when somebody signs in
+                // Reported at the start, and when somebody signs in
             }
         }
 

@@ -269,7 +269,7 @@ static bool ConfigurationIsSafe(WebApplication app)
         app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value,
         app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value);
 
-    foreach (var warning in findings.Warnings)
+    foreach (var warning in findings.Warnings.Concat(UnknownSettings.Find(app.Configuration)))
     {
         SecurityLogMessages.ConfigurationWarning(logger, warning);
     }

@@ -17,7 +17,9 @@ public sealed record ConfigurationFindings(IReadOnlyList<string> Errors, IReadOn
 public static class StartupConfigurationValidator
 {
     private const string PlaceholderMarker = "REPLACE_WITH";
+    private const string TemplateTenant = "00000000-0000-0000-0000-000000000000";
     private const int MinimumSharedSecretLength = 24;
+    private const int SessionKeyBytes = 32;
 
     // Published in docker-compose.dev.yml, so it protects nothing outside local development.
     private const string PublishedDevelopmentSessionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
@@ -51,6 +53,11 @@ public static class StartupConfigurationValidator
             warnings.Add("Sentinel:TenantId, Sentinel:ClientId and Sentinel:ClientSecret are not all set, so Sentinel and Defender will refuse every request. Set them, or Sentinel:UseManagedIdentity.");
         }
 
+        if (sentinel.Enabled && HostOfTemplate(sentinel.PublicPortalBaseUrl) is { } host)
+        {
+            warnings.Add($"Sentinel:PublicPortalBaseUrl still names the host of the template, {host}, so the links in Sentinel comments lead nowhere. In Docker Compose, NINELIVES_DOMAIN is enough.");
+        }
+
         var destination = new[] { sentinel.DceEndpoint, sentinel.DcrImmutableId };
         if (sentinel.Enabled && (destination.Any(v => v.Contains("-xxxx", StringComparison.Ordinal) || v.EndsWith("-00000000000000000000000000000000", StringComparison.Ordinal)) || destination.Count(string.IsNullOrWhiteSpace) == 1))
         {
@@ -77,6 +84,10 @@ public static class StartupConfigurationValidator
         {
             errors.Add("Security:SessionEncryptionKeyBase64 is a published template value, so anyone can forge sessions. Generate one with 'openssl rand -base64 32'.");
         }
+        else if (!IsKey(sessionKey))
+        {
+            errors.Add("Security:SessionEncryptionKeyBase64 is not a key of 32 bytes in Base64. Generate one with 'openssl rand -base64 32', not with '-hex'.");
+        }
 
         if (security.EnableDevBootstrapAuth)
         {
@@ -95,8 +106,16 @@ public static class StartupConfigurationValidator
         foreach (var apiKey in security.ApiKeys)
         {
             CheckSharedSecret($"Security:ApiKeys '{apiKey.Name}'", apiKey.Secret, errors, warnings);
+            if (!string.IsNullOrWhiteSpace(apiKey.Secret))
+            {
+                warnings.AddRange(apiKey.Roles.Where(r => !IsRole(r)).Select(r => $"Security:ApiKeys '{apiKey.Name}' has the role '{r}', which does not exist, so the key cannot do what that role should allow. The roles are {string.Join(", ", NineLivesRoles.All)}."));
+            }
         }
     }
+
+    private static bool IsKey(string base64) => Convert.TryFromBase64String(base64, new byte[base64.Length], out var length) && length == SessionKeyBytes;
+
+    private static bool IsRole(string name) => NineLivesRoles.All.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
 
     private static void ValidateSaml(
         Saml2Options saml,
@@ -114,7 +133,7 @@ public static class StartupConfigurationValidator
         }
 
         var certificates = saml.IdpSigningCertificatesPem.Where(pem => !string.IsNullOrWhiteSpace(pem)).ToList();
-        if (string.IsNullOrWhiteSpace(saml.IdpSsoUrl) || certificates.Count == 0 || certificates.All(IsPlaceholder))
+        if (string.IsNullOrWhiteSpace(saml.IdpSsoUrl) || saml.IdpSsoUrl.Contains(TemplateTenant, StringComparison.Ordinal) || certificates.Count == 0 || certificates.All(IsPlaceholder))
         {
             warnings.Add("Saml2:IdpSsoUrl or Saml2:IdpSigningCertificatesPem is not set, so SAML sign-in will be rejected.");
         }
@@ -122,6 +141,18 @@ public static class StartupConfigurationValidator
         {
             warnings.Add("Saml2:IdpEntityId is not set, so the assertion issuer is not checked.");
         }
+
+        warnings.AddRange(certificates.Where(c => !IsPlaceholder(c)).Select((c, i) => (Text: c, Number: i + 1)).Where(c => !IdpCertificates.CanRead(c.Text))
+            .Select(c => $"Certificate {c.Number} in Saml2:IdpSigningCertificatesPem cannot be read, so nobody whom the identity provider signs in with it gets in. Write the whole PEM file in one line, with \\n for each line break."));
+
+        // Entra ID sends its answer there, so with the address of the template it never arrives
+        if (HostOfTemplate(saml.AssertionConsumerServiceUrl) is { } host)
+        {
+            warnings.Add($"Saml2:AssertionConsumerServiceUrl still names the host of the template, {host}. Set it, Saml2:EntityId and Saml2:SingleLogoutUrl to the address of this server, or nobody can sign in. In Docker Compose, NINELIVES_DOMAIN is enough.");
+        }
+
+        warnings.AddRange(saml.GroupToRoleMap.Where(g => !string.IsNullOrWhiteSpace(g.Value) && !IsRole(g.Value))
+            .Select(g => $"Saml2:GroupToRoleMap gives the group {g.Key} the role '{g.Value}', which does not exist, so its members get no role. The roles are {string.Join(", ", NineLivesRoles.All)}."));
 
         if (IdpCertificates.LastExpiryUtc(certificates) is { } expiry && expiry < DateTimeOffset.UtcNow.AddDays(30))
         {
@@ -138,10 +169,11 @@ public static class StartupConfigurationValidator
             warnings.Add("Saml2:RequireSameBrowser is false, so a person can be signed in to an account that someone else chose.");
         }
 
-        if (!saml.RequireMappedRole &&
-            !string.Equals(saml.DefaultRole, NineLivesRoles.SocViewer, StringComparison.OrdinalIgnoreCase))
+        if (!saml.RequireMappedRole)
         {
-            warnings.Add($"Saml2:RequireMappedRole is false and Saml2:DefaultRole is '{saml.DefaultRole}', so every user of the identity provider gets that role.");
+            // An unknown role counts as SocViewer there
+            var role = IsRole(saml.DefaultRole) ? saml.DefaultRole : NineLivesRoles.SocViewer;
+            warnings.Add($"Saml2:RequireMappedRole is false, so everybody whom the identity provider signs in gets the role {role} (Saml2:DefaultRole) and can read every case.");
         }
     }
 
@@ -161,6 +193,9 @@ public static class StartupConfigurationValidator
             warnings.Add($"{setting} is shorter than {MinimumSharedSecretLength} characters. Generate one with 'openssl rand -hex 32'.");
         }
     }
+
+    private static string? HostOfTemplate(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Host.EndsWith("example.com", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("ninelives.local", StringComparison.OrdinalIgnoreCase)) ? uri.Host : null;
 
     private static bool IsUnset(string? value) => string.IsNullOrWhiteSpace(value) || IsPlaceholder(value) || (Guid.TryParse(value, out var id) && id == Guid.Empty);
 

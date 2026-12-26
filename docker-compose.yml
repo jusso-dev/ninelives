@@ -125,9 +125,9 @@ services:
 
       # --- Enterprise SAML 2.0 SSO (Microsoft Entra ID / Okta / Ping) ---
       Saml2__Enabled: ${SAML2_ENABLED:-true}
-      Saml2__EntityId: ${SAML2_ENTITY_ID:-https://ninelives.local/saml/metadata}
-      Saml2__AssertionConsumerServiceUrl: ${SAML2_ACS_URL:-https://ninelives.local/saml/acs}
-      Saml2__SingleLogoutUrl: ${SAML2_SLO_URL:-https://ninelives.local/saml/slo}
+      Saml2__EntityId: ${SAML2_ENTITY_ID:-https://${NINELIVES_DOMAIN:-ninelives.local}/saml/metadata}
+      Saml2__AssertionConsumerServiceUrl: ${SAML2_ACS_URL:-https://${NINELIVES_DOMAIN:-ninelives.local}/saml/acs}
+      Saml2__SingleLogoutUrl: ${SAML2_SLO_URL:-https://${NINELIVES_DOMAIN:-ninelives.local}/saml/slo}
       Saml2__IdpEntityId: ${SAML2_IDP_ENTITY_ID:-}
       Saml2__IdpSsoUrl: ${SAML2_IDP_SSO_URL:-}
       Saml2__IdpSloUrl: ${SAML2_IDP_SLO_URL:-}
@@ -165,7 +165,7 @@ services:
       Neko__FirefoxImage: ${NEKO_FIREFOX_IMAGE:-ghcr.io/m1k1o/neko/firefox:latest}
       Neko__ChromiumImage: ${NEKO_CHROMIUM_IMAGE:-ghcr.io/m1k1o/neko/chromium:latest}
       Neko__TorImage: ${NEKO_TOR_IMAGE:-ghcr.io/m1k1o/neko/tor-browser:latest}
-      Neko__PublicBaseUrl: ${NEKO_PUBLIC_BASE_URL:-https://ninelives.local/chambers}
+      Neko__PublicBaseUrl: ${NEKO_PUBLIC_BASE_URL:-https://${NINELIVES_DOMAIN:-ninelives.local}/chambers}
       Neko__WebRtcNat1To1: ${NEKO_WEBRTC_NAT1TO1:-127.0.0.1}
       Neko__UdpPortPoolStart: ${NEKO_UDP_PORT_START:-52000}
       Neko__UdpPortPoolEnd: ${NEKO_UDP_PORT_END:-52199}
@@ -196,7 +196,7 @@ services:
       Sentinel__DcrImmutableId: ${SENTINEL_DCR_IMMUTABLE_ID:-}
       Sentinel__DceEndpoint: ${SENTINEL_DCE_ENDPOINT:-}
       Sentinel__AuditStreamName: ${SENTINEL_AUDIT_STREAM_NAME:-Custom-NineLivesAudit_CL}
-      Sentinel__PublicPortalBaseUrl: ${SENTINEL_PUBLIC_PORTAL_BASE_URL:-https://ninelives.local}
+      Sentinel__PublicPortalBaseUrl: ${SENTINEL_PUBLIC_PORTAL_BASE_URL:-https://${NINELIVES_DOMAIN:-ninelives.local}}
 
       # --- Microsoft Defender XDR (uses the Sentinel identity above) ---
       Defender__Enabled: ${DEFENDER_ENABLED:-false}

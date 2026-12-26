@@ -49,7 +49,7 @@ services:
 | `AllowIdpInitiated` | `false` | Keep `false` in production to enforce SP-initiated `InResponseTo` correlation. |
 | `RequireSameBrowser` | `true` | Accepts a sign-in response only in the browser that started the sign-in. Needs HTTPS, so it has no effect when `Security:RequireHttpsCookies` is `false`. |
 | `RoleAttributeNames__0` *(list)* | 6 names | Attributes of the assertion that hold groups or roles. The names that Entra ID and most providers use are built in, and yours are added to them. |
-| `RequireMappedRole` | `false` *(code default)* / `true` *(production Compose)* | Fail closed (`401`) if a SAML user matches zero `GroupToRoleMap`, `AppRolePrefix`, or direct role claims. |
+| `RequireMappedRole` | `true` | Fail closed (`401`) if a SAML user matches zero `GroupToRoleMap`, `AppRolePrefix`, or direct role claims. |
 | `AppRolePrefix` | `NineLives.` | Prefix stripped from Entra ID App Role claims (e.g., `NineLives.DetonationOperator`). |
 | `DefaultRole` | `SocViewer` | Fallback role used only when `RequireMappedRole=false`. |
 | `GroupToRoleMap__<GUID>` | `{}` | Maps Entra ID Security Group Object GUIDs or group names to NineLives RBAC roles. |

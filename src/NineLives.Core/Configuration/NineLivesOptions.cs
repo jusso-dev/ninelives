@@ -95,7 +95,7 @@ public sealed class Saml2Options
     /// When true, fail closed and reject SAML assertions whose user does not match any authorized
     /// GroupToRoleMap entry, AppRolePrefix role, or direct NineLives role claim.
     /// </summary>
-    public bool RequireMappedRole { get; set; } = false;
+    public bool RequireMappedRole { get; set; } = true;
 
     /// <summary>
     /// Prefix used for Microsoft Entra ID Enterprise Application App Roles (e.g., NineLives.DetonationOperator).

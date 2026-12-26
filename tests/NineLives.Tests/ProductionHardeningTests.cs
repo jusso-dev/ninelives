@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NineLives.Api;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
@@ -751,6 +752,79 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Contains(findings.Warnings, w => w.Contains("Saml2:DefaultRole"));
     }
 
+    /// <summary>Each of these starts without a problem, and then nobody can sign in, or everybody can.</summary>
+    [Fact]
+    public void SignInThatCannotWork_IsNoticedAtTheStart()
+    {
+        static string Only(Action<Saml2Options> change)
+        {
+            var saml = ProductionSaml();
+            change(saml);
+            var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), saml, ProductionKasm(), new SentinelOptions(), new DefenderOptions());
+            Assert.Empty(findings.Errors);
+            return Assert.Single(findings.Warnings);
+        }
+
+        Assert.StartsWith("Certificate 2 in Saml2:IdpSigningCertificatesPem cannot be read", Only(s => s.IdpSigningCertificatesPem.Add("-----BEGIN CERTIFICATE-----")));
+        Assert.Contains("the host of the template, soar.example.com.", Only(s => s.AssertionConsumerServiceUrl = "https://soar.example.com/saml/acs"));
+        Assert.Contains("the role 'SocAnalist', which does not exist", Only(s => s.GroupToRoleMap["g"] = "SocAnalist"));
+        Assert.Contains("gets the role SocViewer (Saml2:DefaultRole) and can read every case", Only(s => s.RequireMappedRole = false));
+        Assert.Contains("is not set, so SAML sign-in will be rejected", Only(s => s.IdpSsoUrl = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2"));
+        Assert.True(new Saml2Options().RequireMappedRole);
+    }
+
+    [Theory]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("not a key")]
+    public void SessionKeyOfTheWrongLength_IsRefusedWithTheCommandForARightOne(string key)
+    {
+        var security = ProductionSecurity();
+        security.SessionEncryptionKeyBase64 = key;
+        security.ApiKeys = [new ScopedApiKeyConfig { Name = "soar", Secret = new string('x', 40), Roles = ["SoarAutomation", "Reader"] }];
+
+        var findings = StartupConfigurationValidator.Validate(security, ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions());
+
+        Assert.Contains("openssl rand -base64 32", Assert.Single(findings.Errors));
+        Assert.Contains("the role 'Reader'", Assert.Single(findings.Warnings));
+    }
+
+    /// <summary>.NET ignores what it does not know, and an administrator believes that it is in force.</summary>
+    [Fact]
+    public void SettingThatDoesNotExist_IsNamedAtTheStart()
+    {
+        static IEnumerable<string> Find(params string[] names) => UnknownSettings.Find(new ConfigurationBuilder().AddInMemoryCollection(names.Select(n => KeyValuePair.Create<string, string?>(n, "secret"))).Build());
+
+        Assert.Equal(
+            [
+                "Defender__ProtectedDomain is not a setting of NineLives, so it has no effect. Did you mean Defender__ProtectedDomains?",
+                "Defender__ProtectedDomains has no effect, because it is a list. Write Defender__ProtectedDomains__0 instead.",
+                "Security__ApiKeys__0__Role is not a setting of NineLives, so it has no effect. Did you mean Security__ApiKeys__0__Roles?",
+                "Sentinal__Enabled has no effect, because NineLives has no settings called Sentinal. Did you mean Sentinel?",
+                "Storage__DeleteClosedCaseAfterDays is not a setting of NineLives, so it has no effect. Did you mean Storage__DeleteClosedCasesAfterDays?",
+                "Storage__Whatever is not a setting of NineLives, so it has no effect."
+            ],
+            Find("Storage:DeleteClosedCaseAfterDays", "Storage:Whatever", "Defender:ProtectedDomain:0", "Security:ApiKeys:0:Role", "Sentinal:Enabled").Concat(Find("Defender:ProtectedDomains")).Order(StringComparer.Ordinal));
+        Assert.Empty(Find("Security:ApiKeys:0:Name", "Security:ApiKeys:0:Roles:0", "defender:protecteddomains:0", "Saml2:GroupToRoleMap:1111", "Logging:LogLevel:Default", "PATH", "Kestrel:Endpoints:Http"));
+        Assert.Empty(UnknownSettings.Find(new ConfigurationBuilder().AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json")).Build()));
+
+        // The list is written by hand, because a compiled program does not know the names of its own properties
+        (string Section, System.Reflection.PropertyInfo[] Settings)[] options =
+        [
+            (NineLivesSecurityOptions.SectionName, typeof(NineLivesSecurityOptions).GetProperties()), (Saml2Options.SectionName, typeof(Saml2Options).GetProperties()),
+            (NekoOptions.SectionName, typeof(NekoOptions).GetProperties()), (KasmOptions.SectionName, typeof(KasmOptions).GetProperties()),
+            (CyberbroOptions.SectionName, typeof(CyberbroOptions).GetProperties()), (SentinelOptions.SectionName, typeof(SentinelOptions).GetProperties()),
+            (DefenderOptions.SectionName, typeof(DefenderOptions).GetProperties()), (StorageOptions.SectionName, typeof(StorageOptions).GetProperties())
+        ];
+        Assert.Equal(options.Length, UnknownSettings.Names.Count);
+        Assert.All(options, option =>
+        {
+            var settings = option.Settings.Where(p => p.CanWrite).ToList();
+            Assert.Equal(settings.Select(p => p.Name).Order(), UnknownSettings.Names[option.Section].Order());
+            Assert.All(settings, p => Assert.Equal(p.PropertyType != typeof(string) && p.PropertyType.IsAssignableTo(typeof(System.Collections.IEnumerable)), UnknownSettings.Lists.Contains(p.Name)));
+        });
+        Assert.Equal(typeof(ScopedApiKeyConfig).GetProperties().Select(p => p.Name).Order(), ["Name", "Roles", "Secret"]);
+    }
+
     /// <summary>Values that the template once had, and halves of a pair, fail much later and somewhere else.</summary>
     [Theory]
     [InlineData("t", "c", "s", false, "", "", 0)]
@@ -763,14 +837,14 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     public void SentinelThatCannotWork_IsNoticedAtTheStart(string tenant, string client, string secret, bool managed, string endpoint, string rule, int warnings) =>
         Assert.Equal(warnings, StartupConfigurationValidator.Validate(
             ProductionSecurity(), ProductionSaml(), ProductionKasm(),
-            new SentinelOptions { Enabled = true, TenantId = tenant, ClientId = client, ClientSecret = secret, UseManagedIdentity = managed, DceEndpoint = endpoint, DcrImmutableId = rule },
+            new SentinelOptions { Enabled = true, PublicPortalBaseUrl = "https://soar.contoso.com", TenantId = tenant, ClientId = client, ClientSecret = secret, UseManagedIdentity = managed, DceEndpoint = endpoint, DcrImmutableId = rule },
             new DefenderOptions { ProtectedDomains = ["contoso.com"] }).Warnings.Count);
 
     [Fact]
     public void StartupValidation_WarnsWhenYourOwnDomainsAreNotProtected()
     {
         List<string> WarningsFor(params string[] protectedDomains) => StartupConfigurationValidator.Validate(
-            ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions { Enabled = true, UseManagedIdentity = true },
+            ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions { Enabled = true, UseManagedIdentity = true, PublicPortalBaseUrl = "https://soar.contoso.com" },
             new DefenderOptions { ProtectedDomains = [.. protectedDomains] }).Warnings.ToList();
 
         Assert.Contains(WarningsFor(""), w => w.Contains("Defender:ProtectedDomains"));
@@ -854,8 +928,19 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     {
         IdpEntityId = "https://sts.windows.net/tenant/",
         IdpSsoUrl = "https://login.microsoftonline.com/tenant/saml2",
-        IdpSigningCertificatesPem = ["MIIC"]
+        IdpSigningCertificatesPem = [IdpCertificate.Value],
+        EntityId = "https://soar.contoso.com/saml/metadata",
+        AssertionConsumerServiceUrl = "https://soar.contoso.com/saml/acs",
+        SingleLogoutUrl = "https://soar.contoso.com/saml/slo",
+        GroupToRoleMap = new() { ["11111111-1111-1111-1111-111111111111"] = "socanalyst" }
     };
+
+    private static readonly Lazy<string> IdpCertificate = new(() =>
+    {
+        using var rsa = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=idp", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(700));
+        return certificate.ExportCertificatePem().ReplaceLineEndings("\\n");
+    });
 
     private static KasmOptions ProductionKasm() => new() { ApiKey = "key", ApiKeySecret = "secret" };
 
