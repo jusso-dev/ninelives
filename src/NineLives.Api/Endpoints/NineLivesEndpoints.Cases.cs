@@ -9,6 +9,7 @@ using Microsoft.Net.Http.Headers;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Export;
 using NineLives.Orchestrator.Workflow;
 using NineLives.Security.Middleware;
@@ -19,6 +20,31 @@ namespace NineLives.Api.Endpoints;
 public static partial class NineLivesEndpoints
 {
     /// <summary>Complete cases can hold megabytes, so only one at a time is in memory while the answer is written.</summary>
+    /// <summary>Returns null when one of them is not known.</summary>
+    private static CaseQuery? ReadFilters(
+        AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours)
+    {
+        const int maxHours = 24 * 366;
+        return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ? null
+            : new CaseQuery(
+                Statuses: statuses,
+                AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal.Email : assignedTo,
+                Unassigned: string.Equals(assignedTo, "none", StringComparison.OrdinalIgnoreCase),
+                Verdict: parsedVerdict,
+                // Analysts paste indicators defanged, but they are stored as they were seen.
+                Search: q is null ? null : iocExtractor.Refang(q),
+                MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase))
+            {
+                Classification = parsedClassification,
+                ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, maxHours)) : null
+            };
+    }
+
+    private static IResult UnknownFilter() => Results.Json(
+        new ErrorResponse("ValidationError", "Unknown status, verdict or classification filter."),
+        NineLivesJsonContext.Default.ErrorResponse,
+        statusCode: StatusCodes.Status400BadRequest);
+
     private static async IAsyncEnumerable<InvestigationCase> ReadCasesAsync(
         IReadOnlyList<CaseSummary> cases, IAuditAndCaseStore store, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -67,36 +93,75 @@ public static partial class NineLivesEndpoints
             int? offset,
             CancellationToken ct) =>
         {
-            const int maxHours = 24 * 366;
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
 
-            if (!TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification))
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours) is { } query
+                ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0 }, ct))
+                : UnknownFilter();
+        });
+
+        // For a report to somebody who has no access. It is a copy of case data, so the ledger has who took it.
+        app.MapGet("/api/v1/cases/export.csv", async (
+            HttpContext http,
+            IAuditAndCaseStore store,
+            IIocExtractor iocExtractor,
+            string? status,
+            string? assignedTo,
+            string? verdict,
+            string? q,
+            string? sort,
+            string? classification,
+            int? changedWithinHours,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours) is not { } query)
+            {
+                return UnknownFilter();
+            }
+
+            var found = await store.QueryCasesAsync(query with { IsExport = true }, ct);
+            if (found.Total > found.Cases.Count)
             {
                 return Results.Json(
-                    new ErrorResponse("ValidationError", "Unknown status, verdict or classification filter."),
+                    new ErrorResponse("ValidationError", $"{found.Total} cases match, and a table can have {CaseQuery.MaxExport}. Narrow the filters."),
                     NineLivesJsonContext.Default.ErrorResponse,
                     statusCode: StatusCodes.Status400BadRequest);
             }
 
-            return Results.Ok(await store.QueryCasesAsync(
-                new CaseQuery(
-                    Statuses: statuses,
-                    AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal!.Email : assignedTo,
-                    Unassigned: string.Equals(assignedTo, "none", StringComparison.OrdinalIgnoreCase),
-                    Verdict: parsedVerdict,
-                    // Analysts paste indicators defanged, but they are stored as they were seen.
-                    Search: q is null ? null : iocExtractor.Refang(q),
-                    MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase),
-                    Limit: limit ?? 50,
-                    Offset: offset ?? 0)
-                {
-                    Classification = parsedClassification,
-                    ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, maxHours)) : null
-                },
-                ct));
+            await store.AppendAuditAsync(
+                actor: principal!.Email,
+                actorRole: principal.PrimaryRole,
+                authMethod: principal.AuthMethod,
+                sourceIp: http.GetClientIp(),
+                action: "case.export",
+                resourceType: "InvestigationCase",
+                resourceId: "queue",
+                outcome: "Success",
+                detailsJson: SerializeDetails("cases", found.Cases.Count.ToString(CultureInfo.InvariantCulture)),
+                ct: ct);
+            static string Time(DateTimeOffset? time) => time?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty;
+            string?[] headings =
+            [
+                "Case", "Title", "Source", "Sentinel incident", "Severity", "Status", "Verdict", "Risk score", "Classification", "Assigned to", "Created by",
+                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Hours until closed", "Last note"
+            ];
+            return Results.File(
+                CsvTable.Write(found.Cases.Select(c => (IReadOnlyList<string?>)
+                [
+                    c.CaseId, c.Title, c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
+                    c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy,
+                    c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote
+                ]).Prepend(headings)),
+                "text/csv; charset=utf-8",
+                $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");
         });
 
         // Who can be given a case. A name with a typing error belongs to nobody, and the case would be in no one's list.

@@ -1122,10 +1122,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(payload_json, '$.activity')
                         WHERE json_extract(value, '$.comment') IS NOT NULL ORDER BY key DESC LIMIT 1),
                        {matchedIndicator},
-                       {matchedFile}
+                       {matchedFile},
+                       json_extract(payload_json, '$.resolution.closedAtUtc'),
+                       json_extract(payload_json, '$.resolution.closedBy')
                 FROM cases {where}
                 ORDER BY {order}
-                LIMIT {Bind(Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
+                LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
                 """;
             select.Parameters.AddRange(parameters);
             await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -1150,12 +1152,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     Classification = reader.IsDBNull(14) ? null : Enum.Parse<CaseClassification>(reader.GetString(14)),
                     LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
                     MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
-                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17)
+                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
+                    ClosedAtUtc = reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                    ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19)
                 });
             }
         }
 
-        cases = await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
+        cases = query.IsExport ? cases : await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
         var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
         return new CaseQueueResponse(cases, total, verdictCounts) { MatchesElsewhere = Math.Max(0, anywhere - total) };
     }

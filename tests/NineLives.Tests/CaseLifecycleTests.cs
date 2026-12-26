@@ -429,6 +429,37 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.DoesNotContain("[link]", comment);
     }
 
+    /// <summary>For a report. The title comes from the sender of an email, and a spreadsheet runs formulas.</summary>
+    [Fact]
+    public async Task Queue_CanBeTakenAlongAsATable()
+    {
+        using var client = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        var created = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+        await Store.SaveCaseAsync(NewCase("CASE-1", "=HYPERLINK(\"https://evil.example\",\"Übersicht\")", ThreatVerdict.Malicious, "evil.example", null) with
+        {
+            CreatedAtUtc = created,
+            Status = CaseStatus.Closed,
+            Resolution = new CaseResolution(CaseClassification.TruePositive, "Blocked", "ana@corp.local", created.AddHours(2.5))
+        });
+        await Store.SaveCaseAsync(NewCase("CASE-2", "Plan", ThreatVerdict.Benign, "garden.example", null));
+
+        using var response = await client.GetAsync("/api/v1/cases/export.csv?status=Closed");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        var lines = Encoding.UTF8.GetString(bytes).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal("text/csv", response.Content.Headers.ContentType!.MediaType);
+        Assert.StartsWith("ninelives-cases-", response.Content.Headers.ContentDisposition!.FileName!.Trim('"'));
+        Assert.Equal(Encoding.UTF8.Preamble.ToArray(), bytes[..3]);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("CASE-1,\"'=HYPERLINK(\"\"https://evil.example\"\",\"\"Übersicht\"\")\",", lines[1]);
+        Assert.Contains(",TruePositive,", lines[1]);
+        Assert.Contains(",2026-12-01 10:30:00,ana@corp.local,2.5,", lines[1]);
+        Assert.Contains(await Store.GetAuditEntriesAsync(50, 0), e => e.Action == "case.export" && e.Actor == "lead@corp.local");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/cases/export.csv?status=nonsense")).StatusCode);
+        using var nobody = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await nobody.GetAsync("/api/v1/cases/export.csv")).StatusCode);
+    }
+
     /// <summary>Only what is closed, and nothing without an entry in the ledger. The content must be gone from the file, too.</summary>
     [Fact]
     public async Task OldClosedCases_AreDeletedWhenTheOperatorAsksForIt()

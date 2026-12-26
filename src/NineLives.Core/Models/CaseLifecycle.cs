@@ -73,6 +73,11 @@ public sealed record CaseQuery(
 
     /// <summary>Only cases that something happened to since then, for whoever takes over the shift.</summary>
     public DateTimeOffset? ChangedSince { get; init; }
+
+    /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
+    public bool IsExport { get; init; }
+
+    public const int MaxExport = 50_000;
 }
 
 /// <summary>What the queue shows of a case. The whole case can hold megabytes of input, indicators and evidence.</summary>
@@ -94,6 +99,10 @@ public sealed record CaseSummary(
 {
     /// <summary>What a closed case turned out to be.</summary>
     public CaseClassification? Classification { get; init; }
+
+    public DateTimeOffset? ClosedAtUtc { get; init; }
+
+    public string? ClosedBy { get; init; }
 
     /// <summary>How many open cases have the title of this reported email, when there are several.</summary>
     public int? OpenReportCount { get; init; }

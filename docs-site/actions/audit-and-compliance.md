@@ -57,6 +57,7 @@ If **any** field in **any** historical row is altered, deleted (including from t
 | **Cases & Triage** | `case.export.stix` | `Success` | A case was saved as a STIX bundle. |
 | **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), up to 10 for each case. For links that arrive in an email or a Sentinel incident, only attacks count: a link to your own intranet is no entry. |
+| **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, and how many. |
 | **Cases & Triage** | `case.delete` | `Success` | Old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | IoCs submitted to Cyberbro with `POST /api/v1/enrich/cyberbro`. The lookup of a new case is part of `case.create`. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |

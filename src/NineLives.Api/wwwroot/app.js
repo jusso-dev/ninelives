@@ -3038,6 +3038,9 @@
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
     if (classification) query.set("classification", classification);
     if (status === "changed") query.set("changedWithinHours", "12");
+    const exported = new URLSearchParams(query);
+    exported.delete("limit");
+    el("exportCasesLink").href = `/api/v1/cases/export.csv?${exported}`;
     try {
       const page = await apiFetch(`/api/v1/cases/queue?${query}`);
       // A slower, older request must not overwrite the result of a newer one.

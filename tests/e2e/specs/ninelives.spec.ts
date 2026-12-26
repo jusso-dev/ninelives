@@ -1201,6 +1201,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.getByTestId('case-close-confirm-btn').click();
     await expect(page.locator('.toast').filter({ hasText: '3 cases closed.' })).toBeVisible();
     await expect(rows).toHaveCount(0);
+
+    // For the monthly report, the lead takes what the queue shows along
+    await page.locator('#caseDrawerCloseBtn').click();
+    await page.selectOption('#caseStatusFilter', 'Closed/TruePositive');
+    await page.fill('#caseFilter', 'Your new plan');
+    await expect(rows).toHaveCount(3);
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download CSV' }).click();
+    const table = readFileSync(await (await downloading).path(), 'utf8').trim().split('\r\n');
+    expect(table).toHaveLength(4);
+    expect(table[1]).toContain('Reported email: Your new plan');
   });
 
   test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {

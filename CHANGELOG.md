@@ -66,6 +66,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - **Closed cases can be deleted some time after their last change,** with `STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`. It is off, so nothing is deleted when you upgrade. See the [runbook](docs-site/getting-started/operations.md#deleting-old-cases). `STORAGE_RETENTION_DAYS` never had an effect and still has none; remove it from your `.env`.
 
+### Reporting
+
+- **The queue can be downloaded as a table** for a spreadsheet, with the filters that are set. It says when, by whom and as what each case was closed, and how long that took.
+
 ### API
 
 - `POST /api/v1/artifacts/analyze` also takes a file as it is, with the type `message/rfc822` or `application/octet-stream`.
