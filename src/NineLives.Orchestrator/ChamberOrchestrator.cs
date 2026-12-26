@@ -35,6 +35,10 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _starting = new(StringComparer.Ordinal);
     private HashSet<string> _missing = new(StringComparer.Ordinal);
     private DateTimeOffset _nextList = DateTimeOffset.MinValue;
+
+    // Kasm allows an hour without a connection by default, and an administrator can have made it shorter
+    private static readonly TimeSpan KeepInterval = TimeSpan.FromMinutes(5);
+    private DateTimeOffset _nextKeep = DateTimeOffset.MinValue;
     private bool _hasListFailed;
     private bool _isListUsable = true;
 
@@ -50,6 +54,9 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     protected abstract bool IsDryRun { get; }
 
     protected abstract (int DefaultMinutes, int MaxMinutes, int MaxConcurrent) Limits { get; }
+
+    /// <summary>How long a quarantined chamber is kept. A hold that ends with the time of the chamber destroys what it should keep.</summary>
+    protected abstract TimeSpan QuarantineHold { get; }
 
     protected virtual TimeSpan ReadyTimeout => TimeSpan.Zero;
 
@@ -84,6 +91,9 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
 
     /// <summary>Cuts off whoever is connected.</summary>
     protected abstract Task<(DetonationChamber Chamber, bool IsHeld)> TryHoldAsync(DetonationChamber chamber);
+
+    /// <summary>Some products end a session by themselves when nobody is connected, which is just what a quarantine leads to.</summary>
+    protected virtual Task KeepAsync(DetonationChamber chamber, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Makes a session that was held usable again, or throws.</summary>
     protected abstract Task<DetonationChamber> ResumeAsync(DetonationChamber chamber);
@@ -471,6 +481,11 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
             QuarantineWarning = isSimulated ? null : HoldFailedWarning
         };
+        if (isNew && DateTimeOffset.UtcNow + QuarantineHold is var end && end > chamber.ExpiresAtUtc)
+        {
+            held = held with { ExpiresAtUtc = end, HeldSecondsLeft = SecondsLeft(chamber) };
+        }
+
         var (isTerminated, warning) = (terminateUpstreamSession, (string?)null);
         if (!isSimulated)
         {
@@ -492,6 +507,12 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         // It is no news that the reaper could not confirm a hold again, or that one was confirmed whose entry was just written
         var isKnown = warning is not null ? actor.IsSystem : isNew && !terminateUpstreamSession && !isSimulated;
         held = held with { UpstreamTerminated = isTerminated, QuarantineWarning = warning };
+        if (isTerminated)
+        {
+            // Nothing is left that would be worth keeping, and others wait for its place
+            held = WithTimeLeft(held);
+        }
+
         await SaveAsync(held).ConfigureAwait(false);
         if (isKnown)
         {
@@ -536,7 +557,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
 
         // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
         var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Administrator released workspace from quarantine" : reason.Trim();
-        var released = (IsSimulated(chamber) ? chamber : await ResumeAsync(chamber).ConfigureAwait(false)) with
+        var released = WithTimeLeft(IsSimulated(chamber) ? chamber : await ResumeAsync(chamber).ConfigureAwait(false)) with
         {
             Status = ChamberStatus.Running,
             QuarantinedAtUtc = null,
@@ -572,7 +593,27 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
                     // It has been burned since
                 }
             }).ConfigureAwait(false);
+        if (now >= _nextKeep)
+        {
+            _nextKeep = now + KeepInterval;
+            foreach (var held in active.Where(c => c is { Status: ChamberStatus.Quarantined, UpstreamTerminated: false } && !IsSimulated(c) && ReasonToEnd(c, now) is null))
+            {
+                await KeepAsync(held, ct).ConfigureAwait(false);
+            }
+        }
+
         return count + await EndMissingAsync(active.Except(due.Select(d => d.chamber)).ToList(), now, ct).ConfigureAwait(false);
+    }
+
+    private static int SecondsLeft(DetonationChamber chamber) => (int)Math.Max(0, (chamber.ExpiresAtUtc - DateTimeOffset.UtcNow).TotalSeconds);
+
+    /// <summary>Goes on with the time that the chamber had left before the quarantine, and at least long enough to do something with it.</summary>
+    private static DetonationChamber WithTimeLeft(DetonationChamber chamber)
+    {
+        const int shortest = 60;
+        return chamber.HeldSecondsLeft is { } left
+            ? chamber with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddSeconds(Math.Max(shortest, left)), HeldSecondsLeft = null }
+            : chamber;
     }
 
     private string? ReasonToEnd(DetonationChamber chamber, DateTimeOffset now) => chamber switch
@@ -582,6 +623,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
 
         // Nothing waits for this session any more, for example because NineLives was restarted.
         { Status: ChamberStatus.Provisioning } when now - chamber.CreatedAtUtc > ReadyTimeout + LaunchGrace => "The launch was interrupted before the session was ready",
+        { HeldSecondsLeft: not null } when chamber.ExpiresAtUtc <= now => "The time for a quarantined session is over: it was burned automatically",
         _ => chamber.ExpiresAtUtc <= now ? "TTL expired: the session was burned automatically" : null
     };
 

@@ -138,7 +138,7 @@ In Kasm, open **Settings → Developers → Add API Key**, and put the key and i
 
 | Permission | What NineLives does with it |
 | :--- | :--- |
-| `User` and `Users Auth Session` | Starts, checks and ends sessions. |
+| `User` and `Users Auth Session` | Starts, checks and ends sessions, and keeps quarantined ones. |
 | `Images View` | Finds the images of the browsers. Not needed when you name them with `KASM_FIREFOX_IMAGE_ID` and the like. |
 | `Sessions View` | Notices when a session has already ended, so that its place is free again. |
 

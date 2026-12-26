@@ -68,6 +68,7 @@ services:
 | `EnableSharing` | `false` | Controls Kasm session sharing flag on `request_kasm`. |
 | `PollReadyTimeoutSeconds` / `PollIntervalMs` | `60` / `1000` | How long a session may take until Kasm reports it as running, up to 180 seconds. One that takes longer is ended, and the launch fails. |
 | `DefaultTtlMinutes` / `MaxTtlMinutes` | `15` / `60` | Default and maximum session TTL before `ChamberReaperService` destroys the chamber. |
+| `QuarantineHoldHours` | `24` | How long a quarantined session is kept as evidence, whatever was left of its time. `0` ends it when its own time is over. Kasm's own limits for a session still apply. |
 | `MaxConcurrentChambers` | `5` | Maximum concurrent active/quarantined sessions (aligned with Kasm CE 5-session limit). |
 | `DryRunMode` | `false` | Simulates Kasm CE sessions without calling a live Kasm server (CI/E2E testing). |
 
@@ -76,7 +77,7 @@ services:
 New chambers use it only when `Kasm__Enabled=false`. Chambers that are already running stay with the product that started them, so leave the settings of both in place until they are gone:
 - `DockerApiBaseUrl` (`http://docker-proxy:2375`), `NetworkName` (`ninelives_detonation_net`), `EgressProxyUrl` (`http://egress-proxy:3128`)
 - `FirefoxImage`, `ChromiumImage`, `TorImage` (`ghcr.io/m1k1o/neko/*`)
-- `PublicBaseUrl` (`https://ninelives.local/chambers`), `WebRtcNat1To1` (`127.0.0.1`, the address that browsers use for the video), `DefaultTtlMinutes` (`15`), `MaxTtlMinutes` (`60`)
+- `PublicBaseUrl` (`https://ninelives.local/chambers`), `WebRtcNat1To1` (`127.0.0.1`, the address that browsers use for the video), `DefaultTtlMinutes` (`15`), `MaxTtlMinutes` (`60`), `QuarantineHoldHours` (`24`)
 - `UdpPortPoolStart` (`52000`), `UdpPortPoolEnd` (`52199`), `UdpPortsPerChamber` (`10`)
 - Hard resource caps: `ContainerMemoryLimitBytes` (2 GiB), `ContainerNanoCpus` (2 vCPU), `ContainerPidsLimit` (512), `ShmSizeBytes` (2 GiB), `MaxConcurrentChambers` (`10`), `DryRunMode` (`false`).
 

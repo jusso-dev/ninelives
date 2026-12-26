@@ -141,6 +141,12 @@ public sealed class NekoOptions
     public int UdpPortsPerChamber { get; set; } = 10;
     public int DefaultTtlMinutes { get; set; } = 15;
     public int MaxTtlMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// How long a quarantined chamber is kept, whatever was left of its time. It holds evidence and takes a place.
+    /// Zero ends it when its own time is over.
+    /// </summary>
+    public int QuarantineHoldHours { get; set; } = 24;
     public int MaxConcurrentChambers { get; set; } = 10;
     public long ContainerMemoryLimitBytes { get; set; } = 2L * 1024 * 1024 * 1024; // 2 GiB
     public long ContainerNanoCpus { get; set; } = 2_000_000_000; // 2 vCPU
@@ -198,6 +204,12 @@ public sealed class KasmOptions
     public int PollIntervalMs { get; set; } = 1000;
     public int DefaultTtlMinutes { get; set; } = 15;
     public int MaxTtlMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// How long a quarantined chamber is kept, whatever was left of its time. It holds evidence and takes a place.
+    /// Zero ends it when its own time is over.
+    /// </summary>
+    public int QuarantineHoldHours { get; set; } = 24;
 
     /// <summary>
     /// Maximum active sessions (defaults to 5 to align with Kasm Community Edition's concurrent session limit).

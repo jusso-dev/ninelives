@@ -25,12 +25,12 @@ public static class UnknownSettings
         [NekoOptions.SectionName] =
         [
             "DockerApiBaseUrl", "NetworkName", "EgressProxyUrl", "FirefoxImage", "ChromiumImage", "TorImage", "PublicBaseUrl", "WebRtcNat1To1", "UdpPortPoolStart", "UdpPortPoolEnd",
-            "UdpPortsPerChamber", "DefaultTtlMinutes", "MaxTtlMinutes", "MaxConcurrentChambers", "ContainerMemoryLimitBytes", "ContainerNanoCpus", "ContainerPidsLimit", "ShmSizeBytes", "DryRunMode"
+            "UdpPortsPerChamber", "DefaultTtlMinutes", "MaxTtlMinutes", "QuarantineHoldHours", "MaxConcurrentChambers", "ContainerMemoryLimitBytes", "ContainerNanoCpus", "ContainerPidsLimit", "ShmSizeBytes", "DryRunMode"
         ],
         [KasmOptions.SectionName] =
         [
             "Enabled", "BaseUrl", "PublicBaseUrl", "ApiKey", "ApiKeySecret", "DefaultUserId", "FirefoxImageId", "ChromiumImageId", "TorImageId", "EnableSharing", "PollReadyTimeoutSeconds",
-            "PollIntervalMs", "DefaultTtlMinutes", "MaxTtlMinutes", "MaxConcurrentChambers", "DryRunMode"
+            "PollIntervalMs", "DefaultTtlMinutes", "MaxTtlMinutes", "QuarantineHoldHours", "MaxConcurrentChambers", "DryRunMode"
         ],
         [CyberbroOptions.SectionName] = ["Enabled", "BaseUrl", "PollIntervalMs", "TimeoutSeconds", "DefaultEngines"],
         [SentinelOptions.SectionName] =

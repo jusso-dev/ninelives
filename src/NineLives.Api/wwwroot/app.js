@@ -3313,7 +3313,7 @@
         const sub = document.createElement("span");
         sub.className = "ttl-sub";
         sub.textContent = ch.status === "Quarantined"
-          ? `Locked, ${formatRemainingTtl(ch.expiresAtUtc)}`
+          ? "Locked, and then destroyed"
           : formatRemainingTtl(ch.expiresAtUtc);
         expTd.appendChild(sub);
       }

@@ -50,6 +50,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Detonation chambers
 
+- **A quarantined chamber is kept for 24 hours.** It was destroyed when its own time was over, after 15 minutes by default, although the guide called it a hold for the evidence. Its time goes on after a release, and NineLives tells Kasm that the session is still needed, which would otherwise end it after an hour without a connection. `KASM_QUARANTINE_HOLD_HOURS` changes this. The reason is empty now; before, "Suspected egress policy breach or forensic hold" went into the ledger when nobody changed it.
 - **A session can no longer run without a record.** Before, one could, when Kasm answered with an error or NineLives was stopped at the wrong moment. A launch that fails after Kasm was asked for the session is in the ledger now, with the reason and what to look for in Kasm.
 - **Burn and quarantine lock a chamber at once,** and not only when Kasm has answered. An expired chamber gives out no link.
 - **A session that Kasm does not report as running within 60 seconds is ended,** and the launch fails. Before, it was called running after 30 seconds. If your server needs longer, set `KASM_POLL_READY_TIMEOUT_SECONDS` (up to 180).

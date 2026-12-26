@@ -56,6 +56,8 @@ public sealed class KasmChamberOrchestrator : ChamberOrchestrator
 
     protected override (int DefaultMinutes, int MaxMinutes, int MaxConcurrent) Limits => (_options.DefaultTtlMinutes, _options.MaxTtlMinutes, _options.MaxConcurrentChambers);
 
+    protected override TimeSpan QuarantineHold => TimeSpan.FromHours(Math.Clamp(_options.QuarantineHoldHours, 0, 24 * 30));
+
     protected override TimeSpan ReadyTimeout => TimeSpan.FromSeconds(Math.Clamp(_options.PollReadyTimeoutSeconds, 1, 180));
 
     protected override string HoldFailedWarning => "Kasm did not confirm the hold, so a session that is already open may still work. Burn the chamber to end it.";
@@ -120,6 +122,30 @@ public sealed class KasmChamberOrchestrator : ChamberOrchestrator
         {
             _logger.LogWarning(ex, "Could not rotate the Kasm link for quarantined chamber {ChamberId}; terminate the upstream session if it must be cut off.", chamber.ChamberId);
             return (chamber, false);
+        }
+    }
+
+    protected override async Task KeepAsync(DetonationChamber chamber, CancellationToken ct)
+    {
+        string? problem;
+        try
+        {
+            var answer = await PostKasmAsync(
+                "keepalive",
+                new KasmKeepAliveRequest { ApiKey = _options.ApiKey, ApiKeySecret = _options.ApiKeySecret, KasmId = chamber.ContainerId },
+                OrchestratorJsonContext.Default.KasmKeepAliveRequest,
+                OrchestratorJsonContext.Default.KasmKeepAliveResponse,
+                ct).ConfigureAwait(false);
+            problem = answer is { UsageReached: true } ? "The usage limit of its user in Kasm is reached." : NullIfBlank(answer?.ErrorMessage);
+        }
+        catch (UpstreamServiceException ex)
+        {
+            problem = ex.Message;
+        }
+
+        if (problem is not null)
+        {
+            _logger.LogWarning("Kasm did not extend the time of the quarantined chamber {ChamberId}, so it can end the session and the evidence with it: {Problem}", chamber.ChamberId, problem);
         }
     }
 

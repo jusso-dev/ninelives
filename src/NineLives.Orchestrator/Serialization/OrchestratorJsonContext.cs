@@ -302,6 +302,28 @@ public sealed class KasmDestroyRequest
     public bool Force { get; set; } = true;
 }
 
+public sealed class KasmKeepAliveRequest
+{
+    [JsonPropertyName("api_key")]
+    public string ApiKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("api_key_secret")]
+    public string ApiKeySecret { get; set; } = string.Empty;
+
+    [JsonPropertyName("kasm_id")]
+    public string KasmId { get; set; } = string.Empty;
+}
+
+public sealed class KasmKeepAliveResponse
+{
+    /// <summary>The user has used up what the group allows, so the time was not extended.</summary>
+    [JsonPropertyName("usage_reached")]
+    public bool UsageReached { get; set; }
+
+    [JsonPropertyName("error_message")]
+    public string? ErrorMessage { get; set; }
+}
+
 public sealed class KasmDestroyResponse
 {
     [JsonPropertyName("error_message")]
@@ -586,6 +608,8 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(List<DockerContainerSummary>))]
 [JsonSerializable(typeof(KasmDestroyRequest))]
 [JsonSerializable(typeof(KasmDestroyResponse))]
+[JsonSerializable(typeof(KasmKeepAliveRequest))]
+[JsonSerializable(typeof(KasmKeepAliveResponse))]
 [JsonSerializable(typeof(CyberbroAnalyzeRequest))]
 [JsonSerializable(typeof(CyberbroAnalyzeResponse))]
 [JsonSerializable(typeof(CyberbroStatusResponse))]

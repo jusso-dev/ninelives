@@ -77,6 +77,8 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
 
     protected override (int DefaultMinutes, int MaxMinutes, int MaxConcurrent) Limits => (_options.DefaultTtlMinutes, _options.MaxTtlMinutes, _options.MaxConcurrentChambers);
 
+    protected override TimeSpan QuarantineHold => TimeSpan.FromHours(Math.Clamp(_options.QuarantineHoldHours, 0, 24 * 30));
+
     protected override string HoldFailedWarning => "Docker did not pause the container, so it is still running. Burn the chamber to stop it.";
 
     protected override string OnlyHeldWarning => "Docker did not remove the container, but it is paused.";

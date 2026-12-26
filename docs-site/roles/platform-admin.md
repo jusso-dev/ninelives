@@ -43,8 +43,8 @@ When an active detonation chamber exhibits anomalous egress, suspected container
   - `POST /api/v1/chambers/{chamberId}/token` immediately returns **`423 Locked`** and audits `chamber.access_token.denied`.
   - `GET /api/v1/chambers/{chamberId}/authorize` (`forward_auth`) immediately returns **`403 Forbidden`** and audits `chamber.authorize.denied`.
   - Optional hard termination: pass `"terminateUpstreamSession": true` via API to destroy the upstream Kasm CE session immediately while holding the chamber record in `Quarantined` state (in legacy Docker/Neko mode, NineLives pauses the container via Docker `POST /containers/{id}/pause`).
-  - Quarantined workspaces remain counted against `MaxConcurrentChambers` and are still automatically reaped by `ChamberReaperService` on TTL expiry.
-- **Resolution**: Click **Release** (`POST /api/v1/chambers/{chamberId}/release`) to restore analyst access if TTL has not expired, or click **Burn Life** (`POST /api/v1/chambers/{chamberId}/burn`) to permanently destroy the session.
+  - Quarantined workspaces remain counted against `MaxConcurrentChambers` and `ChamberReaperService` burns them after 24 hours (`QuarantineHoldHours`).
+- **Resolution**: Click **Release** (`POST /api/v1/chambers/{chamberId}/release`) to restore analyst access, or click **Burn Life** (`POST /api/v1/chambers/{chamberId}/burn`) to permanently destroy the session.
 
 See the dedicated **[Admin Workspace Quarantine Guide](/actions/workspace-quarantine)** for full workflow details and API examples.
 

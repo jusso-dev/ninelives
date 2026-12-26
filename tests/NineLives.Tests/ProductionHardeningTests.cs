@@ -348,6 +348,42 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Equal(1, kasm.DestroyCalls);
     }
 
+    /// <summary>Evidence must not be destroyed because the 15 minutes of a chamber are over.</summary>
+    [Fact]
+    public async Task Quarantine_StopsTheClockOfTheChamber()
+    {
+        await using var store = await CreateStoreAsync();
+        var kasm = new FakeKasm();
+        using var orchestrator = CreateKasm(store, kasm);
+        var admin = TestActor.Named("admin@corp.local");
+        var chamber = await LaunchAsync(orchestrator);
+        var left = chamber.ExpiresAtUtc - DateTimeOffset.UtcNow;
+
+        var held = (await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "evidence", admin))!;
+        await store.SaveChamberAsync(held with { CreatedAtUtc = held.CreatedAtUtc.AddHours(-1) });
+        await orchestrator.ReapExpiredChambersAsync();
+        var kept = (await store.GetChamberAsync(chamber.ChamberId))!;
+        var released = (await orchestrator.ReleaseChamberAsync(chamber.ChamberId, "clear", admin))!;
+
+        Assert.Equal(ChamberStatus.Quarantined, kept.Status);
+        Assert.InRange(kept.ExpiresAtUtc - DateTimeOffset.UtcNow, TimeSpan.FromHours(23.9), TimeSpan.FromHours(24));
+        Assert.InRange(released.ExpiresAtUtc - DateTimeOffset.UtcNow, left - TimeSpan.FromMinutes(1), left);
+        Assert.Null(released.HeldSecondsLeft);
+
+        // Nobody is connected to it any more, and Kasm would end it after an hour
+        Assert.Contains($"\"kasm_id\":\"{chamber.ContainerId}\"", Assert.Single(kasm.Kept));
+
+        // One that is ended for good leaves nothing to keep, and one that was forgotten goes at last
+        held = (await orchestrator.QuarantineChamberAsync(chamber.ChamberId, "again", admin))!;
+        await store.SaveChamberAsync(held with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1) });
+        await orchestrator.ReapExpiredChambersAsync();
+        var burned = (await store.GetChamberAsync(chamber.ChamberId))!;
+        Assert.Equal((ChamberStatus.Burned, "The time for a quarantined session is over: it was burned automatically"), (burned.Status, burned.BurnReason));
+        var second = await LaunchAsync(orchestrator);
+        var ended = (await orchestrator.QuarantineChamberAsync(second.ChamberId, "confirmed C2", admin, terminateUpstreamSession: true))!;
+        Assert.True(ended.UpstreamTerminated && ended.ExpiresAtUtc < DateTimeOffset.UtcNow.AddHours(1));
+    }
+
     [Fact]
     public async Task Quarantine_SaysWhenTheContainerKeepsRunning()
     {
@@ -1004,6 +1040,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         private int _destroyCalls;
 
         public int DestroyCalls => _destroyCalls;
+        public List<string> Kept { get; } = [];
         public int StatusCalls => _statusCalls;
         public string Status { get; set; } = "running";
         public Action? OnStatus { get; init; }
@@ -1020,6 +1057,9 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
                     OnStatus?.Invoke();
                     var call = Interlocked.Increment(ref _statusCalls);
                     return Json($$"""{"operational_status":"{{Status}}","kasm_url":"/#/connect/kasm/kasm-1/u/token-{{call}}"}""");
+                case "keepalive":
+                    Kept.Add(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                    return Json("""{"usage_reached":false}""");
                 case "destroy_kasm":
                     Interlocked.Increment(ref _destroyCalls);
                     return DestroyResponse();
