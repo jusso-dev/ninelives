@@ -41,6 +41,13 @@ const rows: PermissionRow[] = [
     roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {
+    permission: 'cases:delete',
+    category: 'Cases',
+    description: 'Delete a single case with its evidence for good, for example a confidential file that was uploaded by mistake.',
+    endpoints: 'POST /api/v1/cases/{id}/delete',
+    roles: ['PlatformAdmin']
+  },
+  {
     permission: 'inspect:url',
     category: 'Triage',
     description: 'Run SSRF-guarded pre-flight URL redirect chain, TLS certificate, and punycode inspection.',

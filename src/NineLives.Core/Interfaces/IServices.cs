@@ -137,6 +137,13 @@ public interface IAuditAndCaseStore
     Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default);
 
     /// <summary>
+    /// Deletes one case with its ended chambers, and records it. What earlier changes have left in the free space of the file
+    /// is removed at the next start. Answers false when there is no such case.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Something of the case still has an effect outside. The message says what.</exception>
+    Task<bool> DeleteCaseAsync(string caseId, string reason, AuditActor actor);
+
+    /// <summary>
     /// Applies a change to the stored case and returns the result, or null when the case does not exist. Reading and
     /// writing are one transaction, so simultaneous changes to a case are all kept. <paramref name="change"/> must not block.
     /// </summary>

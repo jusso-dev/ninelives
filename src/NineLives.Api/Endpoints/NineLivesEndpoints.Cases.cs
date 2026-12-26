@@ -222,6 +222,30 @@ public static partial class NineLivesEndpoints
                 ct));
         });
 
+        // For a file that should never have been uploaded, or a person who asks for it
+        app.MapPost("/api/v1/cases/{caseId}/delete", async (HttpContext http, string caseId, DeleteCaseRequest request, IAuditAndCaseStore store) =>
+        {
+            const int maxReason = 500;
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesDelete))
+            {
+                return errorResult!;
+            }
+
+            if (request.Reason?.Trim() is not { Length: > 0 and <= maxReason } reason)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Give a reason with up to {maxReason} characters. It goes into the ledger."));
+            }
+
+            try
+            {
+                return await store.DeleteCaseAsync(caseId, reason, AuditActor.From(principal!, http.GetClientIp())) ? Results.NoContent() : CaseNotFound(caseId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseInUse", ex.Message));
+            }
+        });
+
         // A draft for people and for playbooks. NineLives sends nothing itself.
         app.MapGet("/api/v1/cases/{caseId}/reply", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!

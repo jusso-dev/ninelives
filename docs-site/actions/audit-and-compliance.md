@@ -97,7 +97,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), up to 10 for each case. For links that arrive in an email or a Sentinel incident, only attacks count: a link to your own intranet is no entry. |
 | **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, how many, and with which filters. |
-| **Cases & Triage** | `case.delete` | `Success` | Old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
+| **Cases & Triage** | `case.delete` | `Success` | An administrator deleted a case, with the reason. Or old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | Indicators were looked up with `POST /api/v1/enrich/cyberbro`. The first 50 are named, because services outside know them now. The lookup of a new case is part of `case.create`. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |

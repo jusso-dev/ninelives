@@ -204,6 +204,14 @@ STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS=365
 
 The space in the database is used again for new cases, so the file does not shrink. What was deleted is overwritten at once. For this, NineLives rewrites the database once when it starts with the setting for the first time, which can take minutes and needs twice the space of the database for that time.
 
+### A single case
+
+Somebody uploads a confidential file by mistake, or a person asks you to erase their data. A `PlatformAdmin` opens the case and chooses **Delete Case**, below **Details**. The reason goes into the ledger.
+
+- The case, its evidence, its notes and its chambers are gone at once. Earlier versions of it can be in the free space of the database file until NineLives starts again. Restart it when that matters: `docker compose restart ninelives-api`. This rewrites the database, which can take minutes for a large one.
+- It is refused as long as a chamber runs, a block in Defender is active, or emails that were removed from mailboxes can still be put back, because nobody could undo these without the case.
+- The ledger, `audit.jsonl`, Sentinel and your backups keep what they have: the names of files, links, notes and closing comments.
+
 ## Upgrade
 
 ::: tip No release yet?

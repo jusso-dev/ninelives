@@ -2,11 +2,11 @@
 
 <RoleBadges
   :roles="['PlatformAdmin']"
-  :permissions="['admin:audit_ship', 'admin:rbac_read', 'admin:sessions', 'admin:system', 'artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:quarantine', 'chambers:read', 'defender:block', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
+  :permissions="['admin:audit_ship', 'admin:rbac_read', 'admin:sessions', 'admin:system', 'artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:delete', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:quarantine', 'chambers:read', 'defender:block', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
   label="Role:"
 />
 
-**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 21 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **six exclusive capabilities**:
+**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 22 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **seven exclusive capabilities**:
 
 1. **Workspace Quarantine & Bulk Containment (`chambers:quarantine`)**
 2. **Enterprise RBAC & Entra ID Governance Matrix (`admin:rbac_read`)**
@@ -14,6 +14,7 @@
 4. **Blocking Indicators and Removing Emails in Microsoft Defender (`defender:block`)**
 5. **Ending the Sessions of a Person (`admin:sessions`)**
 6. **Seeing Whether Everything Works (`admin:system`)**
+7. **Deleting a Case (`cases:delete`)**
 
 ## Workspace Screenshots (`PlatformAdmin`)
 

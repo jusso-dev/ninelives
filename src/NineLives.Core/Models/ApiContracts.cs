@@ -266,3 +266,6 @@ public sealed record SystemStatusResponse(
     IReadOnlyList<SystemSetting> Settings);
 
 public sealed record SystemSetting(string Name, string Value);
+
+/// <param name="Reason">Goes into the ledger, for example the number of a request for erasure.</param>
+public sealed record DeleteCaseRequest(string Reason);

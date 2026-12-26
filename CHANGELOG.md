@@ -109,8 +109,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **NineLives checks the ledger every five minutes by itself.** A problem is in the log and in the ledger as `audit.chain.broken`, so it also reaches Sentinel.
 - **An auditor can verify the ledger without NineLives.** The [guide](docs-site/actions/audit-and-compliance.md#what-the-chain-proves-and-what-it-does-not) has the exact rules and a script for it, and now also says what the chain cannot prove without a copy elsewhere. The CEF export has the hash before (`cs5`) and the exact time (`cs6`) of each entry, which the check needs.
 
-### Deleting old cases
+### Deleting cases
 
+- **An administrator can delete a single case,** for example with a confidential file that somebody uploaded by mistake. The ledger keeps that it existed, who deleted it, and why.
 - **Closed cases can be deleted some time after their last change,** with `STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`. It is off, so nothing is deleted when you upgrade. See the [runbook](docs-site/getting-started/operations.md#deleting-old-cases). `STORAGE_RETENTION_DAYS` never had an effect and still has none; remove it from your `.env`.
 
 ### Reporting

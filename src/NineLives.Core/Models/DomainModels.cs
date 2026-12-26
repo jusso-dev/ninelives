@@ -26,6 +26,7 @@ public static class NineLivesPermissions
     public const string CasesRead = "cases:read";
     public const string CasesCreate = "cases:create";
     public const string CasesUpdate = "cases:update";
+    public const string CasesDelete = "cases:delete";
     public const string InspectUrl = "inspect:url";
     public const string EnrichCyberbro = "enrich:cyberbro";
     public const string ArtifactsAnalyze = "artifacts:analyze";
@@ -55,6 +56,7 @@ public static class NineLivesPermissions
         AuditExport,
         AuditRead,
         CasesCreate,
+        CasesDelete,
         CasesRead,
         CasesUpdate,
         ChambersAccess,

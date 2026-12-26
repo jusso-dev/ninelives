@@ -527,6 +527,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.DETONATION_OPERATOR]).toBe('DetonationOperator');
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.PLATFORM_ADMIN]).toBe('PlatformAdmin');
 
+    // A file that somebody has uploaded by mistake is deleted, and the ledger says why
+    const mistake = await (await page.request.post('/api/v1/cases', { headers: { 'X-Requested-With': 'NineLives' }, data: { title: 'Uploaded by mistake', rawInput: 'https://mistake.example/', runCyberbro: false, runPhishingInspection: false } })).json();
+    await page.goto(`/cases/${mistake.caseId}`);
+    await page.getByTestId('delete-case-btn').click();
+    await page.getByTestId('delete-case-form').getByLabel('Reason').fill('Wrong file, asked by the sender');
+    await page.getByTestId('delete-case-form').getByRole('button', { name: 'Delete for Good' }).click();
+    await expect(page.locator('#toastRegion')).toContainText(`${mistake.caseId} is deleted.`);
+    await expect(page.locator('#caseDetailDrawer')).not.toBeVisible();
+    expect((await page.request.get(`/api/v1/cases/${mistake.caseId}`)).status()).toBe(404);
+
     // Does everything work, and what is set?
     await openWorkspace(page, 'systemCard');
     await expect(page.getByTestId('connections-body').locator('tr', { hasText: 'Cyberbro' })).toContainText('Off');

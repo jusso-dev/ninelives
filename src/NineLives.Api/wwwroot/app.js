@@ -1441,6 +1441,42 @@
     return [section];
   }
 
+  function confirmDeletion(section, caseData) {
+    section.querySelector("form")?.remove();
+    const form = document.createElement("form");
+    form.className = "inline-form-drawer block-form";
+    form.dataset.testid = "delete-case-form";
+    const field = document.createElement("label");
+    field.className = "field";
+    const label = Object.assign(document.createElement("span"), { className: "field-label", textContent: "Reason" });
+    const reason = Object.assign(document.createElement("input"), { type: "text", name: "reason", required: true, maxLength: 500 });
+    field.append(label, reason);
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    const submit = createButton("Delete for Good", "btn-danger");
+    actions.append(submit, createButton("Cancel", "btn-secondary", () => {
+      form.remove();
+      section.querySelector("[data-testid=delete-case-btn]").focus();
+    }));
+    form.append(createParagraph("The case, its evidence, its notes and its chambers are deleted. Nobody can bring them back except from a backup. The audit ledger keeps who did what, with the notes and the names of files, and so do copies in Sentinel.", ""), field, actions);
+    form.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      submit.disabled = true;
+      try {
+        await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/delete`, { method: "POST", body: JSON.stringify({ reason: reason.value }) });
+        closeCaseDrawer();
+        showToast(`${caseData.caseId} is deleted.`, "ok");
+        await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
+      } catch (err) {
+        submit.disabled = false;
+        showToast(`The case was not deleted. ${err.message}`, "danger");
+      }
+    });
+    section.appendChild(form);
+    form.scrollIntoView({ block: "center" });
+    reason.focus({ preventScroll: true });
+  }
+
   /** People who hear nothing stop reporting. The draft comes from the server, and nothing is sent from here. */
   function buildReplySection(caseData) {
     if (!caseData.reporter && !(caseData.artifactAnalyses || []).some((artifact) => artifact.email)) return [];
@@ -2653,6 +2689,9 @@
       }
 
       metaSection.appendChild(actionBar);
+      if (hasPerm("cases:delete")) {
+        actionBar.appendChild(createButton("Delete Case", "btn-danger", () => confirmDeletion(metaSection, caseData), "delete-case-btn"));
+      }
       body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), ...buildReplySection(caseData), buildRelatedSection(caseData), buildVerdictSection(caseData));
 
       const techniques = caseData.attackTechniques || [];

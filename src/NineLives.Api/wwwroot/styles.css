@@ -2130,6 +2130,12 @@ tbody tr.is-open {
   gap: var(--space-2xs);
 }
 
+/* The gap separates them already */
+.drawer-section > p,
+.block-form > p {
+  margin: 0;
+}
+
 .drawer-section-title {
   margin: 0;
   font-size: var(--text-lg);

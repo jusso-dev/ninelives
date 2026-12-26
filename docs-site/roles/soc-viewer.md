@@ -18,7 +18,7 @@
   :roles="['SocViewer']"
 />
 
-## Granted Permissions (3 of 21)
+## Granted Permissions (3 of 22)
 
 | Permission | What It Unlocks |
 | :--- | :--- |

@@ -12,7 +12,7 @@ NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**
 | [`SocAnalyst`](/roles/soc-analyst) | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
 | [`DetonationOperator`](/roles/detonation-operator) | `NineLives.DetonationOperator` | `SocAnalyst` + `chambers:launch`, `chambers:access`, `chambers:burn` | `SG-NineLives-DetonationOperator` |
 | [`SoarAutomation`](/roles/soar-automation) | `NineLives.SoarAutomation` | `cases:*`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `chambers:read/launch/burn`, `audit:read`, `sentinel:ingest/writeback` | *(HMAC + Scoped API Key / Workload App Role)* |
-| [`PlatformAdmin`](/roles/platform-admin) | `NineLives.PlatformAdmin` | All 21 permissions (including `defender:block`, `chambers:quarantine`, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`) | `SG-NineLives-PlatformAdmin` |
+| [`PlatformAdmin`](/roles/platform-admin) | `NineLives.PlatformAdmin` | All 22 permissions (including `defender:block`, `chambers:quarantine`, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`) | `SG-NineLives-PlatformAdmin` |
 
 When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives resolves the **deduplicated union** of all assigned roles and permissions.
 

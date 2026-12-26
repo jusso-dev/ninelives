@@ -26,6 +26,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private static readonly TimeSpan FullVerificationInterval = TimeSpan.FromMinutes(15);
     private const int VerificationBatchSize = 1000;
     private const int MaxNoteInQueue = 240;
+
+    // Somebody has deleted a single case, whose earlier versions can still be in the free space
+    private const long CleanRequested = 2;
     private const int ExportBatchSize = 1000;
     private const int MaxExportTailBytes = 16 * 1024 * 1024;
 
@@ -979,6 +982,86 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         WHERE json_extract(e.value, '$.removedAtUtc') IS NOT NULL AND json_extract(e.value, '$.returnedAtUtc') IS NULL AND julianday(json_extract(e.value, '$.removedAtUtc')) > julianday('now', '-30 days')
         """;
 
+    public async Task<bool> DeleteCaseAsync(string caseId, string reason, AuditActor actor)
+    {
+        await _caseUpdateLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            string? obstacle = null;
+            var isDeleted = await AppendAuditAsync(async (connection, transaction) =>
+                {
+                    await using var command = connection.CreateCommand();
+                    command.Transaction = transaction;
+                    command.Parameters.AddWithValue("$case_id", caseId);
+                    command.CommandText = $"""
+                        SELECT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql})),
+                               EXISTS (SELECT 1 FROM {ActiveBlockSql("cases", "'now'")}),
+                               EXISTS (SELECT 1 FROM {RemovedEmailSql("cases")})
+                        FROM cases WHERE case_id = $case_id;
+                        """;
+                    await using (var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                    {
+                        if (!await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                        {
+                            return null;
+                        }
+
+                        // Nobody could undo these any more without the case
+                        obstacle = reader.GetBoolean(0) ? "A chamber of this case is still running. Burn it first."
+                            : reader.GetBoolean(1) ? "Defender still blocks indicators of this case. Remove the blocks first, or wait until they expire."
+                            : reader.GetBoolean(2) ? "Emails were removed from mailboxes, and only this case knows how to put them back. That is possible for 30 days."
+                            : null;
+                    }
+
+                    if (obstacle is not null)
+                    {
+                        return null;
+                    }
+
+                    // Zeros over the content instead of only forgetting where it is
+                    command.CommandText = "PRAGMA secure_delete=ON; DELETE FROM cases WHERE case_id = $case_id; DELETE FROM chambers WHERE case_id = $case_id RETURNING chamber_id;";
+                    var chambers = new List<string>();
+                    await using (var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                    {
+                        do
+                        {
+                            while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                            {
+                                // The pragma answers, too
+                                if (reader.GetName(0) == "chamber_id")
+                                {
+                                    chambers.Add(reader.GetString(0));
+                                }
+                            }
+                        }
+                        while (await reader.NextResultAsync(CancellationToken.None).ConfigureAwait(false));
+                    }
+
+                    return EntryText.From(new LedgerEntry(actor, "case.delete", "InvestigationCase", caseId, "Success", new() { ["reason"] = reason, ["chambers"] = string.Join(", ", chambers) }));
+                }).ConfigureAwait(false) is not null;
+            if (obstacle is not null)
+            {
+                throw new InvalidOperationException(obstacle);
+            }
+
+            if (isDeleted && !_isMemoryDatabase)
+            {
+                await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+                await using var command = connection.CreateCommand();
+
+                // A database that overwrites everything anyway has nothing left
+                command.CommandText = $"{(_overwritesDeleted ? string.Empty : $"PRAGMA user_version = {CleanRequested}; ")}PRAGMA wal_checkpoint(TRUNCATE);";
+                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return isDeleted;
+        }
+        finally
+        {
+            _caseUpdateLock.Release();
+        }
+    }
+
     public async Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default)
     {
         // The write is not cancelled half-way
@@ -1703,13 +1786,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         const long clean = 1;
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version;";
-        var isClean = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is clean;
-        if (_isMemoryDatabase || LeavesFreeSpace || isClean == _overwritesDeleted)
+        var state = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var isRequested = state is CleanRequested;
+        if (_isMemoryDatabase || LeavesFreeSpace || (!isRequested && state is clean == _overwritesDeleted))
         {
             return;
         }
 
-        if (!_overwritesDeleted)
+        if (!_overwritesDeleted && !isRequested)
         {
             command.CommandText = "PRAGMA user_version = 0;";
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -1720,7 +1804,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         try
         {
             command.CommandTimeout = 0;
-            command.CommandText = $"VACUUM; PRAGMA user_version = {clean}; PRAGMA wal_checkpoint(TRUNCATE);";
+            command.CommandText = $"VACUUM; PRAGMA user_version = {(_overwritesDeleted ? clean : 0)}; PRAGMA wal_checkpoint(TRUNCATE);";
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         catch (SqliteException ex)

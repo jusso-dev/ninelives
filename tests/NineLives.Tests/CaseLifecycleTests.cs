@@ -556,6 +556,82 @@ public sealed class CaseLifecycleTests : IDisposable
         }
     }
 
+    /// <summary>A confidential file that was uploaded by mistake must be gone, also what earlier changes left in the file of the database.</summary>
+    [Fact]
+    public async Task SingleCase_IsDeletedForGood()
+    {
+        var folder = Directory.CreateTempSubdirectory("ninelives-");
+        var path = Path.Combine(folder.FullName, "nl.db");
+        string Content() => string.Concat(Directory.GetFiles(folder.FullName).Select(file => Encoding.Latin1.GetString(File.ReadAllBytes(file))));
+        try
+        {
+            SqliteAuditAndCaseStore Open() => new(
+                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+            var secret = NewCase("secret", "garden-secret", ThreatVerdict.Benign, "secret.example.org", null) with { RawInput = string.Join(' ', Enumerable.Range(0, 2000).Select(i => $"garden-secret-{i:D4}")) };
+            var admin = AuditActor.System("root");
+            using (var store = Open())
+            {
+                await store.SaveCaseAsync(secret);
+                await store.SaveCaseAsync(NewCase("other", "garden-open", ThreatVerdict.Benign, "other.example.org", null));
+                for (var i = 0; i < 5; i++)
+                {
+                    await store.UpdateCaseAsync("secret", c => c.WithActivity("ana", "Note", $"garden-secret-note-{i}"));
+                }
+
+                static DefenderIndicatorBlock Block(int days) => new("x.example", IocType.Domain, true, "1", "Block", DateTimeOffset.UtcNow.AddDays(days), "a", DateTimeOffset.UtcNow);
+                DetonationChamber Chamber(ChamberStatus status) => new("chm-1", "secret", "x", "x", NekoBrowserProfile.Firefox, "https://garden-secret-link.example.org/", null, 0, 0, "", "", "", status, "a", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+                async Task<string> RefusalAsync() => (await Assert.ThrowsAsync<InvalidOperationException>(() => store.DeleteCaseAsync("secret", "mistake", admin))).Message;
+                await store.SaveChamberAsync(Chamber(ChamberStatus.Running));
+                Assert.StartsWith("A chamber of this case is still running.", await RefusalAsync());
+                await store.SaveChamberAsync(Chamber(ChamberStatus.Burned));
+                await store.UpdateCaseAsync("secret", c => c with { DefenderBlocks = [Block(1)] });
+                Assert.StartsWith("Defender still blocks", await RefusalAsync());
+                await store.UpdateCaseAsync("secret", c => c with { DefenderBlocks = [Block(-1)], EmailCopies = new EmailCopies(DateTimeOffset.UtcNow, "a", 30, false, [new("n", "a@b.example", "", "", null, null, [], true, true) { RemovedAtUtc = DateTimeOffset.UtcNow }]) });
+                Assert.StartsWith("Emails were removed", await RefusalAsync());
+                await store.UpdateCaseAsync("secret", c => c with { EmailCopies = null });
+                Assert.Empty(await store.GetAuditEntriesAsync(10, 0));
+
+                Assert.True(await store.DeleteCaseAsync("secret", "mistake", admin));
+                Assert.False(await store.DeleteCaseAsync("secret", "mistake", admin));
+
+                Assert.Null(await store.GetCaseAsync("secret"));
+                Assert.Empty((await store.QueryCasesAsync(new CaseQuery { Search = "secret.example.org" })).Cases);
+                Assert.Empty(await store.ListChambersAsync());
+                var entry = Assert.Single(await store.GetAuditEntriesAsync(10, 0));
+                Assert.Equal(("case.delete", "secret", "system:root"), (entry.Action, entry.ResourceId, entry.Actor));
+                Assert.Contains("\"reason\":\"mistake\"", entry.DetailsJson);
+                Assert.Contains("chm-1", entry.DetailsJson);
+            }
+
+            using (var next = Open())
+            {
+                Assert.NotNull(await next.GetCaseAsync("other"));
+                Assert.True((await next.VerifyAuditChainAsync()).IsValid);
+            }
+
+            Assert.Contains("garden-open", Content());
+            Assert.DoesNotContain("garden-secret", Content());
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeletingACase_IsForAdministratorsAndNeedsAReason()
+    {
+        using var admin = await SignInAsync("root@corp.local", NineLivesRoles.PlatformAdmin);
+        using var analyst = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Uploaded by mistake");
+        Task<HttpResponseMessage> DeleteAsync(HttpClient client, string reason, string? caseId = null) => client.PostAsJsonAsync($"/api/v1/cases/{caseId ?? id}/delete", new DeleteCaseRequest(reason), NineLivesJsonContext.Default.DeleteCaseRequest);
+
+        Assert.Equal(
+            [HttpStatusCode.Forbidden, HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.NoContent, HttpStatusCode.NotFound],
+            [(await DeleteAsync(analyst, "x")).StatusCode, (await DeleteAsync(admin, " ")).StatusCode, (await DeleteAsync(admin, "x", "CASE-NONE")).StatusCode, (await DeleteAsync(admin, "Request 4711")).StatusCode, (await DeleteAsync(admin, "x")).StatusCode]);
+        Assert.Null(await Store.GetCaseAsync(id));
+    }
+
     private sealed class Tomorrow(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

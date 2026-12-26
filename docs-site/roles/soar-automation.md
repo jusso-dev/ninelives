@@ -26,7 +26,7 @@ Three playbooks come with NineLives, and all three use this role. [Sentinel & SO
 An automated SOAR playbook or compromised Logic App API key should **never** be able to mint interactive KasmVNC session tokens (`POST /api/v1/chambers/{id}/token`) or pass browser `forward_auth` (`GET /api/v1/chambers/{id}/authorize`). `SoarAutomation` can pre-stage a disposable chamber (`chambers:launch`) and clean it up (`chambers:burn`), while only a SAML-authenticated human [`DetonationOperator`](/roles/detonation-operator) or [`PlatformAdmin`](/roles/platform-admin) can interactively connect to the live browser stream.
 :::
 
-## Granted Permissions (13 of 21)
+## Granted Permissions (13 of 22)
 
 | Permission | Automated SOAR Purpose |
 | :--- | :--- |
