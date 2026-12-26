@@ -2822,7 +2822,7 @@
       if (hasPerm("cases:delete")) {
         actionBar.appendChild(createButton("Delete Case", "btn-danger", () => confirmDeletion(metaSection, caseData), "delete-case-btn"));
       }
-      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), ...buildReplySection(caseData), buildRelatedSection(caseData), buildVerdictSection(caseData));
+      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildVerdictSection(caseData), buildRelatedSection(caseData), ...buildReplySection(caseData));
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {
