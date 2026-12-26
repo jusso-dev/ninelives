@@ -535,7 +535,10 @@ public sealed record SentinelSyncState(
 {
     public static readonly TimeSpan IndicatorLifetime = TimeSpan.FromDays(30);
 
-    /// <summary>What Sentinel calls the published indicators, by which they can be withdrawn. Older cases do not have it.</summary>
+    /// <summary>
+    /// What Sentinel calls each indicator that it has ever received for the case, with its pattern. They are withdrawn by this
+    /// name, also those that were published later than the first. Older cases do not have it.
+    /// </summary>
     public IReadOnlyDictionary<string, string>? IndicatorNames { get; init; }
 
     /// <summary>The indicators Sentinel still holds.</summary>

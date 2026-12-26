@@ -655,12 +655,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     var now = DateTimeOffset.UtcNow;
                     var current = c.SentinelSync?.CurrentIndicators(now) ?? [];
                     var names = (c.SentinelSync?.IndicatorNames ?? new Dictionary<string, string>()).Concat(result.IndicatorNames ?? new Dictionary<string, string>())
-                        .Where(n => !withdrawn.Contains(n.Key)).GroupBy(n => n.Key).ToDictionary(n => n.Key, n => n.Last().Value);
+                        .Where(n => !withdrawn.Contains(n.Key)).DistinctBy(n => n.Key).ToDictionary();
                     return c with
                     {
                         SentinelSync = new SentinelSyncState(
                             result.CommentPosted ? now : c.SentinelSync?.CommentedAtUtc,
-                            [.. current.Union(published).Except(withdrawn)],
+                            [.. current.Union(published).Where(pattern => withdrawn.Count == 0 || names.ContainsValue(pattern))],
                             current.Count > 0 ? c.SentinelSync!.IndicatorsExpireAtUtc
                                 : published.Count > 0 ? now + SentinelSyncState.IndicatorLifetime
                                 : null)

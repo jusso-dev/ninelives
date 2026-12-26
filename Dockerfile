@@ -45,8 +45,10 @@ WORKDIR /app
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish /app
 COPY --from=build --chown=$APP_UID:$APP_UID /data /data
 
+# SQLite rewrites a database in a temporary file, for which the small /tmp of a container has no room
 ENV ASPNETCORE_URLS=http://+:8080 \
-    ASPNETCORE_ENVIRONMENT=Production
+    ASPNETCORE_ENVIRONMENT=Production \
+    SQLITE_TMPDIR=/data
 
 EXPOSE 8080
 

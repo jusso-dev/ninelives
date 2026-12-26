@@ -184,7 +184,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                         published.Add(stixPattern);
                         if (await ReadNameAsync(tiResponse, ct).ConfigureAwait(false) is { } name)
                         {
-                            names[stixPattern] = name;
+                            names[name] = stixPattern;
                         }
                     }
                     else
@@ -207,20 +207,20 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
             // 3. A mistake must not go on raising alerts until the indicators expire
             var unnamed = 0;
-            foreach (var pattern in investigationCase.IsFoundHarmless ? alreadyPublished : [])
+            var known = investigationCase.SentinelSync?.IndicatorNames ?? new Dictionary<string, string>();
+            if (investigationCase.IsFoundHarmless)
             {
-                if (investigationCase.SentinelSync?.IndicatorNames?.GetValueOrDefault(pattern) is not { } name)
-                {
-                    unnamed++;
-                    continue;
-                }
+                unnamed = alreadyPublished.Except(known.Values).Count();
+            }
 
+            foreach (var name in investigationCase.IsFoundHarmless ? known.Keys : [])
+            {
                 using var request = new HttpRequestMessage(HttpMethod.Delete, $"{baseWorkspaceUrl}/threatIntelligence/main/indicators/{Uri.EscapeDataString(name)}?api-version={SentinelApiVersion}");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
                 using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound)
                 {
-                    withdrawn.Add(pattern);
+                    withdrawn.Add(name);
                     continue;
                 }
 

@@ -438,15 +438,27 @@ public sealed class CaseLifecycleTests : IDisposable
         try
         {
             var clock = new Tomorrow(DateTimeOffset.UtcNow.AddDays(40));
-            using (var store = new SqliteAuditAndCaseStore(
-                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance))
+            SqliteAuditAndCaseStore Open(int days) => new(
+                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty, DeleteClosedCasesAfterDays = days }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+
+            // A case is written anew with every change, and the earlier copies are only marked as free. Here, nobody has asked for the deletion yet.
+            var old = NewCase("old", "garden-secret-old", ThreatVerdict.Benign, "old.example.org", null) with { RawInput = string.Join(' ', Enumerable.Range(0, 2000).Select(i => $"garden-secret-old-{i:D4}")) };
+            using (var before = Open(days: 0))
             {
+                await before.SaveCaseAsync(old);
+                await before.UpdateCaseAsync("old", c => c.WithActivity("ana", "Note", "garden-secret-old-note"));
+            }
+
+            using (var store = Open(days: 30))
+            {
+                await store.UpdateCaseAsync("old", c => c.WithActivity("ana", "Another note") with { Status = CaseStatus.Closed });
+                await store.SaveCaseAsync((await store.GetCaseAsync("old"))! with { UpdatedAtUtc = clock.GetUtcNow().AddDays(-31) });
                 InvestigationCase Case(string id, CaseStatus status, int daysOld) =>
                     NewCase(id, $"garden-secret-{id}", ThreatVerdict.Benign, $"{id}.example.org", null) with { Status = status, UpdatedAtUtc = clock.GetUtcNow().AddDays(-daysOld) };
                 static DefenderIndicatorBlock Block(int days) => new("x.example", IocType.Domain, true, "1", "Block", DateTimeOffset.UtcNow.AddDays(days), "a", DateTimeOffset.UtcNow);
                 DetonationChamber Chamber(string id, string caseId, ChamberStatus status, int daysOld) =>
                     new(id, caseId, "x", "x", NekoBrowserProfile.Firefox, $"https://garden-secret-{id}.example.org/", null, 0, 0, "", "", "", status, "a", clock.GetUtcNow().AddDays(-daysOld), clock.GetUtcNow().AddDays(-daysOld));
-                foreach (var stored in new[] { Case("old", CaseStatus.Closed, 31), Case("open", CaseStatus.Open, 31), Case("new", CaseStatus.Closed, 29), Case("running", CaseStatus.Closed, 31), Case("blocked", CaseStatus.Closed, 31) with { DefenderBlocks = [Block(1)] }, Case("expired", CaseStatus.Closed, 31) with { DefenderBlocks = [Block(-1)] } })
+                foreach (var stored in new[] { Case("open", CaseStatus.Open, 31), Case("new", CaseStatus.Closed, 29), Case("running", CaseStatus.Closed, 31), Case("blocked", CaseStatus.Closed, 31) with { DefenderBlocks = [Block(1)] }, Case("expired", CaseStatus.Closed, 31) with { DefenderBlocks = [Block(-1)] } })
                 {
                     await store.SaveCaseAsync(stored);
                 }

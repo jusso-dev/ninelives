@@ -95,11 +95,11 @@ public sealed record SentinelWriteBackResult(
     IReadOnlyList<string>? PublishedIndicators = null,
     int ThreatIndicatorsFailed = 0)
 {
-    /// <summary>What Sentinel calls those that it has just received.</summary>
+    /// <summary>What Sentinel calls those that it has just received, with their patterns.</summary>
     [JsonIgnore]
     public IReadOnlyDictionary<string, string>? IndicatorNames { get; init; }
 
-    /// <summary>Those that Sentinel no longer has, because the case was closed as harmless.</summary>
+    /// <summary>The names of those that Sentinel no longer has, because the case was closed as harmless.</summary>
     public IReadOnlyList<string>? WithdrawnIndicators { get; init; }
 }
 

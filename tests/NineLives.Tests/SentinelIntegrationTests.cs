@@ -67,13 +67,19 @@ public sealed class SentinelIntegrationTests
         var (store, workflow) = Services(factory);
         await store.SaveCaseAsync(MaliciousCase(new(IocType.Domain, "evil.example", ""), new(IocType.Sha256, Sha256, "")));
         await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
-        Assert.Equal(["name-1", "name-2"], (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.IndicatorNames!.Values.Order());
+        Assert.Equal(["name-1", "name-2"], (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.IndicatorNames!.Keys.Order());
 
-        await store.UpdateCaseAsync("CASE-1", c => c with { Status = CaseStatus.Closed, Resolution = new CaseResolution(CaseClassification.FalsePositive, "Survey", "ana@corp.local", DateTimeOffset.UtcNow) });
+        // The first of them has expired in Sentinel. One that was published weeks later goes on raising alerts.
+        await store.UpdateCaseAsync("CASE-1", c => c with
+        {
+            SentinelSync = c.SentinelSync! with { IndicatorsExpireAtUtc = DateTimeOffset.UtcNow.AddDays(-1) },
+            Status = CaseStatus.Closed,
+            Resolution = new CaseResolution(CaseClassification.FalsePositive, "Survey", "ana@corp.local", DateTimeOffset.UtcNow)
+        });
         sentinel.WithdrawStatus = HttpStatusCode.Forbidden;
         var refused = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
         Assert.Equal((0, 1), (refused!.WithdrawnIndicators!.Count, refused.ThreatIndicatorsFailed));
-        Assert.Equal(2, (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.PublishedIndicators.Count);
+        Assert.Equal(2, (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.IndicatorNames!.Count);
 
         sentinel.WithdrawStatus = HttpStatusCode.NoContent;
         var result = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");

@@ -33,6 +33,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly IAuditHashChain _hashChain;
     private readonly ILogger<SqliteAuditAndCaseStore> _logger;
     private readonly string _effectiveConnectionString;
+    private readonly bool _overwritesDeleted;
     private readonly bool _isMemoryDatabase;
 
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -58,6 +59,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         ILogger<SqliteAuditAndCaseStore> logger)
     {
         _options = options.Value;
+        _overwritesDeleted = _options.DeleteClosedCasesAfterDays > 0;
         _hashChain = hashChain;
         _logger = logger;
 
@@ -199,6 +201,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
+            await CleanFreeSpaceAsync(connection, ct).ConfigureAwait(false);
             if (_keeperConnection is null)
             {
                 // The pool closes connections that nobody uses. This one shows as long as the service runs that the database is
@@ -803,8 +806,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         return ids;
                     }
 
-                    // The content is overwritten, and not only left for later use
-                    await RunAsync("PRAGMA secure_delete = ON;").ConfigureAwait(false);
                     var cases = await RunAsync($"""
                         DELETE FROM cases WHERE case_id IN (
                             SELECT case_id FROM cases
@@ -1406,12 +1407,47 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
+    /// <summary>
+    /// SQLite leaves what is deleted or replaced in the file until the place is needed. When cases are deleted for their age,
+    /// every connection overwrites it at once, and this removes what earlier changes have left, one time.
+    /// </summary>
+    private async Task CleanFreeSpaceAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        const long clean = 1;
+        await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA user_version;";
+        var isClean = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is clean;
+        if (_isMemoryDatabase || isClean == _overwritesDeleted)
+        {
+            return;
+        }
+
+        if (!_overwritesDeleted)
+        {
+            command.CommandText = "PRAGMA user_version = 0;";
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        _logger.LogInformation("Rewriting the database once, so that nothing of a case can be read after it was deleted. This can take minutes and needs twice the space of the database for that time.");
+        try
+        {
+            command.CommandTimeout = 0;
+            command.CommandText = $"VACUUM; PRAGMA user_version = {clean}; PRAGMA wal_checkpoint(TRUNCATE);";
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex)
+        {
+            _logger.LogError(ex, "The database could not be rewritten. Earlier versions of deleted cases can still be in its free space. This is tried again at the next start.");
+        }
+    }
+
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken ct)
     {
         var connection = new SqliteConnection(_effectiveConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var pragmaCmd = connection.CreateCommand();
-        pragmaCmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+        pragmaCmd.CommandText = _overwritesDeleted ? "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;" : "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
         await pragmaCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         return connection;
     }

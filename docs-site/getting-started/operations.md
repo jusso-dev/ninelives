@@ -136,7 +136,7 @@ STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS=365
 - **The ledger stays,** because its entries prove each other. It names who did what and when, and also links and file names. The copy in Sentinel has a retention of its own.
 - Backups keep what they have. Delete old ones, too.
 
-The space in the database is used again for new cases, so the file does not shrink.
+The space in the database is used again for new cases, so the file does not shrink. What was deleted is overwritten at once. For this, NineLives rewrites the database once when it starts with the setting for the first time, which can take minutes and needs twice the space of the database for that time.
 
 ## Upgrade
 
