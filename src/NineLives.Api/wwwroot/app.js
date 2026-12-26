@@ -53,6 +53,7 @@
   let activeDrawerCase = null;
   let activeDrawerTab = "overview";
   let defenderEnabled = false;
+  let emailRemovalEnabled = false;
   let cmdItems = [];
   let cmdSelectedIndex = 0;
   let demoStage = 0;
@@ -977,12 +978,22 @@
     if (canRemoveBlocks()) blockNote.append(unblock, ` Also remove the block of ${blocked} on every device`);
     else blockNote.textContent = `Still blocked on every device: ${blocked}. Ask a colleague with the role PlatformAdmin to remove it under Response.`;
 
+    const removedEmails = (caseData.emailCopies?.copies || []).filter(isRemovedEmail);
+    const putBack = document.createElement("input");
+    putBack.type = "checkbox";
+    const emailNote = document.createElement(canRemoveEmails() ? "label" : "p");
+    emailNote.className = canRemoveEmails() ? "checkbox hidden" : "response-notice response-notice-warn hidden";
+    emailNote.dataset.testid = "close-put-back";
+    if (canRemoveEmails()) emailNote.append(putBack, ` Also put ${pluralise(removedEmails.length, "removed email")} back into ${countMailboxes(removedEmails)}`);
+    else emailNote.textContent = `Still removed from ${countMailboxes(removedEmails)}: ${pluralise(removedEmails.length, "email")}. Ask a colleague with the role PlatformAdmin to put them back under Response.`;
+
     keepDraft(caseData.caseId, classification);
     keepDraft(caseData.caseId, comment);
     const refreshNote = () => {
       const isHarmless = ["FalsePositive", "BenignPositive"].includes(classification.value);
       harmlessNote.classList.toggle("hidden", !isHarmless);
       blockNote.classList.toggle("hidden", !isHarmless || !blocks.length);
+      emailNote.classList.toggle("hidden", !isHarmless || !removedEmails.length);
     };
     classification.addEventListener("change", refreshNote);
     refreshNote();
@@ -997,6 +1008,7 @@
       createField("Classification", classification),
       harmlessNote,
       blockNote,
+      emailNote,
       createField("What did you find?", comment),
       same.section,
       errorText,
@@ -1008,15 +1020,17 @@
       const change = { status: "Closed", classification: classification.value, comment: comment.value };
       const others = same.chosen();
       const removes = unblock.checked && !blockNote.classList.contains("hidden");
+      const returns = putBack.checked && !emailNote.classList.contains("hidden");
       await updateCase(caseData, change, {
         message: "Case closed.",
         focusId: "caseResolutionHeading",
         errorNode: errorText,
         drafts: ["classification", "finding"],
-        andThen: !others.length && !removes ? null : async () => {
-          const closed = others.length ? await closeTogether(caseData.caseId, others, change) : { message: "Case closed." };
-          const removed = removes ? await removeBlocks(caseData.caseId, blocks, change.comment) : null;
-          return removed && closed ? { message: `${closed.message} ${removed.message}`, tone: removed.tone || closed.tone } : closed;
+        andThen: !others.length && !removes && !returns ? null : async () => {
+          const results = [others.length ? await closeTogether(caseData.caseId, others, change) : { message: "Case closed." }];
+          if (removes) results.push(await removeBlocks(caseData.caseId, blocks, change.comment));
+          if (returns) results.push(await moveEmails(caseData.caseId, removedEmails, change.comment, true));
+          return results.every(Boolean) ? { message: results.map((result) => result.message).join(" "), tone: results.find((result) => result.tone)?.tone } : null;
         }
       });
       submit.disabled = false;
@@ -1615,7 +1629,7 @@
     section.dataset.testid = "email-copies";
     const found = caseData.emailCopies;
     if (found) {
-      section.append(...buildEmailCopiesResult(found));
+      section.append(...buildEmailCopiesResult(caseData, found));
     } else {
       section.appendChild(createParagraph("Find everybody else who got this email, and emails with the same malicious file or link."));
     }
@@ -1650,28 +1664,58 @@
     return matched.includes("link") ? "Link to the same site" : "Same sender and subject";
   }
 
-  function buildEmailCopiesResult(found) {
-    const copies = found.copies || [];
-    const inMailbox = copies.filter((copy) => copy.isInMailbox);
-    const mailboxes = (rows) => new Set(rows.map((copy) => copy.recipient.toLowerCase())).size;
-    const period = `in the last ${found.lookbackDays} days`;
-    let text = found.errorMessage;
-    if (!text && copies.length === 0) {
-      text = `No copy was found ${period}.`;
-    } else if (!text) {
-      const certain = inMailbox.filter((copy) => copy.isCertain);
-      const open = inMailbox.length - certain.length;
-      text = inMailbox.length === 0 ? `All ${copies.length} copies ${period} were stopped before a mailbox.`
-        : certain.length === 0 ? `No certain copy ${period}.`
-        : `${found.truncated ? "At least " : ""}${pluralise(certain.length, "copy", "copies")} in ${pluralise(mailboxes(certain), "mailbox", "mailboxes")} ${period}.`;
-      if (open > 0) text += ` ${pluralise(open, "other email", "other emails")} ${open === 1 ? "looks" : "look"} similar and ${open === 1 ? "needs" : "need"} a check.`;
-    }
+  const isRemovedEmail = (copy) => Boolean(copy.removedAtUtc) && !copy.returnedAtUtc;
+  const canBeRemoved = (copy) => copy.isInMailbox && !isRemovedEmail(copy);
+  const countMailboxes = (copies) => pluralise(new Set(copies.map((copy) => copy.recipient.toLowerCase())).size, "mailbox", "mailboxes");
 
-    const summary = createParagraph(text, `response-notice${found.errorMessage ? " response-notice-warn" : inMailbox.length ? " response-notice-danger" : ""}`);
+  function canRemoveEmails() {
+    return emailRemovalEnabled && hasPerm("defender:block");
+  }
+
+  function summariseEmailCopies(found) {
+    const copies = found.copies || [];
+    const period = `in the last ${found.lookbackDays} days`;
+    if (copies.length === 0) return `No copy was found ${period}.`;
+
+    const left = copies.filter(canBeRemoved);
+    const certain = left.filter((copy) => copy.isCertain);
+    const open = left.length - certain.length;
+    const removed = copies.filter(isRemovedEmail).length;
+    const sentences = [];
+    if (certain.length > 0) sentences.push(`${found.truncated ? "At least " : ""}${pluralise(certain.length, "copy", "copies")} in ${countMailboxes(certain)} ${period}.`);
+    else if (removed > 0) sentences.push("No certain copy is left in a mailbox.");
+    else if (left.length > 0) sentences.push(`No certain copy ${period}.`);
+    else sentences.push(`${copies.length === 1 ? "The only copy" : `All ${copies.length} copies`} ${period} ${copies.length === 1 ? "was" : "were"} stopped before a mailbox.`);
+    if (open > 0) sentences.push(`${pluralise(open, "other email", "other emails")} ${open === 1 ? "looks" : "look"} similar and ${open === 1 ? "needs" : "need"} a check.`);
+    if (removed > 0) sentences.push(`${pluralise(removed, "email was", "emails were")} removed.`);
+    return sentences.join(" ");
+  }
+
+  function buildEmailCopiesResult(caseData, found) {
+    const copies = found.copies || [];
+    const tone = found.errorMessage ? " response-notice-warn" : copies.some(canBeRemoved) ? " response-notice-danger" : "";
+    const summary = createParagraph(found.errorMessage || summariseEmailCopies(found), `response-notice${tone}`);
     summary.id = "emailCopiesSummary";
     summary.tabIndex = -1;
     const nodes = [summary];
-    if (copies.length > 0) nodes.push(buildEmailCopiesTable(copies));
+    if (copies.length > 0) nodes.push(canRemoveEmails() && copies.some(canBeRemoved) ? buildEmailRemovalForm(caseData, copies) : buildEmailCopiesTable(caseData, copies));
+
+    const removed = copies.filter(isRemovedEmail);
+    if (removed.length > 1 && canRemoveEmails()) {
+      const bar = document.createElement("div");
+      bar.appendChild(buildPutBackButton(caseData, removed, `Put All ${removed.length} Back`));
+      nodes.push(bar);
+    }
+    if (found.trackingUrl?.startsWith("https://security.microsoft.com/")) {
+      const link = document.createElement("a");
+      link.href = found.trackingUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "See the last request in the Defender action center";
+      const line = createParagraph("", "cell-sub");
+      line.append(link, ". Defender works on it for some minutes.");
+      nodes.push(line);
+    }
     if (found.truncated) nodes.push(createParagraph(`The list ends at ${copies.length} emails, and there are more.`, "cell-sub"));
     for (const skipped of found.notSearched || []) {
       nodes.push(createParagraph(`“${skipped.defangedValue}” is ${skipped.reason}.`, "cell-sub"));
@@ -1680,13 +1724,30 @@
     return nodes;
   }
 
-  function buildEmailCopiesTable(copies) {
+  /** With checkboxes in front of those that can be removed, when there is somebody to choose. */
+  function buildEmailCopiesTable(caseData, copies, chosen = null) {
     const MAX_VISIBLE_ROWS = 10;
-    const ordered = [...copies].sort((a, b) => Number(b.isInMailbox) - Number(a.isInMailbox) || Number(b.isCertain) - Number(a.isCertain));
+    const rank = (copy) => Number(canBeRemoved(copy)) * 4 + Number(isRemovedEmail(copy)) * 2 + Number(copy.isCertain);
+    const ordered = [...copies].sort((a, b) => rank(b) - rank(a));
     const container = buildLongTable(["Mailbox", "Email", "Match"], ordered, MAX_VISIBLE_ROWS, (row, copy) => {
       const mailbox = row.insertCell();
-      mailbox.textContent = copy.recipient;
-      mailbox.appendChild(createCellNote(copy.isInMailbox ? copy.location || "Location unknown" : `${copy.location}, not in the mailbox`));
+      if (chosen && canBeRemoved(copy)) {
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.name = "copy";
+        box.value = copies.indexOf(copy);
+        box.checked = chosen(copy);
+        const label = document.createElement("label");
+        label.className = "checkbox";
+        label.append(box, copy.recipient);
+        mailbox.appendChild(label);
+      } else {
+        mailbox.textContent = copy.recipient;
+      }
+      mailbox.appendChild(createCellNote(
+        isRemovedEmail(copy) ? `Removed ${formatUtcTimestamp(copy.removedAtUtc)} by ${copy.removedBy}`
+          : copy.isInMailbox ? copy.location || "Location unknown"
+          : `${copy.location}, not in the mailbox`));
       if (copy.receivedAtUtc) mailbox.appendChild(createCellNote(formatUtcTimestamp(copy.receivedAtUtc)));
 
       const email = row.insertCell();
@@ -1696,9 +1757,166 @@
       const match = row.insertCell();
       match.textContent = describeEmailMatch(copy);
       if (!copy.isCertain) match.appendChild(createCellNote("Not certain"));
+      if (copy.error) match.appendChild(createCellNote(copy.error));
+      if (isRemovedEmail(copy)) {
+        if (canRemoveEmails()) match.appendChild(buildPutBackButton(caseData, [copy], "Put Back", `Put the email to ${copy.recipient} back`));
+      } else if (copy.returnedAtUtc) {
+        match.appendChild(createCellNote(`Put back ${formatUtcTimestamp(copy.returnedAtUtc)} by ${copy.returnedBy}`));
+      }
     });
     container.querySelector("table").classList.add("copies-table");
     return container;
+  }
+
+  function buildPutBackButton(caseData, copies, label, ariaLabel) {
+    return createReasonButton({
+      label,
+      ariaLabel,
+      question: "Why is the removal undone?",
+      testId: "email-return",
+      run: (reason) => moveEmails(caseData.caseId, copies, reason, true)
+    });
+  }
+
+  /** Returns what to tell the analyst. */
+  async function moveEmails(caseId, copies, reason, back) {
+    const what = pluralise(copies.length, "email");
+    try {
+      const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/defender/emails/${back ? "return" : "remove"}`, {
+        method: "POST",
+        body: JSON.stringify({ copies: copies.map(({ networkMessageId, recipient }) => ({ networkMessageId, recipient })), reason: reason.slice(0, 500) })
+      });
+      showUpdatedCase(updated, "emailCopiesSummary");
+      const isMeant = (copy) => copies.some((c) => c.networkMessageId === copy.networkMessageId && c.recipient === copy.recipient);
+      const refused = (updated.emailCopies?.copies || []).find((copy) => copy.error && isMeant(copy));
+      return refused
+        ? { updated, message: refused.error, tone: "danger" }
+        : { updated, message: back ? `Defender puts ${what} back. This takes some minutes.` : `Defender removes ${what}. This takes some minutes.` };
+    } catch (err) {
+      return { message: `${back ? "Nothing was put back." : "Nothing was removed."} ${err.message}`, tone: "danger", status: err.status };
+    }
+  }
+
+  function buildEmailRemovalForm(caseData, copies) {
+    const form = document.createElement("form");
+    form.className = "block-form";
+    form.dataset.testid = "email-removal-form";
+
+    // One that somebody has put back was a mistake, and one that is only similar needs a look first
+    const table = buildEmailCopiesTable(caseData, copies, (copy) => copy.isCertain && !copy.returnedAtUtc);
+    const boxes = [...table.querySelectorAll("input[name=copy]")];
+    const chosen = () => boxes.filter((box) => box.checked).map((box) => copies[Number(box.value)]);
+
+    const reason = document.createElement("input");
+    reason.type = "text";
+    reason.name = "removalReason";
+    reason.maxLength = 500;
+    reason.autocomplete = "off";
+    const count = createParagraph("", "cell-sub");
+    count.setAttribute("role", "status");
+    const errorText = createErrorText();
+    const review = createButton("Review Removal", "btn-secondary", null, "email-review-btn");
+    const refresh = () => {
+      const number = chosen().length;
+      count.textContent = `${number} of ${pluralise(boxes.length, "email")} selected`;
+      review.textContent = number === 0 ? "Review Removal" : `Review Removal of ${pluralise(number, "Email")}`;
+      review.disabled = number === 0 || reason.value.trim() === "";
+      errorText.classList.add("hidden");
+    };
+    const select = (value) => () => {
+      for (const box of boxes) box.checked = value;
+      refresh();
+    };
+    const selection = document.createElement("div");
+    selection.className = "table-foot";
+    const buttons = document.createElement("div");
+    buttons.className = "btn-group";
+    buttons.append(createButton("Select All", "btn-ghost", select(true)), createButton("Select None", "btn-ghost", select(false)));
+    selection.append(count, buttons);
+    const bar = document.createElement("div");
+    bar.className = "btn-group";
+    bar.appendChild(review);
+    form.append(selection, createField("Reason for the removal (recorded in Defender and the audit ledger)", reason), errorText, bar);
+    table.addEventListener("change", refresh);
+    form.addEventListener("input", refresh);
+    refresh();
+
+    // As with a block, the button that acts is in a panel of its own and is never focused by itself
+    const host = document.createElement("div");
+    host.append(table, form);
+    form.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      if (review.disabled) return;
+      const panel = buildEmailRemovalConfirmation(caseData, chosen(), reason.value.trim(), (message) => {
+        host.replaceChildren(table, form);
+        if (message) {
+          errorText.textContent = message;
+          errorText.classList.remove("hidden");
+        }
+        review.focus();
+      });
+      host.replaceChildren(panel);
+      panel.querySelector("h4").focus();
+    });
+    return host;
+  }
+
+  function buildEmailRemovalConfirmation(caseData, chosen, reason, close) {
+    const MAX_NAMED = 10;
+    const panel = document.createElement("div");
+    panel.className = "block-confirm";
+    panel.dataset.testid = "email-removal-confirm";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-labelledby", "emailConfirmTitle");
+    const heading = document.createElement("h4");
+    heading.id = "emailConfirmTitle";
+    heading.tabIndex = -1;
+    heading.textContent = `Remove ${pluralise(chosen.length, "email")} from ${countMailboxes(chosen)}?`;
+
+    // Many people get the same email, so its subject says more than all of their names
+    const subjects = new Map();
+    for (const copy of chosen) subjects.set(copy.subject, [...(subjects.get(copy.subject) || []), copy]);
+    const list = document.createElement("ul");
+    for (const [subject, copies] of [...subjects].slice(0, MAX_NAMED)) {
+      const item = document.createElement("li");
+      const names = copies.slice(0, 3).map((copy) => copy.recipient).join(", ");
+      item.append(subject || "(no subject)", createCellNote(`To ${names}${copies.length > 3 ? ` and ${copies.length - 3} more` : ""}`));
+      list.appendChild(item);
+    }
+    panel.append(heading, list);
+    if (subjects.size > MAX_NAMED) panel.appendChild(createParagraph(`And ${subjects.size - MAX_NAMED} other subjects.`, "block-confirm-text"));
+    const unsure = chosen.filter((copy) => !copy.isCertain).length;
+    if (unsure > 0) {
+      panel.appendChild(createParagraph(`${unsure === 1 ? "One of them only looks" : `${unsure} of them only look`} similar. Make sure that nobody needs ${unsure === 1 ? "it" : "them"}.`, "response-notice response-notice-warn"));
+    }
+    panel.append(
+      createParagraph("The emails disappear from the mailboxes within minutes. You can put them back here, and their recipients can restore them.", "block-confirm-text"),
+      createParagraph(`Reason: ${reason}`, "block-confirm-text")
+    );
+
+    const bar = document.createElement("div");
+    bar.className = "btn-group";
+    const back = createButton("Go Back", "btn-secondary", () => close());
+    const confirm = createButton("Remove Emails", "btn-danger-solid", async () => {
+      back.disabled = true;
+      confirm.textContent = "Removing…";
+      const result = await moveEmails(caseData.caseId, chosen, reason, false);
+      if (result.updated) {
+        showToast(result.message, result.tone || "ok");
+        await loadAudit();
+      } else if (result.status >= 400 && result.status < 500) {
+        close(result.message);
+      } else {
+        // The server finishes what it has started even when the connection drops, so ask it what happened
+        const current = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}`).catch(() => null);
+        if (current) showUpdatedCase(current, "emailCopiesSummary");
+        else close("The result could not be confirmed. Some emails may be removed.");
+        showToast("The result could not be confirmed, and some emails may be removed. Look at the list before you try again.", "danger");
+      }
+    }, "email-remove-btn");
+    bar.append(back, confirm);
+    panel.appendChild(bar);
+    return panel;
   }
 
   function buildBlocksSection(caseData) {
@@ -1734,7 +1952,7 @@
       left.append(badge, text);
       row.appendChild(left);
       list.appendChild(row);
-      if (active && canRemoveBlocks()) row.appendChild(buildUnblockButton(caseData, block, row));
+      if (active && canRemoveBlocks()) row.appendChild(buildUnblockButton(caseData, block));
     }
     section.appendChild(list);
     if (blocks.some(isActiveBlock) && !canRemoveBlocks()) {
@@ -1747,31 +1965,41 @@
     return defenderEnabled && hasPerm("defender:block");
   }
 
-  /** Asks for the reason in the same row, because removing a block affects everybody, too. */
-  function buildUnblockButton(caseData, block, row) {
-    const button = createButton("Remove Block", "btn-secondary btn-sm", () => {
+  function buildUnblockButton(caseData, block) {
+    return createReasonButton({
+      label: "Remove Block",
+      ariaLabel: `Remove the block of ${defang(block.value)}`,
+      question: "Why is it no longer needed?",
+      testId: "defender-unblock",
+      run: (reason) => removeBlocks(caseData.caseId, [block], reason)
+    });
+  }
+
+  /** Asks for the reason in its own place before it does something that affects others. */
+  function createReasonButton({ label, ariaLabel, question, testId, run }) {
+    const button = createButton(label, "btn-secondary", () => {
       const form = document.createElement("form");
       form.className = "block-form";
-      form.dataset.testid = "defender-unblock-form";
+      form.dataset.testid = `${testId}-form`;
       const reason = document.createElement("input");
       reason.type = "text";
-      reason.name = "unblockReason";
+      reason.name = `${testId}-reason`;
       reason.maxLength = 500;
       reason.required = true;
       reason.autocomplete = "off";
       const errorText = createErrorText();
       const bar = document.createElement("div");
       bar.className = "btn-group";
-      const submit = createButton("Remove Block", "btn-primary btn-sm", null, "defender-unblock-btn");
-      bar.append(submit, createButton("Cancel", "btn-secondary btn-sm", () => {
+      const submit = createButton(label, "btn-primary", null, `${testId}-btn`);
+      bar.append(submit, createButton("Cancel", "btn-secondary", () => {
         form.replaceWith(button);
         button.focus();
       }));
-      form.append(createField("Why is it no longer needed?", reason), errorText, bar);
+      form.append(createField(question, reason), errorText, bar);
       form.addEventListener("submit", async (evt) => {
         evt.preventDefault();
         submit.disabled = true;
-        const result = await removeBlocks(caseData.caseId, [block], reason.value.trim());
+        const result = await run(reason.value.trim());
         showToast(result.message, result.tone || "ok");
         if (!result.updated) {
           errorText.textContent = result.message;
@@ -1782,7 +2010,7 @@
       button.replaceWith(form);
       reason.focus();
     });
-    button.setAttribute("aria-label", `Remove the block of ${defang(block.value)}`);
+    if (ariaLabel) button.setAttribute("aria-label", ariaLabel);
     return button;
   }
 
@@ -2655,6 +2883,7 @@
     try {
       const h = await apiFetch("/healthz");
       defenderEnabled = h.defenderEnabled === true;
+      emailRemovalEnabled = h.emailRemovalEnabled === true;
       setText("chamberPill", `Active Lives: ${h.activeChambers}`);
       el("chamberPill")?.classList.remove("status-warn");
     } catch {

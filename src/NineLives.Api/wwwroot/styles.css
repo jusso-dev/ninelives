@@ -2578,6 +2578,11 @@ th {
   min-width: 9rem;
 }
 
+.copies-table td > .btn,
+.copies-table td > form {
+  margin-top: var(--space-2xs);
+}
+
 .drawer-section p.cell-sub {
   margin: 0;
 }

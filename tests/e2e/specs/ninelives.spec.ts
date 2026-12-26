@@ -985,6 +985,51 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(copies.locator('tbody tr').last()).toContainText('Quarantine, not in the mailbox');
     await expect(copies.locator('tbody tr', { hasText: 'ceo@contoso.com' })).toContainText('Link to the same site');
 
+    // Removing them is off until the deployment allows it
+    expect(await copies.getByRole('checkbox').count()).toBe(0);
+    await page.route('**/healthz', async (route) => route.fulfill({ json: { ...(await (await page.request.get('/healthz')).json()), defenderEnabled: true, emailRemovalEnabled: true } }));
+    const moves: { copies: { recipient: string }[]; reason: string }[] = [];
+    await page.route('**/defender/emails/*', (route) => {
+      moves.push(route.request().postDataJSON());
+      const removes = route.request().url().endsWith('/remove');
+      const changed = emailCopies.copies.map((c) => moves[0].copies.some((m) => m.recipient === c.recipient)
+        ? { ...c, removedAtUtc: new Date().toISOString(), removedBy: 'response.admin@contoso.com', ...(removes ? {} : { returnedAtUtc: new Date().toISOString(), returnedBy: 'response.admin@contoso.com' }) }
+        : c);
+      return respondWith(route, { exposure, emailCopies: { ...emailCopies, copies: changed } });
+    });
+    await page.locator('#refreshAllBtn').evaluate((button: HTMLButtonElement) => button.click());
+    await expect.poll(async () => {
+      await copies.getByTestId('email-copies-btn').click();
+      return copies.getByRole('checkbox', { includeHidden: true }).count();
+    }).toBe(12);
+
+    // Only the certain ones are selected beforehand, also in the rows that are not shown yet
+    await expect(copies.getByTestId('email-removal-form')).toContainText('11 of 12 emails selected');
+    await expect(copies.getByTestId('email-review-btn')).toBeDisabled();
+    await copies.getByLabel(/^Reason for the removal/).fill('Confirmed phishing');
+    await copies.getByLabel(/^Reason for the removal/).press('Enter');
+    const removal = copies.getByTestId('email-removal-confirm');
+    await expect(removal.locator('h4')).toHaveText('Remove 11 emails from 11 mailboxes?');
+    await expect(removal.locator('h4')).toBeFocused();
+    await expect(removal).not.toContainText('only look');
+    await removal.getByRole('button', { name: 'Go Back' }).click();
+    await copies.getByRole('button', { name: 'Select All' }).click();
+    await copies.getByTestId('email-review-btn').click();
+    await expect(removal).toContainText('One of them only looks similar');
+    expect(moves).toHaveLength(0);
+    await removal.getByTestId('email-remove-btn').click();
+    await expect(copies.locator('#emailCopiesSummary')).toHaveText('No certain copy is left in a mailbox. 12 emails were removed.');
+    expect(moves[0].copies).toHaveLength(12);
+    expect(moves[0].reason).toBe('Confirmed phishing');
+
+    // A mistake can be undone
+    await copies.getByRole('button', { name: 'Put All 12 Back' }).click();
+    await copies.getByTestId('email-return-form').locator('input').fill('It was the real invoice');
+    await copies.getByTestId('email-return-btn').click();
+    await expect(copies.getByTestId('email-removal-form')).toContainText('0 of 12 emails selected');
+    expect(moves[1].copies).toHaveLength(12);
+    await page.unroute('**/healthz');
+
     const form = drawer.getByTestId('defender-block-form');
     const reviewBtn = form.getByTestId('defender-review-btn');
     await expect(reviewBtn).toBeDisabled();
