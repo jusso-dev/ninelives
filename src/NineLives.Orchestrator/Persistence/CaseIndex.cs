@@ -35,7 +35,7 @@ internal static class CaseIndex
 
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT DISTINCT new.case_id, 2, lower(t.value), iif(lower(t.value) = t.value, '', t.value)
-        FROM {source}json_each(json_array(new.case_id, new.sentinel_incident_id, json_extract(new.payload_json, '$.title'), json_extract(new.payload_json, '$.source'), json_extract(new.payload_json, '$.createdBy'), json_extract(new.payload_json, '$.assignedTo'))) t
+        FROM {source}json_each(json_array(new.case_id, new.sentinel_incident_id, json_extract(new.payload_json, '$.title'), json_extract(new.payload_json, '$.source'), json_extract(new.payload_json, '$.createdBy'), json_extract(new.payload_json, '$.assignedTo'), json_extract(new.payload_json, '$.externalId'))) t
         WHERE t.value IS NOT NULL;
 
         INSERT INTO case_values (case_id, kind, value, shown)

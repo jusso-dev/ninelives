@@ -13,7 +13,14 @@ public sealed record CreateCaseRequest(
     bool RunPhishingInspection = true,
     bool LaunchDetonationChamber = false,
     NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
-    int? ChamberTtlMinutes = null);
+    int? ChamberTtlMinutes = null)
+{
+    /// <summary>
+    /// How the system that sends this names it, such as the number of an alert. A second request of the same sender with the same
+    /// one gets the case that is there, also days later.
+    /// </summary>
+    public string? ExternalId { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LaunchChamberRequest(
@@ -84,13 +91,21 @@ public sealed record AnalyzeSampleRequest(
     string? CaseId = null,
     bool RunCyberbroHashLookup = true,
     bool RunPhishingInspection = true,
-    string? Password = null);
+    string? Password = null)
+{
+    /// <summary>
+    /// How the system that sends this names it, such as the number of an alert. A second request of the same sender with the same
+    /// one gets the case that is there, also days later.
+    /// </summary>
+    public string? ExternalId { get; init; }
+}
 
 public sealed record AnalyzedSample(
     StaticArtifactAnalysisResult Result,
     string? CaseId,
     bool RunCyberbroHashLookup,
-    bool RunPhishingInspection);
+    bool RunPhishingInspection,
+    string? ExternalId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SentinelEntityDto(

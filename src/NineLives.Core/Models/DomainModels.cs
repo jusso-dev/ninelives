@@ -341,6 +341,9 @@ public sealed record StaticArtifactAnalysisResult(
     /// <summary>What speaks against the whole case and what nobody has checked, in plain words. Only in the answer to an upload.</summary>
     public CaseExplanation? Explanation { get; init; }
 
+    /// <summary>True when an upload with the same external ID had created the case before, and nothing was checked again. Only in the answer.</summary>
+    public bool? Existing { get; init; }
+
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
         (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });
@@ -591,6 +594,12 @@ public sealed record InvestigationCase(
     public CaseResolution? FirstResolution { get; init; }
 
     public int? ReopenCount { get; init; }
+
+    /// <summary>How the system that has sent the case names it. Unique for each sender.</summary>
+    public string? ExternalId { get; init; }
+
+    /// <summary>True when a request with the same <see cref="ExternalId"/> had created the case before. Only in the answer to it.</summary>
+    public bool? Existing { get; init; }
 
     /// <summary>True when a person has chosen the severity. Their judgement comes before the risk that was computed.</summary>
     public bool? IsSeverityChosen { get; init; }

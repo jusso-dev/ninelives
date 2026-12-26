@@ -487,7 +487,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
-                return Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
+                return created.Existing is true ? Results.Ok(created.ForAnswer()) : Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
             }
             catch (ArgumentException ex)
             {
@@ -592,9 +592,14 @@ public static partial class NineLivesEndpoints
 
             try
             {
-                var sample = await ReadAndAnalyzeSampleAsync(http, workflow, json.Value, ct);
+                var (sample, earlier) = await ReadAndAnalyzeSampleAsync(http, principal!, workflow, json.Value, ct);
                 RequestBodyLimitMiddleware.Release(http); // Lookups can take a minute and no longer need the content
-                var result = await workflow.RecordSampleAsync(sample, principal!, http.GetClientIp(), ct);
+                if (earlier is not null)
+                {
+                    return Results.Ok(earlier);
+                }
+
+                var result = await workflow.RecordSampleAsync(sample!, principal!, http.GetClientIp(), ct);
                 return Results.Ok(result);
             }
             catch (SampleTooLargeException ex)
@@ -613,7 +618,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("PolicyViolation", ex.Message));
             }
-        }).WithMetadata(new KnownParameters("fileName", "caseId", "runCyberbroHashLookup", "runPhishingInspection"));
+        }).WithMetadata(new KnownParameters("fileName", "caseId", "externalId", "runCyberbroHashLookup", "runPhishingInspection"));
     }
 
     private const int MaxSameEmail = 200;
@@ -696,24 +701,31 @@ public static partial class NineLivesEndpoints
     }
 
     /// <summary>Keeps the upload in a method of its own, so that its content can be collected when it returns.</summary>
-    private static async Task<AnalyzedSample> ReadAndAnalyzeSampleAsync(
+    private static async Task<(AnalyzedSample? Sample, StaticArtifactAnalysisResult? Earlier)> ReadAndAnalyzeSampleAsync(
         HttpContext http,
+        AuthenticatedPrincipal principal,
         IDetonationWorkflowService workflow,
         JsonOptions json,
         CancellationToken ct)
     {
+        async Task<(AnalyzedSample?, StaticArtifactAnalysisResult?)> AnalyzeOnceAsync(AnalyzeSampleRequest request) =>
+            await workflow.FindEarlierUploadAsync(request.ExternalId, request.CaseId, principal, ct) is { } earlier ? (null, earlier) : (await workflow.AnalyzeSampleAsync(request, ct), null);
+
         // Logic Apps can send an email on with the type with which it has received it, whatever the playbook says
         if (MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var type) &&
             (type.MediaType.Value?.ToLowerInvariant() is "message/rfc822" or "application/octet-stream" || (type.MediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase) && http.Request.Query.ContainsKey("fileName"))))
         {
             // The file as it is, for tools that cannot encode one of that size, with everything else in the address
             bool Is(string name) => !http.Request.Query.TryGetValue(name, out var value) || (bool.TryParse(value, out var given) ? given : throw new ArgumentException($"{name} must be true or false."));
-            return await workflow.AnalyzeSampleAsync(new AnalyzeSampleRequest(
+            return await AnalyzeOnceAsync(new AnalyzeSampleRequest(
                 http.Request.Query["fileName"].ToString() is { Length: > 0 } name ? name : type.MediaType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase) ? "email.eml" : string.Empty,
                 await ReadBodyAsync(http, ct),
                 http.Request.Query["caseId"].ToString() is { Length: > 0 } caseId ? caseId : null,
                 Is("runCyberbroHashLookup"),
-                Is("runPhishingInspection")), ct);
+                Is("runPhishingInspection"))
+            {
+                ExternalId = http.Request.Query["externalId"]
+            });
         }
 
         if (!http.Request.HasJsonContentType())
@@ -730,7 +742,7 @@ public static partial class NineLivesEndpoints
         {
             var contract = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
             var request = JsonSerializer.Deserialize(ToUtf8(await ReadBodyAsync(http, ct), http.Request.ContentType).Span, contract) ?? throw new InvalidRequestException("The body must be a JSON object.");
-            return await workflow.AnalyzeSampleAsync(request, ct);
+            return await AnalyzeOnceAsync(request);
         }
         catch (JsonException ex) when (ex.Path == "$.contentBase64")
         {

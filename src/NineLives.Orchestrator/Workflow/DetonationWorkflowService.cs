@@ -86,6 +86,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         var severity = ParseSeverity(request.Severity);
+        var externalId = ParseExternalId(request.ExternalId);
+        if (externalId is not null && await _store.FindByExternalIdAsync(ResolveActor(principal), externalId, ct).ConfigureAwait(false) is { } earlier)
+        {
+            return earlier with { Existing = true };
+        }
+
         if (!string.IsNullOrWhiteSpace(request.TargetUrl))
         {
             request = request with { TargetUrl = _iocExtractor.CompleteLink(request.TargetUrl) };
@@ -151,10 +157,16 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         {
             Severity = NormalizeSeverity(severity, investigationCase.Verdict),
             IsSeverityChosen = severity is null || principal.AuthMethod == "ApiKey" ? null : true,
+            ExternalId = externalId,
             TriagedAtUtc = now
         };
 
         investigationCase = await _store.CreateCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
+        if (investigationCase.CaseId != caseId)
+        {
+            return investigationCase with { Existing = true };
+        }
+
         await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);
 
         if (request.LaunchDetonationChamber)
@@ -183,6 +195,43 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         return investigationCase;
     }
+
+    private static string? ParseExternalId(string? externalId)
+    {
+        const int maxLength = 200;
+        var name = externalId?.Trim();
+        return string.IsNullOrEmpty(name) ? null
+            : name.Length <= maxLength && !name.Any(char.IsControl) ? name
+            : throw new ArgumentException($"The externalId must have at most {maxLength} characters, on one line.");
+    }
+
+    public async Task<StaticArtifactAnalysisResult?> FindEarlierUploadAsync(string? externalId, string? caseId, AuthenticatedPrincipal principal, CancellationToken ct = default)
+    {
+        if (ParseExternalId(externalId) is not { } name)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(caseId))
+        {
+            throw new ArgumentException("The externalId names a new case, so it cannot be used together with a caseId.");
+        }
+
+        return await _store.FindByExternalIdAsync(ResolveActor(principal), name, ct).ConfigureAwait(false) is { } earlier ? DescribeEarlierUpload(earlier) : null;
+    }
+
+    private static StaticArtifactAnalysisResult DescribeEarlierUpload(InvestigationCase earlier) => earlier.ArtifactAnalyses is [var file, ..]
+        ? file with
+        {
+            CaseId = earlier.CaseId,
+            Verdict = earlier.Verdict,
+            RiskScore = earlier.RiskScore,
+            CaseVerdict = earlier.Verdict,
+            CaseRiskScore = earlier.RiskScore,
+            Explanation = CaseExplainer.Explain(earlier, DateTimeOffset.UtcNow),
+            Existing = true
+        }
+        : throw new ArgumentException($"The externalId belongs to {earlier.CaseId}, which was created without a file.");
 
     /// <summary>Whoever opens the case later has to see that nobody has looked at the page.</summary>
     private async Task<(InvestigationCase? Case, string Reason)> NoteFailedLaunchAsync(string caseId, string actor, Exception failure)
@@ -1243,7 +1292,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             await _staticArtifactAnalyzer.AnalyzeInTurnAsync(Path.GetFileName(request.FileName.Trim()), sampleBytes, ct, request.Password).ConfigureAwait(false),
             request.CaseId,
             request.RunCyberbroHashLookup,
-            request.RunPhishingInspection);
+            request.RunPhishingInspection,
+            ParseExternalId(request.ExternalId));
     }
 
     public async Task<StaticArtifactAnalysisResult> RecordSampleAsync(
@@ -1329,7 +1379,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         InvestigationCase? updatedCase;
         if (targetCaseId == sampleCase.CaseId)
         {
-            updatedCase = await _store.CreateCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict), TriagedAtUtc = now }, entry, ct).ConfigureAwait(false);
+            updatedCase = await _store.CreateCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict), ExternalId = sample.ExternalId, TriagedAtUtc = now }, entry, ct).ConfigureAwait(false);
+            if (updatedCase.CaseId != sampleCase.CaseId)
+            {
+                return DescribeEarlierUpload(updatedCase);
+            }
         }
         else if ((updatedCase = await _store.UpdateCaseAsync(
             targetCaseId,

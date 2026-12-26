@@ -160,6 +160,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### API
 
+- **A tool can name its cases with `externalId`,** and a repeated request gets the case that is there instead of a second one, also days later. The playbook for reported emails uses it, so an email whose answer was lost is one case. Deploy the playbook again after the update of NineLives, and not before it.
 - **A script can read what has changed,** with `sort=changed` and `changedAfter` in `/cases/queue`, and misses nothing while people go on working. The [documented script](docs-site/reference/api.md#reading-the-queue-with-a-script) for new cases no longer skips one when a case is deleted.
 - **The answer to an upload has the `explanation` of the case:** the reasons in plain words, and what nobody has checked.
 - **The ledger says why an incident was refused:** a wrong secret, a wrong clock or a repeated request. A `401` tells an unknown key from a missing one.

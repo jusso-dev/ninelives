@@ -2812,6 +2812,7 @@
         createMetaItem("Created by", caseData.createdBy || "—"),
         createMetaItem("Last change", formatUtcTimestamp(caseData.updatedAtUtc))
       );
+      if (caseData.externalId) grid.append(createMetaItem("ID in the other system", caseData.externalId));
       if (caseData.sentinelIncidentId) {
         grid.append(
           createMetaItem("Sentinel incident", `${caseData.sentinelIncidentId}${caseData.sentinelIncidentNumber ? ` (#${caseData.sentinelIncidentNumber})` : ""}`, true)

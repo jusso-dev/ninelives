@@ -287,7 +287,7 @@
                 "queries": {
                   "$filter": "receivedDateTime ge @{addDays(utcNow(), -7, 'yyyy-MM-ddTHH:mm:ssZ')} and isRead eq false",
                   "$orderby": "receivedDateTime",
-                  "$select": "id,categories",
+                  "$select": "id,categories,internetMessageId",
                   "$top": "1000"
                 },
                 "authentication": {
@@ -315,7 +315,7 @@
                 "queries": {
                   "$filter": "receivedDateTime ge @{addDays(utcNow(), -7, 'yyyy-MM-ddTHH:mm:ssZ')} and isRead eq true",
                   "$orderby": "receivedDateTime desc",
-                  "$select": "id,categories",
+                  "$select": "id,categories,internetMessageId",
                   "$top": "1000"
                 },
                 "authentication": {
@@ -474,6 +474,7 @@
                           "X-Api-Key": "@{body('Get_API_Key_From_KeyVault')?['value']}"
                         },
                         "queries": {
+                          "externalId": "@{take(coalesce(items('For_Each_Report')?['internetMessageId'], items('For_Each_Report')?['id']), 200)}",
                           "fileName": "user-report.eml",
                           "runPhishingInspection": "@{parameters('VisitLinks')}"
                         },

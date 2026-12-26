@@ -358,6 +358,65 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(7, mirror.Count);
     }
 
+    /// <summary>A tool that gets no answer sends its alert again, perhaps hours later, and another tool can use the same numbers.</summary>
+    [Fact]
+    public async Task SameExternalId_IsOneCaseForEachSender()
+    {
+        using var factory = new ApiFactory(("Security:ApiKeys:1:Name", "other-tool"), ("Security:ApiKeys:1:Secret", $"{ApiKey}-2"), ("Security:ApiKeys:1:Roles:0", NineLivesRoles.SoarAutomation)) { Inspector = new CalmInspector() };
+        using var tool = factory.CreateClient();
+        using var other = factory.CreateClient();
+        tool.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        other.DefaultRequestHeaders.Add("X-Api-Key", $"{ApiKey}-2");
+        var alert = new CreateCaseRequest("Alert", "text", null, null, RunCyberbro: false) { ExternalId = " alert-4711 " };
+        async Task<(HttpStatusCode, InvestigationCase)> SendAsync(HttpClient client, CreateCaseRequest request)
+        {
+            using var answer = await client.PostAsJsonAsync("/api/v1/cases", request, NineLivesJsonContext.Default.CreateCaseRequest);
+            return (answer.StatusCode, (await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!);
+        }
+
+        var together = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => SendAsync(tool, alert)));
+        var (status, later) = await SendAsync(tool, alert with { Title = "Alert again" });
+        var (_, others) = await SendAsync(other, alert);
+        var found = await tool.GetFromJsonAsync("/api/v1/cases/queue?status=all&q=ALERT-4711", NineLivesJsonContext.Default.CaseQueueResponse);
+        using var tooLong = await tool.PostAsJsonAsync("/api/v1/cases", alert with { ExternalId = new string('a', 201) }, NineLivesJsonContext.Default.CreateCaseRequest);
+        var ledger = await factory.Services.GetRequiredService<IAuditAndCaseStore>().SearchAuditAsync(new AuditQuery("case.create"));
+
+        Assert.Equal(1, together.Count(t => t.Item1 == HttpStatusCode.Created));
+        Assert.All(together, t => Assert.Equal((later.CaseId, t.Item1 != HttpStatusCode.Created), (t.Item2.CaseId, t.Item2.Existing is true)));
+        Assert.Equal((HttpStatusCode.OK, true, "Alert", "alert-4711"), (status, later.Existing, later.Title, later.ExternalId));
+        Assert.NotEqual(later.CaseId, others.CaseId);
+        Assert.Equal((2, "alert-4711"), (found!.Total, found.Cases[0].ExternalId));
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Equal(2, ledger.TotalMatching);
+    }
+
+    /// <summary>The playbook marks an email as read after the upload. When that fails, the email comes again in the next run.</summary>
+    [Fact]
+    public async Task UploadWithTheSameExternalId_IsNotAnalysedAgain()
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var gateway = factory.CreateClient();
+        gateway.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        async Task<StaticArtifactAnalysisResult> UploadAsync(string content)
+        {
+            using var body = new ByteArrayContent(Encoding.UTF8.GetBytes(content)) { Headers = { ContentType = new("message/rfc822") } };
+            using var answer = await gateway.PostAsync($"/api/v1/artifacts/analyze?externalId={Uri.EscapeDataString("<1@mail.example.com>")}", body);
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            return (await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!;
+        }
+
+        const string email = "From: a@example.com\r\nSubject: Hello\r\nMessage-ID: <1@mail.example.com>\r\n\r\nHello";
+        var first = await UploadAsync(email);
+        var again = await UploadAsync(email);
+        using var toACase = await gateway.PostAsync($"/api/v1/artifacts/analyze?externalId=2&caseId={first.CaseId}", new ByteArrayContent("a"u8.ToArray()) { Headers = { ContentType = new("message/rfc822") } });
+
+        Assert.Equal((null, true, first.CaseId, first.Sha256), (first.Existing, again.Existing, again.CaseId, again.Sha256));
+        Assert.Equal((first.Verdict, first.RiskScore, first.CaseVerdict), (again.Verdict, again.RiskScore, again.CaseVerdict));
+        Assert.Equal(first.Explanation!.NotChecked, again.Explanation!.NotChecked);
+        Assert.Equal(1, (await gateway.GetFromJsonAsync("/api/v1/cases/queue?status=all", NineLivesJsonContext.Default.CaseQueueResponse))!.Total);
+        Assert.Equal(HttpStatusCode.BadRequest, toACase.StatusCode);
+    }
+
     /// <summary>A clock that is wrong looks like a wrong secret when the ledger only says "invalid".</summary>
     [Theory]
     [InlineData(-400, true, "more than five minutes away")]

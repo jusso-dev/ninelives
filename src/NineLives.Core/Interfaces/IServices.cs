@@ -131,9 +131,13 @@ public interface IAuditAndCaseStore
 
     /// <summary>
     /// Stores a new case together with its entry in the ledger, so that a crash cannot leave one without the other. Returns it
-    /// with the time of its creation, which is always later than that of the case before.
+    /// with the time of its creation, which is always later than that of the case before. When the same sender has a case with
+    /// the same external ID, it returns that one and stores nothing.
     /// </summary>
     Task<InvestigationCase> CreateCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default);
+
+    /// <summary>The case that this sender has created with its own name for it, if there is one.</summary>
+    Task<InvestigationCase?> FindByExternalIdAsync(string createdBy, string externalId, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
 
     /// <summary>All cases that can have an active block of the indicator in Defender. Their blocks have to be looked at, because the case of letters is ignored here.</summary>
@@ -420,6 +424,9 @@ public interface IDetonationWorkflowService
 
     /// <summary>Checks and analyses an uploaded file. Nothing is stored, and the result does not hold the content.</summary>
     Task<AnalyzedSample> AnalyzeSampleAsync(AnalyzeSampleRequest request, CancellationToken ct = default);
+
+    /// <summary>What an earlier upload of this sender with the same external ID has led to, or null. Nothing is checked again.</summary>
+    Task<StaticArtifactAnalysisResult?> FindEarlierUploadAsync(string? externalId, string? caseId, AuthenticatedPrincipal principal, CancellationToken ct = default);
 
     /// <summary>Looks up what the analysis found and adds it to the requested case, or to a new one.</summary>
     Task<StaticArtifactAnalysisResult> RecordSampleAsync(

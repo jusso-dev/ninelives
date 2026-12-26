@@ -117,7 +117,7 @@ class Flow:
             "max": typed(int, max),
             "sub": typed(int, lambda left, right: left - right),
             "startsWith": typed(str, lambda text, start: text.lower().startswith(start.lower())),
-            "take": lambda values, count: typed(list, lambda v: v)(values)[:count],
+            "take": lambda values, count: typed((str, list), lambda v: v)(values)[:count],
             "contains": lambda where, what: what in typed((str, list, dict), lambda v: v)(where),
             "equals": lambda left, right: left == right,
             "add": typed(int, lambda left, right: left + right),
@@ -264,7 +264,8 @@ class Mailbox:
             if address.path == "/api/v1/auth/status":
                 return self.ready
             assert address.path == "/api/v1/artifacts/analyze" and request["headers"]["Content-Type"] == "message/rfc822"
-            assert request["queries"] == {"fileName": "user-report.eml", "runPhishingInspection": "true"}
+            # Without a name of its own, a report whose answer was lost would be a second case after the next run
+            assert request["queries"] == {"externalId": f"<{request['body'].removeprefix('source of ')}@mail.example.com>", "fileName": "user-report.eml", "runPhishingInspection": "true"}
             self.received.append(request["body"])
             return self.answers.get(request["body"], (200, {"verdict": "Benign"}))
         assert address.netloc == "graph.microsoft.com" and request["authentication"] == {"type": "ManagedServiceIdentity", "audience": "https://graph.microsoft.com"}
@@ -273,8 +274,8 @@ class Mailbox:
             week = "receivedDateTime ge 2026-12-19T10:00:00Z"
             is_unread = request["queries"]["$filter"] == f"{week} and isRead eq false"
             assert is_unread or request["queries"]["$filter"] == f"{week} and isRead eq true"
-            assert request["queries"]["$orderby"] == "receivedDateTime" + ("" if is_unread else " desc") and request["queries"]["$select"] == "id,categories" and request["queries"]["$top"] == "1000"
-            found = [{"id": f"{name}/k=", "categories": list(report["categories"])} for name, report in self.reports.items() if is_unread != bool(report.get("isRead"))]
+            assert request["queries"]["$orderby"] == "receivedDateTime" + ("" if is_unread else " desc") and request["queries"]["$select"] == "id,categories,internetMessageId" and request["queries"]["$top"] == "1000"
+            found = [{"id": f"{name}/k=", "internetMessageId": f"<{name}@mail.example.com>", "categories": list(report["categories"])} for name, report in self.reports.items() if is_unread != bool(report.get("isRead"))]
             return 200, {"value": (found if is_unread else found[::-1])[:1000]}
         name = urllib.parse.unquote(address.path.removeprefix(f"{user}/messages/").removesuffix("/$value")).removesuffix("/k=")
         if request["method"] == "GET":

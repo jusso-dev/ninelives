@@ -190,6 +190,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 CREATE INDEX IF NOT EXISTS idx_cases_created_by
                     ON cases (json_extract(payload_json, '$.createdBy'), json_extract(payload_json, '$.source'), created_at_utc);
 
+                CREATE INDEX IF NOT EXISTS idx_cases_external_id
+                    ON cases (json_extract(payload_json, '$.externalId')) WHERE json_extract(payload_json, '$.externalId') IS NOT NULL;
+
                 CREATE INDEX IF NOT EXISTS idx_cases_status_updated
                     ON cases (json_extract(payload_json, '$.status'), updated_at_utc DESC);
 
@@ -1345,6 +1348,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         ct.ThrowIfCancellationRequested();
         await AppendAuditAsync(async (connection, transaction) =>
         {
+            // Here and not only before the checks: the same alert can arrive twice within a second
+            if (investigationCase.ExternalId is { } externalId && await FindByExternalIdAsync(connection, transaction, investigationCase.CreatedBy, externalId, CancellationToken.None).ConfigureAwait(false) is { } earlier)
+            {
+                investigationCase = earlier;
+                return null;
+            }
+
             var now = NextTime();
             investigationCase = investigationCase with
             {
@@ -1356,6 +1366,29 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             return EntryText.From(entry);
         }).ConfigureAwait(false);
         return investigationCase;
+    }
+
+    public async Task<InvestigationCase?> FindByExternalIdAsync(string createdBy, string externalId, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        return await FindByExternalIdAsync(connection, null, createdBy, externalId, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<InvestigationCase?> FindByExternalIdAsync(SqliteConnection connection, SqliteTransaction? transaction, string createdBy, string externalId, CancellationToken ct)
+    {
+        await using var select = connection.CreateCommand();
+        select.Transaction = transaction;
+        select.CommandText = """
+            SELECT payload_json FROM cases
+            WHERE json_extract(payload_json, '$.externalId') IS NOT NULL AND json_extract(payload_json, '$.externalId') = $external_id AND json_extract(payload_json, '$.createdBy') = $created_by
+            LIMIT 1;
+            """;
+        select.Parameters.AddWithValue("$external_id", externalId);
+        select.Parameters.AddWithValue("$created_by", createdBy);
+        return await select.ExecuteScalarAsync(ct).ConfigureAwait(false) is string payloadJson
+            ? JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase)
+            : null;
     }
 
     /// <summary>
@@ -1707,7 +1740,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                            (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
                            """ : "NULL")},
                        coalesce(json_array_length(payload_json, '$.activity'), 0),
-                       json_extract(payload_json, '$.reporterAnswer.atUtc')
+                       json_extract(payload_json, '$.reporterAnswer.atUtc'),
+                       json_extract(payload_json, '$.externalId')
                 FROM {rows}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, CaseQuery.MaxPage))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1752,7 +1786,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
                     Rules = reader.IsDBNull(32) ? null : reader.GetString(32),
                     ActivityCount = reader.GetInt32(33),
-                    ReporterAnsweredAtUtc = ReadTime(reader, 34)
+                    ReporterAnsweredAtUtc = ReadTime(reader, 34),
+                    ExternalId = reader.IsDBNull(35) ? null : reader.GetString(35)
                 });
             }
         }

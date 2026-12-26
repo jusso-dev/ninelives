@@ -165,6 +165,9 @@ public sealed record CaseSummary(
     /// <summary>When the automated checks had finished. Until then, the verdict is Unknown because nobody knows yet.</summary>
     public DateTimeOffset? TriagedAtUtc { get; init; }
 
+    /// <summary>How the system that has sent the case names it.</summary>
+    public string? ExternalId { get; init; }
+
     /// <summary>What a closed case turned out to be.</summary>
     public CaseClassification? Classification { get; init; }
 
