@@ -3561,11 +3561,13 @@
       const time = isClosed ? c.closedAtUtc : c.createdAtUtc;
       timeTd.title = time || "";
       // The heading says that it is UTC, and nobody works through a queue by the second
-      timeTd.textContent = formatUtcTimestamp(time).replace(/:\d\d UTC$/, "");
-      if (isClosed) timeTd.appendChild(createCellNote(`by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}`));
-      else if (c.status !== "Closed") timeTd.appendChild(createCellNote(ageOf(c.createdAtUtc)));
+      const date = Object.assign(document.createElement("span"), { textContent: formatUtcTimestamp(time).replace(/:\d\d UTC$/, "") });
+      const note = createCellNote(isClosed ? `by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}` : c.status === "Closed" ? "" : ageOf(c.createdAtUtc));
+      // A phone has room for one of them: the age while somebody has to act, then the date
+      (isClosed || !note.textContent ? note : date).classList.add("wide-only");
+      timeTd.append(date, note);
 
-      for (const [cell, name] of [[titleTd, "title"], [severityTd, "severity"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"]]) {
+      for (const [cell, name] of [[titleTd, "title"], [severityTd, "severity"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"], [timeTd, "time"]]) {
         cell.classList.add(`queue-${name}`);
       }
       tr.append(titleTd, severityTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd);

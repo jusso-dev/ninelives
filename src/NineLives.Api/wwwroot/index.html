@@ -543,8 +543,10 @@
                 <option value="urgent">Most urgent first</option>
                 <option value="recent">Latest change first</option>
               </select>
-              <label class="date-filter">From <input type="date" id="caseFrom" class="filter-input"></label>
-              <label class="date-filter">To <input type="date" id="caseTo" class="filter-input"></label>
+              <span class="date-range">
+                <label class="date-filter">From <input type="date" id="caseFrom" class="filter-input"></label>
+                <label class="date-filter">To <input type="date" id="caseTo" class="filter-input"></label>
+              </span>
               <select id="caseVerdictFilter" class="filter-select" hidden aria-label="Filter cases by verdict">
                 <option value="all">All verdicts</option>
                 <option value="Malicious">Malicious</option>

@@ -1378,7 +1378,21 @@ input[type="file"]::file-selector-button:hover {
   width: 9.5rem;
 }
 
+/* The end of a period does not stand alone on the next line */
+.date-range {
+  display: inline-flex;
+  gap: var(--space-2xs);
+}
+
 @media (max-width: 40rem) {
+  .date-range {
+    width: 100%;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
   .date-filter {
     flex: 1 1 40%;
     flex-direction: column;
@@ -2687,17 +2701,17 @@ tbody tr.is-open {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 0.4rem 0.6rem;
     align-items: center;
-    padding: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
     border-bottom: 1px solid var(--color-border);
   }
 
-  .queue-table tr.is-clickable td {
+  .deck-flush > .table-wrap .queue-table tr.is-clickable > td {
     display: none;
     padding: 0;
     border: 0;
   }
 
-  .queue-table tr.is-clickable .queue-title {
+  .deck-flush > .table-wrap .queue-table tr.is-clickable > .queue-title {
     display: block;
     grid-column: 1 / -1;
     font-weight: 600;
@@ -2707,7 +2721,7 @@ tbody tr.is-open {
     display: none;
   }
 
-  .queue-table tr.is-clickable :is(.queue-verdict, .queue-severity, .queue-risk, .queue-status, .queue-assignee) {
+  .deck-flush > .table-wrap .queue-table tr.is-clickable > :is(.queue-verdict, .queue-severity, .queue-risk, .queue-status, .queue-assignee, .queue-time) {
     display: block;
   }
 
@@ -2727,6 +2741,10 @@ tbody tr.is-open {
 
   .queue-table tr.is-clickable .queue-assignee {
     overflow-wrap: anywhere;
+  }
+
+  .queue-table tr.is-clickable :is(.queue-severity, .queue-time) {
+    justify-self: end;
   }
 
   .sightings-table thead {
