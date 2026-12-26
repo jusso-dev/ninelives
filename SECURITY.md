@@ -27,7 +27,7 @@ The project reviews itself. 38 problems were found and handled so far, and the [
 | **Hostile text** | Shows it as text in the console, and escapes it in reports, comments in Sentinel and messages to Teams | |
 | **A chamber that was taken over** | Runs it on another server, with no data of yours, and destroys it when its time is over | It does not limit what Kasm can reach. [Close your network to it.](./docs-site/getting-started/operations.md#what-a-browser-session-can-reach) |
 | **A session as evidence** | A quarantine gives out no link any more, and asks Kasm for a new one, which makes the old one invalid | The browser itself goes on. End the session as well to be certain. |
-| **A changed ledger** | Chains the entries with SHA-256 and checks the chain every five minutes. [Anybody can check an export](./docs-site/actions/audit-and-compliance.md) without NineLives. | Whoever can write to the database can compute a new chain. Only the copy in Sentinel shows that, and you have to set it up. |
+| **A changed ledger** | Chains the entries with SHA-256, checks new ones every five minutes and all of them every 15. [Anybody can check an export](./docs-site/actions/audit-and-compliance.md) without NineLives. | Whoever can write to the database can compute a new chain. Only the copy in Sentinel shows that, and you have to set it up. |
 | **Repeated webhooks** | Accepts each signature once and for five minutes | After a restart, one can be repeated until its five minutes are over |
 | **A broken container** | Ships no shell and no tools, as a user without rights, with a read-only file system and no capabilities | |
 
