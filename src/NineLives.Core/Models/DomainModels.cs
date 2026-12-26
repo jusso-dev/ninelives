@@ -668,11 +668,21 @@ public sealed record EmailCopy(
 
     public string? ReturnedBy { get; init; }
 
-    /// <summary>Why the last request for it was refused.</summary>
+    /// <summary>What went wrong with the last request for it.</summary>
     public string? Error { get; init; }
 
+    /// <summary>True when Defender has not answered the request to remove it, so that it may still be there.</summary>
+    public bool? IsRemovalUnconfirmed { get; init; }
+
+    /// <summary>When a search still found it in the mailbox long after the removal, which Defender had accepted.</summary>
+    public DateTimeOffset? StillThereAtUtc { get; init; }
+
+    /// <summary>It can be put back. That nobody knows whether it is gone is no reason to forget it.</summary>
     [JsonIgnore]
     public bool IsRemoved => RemovedAtUtc is not null && ReturnedAtUtc is null;
+
+    [JsonIgnore]
+    public bool IsInMailboxNow => IsInMailbox && (!IsRemoved || StillThereAtUtc is not null);
 
     /// <summary>One email can be in many mailboxes, and one mailbox can have many emails.</summary>
     public bool Is(string? networkMessageId, string? recipient) =>
@@ -683,6 +693,7 @@ public static class EmailMatch
 {
     public const string Message = "message";
     public const string Attachment = "attachment";
+    public const string SuspiciousAttachment = "suspicious-attachment";
     public const string Link = "link";
     public const string Sender = "sender";
 }
@@ -702,29 +713,54 @@ public sealed record EmailCopies(
     /// <summary>The certain copies that a mailbox has or had. Everything else was stopped before, or only looks similar.</summary>
     public IEnumerable<EmailCopy> Delivered() => Copies.Where(c => c.IsCertain && (c.IsInMailbox || c.RemovedAtUtc is not null));
 
-    /// <summary>For people who do not see the list.</summary>
+    /// <summary>For people who do not see the list. It names every removal, also one of an email that was no certain copy.</summary>
     public string Summarise()
     {
+        static string Count(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+        var sentences = new List<string>();
         var delivered = Delivered().ToList();
         if (ErrorMessage is not null)
         {
-            return $"The mailboxes could not be searched. {ErrorMessage}";
+            sentences.Add($"The mailboxes could not be searched. {ErrorMessage}");
         }
-
-        if (delivered.Count == 0)
+        else if (delivered.Count == 0)
         {
-            return $"No certain copy was found in a mailbox in the last {LookbackDays} days.";
+            sentences.Add($"No certain copy was found in a mailbox in the last {LookbackDays} days.");
+        }
+        else
+        {
+            var mailboxes = delivered.Select(c => c.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            sentences.Add($"{(Truncated ? "At least " : string.Empty)}{Count(delivered.Count, "copy", "copies")} in {Count(mailboxes, "mailbox", "mailboxes")} in the last {LookbackDays} days.");
         }
 
-        var mailboxes = delivered.Select(c => c.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        var removed = delivered.Count(c => c.IsRemoved);
-        return $"{(Truncated ? "At least " : string.Empty)}{delivered.Count} {(delivered.Count == 1 ? "copy" : "copies")} in {mailboxes} {(mailboxes == 1 ? "mailbox" : "mailboxes")} in the last {LookbackDays} days. " +
-               (removed == 0 ? "None was removed with NineLives." : removed == delivered.Count ? "NineLives had all of them removed." : $"NineLives had {removed} of them removed.");
+        var removed = Copies.Where(c => c.IsRemoved).ToList();
+        if (removed.Count == 0)
+        {
+            return string.Join(' ', sentences);
+        }
+
+        var stillThere = removed.Count(c => c.StillThereAtUtc is not null);
+        var unconfirmed = removed.Count(c => c.StillThereAtUtc is null && c.IsRemovalUnconfirmed is true);
+        sentences.Add($"NineLives asked Defender to remove {Count(removed.Count, "email", "emails")}.");
+        if (unconfirmed > 0)
+        {
+            sentences.Add($"Defender did not confirm {unconfirmed} of them.");
+        }
+
+        if (stillThere > 0)
+        {
+            sentences.Add($"{stillThere} of them {(stillThere == 1 ? "was" : "were")} still in a mailbox at the last search.");
+        }
+
+        return string.Join(' ', sentences);
     }
+
+    /// <summary>Defender needs some minutes, and its tables some more.</summary>
+    private static readonly TimeSpan TimeToRemove = TimeSpan.FromHours(1);
 
     /// <summary>
     /// The result of a new search with what is known about earlier removals. An email that was removed stays in the list even
-    /// when the search no longer finds it, because it could not be put back otherwise.
+    /// when the search no longer finds it, because it could not be put back otherwise. A search that failed changes nothing.
     /// </summary>
     public EmailCopies After(EmailCopies? earlier)
     {
@@ -733,17 +769,26 @@ public sealed record EmailCopies(
             return this;
         }
 
+        if (ErrorMessage is not null)
+        {
+            return this with { TrackingUrl = earlier.TrackingUrl, Copies = earlier.Copies, Truncated = earlier.Truncated };
+        }
+
         var touched = earlier.Copies.Where(c => c.RemovedAtUtc is not null).ToList();
+        EmailCopy Remember(EmailCopy copy) => touched.Find(t => t.Is(copy.NetworkMessageId, copy.Recipient)) is not { } known ? copy : copy with
+        {
+            RemovedAtUtc = known.RemovedAtUtc,
+            RemovedBy = known.RemovedBy,
+            ReturnedAtUtc = known.ReturnedAtUtc,
+            ReturnedBy = known.ReturnedBy,
+            Error = known.Error,
+            IsRemovalUnconfirmed = known.IsRemovalUnconfirmed,
+            StillThereAtUtc = known.IsRemoved && copy.IsInMailbox && SearchedAtUtc - known.RemovedAtUtc > TimeToRemove ? SearchedAtUtc : null
+        };
         return this with
         {
             TrackingUrl = earlier.TrackingUrl,
-            Copies =
-            [
-                .. Copies.Select(c => touched.Find(t => t.Is(c.NetworkMessageId, c.Recipient)) is { } known
-                    ? c with { RemovedAtUtc = known.RemovedAtUtc, RemovedBy = known.RemovedBy, ReturnedAtUtc = known.ReturnedAtUtc, ReturnedBy = known.ReturnedBy, Error = known.Error }
-                    : c),
-                .. touched.Where(t => t.IsRemoved && !Copies.Any(c => c.Is(t.NetworkMessageId, t.Recipient)))
-            ]
+            Copies = [.. Copies.Select(Remember), .. touched.Where(t => t.IsRemoved && !Copies.Any(c => c.Is(t.NetworkMessageId, t.Recipient)))]
         };
     }
 }

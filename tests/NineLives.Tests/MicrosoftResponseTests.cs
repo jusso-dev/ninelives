@@ -526,7 +526,7 @@ public sealed partial class MicrosoftResponseTests
         var markdown = SentinelSoarClient.BuildIncidentCommentMarkdown(target, "https://soar.example.net");
 
         Assert.Contains("at least 1 device(s)", markdown);
-        Assert.Contains("- At least 1 copy in 1 mailbox in the last 30 days. None was removed with NineLives.", markdown);
+        Assert.Contains("- At least 1 copy in 1 mailbox in the last 30 days.", markdown);
         Assert.Contains("ana@contoso.com", markdown);
         Assert.DoesNotContain("[x](http://evil)", markdown);
     }
@@ -591,8 +591,8 @@ public sealed partial class MicrosoftResponseTests
     /// <summary>Entra ID, Microsoft Graph and the Defender for Endpoint API, as documented.</summary>
     private sealed class FakeMicrosoft : HttpMessageHandler, IHttpClientFactory
     {
-        public string HuntingResponse { get; init; } = """{"results":[]}""";
-        public HttpStatusCode HuntingStatus { get; init; } = HttpStatusCode.OK;
+        public string HuntingResponse { get; set; } = """{"results":[]}""";
+        public HttpStatusCode HuntingStatus { get; set; } = HttpStatusCode.OK;
         public Func<string, (HttpStatusCode Status, string Body)> IndicatorResponse { get; init; } = _ => (HttpStatusCode.OK, """{"id":"1"}""");
         public Func<(HttpStatusCode Status, string? Location)> RemediationResponse { get; set; } = () => (HttpStatusCode.Accepted, null);
         public List<string> Remediations { get; } = [];

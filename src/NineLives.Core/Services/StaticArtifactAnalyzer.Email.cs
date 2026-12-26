@@ -165,7 +165,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         var originalSender = steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen) ?? FindOriginalSender(email.Header("Subject"), shown[..Math.Min(shown.Length, MaxSeen)]), null);
-        if (originalSender is { } original)
+        if (originalSender is { Sender: var original })
         {
             // Someone who reports an email this way passes every check
             findings.Add($"The email is a forward. The checks are about {(sender.Address.Length > 0 ? ArchiveInspector.Printable(sender.Address) : "whoever sent it on")}, not about the original sender{(original.Length > 0 ? $" '{original}'" : string.Empty)}, so a forged one {AnalysisGap.Marker}. Ask for the original as an attachment.");
@@ -333,7 +333,7 @@ public sealed partial class StaticArtifactAnalyzer
                 HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
                 MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,
                 SenderAddress = sender.Address.Length > 0 ? sender.Address : null,
-                Forwarded = originalSender is null ? null : new ForwardedEmail(EmailAddress().Match(originalSender) is { Success: true } writer ? writer.Value : null, ForwardedSubject().Replace(email.Header("Subject"), string.Empty).Trim()),
+                Forwarded = originalSender is null ? null : new ForwardedEmail(EmailAddress().Match(originalSender.Value.Sender) is { Success: true } writer ? writer.Value : null, originalSender.Value.Subject is { Length: > 0 } quoted ? quoted : ForwardedSubject().Replace(email.Header("Subject"), string.Empty).Trim()),
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
@@ -349,8 +349,10 @@ public sealed partial class StaticArtifactAnalyzer
         return trimmed.Length == 0 ? null : trimmed.Length > maxLength ? $"{trimmed[..maxLength]}…" : trimmed;
     }
 
-    /// <summary>Returns who wrote an email that somebody has forwarded as text, or null for any other email.</summary>
-    private static string? FindOriginalSender(string subject, string text)
+    private const int MaxQuotedSubject = 1000;
+
+    /// <summary>Returns who wrote an email that somebody has forwarded as text, and its subject, or null for any other email.</summary>
+    private static (string Sender, string Subject)? FindOriginalSender(string subject, string text)
     {
         const int maxLength = 100;
 
@@ -362,7 +364,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         (int Line, string Label, string Sender)? from = null;
-        int? about = null;
+        (int Line, string Subject)? about = null;
         var number = 0;
         foreach (var line in text.AsSpan().EnumerateLines())
         {
@@ -372,16 +374,16 @@ public sealed partial class StaticArtifactAnalyzer
             {
                 from = (number, sender.Groups["label"].Value, sender.Groups["sender"].Value.Trim(' ', '*'));
             }
-            else if (QuotedSubject().IsMatch(start))
+            else if (QuotedSubject().Match(start) is { Success: true } label)
             {
-                about = number;
+                about = (number, line[..Math.Min(line.Length, MaxQuotedSubject)].ToString()[label.Length..].Trim(' ', '*', '\u00A0'));
             }
 
-            if (from is { } found && about is { } subjectLine && Math.Abs(found.Line - subjectLine) <= maxLinesBetween)
+            if (from is { } found && about is { } quoted && Math.Abs(found.Line - quoted.Line) <= maxLinesBetween)
             {
                 // Finns write this in front of a reply, and Danes and Norwegians in front of a forward
                 var isReply = subject.TrimStart().StartsWith("VS", StringComparison.OrdinalIgnoreCase) && found.Label.StartsWith("Lähettäjä", StringComparison.OrdinalIgnoreCase);
-                return isReply ? null : ArchiveInspector.Printable(found.Sender.Length > maxLength ? $"{found.Sender[..maxLength]}…" : found.Sender);
+                return isReply ? null : (ArchiveInspector.Printable(found.Sender.Length > maxLength ? $"{found.Sender[..maxLength]}…" : found.Sender), quoted.Subject);
             }
         }
 

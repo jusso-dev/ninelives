@@ -50,6 +50,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     /// <param name="onError">Learns about files that made the analysis fail. The result only says that it did.</param>
     /// <param name="ownDomains">The domains of the organisation, whose servers are nothing unusual in a file.</param>
+    /// <summary>The only rule that looks at nothing but the name of a file.</summary>
+    public const string RuleAboutName = "NL-YARA-010";
+
     public StaticArtifactAnalyzer(IIocExtractor iocExtractor, Action<Exception>? onError = null, IReadOnlyCollection<string>? ownDomains = null)
         : this(iocExtractor, BuiltInRules)
     {
@@ -1567,7 +1570,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             RegexPattern: ReverseShellRegex()),
 
         new StaticYaraRule(
-            "NL-YARA-010",
+            RuleAboutName,
             "Double_Extension_Lure_Filename",
             "High",
             "Its name makes a program or script look like a document.",

@@ -660,9 +660,9 @@ public sealed class EmailAnalysisTests
     /// <summary>The identifier of the original is lost, so this is all that can find it in other mailboxes.</summary>
     [Theory]
     [InlineData("FW: Payroll", "From: Payroll <hr@garden-club.org>", "hr@garden-club.org", "Payroll")]
-    [InlineData("[EXTERNAL] Fwd: Your invoice", "From: Payroll", null, "Your invoice")]
+    [InlineData("[EXTERNAL] Fwd: Payroll", "From: Payroll", null, "RE: Payroll")]
     public void Forward_NamesTheOriginal(string subject, string from, string? sender, string expected) =>
-        Assert.Equal(new ForwardedEmail(sender, expected), Read(Message($"{from}\r\nSubject: Payroll\r\n\r\nPlease", "text/plain").Replace("Subject: Garden", $"Subject: {subject}", StringComparison.Ordinal)).Email!.Forwarded);
+        Assert.Equal(new ForwardedEmail(sender, expected), Read(Message($"{from}\r\nSubject: {expected}\r\n\r\nPlease", "text/plain").Replace("Subject: Garden", $"Subject: {subject}", StringComparison.Ordinal)).Email!.Forwarded);
 
     /// <summary>Templates bring a long style, and a forward to a whole team has a long list between the sender and the subject.</summary>
     [Fact]

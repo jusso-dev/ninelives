@@ -795,15 +795,26 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException($"Name the emails to {(back ? "put back" : "remove")}.");
         }
 
-        var (actor, reason) = (ResolveActor(principal), request.Reason.Trim());
-        var result = await _defenderClient.MoveEmailsAsync(investigationCase, targets, back, reason, actor).ConfigureAwait(false);
-        var now = DateTimeOffset.UtcNow;
-        EmailCopy Update(EmailCopy copy) => !targets.Exists(t => t.Is(copy.NetworkMessageId, copy.Recipient)) ? copy
-            : result is { Error: { } error, IsUnclear: false } ? copy with { Error = $"Could not be {(back ? "put back" : "removed")}. {error}" }
+        var (actor, reason, now) = (ResolveActor(principal), request.Reason.Trim(), DateTimeOffset.UtcNow);
+        EmailCopy Removed(EmailCopy copy) => copy with { RemovedAtUtc = now, RemovedBy = actor, IsRemovalUnconfirmed = true, StillThereAtUtc = null, ReturnedAtUtc = null, ReturnedBy = null, Error = "Defender has not confirmed the removal." };
+        if (!back)
+        {
+            // Before Defender is asked, so that neither a crash nor a search at the same time can lose what may be gone
+            await _store.UpdateCaseAsync(caseId, c => c with { EmailCopies = Change(c.EmailCopies, targets, Removed) }, CancellationToken.None).ConfigureAwait(false);
+        }
 
-            // What may be gone has to be in the list of what can be put back, and what may still be gone stays there
-            : back ? result.IsUnclear ? copy with { Error = $"Nobody knows whether it is back. {result.Error}" } : copy with { ReturnedAtUtc = now, ReturnedBy = actor, Error = null }
-            : copy with { RemovedAtUtc = now, RemovedBy = actor, ReturnedAtUtc = null, ReturnedBy = null, Error = result.IsUnclear ? $"Nobody knows whether it was removed. {result.Error}" : null };
+        var result = await _defenderClient.MoveEmailsAsync(investigationCase, targets, back, reason, actor).ConfigureAwait(false);
+        EmailCopy Outcome(EmailCopy copy) => (result, back) switch
+        {
+            ({ Error: null }, true) => copy with { ReturnedAtUtc = now, ReturnedBy = actor, StillThereAtUtc = null, Error = null },
+            ({ Error: null }, false) => Removed(copy) with { IsRemovalUnconfirmed = null, Error = null },
+            ({ IsUnclear: true }, true) => copy with { Error = $"Defender did not confirm that it is back. {result.Error}" },
+            ({ IsUnclear: true }, false) => Removed(copy) with { Error = $"Defender did not confirm the removal. {result.Error}" },
+            (_, true) => copy with { Error = $"Could not be put back. {result.Error}" },
+
+            // As it was before, because Defender has refused
+            _ => targets.Find(t => t.Is(copy.NetworkMessageId, copy.Recipient))! with { Error = $"Could not be removed. {result.Error}" }
+        };
 
         var emails = targets.Count == 1 ? "1 email" : $"{targets.Count} emails";
         var action = back ? "put back" : "remove";
@@ -812,7 +823,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             : $"Defender refused to {action} {emails}";
         return await RecordAsync(
             caseId,
-            c => (c.EmailCopies is not { } copies ? c : c with { EmailCopies = copies with { Copies = [.. copies.Copies.Select(Update)], TrackingUrl = result.TrackingUrl ?? copies.TrackingUrl } })
+            c => (c with { EmailCopies = Change(c.EmailCopies, targets, Outcome) with { TrackingUrl = result.TrackingUrl } })
                 .WithActivity(actor, summary, reason),
             new LedgerEntry(
                 AuditActor.From(principal, sourceIp), back ? "defender.email.return" : "defender.email.remove", "InvestigationCase", caseId, result.Error is null ? "Success" : result.IsUnclear ? "Degraded" : "Failed",
@@ -824,6 +835,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     ["reason"] = reason,
                     ["error"] = result.Error ?? string.Empty
                 })).ConfigureAwait(false);
+    }
+
+    /// <summary>Changes these emails in the list. One that a search has dropped in the meantime is in it again afterwards.</summary>
+    private static EmailCopies Change(EmailCopies? list, List<EmailCopy> targets, Func<EmailCopy, EmailCopy> change)
+    {
+        list ??= new EmailCopies(DateTimeOffset.UtcNow, string.Empty, 0, Truncated: false, []);
+        var missing = targets.Where(t => !list.Copies.Any(c => c.Is(t.NetworkMessageId, t.Recipient)));
+        return list with { Copies = [.. list.Copies.Select(c => targets.Exists(t => t.Is(c.NetworkMessageId, c.Recipient)) ? change(c) : c), .. missing.Select(change)] };
     }
 
     public async Task<InvestigationCase?> BlockCaseIndicatorsAsync(

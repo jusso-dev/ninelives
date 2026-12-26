@@ -1028,11 +1028,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
         : c);
       return respondWith(route, { exposure, emailCopies: { ...emailCopies, copies: changed } });
     });
+    const health = page.waitForResponse('**/healthz');
     await page.locator('#refreshAllBtn').evaluate((button: HTMLButtonElement) => button.click());
-    await expect.poll(async () => {
-      await copies.getByTestId('email-copies-btn').click();
-      return copies.getByRole('checkbox', { includeHidden: true }).count();
-    }).toBe(12);
+    await (await health).finished();
+    await expect(page.locator('#toastRegion')).toContainText('Workspace synchronised.');
+    await copies.getByTestId('email-copies-btn').click();
+    await expect(copies.getByRole('checkbox', { includeHidden: true })).toHaveCount(12);
 
     // Only the certain ones are selected beforehand, also in the rows that are not shown yet
     await expect(copies.getByTestId('email-removal-form')).toContainText('11 of 12 emails selected');

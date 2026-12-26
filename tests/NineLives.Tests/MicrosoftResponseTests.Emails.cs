@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Core.Services;
@@ -13,6 +16,21 @@ namespace NineLives.Tests;
 public sealed partial class MicrosoftResponseTests
 {
     private const string Lure = "<1@mail.sign-in.example.net>";
+    private const string PartnerId = "<minutes-7@partner.example>";
+    private const string Verified = "Authentication-Results: mx.contoso.com; spf=pass smtp.mailfrom=sign-in.example.net; dkim=pass header.d=sign-in.example.net; dmarc=pass header.from=sign-in.example.net\r\n";
+
+    /// <summary>An email that the receiving server has confirmed to be from this colleague.</summary>
+    private const string FromColleague = "Authentication-Results: mx.contoso.com; spf=pass smtp.mailfrom=contoso.com; dkim=pass header.d=contoso.com; dmarc=pass header.from=contoso.com\r\n";
+    private static readonly string Partner = Email("Partner <pat@partner.example>", "Minutes of our meeting", "See you soon.", PartnerId, Verified.Replace("sign-in.example.net", "partner.example", StringComparison.Ordinal));
+
+    private static string Wrap(string from, string subject, string text, string inner, string id = Lure, string b = "b", string headers = Verified) =>
+        $"Message-ID: {id}\r\n{headers}From: {from}\r\nTo: ana@contoso.com\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary={b}\r\n\r\n--{b}\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--{b}\r\nContent-Type: message/rfc822\r\n\r\n{inner}\r\n--{b}--\r\n";
+
+    private static string WithFile(string name, byte[] content) =>
+        $"Message-ID: {Lure}\r\nFrom: <billing@sign-in.example.net>\r\nTo: ana@contoso.com\r\nSubject: Your invoice\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nPlease sign in.\r\n--b\r\nContent-Type: application/octet-stream; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{Convert.ToBase64String(content)}\r\n--b--\r\n";
+
+    private static async Task<EmailCopies> SearchAsync(InvestigationCase c, params object[] rows) =>
+        await CreateClient(new FakeMicrosoft { HuntingResponse = Rows(rows) }).FindEmailCopiesAsync(c, "a");
 
     private static string Email(string from, string subject, string body = "Please sign in.", string? messageId = Lure, string headers = "") =>
         $"{(messageId is null ? string.Empty : $"Message-ID: {messageId}\r\n")}{headers}From: {from}\r\nTo: ana@contoso.com\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\n{body}\r\n";
@@ -24,8 +42,8 @@ public sealed partial class MicrosoftResponseTests
 
     private static string Rows(params object[] rows) => $$"""{"results":[{{string.Join(',', rows)}}]}""";
 
-    private static string Row(string matches, string messageId = Lure, string sender = "billing@sign-in.example.net", string subject = "Your invoice", string direction = "Inbound", string location = "Inbox/folder", string id = "n-1", string recipient = "ana@contoso.com") =>
-        $$"""{"NetworkMessageId":"{{id}}","RecipientEmailAddress":"{{recipient}}","SenderFromAddress":"{{sender}}","Subject":"{{subject}}","Timestamp":"2026-12-20T01:00:00Z","Location":"{{location}}","Matches":"{{matches}}","InternetMessageId":"{{messageId}}","EmailDirection":"{{direction}}"}""";
+    private static string Row(string matches, string messageId = Lure, string sender = "billing@sign-in.example.net", string subject = "Your invoice", string direction = "Inbound", string location = "Inbox/folder", string id = "n-1", string recipient = "ana@contoso.com", string dmarc = "pass") =>
+        $$"""{"NetworkMessageId":"{{id}}","RecipientEmailAddress":"{{recipient}}","SenderFromAddress":"{{sender}}","Subject":"{{subject}}","Timestamp":"2026-12-20T01:00:00Z","Location":"{{location}}","Matches":"{{matches}}","InternetMessageId":"{{messageId}}","EmailDirection":"{{direction}}","AuthenticationDetails":"{\"SPF\":\"pass\",\"DKIM\":\"pass\",\"DMARC\":\"{{dmarc}}\"}"}""";
 
     private static async Task<string> QueryForAsync(InvestigationCase investigationCase)
     {
@@ -43,13 +61,13 @@ public sealed partial class MicrosoftResponseTests
             ExtractedIocs = [new(IocType.Url, "https://collect.sign-in.example.net/a", ""), new(IocType.Url, "https://www.garden-club.org/", "")],
             PhishingInspections = [Page("https://collect.sign-in.example.net/a", ThreatVerdict.Malicious), Page("https://www.garden-club.org/", ThreatVerdict.Benign)]
         };
-        var dropper = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.txt", "x"u8.ToArray()) with { Sha256 = hash, Verdict = ThreatVerdict.Malicious };
+        var dropper = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.txt", "x"u8.ToArray()) with { Sha256 = hash, Verdict = ThreatVerdict.Malicious, Reasons = [new RiskReason(80, "Runs commands.")] };
 
         var query = await QueryForAsync(investigationCase with { ArtifactAnalyses = [.. investigationCase.ArtifactAnalyses, dropper] });
 
         Assert.Contains("let messageIds = dynamic([\"\\u003C1@mail.sign-in.example.net\\u003E\"]);", query);
         Assert.Contains("let origins = dynamic([\"billing@sign-in.example.net Your invoice\"]);", query);
-        Assert.Contains($"let sha256s = dynamic([\"{hash}\"]);", query);
+        Assert.Contains($"let maliciousFiles = dynamic([\"{hash}\"]);", query);
         Assert.Contains("let webTerms = dynamic([\"collect.sign-in.example.net\"]);", query);
         Assert.Contains("EmailDirection != \"Outbound\"", query);
     }
@@ -69,11 +87,11 @@ public sealed partial class MicrosoftResponseTests
     public async Task EmailSearch_ForAForward_LooksForTheOriginal()
     {
         var microsoft = new FakeMicrosoft();
-        var forward = Email("Ana <ana@contoso.com>", "FW: Your invoice", "-----Original Message-----\r\nFrom: Billing <billing@sign-in.example.net>\r\nSubject: Your invoice\r\n\r\nPlease");
+        var forward = Email("Ana <ana@contoso.com>", "FW: Your invoice", "-----Original Message-----\r\nFrom: Billing <billing@sign-in.example.net>\r\nSubject: RE: Your invoice\r\n\r\nPlease", headers: FromColleague);
 
         var found = await CreateClient(microsoft).FindEmailCopiesAsync(CaseWith(forward), "analyst@contoso.com");
 
-        Assert.Contains("let origins = dynamic([\\u0022billing@sign-in.example.net Your invoice\\u0022]);", microsoft.LastBody);
+        Assert.Contains("let origins = dynamic([\\u0022billing@sign-in.example.net RE: Your invoice\\u0022]);", microsoft.LastBody);
         Assert.Contains("let messageIds = dynamic([]);", microsoft.LastBody);
         Assert.Equal(("FW: Your invoice", true), (found.NotSearched!.Single().DefangedValue, found.NotSearched!.Single().Reason.StartsWith("a forward", StringComparison.Ordinal)));
     }
@@ -82,7 +100,7 @@ public sealed partial class MicrosoftResponseTests
     [Fact]
     public async Task EmailSearch_ForAReport_LooksForTheEmailInIt()
     {
-        var report = "Message-ID: <report@contoso.com>\r\nFrom: Ana <ana@contoso.com>\r\nTo: soc@contoso.com\r\nSubject: Is this real?\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+        var report = "Message-ID: <report@contoso.com>\r\n" + FromColleague + "From: Ana <ana@contoso.com>\r\nTo: soc@contoso.com\r\nSubject: Is this real?\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
             $"--b\r\nContent-Type: text/plain\r\n\r\nPlease have a look.\r\n--b\r\nContent-Type: message/rfc822\r\n\r\n{Email("Billing <billing@sign-in.example.net>", "Your invoice")}\r\n--b--\r\n";
 
         var query = await QueryForAsync(CaseWith(report));
@@ -103,23 +121,102 @@ public sealed partial class MicrosoftResponseTests
 
     /// <summary>The sender of an email chooses its message ID, and can choose the one of a harmless email.</summary>
     [Theory]
-    [InlineData("message", Lure, "Billing@sign-in.example.net", "Your invoice", "Inbound", true)]
-    [InlineData("sender message", Lure, "billing@sign-in.example.net", "[EXTERNAL] Your invoice", "Inbound", true)]
-    [InlineData("message", Lure, "ceo@contoso.com", "Your invoice", "Inbound", false)]
-    [InlineData("message", Lure, "billing@sign-in.example.net", "Minutes of our meeting", "Inbound", false)]
-    [InlineData("message", Lure, "billing@sign-in.example.net", "", "Inbound", false)]
-    [InlineData("message", Lure, "billing@sign-in.example.net", "Your invoice", "Intra-org", false)]
-    [InlineData("sender", "<other@x>", "billing@sign-in.example.net", "Your invoice", "Inbound", false)]
-    [InlineData("link", "<other@x>", "a@b.example", "Hello", "Inbound", false)]
-    [InlineData("attachment link", "<other@x>", "a@b.example", "Hello", "Inbound", true)]
-    public async Task EmailCopy_IsOnlyCertainWhenItCanBeNothingElse(string matches, string messageId, string sender, string subject, string direction, bool expected)
+    [InlineData("message", Lure, "Billing@sign-in.example.net", "Your invoice", "Inbound", "pass", true)]
+    [InlineData("sender message", Lure, "billing@sign-in.example.net", "[EXTERNAL] Your invoice", "Inbound", "bestguesspass", true)]
+    [InlineData("message", Lure, "ceo@contoso.com", "Your invoice", "Inbound", "pass", false)]
+    [InlineData("message", Lure, "billing@sign-in.example.net", "Minutes of our meeting", "Inbound", "pass", false)]
+    [InlineData("message", Lure, "billing@sign-in.example.net", "", "Inbound", "pass", false)]
+    [InlineData("message", Lure, "billing@sign-in.example.net", "Your invoice", "Intra-org", "pass", false)]
+    [InlineData("message", Lure, "billing@sign-in.example.net", "Your invoice", "Inbound", "fail", false)]
+    [InlineData("message", Lure, "billing@sign-in.example.net", "Your invoice", "Inbound", "none", false)]
+    [InlineData("sender", "<other@x>", "billing@sign-in.example.net", "Your invoice", "Inbound", "pass", false)]
+    [InlineData("link", "<other@x>", "a@b.example", "Hello", "Inbound", "pass", false)]
+    [InlineData("suspicious-attachment", "<other@x>", "a@b.example", "Hello", "Inbound", "pass", false)]
+    [InlineData("attachment link", "<other@x>", "a@b.example", "Hello", "Inbound", "fail", true)]
+    [InlineData("attachment", "<other@x>", "ceo@contoso.com", "Hello", "Intra-org", "pass", false)]
+    public async Task EmailCopy_IsOnlyCertainWhenItCanBeNothingElse(string matches, string messageId, string sender, string subject, string direction, string dmarc, bool expected)
     {
-        var found = await CreateClient(new FakeMicrosoft { HuntingResponse = Rows(Row(matches, messageId, sender, subject, direction)) })
-            .FindEmailCopiesAsync(CaseWith(Email("Billing <billing@sign-in.example.net>", "Your invoice")), "analyst@contoso.com");
+        var found = await SearchAsync(CaseWith(Email("Billing <billing@sign-in.example.net>", "Your invoice", headers: Verified)), Row(matches, messageId, sender, subject, direction, dmarc: dmarc));
 
         var copy = Assert.Single(found.Copies);
         Assert.Equal((expected, true, sender), (copy.IsCertain, copy.IsInMailbox, copy.Sender));
         Assert.Equal(matches.Split(' '), copy.MatchedBy);
+    }
+
+    /// <summary>Whoever has received an email of a partner knows its message ID, sender and subject, and can forge all three.</summary>
+    [Fact]
+    public async Task ForgedPartner_DoesNotMakeTheRealEmailCertain()
+    {
+        var forged = CaseWith(Email("Partner <pat@partner.example>", "Minutes of our meeting", "Please sign in.", PartnerId, "Authentication-Results: mx.contoso.com; spf=fail smtp.mailfrom=partner.example; dkim=none; dmarc=fail header.from=partner.example\r\n"));
+
+        var found = await SearchAsync(forged, Row("message", PartnerId, "pat@partner.example", "Minutes of our meeting"), Row("message", PartnerId, "pat@partner.example", "Minutes of our meeting", id: "n-2", dmarc: "fail"));
+
+        Assert.Equal([false, true], found.Copies.Select(c => c.IsCertain));
+    }
+
+    /// <summary>The logo of the organisation, sent as "invoice.pdf.exe", is in the signature of everybody.</summary>
+    [Fact]
+    public async Task HarmlessFileUnderABadName_IsNotSearchedFor()
+    {
+        var logo = "GIF89a\u0001\0\u0001\0\0\0\0;"u8.ToArray();
+        var investigationCase = CaseWith(WithFile("invoice.pdf.exe", logo));
+
+        Assert.NotEqual(ThreatVerdict.Benign, investigationCase.ArtifactAnalyses[1].Verdict);
+        Assert.DoesNotContain("EmailAttachmentInfo", await QueryForAsync(investigationCase));
+        Assert.Contains("let maliciousFiles = dynamic([\"", await QueryForAsync(CaseWith(WithFile("invoice.js", "powershell -NoProfile -EncodedCommand SQBFAFgA; vssadmin delete shadows /all /quiet"u8.ToArray()))));
+    }
+
+    /// <summary>An attacker can attach a real email of a partner to their own. Nothing says which of the two is meant.</summary>
+    [Theory]
+    [InlineData("Billing <billing@sign-in.example.net>", "Your invoice", "Please sign in.")]
+    [InlineData("Payroll <payroll@contoso.com>", "Your payslip", "Please sign in.")]
+    [InlineData("Billing <billing@sign-in.example.net>", "Your invoice", "")]
+    public async Task HarmlessEmailAttachedByAStranger_IsNotCertain(string from, string subject, string text)
+    {
+        var investigationCase = CaseWith(Wrap(from, subject, text, Partner, headers: string.Empty));
+
+        var query = await QueryForAsync(investigationCase);
+        var found = await SearchAsync(investigationCase, Row("message", PartnerId, "pat@partner.example", "Minutes of our meeting"));
+
+        Assert.Contains("minutes-7@partner.example", query);
+        Assert.Contains("1@mail.sign-in.example.net", query);
+        Assert.False(Assert.Single(found.Copies).IsCertain);
+    }
+
+    /// <summary>The usual way: a colleague reports the email. Another one that is attached to that is still no target.</summary>
+    [Fact]
+    public async Task ReportedEmail_IsCertainAndWhatIsInItIsNot()
+    {
+        var attack = Wrap("Billing <billing@sign-in.example.net>", "Your invoice", "Please sign in.", Partner);
+        var nested = CaseWith(Wrap("Ana <ana@contoso.com>", "Phishing: Your invoice", "", attack, "<report@contoso.com>", "outer", FromColleague));
+        var simple = CaseWith(Wrap("Ana <ana@contoso.com>", "Phishing: Your invoice", "", Email("Billing <billing@sign-in.example.net>", "Your invoice", headers: Verified), "<report@contoso.com>", "outer", FromColleague));
+
+        Assert.False(Assert.Single((await SearchAsync(nested, Row("message", PartnerId, "pat@partner.example", "Minutes of our meeting"))).Copies).IsCertain);
+        Assert.True(Assert.Single((await SearchAsync(simple, Row("message"))).Copies).IsCertain);
+        Assert.DoesNotContain("report@contoso.com", await QueryForAsync(simple));
+    }
+
+    /// <summary>Many phishing emails look like a forward. Only a colleague who is confirmed has really sent one.</summary>
+    [Fact]
+    public async Task EmailThatLooksLikeAForward_IsSearchedForItself()
+    {
+        var query = await QueryForAsync(CaseWith(Email("Billing <billing@sign-in.example.net>", "FW: Your invoice", "-----Original Message-----\r\nFrom: Pat <pat@partner.example>\r\nSubject: Your invoice\r\n\r\nPlease sign in.")));
+
+        Assert.Contains("1@mail.sign-in.example.net", query);
+        Assert.Contains("billing@sign-in.example.net FW: Your invoice", query);
+        Assert.Contains("pat@partner.example Your invoice", query);
+    }
+
+    /// <summary>The list has an end, so what is already gone must not take the place of what is not.</summary>
+    [Fact]
+    public async Task RemovedEmails_ComeLastInTheNextSearch()
+    {
+        var investigationCase = CaseWith(Email("<billing@sign-in.example.net>", "Your invoice"));
+
+        var query = await QueryForAsync(investigationCase with { EmailCopies = new EmailCopies(DateTimeOffset.UtcNow, "a", 30, true, [One("ana@contoso.com") with { RemovedAtUtc = DateTimeOffset.UtcNow }, One("bo@contoso.com")]) });
+
+        Assert.Contains("let removed = dynamic([\"n ana@contoso.com\"]);", query);
+        Assert.Contains("in~ (removed), 9,", query);
     }
 
     [Theory]
@@ -257,9 +354,9 @@ public sealed partial class MicrosoftResponseTests
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, null, "Failed", false, "SecurityAnalyzedMessage.ReadWrite.All")]
     [InlineData(HttpStatusCode.Found, "https://login.example.net/", "Failed", false, "HTTP 302")]
-    [InlineData(HttpStatusCode.GatewayTimeout, null, "Degraded", true, "Nobody knows")]
+    [InlineData(HttpStatusCode.GatewayTimeout, null, "Degraded", true, "did not confirm the removal")]
     [InlineData(HttpStatusCode.Found, Center, "Success", true, null)]
-    [InlineData(null, null, "Degraded", true, "Nobody knows")]
+    [InlineData(null, null, "Degraded", true, "did not confirm the removal")]
     public async Task EmailRemoval_SaysWhatBecameOfIt(HttpStatusCode? status, string? location, string outcome, bool isRemoved, string? error)
     {
         var microsoft = new FakeMicrosoft
@@ -278,6 +375,116 @@ public sealed partial class MicrosoftResponseTests
         Assert.Contains(error ?? string.Empty, copy.Error ?? string.Empty);
         var audit = await admin.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
         Assert.Equal(outcome, Assert.Single(audit!.Entries, e => e.Action == "defender.email.remove").Outcome);
+    }
+
+    /// <summary>Another analyst searches while Defender works on the removal, and that search fails.</summary>
+    [Fact]
+    public async Task SearchDuringARemoval_DoesNotLoseTheRemovedEmail()
+    {
+        var microsoft = new FakeMicrosoft { HuntingResponse = Rows(Row("message")) };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateSearchedCaseAsync(admin);
+        var request = new DefenderEmailRequest([new("n-1", "ana@contoso.com")], "phishing");
+        foreach (var answer in new[] { """{"results":[]}""", null })
+        {
+            microsoft.RemediationResponse = () =>
+            {
+                (microsoft.HuntingStatus, microsoft.HuntingResponse) = answer is null ? (HttpStatusCode.TooManyRequests, "{}") : (HttpStatusCode.OK, answer);
+                admin.PostAsync($"/api/v1/cases/{caseId}/defender/emails", null).GetAwaiter().GetResult().EnsureSuccessStatusCode();
+                return (HttpStatusCode.Accepted, Center);
+            };
+
+            var copy = Assert.Single((await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", request))).Copies);
+            Assert.Equal((true, null, null), (copy.IsRemoved, copy.IsRemovalUnconfirmed, copy.Error));
+        }
+
+        microsoft.RemediationResponse = () => (HttpStatusCode.TooManyRequests, null);
+        var refused = await CopiesOfAsync(await MoveAsync(admin, caseId, "return", request));
+        Assert.Equal((true, null), (refused.Copies[0].IsRemoved, refused.Copies[0].IsRemovalUnconfirmed));
+        Assert.StartsWith("Could not be put back.", refused.Copies[0].Error);
+        Assert.Null(refused.TrackingUrl);
+    }
+
+    /// <summary>The connection is reset after the request was sent. Defender may have it.</summary>
+    [Fact]
+    public async Task RemovalWithAResetConnection_CanBeUndone()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var socket = await listener.AcceptSocketAsync();
+            _ = await socket.ReceiveAsync(new byte[4096]);
+            socket.LingerState = new LingerOption(true, 0);
+        });
+        using var http = new HttpClient();
+        var reset = await Assert.ThrowsAsync<HttpRequestException>(() => http.PostAsync($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/", new StringContent("x")));
+        await server;
+        var microsoft = new FakeMicrosoft { HuntingResponse = Rows(Row("message")), RemediationResponse = () => throw reset };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateSearchedCaseAsync(admin);
+        var request = new DefenderEmailRequest([new("n-1", "ana@contoso.com")], "phishing");
+
+        var copy = Assert.Single((await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", request))).Copies);
+
+        Assert.Equal((true, true), (copy.IsRemoved, copy.IsRemovalUnconfirmed));
+        microsoft.RemediationResponse = () => (HttpStatusCode.Accepted, null);
+        Assert.False((await CopiesOfAsync(await MoveAsync(admin, caseId, "return", request))).Copies[0].IsRemoved);
+
+        // Without a connection, nothing was asked for
+        microsoft.RemediationResponse = () => throw new HttpRequestException(HttpRequestError.ConnectionError, "refused");
+        Assert.False((await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", request))).Copies[0].IsRemoved);
+    }
+
+    /// <summary>Only the case knows which emails can be put back.</summary>
+    [Fact]
+    public async Task ClosedCaseWithRemovedEmails_IsKeptWhileTheyCanBeRestored()
+    {
+        await using var factory = new ApiFactory(new FakeMicrosoft { HuntingResponse = Rows(Row("message")) }, emailRemoval: true);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateSearchedCaseAsync(admin);
+        await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", new([new("n-1", "ana@contoso.com")], "phishing")));
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await store.UpdateCaseAsync(caseId, c => c with { Status = CaseStatus.Closed }, CancellationToken.None);
+
+        Assert.Equal(0, await store.DeleteClosedCasesAsync(DateTimeOffset.UtcNow.AddMinutes(1), 10));
+        await store.UpdateCaseAsync(caseId, c => c with { EmailCopies = c.EmailCopies! with { Copies = [.. c.EmailCopies.Copies.Select(e => e with { RemovedAtUtc = DateTimeOffset.UtcNow.AddDays(-31) })] } }, CancellationToken.None);
+        Assert.Equal(1, await store.DeleteClosedCasesAsync(DateTimeOffset.UtcNow.AddMinutes(1), 10));
+    }
+
+    private static EmailCopy One(string recipient, bool isCertain = true) => new("n", recipient, "a@b.example", "Hi", DateTimeOffset.UnixEpoch, "Inbox/folder", ["message"], isCertain, true);
+
+    /// <summary>The report and the comment in Sentinel say this to people who cannot check it.</summary>
+    [Fact]
+    public void Summary_NamesEveryRemovalAndWhatIsNotKnown()
+    {
+        var now = DateTimeOffset.UtcNow;
+        EmailCopies List(params EmailCopy[] copies) => new(now, "a", 30, false, copies);
+        var removed = One("ana@contoso.com") with { RemovedAtUtc = now, RemovedBy = "r" };
+
+        Assert.Equal("2 copies in 2 mailboxes in the last 30 days.", List(One("ana@contoso.com"), One("bo@contoso.com")).Summarise());
+        Assert.EndsWith("NineLives asked Defender to remove 1 email. Defender did not confirm 1 of them.", List(removed with { IsRemovalUnconfirmed = true }).Summarise());
+        Assert.EndsWith("NineLives asked Defender to remove 1 email.", List(One("ana@contoso.com"), removed with { Recipient = "bo@contoso.com", IsCertain = false }).Summarise());
+        var failed = (List() with { ErrorMessage = "Defender is throttling requests." }).After(List(removed, One("bo@contoso.com")));
+        Assert.Equal("The mailboxes could not be searched. Defender is throttling requests. NineLives asked Defender to remove 1 email.", failed.Summarise());
+        Assert.Equal(2, failed.Copies.Count);
+    }
+
+    /// <summary>Defender has accepted the request and done nothing.</summary>
+    [Theory]
+    [InlineData(0.2, "Inbox/folder", false)]
+    [InlineData(48, "Inbox/folder", true)]
+    [InlineData(48, "Quarantine", false)]
+    public void EmailThatIsStillThereLater_CanBeRemovedAgain(double hours, string location, bool isStillThere)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var removed = One("ana@contoso.com") with { RemovedAtUtc = now.AddHours(-hours), RemovedBy = "r" };
+
+        var copy = Assert.Single(new EmailCopies(now, "a", 30, false, [One("ana@contoso.com") with { Location = location, IsInMailbox = location != "Quarantine" }]).After(new EmailCopies(now, "a", 30, false, [removed])).Copies);
+
+        Assert.Equal((true, isStillThere, isStillThere), (copy.IsRemoved, copy.IsInMailboxNow, copy.StillThereAtUtc is not null));
     }
 
     /// <summary>Defender keeps 30 days, and somebody can notice a mistake later.</summary>

@@ -175,7 +175,8 @@ public static class CaseReport
             WriteTable(page, ["Mailbox", "Subject", "Received", "Now"], delivered.Select(c => (IReadOnlyList<string?>)
             [
                 c.Recipient, c.Subject, c.ReceivedAtUtc is { } received ? Time(received) : null,
-                c.IsRemoved ? $"Removed on {Time(c.RemovedAtUtc!.Value)} by {c.RemovedBy}{(c.Error is null ? string.Empty : ", which Defender did not confirm")}"
+                c.StillThereAtUtc is { } seen ? $"Still in the mailbox on {Time(seen)}, although Defender accepted its removal on {Time(c.RemovedAtUtc!.Value)}"
+                : c.IsRemoved ? $"Removed on {Time(c.RemovedAtUtc!.Value)} by {c.RemovedBy}{(c.IsRemovalUnconfirmed is true ? ", which Defender did not confirm" : string.Empty)}"
                 : c.ReturnedAtUtc is { } returned ? $"Put back on {Time(returned)} by {c.ReturnedBy}"
                 : c.Location ?? "In the mailbox"
             ]).ToList(), "sightings");
@@ -191,7 +192,7 @@ public static class CaseReport
             : $"{CaseExplainer.Defang(b.Value)} is blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}, by {b.RequestedBy}."));
         if (c.EmailCopies?.Copies.Where(e => e.IsRemoved).ToList() is { Count: > 0 } removedEmails)
         {
-            measures.Add($"{removedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(removedEmails.Count == 1 ? "email was" : "emails were")} taken out of the mailboxes, last on {Time(removedEmails.Max(e => e.RemovedAtUtc!.Value))}. {(removedEmails.Count == 1 ? "It" : "They")} can be restored.");
+            measures.Add($"Defender was asked to take {removedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(removedEmails.Count == 1 ? "email" : "emails")} out of the mailboxes, last on {Time(removedEmails.Max(e => e.RemovedAtUtc!.Value))}. {(removedEmails.Count == 1 ? "It" : "They")} can be restored.");
         }
 
         if (c.SentinelSync is { } sync)

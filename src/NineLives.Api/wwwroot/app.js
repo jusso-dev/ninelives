@@ -1709,13 +1709,15 @@
   /** What an email has in common with the case, the best proof first. */
   function describeEmailMatch(copy) {
     const matched = copy.matchedBy || [];
-    if (matched.includes("message")) return copy.isCertain || matched.includes("attachment") ? "Same email" : "Same message ID, but not the same sender or subject";
+    if (copy.isCertain && matched.includes("message")) return "Same email";
     if (matched.includes("attachment")) return "Same malicious file";
+    if (matched.includes("message")) return "Same message ID";
+    if (matched.includes("suspicious-attachment")) return "Same suspicious file";
     return matched.includes("link") ? "Link to the same site" : "Same sender and subject";
   }
 
   const isRemovedEmail = (copy) => Boolean(copy.removedAtUtc) && !copy.returnedAtUtc;
-  const canBeRemoved = (copy) => copy.isInMailbox && !isRemovedEmail(copy);
+  const canBeRemoved = (copy) => copy.isInMailbox && (!isRemovedEmail(copy) || Boolean(copy.stillThereAtUtc));
   const countMailboxes = (copies) => pluralise(new Set(copies.map((copy) => copy.recipient.toLowerCase())).size, "mailbox", "mailboxes");
 
   function canRemoveEmails() {
@@ -1730,7 +1732,7 @@
     const left = copies.filter(canBeRemoved);
     const certain = left.filter((copy) => copy.isCertain);
     const open = left.length - certain.length;
-    const removed = copies.filter(isRemovedEmail).length;
+    const removed = copies.filter((copy) => isRemovedEmail(copy) && !copy.stillThereAtUtc).length;
     const sentences = [];
     if (certain.length > 0) sentences.push(`${found.truncated ? "At least " : ""}${pluralise(certain.length, "copy", "copies")} in ${countMailboxes(certain)} ${period}.`);
     else if (removed > 0) sentences.push("No certain copy is left in a mailbox.");
@@ -1738,6 +1740,8 @@
     else sentences.push(`${copies.length === 1 ? "The only copy" : `All ${copies.length} copies`} ${period} ${copies.length === 1 ? "was" : "were"} stopped before a mailbox.`);
     if (open > 0) sentences.push(`${pluralise(open, "other email", "other emails")} ${open === 1 ? "looks" : "look"} similar and ${open === 1 ? "needs" : "need"} a check.`);
     if (removed > 0) sentences.push(`${pluralise(removed, "email was", "emails were")} removed.`);
+    const unconfirmed = copies.filter((copy) => isRemovedEmail(copy) && copy.isRemovalUnconfirmed).length;
+    if (unconfirmed > 0) sentences.push(`Defender did not confirm ${unconfirmed} of them.`);
     return sentences.join(" ");
   }
 
@@ -1795,7 +1799,8 @@
         mailbox.textContent = copy.recipient;
       }
       mailbox.appendChild(createCellNote(
-        isRemovedEmail(copy) ? `Removed ${formatUtcTimestamp(copy.removedAtUtc)} by ${copy.removedBy}`
+        copy.stillThereAtUtc ? `Still there on ${formatUtcTimestamp(copy.stillThereAtUtc)}, removal asked for on ${formatUtcTimestamp(copy.removedAtUtc)}`
+          : isRemovedEmail(copy) ? `Removed ${formatUtcTimestamp(copy.removedAtUtc)} by ${copy.removedBy}`
           : copy.isInMailbox ? copy.location || "Location unknown"
           : `${copy.location}, not in the mailbox`));
       if (copy.receivedAtUtc) mailbox.appendChild(createCellNote(`Received ${formatUtcTimestamp(copy.receivedAtUtc)}`));
@@ -1843,7 +1848,12 @@
         ? { updated, message: refused.error, tone: "danger" }
         : { updated, message: back ? `Defender puts ${what} back. This takes some minutes.` : `Defender removes ${what}. This takes some minutes.` };
     } catch (err) {
-      return { message: `${back ? "Nothing was put back." : "Nothing was removed."} ${err.message}`, tone: "danger", status: err.status };
+      if (err.status >= 400 && err.status < 500) return { message: `${back ? "Nothing was put back." : "Nothing was removed."} ${err.message}`, tone: "danger", status: err.status };
+
+      // The server finishes what it has started even when the connection drops, so ask it what happened
+      const current = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}`).catch(() => null);
+      if (current) showUpdatedCase(current, "emailCopiesSummary");
+      return { updated: current, message: "The result could not be confirmed. Look at the list before you try again.", tone: "danger" };
     }
   }
 
@@ -1862,6 +1872,7 @@
     reason.name = "removalReason";
     reason.maxLength = 500;
     reason.autocomplete = "off";
+    keepDraft(caseData.caseId, reason);
     const count = createParagraph("", "cell-sub");
     count.setAttribute("role", "status");
     const errorText = createErrorText();
@@ -1952,16 +1963,11 @@
       confirm.textContent = "Removing…";
       const result = await moveEmails(caseData.caseId, chosen, reason, false);
       if (result.updated) {
+        clearDrafts(caseData.caseId, "removalReason");
         showToast(result.message, result.tone || "ok");
         await loadAudit();
-      } else if (result.status >= 400 && result.status < 500) {
-        close(result.message);
       } else {
-        // The server finishes what it has started even when the connection drops, so ask it what happened
-        const current = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}`).catch(() => null);
-        if (current) showUpdatedCase(current, "emailCopiesSummary");
-        else close("The result could not be confirmed. Some emails may be removed.");
-        showToast("The result could not be confirmed, and some emails may be removed. Look at the list before you try again.", "danger");
+        close(result.message);
       }
     }, "email-remove-btn");
     bar.append(back, confirm);

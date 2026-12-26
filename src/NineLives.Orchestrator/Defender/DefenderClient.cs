@@ -89,16 +89,16 @@ public sealed class DefenderClient : IDefenderClient
     {
         EnsureEnabled();
         var lookbackDays = Math.Clamp(_options.HuntLookbackDays, 1, 30);
-        var (emails, skipped) = EmailCopiesQuery.Choose(investigationCase, _indicatorPolicy);
+        var (targets, skipped) = EmailCopiesQuery.Choose(investigationCase);
         EmailCopies Result(IReadOnlyList<EmailCopy> copies, bool truncated = false, string? error = null) =>
             new(DateTimeOffset.UtcNow, actor, lookbackDays, truncated, copies, error, skipped.Count > 0 ? skipped : null);
 
-        if (EmailCopiesQuery.Build(investigationCase, emails, _indicatorPolicy) is not { } query)
+        if (EmailCopiesQuery.Build(investigationCase, targets, _indicatorPolicy) is not { } query)
         {
             return Result([], error: "This case has no email with a message ID or a sender, and no malicious file or link that an email could have brought.");
         }
 
-        var (copies, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, row => ReadEmailCopy(row, emails), ct).ConfigureAwait(false);
+        var (copies, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, row => ReadEmailCopy(row, targets), ct).ConfigureAwait(false);
         var truncated = copies.Count > EmailCopiesQuery.MaxRows;
         return Result([.. copies.Take(EmailCopiesQuery.MaxRows).OfType<EmailCopy>()], truncated, error);
     }
@@ -122,6 +122,17 @@ public sealed class DefenderClient : IDefenderClient
         };
         try
         {
+            // Without a token, nothing was asked for. Everything that fails after this may have been.
+            await _tokens.GetTokenAsync(GraphResource, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, CancellationToken.None))
+        {
+            _logger.LogWarning(ex, "There is no token to {Action} emails of case {CaseId}.", request.Action, investigationCase.CaseId);
+            return new EmailMoveResult(null, DescribeException(ex));
+        }
+
+        try
+        {
             // Not cancellable, like a block: what has happened must be recorded
             using var response = await SendAsync(HttpMethod.Post, GraphResource, RemediationEndpoint, JsonContent.Create(request, OrchestratorJsonContext.Default.GraphRemediateRequest), CancellationToken.None).ConfigureAwait(false);
 
@@ -137,7 +148,7 @@ public sealed class DefenderClient : IDefenderClient
         catch (Exception ex) when (IsUpstreamFailure(ex, CancellationToken.None))
         {
             _logger.LogWarning(ex, "Defender did not take the request to {Action} emails of case {CaseId}.", request.Action, investigationCase.CaseId);
-            return new EmailMoveResult(null, DescribeException(ex), IsUnclear: ex is OperationCanceledException or HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded or HttpRequestError.HttpProtocolError });
+            return new EmailMoveResult(null, DescribeException(ex), IsUnclear: ex is not HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError });
         }
     }
 
@@ -376,7 +387,7 @@ public sealed class DefenderClient : IDefenderClient
         FirstSeenUtc: GetTimestamp(row, "FirstSeen"),
         LastSeenUtc: GetTimestamp(row, "LastSeen"));
 
-    private static EmailCopy? ReadEmailCopy(JsonElement row, IReadOnlyList<EmailSummary> emails)
+    private static EmailCopy? ReadEmailCopy(JsonElement row, IReadOnlyList<EmailCopiesQuery.Target> targets)
     {
         // Without both of them, nobody can say which email in which mailbox this is
         if (GetText(row, "NetworkMessageId") is not { } id || GetText(row, "RecipientEmailAddress") is not { } recipient)
@@ -387,7 +398,7 @@ public sealed class DefenderClient : IDefenderClient
         var (sender, subject, location) = (GetText(row, "SenderFromAddress") ?? string.Empty, GetText(row, "Subject") ?? string.Empty, GetText(row, "Location"));
         string[] matchedBy = (GetText(row, "Matches") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return new EmailCopy(id, recipient, sender, subject, GetTimestamp(row, "Timestamp"), location, matchedBy,
-            EmailCopiesQuery.IsCertain(emails, matchedBy, GetText(row, "InternetMessageId"), sender, subject, GetText(row, "EmailDirection")),
+            EmailCopiesQuery.IsCertain(targets, matchedBy, new(GetText(row, "InternetMessageId"), sender, subject, GetText(row, "EmailDirection"), GetText(row, "AuthenticationDetails"))),
             EmailCopiesQuery.IsInMailbox(location));
     }
 

@@ -113,8 +113,8 @@ public sealed class CaseReportTests
 
         Assert.All(
             [
-                "3 copies in 3 mailboxes in the last 30 days. NineLives had 1 of them removed. Searched on 2026-12-01 11:00", "Removed on 2026-12-01 09:00 by root@contoso.com",
-                "Put back on 2026-12-01 10:00 by eve@contoso.com", "Your &lt;b&gt;invoice", "1 email was taken out of the mailboxes, last on 2026-12-01 09:00. It can be restored."
+                "3 copies in 3 mailboxes in the last 30 days. NineLives asked Defender to remove 1 email. Searched on 2026-12-01 11:00", "Removed on 2026-12-01 09:00 by root@contoso.com",
+                "Put back on 2026-12-01 10:00 by eve@contoso.com", "Your &lt;b&gt;invoice", "Defender was asked to take 1 email out of the mailboxes, last on 2026-12-01 09:00. It can be restored."
             ],
             text => Assert.Contains(text, report, StringComparison.Ordinal));
         Assert.DoesNotContain("similar@contoso.com", report);

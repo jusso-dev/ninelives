@@ -864,6 +864,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         WHERE json_extract(b.value, '$.succeeded') AND json_extract(b.value, '$.removedAtUtc') IS NULL AND julianday(json_extract(b.value, '$.expiresAtUtc')) > julianday({now})
         """;
 
+    /// <summary>The emails that a case can still have put back. Exchange keeps them for 30 days at most.</summary>
+    private static string RemovedEmailSql(string cases) => $"""
+        json_each({cases}.payload_json, '$.emailCopies.copies') e
+        WHERE json_extract(e.value, '$.removedAtUtc') IS NOT NULL AND json_extract(e.value, '$.returnedAtUtc') IS NULL AND julianday(json_extract(e.value, '$.removedAtUtc')) > julianday('now', '-30 days')
+        """;
+
     public async Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default)
     {
         // The write is not cancelled half-way
@@ -897,6 +903,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                             WHERE updated_at_utc < $before AND json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Closed)}'
                               AND NOT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql}))
                               AND NOT EXISTS (SELECT 1 FROM {ActiveBlockSql("cases", "'now'")})
+                              AND NOT EXISTS (SELECT 1 FROM {RemovedEmailSql("cases")})
                             ORDER BY updated_at_utc LIMIT $limit)
                         RETURNING case_id;
                         """).ConfigureAwait(false);

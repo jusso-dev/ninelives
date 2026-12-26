@@ -68,12 +68,13 @@ Only the Defender products your tenant is licensed for can be searched. Your own
 
 One person reports a phishing email, and others have it in their mailbox, too. **Search Mailboxes** (`defender:hunt`) finds them through the advanced hunting tables of Defender for Office 365, `EmailEvents`, `EmailAttachmentInfo` and `EmailUrlInfo`. They need Plan 2, which is a part of Microsoft 365 E5. The search only reads and needs no other permission than the one for hunting.
 
-NineLives looks for the message ID of the email, for its sender together with its subject, and for files and links of the case that were found malicious or suspicious. The list says which of them matched. A copy is **certain** when it has the same message ID, sender and subject, or the same malicious file. Look at all others before you act: the sender of an email writes its subject, its sender and its message ID, and can take those of a harmless one.
+NineLives looks for the message ID of the email, for its sender together with its subject, and for files and links of the case that were found malicious or suspicious. The list says which of them matched. A copy is **certain** when it has the same message ID, sender and subject, and when your mail server came to the same clear result about the sender of both (DMARC passed or failed). An email from outside with the same malicious file is certain, too. Look at all others before you act: whoever has received a harmless email can write its message ID, sender and subject into a forged one.
 
-- For a report, NineLives looks for the email that is attached to it. A colleague who sends an email on as text keeps its message ID out of the case, so then only the sender and the subject of the original are searched for. Ask for the original as an attachment.
+- For a report of a confirmed colleague, NineLives looks for the email that is attached to it. A colleague who sends an email on as text keeps its message ID out of the case, so then only the sender and the subject of the original are searched for. Ask for the original as an attachment.
+- When somebody outside has attached one email to another, both are searched for and neither is certain, because the attached one can be a harmless email of a partner.
 - An email with a forged address of your own organisation is not searched for by sender and subject, because that would find the real emails, too.
 - Emails that were never delivered to a mailbox, for example because they are in quarantine, are in the list and marked.
-- The list ends at 500 copies, with the certain ones first.
+- The list ends at 500 copies. Those that can be certain come first, and those that you have removed come last. After removing the first 500, search again for the rest.
 - The [report](/actions/investigation-cases) and the comment in Sentinel say how many certain copies there were and how many were removed.
 
 ## 5. Remove the copies
@@ -88,7 +89,9 @@ A `PlatformAdmin` (`defender:block`) then selects copies in the list, gives a re
 
 - **Put Back** next to a removed email has Defender move it to the inbox again. When you close a case as a false positive, NineLives offers this for all emails that it had removed.
 - Only emails that the last search of the case has found can be removed, never one by its name. Emails in quarantine or outside of Microsoft 365 cannot be removed.
-- Defender works on a request for some minutes and does not report back. Follow the link to its action center, or search the mailboxes again.
+- Defender works on a request for some minutes and does not report back. Follow the link to its action center, or search the mailboxes again after an hour. An email that is still there by then is marked and can be selected again.
+- When the answer of Defender is missing, the email counts as removed but not confirmed, so that you can put it back.
+- A closed case is not deleted while its emails can be restored, which is 30 days at most.
 - Every request is in the audit ledger as `defender.email.remove` or `defender.email.return`, with all recipients and the reason.
 - What the sender of an internal email has in the folder for sent emails stays there.
 
