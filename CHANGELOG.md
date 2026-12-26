@@ -87,6 +87,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Reporting
 
+- **Export Report in a case saves it as a document** for managers, lawyers, customers or a ticket: the conclusion, the email, why it has its verdict, what nobody has checked, who had contact, what was done, the evidence and the history. Open it in a browser and print it to get a PDF. Nothing in it can be clicked, and the ledger has who took it.
 - **The queue can be downloaded as a table** for a spreadsheet, with the filters that are set. It says when, by whom and as what each case was closed, and how long that took.
 
 ### API

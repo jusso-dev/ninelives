@@ -6,6 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
@@ -348,6 +349,34 @@ public static partial class NineLivesEndpoints
                 ct: ct);
 
             return Results.File(StixBundleBuilder.Build(found, indicatorPolicy), "application/stix+json;version=2.1", $"{found.CaseId}.stix.json");
+        });
+
+        app.MapGet("/api/v1/cases/{caseId}/export/report", async (
+            HttpContext http,
+            string caseId,
+            IAuditAndCaseStore store,
+            IOptions<SentinelOptions> sentinelOptions,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } found)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            // The report names its own entry, so that a reader can ask whether it is the original
+            var entry = await store.AppendAuditAsync(new LedgerEntry(
+                AuditActor.From(principal!, http.GetClientIp()), "case.export.report", "InvestigationCase", caseId, "Success",
+                new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture) }));
+            http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+            return Results.File(
+                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl)),
+                "text/html; charset=utf-8",
+                $"{found.CaseId}-report.html");
         });
 
         app.MapPost("/api/v1/cases", async (

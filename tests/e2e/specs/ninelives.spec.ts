@@ -935,6 +935,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(stix.status()).toBe(200);
     expect(((await stix.json()) as { type: string }).type).toBe('bundle');
 
+    // The document for people without access is a file, and nothing in it works
+    const saving = page.waitForEvent('download');
+    await drawer.getByTestId('export-report-link').click();
+    const report = await saving;
+    expect(report.suggestedFilename()).toMatch(/^CASE-.*-report\.html$/);
+    const reader = await page.context().browser()!.newPage();
+    await reader.setContent(readFileSync(await report.path(), 'utf8'));
+    await expect(reader.getByRole('heading', { name: 'Why the automated verdict' })).toBeVisible();
+    await expect(reader.locator('main')).toContainText('hxxps://invoice-update[.]example/login');
+    expect(await reader.locator('a, script, img, form').count()).toBe(0);
+    await reader.close();
+
     // Hunt
     await drawer.getByTestId('drawer-tab-response').click();
     await drawer.getByTestId('defender-hunt-btn').click();

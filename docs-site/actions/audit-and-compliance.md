@@ -92,6 +92,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Cases & Triage** | `case.create` | `Success` | A case was created by hand or from an incident of Sentinel, with the address that was entered. |
 | **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed, with the values from before. Closing also records the verdict at that time. |
 | **Cases & Triage** | `case.export.stix` | `Success` | A case was saved as a STIX bundle. |
+| **Cases & Triage** | `case.export.report` | `Success` | A case was saved as a report. The report has the number and the hash of this entry. |
 | **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), up to 10 for each case. For links that arrive in an email or a Sentinel incident, only attacks count: a link to your own intranet is no entry. |
 | **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, how many, and with which filters. |

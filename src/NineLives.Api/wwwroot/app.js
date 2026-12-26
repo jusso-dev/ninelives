@@ -2039,6 +2039,15 @@
       );
       actionBar.appendChild(copyJsonBtn);
 
+      const reportLink = document.createElement("a");
+      reportLink.className = "btn btn-secondary btn-sm";
+      reportLink.dataset.testid = "export-report-link";
+      reportLink.href = `/api/v1/cases/${encodeURIComponent(caseData.caseId)}/export/report`;
+      reportLink.download = `${caseData.caseId}-report.html`;
+      reportLink.textContent = "Export Report";
+      reportLink.title = "A document for people without access. Open it in a browser and print it to get a PDF.";
+      actionBar.appendChild(reportLink);
+
       const stixLink = document.createElement("a");
       stixLink.className = "btn btn-secondary btn-sm";
       stixLink.dataset.testid = "export-stix-link";

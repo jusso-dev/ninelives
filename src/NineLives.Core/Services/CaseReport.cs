@@ -1,0 +1,366 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Unicode;
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Services;
+
+/// <param name="Entry">The entry of the ledger for this report, with which a reader can ask whether it is the original.</param>
+public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl);
+
+/// <summary>
+/// A case as a document for people without access: managers, lawyers, customers, or a ticket. It is one HTML file without
+/// scripts, links and anything from elsewhere. Every browser can print it, also to a PDF file.
+/// </summary>
+public static class CaseReport
+{
+    private const int MaxRows = 500;
+    private const int MaxText = 4000;
+
+    // Everything that means something in HTML is still replaced, but a report in Japanese stays readable in an editor
+    private static readonly HtmlEncoder Encoder = HtmlEncoder.Create(UnicodeRanges.All);
+
+    public static byte[] Write(InvestigationCase investigationCase, CaseReportOrigin origin)
+    {
+        ArgumentNullException.ThrowIfNull(investigationCase);
+        ArgumentNullException.ThrowIfNull(origin);
+        var page = new StringBuilder(16 * 1024);
+        page.Append("""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+            <meta name="format-detection" content="telephone=no,address=no,email=no,url=no">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+
+            """);
+        page.Append("<title>").Append(Text(investigationCase.CaseId)).Append(" – investigation report</title>\n<style>").Append(Style).Append("</style>\n</head>\n<body>\n<main>\n");
+        WriteHead(page, investigationCase);
+        WriteConclusion(page, investigationCase);
+        WriteEmails(page, investigationCase);
+        WriteExplanation(page, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
+        WriteExposure(page, investigationCase.Exposure);
+        WriteMeasures(page, investigationCase);
+        WriteEvidence(page, investigationCase);
+        WriteTimeline(page, investigationCase);
+        WriteOrigin(page, investigationCase, origin);
+        page.Append("</main>\n</body>\n</html>\n");
+        return Encoding.UTF8.GetBytes(page.ToString());
+    }
+
+    private static void WriteHead(StringBuilder page, InvestigationCase c)
+    {
+        page.Append("<header>\n<p class=\"kind\">Investigation report</p>\n<h1>").Append(Text(c.Title)).Append("</h1>\n");
+        var outcome = c.Resolution is { } resolution ? Describe(resolution.Classification) : "Not finished. This is an interim report.";
+        page.Append("<p class=\"outcome\">").Append(Text(outcome)).Append("</p>\n");
+        WriteFacts(page,
+        [
+            ("Case", c.CaseId),
+            ("Automated verdict", $"{c.Verdict}, risk {c.RiskScore} of 100"),
+            ("Severity", c.Severity),
+            ("Source", c.Source switch
+            {
+                "MicrosoftSentinel" => $"Microsoft Sentinel{(c.SentinelIncidentNumber is { } number ? $", incident {number.ToString(CultureInfo.InvariantCulture)}" : string.Empty)}",
+                "SampleUpload" => "A file that was uploaded",
+                _ => "Entered by hand"
+            }),
+            ("Created", $"{Time(c.CreatedAtUtc)}, {c.CreatedBy}"),
+            ("Assigned to", c.AssignedTo),
+            ("Closed", c.Resolution is { } closed ? $"{Time(closed.ClosedAtUtc)}, {closed.ClosedBy}" : null)
+        ]);
+        page.Append("</header>\n");
+    }
+
+    private static string Describe(CaseClassification classification) => classification switch
+    {
+        CaseClassification.TruePositive => "True positive: the threat was real.",
+        CaseClassification.BenignPositive => "Benign positive: suspicious, but expected.",
+        CaseClassification.FalsePositive => "False positive: there was no threat.",
+        _ => "Undetermined: the evidence did not allow a conclusion."
+    };
+
+    private static void WriteConclusion(StringBuilder page, InvestigationCase c)
+    {
+        if (c.Resolution is not { } resolution)
+        {
+            return;
+        }
+
+        Heading(page, "Conclusion of the analyst");
+        page.Append("<p class=\"text\">").Append(Text(resolution.Comment)).Append("</p>\n");
+        if (resolution.Verdict is { } then && (then != c.Verdict || resolution.RiskScore != c.RiskScore))
+        {
+            Paragraph(page, $"The automated verdict was {then} at that time, with a risk of {resolution.RiskScore}. Evidence has been added since.");
+        }
+    }
+
+    private static void WriteEmails(StringBuilder page, InvestigationCase c)
+    {
+        const int maxEmails = 5;
+        var emails = c.ArtifactAnalyses.Where(a => a.Email is not null).ToList();
+
+        // A report only brings the email that somebody has reported, so its sender is a detail of that one
+        var report = emails is [{ Email.IsReport: true } first, _, ..] ? first : null;
+        var shown = emails.Where(a => a != report).ToList();
+        foreach (var artifact in shown.Take(maxEmails))
+        {
+            var email = artifact.Email!;
+            Heading(page, artifact == shown[0] ? "The email" : $"Another email, in {artifact.ContainedIn ?? "the case"}");
+            WriteFacts(page,
+            [
+                ("From", email.From.Length > 0 ? email.From : "An unnamed sender"),
+                ("Replies go to", email.ReplyTo),
+                ("Subject", email.Subject),
+                ("Sender checks", $"{(email.Authentication.Length > 0 ? email.Authentication : "None recorded")}{(email.HasUnprovenChecks is true ? " (whoever attached the email can have written them)" : string.Empty)}"),
+                ("Reported by", report is null || artifact.ContainedIn != report.FileName ? null : $"{report.Email!.From}{(report.Email.IsFromColleague is true ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}")
+            ]);
+            if (!string.IsNullOrWhiteSpace(email.Text))
+            {
+                page.Append("<p class=\"label\">What its reader saw, without pictures:</p>\n<p class=\"text quoted\">").Append(Text(email.Text)).Append("</p>\n");
+            }
+        }
+
+        WriteRest(page, shown.Count, "emails", maxEmails);
+    }
+
+    private static void WriteExplanation(StringBuilder page, CaseExplanation explanation)
+    {
+        Heading(page, "Why the automated verdict");
+        if (explanation.Reasons.Count == 0)
+        {
+            Paragraph(page, "Nothing that was checked speaks against this case.");
+        }
+        else
+        {
+            WriteTable(page, ["Weight", "What was found", "Where"], explanation.Reasons.Select(r => (IReadOnlyList<string?>)[r.Severity, r.Text, r.Detail]).ToList(), "reasons");
+        }
+
+        Heading(page, "Not checked");
+        WriteList(page, explanation.NotChecked, "Everything that belongs to the case was checked.");
+    }
+
+    private static void WriteExposure(StringBuilder page, DefenderExposure? exposure)
+    {
+        if (exposure is null)
+        {
+            return;
+        }
+
+        Heading(page, "Who had contact");
+        Paragraph(page, exposure.ErrorMessage is not null ? "Microsoft Defender could not be searched completely, so this can be incomplete."
+            : exposure.Sightings.Count == 0 ? $"Microsoft Defender knows of nobody in the {exposure.LookbackDays} days before {Time(exposure.HuntedAtUtc)}."
+            : $"According to Microsoft Defender, in the {exposure.LookbackDays} days before {Time(exposure.HuntedAtUtc)}{(exposure.Truncated ? ". There are more than are listed here" : string.Empty)}:");
+        if (exposure.Sightings.Count > 0)
+        {
+            WriteTable(page, ["How", "Person", "Device", "Indicator", "Last seen"],
+                exposure.MostUrgentFirst().Select(s => (IReadOnlyList<string?>)[s.Source, s.User, s.Device, CaseExplainer.Defang(s.Indicator), s.LastSeenUtc is { } seen ? Time(seen) : null]).ToList(), "sightings");
+        }
+    }
+
+    private static void WriteMeasures(StringBuilder page, InvestigationCase c)
+    {
+        var measures = new List<string>();
+        measures.AddRange((c.DefenderBlocks ?? []).Select(b =>
+            !b.Succeeded ? $"{CaseExplainer.Defang(b.Value)} could not be blocked in Microsoft Defender."
+            : b.RemovedAtUtc is { } removed ? $"{CaseExplainer.Defang(b.Value)} was blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} to {Time(removed)}."
+            : $"{CaseExplainer.Defang(b.Value)} is blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}, by {b.RequestedBy}."));
+        if (c.SentinelSync is { } sync)
+        {
+            if (sync.CommentedAtUtc is { } commented)
+            {
+                measures.Add($"The incident in Microsoft Sentinel got a summary on {Time(commented)}.");
+            }
+
+            if (sync.PublishedIndicators.Count > 0)
+            {
+                measures.Add($"{sync.PublishedIndicators.Count.ToString(CultureInfo.InvariantCulture)} indicators were given to Microsoft Sentinel as threat intelligence.");
+            }
+        }
+
+        measures.AddRange(c.Chambers.Where(b => b.Status != ChamberStatus.Failed).Select(b =>
+            $"{b.CreatedBy} looked at {(string.IsNullOrEmpty(b.TargetUrl) ? "a page" : CaseExplainer.Defang(b.TargetUrl))} in an isolated {b.BrowserProfile} on {Time(b.CreatedAtUtc)}."));
+        Heading(page, "What was done");
+        WriteList(page, measures, "Nothing was blocked or passed on from NineLives. Measures elsewhere are in the history, if somebody noted them.");
+    }
+
+    private static void WriteEvidence(StringBuilder page, InvestigationCase c)
+    {
+        if (c.PhishingInspections.Count > 0)
+        {
+            Heading(page, "Links that were opened");
+            WriteTable(page, ["Address", "Led to", "Verdict", "What was found"], c.PhishingInspections.Select(i => (IReadOnlyList<string?>)
+            [
+                CaseExplainer.Defang(i.OriginalUrl), i.FinalUrl is null || i.FinalUrl == i.OriginalUrl ? null : CaseExplainer.Defang(i.FinalUrl),
+                i.HttpStatusCode == 0 ? "No answer" : i.Verdict.ToString(), string.Join("\n", i.Findings)
+            ]).ToList(), "links");
+        }
+
+        if (c.ArtifactAnalyses.Count > 0)
+        {
+            Heading(page, "Files");
+            WriteTable(page, ["Name", "Type and size", "Verdict", "SHA-256"], c.ArtifactAnalyses.Select(a => (IReadOnlyList<string?>)
+            [
+                a.ContainedIn is null ? a.FileName : $"{a.FileName} (in {a.ContainedIn})", $"{a.DetectedFileType}, {a.SizeBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes", a.Verdict.ToString(), a.Sha256
+            ]).ToList(), "files");
+        }
+
+        if (c.AttackTechniques.Count > 0)
+        {
+            Heading(page, "MITRE ATT&CK techniques");
+            WriteTable(page, ["Technique", "Seen in"], c.AttackTechniques.Select(t => (IReadOnlyList<string?>)[$"{t.Id} {t.Name}", string.Join("; ", t.Evidence)]).ToList(), "techniques");
+        }
+
+        if (c.ExtractedIocs.Count > 0)
+        {
+            Heading(page, "Indicators");
+            Paragraph(page, "Everything that was extracted, also what is harmless.");
+            WriteTable(page, ["Type", "Value"], c.ExtractedIocs.Select(i => (IReadOnlyList<string?>)[CaseExplainer.TypeName(i.Type), CaseExplainer.Defang(i.Value)]).ToList(), "indicators");
+        }
+    }
+
+    private static void WriteTimeline(StringBuilder page, InvestigationCase c)
+    {
+        Heading(page, "History");
+        WriteTable(page, ["Time", "Who", "What"],
+        [
+            [Time(c.CreatedAtUtc), c.CreatedBy, "Created the case"],
+            .. (c.Activity ?? []).Select(a => (IReadOnlyList<string?>)[Time(a.AtUtc), a.Actor, a.Comment is null ? a.Summary : $"{a.Summary}\n{a.Comment}"])
+        ], "entries");
+    }
+
+    private static void WriteOrigin(StringBuilder page, InvestigationCase c, CaseReportOrigin origin)
+    {
+        Heading(page, "About this report");
+        Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, and “[.]” for a dot.");
+        WriteFacts(page,
+        [
+            ("Exported", $"{Time(origin.Entry.TimestampUtc)}, {origin.ExportedBy}"),
+            ("Entry in the audit ledger", $"{origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}, {origin.Entry.EntryHash}"),
+            ("The case in NineLives", $"{origin.PortalUrl.TrimEnd('/')}/cases/{c.CaseId}"),
+            ("NineLives", origin.Version)
+        ], isPlain: true);
+    }
+
+    private static void Heading(StringBuilder page, string text) => page.Append("<h2>").Append(Text(text)).Append("</h2>\n");
+
+    private static void Paragraph(StringBuilder page, string text) => page.Append("<p>").Append(Text(text)).Append("</p>\n");
+
+    private static void WriteFacts(StringBuilder page, IReadOnlyList<(string Name, string? Value)> facts, bool isPlain = false)
+    {
+        page.Append("<dl>\n");
+        foreach (var (name, value) in facts.Where(f => !string.IsNullOrWhiteSpace(f.Value)))
+        {
+            page.Append("<dt>").Append(Text(name)).Append("</dt><dd>").Append(isPlain ? Encoder.Encode(value!) : Text(value)).Append("</dd>\n");
+        }
+
+        page.Append("</dl>\n");
+    }
+
+    private static void WriteList(StringBuilder page, IReadOnlyList<string> items, string otherwise)
+    {
+        if (items.Count == 0)
+        {
+            Paragraph(page, otherwise);
+            return;
+        }
+
+        page.Append("<ul>\n");
+        foreach (var item in items.Take(MaxRows))
+        {
+            page.Append("<li>").Append(Text(item)).Append("</li>\n");
+        }
+
+        page.Append("</ul>\n");
+        WriteRest(page, items.Count, "points");
+    }
+
+    private static void WriteTable(StringBuilder page, IReadOnlyList<string> headings, IReadOnlyList<IReadOnlyList<string?>> rows, string what)
+    {
+        // A column that no row uses only takes the space of the others
+        var used = Enumerable.Range(0, headings.Count).Where(i => rows.Any(r => !string.IsNullOrWhiteSpace(r[i]))).ToList();
+        page.Append("<table class=\"").Append(what).Append("\">\n<thead><tr>");
+        foreach (var i in used)
+        {
+            page.Append("<th scope=\"col\" class=\"c").Append(i.ToString(CultureInfo.InvariantCulture)).Append("\">").Append(Text(headings[i])).Append("</th>");
+        }
+
+        page.Append("</tr></thead>\n<tbody>\n");
+        foreach (var row in rows.Take(MaxRows))
+        {
+            page.Append("<tr>");
+            foreach (var i in used)
+            {
+                page.Append("<td>").Append(Text(row[i])).Append("</td>");
+            }
+
+            page.Append("</tr>\n");
+        }
+
+        page.Append("</tbody>\n</table>\n");
+        WriteRest(page, rows.Count, what);
+    }
+
+    private static void WriteRest(StringBuilder page, int count, string what, int shown = MaxRows)
+    {
+        if (count > shown)
+        {
+            Paragraph(page, $"{(count - shown).ToString("N0", CultureInfo.InvariantCulture)} more {what} are in the case.");
+        }
+    }
+
+    /// <summary>Whoever has sent the evidence has written most of the text, so nothing in it may work or mislead.</summary>
+    private static string Text(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var text = string.Concat(value.Trim().Where(ch => ch == '\n' || !(char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B')));
+        return Encoder.Encode(CaseExplainer.DefangText(text.Length <= MaxText ? text : $"{text[..MaxText]}…")).Replace("&#xA;", "\n", StringComparison.Ordinal);
+    }
+
+    private static string Time(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private const string Style = """
+
+        :root { color-scheme: light; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #fff; color: #1a1d21; font: 10.5pt/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+        main { max-width: 190mm; margin: 0 auto; padding: 14mm 10mm 20mm; }
+        h1 { margin: 0 0 2mm; font-size: 19pt; line-height: 1.25; overflow-wrap: anywhere; }
+        h2 { margin: 9mm 0 2mm; padding-bottom: 1mm; border-bottom: 0.3mm solid #c9ced6; font-size: 12.5pt; break-after: avoid; }
+        p { margin: 0 0 2mm; }
+        .kind { color: #59616b; }
+        .outcome { margin: 4mm 0; padding: 3mm 4mm; border-left: 1.2mm solid #1a1d21; background: #f2f4f7; font-size: 12pt; font-weight: 600; }
+        .label { color: #59616b; }
+        .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .quoted { padding: 3mm 4mm; border: 0.3mm solid #c9ced6; break-inside: avoid; }
+        dl { display: grid; grid-template-columns: 42mm 1fr; gap: 1mm 4mm; margin: 0 0 3mm; }
+        dt { color: #59616b; }
+        dd { margin: 0; overflow-wrap: anywhere; }
+        ul { margin: 0 0 2mm; padding-left: 5mm; }
+        li { overflow-wrap: anywhere; }
+        table { width: 100%; margin: 0 0 3mm; border-collapse: collapse; font-size: 9.5pt; }
+        th { text-align: left; font-weight: 600; color: #59616b; }
+        th, td { padding: 1.2mm 3mm 1.2mm 0; border-bottom: 0.2mm solid #dfe3e8; vertical-align: top; overflow-wrap: anywhere; white-space: pre-line; }
+        .reasons .c0, .indicators .c0 { width: 24mm; }
+        .reasons .c2 { width: 62mm; }
+        .links .c0, .links .c1 { width: 48mm; }
+        .links .c2, .files .c2 { width: 25mm; }
+        .files .c1 { width: 38mm; }
+        .files .c3 { width: 48mm; }
+        .techniques .c0 { width: 62mm; }
+        .sightings .c4, .entries .c0 { width: 32mm; }
+        .entries .c1 { width: 45mm; }
+        table { table-layout: fixed; }
+        thead { display: table-header-group; }
+        tr { break-inside: avoid; }
+        @page { size: A4; margin: 16mm 14mm; }
+        @media print { main { max-width: none; padding: 0; } }
+        @media (max-width: 600px) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 2mm; } }
+
+        """;
+}

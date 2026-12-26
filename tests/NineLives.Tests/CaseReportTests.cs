@@ -1,3 +1,4 @@
+using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
 using Xunit;
@@ -46,6 +47,75 @@ public sealed class CaseReportTests
     [InlineData("See https://a.example/b?c=1, then www.b.example or c.example/login.", "See hxxps://a[.]example/b?c=1, then www[.]b[.]example or c[.]example/login[.]")]
     [InlineData("Ana wrote to ana@contoso.com. Version 1.2 is out.", "Ana wrote to ana@contoso.com. Version 1.2 is out.")]
     public void AddressesInAText_CannotBeClicked(string text, string expected) => Assert.Equal(expected, CaseExplainer.DefangText(text));
+
+    /// <summary>Whoever has sent the evidence has written most of the text. It must not work, and not be lost either.</summary>
+    [Fact]
+    public void Report_ShowsWhatTheAttackerWroteAsText()
+    {
+        const string hostile = "</td><script>alert(1)</script><img src=https://evil.example/x> \u202Etxt.exe & \"quoted\"";
+        var report = Write(NewCase() with
+        {
+            Title = hostile,
+            ExtractedIocs = [new(IocType.Url, $"https://evil.example/{hostile}", "")],
+            Activity = [new CaseActivity(Created, hostile, hostile, $"first\n{hostile}")],
+            Resolution = new CaseResolution(CaseClassification.TruePositive, hostile, hostile, Created)
+        });
+
+        Assert.DoesNotContain("<script", report);
+        Assert.DoesNotContain("<img", report);
+        Assert.DoesNotContain("<a ", report);
+        Assert.DoesNotContain("https://evil", report);
+        Assert.DoesNotContain('\u202E', report);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=hxxps://evil[.]example/x&gt; txt.exe &amp; &quot;quoted&quot;", report);
+        Assert.Contains("default-src 'none'", report);
+        Assert.Equal(1, report.Split("<h1>").Length - 1);
+    }
+
+    [Fact]
+    public void Report_SaysWhatHappenedAndWhatWasDone()
+    {
+        var closed = Write(NewCase() with
+        {
+            Resolution = new CaseResolution(CaseClassification.TruePositive, "Two people reset their password.", "bo@contoso.com", Created.AddHours(2)) { Verdict = ThreatVerdict.Unknown, RiskScore = 0 },
+            Status = CaseStatus.Closed,
+            Activity = [new CaseActivity(Created.AddHours(1), "bo@contoso.com", "Added a note", "Called Ana.")],
+            Exposure = new DefenderExposure(Created, "bo@contoso.com", 30, 1, 1, false, [new("Link clicked", "PC-7", "ana@contoso.com", "garden-club.example", 2, Created, Created)]),
+            DefenderBlocks = [new("garden-club.example", IocType.Domain, true, "1", "Block", Created.AddDays(30), "root@contoso.com", Created)]
+        });
+        var open = Write(NewCase());
+
+        Assert.All(
+            [
+                "True positive: the threat was real.", "Two people reset their password.", "The automated verdict was Unknown at that time, with a risk of 0.",
+                "ana@contoso.com", "PC-7", "garden-club[.]example is blocked in Microsoft Defender from 2026-12-01 08:00 until 2026-12-31 08:00, by root@contoso.com.",
+                "Called Ana.", new string('a', 64), "2026-12-01 09:00", "4711, abcdef", "https://soar.example.com/cases/CASE-20261201-0000ABCD"
+            ],
+            text => Assert.Contains(text, closed, StringComparison.Ordinal));
+        Assert.Contains("This is an interim report.", open);
+        Assert.Contains("A picture could not be read, so a link may have been missed. (2 times)", open);
+        Assert.DoesNotContain("Who had contact</h2>\n<p>According", open);
+    }
+
+    /// <summary>The one that was reported is what matters, and its reader wants to know who has reported it.</summary>
+    [Fact]
+    public void Report_ShowsEveryEmailAndWhoReportedIt()
+    {
+        static StaticArtifactAnalysisResult Email(string name, string? containedIn, string subject, bool? isReport = null) => new(
+            name, 10, "", "", "", "Email", 4, false, [], [], [], 0, ThreatVerdict.Unknown, Created, new EmailSummary($"{subject}@contoso.com", null, subject, "") { IsReport = isReport }, containedIn);
+        var reported = Write(NewCase() with { ArtifactAnalyses = [Email("r.eml", null, "report", isReport: true), Email("o.eml", "r.eml", "original")] });
+        var written = Write(NewCase() with { ArtifactAnalyses = [Email("r.eml", null, "question"), Email("o.eml", "r.eml", "original")] });
+
+        Assert.Contains("<h2>The email</h2>\n<dl>\n<dt>From</dt><dd>original@contoso.com</dd>", reported);
+        Assert.Contains("<dt>Reported by</dt><dd>report@contoso.com (the sender is not confirmed)</dd>", reported);
+        Assert.DoesNotContain("Another email", reported);
+        Assert.Contains("<h2>The email</h2>\n<dl>\n<dt>From</dt><dd>question@contoso.com</dd>", written);
+        Assert.Contains("<h2>Another email, in r.eml</h2>\n<dl>\n<dt>From</dt><dd>original@contoso.com</dd>", written);
+    }
+
+    private static string Write(InvestigationCase investigationCase) => Encoding.UTF8.GetString(CaseReport.Write(investigationCase, new CaseReportOrigin(
+        "ana@contoso.com",
+        new AuditEntry(4711, "aud_1", Created.AddDays(1), "ana@contoso.com", "SocAnalyst", "SAML2", "203.0.113.7", "case.export.report", "InvestigationCase", "CASE", "Success", "{}", "", "abcdef"),
+        "1.1.0", "https://soar.example.com")));
 
     private static InvestigationCase NewCase() => new(
         "CASE-20261201-0000ABCD", "Reported email: Your plan", "SampleUpload", null, null, null, null, null, "High", CaseStatus.Open, "ana@contoso.com", Created, Created, 90, ThreatVerdict.Malicious, "raw",
