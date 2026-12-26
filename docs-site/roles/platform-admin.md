@@ -2,17 +2,18 @@
 
 <RoleBadges
   :roles="['PlatformAdmin']"
-  :permissions="['admin:audit_ship', 'admin:rbac_read', 'admin:sessions', 'artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:quarantine', 'chambers:read', 'defender:block', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
+  :permissions="['admin:audit_ship', 'admin:rbac_read', 'admin:sessions', 'admin:system', 'artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:quarantine', 'chambers:read', 'defender:block', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
   label="Role:"
 />
 
-**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 20 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **five exclusive capabilities**:
+**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 21 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **six exclusive capabilities**:
 
 1. **Workspace Quarantine & Bulk Containment (`chambers:quarantine`)**
 2. **Enterprise RBAC & Entra ID Governance Matrix (`admin:rbac_read`)**
 3. **On-Demand Sentinel DCR Audit Ledger Shipping (`admin:audit_ship`)**
 4. **Blocking Indicators and Removing Emails in Microsoft Defender (`defender:block`)**
 5. **Ending the Sessions of a Person (`admin:sessions`)**
+6. **Seeing Whether Everything Works (`admin:system`)**
 
 ## Workspace Screenshots (`PlatformAdmin`)
 
@@ -54,6 +55,16 @@ Navigate to **Governance → Access Control** (`#rbacCard`, backed by `GET /api/
 - **Who gets a role** says what happens to somebody without a role, and lists the groups that you have mapped. In production, it has to say that people without a role cannot sign in.
 - **What a role may do** is a table of all permissions. Who has a role is decided in Entra ID.
 - Use the live search bar (`#rbacFilter`) to filter roles, Entra ID App Role values, descriptions, or specific permissions (e.g., type `quarantine` or `sentinel` to see exactly which roles hold matching permissions).
+
+### Does everything work?
+**System** answers this without a look at the log:
+
+- **Connections** shows what Entra ID, Sentinel, Defender, Kasm and Cyberbro answered last. A red number in the menu counts those that fail, for example because a client secret has expired.
+- **Check Connections** tries each of them once. It only reads, so nothing is searched, blocked or launched. It names what is missing: a role on the Sentinel workspace, a permission without consent, or a browser that Kasm does not have.
+- **Settings to correct** repeats the warnings from the start, for example about a setting with a typing error.
+- **Settings in force** says how long cases and sessions are kept, which domains are yours, and when the certificate for the sign-in ends.
+
+For an alert when nobody is looking, use [the metrics](/getting-started/operations#monitoring).
 
 ### When somebody leaves, or loses a role
 NineLives asks Entra ID at sign-in only. A session keeps its roles until it ends, 8 hours after the sign-in unless you change `SECURITY_SESSION_TTL_MINUTES`, also when the account was disabled in the meantime.

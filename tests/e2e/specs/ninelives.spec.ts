@@ -15,7 +15,7 @@ interface CspViolation {
   blockedURI: string;
 }
 
-type Workspace = 'overviewView' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'auditCard' | 'rbacCard';
+type Workspace = 'overviewView' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'auditCard' | 'rbacCard' | 'systemCard';
 
 const openWorkspace = async (page: Page, section: Workspace) => {
   await page.locator(`.rail-link[data-nav-target="${section}"]`).click();
@@ -526,6 +526,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.SOC_ANALYST]).toBe('SocAnalyst');
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.DETONATION_OPERATOR]).toBe('DetonationOperator');
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.PLATFORM_ADMIN]).toBe('PlatformAdmin');
+
+    // Does everything work, and what is set?
+    await openWorkspace(page, 'systemCard');
+    await expect(page.getByTestId('connections-body').locator('tr', { hasText: 'Cyberbro' })).toContainText('Off');
+    await expect(page.getByTestId('settings-body')).toContainText('Closed casesKept for ever');
+    await page.getByRole('button', { name: 'Check Connections' }).click();
+    await expect(page.locator('#toastRegion')).toContainText(/connection|No service/);
 
     // Click Verify Chain and confirm chain-pill displays Verified
     await openWorkspace(page, 'auditCard');
@@ -1472,7 +1479,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.uncheck('#runCyberbro');
     await page.click('#caseForm button[type="submit"]');
     await expect(page.locator('#triageSummaryCard')).toContainText('Case CASE-');
-    for (const workspace of ['analystFormsGrid', 'cyberbroCard', 'chambersCard', 'auditCard', 'rbacCard', 'casesCard'] as const) {
+    for (const workspace of ['analystFormsGrid', 'cyberbroCard', 'chambersCard', 'auditCard', 'rbacCard', 'systemCard', 'casesCard'] as const) {
       await openWorkspace(page, workspace);
       await audit(workspace);
     }

@@ -9,6 +9,7 @@ using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator;
 using NineLives.Orchestrator.Azure;
+using NineLives.Orchestrator.Connections;
 using NineLives.Orchestrator.Cyberbro;
 using NineLives.Orchestrator.Defender;
 using NineLives.Orchestrator.Kasm;
@@ -114,7 +115,7 @@ builder.Services.AddHttpClient("kasm", (sp, client) =>
 
     client.Timeout = TimeSpan.FromSeconds(45);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
-});
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Kasm));
 
 builder.Services.AddHttpClient("docker", (sp, client) =>
 {
@@ -126,7 +127,7 @@ builder.Services.AddHttpClient("docker", (sp, client) =>
 
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
-});
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Docker));
 
 builder.Services.AddHttpClient("cyberbro", (sp, client) =>
 {
@@ -138,7 +139,7 @@ builder.Services.AddHttpClient("cyberbro", (sp, client) =>
 
     client.Timeout = TimeSpan.FromSeconds(Math.Clamp(opts.TimeoutSeconds + 10, 15, 180));
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
-});
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Cyberbro));
 
 builder.Services.AddHttpClient("cyberbro-proxy", (sp, client) =>
 {
@@ -150,7 +151,7 @@ builder.Services.AddHttpClient("cyberbro-proxy", (sp, client) =>
 
     client.Timeout = TimeSpan.FromSeconds(45);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
-}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Cyberbro)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
 {
     AllowAutoRedirect = false,
     AutomaticDecompression = System.Net.DecompressionMethods.None
@@ -160,13 +161,13 @@ builder.Services.AddHttpClient("sentinel", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
-});
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Sentinel));
 
 builder.Services.AddHttpClient("defender", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
-}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Defender)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
 {
     // Graph can answer the removal of an email with the address of a page for people, which says nothing about success
     AllowAutoRedirect = false
@@ -207,6 +208,10 @@ builder.Services.AddSingleton<INekoChamberOrchestrator>(sp =>
 });
 builder.Services.AddSingleton<ICyberbroClient, CyberbroClient>();
 builder.Services.AddSingleton<AzureTokenProvider>();
+builder.Services.AddSingleton<ConnectionMonitor>();
+builder.Services.AddSingleton<ConnectionChecker>();
+builder.Services.AddSingleton<StartupWarnings>();
+builder.Services.AddSingleton<SettingsInForce>();
 builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
 builder.Services.AddSingleton<IDefenderClient, DefenderClient>();
 builder.Services.AddSingleton<IDetonationWorkflowService, DetonationWorkflowService>();
@@ -270,7 +275,9 @@ static bool ConfigurationIsSafe(WebApplication app)
         app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value,
         app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value);
 
-    foreach (var warning in findings.Warnings.Concat(UnknownSettings.Find(app.Configuration)))
+    string[] warnings = [.. findings.Warnings, .. UnknownSettings.Find(app.Configuration)];
+    app.Services.GetRequiredService<StartupWarnings>().All = [.. warnings, .. app.Environment.IsProduction() ? [] : findings.Errors];
+    foreach (var warning in warnings)
     {
         SecurityLogMessages.ConfigurationWarning(logger, warning);
     }

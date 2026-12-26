@@ -22,7 +22,7 @@ Once running:
 | Service | Local URL | Notes |
 | :--- | :--- | :--- |
 | **NineLives API & SOC Console** | `http://localhost:8080` | Full enterprise control plane UI & REST API |
-| **Liveness Health Endpoint** | `http://localhost:8080/healthz` | Runtime, Native AOT status, and integration health |
+| **Liveness Health Endpoint** | `http://localhost:8080/healthz` | Runtime, Native AOT status, and which integrations are switched on |
 | **Readiness / Audit ledger Probe** | `http://localhost:8080/readyz` | Verifies SHA-256 audit hash-chain integrity (`503` on tamper) |
 | **Local SAML 2.0 Test IdP** | `http://localhost:8081` | `user1` / `user1pass` → `SocAnalyst` · `user2` / `user2pass` → `PlatformAdmin` |
 
@@ -103,7 +103,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    KASM_API_KEY_SECRET=<secret>
    ```
 
-5. **Apply** the settings with `docker compose up -d`. It starts only what has changed. Sign in, and launch a chamber.
+5. **Apply** the settings with `docker compose up -d`. It starts only what has changed. Sign in, open **System**, and choose **Check Connections**. Then launch a chamber.
 
 6. **Connect** [Sentinel](/integrations/sentinel-soar), [Defender](/integrations/defender) and [threat intelligence](/actions/live-threat-intel) as you need them.
 

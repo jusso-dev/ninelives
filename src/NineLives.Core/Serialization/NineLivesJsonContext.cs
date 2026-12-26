@@ -40,6 +40,8 @@ namespace NineLives.Core.Serialization;
 [JsonSerializable(typeof(IReadOnlyList<SignedInSession>))]
 [JsonSerializable(typeof(EndSessionsRequest))]
 [JsonSerializable(typeof(EndSessionsResult))]
+[JsonSerializable(typeof(SystemStatusResponse))]
+[JsonSerializable(typeof(IReadOnlyList<ConnectionCheck>))]
 [JsonSerializable(typeof(SameEmailCases))]
 [JsonSerializable(typeof(CloseSameEmailRequest))]
 [JsonSerializable(typeof(ClosedSameEmail))]

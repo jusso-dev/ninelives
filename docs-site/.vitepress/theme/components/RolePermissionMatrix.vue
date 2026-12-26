@@ -158,6 +158,13 @@ const rows: PermissionRow[] = [
     description: 'End all sessions of a person at once, for example of somebody who has left.',
     endpoints: 'POST /api/v1/sessions/end',
     roles: ['PlatformAdmin']
+  },
+  {
+    permission: 'admin:system',
+    category: 'Governance',
+    description: 'See whether the connections work and which settings are in force, and test the connections.',
+    endpoints: 'GET /api/v1/system, POST /api/v1/system/check',
+    roles: ['PlatformAdmin']
   }
 ];
 

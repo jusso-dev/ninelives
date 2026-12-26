@@ -187,6 +187,13 @@
                 <span class="rail-label">Access control</span>
               </a>
             </li>
+            <li class="hidden" id="navItemSystem">
+              <a class="rail-link" href="#systemCard" data-nav-target="systemCard">
+                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="14" height="5" rx="1"/><rect x="3" y="11.5" width="14" height="5" rx="1"/><path d="M6 6h.01M6 14h.01M9.5 6H14M9.5 14H14"/></svg>
+                <span class="rail-label">System</span>
+                <span class="rail-count rail-count-problem hidden" id="navSystemCount"></span>
+              </a>
+            </li>
           </ul>
         </div>
       </div>
@@ -653,6 +660,46 @@
               <table class="matrix-table">
                 <thead id="rbacMatrixHead"></thead>
                 <tbody id="rbacMatrixBody" data-testid="rbac-matrix-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div class="view view-stack hidden" data-view="system" id="systemCard" data-testid="system-card">
+          <p class="response-notice response-notice-danger hidden" id="storageNotice" role="alert"></p>
+          <section class="deck deck-flush" aria-labelledby="connectionsHeading">
+            <header class="deck-title-bar">
+              <h3 id="connectionsHeading">Connections</h3>
+              <button class="btn btn-secondary btn-sm" id="checkConnectionsBtn" type="button">Check Connections</button>
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Connections to other services">
+              <table class="connections-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Service</th>
+                    <th scope="col">State</th>
+                    <th scope="col">Last answer (UTC)</th>
+                  </tr>
+                </thead>
+                <tbody id="connectionsBody" data-testid="connections-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="deck deck-flush hidden" aria-labelledby="warningsHeading" id="warningsDeck">
+            <header class="deck-title-bar">
+              <h3 id="warningsHeading">Settings to correct</h3>
+            </header>
+            <ul class="finding-list deck-list" id="warningsList" data-testid="warnings-list"></ul>
+          </section>
+
+          <section class="deck deck-flush" aria-labelledby="settingsHeading">
+            <header class="deck-title-bar">
+              <h3 id="settingsHeading">Settings in force</h3>
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Table of settings">
+              <table class="settings-table">
+                <tbody id="settingsBody" data-testid="settings-body"></tbody>
               </table>
             </div>
           </section>

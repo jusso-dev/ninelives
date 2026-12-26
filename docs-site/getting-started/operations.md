@@ -11,7 +11,7 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - [ ] The Sentinel audit data collection rule is configured, so the ledger has a copy that a compromised host cannot change.
 - [ ] A backup runs daily and is stored on another machine. You have restored one at least once.
 - [ ] Prometheus scrapes `/metrics` and the alerts below reach someone.
-- [ ] The startup log has no `Configuration warning` you cannot explain: `docker logs ninelives-api | grep "Configuration warning"`.
+- [ ] **System** in the console shows no setting to correct that you cannot explain, and **Check Connections** finds no problem.
 
 ## Sizing and limits
 
@@ -107,6 +107,7 @@ scrape_configs:
 | `ninelives_audit_chain_valid` | `== 0` | The ledger was changed outside NineLives. See [below](#the-audit-chain-is-broken). |
 | `ninelives_storage_writable` | `== 0` | Nothing can be saved, so nobody can sign in and no report arrives. See [below](#the-disk-is-full). |
 | `ninelives_storage_free_bytes` | `< 2e9` | The disk with the database will soon be full. `ninelives_database_bytes` says how much of it is the database. |
+| `ninelives_connection_failing` | `== 1` for 15 minutes | The last request to the service in the label `connection` failed. **System** in the console says why, for example that a client secret has expired. |
 | `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
 | `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
 | `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
@@ -128,6 +129,10 @@ groups:
         labels: { severity: critical }
       - alert: NineLivesDiskAlmostFull
         expr: ninelives_storage_free_bytes < 2e9
+        labels: { severity: warning }
+      - alert: NineLivesConnectionFailing
+        expr: ninelives_connection_failing == 1
+        for: 15m
         labels: { severity: warning }
       - alert: NineLivesAuditNotShipping
         expr: ninelives_audit_unshipped_seconds > 3600

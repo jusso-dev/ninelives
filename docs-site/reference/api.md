@@ -58,6 +58,8 @@ Every endpoint is documented below along with its exact required permission, all
 | `GET /api/v1/rbac/matrix` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Returns `requireMappedRole`, `defaultRole`, `appRolePrefix`, all 5 `RbacRoleDefinition` objects, and active `groupToRoleMap`. |
 | `GET /api/v1/sessions` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Everybody whose session can still be used, as a list of `{ sessionId, person, displayName, roles, authMethod, sourceIp, signedInAtUtc, expiresAtUtc }`, newest first. |
 | `POST /api/v1/sessions/end` | `admin:sessions` | `PlatformAdmin` | `200 OK`, `400`, `401`, `403` | Ends all sessions of `{ person }` at once, and answers `{ person, ended }`. The person can sign in again as long as the identity provider allows it. Logs `session.end`. |
+| `GET /api/v1/system` | `admin:system` | `PlatformAdmin` | `200 OK`, `401`, `403` | `{ version, startedAtUtc, connections, warnings, storage, settings }`. Each connection is `{ name, isEnabled, lastSuccessUtc, lastFailureUtc, problem }`, with a `problem` when the last request failed. `warnings` are those of the start. No secrets. |
+| `POST /api/v1/system/check` | `admin:system` | `PlatformAdmin` | `200 OK`, `401`, `403` | Tries each connection that is switched on, and answers `[{ name, problem }]` after up to 20 seconds. It only reads. |
 
 ## Investigation Cases, Phishing, CTI & Static Artefacts
 

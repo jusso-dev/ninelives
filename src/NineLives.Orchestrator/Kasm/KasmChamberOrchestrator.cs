@@ -203,6 +203,35 @@ public sealed class KasmChamberOrchestrator : ChamberOrchestrator
         };
     }
 
+    /// <summary>For an administrator who has just set it up: is the key right, are the browsers there, and can sessions be listed?</summary>
+    public async Task<string?> FindProblemAsync(CancellationToken ct)
+    {
+        EnsureCredentialsConfigured();
+        var missing = Enum.GetValues<NekoBrowserProfile>().Where(profile => ConfiguredImage(profile) is null).ToList();
+        if (missing.Count > 0)
+        {
+            _cachedImages = null;
+            var images = await GetCatalogImagesAsync(ct).ConfigureAwait(false);
+            missing.RemoveAll(profile => FindImage(images, profile) is not null);
+        }
+
+        if (missing.Count > 0)
+        {
+            return $"Kasm has no enabled image for {string.Join(", ", missing)}. Install it under Workspaces, or give the API key the permission Images View.";
+        }
+
+        try
+        {
+            await ListSessionsAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UpstreamServiceException)
+        {
+            return "The API key may not list sessions (permission Sessions View), so a session that has ended in Kasm keeps its place until its time is over.";
+        }
+
+        return null;
+    }
+
     private void EnsureCredentialsConfigured()
     {
         if (string.IsNullOrWhiteSpace(_options.BaseUrl))
@@ -217,45 +246,28 @@ public sealed class KasmChamberOrchestrator : ChamberOrchestrator
         }
     }
 
-    private async Task<string> ResolveImageIdAsync(NekoBrowserProfile profile, CancellationToken ct)
+    private string? ConfiguredImage(NekoBrowserProfile profile) => NullIfBlank(profile switch
     {
-        var configured = profile switch
-        {
-            NekoBrowserProfile.Firefox => _options.FirefoxImageId,
-            NekoBrowserProfile.Chromium => _options.ChromiumImageId,
-            NekoBrowserProfile.TorBrowser => _options.TorImageId,
-            _ => _options.FirefoxImageId
-        };
+        NekoBrowserProfile.Chromium => _options.ChromiumImageId,
+        NekoBrowserProfile.TorBrowser => _options.TorImageId,
+        _ => _options.FirefoxImageId
+    })?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return configured.Trim();
-        }
+    private async Task<string> ResolveImageIdAsync(NekoBrowserProfile profile, CancellationToken ct) =>
+        ConfiguredImage(profile) ?? FindImage(await GetCatalogImagesAsync(ct).ConfigureAwait(false), profile) ?? throw new InvalidOperationException(
+            $"No enabled Kasm Workspaces image matched browser profile '{profile}'. Configure Kasm:{profile}ImageId or enable the image in Kasm Workspaces.");
 
-        var images = await GetCatalogImagesAsync(ct).ConfigureAwait(false);
+    private static string? FindImage(IReadOnlyList<KasmImageDto> images, NekoBrowserProfile profile)
+    {
         string[] keywords = profile switch
         {
-            NekoBrowserProfile.Firefox => ["firefox"],
             NekoBrowserProfile.Chromium => ["chromium", "chrome", "brave"],
             NekoBrowserProfile.TorBrowser => ["tor-browser", "tor browser", "tor"],
             _ => ["firefox"]
         };
 
-        foreach (var keyword in keywords)
-        {
-            var match = images.FirstOrDefault(img =>
-                img.Enabled &&
-                !string.IsNullOrWhiteSpace(img.ImageId) &&
-                (ContainsIgnoreCase(img.FriendlyName, keyword) || ContainsIgnoreCase(img.Name, keyword)));
-
-            if (match is not null)
-            {
-                return match.ImageId!;
-            }
-        }
-
-        throw new InvalidOperationException(
-            $"No enabled Kasm Workspaces image matched browser profile '{profile}'. Configure Kasm:{profile}ImageId or enable the image in Kasm Workspaces.");
+        return keywords.Select(keyword => images.FirstOrDefault(img =>
+            img.Enabled && !string.IsNullOrWhiteSpace(img.ImageId) && (ContainsIgnoreCase(img.FriendlyName, keyword) || ContainsIgnoreCase(img.Name, keyword)))?.ImageId).FirstOrDefault(id => id is not null);
     }
 
     private async Task<IReadOnlyList<KasmImageDto>> GetCatalogImagesAsync(CancellationToken ct)

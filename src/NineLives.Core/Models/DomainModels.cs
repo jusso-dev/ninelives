@@ -43,12 +43,14 @@ public static class NineLivesPermissions
     public const string AdminAuditShip = "admin:audit_ship";
     public const string AdminRbacRead = "admin:rbac_read";
     public const string AdminSessions = "admin:sessions";
+    public const string AdminSystem = "admin:system";
 
     public static readonly IReadOnlyList<string> All =
     [
         AdminAuditShip,
         AdminRbacRead,
         AdminSessions,
+        AdminSystem,
         ArtifactsAnalyze,
         AuditExport,
         AuditRead,
@@ -859,6 +861,17 @@ public sealed record StoreStatistics(
     long TerminatingChambers,
     long ActiveCases,
     long UnassignedCases);
+
+/// <summary>What a service outside answered last.</summary>
+/// <param name="Problem">Why the last request failed. Null after one that was answered.</param>
+public sealed record ConnectionState(string Name, DateTimeOffset? LastSuccessUtc, DateTimeOffset? LastFailureUtc, string? Problem)
+{
+    /// <summary>False when the settings leave it out.</summary>
+    public bool IsEnabled { get; init; } = true;
+}
+
+/// <param name="Problem">What an administrator has to change. Null when everything works.</param>
+public sealed record ConnectionCheck(string Name, string? Problem);
 
 /// <param name="Problem">Why nothing can be saved, as a sentence. Null when the database takes changes.</param>
 /// <param name="FreeBytes">What the disk has left. Null when that is unknown, or for a database in memory.</param>

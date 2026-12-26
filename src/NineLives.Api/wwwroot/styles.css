@@ -752,6 +752,12 @@ body:has(.auth-shell:not(.hidden)) {
   color: var(--color-accent-hover);
 }
 
+.rail-link .rail-count-problem,
+.rail-link.is-active .rail-count-problem {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
 .workspace-canvas {
   min-width: 0;
   padding: var(--space-md) var(--space-lg) var(--space-xl);
@@ -1024,6 +1030,33 @@ body:has(.auth-shell:not(.hidden)) {
 
   .sessions-table [data-confirm] td {
     grid-column: 1 / -1;
+  }
+}
+
+.settings-table th {
+  width: 18rem;
+  background-color: transparent;
+  font-weight: 500;
+}
+
+.connections-table td:last-child,
+.connections-table th:last-child {
+  width: 12rem;
+}
+
+.settings-table tr:last-child th,
+.matrix-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+.finding-list.deck-list {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) calc(var(--space-sm) + 1.1rem);
+}
+
+@media (max-width: 40rem) {
+  .settings-table th {
+    width: 45%;
   }
 }
 

@@ -18,7 +18,7 @@
   :roles="['SocAnalyst']"
 />
 
-## Granted Permissions (11 of 20)
+## Granted Permissions (11 of 21)
 
 Includes all **3** `SocViewer` permissions (`cases:read`, `chambers:read`, `audit:read`) plus **8** active analyst permissions:
 

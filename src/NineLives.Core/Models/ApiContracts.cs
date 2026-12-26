@@ -253,3 +253,16 @@ public sealed record EndSessionsRequest(string Person);
 
 /// <param name="Ended">How many sessions the person had. None is no error: somebody else can have been faster.</param>
 public sealed record EndSessionsResult(string Person, int Ended);
+
+/// <summary>What an administrator wants to know about the service itself.</summary>
+/// <param name="Warnings">What NineLives said about its settings when it started.</param>
+/// <param name="Settings">The settings in force that people ask about, in words and without secrets.</param>
+public sealed record SystemStatusResponse(
+    string Version,
+    DateTimeOffset StartedAtUtc,
+    IReadOnlyList<ConnectionState> Connections,
+    IReadOnlyList<string> Warnings,
+    StorageHealth Storage,
+    IReadOnlyList<SystemSetting> Settings);
+
+public sealed record SystemSetting(string Name, string Value);

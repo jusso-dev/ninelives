@@ -27,7 +27,8 @@
     intel: { section: "cyberbroCard", title: "Threat intelligence" },
     chambers: { section: "chambersCard", title: "Detonation chambers" },
     audit: { section: "auditCard", title: "Audit ledger" },
-    access: { section: "rbacCard", title: "Access control" }
+    access: { section: "rbacCard", title: "Access control" },
+    system: { section: "systemCard", title: "System" }
   };
 
   const SOURCE_LABELS = { SampleUpload: "Uploaded file", Manual: "Entered by hand", MicrosoftSentinel: "Microsoft Sentinel" };
@@ -115,8 +116,10 @@
   function formatBytes(bytes) {
     if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
     if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+    const units = ["KiB", "MiB", "GiB", "TiB"];
+    const step = Math.min(Math.floor(Math.log2(bytes) / 10), units.length);
+    const size = bytes / 1024 ** step;
+    return `${size.toFixed(size >= 100 ? 0 : step === 1 ? 1 : 2)} ${units[step - 1]}`;
   }
 
   function uint8ArrayToBase64(bytes) {
@@ -2794,7 +2797,8 @@
       { label: "Detonation chambers", sub: "Workspace", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
       { label: "Cases", sub: "Workspace", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
       { label: "Audit ledger", sub: "Workspace", run: () => scrollToSection("auditCard"), allowed: hasPerm("audit:read") },
-      { label: "Access control", sub: "Workspace", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") }
+      { label: "Access control", sub: "Workspace", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") },
+      { label: "System", sub: "Workspace", run: () => scrollToSection("systemCard"), allowed: hasPerm("admin:system") }
     ].filter((a) => a.allowed);
 
     const quickActions = [
@@ -2941,7 +2945,7 @@
     closeAccountPopover();
     setVisible("standaloneChamberFormWrap", false);
 
-    for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody", "sessionsBody", "groupsBody"]) {
+    for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody", "sessionsBody", "groupsBody", "connectionsBody", "settingsBody", "warningsList"]) {
       const tbody = el(tbodyId);
       if (tbody) tbody.replaceChildren();
     }
@@ -3006,6 +3010,8 @@
     setVisible("chamberPill", false);
     setVisible("logoutBtn", false);
     setVisible("rbacCard", false);
+    setVisible("systemCard", false);
+    setVisible("navItemSystem", false);
     setVisible("navItemRbac", false);
     setVisible("adminQuarantineBar", false);
     setVisible("devAuthSection", Boolean(devBootstrapEnabled));
@@ -3058,6 +3064,8 @@
     setVisible("exportCefBtn", canExportAudit);
     setVisible("exportAuditCsvLink", canExportAudit);
     setVisible("rbacCard", canReadRbac);
+    setVisible("systemCard", hasPerm("admin:system"));
+    setVisible("navItemSystem", hasPerm("admin:system"));
     setVisible("navItemRbac", canReadRbac);
 
     updateAccountPopover();
@@ -3103,6 +3111,7 @@
     if (hasPerm("chambers:read")) loaders.push(loadChambers());
     if (hasPerm("audit:read")) loaders.push(loadAudit());
     if (hasPerm("admin:rbac_read")) loaders.push(loadRbacMatrix());
+    if (hasPerm("admin:system")) loaders.push(loadSystem());
     const isCurrent = !(await Promise.all(loaders)).includes(false);
     if (announce) showToast(isCurrent ? "Workspace synchronised." : "Some parts of the workspace could not be refreshed.", isCurrent ? "info" : "danger");
   }
@@ -4082,6 +4091,85 @@
   }
 
   // =========================================================================
+  // SYSTEM: CONNECTIONS, WARNINGS AND SETTINGS
+  // =========================================================================
+  let connectionChecks = new Map();
+
+  async function loadSystem() {
+    if (!hasPerm("admin:system")) return true;
+    let system;
+    try {
+      system = await apiFetch("/api/v1/system");
+    } catch {
+      return false;
+    }
+
+    const failing = system.connections.filter((c) => c.isEnabled && c.problem);
+    const { problem, freeBytes, databaseBytes } = system.storage;
+    const isLow = typeof freeBytes === "number" && freeBytes < 1024 ** 3;
+    setText("storageNotice", problem ? `NineLives cannot save anything. ${problem}` : `The disk with the database has only ${formatBytes(freeBytes)} left. When it is full, nobody can sign in.`);
+    setVisible("storageNotice", Boolean(problem) || isLow);
+    const count = failing.length + (problem || isLow ? 1 : 0);
+    const words = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: count === 1 ? " problem" : " problems" });
+    el("navSystemCount").replaceChildren(String(count), words);
+    setVisible("navSystemCount", count > 0);
+
+    el("connectionsBody").replaceChildren(...system.connections.map(createConnectionRow));
+    el("warningsList").replaceChildren(...system.warnings.map((warning) => Object.assign(document.createElement("li"), { textContent: warning })));
+    setVisible("warningsDeck", system.warnings.length > 0);
+    const facts = [
+      ["Version", system.version], ["Running since", formatMinute(system.startedAtUtc)],
+      ...(typeof freeBytes === "number" ? [["Disk", `${formatBytes(freeBytes)} free, the database has ${formatBytes(databaseBytes)}`]] : []),
+      ...system.settings.map((setting) => [setting.name, setting.value])
+    ];
+    el("settingsBody").replaceChildren(...facts.map(([name, value]) => {
+      const tr = document.createElement("tr");
+      const th = document.createElement("th");
+      th.scope = "row";
+      th.textContent = name;
+      tr.append(th, Object.assign(document.createElement("td"), { textContent: value }));
+      return tr;
+    }));
+    return true;
+  }
+
+  function createConnectionRow(connection) {
+    const tr = document.createElement("tr");
+    const [name, state, last] = [1, 2, 3].map(() => document.createElement("td"));
+    name.textContent = connection.name;
+    last.textContent = connection.lastSuccessUtc ? formatMinute(connection.lastSuccessUtc).replace(" UTC", "") : "–";
+    const check = connectionChecks.get(connection.name);
+    const problem = connection.isEnabled ? connection.problem || check?.problem : null;
+    if (!connection.isEnabled) {
+      state.textContent = "Off";
+      state.className = "muted";
+    } else if (problem) {
+      const badge = document.createElement("span");
+      badge.className = connection.problem ? "badge pill-danger" : "badge pill-warn";
+      badge.textContent = connection.problem ? "Failing" : "Incomplete";
+      state.append(badge, createCellNote(problem));
+    } else {
+      state.textContent = connection.lastSuccessUtc || check ? "Works" : "Not used since the start";
+      if (!connection.lastSuccessUtc && !check) state.className = "muted";
+    }
+    tr.append(name, state, last);
+    return tr;
+  }
+
+  async function checkConnections() {
+    try {
+      const checks = await apiFetch("/api/v1/system/check", { method: "POST" });
+      connectionChecks = new Map(checks.map((check) => [check.name, check]));
+      await loadSystem();
+      const problems = checks.filter((check) => check.problem).length;
+      if (!checks.length) showToast("No service is switched on, so there is nothing to check.", "info");
+      else showToast(problems ? `${problems} of ${pluralise(checks.length, "connection")} ${problems === 1 ? "needs" : "need"} attention.` : `${checks.length === 1 ? "The connection works" : `All ${checks.length} connections work`}.`, problems ? "warn" : "ok");
+    } catch (err) {
+      showToast(`The connections could not be checked: ${err.message}`, "danger");
+    }
+  }
+
+  // =========================================================================
   // EVENT WIRING
   // =========================================================================
   el("sidebarToggleBtn")?.addEventListener("click", () => {
@@ -4554,12 +4642,21 @@
   });
 
   el("verifyAuditBtn")?.addEventListener("click", () => loadAudit(true));
+  el("checkConnectionsBtn").addEventListener("click", async (evt) => {
+    const button = evt.currentTarget;
+    button.disabled = true;
+    button.textContent = "Checking…";
+    await checkConnections();
+    button.disabled = false;
+    button.textContent = "Check Connections";
+  });
 
   // Incidents arrive from Sentinel at any time, so keep an open console current without reloading it.
   window.setInterval(() => {
     if (!currentPrincipal || document.visibilityState !== "visible") return;
     loadHealth(true);
     if (hasPerm("cases:read")) loadCases();
+    if (hasPerm("admin:system")) loadSystem();
     if (hasPerm("chambers:read") && !el("chambersBody").contains(document.activeElement)) loadChambers();
   }, REFRESH_INTERVAL_MS);
 

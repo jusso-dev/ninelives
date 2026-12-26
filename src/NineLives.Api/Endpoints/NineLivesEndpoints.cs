@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Orchestrator.Connections;
 using NineLives.Core.Serialization;
 using NineLives.Security.Auth;
 using NineLives.Security.Logging;
@@ -34,6 +35,7 @@ public static partial class NineLivesEndpoints
         MapDefender(app);
         MapSentinelSoar(app);
         MapAuditEndpoints(app);
+        MapSystemEndpoints(app);
         MapCyberbroLiveProxy(app);
     }
 
@@ -94,6 +96,8 @@ public static partial class NineLivesEndpoints
             IOptions<NineLivesSecurityOptions> securityOptions,
             IOptions<Saml2Options> samlOptions,
             ISentinelSoarClient sentinelClient,
+            ConnectionMonitor monitor,
+            SettingsInForce settings,
             CancellationToken ct) =>
         {
             if (securityOptions.Value.RequireAuthForMetrics &&
@@ -150,6 +154,13 @@ public static partial class NineLivesEndpoints
             {
                 AppendGauge(sb, "ninelives_saml_certificate_days_left", "Days until the last known signing certificate of the identity provider ends.",
                     (long)Math.Floor((expiry - DateTimeOffset.UtcNow).TotalDays));
+            }
+
+            sb.AppendLine("# HELP ninelives_connection_failing 1 if the last request to a service outside failed, 0 if it was answered or none was made.");
+            sb.AppendLine("# TYPE ninelives_connection_failing gauge");
+            foreach (var connection in ConnectionsOf(settings, monitor).Where(c => c.IsEnabled))
+            {
+                sb.Append("ninelives_connection_failing{connection=\"").Append(connection.Name).Append("\"} ").AppendLine(connection.Problem is null ? "0" : "1");
             }
 
             sb.AppendLine("# HELP ninelives_native_aot 1 if running as a compiled .NET Native AOT binary.");

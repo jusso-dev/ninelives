@@ -4,7 +4,7 @@ aside: false
 
 # Roles & RBAC Governance Matrix
 
-NineLives enforces least-privilege access control across **five built-in roles** (`NineLivesRoles`) and **20 granular permissions** (`NineLivesPermissions`) evaluated consistently across both the web control plane UI and every backend Minimal API endpoint.
+NineLives enforces least-privilege access control across **five built-in roles** (`NineLivesRoles`) and **21 granular permissions** (`NineLivesPermissions`) evaluated consistently across both the web control plane UI and every backend Minimal API endpoint.
 
 ## Interactive Role Permission Matrix
 
@@ -20,7 +20,7 @@ Filter by permission name, API endpoint, capability keyword, or click any role b
 | **[SocAnalyst](/roles/soc-analyst)** | `NineLives.SocAnalyst` | `SG-NineLives-SocAnalyst` | **11** | Case intake, SSRF-safe phishing inspection, Cyberbro CTI enrichment, static artefact triage, CEF export, Sentinel write-back. |
 | **[DetonationOperator](/roles/detonation-operator)** | `NineLives.DetonationOperator` | `SG-NineLives-DetonationOperator` | **14** | All `SocAnalyst` capabilities plus launching, interactively accessing (KasmVNC), and burning ephemeral browser sandboxes. |
 | **[SoarAutomation](/roles/soar-automation)** | `NineLives.SoarAutomation` | *HMAC / Scoped API Key* | **13** | Headless SOAR identity for Microsoft Sentinel incident ingestion, enrichment, and chamber lifecycle—**no interactive KasmVNC access**. |
-| **[PlatformAdmin](/roles/platform-admin)** | `NineLives.PlatformAdmin` | `SG-NineLives-PlatformAdmin` | **20** | Full platform governance: exclusive **Workspace Quarantine / Release**, searchable RBAC Matrix, Sentinel DCR audit shipping, and unrestricted operations. |
+| **[PlatformAdmin](/roles/platform-admin)** | `NineLives.PlatformAdmin` | `SG-NineLives-PlatformAdmin` | **21** | Full platform governance: exclusive **Workspace Quarantine / Release**, searchable RBAC Matrix, Sentinel DCR audit shipping, and unrestricted operations. |
 
 ## How Roles Resolve at Sign-In
 
@@ -67,6 +67,7 @@ The console only shows what your role can use. The server checks the same permis
 | **Audit Ledger, Expandable Forensic Rows & `Verify Ledger`** | `audit:read` | Visible | Visible | Visible | Visible | Visible |
 | **Audit Ledger Button: `Export CEF`** | `audit:export` | Hidden | Visible | Visible | Hidden | Visible |
 | **Access Control / Enterprise RBAC Matrix Card** | `admin:rbac_read` | Hidden | Hidden | Hidden | Hidden | **Visible** |
+| **System** | `admin:system` | Hidden | Hidden | Hidden | Hidden | **Visible** |
 
 ::: tip Defence in Depth
 Hiding UI controls is purely a usability measure. Every single REST API route independently enforces `RequirePermission(...)` on the server and returns **HTTP `403 Forbidden`** with an explicit message (e.g., `Insufficient permissions for role 'SocAnalyst'. Required permission: 'chambers:launch'`) whenever an unauthorised caller invokes it directly.

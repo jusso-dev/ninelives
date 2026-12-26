@@ -1,0 +1,69 @@
+using System.Globalization;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Orchestrator.Connections;
+using NineLives.Security.Saml;
+
+namespace NineLives.Api.Endpoints;
+
+/// <summary>For the administrator: does it work, and what is set?</summary>
+public static partial class NineLivesEndpoints
+{
+    private static void MapSystemEndpoints(WebApplication app)
+    {
+        app.MapGet("/api/v1/system", async (HttpContext http, IAuditAndCaseStore store, ConnectionMonitor monitor, StartupWarnings warnings, SettingsInForce settings, ISentinelSoarClient shipper, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem))
+            {
+                return errorResult!;
+            }
+
+            return Results.Ok(new SystemStatusResponse(
+                BuildInfo.Version, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct)));
+        });
+
+        // Asks each service once, and only reads
+        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, CancellationToken ct) =>
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult! : Results.Ok(await checker.CheckAsync(ct)));
+    }
+
+    /// <summary>Those that the settings switch on, and the others as switched off.</summary>
+    private static IReadOnlyList<ConnectionState> ConnectionsOf(SettingsInForce settings, ConnectionMonitor monitor)
+    {
+        var (sentinel, defender, kasm) = (settings.Sentinel.Enabled, settings.Defender.Enabled, settings.Kasm);
+        return
+        [
+            monitor.Get(ConnectionMonitor.Entra) with { IsEnabled = sentinel || defender },
+            monitor.Get(ConnectionMonitor.Sentinel) with { IsEnabled = sentinel },
+            monitor.Get(ConnectionMonitor.Defender) with { IsEnabled = defender },
+            monitor.Get(kasm.Enabled ? ConnectionMonitor.Kasm : ConnectionMonitor.Docker) with { IsEnabled = kasm.Enabled ? !kasm.DryRunMode : !settings.Neko.DryRunMode },
+            monitor.Get(ConnectionMonitor.Cyberbro) with { IsEnabled = settings.Cyberbro.Enabled }
+        ];
+    }
+
+    private static async Task<IReadOnlyList<SystemSetting>> DescribeSettingsAsync(SettingsInForce settings, ISentinelSoarClient shipper, IAuditAndCaseStore store, CancellationToken ct)
+    {
+        var (security, saml, defender, kasm, neko, storage) = (settings.Security, settings.Saml, settings.Defender, settings.Kasm, settings.Neko, settings.Storage);
+        static string Count(double number, string one) => $"{number.ToString("0.#", CultureInfo.InvariantCulture)} {one}{(number is 1 ? string.Empty : "s")}";
+        static string Duration(TimeSpan time) => time.TotalHours >= 1 ? Count(time.TotalHours, "hour") : Count(time.TotalMinutes, "minute");
+        var (everybody, admins) = (security.SessionLifetime([]), security.SessionLifetime([NineLivesRoles.PlatformAdmin]));
+        var domains = defender.ProtectedDomains.Where(d => !string.IsNullOrWhiteSpace(d)).ToList();
+        var (ttl, longest, places, hold, isSimulated) = kasm.Enabled
+            ? (kasm.DefaultTtlMinutes, kasm.MaxTtlMinutes, kasm.MaxConcurrentChambers, kasm.QuarantineHoldHours, kasm.DryRunMode)
+            : (neko.DefaultTtlMinutes, neko.MaxTtlMinutes, neko.MaxConcurrentChambers, neko.QuarantineHoldHours, neko.DryRunMode);
+        var waiting = shipper.CanShipAudit ? Math.Max(0, (await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct)).TotalEntries - await store.GetAuditShippingPositionAsync(ct)) : 0;
+        return
+        [
+            new("Your domains", domains.Count > 0 ? string.Join(", ", domains) : "None are set"),
+            new("Closed cases", storage.DeleteClosedCasesAfterDays > 0 ? $"Deleted {Count(storage.DeleteClosedCasesAfterDays, "day")} after the last change" : "Kept for ever"),
+            new("Copy of the ledger in Sentinel", !shipper.CanShipAudit ? "Off" : waiting == 0 ? "Up to date" : $"{Count(waiting, "entry").Replace("entrys", "entries", StringComparison.Ordinal)} waiting"),
+            new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),
+            new("Certificate of the identity provider", !saml.Enabled ? "Single sign-on is off" : IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is { } expiry ? $"Ends on {expiry.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "None that can be read"),
+            new("Removing emails", defender is { Enabled: true, AllowEmailRemoval: true } ? "Allowed for administrators" : "Off"),
+            new("Chambers", $"{Count(ttl, "minute")}, at most {longest.ToString(CultureInfo.InvariantCulture)}, and {places.ToString(CultureInfo.InvariantCulture)} at once{(isSimulated ? ". Simulated, no browser is started" : string.Empty)}"),
+            new("Quarantined chambers", hold > 0 ? $"Kept for {Count(hold, "hour")}" : "End when their own time is over"),
+            new("Largest file", $"{(security.EffectiveMaxSampleSizeBytes / (1024.0 * 1024)).ToString("0.#", CultureInfo.InvariantCulture)} MB"),
+            new("Requests", security.RateLimitRequestsPerMinute > 0 ? $"At most {security.RateLimitRequestsPerMinute.ToString(CultureInfo.InvariantCulture)} a minute for each person or key" : "Not limited")
+        ];
+    }
+}
