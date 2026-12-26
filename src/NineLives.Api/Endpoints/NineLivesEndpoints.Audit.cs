@@ -72,11 +72,10 @@ public static partial class NineLivesEndpoints
             }
 
             var entries = await store.GetAuditEntriesAsync(Math.Clamp(limit ?? 500, 1, 5000), afterSequenceId, ct);
-            if (entries.Count > 0)
+            if ((entries.Count > 0 ? entries.Max(e => e.SequenceId) : afterSequenceId) is { } last)
             {
                 // Lets a collector page through the whole ledger by passing this back as afterSequenceId
-                http.Response.Headers["X-NineLives-Last-Sequence-Id"] =
-                    entries.Max(e => e.SequenceId).ToString(CultureInfo.InvariantCulture);
+                http.Response.Headers["X-NineLives-Last-Sequence-Id"] = last.ToString(CultureInfo.InvariantCulture);
             }
 
             // A collector that reads until nothing is left would otherwise always find the entry for its previous request.

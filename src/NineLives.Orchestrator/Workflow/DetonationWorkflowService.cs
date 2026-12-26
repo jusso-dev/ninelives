@@ -144,7 +144,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ArtifactAnalyses: pastedEmail,
             CyberbroReport: null,
             Chambers: []), [], phishingInspections, cyberbroReport);
-        investigationCase = investigationCase with { Severity = NormalizeSeverity(severity, investigationCase.Verdict) };
+        investigationCase = investigationCase with { Severity = NormalizeSeverity(severity, investigationCase.Verdict), TriagedAtUtc = now };
 
         await _store.SaveCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);
@@ -1001,7 +1001,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var maxBytes = _securityOptions.EffectiveMaxSampleSizeBytes;
         if (sampleBytes.Length > maxBytes)
         {
-            throw new InvalidOperationException(
+            throw new SampleTooLargeException(
                 $"Sample size ({sampleBytes.Length} bytes) exceeds maximum allowed size of {maxBytes} bytes.");
         }
 
@@ -1098,22 +1098,24 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 ["yaraMatchCount"] = analysisResult.MatchedRules.Count.ToString(CultureInfo.InvariantCulture),
                 ["cyberbroHashLookup"] = sample.RunCyberbroHashLookup.ToString()
             });
+        InvestigationCase? updatedCase;
         if (targetCaseId == sampleCase.CaseId)
         {
-            await _store.SaveCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict) }, entry, ct).ConfigureAwait(false);
+            updatedCase = sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict), TriagedAtUtc = now };
+            await _store.SaveCaseAsync(updatedCase, entry, ct).ConfigureAwait(false);
         }
-        else if (await _store.UpdateCaseAsync(
+        else if ((updatedCase = await _store.UpdateCaseAsync(
             targetCaseId,
             c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]) }, artifacts, inspections, cyberbroReport)
                 .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {reporter}")}"),
             _ => entry,
-            ct).ConfigureAwait(false) is null)
+            ct).ConfigureAwait(false)) is null)
         {
             throw new KeyNotFoundException($"Investigation case '{targetCaseId}' was not found.");
         }
 
         await AuditBlockedLinksAsync(targetCaseId, inspections, principal, sourceIp).ConfigureAwait(false);
-        return analysisResult with { CaseId = targetCaseId };
+        return analysisResult with { CaseId = targetCaseId, CaseVerdict = updatedCase.Verdict, CaseRiskScore = updatedCase.RiskScore };
     }
 
     public static (int RiskScore, ThreatVerdict Verdict) ComputeCompositeRisk(

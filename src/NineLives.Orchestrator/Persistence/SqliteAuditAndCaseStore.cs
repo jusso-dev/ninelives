@@ -1144,6 +1144,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"case_id IN (SELECT case_id FROM case_values WHERE value = lower({name}) AND kind = {CaseIndex.Text}) AND json_extract(payload_json, '$.title') = {name}");
         }
 
+        if (query.CreatedAfter is { } createdAfter)
+        {
+            filters.Add($"created_at_utc > {Bind(createdAfter.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
+        }
+
+        if (query.CreatedBefore is { } createdBefore)
+        {
+            filters.Add($"created_at_utc < {Bind(createdBefore.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
+        }
+
         if (query.ChangedSince is { } changedSince)
         {
             filters.Add($"updated_at_utc >= {Bind(changedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
@@ -1214,14 +1224,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using (var select = connection.CreateCommand())
         {
             // The case ID settles ties, so a page boundary never repeats or skips a case.
-            var order = query.MostUrgentFirst
+            var order = query.OldestFirst ? "created_at_utc, case_id" : query.MostUrgentFirst
                 ? """
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL, risk_score DESC,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id
                   """
                 : "updated_at_utc DESC, case_id";
-            if (!string.IsNullOrWhiteSpace(query.Search))
+            if (!string.IsNullOrWhiteSpace(query.Search) && !query.OldestFirst)
             {
                 // "files.example" is also a part of "other-files.example", which is another site
                 order = $"EXISTS (SELECT 1 FROM case_values v WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Indicator} AND value = {Bind(query.Search.Trim().ToLowerInvariant())}) DESC, {order}";
@@ -1249,7 +1259,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        {matchedFile},
                        json_extract(payload_json, '$.resolution.closedAtUtc'),
                        json_extract(payload_json, '$.resolution.closedBy'),
-                       json_extract(payload_json, '$.resolution.verdict')
+                       json_extract(payload_json, '$.resolution.verdict'),
+                       json_extract(payload_json, '$.triagedAtUtc')
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1280,7 +1291,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
                     ClosedAtUtc = reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
                     ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19),
-                    VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20))
+                    VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20)),
+                    TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)
                 });
             }
         }

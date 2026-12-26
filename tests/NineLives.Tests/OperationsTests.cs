@@ -422,6 +422,7 @@ public sealed class OperationsTests : IDisposable
         last = third.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single();
         using var fourth = await client.GetAsync($"/api/v1/audit/export/cef?afterSequenceId={last}");
         Assert.Equal((1, 0), (await LinesAsync(third), await LinesAsync(fourth)));
+        Assert.Equal(last, fourth.Headers.GetValues("X-NineLives-Last-Sequence-Id").Single());
         Assert.Equal(2, (await store.GetAuditEntriesAsync(5000, 0)).Count(e => e.Action == "audit.export"));
 
         // The file for auditors holds everything in order, and ends with the entry for its own export

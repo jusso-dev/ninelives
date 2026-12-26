@@ -84,6 +84,16 @@ public sealed record CaseQuery(
     /// <summary>Only cases that something happened to since then, for whoever takes over the shift.</summary>
     public DateTimeOffset? ChangedSince { get; init; }
 
+    /// <summary>
+    /// In the order in which they were created. A new case is always at the end, and a change does not move one, so that
+    /// somebody who reads page by page misses none.
+    /// </summary>
+    public bool OldestFirst { get; init; }
+
+    public DateTimeOffset? CreatedAfter { get; init; }
+
+    public DateTimeOffset? CreatedBefore { get; init; }
+
     /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
     public bool IsExport { get; init; }
 
@@ -107,6 +117,9 @@ public sealed record CaseSummary(
     int RiskScore,
     int IndicatorCount)
 {
+    /// <summary>When the automated checks had finished. Until then, the verdict is Unknown because nobody knows yet.</summary>
+    public DateTimeOffset? TriagedAtUtc { get; init; }
+
     /// <summary>What a closed case turned out to be.</summary>
     public CaseClassification? Classification { get; init; }
 

@@ -91,6 +91,9 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### API
 
+- **`sort=created` reads the queue without missing a case,** and `createdAfter` and `createdBefore` choose a time, also for the table of a report. The reference has a [script](docs-site/reference/api.md#reading-the-queue-with-a-script). An unknown `sort` is refused.
+- **`triagedAtUtc` says when the automated checks of a case had finished,** also in the queue. The console shows that checks are running.
+- The answer to an upload has the `caseVerdict` when the file was added to a case. A file that is too large is `413` with the code `SampleTooLarge`, as the reference said, and no longer `400`.
 - **An incident that arrives again is recognised by its indicators,** also when its title or the order has changed. The answer says `existing`, and a chamber or comment that failed the first time is tried again. `detonationError` says why a chamber did not start, and `ignoredEntityCount` how many entities had no value. The [reference](docs-site/reference/api.md#the-body-of-an-incident) describes every field.
 - **When all chambers are in use, the answer is `503` with `Retry-After`** and the code `ChamberLimitReached`, no longer `400`. A chamber for a case that does not exist is refused with `404`. Use `CASE-ADHOC` for one without a case.
 - **An unknown severity is refused** when a case or an incident is created, as it was when one is changed.

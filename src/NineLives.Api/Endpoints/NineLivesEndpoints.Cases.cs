@@ -19,13 +19,14 @@ namespace NineLives.Api.Endpoints;
 /// <summary>Investigation cases, and the checks that feed them.</summary>
 public static partial class NineLivesEndpoints
 {
-    /// <summary>Complete cases can hold megabytes, so only one at a time is in memory while the answer is written.</summary>
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
-        AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours)
+        AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
+        string? createdAfter, string? createdBefore)
     {
         const int maxHours = 24 * 366;
-        return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ? null
+        return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ||
+            !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created") ? null
             : new CaseQuery(
                 Statuses: statuses,
                 AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal.Email : assignedTo,
@@ -36,12 +37,24 @@ public static partial class NineLivesEndpoints
                 MostUrgentFirst: string.Equals(sort, "urgent", StringComparison.OrdinalIgnoreCase))
             {
                 Classification = parsedClassification,
+                OldestFirst = string.Equals(sort, "created", StringComparison.OrdinalIgnoreCase),
+                CreatedAfter = after,
+                CreatedBefore = before,
                 ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, maxHours)) : null
             };
     }
 
-    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict or classification filter."));
+    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict, classification, sort or time. Write a time as 2026-12-31 or 2026-12-31T08:00:00Z."));
 
+    /// <summary>Without a time zone, it is in UTC, like every time in an answer.</summary>
+    private static bool TryParseTime(string? value, out DateTimeOffset? time)
+    {
+        // A time from an answer ends with "+00:00", and a plus sign in an address means a space
+        time = DateTimeOffset.TryParse(value?.Contains('T') == true ? value.Replace(' ', '+') : value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
+        return time is not null || string.IsNullOrWhiteSpace(value);
+    }
+
+    /// <summary>Complete cases can hold megabytes, so only one at a time is in memory while the answer is written.</summary>
     private static async IAsyncEnumerable<InvestigationCase> ReadCasesAsync(
         IReadOnlyList<CaseSummary> cases, IAuditAndCaseStore store, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -86,6 +99,8 @@ public static partial class NineLivesEndpoints
             string? sort,
             string? classification,
             int? changedWithinHours,
+            string? createdAfter,
+            string? createdBefore,
             int? limit,
             int? offset,
             CancellationToken ct) =>
@@ -95,7 +110,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours) is { } query
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0 }, ct))
                 : UnknownFilter();
         });
@@ -112,6 +127,8 @@ public static partial class NineLivesEndpoints
             string? sort,
             string? classification,
             int? changedWithinHours,
+            string? createdAfter,
+            string? createdBefore,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -119,7 +136,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours) is not { } query)
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore) is not { } query)
             {
                 return UnknownFilter();
             }
@@ -455,6 +472,10 @@ public static partial class NineLivesEndpoints
                 RequestBodyLimitMiddleware.Release(http); // Lookups can take a minute and no longer need the content
                 var result = await workflow.RecordSampleAsync(sample, principal!, http.GetClientIp(), ct);
                 return Results.Ok(result);
+            }
+            catch (SampleTooLargeException ex)
+            {
+                return Refuse(StatusCodes.Status413PayloadTooLarge, new ErrorResponse("SampleTooLarge", ex.Message));
             }
             catch (KeyNotFoundException ex)
             {

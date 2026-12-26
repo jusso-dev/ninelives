@@ -327,6 +327,11 @@ public sealed record StaticArtifactAnalysisResult(
     /// <summary>What the QR codes in a picture, a page or a PDF file say.</summary>
     public IReadOnlyList<string>? QrCodes { get; init; }
 
+    /// <summary>The verdict of the whole case, which can have worse evidence than this file. Only in the answer to an upload.</summary>
+    public ThreatVerdict? CaseVerdict { get; init; }
+
+    public int? CaseRiskScore { get; init; }
+
     /// <summary>The file itself, followed by everything attached to it, each as an artefact of its own.</summary>
     public IEnumerable<StaticArtifactAnalysisResult> WithAttachments() =>
         (Attachments ?? []).SelectMany(a => a.WithAttachments()).Prepend(this with { Attachments = null });
@@ -632,6 +637,8 @@ public sealed record StoreStatistics(
     long TerminatingChambers,
     long ActiveCases,
     long UnassignedCases);
+
+public sealed class SampleTooLargeException(string message) : InvalidOperationException(message);
 
 /// <summary>All chambers are in use. Unlike other refusals, this one passes.</summary>
 public sealed class ChamberLimitException(string message) : InvalidOperationException(message);

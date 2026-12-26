@@ -147,7 +147,7 @@ public sealed class DocumentedBehaviourTests
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entites":[]}""", "There is no field 'entites'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entities":[{"kind":"Url","properties":{"url":"https://a.example"}}]}""", "There is no field 'properties'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","browserProfile":"Safari"}""", "The field 'browserProfile' does not accept this value.")]
-    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedWithinHours, classification, limit, offset, q, sort, status, verdict.")]
+    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedWithinHours, classification, createdAfter, createdBefore, limit, offset, q, sort, status, verdict.")]
     [InlineData("GET", "/api/v1/cases/export.csv?severity=High", null, "There is no parameter 'severity'")]
     [InlineData("GET", "/api/v1/cases/queue?limit=ten", null, "The parameter 'limit' does not accept this value.")]
     [InlineData("GET", "/api/v1/cases/people?q=a", null, "There is no parameter 'q' at this address. It has none.")]
@@ -267,6 +267,63 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((false, "Low"), (first.Existing, first.Case.Severity));
         Assert.Equal((existing, existing), (second.Existing, second.Case.CaseId == first.Case.CaseId));
         Assert.Equal(links.Length == 0 ? 1 : 0, second.IgnoredEntityCount);
+    }
+
+    /// <summary>A script reads the queue page by page while analysts work, and one that asks again starts where it stopped.</summary>
+    [Fact]
+    public async Task QueueInTheOrderOfCreation_IsReadWithoutAGap()
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var ids = new List<string>();
+        for (var i = 0; i < 7; i++)
+        {
+            ids.Add((await CreateAsync(soar, new CreateCaseRequest($"Case {i}", "text", null, null, RunCyberbro: false))).CaseId);
+        }
+
+        async Task<List<CaseSummary>> PageAsync(string address) => [.. (await soar.GetFromJsonAsync($"/api/v1/cases/queue?{address}", NineLivesJsonContext.Default.CaseQueueResponse))!.Cases];
+        var read = new List<string>();
+        for (var offset = 0; offset < 9; offset += 3)
+        {
+            read.AddRange((await PageAsync($"status=all&sort=created&limit=3&offset={offset}")).Select(c => c.CaseId));
+            using var changed = await soar.PatchAsJsonAsync($"/api/v1/cases/{ids[5]}", new UpdateCaseRequest(Comment: "Seen"), NineLivesJsonContext.Default.UpdateCaseRequest);
+        }
+
+        var fourth = (await PageAsync("sort=created"))[3];
+        var later = await PageAsync($"sort=created&createdAfter={fourth.CreatedAtUtc:O}");
+        using var unknown = await soar.GetAsync("/api/v1/cases/queue?sort=oldest");
+
+        Assert.Equal(ids, read);
+        Assert.Equal(ids[4..], later.Select(c => c.CaseId));
+        Assert.Empty(await PageAsync("createdBefore=2020-01-01"));
+        Assert.NotNull(fourth.TriagedAtUtc);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+    }
+
+    /// <summary>The verdict of a harmless file must not read as that of the case to which it was added.</summary>
+    [Fact]
+    public async Task HarmlessFileInACase_ComesWithTheVerdictOfTheCase()
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector { Verdict = ThreatVerdict.Malicious } };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var id = (await CreateAsync(analyst, new CreateCaseRequest("a", null, "https://garden-club.org/a", null, RunCyberbro: false))).CaseId;
+
+        using var upload = await analyst.PostAsync($"/api/v1/artifacts/analyze?fileName=a.txt&caseId={id}", new ByteArrayContent("Hello"u8.ToArray()) { Headers = { ContentType = new("application/octet-stream") } });
+        var result = (await upload.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!;
+
+        Assert.Equal((ThreatVerdict.Benign, ThreatVerdict.Malicious, 90), (result.Verdict, result.CaseVerdict, result.CaseRiskScore));
+    }
+
+    [Fact]
+    public async Task FileThatIsTooLarge_IsRefusedAsSuch()
+    {
+        using var factory = new ApiFactory(("Security:MaxSampleSizeBytes", "2000"));
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+
+        using var upload = await analyst.PostAsync("/api/v1/artifacts/analyze?fileName=a.txt", new ByteArrayContent(new byte[2001]) { Headers = { ContentType = new("application/octet-stream") } });
+
+        Assert.Equal((HttpStatusCode.RequestEntityTooLarge, "SampleTooLarge"), (upload.StatusCode, (await upload.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Error));
     }
 
     /// <summary>A client has to know whether to wait, to correct something or to give up.</summary>
