@@ -1,6 +1,6 @@
 # System & Azure Hosting Architecture
 
-NineLives supports two first-class deployment topologies sharing the exact same **six Zero-Trust boundaries (`TB-1` to `TB-6`)**:
+NineLives is delivered as a Docker Compose stack. It runs on a virtual machine in Azure or on a server of your own, with the same **six Zero-Trust boundaries (`TB-1` to `TB-6`)**:
 
 1. **Microsoft Azure Enterprise Hosting** (AKS or a virtual machine, Entra ID, Front Door / App Gateway WAF, Private Link, Key Vault, Azure Firewall, Kasm Workspaces CE / Isolated Detonation Subnet, Sentinel, Logic Apps, DCE/DCR).
 2. **Homelab / Self-Hosted Docker Compose Hosting** (Tailscale Serve `:8490` NineLives & `:8491` Kasm CE, BlakID Authentik SAML 2.0 IdP, Caddy 2 `forward_auth` edge, segmented `10.219.0.0/16` Docker bridge networks).
@@ -26,7 +26,18 @@ NineLives supports two first-class deployment topologies sharing the exact same 
 | **TB-6: SOAR & SIEM Plane** | **Microsoft Sentinel**, **Azure Logic Apps**, **Azure Monitor (DCE/DCR)**, **Log Analytics** | Logic Apps call NineLives with a scoped API key from Key Vault. Other clients can sign with HMAC-SHA256 instead (`TM-05`). NineLives posts sanitised Markdown comments (`TM-06`), STIX 2.1 TI, and tamper-evident `NineLivesAudit_CL` logs. |
 
 ::: warning Not on Azure Container Apps
-NineLives keeps its data in SQLite, which [does not work on a network file system](https://www.sqlite.org/wal.html). The only storage of Azure Container Apps that outlives a restart is Azure Files. Use a virtual machine with the production Compose stack, or AKS with one replica and a managed disk (`ReadWriteOnce`).
+NineLives keeps its data in SQLite, which [does not work on a network file system](https://www.sqlite.org/wal.html). The only storage of Azure Container Apps that outlives a restart is Azure Files. Use a virtual machine with the production Compose stack.
+:::
+
+::: details On AKS
+This repository has no manifests for Kubernetes, and nobody has tested NineLives on AKS. Whoever writes them needs to know:
+
+- **One replica,** with the strategy `Recreate`. Two instances on one database are not supported, and a rolling update would start a second one.
+- **A managed disk** (`ReadWriteOnce`) at `/data`, with `fsGroup: 1654`. `/tmp` is an `emptyDir`, and the root file system can be read-only.
+- **Security context:** `runAsUser: 1654`, `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`.
+- **Probes:** `/healthz` for liveness. `/readyz` for readiness also fails when somebody has changed the ledger, and the console is then unreachable for the investigation, so use it for an alert instead. Allow several minutes for the first start after an upgrade.
+- **Settings** are the environment variables in `docker-compose.yml`, those with secrets from a Kubernetes secret. Set `Security__TrustedProxyCidrs__0` to the network of the ingress controller.
+- **Cyberbro** has no authentication. A network policy has to let nobody but NineLives reach it.
 :::
 
 ## 2. Segmented Docker Networks (`10.219.0.0/16`)

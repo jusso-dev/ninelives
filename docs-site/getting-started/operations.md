@@ -227,6 +227,25 @@ curl -fsS https://soar.example.com/healthz
 
 The database is updated when the new version starts. To go back, set the previous version and restore the backup from step 1. Published images are `linux/amd64`; on other platforms, build with `docker compose up -d --build`.
 
+## Secrets from Azure Key Vault
+
+NineLives reads its settings from the environment and does not ask Key Vault itself. On a virtual machine with a managed identity that has the role **Key Vault Secrets User**, this script fetches them at each start, so that none of them is in `.env`. Names in Key Vault have hyphens instead of underscores:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /opt/ninelives
+az login --identity --only-show-errors > /dev/null
+for name in SECURITY_SESSION_ENCRYPTION_KEY_BASE64 SECURITY_METRICS_TOKEN SOAR_API_KEY_SECRET KASM_API_KEY KASM_API_KEY_SECRET; do
+  value="$(az keyvault secret show --vault-name kv-soc --name "${name//_/-}" --query value --output tsv)"
+  printf '%s=%s\n' "$name" "$value"
+done > /run/ninelives.env
+docker compose --env-file .env --env-file /run/ninelives.env up -d
+```
+
+`/run` is in memory. Docker still keeps the values with the container, so whoever is `root` on the host can read them.
+
 ## Rotating secrets
 
 | Secret | Effect |
