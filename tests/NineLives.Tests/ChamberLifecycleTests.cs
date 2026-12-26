@@ -503,7 +503,7 @@ public sealed class ChamberLifecycleTests
 
         var errors = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => Record.ExceptionAsync(() => Launch(service, Alice)))));
 
-        Assert.Equal((5, 15), (kasm.Live.Count, errors.Count(e => e?.Message.StartsWith("Maximum concurrent", StringComparison.Ordinal) == true)));
+        Assert.Equal((5, 15), (kasm.Live.Count, errors.Count(e => e?.Message.StartsWith("All 5 places are taken: ", StringComparison.Ordinal) == true)));
     }
 
     [Fact]

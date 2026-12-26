@@ -220,6 +220,9 @@ public interface INekoChamberOrchestrator
         AuditActor actor,
         CancellationToken ct = default);
 
+    /// <summary>Notes on the chamber and on its case that somebody has opened it, once for each person.</summary>
+    Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default);
+
     Task<DetonationChamber?> BurnChamberAsync(
         string chamberId,
         string reason,

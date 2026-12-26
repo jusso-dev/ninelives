@@ -251,7 +251,7 @@ public sealed class OrchestratorTests
                 profile: NekoBrowserProfile.TorBrowser,
                 ttlMinutes: 10,
                 actor: TestActor.Named("operator@corp.local")));
-        Assert.Contains("Maximum concurrent detonation chambers", quotaEx.Message);
+        Assert.Contains("places are taken: ", quotaEx.Message);
 
         // 4. Burn chamber1 explicitly
         var burned1 = await orchestrator.BurnChamberAsync(chamber1.ChamberId, "Analyst done", TestActor.Named("operator@corp.local"));

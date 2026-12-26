@@ -161,6 +161,9 @@ public sealed record AuditQueryResponse(
 /// <param name="CaseId">Only what is about this case, including its chambers and files, and not what merely mentions it.</param>
 public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100, DateTimeOffset? From = null, DateTimeOffset? Before = null, bool IsExport = false, string? CaseId = null)
 {
+    /// <summary>The same text with links as they were seen. The console shows them so that nobody can click on them.</summary>
+    public string? RefangedSearch { get; init; }
+
     public const int MaxExport = 50_000;
 }
 

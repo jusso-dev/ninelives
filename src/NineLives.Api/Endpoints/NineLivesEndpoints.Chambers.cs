@@ -89,12 +89,6 @@ public static partial class NineLivesEndpoints
                     actor: AuditActor.From(principal!, http.GetClientIp()),
                     ct: ct);
 
-                // Whoever goes on with the case sees that somebody has looked, and at what
-                await store.UpdateCaseAsync(
-                    request.CaseId,
-                    c => c.WithActivity(principal!.Email, target is null ? $"Started an isolated {chamber.BrowserProfile}" : $"Opened {iocExtractor.Defang(target)} in an isolated {chamber.BrowserProfile}"),
-                    CancellationToken.None);
-
                 return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber.WithoutAccessUrl());
             }
             catch (ArgumentException ex)
@@ -174,8 +168,9 @@ public static partial class NineLivesEndpoints
                 resourceType: "DetonationChamber",
                 resourceId: chamber.ChamberId,
                 outcome: "Success",
-                detailsJson: SerializeDetails("expiresAtUtc", tokenExpiry.ToString("O")),
+                detailsJson: SerializeDetails("expiresAtUtc", tokenExpiry.ToString("O"), "caseId", chamber.CaseId, "targetUrl", chamber.TargetUrl ?? string.Empty),
                 ct: ct);
+            await orchestrator.RecordOpeningAsync(chamber.ChamberId, AuditActor.From(principal, http.GetClientIp()), CancellationToken.None);
 
             var isKasmFragmentUrl = chamber.AccessUrl.Contains('#');
             var cleanAccessUrl = isKasmFragmentUrl || chamber.AccessUrl.EndsWith('/')
@@ -204,7 +199,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            var reason = NormalizeReason(request?.Reason, "Manual analyst burn");
+            var reason = NormalizeReason(request?.Reason, "Ended by hand");
 
             var burned = await orchestrator.BurnChamberAsync(chamberId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
             return burned is null

@@ -73,6 +73,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **The record of a chamber names who opened it, and not only who started it.** The history of the case has who started, opened, quarantined and burned it, also when it was started from Triage. The report no longer says that no link was opened when somebody has looked at one in a chamber.
+- **The ledger finds links as the console shows them** (`hxxps://a[.]example`), and links with an `&`.
 - **The overview says what others have changed in your cases,** for example when somebody gives you a case, takes one over or corrects your decision. An entry disappears when you open the case.
 - **A search for several words finds them in different places of a case,** for example a person and a word of the title, when nothing has them next to each other.
 - **A new page "Reports"** says what became of the cases of a month or any other period: how many were threats, how long it took, what the automated verdict was worth, and which rules raise false alarms. It can be printed, and it compares no people. `GET /api/v1/reports/period` has the same figures.

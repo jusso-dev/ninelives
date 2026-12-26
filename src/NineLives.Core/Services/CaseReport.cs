@@ -219,10 +219,22 @@ public static class CaseReport
             }
         }
 
-        measures.AddRange(c.Chambers.Where(b => b.Status != ChamberStatus.Failed).Select(b =>
-            $"{b.CreatedBy} looked at {(string.IsNullOrEmpty(b.TargetUrl) ? "a page" : CaseExplainer.Defang(b.TargetUrl))} in an isolated {b.BrowserProfile} on {Time(b.CreatedAtUtc)}."));
+        measures.AddRange(c.Chambers.Where(b => b.Status != ChamberStatus.Failed).Select(DescribeVisit));
         Heading(page, "What was done");
         WriteList(page, measures, $"Nothing was blocked or passed on from NineLives.{(withNotes ? " Measures elsewhere are in the history, if somebody noted them." : string.Empty)}");
+    }
+
+    /// <summary>To start a browser is not to look at the page, and it can be somebody else who does.</summary>
+    private static string DescribeVisit(DetonationChamber chamber)
+    {
+        var started = $"{chamber.CreatedBy} started an isolated {chamber.BrowserProfile}{(string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}")} on {Time(chamber.CreatedAtUtc)}";
+        var ended = chamber.BurnedAtUtc is { } end ? $" It ended on {Time(end)}." : string.Empty;
+        return chamber.OpenedBy switch
+        {
+            null => $"{started}.{ended}",
+            [] => $"{started}. Nobody opened it.{ended}",
+            var openings => $"{started}. Opened by {string.Join(" and by ", openings.Select(o => $"{o.Person} on {Time(o.AtUtc)}"))}.{ended}"
+        };
     }
 
     private static void WriteEvidence(StringBuilder page, InvestigationCase c)

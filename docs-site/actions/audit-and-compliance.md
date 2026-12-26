@@ -103,12 +103,12 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
 | **Chambers** | `chamber.launch` | `Success` / `Failed` | An isolated browser was started, with the address that it opened, or could not be started, with the reason. |
 | **Chambers** | `chamber.launch.blocked_ssrf` | `Denied` | A chamber was asked to open an address inside a network. |
-| **Chambers** | `chamber.access_token.issued` | `Success` | Short-lived AES-256-GCM chamber token minted (`Open Chamber`). |
+| **Chambers** | `chamber.access_token.issued` | `Success` | Somebody has opened a chamber (`Open Chamber`), with its case and its link. |
 | **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
 | **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |
 | **Quarantine** | `chamber.quarantine` | `Success` / `Degraded` | `PlatformAdmin` quarantined a workspace (`chambers:quarantine`). Written when access is locked. A second entry says when Kasm or Docker has ended the session as well, or did not confirm the hold. |
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
-| **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it, and `requestedBy` who asked for the end, also when the reaper had to finish it. |
+| **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it, and `requestedBy` who asked for the end, also when the reaper had to finish it. When it was quarantined, `quarantinedBy` and `quarantineReason` say who wanted to keep it and why. |
 | **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
 | **Audit** | `audit.chain.broken` | `Failed` | NineLives noticed that the ledger was changed by something else, with the reason. Recorded once for each reason until the next start. |
 | **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |

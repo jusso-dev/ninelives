@@ -243,7 +243,7 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((second.Case.CaseId, 0, 1), (last.Case.CaseId, retried.Case.Chambers.Count, last.Case.Chambers.Count));
         Assert.Equal((second.DetonationError, null), (retried.DetonationError, last.DetonationError));
         Assert.Equal((1, null), (first.Case.Chambers.Count, first.DetonationError));
-        Assert.Contains("Maximum concurrent detonation chambers (1)", second.DetonationError);
+        Assert.Contains("All 1 places are taken: ", second.DetonationError);
         Assert.Contains(second.Case.Activity!, a => a.Summary == "The isolated browser was not started" && a.Comment == second.DetonationError);
         Assert.Contains(await EntriesAsync(factory, "chamber.launch", expected: 2), e => e.Outcome == "Failed" && e.DetailsJson.Contains(second.Case.CaseId) && e.DetailsJson.Contains("https://1.1.1.1/"));
     }
@@ -611,6 +611,60 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(opened is null ? [] : [opened], inspector.Asked);
     }
 
+    /// <summary>The one who starts a browser is not always the one who looks, and a report must not name the wrong person.</summary>
+    [Fact]
+    public async Task Case_SaysWhoStartedOpenedAndBurnedAChamber()
+    {
+        using var factory = new ApiFactory();
+        using var ana = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+        using var otto = await SignInAsync(factory, NineLivesRoles.DetonationOperator, "otto@contoso.example");
+        var created = await CreateAsync(ana, new CreateCaseRequest("a", "hxxps://1[.]1[.]1[.]1/login?a=1&b=2", null, null) { RunCyberbro = false, RunPhishingInspection = false });
+        using var launch = await ana.PostAsJsonAsync(
+            "/api/v1/chambers/launch", new LaunchChamberRequest(created.CaseId, "hxxps://1[.]1[.]1[.]1/login?a=1&b=2", null, NekoBrowserProfile.Firefox, 10), NineLivesJsonContext.Default.LaunchChamberRequest);
+        var id = (await launch.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.ChamberId;
+        async Task<string> ReportAsync() => await ana.GetStringAsync($"/api/v1/cases/{created.CaseId}/export/report");
+        var before = await ReportAsync();
+        foreach (var path in new[] { "token", "token", "burn" })
+        {
+            using var done = await otto.PostAsync($"/api/v1/chambers/{id}/{path}", null);
+            Assert.True(done.IsSuccessStatusCode);
+        }
+
+        const string browser = "an isolated Firefox with hxxps://1[.]1[.]1[.]1/login?a=1&b=2";
+        var stored = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(created.CaseId))!;
+        Assert.Equal(
+            [("ana@contoso.example", $"Started {browser}"), ("otto@contoso.example", $"Opened {browser}"), ("otto@contoso.example", $"Burned {browser}")],
+            stored.Activity!.Where(a => a.Summary.Contains("isolated")).Select(a => (a.Actor, a.Summary)));
+        Assert.Contains("The link was not opened.", before);
+        Assert.Contains("Nobody opened it.", before);
+        var after = await ReportAsync();
+        Assert.DoesNotContain("The link was not opened.", after);
+        Assert.Contains("Opened by otto@contoso.example on ", after);
+
+        // In the console it is copied without a link that works, and with an "&" that the ledger writes in another way
+        foreach (var typed in new[] { "hxxps://1[.]1[.]1[.]1/login?a=1&b=2", "https://1.1.1.1/login?a=1&b=2" })
+        {
+            var found = await ana.GetFromJsonAsync($"/api/v1/audit?q={Uri.EscapeDataString(typed)}", NineLivesJsonContext.Default.AuditQueryResponse);
+            Assert.Equal(["chamber.access_token.issued", "chamber.access_token.issued", "chamber.launch"], found!.Entries.Select(e => e.Action));
+        }
+    }
+
+    [Theory]
+    [InlineData("https://1.1.1.1/a https://1.1.1.1/b", "These are several links.")]
+    [InlineData("hxxps://1[.]1[.]1[.]1/a, hxxps://1[.]1[.]1[.]1/b", "These are several links.")]
+    [InlineData("https://bank.example@1.1.1.1/login", "Without it, the link leads to hxxps://1[.]1[.]1[.]1/login")]
+    public async Task ChamberForALinkThatIsNotOne_SaysWhatToDo(string target, string expected)
+    {
+        using var factory = new ApiFactory();
+        using var ana = await SignInAsync(factory, NineLivesRoles.DetonationOperator);
+
+        using var refused = await ana.PostAsJsonAsync(
+            "/api/v1/chambers/launch", new LaunchChamberRequest(DetonationChamber.WithoutCase, target, null, NekoBrowserProfile.Firefox, 10), NineLivesJsonContext.Default.LaunchChamberRequest);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains(expected, (await refused.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Message);
+    }
+
     /// <summary>The console shows links in a form that nobody can click, and that is what an analyst copies.</summary>
     [Fact]
     public async Task ChamberForACopiedLink_OpensItAndIsPartOfTheHistory()
@@ -625,7 +679,7 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal("https://1.1.1.1/login", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.TargetUrl);
         var stored = await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(created.CaseId);
-        Assert.Contains(stored!.Activity!, a => a is { Actor: "ana@contoso.example", Summary: "Opened hxxps://1[.]1[.]1[.]1/login in an isolated Firefox" });
+        Assert.Contains(stored!.Activity!, a => a is { Actor: "ana@contoso.example", Summary: "Started an isolated Firefox with hxxps://1[.]1[.]1[.]1/login" });
     }
 
     [Fact]
@@ -640,7 +694,7 @@ public sealed class DocumentedBehaviourTests
         var stored = await analyst.GetFromJsonAsync($"/api/v1/cases/{created.CaseId}", NineLivesJsonContext.Default.InvestigationCase);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        Assert.Contains("SSRF", created.DetonationError);
+        Assert.Contains("This link is not opened.", created.DetonationError);
         Assert.Null(stored!.DetonationError);
         Assert.Contains(stored.Activity!, a => a.Comment == created.DetonationError);
     }
@@ -758,11 +812,11 @@ public sealed class DocumentedBehaviourTests
         }
     }
 
-    private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role)
+    private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role, string email = "ana@contoso.example")
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         using var response = await client.PostAsJsonAsync(
-            "/api/v1/auth/dev-login", new DevLoginRequest("ana@contoso.example", null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
+            "/api/v1/auth/dev-login", new DevLoginRequest(email, null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
         return client;
     }

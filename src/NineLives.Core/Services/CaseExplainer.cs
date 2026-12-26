@@ -115,9 +115,11 @@ public static partial class CaseExplainer
             .Select(t => $"Only the first {t.Value} indicators of the type {TypeName(t.Key)} are kept."));
         var inspections = investigationCase.PhishingInspections;
         var links = investigationCase.ExtractedIocs.Count(i => i.Type == IocType.Url);
-        if (links > inspections.Count)
+        var checkedLinks = inspections.Select(i => i.OriginalUrl).ToHashSet(IndicatorComparer.Instance);
+        var opened = inspections.Count + investigationCase.Chambers.Where(c => c.OpenedBy is { Count: > 0 } && !string.IsNullOrEmpty(c.TargetUrl)).Select(c => c.TargetUrl!).Where(u => !checkedLinks.Contains(u)).Distinct(IndicatorComparer.Instance).Count();
+        if (links > opened)
         {
-            gaps.Add(links == 1 ? "The link was not opened." : inspections.Count == 0 ? $"None of the {links} links was opened." : $"{links - inspections.Count} of {links} links were not opened.");
+            gaps.Add(links == 1 ? "The link was not opened." : opened == 0 ? $"None of the {links} links was opened." : $"{links - opened} of {links} links were not opened.");
         }
 
         if (inspections.Count(i => i.HttpStatusCode == 0) is > 0 and var unreachable)

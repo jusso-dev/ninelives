@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
@@ -17,7 +18,7 @@ public sealed record UpstreamSession(string Id, string? ChamberId = null, DateTi
 /// locked before the product is asked to hold or end one. So a product that does not answer, or a restart in between, never
 /// leaves a session that nobody knows of, or one that is still open to others.
 /// </summary>
-public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard ssrfGuard, ILogger logger) : INekoChamberOrchestrator, IDisposable
+public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard ssrfGuard, ILogger logger) : INekoChamberOrchestrator, IDisposable
 {
     // For the calls before and after the wait, each of which has its own time limit
     private static readonly TimeSpan LaunchGrace = TimeSpan.FromMinutes(3);
@@ -116,6 +117,11 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(caseId);
+        if (targetUrl is not null && HasSecondLink().IsMatch(targetUrl))
+        {
+            throw new InvalidOperationException("These are several links. Enter one of them.");
+        }
+
         if (targetUrl is not null && targetUrl.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
         {
             throw new ArgumentException("Target URL must not contain CR, LF, or NUL control characters.", nameof(targetUrl));
@@ -146,7 +152,10 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             Status: ChamberStatus.Provisioning,
             CreatedBy: actor.Name,
             CreatedAtUtc: createdAtUtc,
-            ExpiresAtUtc: createdAtUtc.AddMinutes(Math.Clamp(ttlMinutes ?? Math.Clamp(Limits.DefaultMinutes, 1, maxMinutes), 1, maxMinutes)));
+            ExpiresAtUtc: createdAtUtc.AddMinutes(Math.Clamp(ttlMinutes ?? Math.Clamp(Limits.DefaultMinutes, 1, maxMinutes), 1, maxMinutes)))
+        {
+            OpenedBy = []
+        };
 
         // Whoever burns or holds this chamber meanwhile waits until the product has said which session it is
         using (await _transitions.AcquireAsync(chamber.ChamberId, ct).ConfigureAwait(false))
@@ -176,7 +185,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             chamber = await FinishLaunchAsync(chamber, actor, ct).ConfigureAwait(false);
         }
 
-        await ChamberCaseLink.SyncAsync(store, chamber, logger).ConfigureAwait(false);
+        await NoteAsync(chamber, actor, "Started").ConfigureAwait(false);
         try
         {
             await AuditAsync(actor, "chamber.launch", chamber, "Success", new()
@@ -242,7 +251,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             outcome: "Denied",
             detailsJson: AsJson(new() { ["provider"] = Provider, ["caseId"] = caseId, ["targetUrl"] = targetUrl, ["reason"] = target.Reason ?? "Blocked by SSRF policy" }),
             ct: ct).ConfigureAwait(false);
-        throw new InvalidOperationException($"Target URL rejected by SSRF guard: {target.Reason ?? "Disallowed target"}");
+        throw new InvalidOperationException($"This link is not opened. {target.Reason ?? "It leads to a disallowed target."}");
     }
 
     private async Task<DetonationChamber> StoreWithinLimitAsync(DetonationChamber chamber, CancellationToken ct)
@@ -254,7 +263,8 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             var limit = Math.Max(1, Limits.MaxConcurrent);
             if (active.Count >= limit)
             {
-                throw new ChamberLimitException($"Maximum concurrent detonation chambers ({limit}) reached. Burn an existing chamber before launching another.");
+                var who = string.Join(", ", active.CountBy(c => c.CreatedBy, StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Value).Select(p => $"{p.Key} has {p.Value.ToString(CultureInfo.InvariantCulture)}"));
+                throw new ChamberLimitException($"All {limit.ToString(CultureInfo.InvariantCulture)} places are taken: {who}. The next one ends at {active.Min(c => c.ExpiresAtUtc).UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC. Burn one, or ask whoever started it.");
             }
 
             chamber = Reserve(chamber, active);
@@ -366,6 +376,26 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     private static bool IsSimulated(DetonationChamber chamber) =>
         chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) || chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Tells the case what a person has done with its chamber. What NineLives does by itself is no news.</summary>
+    private Task NoteAsync(DetonationChamber chamber, AuditActor actor, string verb, string? comment = null) =>
+        ChamberCaseLink.SyncAsync(store, chamber, logger, actor.IsSystem ? null : new CaseActivity(DateTimeOffset.UtcNow, actor.Name, $"{verb} {ChamberCaseLink.Describe(chamber)}", comment));
+
+    public async Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default)
+    {
+        using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
+        if (await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false) is not { } chamber || (chamber.OpenedBy ?? []).Any(o => o.Person.Equals(actor.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        chamber = chamber with { OpenedBy = [.. chamber.OpenedBy ?? [], new ChamberOpening(actor.Name, DateTimeOffset.UtcNow)] };
+        await store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
+        await NoteAsync(chamber, actor, "Opened").ConfigureAwait(false);
+    }
+
+    [GeneratedRegex(@"\s\S*://")]
+    private static partial Regex HasSecondLink();
+
     public Task<DetonationChamber?> BurnChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) => BurnAsync(chamberId, _ => reason, actor, ct);
 
     /// <param name="reasonOf">Null when the chamber, as it is now, should not be ended after all.</param>
@@ -412,11 +442,16 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         }
 
         var burned = chamber with { Status = ChamberStatus.Burned, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = effectiveReason, BurnedBy = chamber.BurnedBy ?? actor.Name };
-        await SaveAsync(burned).ConfigureAwait(false);
+        await store.SaveChamberAsync(burned, CancellationToken.None).ConfigureAwait(false);
+        await NoteAsync(burned, actor, "Burned").ConfigureAwait(false);
         await AuditAsync(actor, "chamber.burn", burned, "Success", new()
         {
             ["reason"] = effectiveReason,
             ["launchedBy"] = burned.CreatedBy,
+
+            // Somebody may have wanted to keep it
+            ["quarantinedBy"] = chamber.Status == ChamberStatus.Quarantined || chamber.HeldSecondsLeft is not null ? chamber.QuarantinedBy ?? string.Empty : string.Empty,
+            ["quarantineReason"] = chamber.Status == ChamberStatus.Quarantined || chamber.HeldSecondsLeft is not null ? chamber.QuarantineReason ?? string.Empty : string.Empty,
 
             // NineLives can have been stopped before, and then the reaper finishes what somebody has asked for
             ["requestedBy"] = burned.BurnedBy ?? actor.Name,
@@ -517,6 +552,11 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         }
 
         await SaveAsync(held).ConfigureAwait(false);
+        if (isNew)
+        {
+            await NoteAsync(held, actor, "Quarantined", effectiveReason).ConfigureAwait(false);
+        }
+
         if (isKnown)
         {
             return held;
@@ -568,7 +608,8 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             QuarantineReason = null,
             QuarantineWarning = null
         };
-        await SaveAsync(released).ConfigureAwait(false);
+        await store.SaveChamberAsync(released, CancellationToken.None).ConfigureAwait(false);
+        await NoteAsync(released, actor, "Released", effectiveReason).ConfigureAwait(false);
         await AuditAsync(actor, "chamber.quarantine.released", released, "Success", new() { ["reason"] = effectiveReason }).ConfigureAwait(false);
         logger.LogInformation("Released {Product} detonation chamber {ChamberId} from quarantine by {Actor}: {Reason}", Product, released.ChamberId, actor.Name, effectiveReason);
         return released;
@@ -781,6 +822,9 @@ public sealed class ChamberOrchestrators(ChamberOrchestrator current, ChamberOrc
 
     public async Task<DetonationChamber?> ReleaseChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) =>
         await (await FindAsync(chamberId, ct).ConfigureAwait(false)).ReleaseChamberAsync(chamberId, reason, actor, ct).ConfigureAwait(false);
+
+    public async Task RecordOpeningAsync(string chamberId, AuditActor actor, CancellationToken ct = default) =>
+        await (await FindAsync(chamberId, ct).ConfigureAwait(false)).RecordOpeningAsync(chamberId, actor, ct).ConfigureAwait(false);
 
     public Task<string?> GetRoomPasswordAsync(DetonationChamber chamber, CancellationToken ct = default) =>
         (other.Owns(chamber) ? other : current).GetRoomPasswordAsync(chamber, ct);

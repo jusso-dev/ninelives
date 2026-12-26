@@ -493,8 +493,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             // The details name what an entry is about, for example the case of a chamber. The time is as the console shows it.
-            filters.Add("instr(lower(replace(substr(timestamp_utc, 1, 19), 'T', ' ') || ' ' || actor || ' ' || actor_role || ' ' || source_ip || ' ' || action || ' ' || resource_type || ':' || resource_id || ' ' || outcome || ' ' || details_json), $term)");
-            parameters.Add(new SqliteParameter("$term", query.Search.Trim().ToLowerInvariant()));
+            // In the details, a "&" is written as "\u0026", and so are letters that are not English, in capitals and small.
+            string[] typed = [query.Search.Trim(), query.RefangedSearch?.Trim() ?? string.Empty];
+            var terms = typed.Where(t => t.Length > 0).SelectMany(t => new[] { t, AsInJson(t), AsInJson(t.ToLowerInvariant()), AsInJson(t.ToUpperInvariant()) }).Select(t => t.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+            const string entry = "lower(replace(substr(timestamp_utc, 1, 19), 'T', ' ') || ' ' || actor || ' ' || actor_role || ' ' || source_ip || ' ' || action || ' ' || resource_type || ':' || resource_id || ' ' || outcome || ' ' || details_json)";
+            filters.Add($"({string.Join(" OR ", terms.Select((_, i) => $"instr({entry}, $term{i}) > 0"))})");
+            parameters.AddRange(terms.Select((term, i) => new SqliteParameter($"$term{i}", term)));
+            static string AsInJson(string text) => JsonEncodedText.Encode(text).ToString();
         }
 
         if (query.CaseId is { } caseId)

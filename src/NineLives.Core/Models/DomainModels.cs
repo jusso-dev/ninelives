@@ -459,6 +459,9 @@ public sealed record CyberbroAnalysisReport(
     }
 }
 
+/// <summary>Somebody got the access to a chamber.</summary>
+public sealed record ChamberOpening(string Person, DateTimeOffset AtUtc);
+
 public sealed record DetonationChamber(
     string ChamberId,
     string CaseId,
@@ -493,6 +496,12 @@ public sealed record DetonationChamber(
 
     /// <summary>Stands for a case when somebody only wants to look at a page.</summary>
     public const string WithoutCase = "CASE-ADHOC";
+
+    /// <summary>
+    /// Who has opened it, and when for the first time. That can be somebody else than who started it, and nobody. Null when
+    /// a version of NineLives started it that did not store this.
+    /// </summary>
+    public IReadOnlyList<ChamberOpening>? OpenedBy { get; init; }
 
     /// <summary>Who has asked for the end. The session can end later, and somebody else can have finished it.</summary>
     public string? BurnedBy { get; init; }

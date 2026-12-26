@@ -16,6 +16,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             IAuditAndCaseStore store,
             IAuditHashChain hashChain,
+            IIocExtractor iocExtractor,
             int? limit,
             long? afterSequenceId,
             string? q,
@@ -43,7 +44,7 @@ public static partial class NineLivesEndpoints
             // Reading the ledger page by page, oldest first, or the newest that match
             var (entries, matching) = afterSequenceId is not null
                 ? (await store.GetAuditEntriesAsync(count, afterSequenceId, ct), 0)
-                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count, first, end), ct);
+                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count, first, end) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
 
             // Everything is read again only every 15 minutes, but nobody should see an altered entry that is called valid
             var health = entries.Any(e => !hashChain.IsUnchanged(e))
@@ -67,7 +68,7 @@ public static partial class NineLivesEndpoints
         });
 
         // For an auditor or a manager: who did what in this month
-        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, string? q, string? outcome, string? from, string? before, CancellationToken ct) =>
+        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, IIocExtractor iocExtractor, string? q, string? outcome, string? from, string? before, CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AuditExport))
             {
@@ -79,7 +80,7 @@ public static partial class NineLivesEndpoints
                 return UnknownTime();
             }
 
-            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, From: first, Before: end, IsExport: true), ct);
+            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, From: first, Before: end, IsExport: true) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
             if (matching > entries.Count)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{matching} entries match, and a table can have {AuditQuery.MaxExport}. Choose a shorter time."));

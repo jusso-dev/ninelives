@@ -47,7 +47,7 @@ Need to bind a chamber to a specific `CaseId`, pre-load a `TargetUrl`, or set a 
 1. Enter **Case Reference** (default `CASE-ADHOC`, or paste a real `CASE-...` ID).
 2. Optionally enter **Target URL**, also a defanged one (validated against `ISsrfGuard` and stripped of control/newline characters to prevent env-var injection `TM-03`).
 3. Choose **Profile** (`Firefox`, `Chromium`, `TorBrowser`) and **TTL (min)** (`1–60`, clamped to `Kasm:MaxTtlMinutes`).
-4. Click **Provision** (`POST /api/v1/chambers/launch`). NineLives auto-discovers enabled Kasm CE images via `POST /api/public/get_images`, requests a new session via `POST /api/public/request_kasm`, polls `POST /api/public/get_kasm_status` until `operational_status == running`, checks `MaxConcurrentChambers` (default `5` to align with Kasm CE), and appends `chamber.launch` to the audit ledger. The history of the case names who opened which link.
+4. Click **Provision** (`POST /api/v1/chambers/launch`). NineLives auto-discovers enabled Kasm CE images via `POST /api/public/get_images`, requests a new session via `POST /api/public/request_kasm`, polls `POST /api/public/get_kasm_status` until `operational_status == running`, checks `MaxConcurrentChambers` (default `5` to align with Kasm CE), and appends `chamber.launch` to the audit ledger. The history of the case names who started, opened and burned which browser. To start one is not to look at the page, so a report about the case says both.
 
 ## 3. Filtering, Live TTLs & Chamber Lifecycle States
 

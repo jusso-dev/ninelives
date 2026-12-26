@@ -62,7 +62,7 @@ public sealed class SsrfGuard : ISsrfGuard
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
-            return new SsrfValidationResult(false, "URLs containing embedded userinfo credentials are not permitted.", []);
+            return new SsrfValidationResult(false, $"What stands in front of the \"@\" only misleads its reader, and links with it are not opened. Without it, the link leads to {uri.Scheme.Replace("http", "hxxp", StringComparison.Ordinal)}://{uri.SafeHost().Replace(".", "[.]", StringComparison.Ordinal)}{uri.PathAndQuery}", []);
         }
 
         var rawHost = uri.DnsSafeHost;
