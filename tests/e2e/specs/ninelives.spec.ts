@@ -1335,7 +1335,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('3 open reports');
-    // The overview has one row for all who only reported it, and one for whoever wrote something
+    // The overview has one row for all who only reported it, and one for whoever wrote something. It shows the first six
+    // unassigned cases, so those of the other journeys get an owner.
+    const unassigned = await (await page.request.get('/api/v1/cases/queue?status=active&assignedTo=none&limit=200')).json();
+    for (const { caseId } of unassigned.cases.filter((c: { title: string }) => !c.title.includes('Your new plan'))) {
+      expect((await page.request.patch(`/api/v1/cases/${caseId}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { assignedTo: 'other.shift@contoso.com' } })).ok()).toBe(true);
+    }
     await openWorkspace(page, 'overviewView');
     await expect(page.getByTestId('attention-list').locator('li', { hasText: 'Your new plan' })).toHaveCount(2);
     await expect(page.getByTestId('attention-list')).toContainText('“I have entered my password!”');

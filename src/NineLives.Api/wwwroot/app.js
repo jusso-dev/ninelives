@@ -640,7 +640,26 @@
   }
 
   const INDICATORS_SHOWN = 100;
+  const INDICATORS_IN_OVERVIEW = 5;
   let allIndicatorsShownFor = null;
+
+  // What an analyst acts on comes first. A hash of the reported email itself helps nobody.
+  const INDICATOR_ORDER = ["Url", "Domain", "IpAddress", "Email", "Cve", "Sha256", "Sha1", "Md5"];
+  let indicatorOrder = null;
+
+  /** Bad ones first, then by type. A check does not move a row, so the order stays until the case is opened again. */
+  function orderIndicators(caseData, iocs, checksOf) {
+    if (indicatorOrder?.caseId !== caseData.caseId || indicatorOrder.positions.length !== iocs.length) {
+      const verdicts = ["Malicious", "Suspicious"];
+      const rank = (list, value) => (list.includes(value) ? list.indexOf(value) : list.length);
+      const ranks = iocs.map((ioc) => [rank(verdicts, checksOf(ioc).verdict), rank(INDICATOR_ORDER, ioc.type)]);
+      indicatorOrder = {
+        caseId: caseData.caseId,
+        positions: iocs.map((_, i) => i).sort((a, b) => ranks[a][0] - ranks[b][0] || ranks[a][1] - ranks[b][1] || a - b)
+      };
+    }
+    return indicatorOrder.positions;
+  }
 
   /** Finds what threat intelligence and the link inspections said about each indicator, strongest opinion first. */
   function indexChecks(caseData) {
@@ -704,7 +723,7 @@
     body.querySelector("[data-testid=verdict-reasons]")?.replaceWith(buildVerdictSection(updated));
     const list = body.querySelector("[data-testid=ioc-list]");
     const wasInList = list?.contains(document.activeElement) || document.activeElement === document.body;
-    list?.replaceWith(buildIocListElement(updated, updated.extractedIocs || []));
+    list?.replaceWith(buildIocListElement(updated, updated.extractedIocs || [], "inOverview" in list.dataset));
     if (wasInList) el(buttonId)?.focus();
   }
 
@@ -719,7 +738,7 @@
     el("standaloneLaunchBtn").focus({ preventScroll: true });
   }
 
-  function buildIocListElement(caseData, iocs) {
+  function buildIocListElement(caseData, iocs, inOverview = false) {
     if (!iocs.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
@@ -732,9 +751,12 @@
     list.dataset.testid = "ioc-list";
     const canUpdate = hasPerm("cases:update");
     const checksOf = indexChecks(caseData);
+    const positions = orderIndicators(caseData, iocs, checksOf);
     // A proxy log can contain thousands, which would take the browser seconds to lay out on every change
-    const shown = allIndicatorsShownFor === caseData.caseId ? iocs : iocs.slice(0, INDICATORS_SHOWN);
-    for (const [index, ioc] of shown.entries()) {
+    const shown = inOverview ? positions.slice(0, INDICATORS_IN_OVERVIEW) : allIndicatorsShownFor === caseData.caseId ? positions : positions.slice(0, INDICATORS_SHOWN);
+    if (inOverview) list.dataset.inOverview = "";
+    for (const index of shown) {
+      const ioc = iocs[index];
       const row = document.createElement("div");
       row.className = "ioc-row";
       row.dataset.testid = "ioc-row";
@@ -744,9 +766,9 @@
 
       const left = document.createElement("div");
       left.className = "ioc-row-left";
-      const typeBadge = document.createElement("span");
-      typeBadge.className = "badge badge-info";
-      typeBadge.textContent = INDICATOR_LABELS[ioc.type] || ioc.type;
+      const type = document.createElement("span");
+      type.className = "ioc-type";
+      type.textContent = INDICATOR_LABELS[ioc.type] || ioc.type;
 
       const val = document.createElement("span");
       val.className = "ioc-value";
@@ -757,7 +779,7 @@
       if (checks.text) {
         text.appendChild(createParagraph(checks.text, "cell-sub"));
       }
-      left.append(typeBadge, text);
+      left.append(type, text);
       if (checks.verdict) rowActions.appendChild(renderVerdictBadge(checks.verdict));
 
       const copyBtn = document.createElement("button");
@@ -800,8 +822,13 @@
       button.className = "btn btn-secondary btn-sm";
       button.textContent = `Show All ${iocs.length} Indicators`;
       button.addEventListener("click", () => {
+        if (inOverview) {
+          el("caseDrawerTabs").querySelector("[data-testid=drawer-tab-indicators]").click();
+          el("caseDrawerBody").scrollTop = 0;
+          return;
+        }
         allIndicatorsShownFor = caseData.caseId;
-        showUpdatedCase(caseData, `copyIoc-${shown.length}`);
+        showUpdatedCase(caseData, `copyIoc-${positions[shown.length]}`);
       });
       list.appendChild(button);
     }
@@ -1387,13 +1414,18 @@
     const start = createButton("Draft Reply", "btn-secondary", async () => {
       try {
         const reply = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/reply`);
-        start.replaceWith(...createReply(caseData, reply));
-        section.querySelector("textarea").focus();
+        start.parentElement.replaceWith(...createReply(caseData, reply));
+        const message = section.querySelector("textarea");
+        message.setSelectionRange(0, 0);
+        message.focus();
       } catch (err) {
         showToast(`The reply could not be written: ${err.message}`, "danger");
       }
     });
-    section.appendChild(start);
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    actions.appendChild(start);
+    section.appendChild(actions);
     return [section];
   }
 
@@ -2248,8 +2280,8 @@
       checkbox.value = option.value;
       checkbox.disabled = Boolean(why);
       const type = document.createElement("span");
-      type.className = "badge badge-info";
-      type.textContent = option.type;
+      type.className = "ioc-type";
+      type.textContent = INDICATOR_LABELS[option.type] || option.type;
       const text = document.createElement("span");
       const value = document.createElement("span");
       value.className = "ioc-value";
@@ -2460,7 +2492,8 @@
       el("caseDrawerVerdict")?.replaceChildren();
       return;
     }
-    const facts = createFacts(`${caseData.severity || "Medium"} severity`, STATUS_LABELS[caseData.status] || caseData.status, caseData.assignedTo || "Unassigned", caseData.createdAtUtc && `Created ${formatMinute(caseData.createdAtUtc)}`);
+    const status = caseData.resolution ? `Closed as ${CLASSIFICATION_LABELS[caseData.resolution.classification].replace(/ \(.*/, "").toLowerCase()}` : STATUS_LABELS[caseData.status] || caseData.status;
+    const facts = createFacts(`${caseData.severity || "Medium"} severity`, status, caseData.assignedTo || "Unassigned", caseData.createdAtUtc && `Created ${formatMinute(caseData.createdAtUtc)}`);
     facts.classList.add("drawer-facts");
     el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskScore(caseData.riskScore, caseData.verdict), facts);
   }
@@ -2492,19 +2525,12 @@
       const grid = document.createElement("div");
       grid.className = "meta-grid";
       grid.append(
-        createMetaItem("Status", renderCaseStatusBadge(caseData.status)),
-        // Shown as editable fields above to anyone who can change them
-        ...(hasPerm("cases:update") && caseData.status !== "Closed" ? [] : [
-          createMetaItem("Assignee", caseData.assignedTo || "Unassigned"),
-          createMetaItem("Severity", caseData.severity || "Medium")
-        ]),
-        createMetaItem("Created By", caseData.createdBy || "—"),
-        createMetaItem("Created (UTC)", formatUtcTimestamp(caseData.createdAtUtc), true),
-        createMetaItem("Updated (UTC)", formatUtcTimestamp(caseData.updatedAtUtc), true)
+        createMetaItem("Created by", caseData.createdBy || "—"),
+        createMetaItem("Last change", formatUtcTimestamp(caseData.updatedAtUtc))
       );
       if (caseData.sentinelIncidentId) {
         grid.append(
-          createMetaItem("Sentinel Incident", `${caseData.sentinelIncidentId}${caseData.sentinelIncidentNumber ? ` (#${caseData.sentinelIncidentNumber})` : ""}`, true)
+          createMetaItem("Sentinel incident", `${caseData.sentinelIncidentId}${caseData.sentinelIncidentNumber ? ` (#${caseData.sentinelIncidentNumber})` : ""}`, true)
         );
       }
       metaSection.appendChild(grid);
@@ -2596,15 +2622,15 @@
       iocSection.className = "drawer-section";
       const iocHeading = document.createElement("h3");
       iocHeading.className = "drawer-section-title";
-      iocHeading.textContent = `Extracted Indicators (${iocs.length})`;
-      iocSection.append(iocHeading, buildIocListElement(caseData, iocs));
+      iocHeading.textContent = "Indicators";
+      iocSection.append(iocHeading, buildIocListElement(caseData, iocs, true));
       body.appendChild(iocSection);
     } else if (activeDrawerTab === "indicators") {
       const iocSection = document.createElement("section");
       iocSection.className = "drawer-section";
       const iocHeading = document.createElement("h3");
       iocHeading.className = "drawer-section-title";
-      iocHeading.textContent = `Extracted Indicators (${iocs.length})`;
+      iocHeading.textContent = `Indicators (${iocs.length})`;
       iocSection.append(iocHeading, buildIocListElement(caseData, iocs));
       if (iocs.some((ioc) => ioc.type === "Url") && !hasPerm("chambers:launch")) {
         iocSection.appendChild(createParagraph("To see a page as its visitors do, ask a colleague with the role DetonationOperator to open the link in an isolated browser.", "cell-sub"));
@@ -2628,7 +2654,7 @@
         chSection.className = "drawer-section";
         const chHeading = document.createElement("h3");
         chHeading.className = "drawer-section-title";
-        chHeading.textContent = `Linked Detonation Chambers (${chambers.length})`;
+        chHeading.textContent = `Detonation chambers (${chambers.length})`;
         chSection.appendChild(chHeading);
 
         const list = document.createElement("div");
@@ -2685,6 +2711,7 @@
     const isInAddress = CASE_PATH.exec(window.location.pathname)?.[1] === caseId;
     const tab = window.location.hash.slice(1);
     activeDrawerTab = isInAddress && CASE_TABS.includes(tab) ? tab : "overview";
+    indicatorOrder = null;
     showCaseInAddressBar(caseId);
     openDialog("caseDetailDrawer", "caseDrawerBackdrop", "caseDetailDrawer");
 

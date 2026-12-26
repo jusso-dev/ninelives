@@ -1254,7 +1254,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.MostUrgentFirst
                 ? """
-                  json_extract(payload_json, '$.assignedTo') IS NOT NULL, risk_score DESC,
+                  json_extract(payload_json, '$.assignedTo') IS NOT NULL, risk_score DESC, json_extract(payload_json, '$.reporter.message') IS NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id
                   """

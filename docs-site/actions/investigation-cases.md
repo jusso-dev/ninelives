@@ -29,7 +29,7 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 | **Download CSV** | `#exportCasesLink` | The cases that match the filters, up to 50,000, as a table for a spreadsheet: when each was created and closed, by whom, as what, and how many hours it took. For a monthly report, choose **All statuses** first. The ledger records who has downloaded one. |
 | **Row Click / Inspect Button** | `[data-testid="inspect-case-btn"]` | Clicking anywhere on a case row—or clicking **Inspect**—opens the slide-over **Case Inspector Drawer** and fetches the latest full dossier via `GET /api/v1/cases/{caseId}`. |
 
-Active cases are ordered by unassigned, highest risk, severity, then oldest, so an untouched case does not sink. Closed cases show the latest change first.
+Active cases are ordered by unassigned, highest risk, a message from the reporter, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first.
 
 ### Table Columns Explained
 - **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also looks at the senders and subjects of emails, and at who reported them, and shows the indicator, sender or file that it found. On a phone, the number is shown only in the open case.
@@ -46,7 +46,7 @@ The address bar shows a link to the open case (`/cases/{caseId}`), which you can
 
 Press **`Escape`**, click **Close** (`#caseDrawerCloseBtn`), or click the backdrop at any time to dismiss the drawer.
 
-The verdict and the risk score stay visible above the tabs.
+The verdict, the risk score, the severity, the status, the assignee and the time of creation stay visible above the tabs. A closed case says there as what it was closed.
 
 ### Tab 1: `Overview`
 Answers three questions in order: is this malicious, why, and what was not checked?
@@ -62,8 +62,9 @@ Answers three questions in order: is this malicious, why, and what was not check
   - **Also close other open reports of this email** appears in that form when several people have reported the same email. Each report is a case of its own. Those with exactly the same email and verdict on which nobody has worked are listed, and get the same classification and finding. The form also says how many more open reports have the same subject, for example because the reporter has written something with it. Look at these yourself.
   - **Reopen Case** returns a closed case to you.
   - If a colleague changed the case while you had it open, NineLives saves nothing, says who changed what, and shows the current case.
-- **Metadata Grid**: Severity & Status, Created By, Created (UTC), Updated (UTC), and (for Sentinel-originated cases) **Sentinel Incident ID & Incident Number**.
-- **Contextual Action Bar**:
+- **Details** has who created the case, the last change and, for a case from Sentinel, its incident. Severity, status, assignee and the time of creation are above the tabs.
+- **Indicators** shows the first five, malicious ones and links before hashes. The tab has all of them.
+- The buttons below **Details**:
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
   - **Export Report** *(all roles)*: Saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons for the verdict, what nobody has checked, who had contact, what was done, the evidence and the whole history with all notes. Read it before you pass it on, because it names people.
   - **Export Without Notes** *(all roles)*: The same report without the history and without anything that analysts have written, for readers outside the team.

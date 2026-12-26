@@ -359,12 +359,14 @@ public sealed class CaseLifecycleTests : IDisposable
         var high = await SeedAsync("high", risk: 80);
         await Store.UpdateCaseAsync(assigned, c => c with { AssignedTo = "ana@corp.local" });
         await Store.UpdateCaseAsync(low, c => c);
+        var written = await SeedAsync("written", risk: 10);
+        await Store.UpdateCaseAsync(written, c => c with { Severity = "Low", Reporter = new CaseReporter("Bo", true, "I have entered my password!") });
 
         var urgent = await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true));
         var recent = await Store.QueryCasesAsync(new CaseQuery());
 
-        Assert.Equal([high, low, assigned], urgent.Cases.Select(c => c.CaseId));
-        Assert.Equal([low, assigned, high], recent.Cases.Select(c => c.CaseId));
+        Assert.Equal([high, written, low, assigned], urgent.Cases.Select(c => c.CaseId));
+        Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 
     [Fact]

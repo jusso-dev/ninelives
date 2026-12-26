@@ -62,7 +62,7 @@ public sealed record UpdateCaseRequest(
 
 /// <summary>Filters for the case queue. Null means any.</summary>
 /// <param name="MostUrgentFirst">
-/// Orders by unassigned, then risk, then severity, then age, so an untouched case does not sink below ones being worked.
+/// Orders by unassigned, then risk, then whether the reporter waits for an answer, then severity, then age, so an untouched case does not sink below ones being worked.
 /// Otherwise the most recently updated case comes first.
 /// </param>
 public sealed record CaseQuery(

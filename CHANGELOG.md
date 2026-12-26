@@ -73,6 +73,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **What somebody writes with a report is shown in the queue** and at the top of the case. "I have entered my password!" was only under Activity before. The CSV has the reporter and the message, too.
 - **The result of a check says when a link or file is already known,** and names the case in which a colleague has confirmed it.
 - **A case drafts the reply to whoever reported the email.** It says what was found and what to do now, without anything internal. You can change it, then copy it or open it in your email app.
+- **Indicators are in the order in which they matter:** malicious ones first, then links and domains, and hashes last. The overview of a case shows five of them.
 - **A report can be exported without notes,** for readers outside the team.
 - **An email shows to whom it was sent,** in the case and in the report. The sender can write anybody there.
 - **The search of the cases finds notes, conclusions and the recipients of emails,** too.
