@@ -12,7 +12,7 @@ An existing database is read as it is. Going back to the version before was test
 - **`/metrics` needs an API key or a session with `audit:read`.** The Compose stack already required it. Elsewhere, give Prometheus a key, or set `Security__RequireAuthForMetrics=false` if nobody else can reach the port.
 - **Your threat intelligence keys now reach Cyberbro.** They had names that it does not read, so its engines answered without them or not at all. Its requests also go through the egress proxy now. `CYBERBRO_URLHAUS_API_KEY` is not used any more.
 - **The Kasm overlay publishes Kasm on `8443:8443`.** The old mapping `8443:443` did not reach it. NineLives also has to [trust the certificate of Kasm](docs-site/getting-started/quickstart.md#trusting-the-certificate-of-kasm).
-- **The development stack listens on this computer only.** It has a sign-in without a password.
+- **The development stack listens on this computer only.** It has a sign-in without a password. If you have ever started it on a network that others use, assume that they could use it as an administrator, through the ports 80 and 443.
 - **If you used the firewall commands from the architecture page, replace them.** They left the direct way out of a chamber open. Restoring a protected backup and running the Sentinel playbooks need a step that the documentation left out, too.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
 - **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.

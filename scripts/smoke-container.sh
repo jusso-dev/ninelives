@@ -182,8 +182,6 @@ expect_status "a chamber cannot redirect to the API" 502 "${VISIT[@]}" "$BASE/aw
 expect_status "a page of a chamber can be loaded again" 304 "${VISIT[@]}" "$BASE/unchanged"
 expect_status "cookies that a chamber has planted are removed" 431 -H "Host: localhost" -H "Cookie: planted=$(head -c 13000 /dev/zero | tr '\0' x)" "http://localhost:$PORT/"
 pass "a hostile chamber stays away from the console"
-docker run --rm -i "$CADDY_IMAGE" sh -c 'cat > /tmp/Caddyfile && caddy validate --adapter caddyfile --config /tmp/Caddyfile' <"$ROOT/deploy/caddy/Caddyfile.homelab" >/dev/null 2>&1 || fail "Caddyfile.homelab is not valid"
-pass "the Caddyfile for a homelab is valid"
 
 # --- Production egress proxy ----------------------------------------------------------------------------------
 docker create --name "$ID-squid" --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \

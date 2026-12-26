@@ -118,6 +118,10 @@ jobs:
             and .networks.frontend_net.ipam.config[0].subnet == "10.219.1.0/28"
           ' /tmp/compose.json
 
+          # Its sign-in needs no password, so nobody else may reach it
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile caddy config --format json |
+            jq -e '[.services[].ports[]?.host_ip] | length > 3 and all(. == "127.0.0.1")'
+
       - name: Validate reverse proxy configuration
         run: |
           image="$(awk '$1 == "image:" && $2 ~ /^caddy:/ { print $2 }' docker-compose.yml)"

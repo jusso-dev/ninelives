@@ -16,6 +16,13 @@
 # ==============================================================================
 
 services:
+  # Nothing here needs it, and it listens on every network. Whoever wants to try it adds "--profile caddy".
+  caddy:
+    profiles: [caddy]
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+
   ninelives-api:
     ports:
       - "127.0.0.1:8080:8080"
