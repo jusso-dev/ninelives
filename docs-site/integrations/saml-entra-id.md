@@ -31,6 +31,8 @@ For all production deployments, set **`Saml2__RequireMappedRole=true`**:
 
 ## 3. Configuring Microsoft Entra ID
 
+NineLives has to run already, with your domain in `.env` as the [quickstart](/getting-started/quickstart) shows. Nobody can sign in until step 4 is done.
+
 ### Step 1: Create the Enterprise Application
 1. Sign in to the [Microsoft Entra admin centre](https://entra.microsoft.com).
 2. Go to **Identity → Applications → Enterprise applications → New application**.
@@ -53,15 +55,15 @@ For all production deployments, set **`Saml2__RequireMappedRole=true`**:
    - `NineLives.SocViewer`
    - `NineLives.SocAnalyst`
    - `NineLives.DetonationOperator`
-   - `NineLives.SoarAutomation`
    - `NineLives.PlatformAdmin`
 3. Entra ID automatically emits assigned App Role values under `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`.
-4. Under **Enterprise applications → NineLives Cyber SOAR → Users and groups → Add user/group**, assign each security group or user to the corresponding App Role.
+4. Under **Enterprise applications → NineLives Cyber SOAR → Users and groups → Add user/group**, assign each security group or user to the corresponding App Role. Assigning groups needs Entra ID P1, and members of a group **inside** the assigned group are left out.
+5. Under **Properties**, set **Assignment required?** to **Yes**. Then Microsoft refuses everybody else before they reach NineLives.
 
 ### Step 3B: Configure Security Group Object GUID Claims (Alternative / Combined)
 1. Edit **Attributes & Claims**:
    - Ensure `Unique User Identifier (Name ID)` maps to `user.userprincipalname` or `user.mail`.
-   - Click **Add a group claim** → select **Groups assigned to the application** (avoids overage claims in large tenants) → Source attribute: **`Group ID`**.
+   - Click **Add a group claim** → select **Groups assigned to the application** → Source attribute: **`Group ID`**. With the other choices, Entra ID sends no groups at all for somebody who is in [more than 150](https://learn.microsoft.com/entra/identity/hybrid/connect/how-to-connect-fed-group-claims). With this one, only direct members of an assigned group count.
 2. Assign `SG-NineLives-PlatformAdmin`, `SG-NineLives-DetonationOperator`, `SG-NineLives-SocAnalyst`, and `SG-NineLives-SocViewer` to the Enterprise Application.
 
 ### Step 4: Pin the IdP Signing Certificate & Endpoints
@@ -97,6 +99,21 @@ services:
       Saml2__GroupToRoleMap__33333333-3333-3333-3333-333333333333: SocAnalyst
       Saml2__GroupToRoleMap__44444444-4444-4444-4444-444444444444: SocViewer
 ```
+
+### When somebody cannot sign in
+
+The page shows the person a reason. For you, there is more in the audit ledger under `saml.acs.rejected`, and in `docker logs ninelives-api`:
+
+| Reason | What to do |
+| :--- | :--- |
+| `… has no NineLives role. None of its groups and roles is mapped: …` | Assign the account or its group to an App Role in step 3A, or add one of the listed group IDs to `GroupToRoleMap`. |
+| `… has no NineLives role. Entra ID has left out its groups …` | Choose **Groups assigned to the application** in step 3B, or use App Roles. |
+| `… has no NineLives role. The identity provider sent no groups or roles for it.` | The account is not assigned to an App Role, or the group claim of step 3B is missing. |
+| `XMLDSig signature verification failed against all pinned trusted IdP certificates.` | Entra ID signs with another certificate than the one in `.env`. See [certificate rotation](#_4-zero-downtime-signing-certificate-rotation). |
+| `… AudienceRestriction does not match SP EntityId` | **Identifier** in step 2 and `SAML2_ENTITY_ID` have to be equal, to the letter. |
+| `… does not match AssertionConsumerServiceUrl` | The same for **Reply URL** and `SAML2_ACS_URL`. |
+| `… Issuer … does not match configured IdpEntityId` | Copy **Microsoft Entra Identifier** into `SAML2_IDP_ENTITY_ID`, with the slash at its end. |
+| `… not yet valid` or `… has expired` | The clock of this host is wrong. |
 
 ## 4. Zero-Downtime Signing Certificate Rotation
 

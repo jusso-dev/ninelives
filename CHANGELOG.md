@@ -90,7 +90,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - Every error of the API has the body `{ error, message, correlationId, caseId? }`. `caseId` names the case when it was stored before the launch of its chamber failed.
 - The ledger has new actions: `auth.permission.denied` and `auth.api_key.rejected`. `phishing.inspect.blocked_ssrf` is now also written for the links of a case, and for attacks in uploaded emails and Sentinel incidents. A link to your own intranet in an email is none.
 
-### Sign-out
+### Sign-in and sign-out
 
+- **The ledger names who was refused for want of a role,** with the groups that came along, so that an administrator can map one. It also says when Entra ID has left out the groups because there are more than 150. The [guide](docs-site/integrations/saml-entra-id.md#when-somebody-cannot-sign-in) lists the usual reasons and what to do.
 - **A sign-out at the identity provider now ends the NineLives session.** Register `https://<your-domain>/saml/slo` as its logout URL. Before, browsers did not send the cookie with that request, so nothing happened.
 - **After Sign Out, the console offers to sign out at the identity provider, too.** Otherwise the next person at a shared computer could continue with one click. Empty `SAML2_IDP_SLO_URL` if your provider only accepts signed requests.

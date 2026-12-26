@@ -337,7 +337,8 @@ public static partial class NineLivesEndpoints
         {
             var safeReason = Redactor.Sanitize(validation.Error ?? "SAML assertion validation failed");
             await AuditOpenEndpointAsync(
-                http, store, "saml.acs.rejected", "SAML2", "SamlAssertion", validation.AssertionId ?? "unknown", safeReason);
+                http, store, "saml.acs.rejected", "SAML2", "SamlAssertion", validation.AssertionId ?? "unknown",
+                validation.Detail is { } detail ? Redactor.Sanitize(detail, maxLength: 1000) : safeReason);
 
             return SignInRefused(http, safeReason);
         }

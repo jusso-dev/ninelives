@@ -612,7 +612,10 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         {
             if (opts.RequireMappedRole)
             {
-                return Fail("This account has no NineLives role. Ask an administrator to add it to a NineLives group.");
+                // The signature has been verified, so the name is true
+                return Fail(
+                    "This account has no NineLives role. Ask an administrator to add it to a NineLives group.",
+                    $"{nameId} has no NineLives role. {DescribeMissingRole(rawGroups, assertionEl)}");
             }
 
             var fallback = CanonicalizeRoleName(opts.DefaultRole) ?? NineLivesRoles.SocViewer;
@@ -657,9 +660,17 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         };
     }
 
-    private SamlAssertionValidationResult Fail(string reason)
+    /// <summary>With more than 150 groups, Entra ID leaves out all of them and says where to ask instead.</summary>
+    private static string DescribeMissingRole(List<string> groups, XElement assertionEl) =>
+        assertionEl.Descendants(SamlNamespace + "Attribute").Any(a => a.Attribute("Name")?.Value.Trim().EndsWith("/claims/groups.link", StringComparison.OrdinalIgnoreCase) == true)
+            ? "Entra ID has left out its groups, because there are more than 150. Choose \"Groups assigned to the application\" for the group claim, or use app roles."
+            : groups.Count == 0
+                ? "The identity provider sent no groups or roles for it."
+                : $"None of its groups and roles is mapped: {string.Join(", ", groups.Take(10))}{(groups.Count > 10 ? $" and {groups.Count - 10} others" : string.Empty)}";
+
+    private SamlAssertionValidationResult Fail(string reason, string? detail = null)
     {
-        SecurityLogMessages.SamlValidationFailed(_logger, Redactor.Sanitize(reason));
+        SecurityLogMessages.SamlValidationFailed(_logger, Redactor.Sanitize(detail ?? reason, maxLength: 1000));
         return new SamlAssertionValidationResult(
             IsValid: false,
             Error: reason,
@@ -670,7 +681,10 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             Email: null,
             RawGroups: [],
             MappedRoles: [],
-            NotOnOrAfterUtc: null);
+            NotOnOrAfterUtc: null)
+        {
+            Detail = detail
+        };
     }
 
     private List<X509Certificate2> LoadTrustedCertificates(IReadOnlyList<string> pemCertificates)

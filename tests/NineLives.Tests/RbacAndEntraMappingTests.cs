@@ -199,24 +199,23 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.Equal(resolvedPerms.Count, resolvedPerms.Distinct(StringComparer.Ordinal).Count());
     }
 
-    [Fact]
-    public void SamlEntraMapping_RequireMappedRoleTrue_FailsClosedForUnmappedUser()
+    /// <summary>The person learns whom to ask, and the administrator what to change.</summary>
+    [Theory]
+    [InlineData("http://schemas.microsoft.com/ws/2008/06/identity/claims/groups", "00000000-0000-0000-0000-000000000000",
+        "None of its groups and roles is mapped: 00000000-0000-0000-0000-000000000000")]
+    [InlineData("http://schemas.microsoft.com/claims/groups.link", "https://graph.windows.net/t/users/u/getMemberObjects",
+        "Entra ID has left out its groups, because there are more than 150. Choose \"Groups assigned to the application\" for the group claim, or use app roles.")]
+    [InlineData("http://schemas.microsoft.com/identity/claims/tenantid", "t", "The identity provider sent no groups or roles for it.")]
+    public void SamlEntraMapping_RequireMappedRoleTrue_FailsClosedForUnmappedUser(string attribute, string value, string why)
     {
         using var cert = CreateSelfSignedIdpCert();
         var sp = CreateSamlSp(cert, requireMappedRole: true);
-        var req = sp.CreateAuthnRequest();
 
-        var responseEl = BuildSignedSamlResponse(
-            cert,
-            req.RequestId,
-            attributeName: "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
-            claimValues: ["00000000-0000-0000-0000-000000000000", "UnrelatedGroup"]);
-
-        var result = sp.ValidateSamlResponse(EncodeBase64(responseEl));
+        var result = sp.ValidateSamlResponse(EncodeBase64(BuildSignedSamlResponse(cert, sp.CreateAuthnRequest().RequestId, attribute, [value])));
 
         Assert.False(result.IsValid);
-        Assert.NotNull(result.Error);
-        Assert.Contains("This account has no NineLives role", result.Error);
+        Assert.Equal("This account has no NineLives role. Ask an administrator to add it to a NineLives group.", result.Error);
+        Assert.Equal($"entra-user@contoso.com has no NineLives role. {why}", result.Detail);
     }
 
     [Fact]

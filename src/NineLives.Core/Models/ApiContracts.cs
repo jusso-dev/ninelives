@@ -202,6 +202,9 @@ public sealed record SamlAssertionValidationResult(
     public string? NameIdFormat { get; init; }
 
     public string? SessionIndex { get; init; }
+
+    /// <summary>What an administrator needs to know in addition to <see cref="Error"/>. Not for the person who signs in.</summary>
+    public string? Detail { get; init; }
 }
 
 /// <summary>The identity provider says that these sessions have ended.</summary>
