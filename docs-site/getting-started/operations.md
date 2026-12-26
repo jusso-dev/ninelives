@@ -153,12 +153,12 @@ umask 077
 cd /srv/backups
 file="ninelives-$(date +%Y%m%d).db"
 result=0
-docker exec ninelives-api /app/NineLives.Api --backup - > "$file" || result=$?
-if [ "$result" = 0 ]; then
-  find . -name 'ninelives-*.db' -mtime +30 -delete
-elif [ "$result" != 2 ]; then
-  rm "$file"
-fi
+docker exec ninelives-api /app/NineLives.Api --backup - > "$file.part" || result=$?
+case "$result" in
+  0) mv "$file.part" "$file"; find . -name 'ninelives-*.db' -mtime +30 -delete ;;
+  2) mv "$file.part" "$file" ;;
+  *) rm "$file.part" ;;
+esac
 exit "$result"
 ```
 
@@ -179,6 +179,8 @@ docker compose start ninelives-api
 ```
 
 A damaged backup is refused, one whose ledger was altered, and a restore while NineLives is running. Nothing changes then. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server. Otherwise the replaced database stays in the volume as `ninelives.db.before-restore-<time>`.
+
+Sessions that were ended since the backup stay ended. When the replaced database is damaged, NineLives cannot know them and says so. Then set a new `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`, after which everybody has to sign in again.
 
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
 

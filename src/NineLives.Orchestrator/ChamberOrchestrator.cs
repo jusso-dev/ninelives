@@ -366,11 +366,14 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     private static bool IsSimulated(DetonationChamber chamber) =>
         chamber.ContainerId.StartsWith("kasm-dryrun-", StringComparison.OrdinalIgnoreCase) || chamber.ContainerId.StartsWith("dryrun-", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<DetonationChamber?> BurnChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default)
+    public Task<DetonationChamber?> BurnChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) => BurnAsync(chamberId, _ => reason, actor, ct);
+
+    /// <param name="reasonOf">Null when the chamber, as it is now, should not be ended after all.</param>
+    private async Task<DetonationChamber?> BurnAsync(string chamberId, Func<DetonationChamber, string?> reasonOf, AuditActor actor, CancellationToken ct)
     {
         using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null || IsEnded(chamber))
+        if (chamber is null || IsEnded(chamber) || reasonOf(chamber) is not { } reason)
         {
             return chamber;
         }
@@ -575,8 +578,10 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     {
         var active = (await store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false)).Where(Owns).ToList();
         var now = DateTimeOffset.UtcNow;
-        var due = active.Select(chamber => (chamber, Reason: ReasonToEnd(chamber, now))).Where(d => d.Reason is not null).Select(d => (d.chamber, d.Reason!)).ToList();
-        var count = await EndAllAsync(due, ct).ConfigureAwait(false);
+        var due = active.Where(chamber => ReasonToEnd(chamber, now) is not null).ToList();
+
+        // While others take their time to end, an administrator can quarantine one that is on the list
+        var count = await EndAllAsync(due, chamber => ReasonToEnd(chamber, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
 
         // Somebody who is connected to one of these may still be able to go on
         await Parallel.ForEachAsync(
@@ -602,7 +607,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             }
         }
 
-        return count + await EndMissingAsync(active.Except(due.Select(d => d.chamber)).ToList(), now, ct).ConfigureAwait(false);
+        return count + await EndMissingAsync(active.Except(due).ToList(), now, ct).ConfigureAwait(false);
     }
 
     private static int SecondsLeft(DetonationChamber chamber) => (int)Math.Max(0, (chamber.ExpiresAtUtc - DateTimeOffset.UtcNow).TotalSeconds);
@@ -628,19 +633,21 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     };
 
     /// <summary>Several at once, so that one that hangs does not leave the others open.</summary>
-    private async Task<int> EndAllAsync(IEnumerable<(DetonationChamber Chamber, string Reason)> due, CancellationToken ct)
+    private async Task<int> EndAllAsync(IEnumerable<DetonationChamber> due, Func<DetonationChamber, string?> reasonOf, CancellationToken ct)
     {
         var count = 0;
         await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (item, token) =>
         {
             try
             {
-                await BurnChamberAsync(item.Chamber.ChamberId, item.Reason, AuditActor.System("chamber-reaper"), token).ConfigureAwait(false);
-                Interlocked.Increment(ref count);
+                if (await BurnAsync(item.ChamberId, reasonOf, AuditActor.System("chamber-reaper"), token).ConfigureAwait(false) is { } chamber && IsEnded(chamber))
+                {
+                    Interlocked.Increment(ref count);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogError(ex, "Failed to end {Product} chamber {ChamberId} (expires at {ExpiresAtUtc})", Product, item.Chamber.ChamberId, item.Chamber.ExpiresAtUtc);
+                logger.LogError(ex, "Failed to end {Product} chamber {ChamberId} (expires at {ExpiresAtUtc})", Product, item.ChamberId, item.ExpiresAtUtc);
             }
         }).ConfigureAwait(false);
         return count;
@@ -681,17 +688,17 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         var known = active.Select(c => c.ChamberId).ToHashSet(StringComparer.Ordinal);
         foreach (var leftover in sessions.Where(s => s.ExpiresAtUtc + LeftoverGrace < now && s.ChamberId is not null && !known.Contains(s.ChamberId)))
         {
-            await EndLeftoverAsync(leftover).ConfigureAwait(false);
+            await EndLeftoverAsync(leftover, now).ConfigureAwait(false);
         }
 
         var before = _missing;
         _missing = [.. missing.Select(c => c.ChamberId)];
-        var gone = new List<(DetonationChamber, string)>();
+        var gone = new List<DetonationChamber>();
         foreach (var chamber in missing.Where(c => before.Contains(c.ChamberId)))
         {
             if (await IsGoneAsync(chamber).ConfigureAwait(false))
             {
-                gone.Add((chamber, $"The session had already ended in {Product}"));
+                gone.Add(chamber);
                 continue;
             }
 
@@ -701,13 +708,20 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             break;
         }
 
-        return await EndAllAsync(gone, ct).ConfigureAwait(false);
+        return await EndAllAsync(gone, _ => $"The session had already ended in {Product}", ct).ConfigureAwait(false);
     }
 
     /// <summary>A session without a chamber, for example because the disk was full when it started.</summary>
-    private async Task EndLeftoverAsync(UpstreamSession session)
+    private async Task EndLeftoverAsync(UpstreamSession session, DateTimeOffset now)
     {
-        var chamber = await store.GetChamberAsync(session.ChamberId!).ConfigureAwait(false) ??
+        var stored = await store.GetChamberAsync(session.ChamberId!).ConfigureAwait(false);
+        if (stored is null && session.ExpiresAtUtc + LeftoverGrace + QuarantineHold + TimeSpan.FromMinutes(Limits.MaxMinutes) > now)
+        {
+            // It can belong to another NineLives, which may have quarantined it and released it afterwards
+            return;
+        }
+
+        var chamber = stored ??
             new DetonationChamber(session.ChamberId!, "unknown", session.Id, string.Empty, default, null, null, 0, 0, string.Empty, string.Empty, string.Empty, ChamberStatus.Burned, "unknown", default, session.ExpiresAtUtc!.Value);
         if (IsEnded(chamber) && await TryEndAsync(chamber with { ContainerId = session.Id }).ConfigureAwait(false))
         {

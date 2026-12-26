@@ -27,7 +27,7 @@ public sealed class ConnectionTests
     public async Task Answer_CountsAsWorkingUnlessTheServiceRefusesOrFails(HttpStatusCode status, string body, string? expected)
     {
         var monitor = new ConnectionMonitor(TimeProvider.System);
-        monitor.Failed(ConnectionMonitor.Defender, "before");
+        monitor.Failed(ConnectionMonitor.Defender, "graph.test", "before", isOutage: false);
         using var client = ClientFor(monitor, () => new HttpResponseMessage(status) { Content = new StringContent(body) });
 
         using var response = await client.GetAsync("https://graph.test/a");
@@ -62,8 +62,80 @@ public sealed class ConnectionTests
         var state = monitor.Get(ConnectionMonitor.Defender);
         Assert.Equal("No connection to kasm.test: Name does not resolve", state.Problem);
         Assert.NotNull(state.LastFailureUtc);
-        monitor.Succeeded(ConnectionMonitor.Defender);
+    }
+
+    /// <summary>A firewall that drops everything answers nothing at all, and the time limit of the client looks like a cancellation.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(60, false)]
+    public async Task ServerThatNeverAnswers_IsAProblem(int slowAfterSeconds, bool isProblem)
+    {
+        var monitor = new ConnectionMonitor(TimeProvider.System);
+        var handler = new ConnectionMonitorHandler(monitor, ConnectionMonitor.Kasm) { Slow = TimeSpan.FromSeconds(slowAfterSeconds), InnerHandler = new Silent() };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(50) };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAsync("https://kasm.test/"));
+
+        Assert.Equal(isProblem, monitor.Get(ConnectionMonitor.Kasm).Problem?.StartsWith("kasm.test did not answer within", StringComparison.Ordinal) ?? false);
+    }
+
+    /// <summary>Defender searches at one host and blocks at another, and only one of them can be refused.</summary>
+    [Fact]
+    public void HostThatWorks_SaysNothingAboutAnother()
+    {
+        var clock = new Clock();
+        var monitor = new ConnectionMonitor(clock);
+        monitor.Failed(ConnectionMonitor.Defender, "api.test", "refused", isOutage: false);
+        monitor.Succeeded(ConnectionMonitor.Defender, "graph.test");
+        monitor.Failed(ConnectionMonitor.Cyberbro, "cyberbro", "HTTP 502", isOutage: true);
+        Assert.Equal(("refused", "HTTP 502", null), (monitor.Get(ConnectionMonitor.Defender).Problem, monitor.Get(ConnectionMonitor.Cyberbro).Problem, monitor.Get(ConnectionMonitor.Kasm).Problem));
+        Assert.NotNull(monitor.Get(ConnectionMonitor.Defender).LastSuccessUtc);
+
+        // An outage that nobody has met again does not count for ever, but a permission does not come back by itself
+        clock.Now += TimeSpan.FromHours(2);
+        Assert.Equal(("refused", null), (monitor.Get(ConnectionMonitor.Defender).Problem, monitor.Get(ConnectionMonitor.Cyberbro).Problem));
+        monitor.Succeeded(ConnectionMonitor.Defender, "api.test");
         Assert.Null(monitor.Get(ConnectionMonitor.Defender).Problem);
+    }
+
+    /// <summary>One lost answer in the evening must not keep the alert going all night.</summary>
+    [Fact]
+    public async Task FailingConnection_IsTriedAgainWithoutAnybodyAsking()
+    {
+        var requests = 0;
+        var isBroken = true;
+        await using var factory = new ApiFactory(_ =>
+        {
+            requests++;
+            return isBroken ? new HttpResponseMessage(HttpStatusCode.BadGateway) : Json("{}");
+        }, new() { ["Cyberbro:Enabled"] = "true" });
+        var (monitor, checker) = (factory.Services.GetRequiredService<ConnectionMonitor>(), factory.Services.GetRequiredService<ConnectionChecker>());
+        using var watch = new ConnectionWatchService(monitor, checker, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<ConnectionWatchService>.Instance);
+
+        await watch.TryFailingAsync(CancellationToken.None);
+        Assert.Equal(0, requests);
+        await checker.CheckAsync(CancellationToken.None);
+        Assert.NotNull(monitor.Get(ConnectionMonitor.Cyberbro).Problem);
+        isBroken = false;
+        await watch.TryFailingAsync(CancellationToken.None);
+        await watch.TryFailingAsync(CancellationToken.None);
+
+        Assert.Equal((2, null), (requests, monitor.Get(ConnectionMonitor.Cyberbro).Problem));
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Silent : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException();
+        }
     }
 
     /// <summary>The token lists what was consented to, so the check needs no search and no block to find out.</summary>

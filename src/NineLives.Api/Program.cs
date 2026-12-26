@@ -211,6 +211,7 @@ builder.Services.AddSingleton<ICyberbroClient, CyberbroClient>();
 builder.Services.AddSingleton<AzureTokenProvider>();
 builder.Services.AddSingleton<ConnectionMonitor>();
 builder.Services.AddSingleton<ConnectionChecker>();
+builder.Services.AddHostedService<ConnectionWatchService>();
 builder.Services.AddSingleton<StartupWarnings>();
 builder.Services.AddSingleton<SettingsInForce>();
 builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
@@ -237,24 +238,23 @@ var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
 try
 {
     await store.InitializeAsync();
+    await store.AppendAuditAsync(
+        actor: "system",
+        actorRole: "PlatformAdmin",
+        authMethod: "Startup",
+        sourceIp: "127.0.0.1",
+        action: "platform.startup",
+        resourceType: "Service",
+        resourceId: "ninelives-api",
+        outcome: "Success",
+        detailsJson: $"{{\"isNativeAot\":{(!RuntimeFeature.IsDynamicCodeSupported).ToString().ToLowerInvariant()},\"runtime\":\"{Environment.Version}\"}}");
 }
 catch (Microsoft.Data.Sqlite.SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)
 {
-    StorageProblems.LogUnusableDatabase(app.Services.GetRequiredService<ILoggerFactory>(), app.Services.GetRequiredService<IOptions<StorageOptions>>().Value, problem);
+    StorageProblems.LogUnusableDatabase(app.Services.GetRequiredService<ILoggerFactory>(), app.Services.GetRequiredService<IOptions<StorageOptions>>().Value, problem, isPermission: ex.SqliteErrorCode is 8 or 14);
     await app.DisposeAsync();
     return 1;
 }
-
-await store.AppendAuditAsync(
-    actor: "system",
-    actorRole: "PlatformAdmin",
-    authMethod: "Startup",
-    sourceIp: "127.0.0.1",
-    action: "platform.startup",
-    resourceType: "Service",
-    resourceId: "ninelives-api",
-    outcome: "Success",
-    detailsJson: $"{{\"isNativeAot\":{(!RuntimeFeature.IsDynamicCodeSupported).ToString().ToLowerInvariant()},\"runtime\":\"{Environment.Version}\"}}");
 
 // Security-first middleware pipeline
 app.UseMiddleware<SecurityHeadersMiddleware>();

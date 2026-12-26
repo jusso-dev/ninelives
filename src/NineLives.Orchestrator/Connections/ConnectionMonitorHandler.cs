@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 
@@ -6,38 +7,51 @@ namespace NineLives.Orchestrator.Connections;
 /// <summary>Watches every request of one client. What a service refuses counts, but not that something does not exist in it.</summary>
 public sealed class ConnectionMonitorHandler(ConnectionMonitor monitor, string name) : DelegatingHandler
 {
+    /// <summary>
+    /// A time limit and somebody who does not want the answer any more look the same here: both cancel the request. Few
+    /// people wait this long and then leave, and a service that lets them wait has a problem as well.
+    /// </summary>
+    internal TimeSpan Slow { get; init; } = TimeSpan.FromSeconds(10);
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         // The client for Sentinel also gets the tokens, for Defender as well
         var isToken = request.RequestUri?.AbsolutePath.EndsWith("/oauth2/v2.0/token", StringComparison.Ordinal) == true || request.Headers.Contains("Metadata") || request.Headers.Contains("X-IDENTITY-HEADER");
         var connection = isToken ? ConnectionMonitor.Entra : name;
+        var host = request.RequestUri?.Host ?? string.Empty;
+        var started = Stopwatch.GetTimestamp();
         HttpResponseMessage response;
         try
         {
             response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (HttpRequestException ex)
         {
-            monitor.Failed(connection, ex is HttpRequestException ? $"No connection to {request.RequestUri?.Host}: {ex.GetBaseException().Message}" : $"{request.RequestUri?.Host} did not answer in time.");
+            monitor.Failed(connection, host, $"No connection to {host}: {ex.GetBaseException().Message}", isOutage: true);
+            throw;
+        }
+        catch (OperationCanceledException) when (Stopwatch.GetElapsedTime(started) >= Slow)
+        {
+            monitor.Failed(connection, host, $"{host} did not answer within {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} seconds.", isOutage: true);
             throw;
         }
 
         if (response.IsSuccessStatusCode)
         {
-            monitor.Succeeded(connection);
+            monitor.Succeeded(connection, host);
         }
         else if (isToken)
         {
             await response.Content.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
-            monitor.Failed(connection, DescribeRefusedToken(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false), response.StatusCode));
+            monitor.Failed(connection, host, DescribeRefusedToken(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false), response.StatusCode), isOutage: response.StatusCode >= HttpStatusCode.InternalServerError);
         }
         else if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.ProxyAuthenticationRequired or >= HttpStatusCode.InternalServerError)
         {
-            monitor.Failed(connection, $"{request.RequestUri?.Host} answered HTTP {(int)response.StatusCode}{(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? ", so a permission or key is missing or wrong" : string.Empty)}.");
+            monitor.Failed(connection, host, $"{host} answered HTTP {(int)response.StatusCode}{(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? ", so a permission or key is missing or wrong" : string.Empty)}.", isOutage: response.StatusCode >= HttpStatusCode.InternalServerError);
         }
         else if (response.StatusCode is not HttpStatusCode.TooManyRequests)
         {
-            monitor.Succeeded(connection);
+            monitor.Succeeded(connection, host);
         }
 
         return response;

@@ -55,7 +55,7 @@ public static class UnknownSettings
             if (!Names.TryGetValue(section.Key, out var names))
             {
                 // The environment has many variables of other programs, so only one that looks like a slip counts
-                if (section.GetChildren().Any() && Closest(section.Key, Names.Keys) is { } meant)
+                if (section.GetChildren().FirstOrDefault()?.Key is { } first && Closest(section.Key, Names.Keys) is { } meant && Names[meant].Contains(first, StringComparer.OrdinalIgnoreCase))
                 {
                     yield return $"{section.Key}__{section.GetChildren().First().Key} has no effect, because NineLives has no settings called {section.Key}. Did you mean {meant}?";
                 }
@@ -75,6 +75,16 @@ public static class UnknownSettings
                 }
                 else if (setting.Key.Equals("ApiKeys", StringComparison.OrdinalIgnoreCase))
                 {
+                    foreach (var key in setting.GetChildren())
+                    {
+                        // Without a role of its own, a key gets that of the playbooks, which may do much more
+                        if (!string.IsNullOrEmpty(key.Value) || (!string.IsNullOrEmpty(key["Roles"]) && !key.GetSection("Roles").GetChildren().Any()))
+                        {
+                            var path = $"{section.Key}__{setting.Key}__{key.Key}";
+                            yield return string.IsNullOrEmpty(key.Value) ? $"{path}__Roles has no effect, because it is a list. Write {path}__Roles__0 instead." : $"{path} has no effect. Write {path}__Name, {path}__Secret and {path}__Roles__0 instead.";
+                        }
+                    }
+
                     foreach (var (key, name) in setting.GetChildren().SelectMany(key => key.GetChildren().Select(name => (key.Key, name.Key))).Where(n => !NamesOfApiKey.Contains(n.Item2, StringComparer.OrdinalIgnoreCase)))
                     {
                         yield return Describe($"{section.Key}__{setting.Key}__{key}__", name, NamesOfApiKey);

@@ -803,6 +803,9 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
 
         Assert.StartsWith("Certificate 2 in Saml2:IdpSigningCertificatesPem cannot be read", Only(s => s.IdpSigningCertificatesPem.Add("-----BEGIN CERTIFICATE-----")));
         Assert.Contains("the host of the template, soar.example.com.", Only(s => s.AssertionConsumerServiceUrl = "https://soar.example.com/saml/acs"));
+        var own = ProductionSaml();
+        own.AssertionConsumerServiceUrl = "https://soar.my-example.com/saml/acs";
+        Assert.Empty(StartupConfigurationValidator.Validate(ProductionSecurity(), own, ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings);
         Assert.Contains("the role 'SocAnalist', which does not exist", Only(s => s.GroupToRoleMap["g"] = "SocAnalist"));
         Assert.Contains("gets the role SocViewer (Saml2:DefaultRole) and can read every case", Only(s => s.RequireMappedRole = false));
         Assert.Contains("is not set, so SAML sign-in will be rejected", Only(s => s.IdpSsoUrl = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2"));
@@ -875,6 +878,12 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
                 "Storage__Whatever is not a setting of NineLives, so it has no effect."
             ],
             Find("Storage:DeleteClosedCaseAfterDays", "Storage:Whatever", "Defender:ProtectedDomain:0", "Security:ApiKeys:0:Role", "Sentinal:Enabled").Concat(Find("Defender:ProtectedDomains")).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["Security__ApiKeys__0__Roles has no effect, because it is a list. Write Security__ApiKeys__0__Roles__0 instead.", "Security__ApiKeys__1 has no effect. Write Security__ApiKeys__1__Name, Security__ApiKeys__1__Secret and Security__ApiKeys__1__Roles__0 instead."],
+            Find("Security:ApiKeys:0:Roles", "Security:ApiKeys:1"));
+
+        // Settings of other programs, whose names are close to ours
+        Assert.Empty(Find("Store:Enabled2", "Karma:x", "Nexo:x", "Ask:x", "Kafka:Brokers", "Azure:KeyVault"));
         Assert.Empty(Find("Security:ApiKeys:0:Name", "Security:ApiKeys:0:Roles:0", "defender:protecteddomains:0", "Saml2:GroupToRoleMap:1111", "Logging:LogLevel:Default", "PATH", "Kestrel:Endpoints:Http"));
         Assert.Empty(UnknownSettings.Find(new ConfigurationBuilder().AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json")).Build()));
 

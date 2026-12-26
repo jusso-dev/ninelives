@@ -34,6 +34,11 @@ public static partial class NineLivesEndpoints
                 return UnknownTime();
             }
 
+            if (afterSequenceId is not null && (first ?? end) is not null)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "'afterSequenceId' reads the whole ledger page by page, so it cannot be used with 'from' or 'before'."));
+            }
+
             var count = Math.Clamp(limit ?? 100, 1, 1000);
             // Reading the ledger page by page, oldest first, or the newest that match
             var (entries, matching) = afterSequenceId is not null

@@ -923,6 +923,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
     }
 
+    public async Task<bool> DeleteCaseAsync(string caseId, string reason, AuditActor actor, CancellationToken ct = default)
+    {
+        await _blockLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await _store.DeleteCaseAsync(caseId, reason, actor).ConfigureAwait(false);
+        }
+        finally
+        {
+            _blockLock.Release();
+        }
+    }
+
     private async Task<InvestigationCase?> UnblockCaseIndicatorsInTurnAsync(
         string caseId,
         DefenderUnblockRequest request,

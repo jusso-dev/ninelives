@@ -25,25 +25,28 @@ public sealed class ConnectionChecker(
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
-    public async Task<IReadOnlyList<ConnectionCheck>> CheckAsync(CancellationToken ct)
+    /// <param name="only">The connections to try, or null for all that are switched on.</param>
+    public async Task<IReadOnlyList<ConnectionCheck>> CheckAsync(CancellationToken ct, IReadOnlyCollection<string>? only = null)
     {
+        // The token of Entra ID is only good for something when a service takes it
+        bool IsWanted(string name) => only is null || only.Contains(name) || (name is ConnectionMonitor.Sentinel or ConnectionMonitor.Defender && only.Contains(ConnectionMonitor.Entra));
         var checks = new List<Task<ConnectionCheck>>();
-        if (sentinelOptions.Value.Enabled)
+        if (sentinelOptions.Value.Enabled && IsWanted(ConnectionMonitor.Sentinel))
         {
             checks.Add(RunAsync(ConnectionMonitor.Sentinel, CheckSentinelAsync, ct));
         }
 
-        if (defenderOptions.Value.Enabled)
+        if (defenderOptions.Value.Enabled && IsWanted(ConnectionMonitor.Defender))
         {
             checks.Add(RunAsync(ConnectionMonitor.Defender, CheckDefenderAsync, ct));
         }
 
-        if (kasmOptions.Value is { Enabled: true, DryRunMode: false })
+        if (kasmOptions.Value is { Enabled: true, DryRunMode: false } && IsWanted(ConnectionMonitor.Kasm))
         {
             checks.Add(RunAsync(ConnectionMonitor.Kasm, kasm.FindProblemAsync, ct));
         }
 
-        if (cyberbroOptions.Value.Enabled)
+        if (cyberbroOptions.Value.Enabled && IsWanted(ConnectionMonitor.Cyberbro))
         {
             checks.Add(RunAsync(ConnectionMonitor.Cyberbro, CheckCyberbroAsync, ct));
         }

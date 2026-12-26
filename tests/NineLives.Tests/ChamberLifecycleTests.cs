@@ -204,18 +204,20 @@ public sealed class ChamberLifecycleTests
         Assert.Single(docker.Containers);
     }
 
+    /// <summary>One that this database does not know can be the evidence that another NineLives on the same host has quarantined for a day.</summary>
     [Fact]
     public async Task ContainerWithoutAChamber_IsRemovedAfterItsTime()
     {
         await using var store = await StoreAsync();
         var docker = new FakeDocker();
-        docker.Add("c-old", "chm-old", DateTimeOffset.UtcNow.AddMinutes(-10));
+        docker.Add("c-old", "chm-old", DateTimeOffset.UtcNow.AddHours(-26));
+        docker.Add("c-held", "chm-held", DateTimeOffset.UtcNow.AddHours(-24));
         docker.Add("c-new", "chm-new", DateTimeOffset.UtcNow.AddMinutes(10));
         using var neko = Neko(store, docker);
 
         await neko.ReapExpiredChambersAsync();
 
-        Assert.Equal(["c-new"], docker.Containers);
+        Assert.Equal(["c-held", "c-new"], docker.Containers.Order());
         Assert.Equal(("chm-old", "chamber.burn", "Success"), (await LedgerAsync(store)).Select(e => (e.ResourceId, e.Action, e.Outcome)).Single());
     }
 
@@ -538,6 +540,39 @@ public sealed class ChamberLifecycleTests
     private static Task<DetonationChamber> Launch(ChamberOrchestrator service, AuditActor actor) =>
         service.LaunchChamberAsync("CASE-1", "https://1.1.1.1/", null, NekoBrowserProfile.Firefox, 15, actor);
 
+    /// <summary>The reaper has made its list, and waits for others to end. An administrator quarantines one of the list meanwhile.</summary>
+    [Fact]
+    public async Task QuarantineWhileTheReaperIsBusy_KeepsTheEvidence()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm();
+        using var service = Kasm(store, kasm);
+        for (var i = 0; i < 5; i++)
+        {
+            await store.SaveChamberAsync(await Launch(service, Alice) with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1) });
+        }
+
+        kasm.Hang = true;
+        using var stop = new CancellationTokenSource();
+        var reaping = service.ReapExpiredChambersAsync(stop.Token);
+        DetonationChamber? waiting = null;
+        while (waiting is null)
+        {
+            await Task.Delay(5);
+            var chambers = await store.ListChambersAsync(activeOnly: true);
+            waiting = chambers.Count(c => c.Status == ChamberStatus.Terminating) == 4 ? chambers.Single(c => c.Status == ChamberStatus.Running) : null;
+        }
+
+        kasm.Hang = false;
+        var held = (await service.QuarantineChamberAsync(waiting.ChamberId, "evidence", Admin))!;
+        kasm.Release();
+        await reaping;
+
+        Assert.True(held.ExpiresAtUtc > DateTimeOffset.UtcNow.AddHours(23));
+        Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(waiting.ChamberId))!.Status);
+        Assert.Equal([waiting.ContainerId], kasm.Live);
+    }
+
     private static async Task<HttpClient> SignInAsync(Factory factory, string role)
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
@@ -603,6 +638,8 @@ public sealed class ChamberLifecycleTests
         public string Images { get; set; } = "{}";
         public bool Hang { get; set; }
         public TaskCompletionSource WasAskedToHang { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Release() => _released.SetResult();
         public TimeSpan RequestDelay { get; init; }
         public Func<HttpResponseMessage>? RequestAnswer { get; init; }
         public Func<HttpResponseMessage>? ListAnswer { get; init; }
@@ -667,7 +704,7 @@ public sealed class ChamberLifecycleTests
             if (Hang)
             {
                 WasAskedToHang.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                await _released.Task.WaitAsync(ct);
             }
         }
     }

@@ -483,6 +483,7 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Single((await client.GetStringAsync($"/api/v1/audit/export.csv?from={tomorrow}")).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("\"totalMatching\":0", await client.GetStringAsync($"/api/v1/audit?from={tomorrow}"));
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/audit?from=31.12.2026")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/audit?afterSequenceId=0&from={today}")).StatusCode);
         using var viewer = await SignInAsync("viewer@corp.local", NineLivesRoles.SocViewer);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/audit/export.csv")).StatusCode);
     }

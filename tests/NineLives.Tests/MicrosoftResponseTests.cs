@@ -57,6 +57,32 @@ public sealed partial class MicrosoftResponseTests
         Assert.Contains("\"Timespan\":\"P30D\"", microsoft.LastBody);
     }
 
+    /// <summary>Without the case, nobody could remove a block that arrives in Defender a moment later.</summary>
+    [Fact]
+    public async Task DeletingACase_WaitsForABlockThatIsUnderWay()
+    {
+        HttpClient? admin = null;
+        var caseId = string.Empty;
+        Task<HttpResponseMessage>? deletion = null;
+        var microsoft = new FakeMicrosoft
+        {
+            IndicatorResponse = _ =>
+            {
+                deletion = admin!.PostAsJsonAsync($"/api/v1/cases/{caseId}/delete", new DeleteCaseRequest("mistake"), NineLivesJsonContext.Default.DeleteCaseRequest);
+                Assert.False(deletion.Wait(TimeSpan.FromMilliseconds(300)));
+                return (HttpStatusCode.OK, """{"id":"1"}""");
+            }
+        };
+        await using var factory = new ApiFactory(microsoft);
+        admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        caseId = await CreateCaseAsync(admin, "https://portal.sign-in.example.net/login");
+
+        using var block = await PostBlockAsync(admin, caseId, new DefenderBlockRequest(["https://portal.sign-in.example.net/login"], "Confirmed"));
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.Conflict), (block.StatusCode, (await deletion!).StatusCode));
+        Assert.True((await admin.GetAsync($"/api/v1/cases/{caseId}")).IsSuccessStatusCode);
+    }
+
     [Fact]
     public async Task Hunt_TreatsIndicatorValuesAsDataNotKql()
     {

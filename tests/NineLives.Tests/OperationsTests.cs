@@ -415,12 +415,13 @@ public sealed class OperationsTests : IDisposable
         {
             await store.SaveCaseAsync(NewCase("CASE-KEPT"));
             await AppendAsync(store, 3);
-            await File.WriteAllTextAsync($"{live}.backup", "interrupted earlier");
+            await File.WriteAllTextAsync($"{live}.streaming-1", "interrupted earlier");
+            File.SetLastWriteTimeUtc($"{live}.streaming-1", DateTime.UtcNow.AddDays(-2));
             Assert.Equal(0, await DatabaseMaintenance.BackupAsync("-", output));
             Assert.Contains("\"file\":\"the standard output\"", (await store.GetAuditEntriesAsync(1))[0].DetailsJson, StringComparison.Ordinal);
         }
 
-        Assert.Empty(_directory.GetFiles("*.backup*"));
+        Assert.Empty(_directory.GetFiles("*.streaming-*"));
         await File.WriteAllBytesAsync(Database("received"), output.ToArray());
         using var received = OpenStore(Database("received"));
         Assert.NotNull(await received.GetCaseAsync("CASE-KEPT"));
@@ -531,6 +532,69 @@ public sealed class OperationsTests : IDisposable
         }
 
         Assert.NotNull(await running.GetCaseAsync("CASE-LATER"));
+    }
+
+    /// <summary>The tokens in the browsers know nothing of a restore, so somebody who was signed out must not be signed in again by it.</summary>
+    [Fact]
+    public async Task Restore_KeepsEndedSessionsEnded()
+    {
+        var (live, backup) = (Database("sessions"), Database("sessions-backup"));
+        static AuthenticatedPrincipal Principal(string id) => new(id, id, $"{id}@contoso.com", [NineLivesRoles.SocAnalyst], "SAML2", id, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(8));
+        using (UseLiveDatabase(live))
+        {
+            using (var store = OpenStore(live))
+            {
+                await store.RememberSessionAsync(Principal("leaver"), "203.0.113.7");
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+                await store.RevokeSessionAsync("leaver", DateTimeOffset.UtcNow.AddHours(8));
+                await store.RememberSessionAsync(Principal("later"), "203.0.113.7");
+            }
+
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        using var restored = OpenStore(live);
+        Assert.Equal("later", Assert.Single(await restored.GetSessionsAsync()).SessionId);
+        Assert.True(restored.IsSessionRevoked("leaver"));
+    }
+
+    [Fact]
+    public async Task BackupsToTheStandardOutput_CanOverlap()
+    {
+        var live = Database("overlap");
+        using var store = OpenStore(live);
+        await store.SaveCaseAsync(NewCase("CASE-1"));
+        await AppendAsync(store, 20);
+        await File.WriteAllTextAsync($"{live}.backup", "an earlier backup of somebody");
+        using (UseLiveDatabase(live))
+        {
+            var outputs = Enumerable.Range(0, 4).Select(_ => new MemoryStream()).ToList();
+            Assert.All(await Task.WhenAll(outputs.Select(output => Task.Run(() => DatabaseMaintenance.BackupAsync("-", output)))), result => Assert.Equal(0, result));
+            Assert.All(outputs, output => Assert.True(output.Length > 0));
+        }
+
+        Assert.Equal(["overlap.db.backup"], _directory.GetFiles("*").Where(f => f.Name.Contains("backup", StringComparison.Ordinal) || f.Name.Contains("streaming", StringComparison.Ordinal)).Select(f => f.Name));
+    }
+
+    /// <summary>Anybody can ask /readyz, and somebody who writes for a long time must not hold up all who ask.</summary>
+    [Fact]
+    public async Task ProbeOfTheStorage_DoesNotWaitForOthers()
+    {
+        var live = Database("busy");
+        using var store = OpenStore(live);
+        await AppendAsync(store, 1);
+        await using var other = new SqliteConnection(ConnectionString(live));
+        await other.OpenAsync();
+        await using var writing = other.CreateCommand();
+        writing.CommandText = "BEGIN IMMEDIATE;";
+        await writing.ExecuteNonQueryAsync();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => store.GetStorageHealthAsync(TimeSpan.FromMinutes(1))));
+
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+        Assert.All(answers, a => Assert.Same(answers[0], a));
+        Assert.Null(answers[0].Problem);
     }
 
     [Theory]

@@ -28,9 +28,10 @@ internal static class DatabaseMaintenance
             return await BackUpToFileAsync(target, target);
         }
 
-        // Beside the database, because the container has no other place that is large enough
-        var file = $"{new SqliteConnectionStringBuilder(LiveConnectionString()).DataSource}.backup";
-        DeleteDatabase(file);
+        // Beside the database, because the container has no other place that is large enough. Two can run at the same time.
+        var live = new SqliteConnectionStringBuilder(LiveConnectionString()).DataSource;
+        DeleteInterruptedStreams(live);
+        var file = $"{live}{StreamSuffix}{Guid.NewGuid():N}";
         try
         {
             var result = await BackUpToFileAsync(file, "the standard output");
@@ -51,6 +52,21 @@ internal static class DatabaseMaintenance
         finally
         {
             DeleteDatabase(file);
+        }
+    }
+
+    private const string StreamSuffix = ".streaming-";
+
+    /// <summary>What is left when the computer stopped in the middle of a backup.</summary>
+    private static void DeleteInterruptedStreams(string live)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(live))!;
+        foreach (var file in Directory.Exists(folder) ? Directory.GetFiles(folder, $"{Path.GetFileName(live)}{StreamSuffix}*") : [])
+        {
+            if (File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-1))
+            {
+                File.Delete(file);
+            }
         }
     }
 
@@ -124,9 +140,10 @@ internal static class DatabaseMaintenance
                 return Fail($"The backup is not usable, so nothing was changed: {problem}");
             }
 
+            string? previous = null;
             if (File.Exists(livePath))
             {
-                var previous = $"{livePath}.before-restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
+                previous = $"{livePath}.before-restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
                 details["replacedNewestEntry"] = await DescribeNewestEntryAsync(live);
                 details["replacedKeptAs"] = previous;
                 if (await SetAsideAsync(live, livePath, previous) is { } refusal)
@@ -145,11 +162,55 @@ internal static class DatabaseMaintenance
             // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
             // The file for log collectors is ahead of the ledger now, so the service would not add this entry to it.
             await RecordAsync("platform.restore", details, Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath);
+            if (previous is not null && !await KeepEndedSessionsAsync(live, previous))
+            {
+                Console.Error.WriteLine("The sessions that were ended since the backup could not be read. Whoever was signed out since then may still be signed in: set a new SECURITY_SESSION_ENCRYPTION_KEY_BASE64, after which everybody has to sign in again.");
+            }
+
             return Succeed($"Restored {source}. Start NineLives to use it.");
         }
         catch (Exception ex) when (ex is SqliteException or LedgerException or IOException or UnauthorizedAccessException)
         {
             return Fail(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The tokens in the browsers do not know about the restore. Somebody who has left and whose sessions were ended since the
+    /// backup must not be signed in again, and those who signed in since then must stay on the list.
+    /// </summary>
+    private static async Task<bool> KeepEndedSessionsAsync(string live, string previous)
+    {
+        try
+        {
+            await using var connection = new SqliteConnection(live);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "ATTACH DATABASE $previous AS previous;";
+            command.Parameters.AddWithValue("$previous", previous);
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = "SELECT name FROM previous.sqlite_master WHERE type = 'table' AND name IN ('revoked_sessions', 'idp_sessions', 'sessions');";
+            var tables = new List<string>();
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    tables.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var table in tables)
+            {
+                command.CommandText = $"INSERT OR REPLACE INTO main.{table} SELECT * FROM previous.{table};";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            return tables.Contains("revoked_sessions");
+        }
+        catch (SqliteException)
+        {
+            // A damaged database is a common reason to restore
+            return false;
         }
     }
 

@@ -196,7 +196,7 @@ public static class StartupConfigurationValidator
     }
 
     private static string? HostOfTemplate(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Host.EndsWith("example.com", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("ninelives.local", StringComparison.OrdinalIgnoreCase)) ? uri.Host : null;
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Host.Equals("example.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".example.com", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("ninelives.local", StringComparison.OrdinalIgnoreCase)) ? uri.Host : null;
 
     private static bool IsUnset(string? value) => string.IsNullOrWhiteSpace(value) || IsPlaceholder(value) || (Guid.TryParse(value, out var id) && id == Guid.Empty);
 

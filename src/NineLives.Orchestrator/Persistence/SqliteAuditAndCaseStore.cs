@@ -49,6 +49,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly SemaphoreSlim _auditWriteLock = new(1, 1);
     private readonly SemaphoreSlim _verificationLock = new(1, 1);
     private readonly SemaphoreSlim _caseUpdateLock = new(1, 1);
+    private readonly SemaphoreSlim _probeLock = new(1, 1);
 
     // Read on every authenticated request, so revocations are served from memory and written through to SQLite.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
@@ -704,11 +705,27 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public async Task<StorageHealth> GetStorageHealthAsync(TimeSpan maxAge, CancellationToken ct = default)
     {
-        if (_lastStorageHealth is { } known && DateTimeOffset.UtcNow - known.CheckedAtUtc < maxAge)
+        StorageHealth? Known() => _lastStorageHealth is { } known && DateTimeOffset.UtcNow - known.CheckedAtUtc < maxAge ? known : null;
+        if (Known() is { } recent)
         {
-            return known;
+            return recent;
         }
 
+        // Anybody can ask, also many at once
+        await _probeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return Known() ?? (_lastStorageHealth = await ProbeStorageAsync(ct).ConfigureAwait(false));
+        }
+        finally
+        {
+            _probeLock.Release();
+        }
+    }
+
+    private async Task<StorageHealth> ProbeStorageAsync(CancellationToken ct)
+    {
+        const int patienceSeconds = 1;
         var now = DateTimeOffset.UtcNow;
         string? problem = null;
         try
@@ -716,6 +733,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await EnsureInitializedAsync(ct).ConfigureAwait(false);
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
+
+            // Whoever writes just now shows that it works
+            cmd.CommandTimeout = patienceSeconds;
+            cmd.CommandText = $"PRAGMA busy_timeout={patienceSeconds * 1000};";
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             cmd.CommandText = """
                 CREATE TABLE IF NOT EXISTS write_probe (id INTEGER PRIMARY KEY CHECK (id = 1), written_at_utc TEXT NOT NULL);
                 INSERT INTO write_probe VALUES (1, $now) ON CONFLICT (id) DO UPDATE SET written_at_utc = excluded.written_at_utc;
@@ -729,7 +751,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         var (free, size) = MeasureStorage();
-        return _lastStorageHealth = new StorageHealth(problem, free, size, now);
+        return new StorageHealth(problem, free, size, now);
     }
 
     private (long? Free, long? Database) MeasureStorage()

@@ -223,7 +223,7 @@ public static partial class NineLivesEndpoints
         });
 
         // For a file that should never have been uploaded, or a person who asks for it
-        app.MapPost("/api/v1/cases/{caseId}/delete", async (HttpContext http, string caseId, DeleteCaseRequest request, IAuditAndCaseStore store) =>
+        app.MapPost("/api/v1/cases/{caseId}/delete", async (HttpContext http, string caseId, DeleteCaseRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
         {
             const int maxReason = 500;
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesDelete))
@@ -238,7 +238,7 @@ public static partial class NineLivesEndpoints
 
             try
             {
-                return await store.DeleteCaseAsync(caseId, reason, AuditActor.From(principal!, http.GetClientIp())) ? Results.NoContent() : CaseNotFound(caseId);
+                return await workflow.DeleteCaseAsync(caseId, reason, AuditActor.From(principal!, http.GetClientIp()), ct) ? Results.NoContent() : CaseNotFound(caseId);
             }
             catch (InvalidOperationException ex)
             {

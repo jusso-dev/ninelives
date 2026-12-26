@@ -371,6 +371,12 @@ public interface IDetonationWorkflowService
     /// Ends blocks of the case before their time. One that another case has asked for, too, stays in Defender. Returns null when
     /// the case does not exist.
     /// </summary>
+    /// <summary>
+    /// Waits for blocks and removals of emails that are under way, because nobody could undo them after the case is gone.
+    /// Otherwise like <see cref="IAuditAndCaseStore.DeleteCaseAsync"/>.
+    /// </summary>
+    Task<bool> DeleteCaseAsync(string caseId, string reason, AuditActor actor, CancellationToken ct = default);
+
     Task<InvestigationCase?> UnblockCaseIndicatorsAsync(
         string caseId,
         DefenderUnblockRequest request,
