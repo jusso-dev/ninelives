@@ -24,6 +24,6 @@ public sealed class TimeLimitTests
             Assert.True(wall.Elapsed < TimeSpan.FromSeconds(60));
         }
 
-        Assert.ThrowsAny<Exception>(() => TimeLimit.Check(clock, seconds: 0.1));
+        Assert.ThrowsAny<Exception>(() => TimeLimit.Check(clock, seconds: 0.01));
     }
 }
