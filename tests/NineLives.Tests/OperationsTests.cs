@@ -1,3 +1,5 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -341,6 +343,8 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("ninelives_unassigned_cases 1\n", metrics.ReplaceLineEndings("\n"));
         Assert.Contains("ninelives_terminating_chambers 0\n", metrics.ReplaceLineEndings("\n"));
         Assert.Matches(@"ninelives_audit_unshipped_entries [1-9]", metrics);
+        Assert.Matches(@"(?m)^ninelives_audit_unshipped_seconds [0-9]+\r?$", metrics);
+        Assert.Contains("ninelives_saml_certificate_days_left 89\n", metrics.ReplaceLineEndings("\n"));
     }
 
     [Fact]
@@ -599,9 +603,17 @@ public sealed class OperationsTests : IDisposable
                 ["Sentinel:ClientId"] = "client",
                 ["Sentinel:ClientSecret"] = "secret",
                 ["Sentinel:DceEndpoint"] = "https://dce.example.net",
-                ["Sentinel:DcrImmutableId"] = "dcr-1"
+                ["Sentinel:DcrImmutableId"] = "dcr-1",
+                ["Saml2:IdpSigningCertificatesPem:0"] = CertificateFor(days: 90)
             }));
             builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(azure));
+        }
+
+        private static string CertificateFor(int days)
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var certificate = new CertificateRequest("CN=idp", key, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(days));
+            return certificate.ExportCertificatePem();
         }
     }
 }

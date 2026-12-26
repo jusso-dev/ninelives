@@ -1,5 +1,6 @@
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
+using NineLives.Security.Saml;
 
 namespace NineLives.Security.Configuration;
 
@@ -120,6 +121,11 @@ public static class StartupConfigurationValidator
         else if (string.IsNullOrWhiteSpace(saml.IdpEntityId))
         {
             warnings.Add("Saml2:IdpEntityId is not set, so the assertion issuer is not checked.");
+        }
+
+        if (IdpCertificates.LastExpiryUtc(certificates) is { } expiry && expiry < DateTimeOffset.UtcNow.AddDays(30))
+        {
+            warnings.Add($"The certificate in Saml2:IdpSigningCertificatesPem ends on {expiry:yyyy-MM-dd}. Add the next one before the identity provider uses it, or nobody can sign in.");
         }
 
         if (saml.AllowIdpInitiated)

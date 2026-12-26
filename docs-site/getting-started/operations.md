@@ -101,7 +101,8 @@ scrape_configs:
 | Metric | Alert when | Meaning |
 | :--- | :--- | :--- |
 | `ninelives_audit_chain_valid` | `== 0` | The ledger was changed outside NineLives. See [below](#the-audit-chain-is-broken). |
-| `ninelives_audit_unshipped_entries` | `> 500` for 30 minutes | Sentinel is not accepting audit entries. Present only when shipping is configured. |
+| `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
+| `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
 | `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
 | `ninelives_unassigned_cases` | Above your team's normal level | Cases are waiting for an owner. |
 
@@ -113,8 +114,10 @@ groups:
         expr: ninelives_audit_chain_valid == 0
         labels: { severity: critical }
       - alert: NineLivesAuditNotShipping
-        expr: ninelives_audit_unshipped_entries > 500
-        for: 30m
+        expr: ninelives_audit_unshipped_seconds > 3600
+        labels: { severity: warning }
+      - alert: NineLivesSignInCertificateEnds
+        expr: ninelives_saml_certificate_days_left < 30
         labels: { severity: warning }
       - alert: NineLivesSessionNotDestroyed
         expr: ninelives_terminating_chambers > 0

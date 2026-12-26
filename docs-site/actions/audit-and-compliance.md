@@ -84,7 +84,7 @@ Some actions can be caused by anyone who reaches the server: `saml.authn_request
 
 With Sentinel and the audit data collection rule configured, NineLives sends every entry to `NineLivesAudit_CL` within about a minute, in order. The position is stored with the ledger and moves only when Azure accepts a batch, so an outage or restart delays entries but never skips one. After an interrupted upload an entry can arrive twice; the shipped KQL rules account for that. When you first enable it, the existing ledger is sent too.
 
-`ninelives_audit_unshipped_entries` in `/metrics` shows what is waiting. A `PlatformAdmin` can send it at once with `POST /api/v1/audit/ship-sentinel` (`admin:audit_ship`).
+`ninelives_audit_unshipped_entries` in `/metrics` shows how many are waiting, and `ninelives_audit_unshipped_seconds` for how long. A `PlatformAdmin` can send it at once with `POST /api/v1/audit/ship-sentinel` (`admin:audit_ship`).
 
 ## Access Control & Entra ID RBAC Matrix (`PlatformAdmin` Only)
 

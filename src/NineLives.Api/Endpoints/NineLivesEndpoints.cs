@@ -10,6 +10,7 @@ using NineLives.Core.Serialization;
 using NineLives.Security.Auth;
 using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
+using NineLives.Security.Saml;
 
 namespace NineLives.Api.Endpoints;
 
@@ -87,6 +88,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             IAuditAndCaseStore store,
             IOptions<NineLivesSecurityOptions> securityOptions,
+            IOptions<Saml2Options> samlOptions,
             ISentinelSoarClient sentinelClient,
             CancellationToken ct) =>
         {
@@ -125,8 +127,17 @@ public static partial class NineLivesEndpoints
             AppendGauge(sb, "ninelives_unassigned_cases", "Cases that are neither closed nor assigned.", statistics.UnassignedCases);
             if (sentinelClient.CanShipAudit)
             {
-                var pending = Math.Max(0, verification.TotalEntries - await store.GetAuditShippingPositionAsync(ct));
-                AppendGauge(sb, "ninelives_audit_unshipped_entries", "Audit entries Sentinel has not accepted yet.", pending);
+                var position = await store.GetAuditShippingPositionAsync(ct);
+                AppendGauge(sb, "ninelives_audit_unshipped_entries", "Audit entries Sentinel has not accepted yet.", Math.Max(0, verification.TotalEntries - position));
+                var oldest = (await store.GetAuditEntriesAsync(1, position, ct)).FirstOrDefault();
+                AppendGauge(sb, "ninelives_audit_unshipped_seconds", "How long the oldest of them has been waiting.",
+                    oldest is null ? 0 : (long)Math.Max(0, (DateTimeOffset.UtcNow - oldest.TimestampUtc).TotalSeconds));
+            }
+
+            if (samlOptions.Value is { Enabled: true } saml && IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is { } expiry)
+            {
+                AppendGauge(sb, "ninelives_saml_certificate_days_left", "Days until the last known signing certificate of the identity provider ends.",
+                    (long)Math.Floor((expiry - DateTimeOffset.UtcNow).TotalDays));
             }
 
             sb.AppendLine("# HELP ninelives_native_aot 1 if running as a compiled .NET Native AOT binary.");

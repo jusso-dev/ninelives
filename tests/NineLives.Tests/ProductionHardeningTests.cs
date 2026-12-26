@@ -771,6 +771,29 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Empty(WarningsFor("contoso.com"));
     }
 
+    /// <summary>The identity provider changes to its next certificate around that day, and then nobody can sign in.</summary>
+    [Theory]
+    [InlineData(new[] { 10 }, true)]
+    [InlineData(new[] { -10 }, true)]
+    [InlineData(new[] { 10, 700 }, false)]
+    [InlineData(new[] { 700, 10 }, false)]
+    public void SamlCertificateThatEndsSoon_IsNoticedAtTheStart(int[] days, bool isNoticed)
+    {
+        using var rsa = RSA.Create(2048);
+        var saml = ProductionSaml();
+        saml.IdpSigningCertificatesPem = [.. days.Select(d =>
+        {
+            using var certificate = new CertificateRequest("CN=idp", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-100), DateTimeOffset.UtcNow.AddDays(d));
+            return certificate.ExportCertificatePem().ReplaceLineEndings("\\n");
+        })];
+
+        var warnings = StartupConfigurationValidator.Validate(ProductionSecurity(), saml, ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings;
+
+        Assert.Equal(isNoticed, warnings.Count == 1);
+        Assert.All(warnings, w => Assert.Contains($"ends on {DateTimeOffset.UtcNow.AddDays(days[0]):yyyy-MM-dd}", w));
+    }
+
     [Fact]
     public void SamlCertificate_WithEscapedNewlines_IsLoaded()
     {

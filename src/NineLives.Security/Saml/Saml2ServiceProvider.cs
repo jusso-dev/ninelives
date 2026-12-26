@@ -690,19 +690,9 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
 
             try
             {
-                // .env files and most secret stores carry a PEM on one line with literal "\n" escapes.
-                var trimmed = rawCert.Replace("\\n", "\n", StringComparison.Ordinal).Trim();
-                if (trimmed.Contains("-----BEGIN CERTIFICATE-----", StringComparison.Ordinal))
-                {
-                    certs.Add(X509Certificate2.CreateFromPem(trimmed));
-                }
-                else
-                {
-                    var derBytes = Convert.FromBase64String(trimmed);
-                    certs.Add(X509CertificateLoader.LoadCertificate(derBytes));
-                }
+                certs.Add(IdpCertificates.Read(rawCert));
             }
-            catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
+            catch (Exception ex) when (IdpCertificates.IsUnreadable(ex))
             {
                 SecurityLogMessages.IdpCertificateLoadFailed(_logger, Redactor.Sanitize(ex.Message));
             }
