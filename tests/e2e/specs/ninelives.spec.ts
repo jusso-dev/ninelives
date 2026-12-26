@@ -840,6 +840,20 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.goto('/#casesCard?owner=chloe');
     await expect(page.locator('#toastRegion')).toContainText('This link has a filter that does not exist, so it was left out: owner.');
 
+    // Several cases go to one person in one step. A name that nobody has signed in with is asked about first.
+    await page.locator('#caseAssigneeFilter').selectOption('chloe@contoso.com');
+    await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
+    await page.locator('#selectAllCases').check();
+    await page.getByLabel('Assign to').fill('cleo@contoso.com');
+    await page.getByRole('button', { name: 'Assign', exact: true }).click();
+    await expect(page.locator('#selectionUnknown')).toContainText('Nobody called cleo@contoso.com has signed in');
+    await page.getByRole('button', { name: 'Assign Anyway' }).click();
+    await expect(page.locator('#toastRegion')).toContainText('1 case assigned to cleo@contoso.com.');
+    await expect(page.locator('#selectionBar')).toBeHidden();
+    await page.locator('#caseAssigneeFilter').selectOption('all');
+    await page.fill('#caseFilter', 'cleo@contoso.com');
+    await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
+
     // Filter audit log by outcome and expand an audit row (Datadog / Elastic explorer)
     await openWorkspace(page, 'auditCard');
     await page.selectOption('#auditOutcomeFilter', 'Success');

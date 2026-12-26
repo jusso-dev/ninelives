@@ -270,6 +270,29 @@ public static partial class NineLivesEndpoints
             }
         });
 
+        app.MapPost("/api/v1/cases/assign", async (HttpContext http, AssignCasesRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
+        {
+            const int maxCases = 200;
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate))
+            {
+                return errorResult!;
+            }
+
+            if (request is not { AssignedTo: not null, Cases.Count: > 0 and <= maxCases } || request.Cases.Any(c => c?.CaseId is not { Length: > 0 }))
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Name the new assignee, and 1 to {maxCases} cases with their current one."));
+            }
+
+            try
+            {
+                return Results.Ok(await workflow.AssignCasesAsync(request, principal!, http.GetClientIp(), ct));
+            }
+            catch (ArgumentException ex)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
+            }
+        });
+
         // A draft for people and for playbooks. NineLives sends nothing itself.
         app.MapGet("/api/v1/cases/{caseId}/reply", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!

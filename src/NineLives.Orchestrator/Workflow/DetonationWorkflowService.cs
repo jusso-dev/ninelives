@@ -487,12 +487,37 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return $"{check} failed. The log has the details.";
     }
 
-    public async Task<InvestigationCase?> UpdateCaseAsync(
+    public Task<InvestigationCase?> UpdateCaseAsync(string caseId, UpdateCaseRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default) =>
+        ChangeCaseAsync(caseId, request, principal, sourceIp, listed: null, ct);
+
+    public async Task<AssignedCases> AssignCasesAsync(AssignCasesRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (assigned, left) = (new List<string>(), new List<string>());
+        foreach (var listed in request.Cases.OfType<CaseOwner>().DistinctBy(c => c.CaseId))
+        {
+            try
+            {
+                var updated = await ChangeCaseAsync(listed.CaseId, new UpdateCaseRequest(AssignedTo: request.AssignedTo ?? string.Empty), principal, sourceIp, listed, ct).ConfigureAwait(false);
+                (updated is null ? left : assigned).Add(listed.CaseId);
+            }
+            catch (InvalidOperationException)
+            {
+                left.Add(listed.CaseId);
+            }
+        }
+
+        return new AssignedCases(assigned, left);
+    }
+
+    /// <param name="listed">How the case was in the list from which it is changed, without anybody having opened it.</param>
+    private async Task<InvestigationCase?> ChangeCaseAsync(
         string caseId,
         UpdateCaseRequest request,
         AuthenticatedPrincipal principal,
         string sourceIp,
-        CancellationToken ct = default)
+        CaseOwner? listed,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(principal);
@@ -523,12 +548,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         // A playbook that assigns a case has not looked at it
         InvestigationCase Looked(InvestigationCase before, InvestigationCase after) =>
-            ReferenceEquals(before, after) || before.FirstLookUtc is not null || principal.AuthMethod == "ApiKey" ? after : after with { FirstLookUtc = DateTimeOffset.UtcNow };
+            ReferenceEquals(before, after) || before.FirstLookUtc is not null || principal.AuthMethod == "ApiKey" || listed is not null ? after : after with { FirstLookUtc = DateTimeOffset.UtcNow };
 
         InvestigationCase Change(InvestigationCase current)
         {
             changes.Clear();
             var next = current;
+
+            if (listed is not null && (current.Status == CaseStatus.Closed || !string.Equals(listed.AssignedTo ?? string.Empty, current.AssignedTo ?? string.Empty, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("Somebody has taken or closed this case in the meantime.");
+            }
 
             if (request.ExpectedActivityCount is { } seen && current.Activity is { } activity && activity.Count > seen)
             {

@@ -28,6 +28,7 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 | **Verdict** | `#caseVerdictFilter`, `#caseFacetBar` | Filter by verdict. The pills show how many cases match the other filters. |
 | **Load More** | `#loadMoreCasesBtn` | Shows 50 more, up to 200. |
 | **Refresh** | `#refreshCasesBtn` | The queue also refreshes every 30 seconds while the tab is visible. A warning appears above it when that fails. |
+| **Select** | `#selectionBar` | *(requires `cases:update`)* The boxes in front of the cases select some of them, and the one in the heading all that are shown. **Assign** gives them to one person. A case that a colleague has taken in the meantime stays with them. |
 | **Download CSV** | `#exportCasesLink` | The cases that match the filters, up to 50,000, as a table for a spreadsheet: when each was created, first looked at and closed, by whom, as what, how many hours it took, and which rules matched. For a monthly report, see [which tables you need](/reference/api#reading-the-queue-with-a-script). The ledger records who has downloaded one. |
 | **Row Click / Inspect Button** | `[data-testid="inspect-case-btn"]` | Clicking anywhere on a case row—or clicking **Inspect**—opens the slide-over **Case Inspector Drawer** and fetches the latest full dossier via `GET /api/v1/cases/{caseId}`. |
 

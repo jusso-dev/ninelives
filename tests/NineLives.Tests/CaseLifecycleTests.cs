@@ -349,6 +349,54 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
     }
 
+    /// <summary>The list of a lead is some minutes old when they share out what is in it.</summary>
+    [Fact]
+    public async Task AssigningSeveral_LeavesWhatSomebodyHasTakenOrClosed()
+    {
+        using var lead = await SignInAsync("lead@corp.local", NineLivesRoles.SocAnalyst);
+        string[] ids = [await SeedAsync("free"), await SeedAsync("mine"), await SeedAsync("taken"), await SeedAsync("closed")];
+        await PatchAsync(lead, ids[1], new(AssignedTo: "Lead@corp.local"));
+        await PatchAsync(lead, ids[2], new(AssignedTo: "tom@corp.local"));
+        await PatchAsync(lead, ids[3], new(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Newsletter"));
+        CaseOwner[] listed = [new(ids[0]), new(ids[1], "lead@corp.local"), new(ids[2]), new(ids[3]), new("CASE-0"), new(ids[0], "nobody")];
+
+        using var response = await lead.PostAsJsonAsync("/api/v1/cases/assign", new AssignCasesRequest(" chloe@corp.local ", listed), NineLivesJsonContext.Default.AssignCasesRequest);
+
+        var result = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.AssignedCases))!;
+        Assert.Equal(ids[..2], result.Assigned);
+        Assert.Equal([ids[2], ids[3], "CASE-0"], result.Left);
+        var cases = new List<InvestigationCase>();
+        foreach (var id in ids)
+        {
+            cases.Add((await Store.GetCaseAsync(id))!);
+        }
+
+        Assert.Equal(["chloe@corp.local", "chloe@corp.local", "tom@corp.local", null], cases.Select(c => c.AssignedTo));
+
+        // Nobody has opened the first one yet, and the ledger names the lead for each
+        Assert.Equal([false, true], cases.Take(2).Select(c => c.FirstLookUtc is not null));
+        var entries = (await Store.SearchAuditAsync(new AuditQuery(Search: "chloe@corp.local"))).Entries;
+        Assert.Equal([(ids[1], "lead@corp.local"), (ids[0], "lead@corp.local")], entries.Select(e => (e.ResourceId, e.Actor)));
+    }
+
+    [Theory]
+    [InlineData("""{"cases":[{"caseId":"a"}]}""")]
+    [InlineData("""{"assignedTo":"ana@corp.local","cases":[]}""")]
+    [InlineData("""{"assignedTo":"ana@corp.local"}""")]
+    [InlineData("""{"assignedTo":"ana@corp.local","cases":[null]}""")]
+    [InlineData("""{"assignedTo":"a\nb","cases":[{"caseId":"a"}]}""")]
+    public async Task AssigningSeveral_NeedsAnAssigneeAndCases(string body)
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        static StringContent Json(string text) => new(text, System.Text.Encoding.UTF8, "application/json");
+
+        using var refused = await client.PostAsync("/api/v1/cases/assign", Json(body));
+        using var forbidden = await viewer.PostAsync("/api/v1/cases/assign", Json("""{"assignedTo":"ana@corp.local","cases":[{"caseId":"a"}]}"""));
+
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.Forbidden), (refused.StatusCode, forbidden.StatusCode));
+    }
+
     /// <summary>Another case can mention this one, for example because both were closed together.</summary>
     [Fact]
     public async Task ExportedReport_HasTheLedgerEntriesOfItsCaseOnly()

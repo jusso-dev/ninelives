@@ -228,6 +228,18 @@ public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Othe
 /// <param name="ActivityCount">What to send as <c>expectedActivityCount</c>, so that nothing is closed that has changed.</param>
 public sealed record SameEmailCase(string CaseId, string? Reporter, ThreatVerdict Verdict, CaseStatus Status, string? AssignedTo, DateTimeOffset CreatedAtUtc, int ActivityCount);
 
+/// <summary>Gives cases of the queue to somebody. Whoever does that has not looked at them.</summary>
+/// <param name="AssignedTo">Empty for nobody.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AssignCasesRequest(string? AssignedTo, IReadOnlyList<CaseOwner?> Cases);
+
+/// <param name="AssignedTo">Who had the case in the list. One that somebody has taken since then stays with them.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CaseOwner(string CaseId, string? AssignedTo = null);
+
+/// <param name="Left">Those that are as they were, because somebody has taken, closed or deleted them.</param>
+public sealed record AssignedCases(IReadOnlyList<string> Assigned, IReadOnlyList<string> Left);
+
 /// <summary>Closes other reports of the same email with the same finding.</summary>
 /// <param name="Cases">Those that the analyst has seen in the list, each with the activity count that it had there.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

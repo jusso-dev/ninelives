@@ -52,6 +52,8 @@
   let cachedChambers = [];
   let cachedCases = [];
   let caseQueue = { total: 0, verdictCounts: {} };
+  /** The selected cases of the queue, each with who had it when it was selected. */
+  const selectedCases = new Map();
   let casePageSize = CASE_PAGE_SIZE;
   let caseRequest = 0;
   let drawnCaseTable = "";
@@ -1040,6 +1042,16 @@
     el("knownPeople").replaceChildren(...people.map((person) => Object.assign(document.createElement("option"), { value: person })));
   }
 
+  /** Nobody would find a case in their list whose assignee has a typing error. */
+  async function isKnownPerson(person) {
+    const isKnown = () => !knownPeople.size || knownPeople.has(person.toLowerCase());
+    // Somebody can have signed in for the first time since the list was loaded
+    if (!isKnown()) await loadKnownPeople(true);
+    return isKnown();
+  }
+
+  const unknownPersonText = (person) => `Nobody called ${person} has signed in to NineLives. Check the spelling, or go on anyway.`;
+
   function buildCaseFieldsForm(caseData) {
     const form = document.createElement("form");
     form.className = "case-controls";
@@ -1077,21 +1089,14 @@
       evt.preventDefault();
       if (save.disabled) return;
       const { assignedTo } = changes();
-      const isUnknown = () => assignedTo && knownPeople.size && !knownPeople.has(assignedTo.toLowerCase()) && unknown.classList.contains("hidden");
-      if (isUnknown()) {
-        // Somebody can have signed in for the first time since the list was loaded
-        save.disabled = true;
-        await loadKnownPeople(true);
-        save.disabled = false;
-      }
-      if (isUnknown()) {
-        // Nobody would find the case in their list
-        unknown.textContent = `Nobody called ${assignedTo} has signed in to NineLives. Check the spelling, or save anyway.`;
+      save.disabled = true;
+      if (assignedTo && unknown.classList.contains("hidden") && !(await isKnownPerson(assignedTo))) {
+        unknown.textContent = unknownPersonText(assignedTo);
         unknown.classList.remove("hidden");
         save.textContent = "Save Anyway";
+        save.disabled = false;
         return;
       }
-      save.disabled = true;
       await updateCase(caseData, changes(), { message: "Case updated.", focusId: "caseWorkHeading" });
       refresh();
     });
@@ -3497,6 +3502,76 @@
     return note;
   }
 
+  /** One of the boxes in front of the cases. A closed case has nobody who works on it. */
+  function createCaseSelector(c) {
+    const td = document.createElement("td");
+    td.className = "col-select";
+    // Whoever misses the box by a millimetre does not want to open the case
+    td.addEventListener("click", (evt) => evt.stopPropagation());
+    if (c.status === "Closed") return td;
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = selectedCases.has(c.caseId);
+    box.dataset.selects = c.caseId;
+    box.setAttribute("aria-label", `Select ${c.title}`);
+    box.addEventListener("change", () => {
+      if (box.checked) selectedCases.set(c.caseId, c.assignedTo || "");
+      else selectedCases.delete(c.caseId);
+      refreshSelection();
+    });
+    td.appendChild(box);
+    return td;
+  }
+
+  function refreshSelection() {
+    const active = cachedCases.filter((c) => c.status !== "Closed").length;
+    const all = el("selectAllCases");
+    all.checked = active > 0 && selectedCases.size === active;
+    all.indeterminate = selectedCases.size > 0 && !all.checked;
+    all.disabled = !active;
+    setText("selectionCount", selectedCases.size ? `${pluralise(selectedCases.size, "case")} selected` : "");
+    setVisible("selectionBar", selectedCases.size > 0);
+    if (selectedCases.size) loadKnownPeople();
+    el("selectionUnknown").classList.add("hidden");
+    setText("assignSelectedBtn", "Assign");
+  }
+
+  function selectCases(cases) {
+    selectedCases.clear();
+    for (const c of cases) if (c.status !== "Closed") selectedCases.set(c.caseId, c.assignedTo || "");
+    for (const box of document.querySelectorAll("#casesBody [data-selects]")) box.checked = selectedCases.has(box.dataset.selects);
+    refreshSelection();
+  }
+
+  async function assignSelected() {
+    const button = el("assignSelectedBtn");
+    const assignedTo = el("selectionAssignee").value.trim();
+    if (!assignedTo || button.disabled) return;
+    button.disabled = true;
+    try {
+      if (el("selectionUnknown").classList.contains("hidden") && !(await isKnownPerson(assignedTo))) {
+        setText("selectionUnknown", unknownPersonText(assignedTo));
+        setVisible("selectionUnknown", true);
+        setText("assignSelectedBtn", "Assign Anyway");
+        return;
+      }
+      const cases = [...selectedCases].map(([caseId, owner]) => ({ caseId, assignedTo: owner }));
+      const { assigned, left } = await apiFetch("/api/v1/cases/assign", { method: "POST", body: JSON.stringify({ assignedTo, cases }) });
+      showToast(
+        `${pluralise(assigned.length, "case")} assigned to ${assignedTo}.${left.length ? ` ${left.length} stayed as ${left.length === 1 ? "it was" : "they were"}, because a colleague was faster.` : ""}`,
+        left.length ? "warn" : "ok"
+      );
+      el("selectionAssignee").value = "";
+      selectCases([]);
+      el("workspaceTitle").focus({ preventScroll: true });
+      await loadCases();
+    } catch (err) {
+      if (currentPrincipal) showToast(`The cases were not assigned: ${err.message}`, "danger");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function renderCasesTable() {
     const tbody = el("casesBody");
     if (!tbody) return;
@@ -3515,11 +3590,17 @@
     setText("showElsewhereBtn", `Show ${elsewhere} More Outside These Filters`);
     setVisible("showElsewhereBtn", elsewhere > 0);
 
+    const canSelect = hasPerm("cases:update");
+    const columns = canSelect ? 9 : 8;
+    setVisible("selectAllHead", canSelect);
+    for (const caseId of selectedCases.keys()) if (!cachedCases.some((c) => c.caseId === caseId && c.status !== "Closed")) selectedCases.delete(caseId);
+    refreshSelection();
+
     tbody.replaceChildren();
     if (!cachedCases.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 8;
+      td.colSpan = columns;
       td.className = "muted";
       td.textContent = caseFiltersAreDefault()
         ? "No active cases. New incidents and triage results appear here."
@@ -3538,7 +3619,7 @@
         const groupRow = tbody.insertRow();
         groupRow.className = "group-row";
         const th = document.createElement("th");
-        th.colSpan = 8;
+        th.colSpan = columns;
         th.scope = "rowgroup";
         th.textContent = group ? "Assigned" : "Unassigned";
         groupRow.appendChild(th);
@@ -3547,6 +3628,7 @@
       tr.className = "is-clickable";
       tr.addEventListener("click", () => openCaseDrawer(c.caseId));
 
+      if (canSelect) tr.appendChild(createCaseSelector(c));
       const titleTd = document.createElement("td");
       const titleText = document.createElement("button");
       titleText.type = "button";
@@ -4654,6 +4736,16 @@
     return loadAudit();
   });
   el("rbacFilter")?.addEventListener("input", renderRbacMatrix);
+  el("selectAllCases").addEventListener("change", (evt) => selectCases(evt.target.checked ? cachedCases : []));
+  el("clearSelectionBtn").addEventListener("click", () => {
+    selectCases([]);
+    el("selectAllCases").focus();
+  });
+  el("selectionAssignee").addEventListener("input", refreshSelection);
+  el("selectionBar").addEventListener("submit", (evt) => {
+    evt.preventDefault();
+    assignSelected();
+  });
 
   el("devLoginBtn").addEventListener("click", async () => {
     setText("authError", "");

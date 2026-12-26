@@ -564,6 +564,7 @@
             <table class="queue-table">
               <thead>
                 <tr>
+                  <th class="col-select hidden" id="selectAllHead"><input type="checkbox" id="selectAllCases" aria-label="Select all cases that are shown"></th>
                   <th>Case</th>
                   <th>Severity</th>
                   <th>Verdict</th>
@@ -577,6 +578,14 @@
               <tbody id="casesBody" data-testid="cases-body"></tbody>
             </table>
           </div>
+          <form class="selection-bar hidden" id="selectionBar" data-testid="selection-bar" aria-label="Selected cases">
+            <strong id="selectionCount" role="status"></strong>
+            <label class="selection-field" for="selectionAssignee">Assign to</label>
+            <input type="text" id="selectionAssignee" class="filter-input" list="knownPeople" maxlength="254" autocomplete="off" required>
+            <button class="btn btn-primary btn-sm" id="assignSelectedBtn" type="submit">Assign</button>
+            <button class="btn btn-secondary btn-sm" id="clearSelectionBtn" type="button">Clear Selection</button>
+            <p class="response-notice response-notice-warn hidden" id="selectionUnknown" role="alert"></p>
+          </form>
           <div class="table-foot">
             <span class="cell-sub" id="casesPageInfo" role="status"></span>
             <button class="btn btn-secondary btn-sm hidden" id="showElsewhereBtn" data-testid="show-elsewhere-btn" type="button"></button>

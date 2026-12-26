@@ -337,6 +337,9 @@ public interface IDetonationWorkflowService
         string sourceIp,
         CancellationToken ct = default);
 
+    /// <summary>Gives the active ones of these cases to somebody, each with its own entry in the ledger.</summary>
+    Task<AssignedCases> AssignCasesAsync(AssignCasesRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);
+
     /// <summary>
     /// Writes the case to its Sentinel incident and records what was written. Returns null when the case does not exist.
     /// </summary>

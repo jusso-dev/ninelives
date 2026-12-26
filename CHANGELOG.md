@@ -73,6 +73,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **Several cases can be assigned at once.** Select them in the queue and name a colleague. A case that somebody has taken in the meantime stays with them. `POST /api/v1/cases/assign` does the same for playbooks.
 - **A case leads to its entries in the audit ledger, and its report lists them,** with number, time, person, action and the beginning of the hash. In the ledger, a change of a case says what it was, for example "Closed as true positive".
 - **"Seen before" also finds emails of the same sender with the same subject, and links that differ only after the question mark,** because each copy can have its own link. The form that closes a case says how such cases were closed before, and why.
 - **The drafted reply no longer asks what the reporter has already written.** It quotes their words and tells them to change a password they have entered.
