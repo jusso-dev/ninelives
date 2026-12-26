@@ -242,3 +242,8 @@ public sealed record SamlAuthnRequestResult(
     string RequestId,
     string RedirectUrl,
     string RawXml);
+
+public sealed record EndSessionsRequest(string Person);
+
+/// <param name="Ended">How many sessions the person had. None is no error: somebody else can have been faster.</param>
+public sealed record EndSessionsResult(string Person, int Ended);

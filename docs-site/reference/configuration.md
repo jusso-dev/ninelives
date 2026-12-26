@@ -24,6 +24,7 @@ services:
 | `SessionCookieName` | `__Host-ninelives_session` | Encrypted session cookie name. `__Host-` enforces `Secure`, `Path=/`, and host-only scope. |
 | `ChamberCookieName` | `__Host-ninelives_chamber` | Encrypted short-lived chamber access cookie issued during `/token` and `/authorize`. |
 | `SessionTtlMinutes` | `480` | Authenticated user session lifetime in minutes (clamped `5–1440`, default 8 hours). |
+| `AdminSessionTtlMinutes` | `0` | The same for a `PlatformAdmin`, at most as long as `SessionTtlMinutes`. `0` means no difference. A session keeps its roles until it ends, so with Privileged Identity Management make this as long as an activation. |
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
 | `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
 | `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. |

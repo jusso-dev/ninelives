@@ -87,6 +87,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout ended a session. |
 | **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
+| **Auth / Session** | `session.end` | `Success` | An administrator ended all sessions of a person, with their IDs. |
 | **Auth / Session** | `auth.permission.denied` | `Denied` | A signed-in user or API key asked for something that the role does not allow. |
 | **Auth / Session** | `auth.api_key.rejected` | `Denied` | A request came with an API key that is not known. |
 | **Cases & Triage** | `case.create` | `Success` | A case was created by hand or from an incident of Sentinel, with the address that was entered. |

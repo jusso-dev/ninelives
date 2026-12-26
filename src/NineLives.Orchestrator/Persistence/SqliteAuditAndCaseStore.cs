@@ -214,6 +214,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 );
 
                 CREATE INDEX IF NOT EXISTS ix_idp_sessions_index ON idp_sessions (index_hash);
+
+                CREATE TABLE IF NOT EXISTS sessions (
+                    session_id TEXT PRIMARY KEY,
+                    session_json TEXT NOT NULL,
+                    expires_at_unix INTEGER NOT NULL
+                );
                 """;
 
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -860,6 +866,47 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return sessions;
+    }
+
+    public async Task RememberSessionAsync(AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO sessions (session_id, session_json, expires_at_unix) VALUES ($session_id, $session_json, $expires_at_unix)
+            ON CONFLICT(session_id) DO UPDATE SET session_json = excluded.session_json, expires_at_unix = excluded.expires_at_unix;
+
+            DELETE FROM sessions WHERE expires_at_unix <= $now_unix;
+            """;
+        cmd.Parameters.AddWithValue("$session_id", principal.SessionId);
+        cmd.Parameters.AddWithValue("$session_json", JsonSerializer.Serialize(
+            new SignedInSession(principal.SessionId, principal.Email, principal.DisplayName, principal.Roles, principal.AuthMethod, sourceIp, principal.IssuedAtUtc, principal.ExpiresAtUtc),
+            OrchestratorJsonContext.Default.SignedInSession));
+        cmd.Parameters.AddWithValue("$expires_at_unix", principal.ExpiresAtUtc.ToUnixTimeSeconds() + 1);
+        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<SignedInSession>> GetSessionsAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT session_json FROM sessions WHERE expires_at_unix > $now_unix;";
+        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var sessions = new List<SignedInSession>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (JsonSerializer.Deserialize(reader.GetString(0), OrchestratorJsonContext.Default.SignedInSession) is { } session && !IsSessionRevoked(session.SessionId))
+            {
+                sessions.Add(session);
+            }
+        }
+
+        return [.. sessions.OrderByDescending(s => s.SignedInAtUtc)];
     }
 
     // Whoever knows an index can end the session, so a copy of the database must not give them away

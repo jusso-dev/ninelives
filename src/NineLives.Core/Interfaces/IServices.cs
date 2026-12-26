@@ -179,6 +179,12 @@ public interface ISessionRevocationStore
     Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
     bool IsSessionRevoked(string sessionId);
 
+    /// <summary>Notes a sign-in, so that an administrator can see and end it. The token itself is in the browser only.</summary>
+    Task RememberSessionAsync(AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);
+
+    /// <summary>All sessions that can still be used, newest first.</summary>
+    Task<IReadOnlyList<SignedInSession>> GetSessionsAsync(CancellationToken ct = default);
+
     /// <summary>Notes which session came from a sign-in at the identity provider, so that it can end the session.</summary>
     Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
 

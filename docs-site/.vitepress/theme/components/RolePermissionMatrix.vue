@@ -149,7 +149,14 @@ const rows: PermissionRow[] = [
     permission: 'admin:rbac_read',
     category: 'Governance',
     description: 'View the Enterprise RBAC & Entra ID Mapping Matrix, fail-closed policy state, and mapped group GUIDs.',
-    endpoints: 'GET /api/v1/rbac/matrix',
+    endpoints: 'GET /api/v1/rbac/matrix, GET /api/v1/sessions',
+    roles: ['PlatformAdmin']
+  },
+  {
+    permission: 'admin:sessions',
+    category: 'Governance',
+    description: 'End all sessions of a person at once, for example of somebody who has left.',
+    endpoints: 'POST /api/v1/sessions/end',
     roles: ['PlatformAdmin']
   }
 ];

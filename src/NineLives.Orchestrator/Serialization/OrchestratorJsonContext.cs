@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NineLives.Core.Models;
 
 namespace NineLives.Orchestrator.Serialization;
 
@@ -594,5 +595,6 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(SentinelThreatIndicatorRequest))]
 [JsonSerializable(typeof(SentinelThreatIndicatorProperties))]
 [JsonSerializable(typeof(SentinelDcrAuditRecord))]
+[JsonSerializable(typeof(SignedInSession))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 public partial class OrchestratorJsonContext : JsonSerializerContext;

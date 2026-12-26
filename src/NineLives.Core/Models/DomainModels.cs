@@ -42,11 +42,13 @@ public static class NineLivesPermissions
     public const string SentinelWriteback = "sentinel:writeback";
     public const string AdminAuditShip = "admin:audit_ship";
     public const string AdminRbacRead = "admin:rbac_read";
+    public const string AdminSessions = "admin:sessions";
 
     public static readonly IReadOnlyList<string> All =
     [
         AdminAuditShip,
         AdminRbacRead,
+        AdminSessions,
         ArtifactsAnalyze,
         AuditExport,
         AuditRead,
@@ -926,6 +928,17 @@ public sealed record AuditVerificationResult(
     long? FirstBrokenSequenceId,
     string? FailureReason,
     DateTimeOffset VerifiedAtUtc);
+
+/// <summary>One sign-in that can still be used. A person can have several, one for each browser.</summary>
+public sealed record SignedInSession(
+    string SessionId,
+    string Person,
+    string DisplayName,
+    IReadOnlyList<string> Roles,
+    string AuthMethod,
+    string SourceIp,
+    DateTimeOffset SignedInAtUtc,
+    DateTimeOffset ExpiresAtUtc);
 
 public sealed record AuthenticatedPrincipal(
     string Subject,

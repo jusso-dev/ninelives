@@ -2,16 +2,17 @@
 
 <RoleBadges
   :roles="['PlatformAdmin']"
-  :permissions="['admin:audit_ship', 'admin:rbac_read', 'artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:quarantine', 'chambers:read', 'defender:block', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
+  :permissions="['admin:audit_ship', 'admin:rbac_read', 'admin:sessions', 'artifacts:analyze', 'audit:export', 'audit:read', 'cases:create', 'cases:read', 'cases:update', 'chambers:access', 'chambers:burn', 'chambers:launch', 'chambers:quarantine', 'chambers:read', 'defender:block', 'defender:hunt', 'enrich:cyberbro', 'inspect:url', 'sentinel:ingest', 'sentinel:writeback']"
   label="Role:"
 />
 
-**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 19 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **four exclusive capabilities**:
+**`PlatformAdmin`** (Entra ID App Role: `NineLives.PlatformAdmin` · Recommended Security Group: `SG-NineLives-PlatformAdmin`) holds **all 20 permissions** in `NineLivesPermissions.All`. It combines unrestricted SOC analysis and interactive browser detonation with **five exclusive capabilities**:
 
 1. **Workspace Quarantine & Bulk Containment (`chambers:quarantine`)**
 2. **Enterprise RBAC & Entra ID Governance Matrix (`admin:rbac_read`)**
 3. **On-Demand Sentinel DCR Audit Ledger Shipping (`admin:audit_ship`)**
 4. **Blocking Indicators and Removing Emails in Microsoft Defender (`defender:block`)**
+5. **Ending the Sessions of a Person (`admin:sessions`)**
 
 ## Workspace Screenshots (`PlatformAdmin`)
 
@@ -49,9 +50,19 @@ See the dedicated **[Admin Workspace Quarantine Guide](/actions/workspace-quaran
 
 ### 2. Enterprise RBAC & Entra ID Mapping Matrix (`admin:rbac_read`)
 Navigate to **Governance → Access Control** (`#rbacCard`, backed by `GET /api/v1/rbac/matrix`) to audit live identity configuration:
-- The sentence at the top says what happens to somebody without a role. In production, it has to say that they cannot sign in.
-- The table shows what each role may do. Who has a role is decided in Entra ID.
+- **Signed in** lists everybody whose session can still be used, with their role.
+- **Who gets a role** says what happens to somebody without a role, and lists the groups that you have mapped. In production, it has to say that people without a role cannot sign in.
+- **What a role may do** is a table of all permissions. Who has a role is decided in Entra ID.
 - Use the live search bar (`#rbacFilter`) to filter roles, Entra ID App Role values, descriptions, or specific permissions (e.g., type `quarantine` or `sentinel` to see exactly which roles hold matching permissions).
+
+### When somebody leaves, or loses a role
+NineLives asks Entra ID at sign-in only. A session keeps its roles until it ends, 8 hours after the sign-in unless you change `SECURITY_SESSION_TTL_MINUTES`, also when the account was disabled in the meantime.
+
+1. Disable the account in Entra ID, or take the group or app role away.
+2. In **Access control**, choose **End Sessions** next to the person. All of their browsers are signed out at once. The ledger records it as `session.end`.
+3. Give their open cases to somebody else, and [burn their chambers](/actions/detonation-chambers). A chamber that is open in a browser goes on until its time is over.
+
+An API key belongs to nobody. If the person knew one, [replace it](/getting-started/operations#rotating-secrets).
 
 ### 3. On-Demand Azure Monitor DCR Audit Shipping (`admin:audit_ship`)
 Send every SHA-256 hash-chained audit entry that Sentinel does not have yet to Microsoft Sentinel's custom `NineLivesAudit_CL` table via Azure Monitor Logs Ingestion API:
@@ -68,5 +79,5 @@ Returns `{ "shipped": "true", "entryCount": "200" }`, with both values as text, 
 `PlatformAdmin` users can also perform every action available to `SocViewer`, `SocAnalyst`, and `DetonationOperator`, plus directly invoke `POST /api/v1/sentinel/incidents/ingest` for testing or emergency manual replay without needing an HMAC signature.
 
 ::: warning Operational Security Best Practice
-Assign `PlatformAdmin` via **Microsoft Entra ID Privileged Identity Management (PIM)** with Just-In-Time elevation and MFA Conditional Access rather than permanent standing assignments. Day-to-day SOC analysts should use `SocAnalyst` or `DetonationOperator`.
+Assign `PlatformAdmin` via **Microsoft Entra ID Privileged Identity Management (PIM)** with Just-In-Time elevation and MFA Conditional Access rather than permanent standing assignments. Set `SECURITY_ADMIN_SESSION_TTL_MINUTES` to the length of an activation, for example 60. Otherwise a session keeps the role for hours after the activation has ended. Day-to-day SOC analysts should use `SocAnalyst` or `DetonationOperator`.
 :::

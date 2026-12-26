@@ -139,6 +139,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Sign-in and sign-out
 
+- **An administrator can end the sessions of a person.** Before, somebody who had left stayed signed in for up to 8 hours, and the only remedy signed out everybody. **Access control** lists who is signed in with which role. `SECURITY_ADMIN_SESSION_TTL_MINUTES` makes the sessions of administrators shorter.
 - **The ledger names who was refused for want of a role,** with the groups that came along, so that an administrator can map one. It also says when Entra ID has left out the groups because there are more than 150. The [guide](docs-site/integrations/saml-entra-id.md#when-somebody-cannot-sign-in) lists the usual reasons and what to do.
 - **A sign-out at the identity provider now ends the NineLives session.** Register `https://<your-domain>/saml/slo` as its logout URL. Before, browsers did not send the cookie with that request, so nothing happened.
 - **After Sign Out, the console offers to sign out at the identity provider, too.** Otherwise the next person at a shared computer could continue with one click. Empty `SAML2_IDP_SLO_URL` if your provider only accepts signed requests.

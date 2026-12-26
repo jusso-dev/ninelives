@@ -112,6 +112,7 @@ services:
       Security__SessionEncryptionKeyBase64: ${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:?Set a 32-byte Base64 AES-256-GCM key in .env}
       Security__SessionCookieName: ${SECURITY_SESSION_COOKIE_NAME:-__Host-ninelives_session}
       Security__SessionTtlMinutes: ${SECURITY_SESSION_TTL_MINUTES:-480}
+      Security__AdminSessionTtlMinutes: ${SECURITY_ADMIN_SESSION_TTL_MINUTES:-0}
       Security__RequireHttpsCookies: ${SECURITY_REQUIRE_HTTPS_COOKIES:-true}
       Security__RequireAuthForMetrics: "true"
       Security__EnableDevBootstrapAuth: "false"

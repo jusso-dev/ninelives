@@ -490,8 +490,26 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       );
     }
 
-    await expect(page.locator('#rbacMetaSummary')).toContainText('People without a mapped role cannot sign in.');
-    await expect(page.locator('#rbacMetaSummary')).toContainText('4 groups of Entra ID are mapped to a role.');
+    await expect(page.locator('#rbacMetaSummary')).toContainText('People without a role cannot sign in.');
+    await expect(page.locator('#rbacMetaSummary')).toContainText('So do 4 groups of Entra ID.');
+    await expect(page.getByTestId('groups-body')).toContainText(`${ENTRA_GROUPS.SOC_ANALYST}SocAnalyst`);
+
+    // Somebody has left the company, and their browser is signed out at once
+    const leaver = await page.context().browser()!.newContext({ baseURL: E2E_BASE_URL });
+    const theirs = await leaver.newPage();
+    await loginViaSamlPost(theirs, E2E_BASE_URL, { email: 'leaver@contoso.com', displayName: 'Lee Aver', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST] });
+    await expect(theirs.getByTestId('soc-workspace')).toBeVisible();
+    await page.click('#refreshAllBtn');
+    const row = page.getByTestId('sessions-body').locator('tr', { hasText: 'leaver@contoso.com' });
+    await expect(row).toContainText('Lee Aver');
+    await expect(row).toContainText('SocAnalyst');
+    await row.getByRole('button', { name: 'End Sessions' }).click();
+    await expect(page.getByTestId('sessions-body')).toContainText('leaver@contoso.com is signed out everywhere at once');
+    await page.getByRole('button', { name: 'End the Session' }).click();
+    await expect(page.locator('#toastRegion')).toContainText('leaver@contoso.com is signed out.');
+    await expect(row).toHaveCount(0);
+    expect((await theirs.request.get('/api/v1/cases/queue')).status()).toBe(401);
+    await leaver.close();
 
     const matrixResp = await page.request.get('/api/v1/rbac/matrix', {
       headers: { 'X-Requested-With': 'NineLives' }

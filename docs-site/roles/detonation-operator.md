@@ -18,7 +18,7 @@
   :roles="['DetonationOperator']"
 />
 
-## Granted Permissions (14 of 19)
+## Granted Permissions (14 of 20)
 
 Includes all **11** `SocAnalyst` permissions plus **3** detonation chamber permissions:
 

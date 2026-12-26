@@ -67,6 +67,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             DevLoginRequest request,
             ISessionTokenService sessionService,
+            ISessionRevocationStore revocations,
             IOptions<NineLivesSecurityOptions> securityOptions,
             IAuditAndCaseStore store,
             CancellationToken ct) =>
@@ -92,7 +93,7 @@ public static partial class NineLivesEndpoints
             }
 
             var now = DateTimeOffset.UtcNow;
-            var expiresAt = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
+            var expiresAt = now + secOpts.SessionLifetime(roles);
             var principal = new AuthenticatedPrincipal(
                 Subject: request.Email.Trim(),
                 DisplayName: string.IsNullOrWhiteSpace(request.DisplayName) ? request.Email.Trim() : request.DisplayName.Trim(),
@@ -103,6 +104,7 @@ public static partial class NineLivesEndpoints
                 IssuedAtUtc: now,
                 ExpiresAtUtc: expiresAt);
 
+            await revocations.RememberSessionAsync(principal, http.GetClientIp(), ct);
             var token = sessionService.IssueSessionToken(principal);
             AppendSessionCookie(http, secOpts, token, expiresAt);
 
@@ -332,7 +334,7 @@ public static partial class NineLivesEndpoints
         var now = DateTimeOffset.UtcNow;
         // SAML Conditions/@NotOnOrAfter governs the short assertion validation window (typically 5 min in Authentik/Entra),
         // NOT the authenticated application session lifetime. Use configured SessionTtlMinutes (default 8 hours).
-        var sessionExpiry = now.AddMinutes(Math.Clamp(secOpts.SessionTtlMinutes, 5, 1440));
+        var sessionExpiry = now + secOpts.SessionLifetime(validation.MappedRoles);
 
         var principal = new AuthenticatedPrincipal(
             Subject: validation.NameId,
@@ -353,6 +355,7 @@ public static partial class NineLivesEndpoints
             await revocations.RememberIdpSessionAsync(validation.SessionIndex, principal.SessionId, sessionExpiry, ct);
         }
 
+        await revocations.RememberSessionAsync(principal, http.GetClientIp(), ct);
         var token = sessionService.IssueSessionToken(principal);
         AppendSessionCookie(http, secOpts, token, sessionExpiry);
 

@@ -13,6 +13,20 @@ public sealed class NineLivesSecurityOptions
     public string SessionCookieName { get; set; } = "__Host-ninelives_session";
     public string ChamberCookieName { get; set; } = "__Host-ninelives_chamber";
     public int SessionTtlMinutes { get; set; } = 480;
+
+    /// <summary>
+    /// The same for a <c>PlatformAdmin</c>. Zero means no difference. A session keeps its roles until it ends, so with
+    /// just-in-time administration this has to be as short as the activation.
+    /// </summary>
+    public int AdminSessionTtlMinutes { get; set; }
+
+    public TimeSpan SessionLifetime(IEnumerable<string> roles)
+    {
+        const int shortest = 5;
+        const int longest = 1440;
+        var minutes = Math.Clamp(SessionTtlMinutes, shortest, longest);
+        return TimeSpan.FromMinutes(AdminSessionTtlMinutes > 0 && roles.Contains("PlatformAdmin", StringComparer.OrdinalIgnoreCase) ? Math.Clamp(AdminSessionTtlMinutes, shortest, minutes) : minutes);
+    }
     public bool RequireHttpsCookies { get; set; } = true;
     public bool RequireAuthForMetrics { get; set; } = true;
     public List<string> TrustedProxyCidrs { get; set; } = ["127.0.0.1/32", "::1/128", "10.219.1.0/28"];

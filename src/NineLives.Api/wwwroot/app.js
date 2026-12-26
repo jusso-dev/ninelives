@@ -35,11 +35,15 @@
 
   /** What happened, for people. The ledger itself shows the exact name, which searches and rules in Sentinel use. */
   const ACTION_LABELS = {
-    "auth.dev_login": "Signed in", "saml.acs.success": "Signed in", "auth.logout": "Signed out", "case.create": "Created", "case.update": "Changed", "case.export": "Exported", "case.export.report": "Exported a report of",
-    "case.export.stix": "Exported indicators of", "case.delete": "Deleted", "sample.analyze": "Analysed a file", "phishing.inspect": "Opened a link", "cyberbro.enrich": "Looked up indicators",
-    "chamber.launch": "Launched", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
+    "auth.dev_login": "Signed in", "saml.acs.authenticated": "Signed in", "saml.acs.rejected": "Was not let in", "saml.authn_request.issued": "Started to sign in", "auth.logout": "Signed out",
+    "saml.slo.completed": "Signed out", "session.end": "Ended the sessions of", "auth.permission.denied": "Was refused", "auth.api_key.rejected": "Used a wrong API key",
+    "case.create": "Created", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
+    "sample.analyze": "Analysed a file", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence",
+    "chamber.launch": "Launched", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
+    "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
     "defender.email.remove": "Removed emails of", "defender.email.return": "Put back emails of", "defender.indicator.block": "Blocked indicators of", "defender.indicator.unblock": "Unblocked indicators of",
-    "sentinel.incident.ingest": "Received an incident for", "sentinel.writeback": "Wrote back to Sentinel for", "audit.export": "Exported the ledger", "platform.startup": "NineLives started"
+    "sentinel.incident.ingest": "Received an incident for", "sentinel.ingest.rejected": "Refused an incident", "sentinel.writeback": "Wrote back to Sentinel for", "audit.export": "Exported the ledger",
+    "audit.chain.broken": "Found a changed ledger", "platform.startup": "NineLives started", "platform.backup": "Made a backup", "platform.restore": "Restored a backup"
   };
 
   let currentPrincipal = null;
@@ -2937,7 +2941,7 @@
     closeAccountPopover();
     setVisible("standaloneChamberFormWrap", false);
 
-    for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody"]) {
+    for (const tbodyId of ["casesBody", "chambersBody", "auditBody", "rbacMatrixBody", "sessionsBody", "groupsBody"]) {
       const tbody = el(tbodyId);
       if (tbody) tbody.replaceChildren();
     }
@@ -3638,7 +3642,7 @@
     button.type = "button";
     button.className = "event-row";
     const what = document.createElement("span");
-    const about = /^(?:CASE|chm)-/.test(entry.resourceId || "") ? ` ${entry.resourceId}` : "";
+    const about = /^(?:CASE|chm)-/.test(entry.resourceId || "") || entry.resourceType === "Person" ? ` ${entry.resourceId}` : "";
     what.textContent = ACTION_LABELS[entry.action] ? `${ACTION_LABELS[entry.action]}${about}` : entry.action;
     if (entry.outcome !== "Success") what.append(" ", renderOutcomeBadge(entry.outcome));
     const facts = createFacts(entry.actor, formatMinute(entry.timestampUtc));
@@ -3957,18 +3961,110 @@
   }
 
   async function loadRbacMatrix() {
-    if (!hasPerm("admin:rbac_read")) return;
+    if (!hasPerm("admin:rbac_read")) return true;
+    const isCurrent = await loadSessions();
     try {
       cachedRbacMatrix = await apiFetch("/api/v1/rbac/matrix");
-      const mappedCount = Object.keys(cachedRbacMatrix.groupToRoleMap || {}).length;
+      const groups = Object.entries(cachedRbacMatrix.groupToRoleMap || {});
+      const known = new Set((cachedRbacMatrix.roles || []).map((role) => role.role.toLowerCase()));
       setText(
         "rbacMetaSummary",
-        `${cachedRbacMatrix.requireMappedRole ? "People without a mapped role cannot sign in" : `People without a mapped role get the role ${cachedRbacMatrix.defaultRole}`}. ${pluralise(mappedCount, "group")} of Entra ID ${mappedCount === 1 ? "is" : "are"} mapped to a role.`
+        `An app role such as ${cachedRbacMatrix.appRolePrefix}SocAnalyst gives its role. ${groups.length ? `So do ${pluralise(groups.length, "group")} of Entra ID.` : "No groups are mapped."} ${cachedRbacMatrix.requireMappedRole ? "People without a role cannot sign in." : `People without a role get ${cachedRbacMatrix.defaultRole} and can read every case.`}`
       );
+      el("groupsBody").replaceChildren(...groups.map(([group, role]) => {
+        const tr = document.createElement("tr");
+        const [name, given] = [document.createElement("td"), document.createElement("td")];
+        name.className = "mono";
+        name.textContent = group;
+        given.textContent = role;
+        if (!known.has(role.trim().toLowerCase())) {
+          const problem = createCellNote("This role does not exist, so the group gets none.");
+          problem.className = "error-text cell-note";
+          given.appendChild(problem);
+        }
+        tr.append(name, given);
+        return tr;
+      }));
+      setVisible("groupsWrap", groups.length > 0);
       renderRbacMatrix();
+      return isCurrent;
     } catch {
-      // Non-PlatformAdmin users never fetch or render RBAC matrix
+      return false;
     }
+  }
+
+  /** One row for each person, who can be signed in with several browsers. */
+  async function loadSessions() {
+    const body = el("sessionsBody");
+    // A question that somebody is about to answer stays
+    if (body.querySelector("[data-confirm]")) return true;
+    let sessions;
+    try {
+      sessions = await apiFetch("/api/v1/sessions");
+    } catch {
+      return false;
+    }
+
+    const people = new Map();
+    for (const session of sessions) {
+      const key = session.person.toLowerCase();
+      people.set(key, [...(people.get(key) || []), session]);
+    }
+    body.replaceChildren(...[...people.values()].map(createSessionRow));
+    if (!people.size) {
+      const td = body.insertRow().insertCell();
+      td.colSpan = 5;
+      td.className = "muted";
+      td.textContent = "Nobody has signed in since the last upgrade.";
+    }
+    return true;
+  }
+
+  function createSessionRow(sessions) {
+    const { person, displayName } = sessions[0];
+    const tr = document.createElement("tr");
+    const cell = (text) => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      return td;
+    };
+    const who = cell(displayName && displayName !== person ? displayName : person);
+    if (displayName && displayName !== person) who.appendChild(createCellNote(person));
+    const since = cell(formatMinute(sessions[0].signedInAtUtc).replace(" UTC", ""));
+    if (sessions.length > 1) since.appendChild(createCellNote(`${sessions.length} sessions`));
+    const ends = sessions.map((session) => session.expiresAtUtc).sort((a, b) => new Date(b) - new Date(a))[0];
+    const action = cell("");
+    if (hasPerm("admin:sessions")) action.appendChild(createButton("End Sessions", "btn-secondary", () => confirmEndSessions(tr, person, sessions.length)));
+    tr.append(who, cell([...new Set(sessions.flatMap((session) => session.roles))].join(", ")), since, cell(formatMinute(ends).replace(" UTC", "")), action);
+    return tr;
+  }
+
+  function confirmEndSessions(row, person, count) {
+    row.parentElement.querySelector("[data-confirm]")?.remove();
+    const tr = document.createElement("tr");
+    tr.dataset.confirm = "";
+    const td = tr.insertCell();
+    td.colSpan = 5;
+    const isMe = person.toLowerCase() === currentPrincipal?.email.toLowerCase();
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    const cancel = createButton("Cancel", "btn-secondary", () => {
+      tr.remove();
+      row.querySelector("button")?.focus();
+    });
+    actions.append(createButton(count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger", async () => {
+      try {
+        const { ended } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
+        tr.remove();
+        showToast(ended ? `${person} is signed out.` : `${person} was not signed in any more.`, "ok");
+        await Promise.all([loadSessions(), loadAudit()]);
+      } catch (err) {
+        showToast(`The sessions were not ended: ${err.message}`, "danger");
+      }
+    }), cancel);
+    td.append(createParagraph(`${isMe ? "You are" : `${person} is`} signed out everywhere at once, and can sign in again as long as Entra ID allows it. For somebody who has left, disable the account there first.`, ""), actions);
+    row.after(tr);
+    cancel.focus();
   }
 
   // =========================================================================

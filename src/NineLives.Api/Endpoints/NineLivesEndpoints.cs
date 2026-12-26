@@ -210,6 +210,38 @@ public static partial class NineLivesEndpoints
 
             return Results.Ok(response);
         });
+
+        app.MapGet("/api/v1/sessions", async (HttpContext http, ISessionRevocationStore sessions, CancellationToken ct) =>
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead) ? errorResult! : Results.Ok(await sessions.GetSessionsAsync(ct)));
+
+        // The identity provider decides who can sign in, but a session goes on for hours after an account was disabled there
+        app.MapPost("/api/v1/sessions/end", async (HttpContext http, EndSessionsRequest request, ISessionRevocationStore sessions, IAuditAndCaseStore store, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AdminSessions))
+            {
+                return errorResult!;
+            }
+
+            var person = request.Person?.Trim();
+            if (string.IsNullOrEmpty(person))
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Name the person whose sessions are to end, as the list of sessions shows them."));
+            }
+
+            var ended = new List<string>();
+            foreach (var session in (await sessions.GetSessionsAsync(ct)).Where(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (await sessions.RevokeSessionAsync(session.SessionId, session.ExpiresAtUtc, ct))
+                {
+                    ended.Add(session.SessionId);
+                }
+            }
+
+            await store.AppendAuditAsync(new LedgerEntry(
+                AuditActor.From(principal!, http.GetClientIp()), "session.end", "Person", person, "Success",
+                new() { ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture), ["sessions"] = string.Join(", ", ended) }));
+            return Results.Ok(new EndSessionsResult(person, ended.Count));
+        });
     }
 
     private static IResult CaseNotFound(string caseId) => Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."));

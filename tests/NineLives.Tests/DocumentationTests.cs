@@ -117,6 +117,10 @@ public sealed partial class DocumentationTests
 
         Assert.InRange(actions.Count, 25, 100);
         Assert.DoesNotContain(actions, action => !catalogue.Contains($"`{action}`", StringComparison.Ordinal));
+
+        // The overview of the console says it in words
+        var console = Read("src/NineLives.Api/wwwroot/app.js");
+        Assert.DoesNotContain(actions, action => !console.Contains($"\"{action}\": \"", StringComparison.Ordinal));
     }
 
     [Fact]

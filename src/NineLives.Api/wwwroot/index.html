@@ -601,21 +601,58 @@
         </section>
 
         <!-- ENTERPRISE RBAC & ENTRA ID MAPPING MATRIX -->
-        <section class="deck deck-flush view hidden" data-view="access" id="rbacCard" data-testid="rbac-card">
-          <div class="deck-bar">
-            <div class="toolbar-controls">
-              <input type="search" id="rbacFilter" class="filter-input" placeholder="Role or permission" aria-label="Filter RBAC roles or permissions">
+        <div class="view view-stack hidden" data-view="access" id="rbacCard" data-testid="rbac-card">
+          <section class="deck deck-flush" aria-labelledby="sessionsHeading">
+            <header class="deck-title-bar">
+              <h3 id="sessionsHeading">Signed in</h3>
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="People who are signed in">
+              <table class="sessions-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Person</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Signed in (UTC)</th>
+                    <th scope="col">Ends (UTC)</th>
+                    <th scope="col"><span class="visually-hidden">Action</span></th>
+                  </tr>
+                </thead>
+                <tbody id="sessionsBody" data-testid="sessions-body"></tbody>
+              </table>
             </div>
-          </div>
-          <p class="deck-note" id="rbacMetaSummary"></p>
+          </section>
 
-          <div class="table-wrap" tabindex="0" role="region" aria-label="Roles and permissions">
-            <table class="matrix-table">
-              <thead id="rbacMatrixHead"></thead>
-              <tbody id="rbacMatrixBody" data-testid="rbac-matrix-body"></tbody>
-            </table>
-          </div>
-        </section>
+          <section class="deck deck-flush" aria-labelledby="groupsHeading">
+            <header class="deck-title-bar">
+              <h3 id="groupsHeading">Who gets a role</h3>
+            </header>
+            <p class="deck-note" id="rbacMetaSummary"></p>
+            <div class="table-wrap hidden" id="groupsWrap" tabindex="0" role="region" aria-label="Groups and their roles">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Group of Entra ID</th>
+                    <th scope="col">Role</th>
+                  </tr>
+                </thead>
+                <tbody id="groupsBody" data-testid="groups-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="deck deck-flush" aria-labelledby="matrixHeading">
+            <header class="deck-title-bar">
+              <h3 id="matrixHeading">What a role may do</h3>
+              <input type="search" id="rbacFilter" class="filter-input" placeholder="Role or permission" aria-label="Filter RBAC roles or permissions">
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Roles and permissions">
+              <table class="matrix-table">
+                <thead id="rbacMatrixHead"></thead>
+                <tbody id="rbacMatrixBody" data-testid="rbac-matrix-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
 
       </div>
     </main>

@@ -967,6 +967,72 @@ body:has(.auth-shell:not(.hidden)) {
   margin-bottom: var(--space-sm);
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.sessions-table td:last-child {
+  text-align: right;
+}
+
+.sessions-table [data-confirm] td {
+  text-align: left;
+}
+
+.sessions-table [data-confirm] p {
+  margin: 0 0 var(--space-xs);
+}
+
+/* On a phone, who and what they may do matters, and the button must not be out of sight */
+@media (max-width: 40rem) {
+  .sessions-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .sessions-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: var(--space-2xs) var(--space-sm);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .deck-flush > .table-wrap .sessions-table tr > td {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sessions-table td:is(:nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+
+  .sessions-table td:nth-child(2) {
+    grid-row: 2;
+    color: var(--color-muted);
+  }
+
+  .sessions-table td:nth-child(5) {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .sessions-table [data-confirm] td {
+    grid-column: 1 / -1;
+  }
+}
+
+.view-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
 .deck-flush > .deck-bar {
   margin: 0;
   padding: var(--space-2xs) var(--space-sm);
@@ -1490,6 +1556,7 @@ input.containment-reason-input {
    ENTERPRISE DATA TABLES, SENTINEL RISK METERS & EXPANDABLE AUDIT ROWS
    ========================================================================== */
 .table-wrap {
+  position: relative;
   width: 100%;
   overflow-x: auto;
   border: 1px solid var(--color-border);

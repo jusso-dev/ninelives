@@ -618,6 +618,50 @@ public sealed class CaseLifecycleTests : IDisposable
         return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
     }
 
+    /// <summary>Somebody who has left is signed out of every browser at once, and nobody else is.</summary>
+    [Fact]
+    public async Task EndingTheSessionsOfAPerson_SignsThemOutEverywhere()
+    {
+        using var first = await SignInAsync("Lee@corp.local", NineLivesRoles.SocAnalyst);
+        using var second = await SignInAsync("lee@corp.local", NineLivesRoles.SocAnalyst);
+        using var colleague = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var admin = await SignInAsync("root@corp.local", NineLivesRoles.PlatformAdmin);
+        static async Task<HttpStatusCode> StatusAsync(HttpClient client) => (await client.GetAsync("/api/v1/cases/queue")).StatusCode;
+        static Task<HttpResponseMessage> EndAsync(HttpClient client, string person) => client.PostAsJsonAsync("/api/v1/sessions/end", new EndSessionsRequest(person), NineLivesJsonContext.Default.EndSessionsRequest);
+
+        var before = (await admin.GetFromJsonAsync("/api/v1/sessions", NineLivesJsonContext.Default.IReadOnlyListSignedInSession))!;
+        Assert.Equal(["root@corp.local", "ana@corp.local", "lee@corp.local", "Lee@corp.local"], before.Select(s => s.Person));
+        Assert.Equal([NineLivesRoles.SocAnalyst], before[^1].Roles);
+        Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.BadRequest), ((await EndAsync(colleague, "lee@corp.local")).StatusCode, (await colleague.GetAsync("/api/v1/sessions")).StatusCode, (await EndAsync(admin, " ")).StatusCode));
+
+        using var response = await EndAsync(admin, "LEE@corp.local");
+
+        Assert.Equal(2, (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!.Ended);
+        Assert.Equal([HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.OK], [await StatusAsync(first), await StatusAsync(second), await StatusAsync(colleague)]);
+        var entry = (await Store.GetAuditEntriesAsync(1))[0];
+        Assert.Equal(("session.end", "LEE@corp.local", "root@corp.local"), (entry.Action, entry.ResourceId, entry.Actor));
+        Assert.All(before.Where(s => s.Person.Equals("lee@corp.local", StringComparison.OrdinalIgnoreCase)), s => Assert.Contains(s.SessionId, entry.DetailsJson));
+
+        // They come back with the role that the identity provider gives them then
+        using var again = await SignInAsync("lee@corp.local", NineLivesRoles.SocViewer);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(again));
+        Assert.Equal([NineLivesRoles.SocViewer], (await admin.GetFromJsonAsync("/api/v1/sessions", NineLivesJsonContext.Default.IReadOnlyListSignedInSession))![0].Roles);
+    }
+
+    /// <summary>With just-in-time administration, the role must not last longer than its activation.</summary>
+    [Theory]
+    [InlineData(480, 0, 480, 480)]
+    [InlineData(480, 60, 60, 480)]
+    [InlineData(480, 1, 5, 480)]
+    [InlineData(30, 60, 30, 30)]
+    [InlineData(9999, 0, 1440, 1440)]
+    public void SessionOfAnAdministrator_CanBeShorter(int minutes, int adminMinutes, int forAdmin, int forAnalyst)
+    {
+        var options = new NineLivesSecurityOptions { SessionTtlMinutes = minutes, AdminSessionTtlMinutes = adminMinutes };
+
+        Assert.Equal((forAdmin, forAnalyst), ((int)options.SessionLifetime([NineLivesRoles.SocAnalyst, NineLivesRoles.PlatformAdmin]).TotalMinutes, (int)options.SessionLifetime([NineLivesRoles.SocAnalyst]).TotalMinutes));
+    }
+
     private async Task<HttpClient> SignInAsync(string email, string role, WebApplicationFactory<Program>? factory = null)
     {
         var client = (factory ?? _factory).CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
