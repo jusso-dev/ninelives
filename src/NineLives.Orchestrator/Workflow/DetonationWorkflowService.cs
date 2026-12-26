@@ -147,7 +147,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ArtifactAnalyses: pastedEmail,
             CyberbroReport: null,
             Chambers: []), [], phishingInspections, cyberbroReport);
-        investigationCase = investigationCase with { Severity = NormalizeSeverity(severity, investigationCase.Verdict), TriagedAtUtc = now };
+        investigationCase = investigationCase with
+        {
+            Severity = NormalizeSeverity(severity, investigationCase.Verdict),
+            IsSeverityChosen = severity is null || principal.AuthMethod == "ApiKey" ? null : true,
+            TriagedAtUtc = now
+        };
 
         investigationCase = await _store.CreateCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);

@@ -306,6 +306,7 @@
 
         <!-- LIVE THREAT INTEL WORKSPACE -->
         <section class="view intel" data-view="intel" id="cyberbroCard" data-testid="cyberbro-card">
+          <p class="muted hidden" id="intelOff" data-testid="intel-off">Threat intelligence is off. An administrator can turn it on in the settings of the server.</p>
           <form id="quickIntelForm" class="quick-intel-bar">
             <input
               type="text"
@@ -317,7 +318,7 @@
             <button class="btn btn-primary" type="submit" id="quickIntelSubmitBtn">Look Up</button>
           </form>
 
-          <div class="quick-sample-bar" aria-label="Quick observable presets">
+          <div class="quick-sample-bar" id="intelExamples" role="group" aria-label="Examples">
             <span class="sample-label">For example</span>
             <button class="chip-btn" type="button" data-sample-ioc="1.1.1.1">1.1.1.1</button>
             <button class="chip-btn" type="button" data-sample-ioc="8.8.8.8">8.8.8.8</button>
@@ -325,13 +326,12 @@
             <button class="chip-btn" type="button" data-sample-ioc="CVE-2026-1337">CVE-2026-1337</button>
           </div>
 
-          <div class="summary-strip hidden" id="quickIntelSummary" data-testid="quick-intel-summary"></div>
+          <div class="summary-strip hidden" id="quickIntelSummary" data-testid="quick-intel-summary" aria-live="polite"></div>
 
           <div class="live-preview-shell" id="livePreviewShell">
             <div class="live-preview-bar">
               <h3>Analyser</h3>
               <div class="btn-group">
-                <button class="btn btn-secondary btn-sm" id="cyberbroLiveBtn" data-testid="cyberbro-live-btn" type="button">Open Here</button>
                 <button class="btn btn-ghost btn-sm" id="cyberbroHistoryBtn" type="button">History</button>
                 <a class="btn btn-ghost btn-sm" id="cyberbroFullscreenBtn" href="/cyberbro" target="_blank" rel="noopener">New Tab</a>
               </div>
@@ -343,7 +343,7 @@
               id="cyberbroFrame"
               data-testid="cyberbro-frame"
               class="live-preview-frame hidden"
-              title="Live Threat Intel Preview">
+              title="Report of the analyser">
             </iframe>
           </div>
         </section>
@@ -698,7 +698,7 @@
             <section class="deck deck-flush" aria-labelledby="reportVerdictsHeading">
               <header class="deck-title-bar"><h3 id="reportVerdictsHeading">Automated verdict and decision</h3></header>
               <div class="table-wrap" tabindex="0" role="region" aria-label="Table of verdicts and decisions"><table id="reportVerdicts"></table></div>
-              <p class="table-foot" id="reportVerdictsNote"></p>
+              <p class="table-foot cell-sub" id="reportVerdictsNote"></p>
             </section>
             <section class="deck deck-flush" aria-labelledby="reportRulesHeading">
               <header class="deck-title-bar"><h3 id="reportRulesHeading">Rules with the most false alarms</h3></header>
@@ -707,7 +707,7 @@
             <section class="deck deck-flush" aria-labelledby="reportEmailsHeading">
               <header class="deck-title-bar"><h3 id="reportEmailsHeading">Emails that several people reported</h3></header>
               <div class="table-wrap" tabindex="0" role="region" aria-label="Table of emails"><table id="reportEmails"></table></div>
-              <p class="table-foot" id="reportEmailsNote"></p>
+              <p class="table-foot cell-sub" id="reportEmailsNote"></p>
             </section>
             <section class="deck deck-flush" aria-labelledby="reportSourcesHeading">
               <header class="deck-title-bar"><h3 id="reportSourcesHeading">Where the cases came from</h3></header>
@@ -925,9 +925,9 @@
         aria-autocomplete="list"
         aria-controls="cmdResults"
         data-testid="cmd-palette-input"
-        placeholder="Jump to section, search cases or chambers, or run an action..."
+        placeholder="Search or jump to…"
         autocomplete="off">
-      <kbd class="kbd">ESC</kbd>
+      <kbd class="kbd">Esc</kbd>
     </div>
     <div class="cmd-results" id="cmdResults" role="listbox" aria-label="Results"></div>
   </div>

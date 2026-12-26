@@ -698,6 +698,20 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 
+    [Theory]
+    [InlineData("High", true)]
+    [InlineData(null, null)]
+    public async Task SeverityThatAPersonSendsWithANewCase_CountsAsTheirJudgement(string? severity, bool? isChosen)
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var created = await client.PostAsJsonAsync(
+            "/api/v1/cases", new CreateCaseRequest("Impossible travel", "Sign-in from two countries", null, severity, false, false), NineLivesJsonContext.Default.CreateCaseRequest);
+
+        var stored = await created.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase);
+
+        Assert.Equal(isChosen, stored!.IsSeverityChosen);
+    }
+
     /// <summary>Forty reports of one email must not push another one off the overview, in which somebody has entered a password.</summary>
     [Fact]
     public async Task OnePerEmail_LeavesRoomForEverythingElse()

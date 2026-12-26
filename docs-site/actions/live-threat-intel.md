@@ -19,7 +19,7 @@ Has anybody seen this address, domain, link or hash before? **Threat intelligenc
 
 Enter one or more indicators, or a text that contains them, and choose **Look Up**. The result has a verdict and the report of each service.
 
-- **Open Here** shows Cyberbro itself on the page, **History** what was looked up before, and **New Tab** the same in a tab of its own.
+- **History** shows what was looked up before, and **New Tab** opens Cyberbro itself.
 - In a case, **Enrich** next to an indicator adds the answers to the case and to its verdict.
 - When you create a case or upload a file, NineLives asks by itself unless you switch it off.
 

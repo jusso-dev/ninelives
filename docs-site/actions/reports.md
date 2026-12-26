@@ -25,7 +25,7 @@ A click on a bar, on **Received** or on **Still open** shows those cases in the 
 ## What to do with the tables
 
 - **Automated verdict and decision** compares what NineLives said with what your team decided. Look at threats that had the verdict `Benign` or `Unknown` first, because nobody would have been warned about them.
-- **Rules with the most false alarms** lists the [rules](/actions/artifact-analysis) that matched in cases that were closed. A benign positive is not a mistake of a rule: what it found was there.
+- **Rules with the most false alarms** lists the [rules](/actions/artifact-analysis) that matched in at least one false positive. A benign positive is not a mistake of a rule: what it found was there.
 - **Emails that several people reported** shows the campaigns. A report whose sender is unverified does not count, because anybody can send one with any name and subject.
 - **Where the cases came from** separates Microsoft Sentinel, uploaded files and what was entered by hand.
 

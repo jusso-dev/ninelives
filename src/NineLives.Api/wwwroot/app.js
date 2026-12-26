@@ -88,6 +88,7 @@
   let activeDrawerCase = null;
   let activeDrawerTab = "overview";
   let defenderEnabled = false;
+  let cyberbroEnabled = true;
   let emailRemovalEnabled = false;
   let cmdItems = [];
   let cmdSelectedIndex = 0;
@@ -293,9 +294,12 @@
     if (isChanged && name === "reports") loadReport();
   }
 
+  /** "Failed to fetch" is what a browser says, and it tells nobody what to do. */
+  const fetchOrExplain = (url, options) => fetch(url, options).catch(() => { throw new Error("NineLives does not answer. Check your connection and try again."); });
+
   async function apiFetch(url, options = {}) {
     const { headers: customHeaders, ...restOptions } = options;
-    const response = await fetch(url, {
+    const response = await fetchOrExplain(url, {
       credentials: "same-origin",
       ...restOptions,
       headers: {
@@ -610,13 +614,13 @@
     }
 
     // Without a report there is nothing about this case to preview
-    if (hasPerm("enrich:cyberbro") && (analysisId || !caseId)) {
+    if (hasPerm("enrich:cyberbro") && caseId && analysisId) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-secondary btn-sm";
-      btn.textContent = analysisId ? "Open Report in Live Preview" : "Open Live Preview";
+      btn.textContent = "Show Threat Intelligence";
       btn.addEventListener("click", () => {
-        openLivePreview(analysisId ? `/results/${encodeURIComponent(analysisId)}` : "/cyberbro");
+        openLivePreview(`/results/${encodeURIComponent(analysisId)}`);
         scrollToSection("cyberbroCard");
       });
       actions.appendChild(btn);
@@ -919,7 +923,7 @@
         button.title = "Open the link in a disposable browser";
         rowActions.appendChild(button);
       }
-      if (!["Cve", "Email"].includes(ioc.type) && canUpdate && hasPerm("enrich:cyberbro")) {
+      if (!["Cve", "Email"].includes(ioc.type) && canUpdate && cyberbroEnabled && hasPerm("enrich:cyberbro")) {
         addCheck("enrichIoc", "Enrich", "Ask the threat intelligence engines and add the answers to this case", "/api/v1/enrich/cyberbro", { rawText: ioc.value });
       }
 
@@ -2848,7 +2852,7 @@
         const openIntelBtn = document.createElement("button");
         openIntelBtn.type = "button";
         openIntelBtn.className = "btn btn-secondary btn-sm";
-        openIntelBtn.textContent = "Open Live Threat Intel Report";
+        openIntelBtn.textContent = "Show Threat Intelligence";
         openIntelBtn.addEventListener("click", () => {
           closeCaseDrawer();
           openLivePreview(`/results/${encodeURIComponent(caseData.cyberbroReport.analysisId)}`);
@@ -3018,10 +3022,14 @@
         if (change) markSeen([change]);
       }
     } catch (err) {
-      if (currentPrincipal && request === drawerRequest) {
-        showToast(`Failed to load case ${caseId}: ${err.message}`, "danger");
-        closeCaseDrawer();
-      }
+      if (!currentPrincipal || request !== drawerRequest) return;
+      // It stays there until somebody has read it, because a link of a colleague may have led here
+      const isGone = err.status === 404;
+      const notice = createParagraph(isGone ? "This case does not exist, or somebody has deleted it." : `The case could not be loaded: ${err.message}`, "response-notice response-notice-warn");
+      notice.setAttribute("role", "alert");
+      el("caseDrawerBody").replaceChildren(notice);
+      el("caseDrawerVerdict").replaceChildren();
+      if (!isGone) el("caseDrawerBody").appendChild(createButton("Try Again", "btn-secondary", () => openCaseDrawer(caseId)));
     }
   }
 
@@ -3033,24 +3041,24 @@
     const groups = [];
 
     const navActions = [
-      { label: "Overview", sub: "Workspace", run: () => scrollToSection("overviewView"), allowed: true },
-      { label: "Threat intelligence", sub: "Workspace", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
-      { label: "Triage", sub: "Workspace", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
-      { label: "Detonation chambers", sub: "Workspace", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
-      { label: "Cases", sub: "Workspace", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
-      { label: "Reports", sub: "Workspace", run: () => scrollToSection("reportsCard"), allowed: hasPerm("cases:read") },
-      { label: "Audit ledger", sub: "Workspace", run: () => scrollToSection("auditCard"), allowed: hasPerm("audit:read") },
-      { label: "Access control", sub: "Workspace", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") },
-      { label: "System", sub: "Workspace", run: () => scrollToSection("systemCard"), allowed: hasPerm("admin:system") }
+      { label: "Overview", run: () => scrollToSection("overviewView"), allowed: true },
+      { label: "Cases", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
+      { label: "Triage", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
+      { label: "Threat intelligence", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
+      { label: "Detonation chambers", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
+      { label: "Reports", run: () => scrollToSection("reportsCard"), allowed: hasPerm("cases:read") },
+      { label: "Audit ledger", run: () => scrollToSection("auditCard"), allowed: hasPerm("audit:read") },
+      { label: "Access control", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") },
+      { label: "System", run: () => scrollToSection("systemCard"), allowed: hasPerm("admin:system") }
     ].filter((a) => a.allowed);
 
     const quickActions = [
-      { label: "Verify the audit ledger", sub: "Action", run: () => loadAudit(true), allowed: hasPerm("audit:read") },
-      { label: "Refresh everything", sub: "Action", run: () => syncAllWorkspace(true), allowed: true },
-      { label: "Launch a Firefox chamber", sub: "Action", run: () => quickLaunchBrowserProfile("Firefox"), allowed: hasPerm("chambers:launch") },
-      { label: "Launch a Chromium chamber", sub: "Action", run: () => quickLaunchBrowserProfile("Chromium"), allowed: hasPerm("chambers:launch") },
-      { label: "Launch a Tor Browser chamber", sub: "Action", run: () => quickLaunchBrowserProfile("TorBrowser"), allowed: hasPerm("chambers:launch") },
-      { label: "Guided tour", sub: "Action", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("overviewView"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
+      { label: "Verify the audit ledger", run: () => loadAudit(true), allowed: hasPerm("audit:read") },
+      { label: "Refresh everything", run: () => syncAllWorkspace(true), allowed: true },
+      { label: "Launch a Firefox chamber", run: () => quickLaunchBrowserProfile("Firefox"), allowed: hasPerm("chambers:launch") },
+      { label: "Launch a Chromium chamber", run: () => quickLaunchBrowserProfile("Chromium"), allowed: hasPerm("chambers:launch") },
+      { label: "Launch a Tor Browser chamber", run: () => quickLaunchBrowserProfile("TorBrowser"), allowed: hasPerm("chambers:launch") },
+      { label: "Guided tour", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("overviewView"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
     ].filter((a) => a.allowed);
 
     const caseItems = cachedCases.map((c) => ({
@@ -3068,7 +3076,7 @@
 
     const addGroup = (title, items, limit = Infinity, always = []) => {
       const matched = q
-        ? items.filter((it) => `${it.label} ${it.note || ""} ${it.sub}`.toLowerCase().includes(q))
+        ? items.filter((it) => `${it.label} ${it.note || ""} ${it.sub || ""}`.toLowerCase().includes(q))
         : items;
       const shown = [...matched.slice(0, limit), ...always];
       if (shown.length) groups.push({ title, items: shown });
@@ -3127,7 +3135,7 @@
 
         const subSpan = document.createElement("span");
         subSpan.className = "cmd-item-sub";
-        subSpan.textContent = item.sub;
+        subSpan.textContent = item.sub || "";
 
         btn.append(titleSpan, subSpan);
         btn.addEventListener("click", () => {
@@ -3297,7 +3305,7 @@
 
     setVisible("cyberbroCard", canEnrich);
     setVisible("navItemCyberbro", canEnrich);
-    setVisible("quickLaunchIntelBtn", canEnrich);
+    setVisible("quickLaunchIntelBtn", canEnrich && cyberbroEnabled);
     setVisible("quickLaunchUrlBtn", canCreateCases);
     setVisible("quickLaunchFileBtn", canAnalyzeArtifacts);
     setVisible("startDemoBtn", canCreateCases || canEnrich);
@@ -3331,9 +3339,10 @@
   function updateDemoUi(stage) {
     demoStage = stage;
     const nextBtn = el("demoNextBtn");
+    const steps = cyberbroEnabled ? 3 : 2;
 
     if (stage === 1) {
-      setText("demoStepTitle", "Step 1 of 3: check a sample");
+      setText("demoStepTitle", `Step 1 of ${steps}: check a sample`);
       setText("demoStepDesc", "Creates a case from a harmless link, an address and a CVE number.");
       if (nextBtn) nextBtn.textContent = "Create Sample Case";
     } else if (stage === 2) {
@@ -3341,9 +3350,24 @@
       setText("demoStepDesc", "Opens what other engines know about these indicators.");
       if (nextBtn) nextBtn.textContent = "Open Threat Intelligence";
     } else {
-      setText("demoStepTitle", "Step 3 of 3: find the record");
+      setText("demoStepTitle", `Step ${steps} of ${steps}: find the record`);
       setText("demoStepDesc", "The ledger has an entry for everything that you just did.");
       if (nextBtn) nextBtn.textContent = "Open Audit Ledger";
+    }
+  }
+
+  /** What cannot work is not offered. */
+  function showWhetherIntelIsOn(isOn) {
+    cyberbroEnabled = isOn;
+    setVisible("intelOff", !isOn);
+    for (const id of ["quickIntelForm", "intelExamples", "livePreviewShell"]) setVisible(id, isOn);
+    setVisible("quickLaunchIntelBtn", isOn && hasPerm("enrich:cyberbro"));
+    for (const id of ["runCyberbro", "sampleCyberbro"]) {
+      const box = el(id);
+      box.closest("label").classList.toggle("hidden", !isOn);
+      if (box.disabled === isOn) box.checked = isOn;
+      box.defaultChecked = isOn;
+      box.disabled = !isOn;
     }
   }
 
@@ -3353,6 +3377,7 @@
       const h = await apiFetch("/healthz");
       defenderEnabled = h.defenderEnabled === true;
       emailRemovalEnabled = h.emailRemovalEnabled === true;
+      showWhetherIntelIsOn(h.cyberbroConfigured === true);
       setText("chamberPill", `Chambers: ${h.activeChambers}`);
       el("chamberPill")?.classList.remove("status-warn");
     } catch (err) {
@@ -4572,7 +4597,7 @@
       return true;
     } catch (err) {
       if (!currentPrincipal || request !== reportRequest) return true;
-      setText("reportNotice", err.message);
+      setText("reportNotice", err.status === 400 ? err.message : `The report could not be loaded. ${err.message}`);
       setVisible("reportNotice", true);
       return false;
     } finally {
@@ -4741,11 +4766,12 @@
 
   function renderReportTables({ verdicts, rules, emails, sources, unverifiedReports }) {
     const noThreat = (o) => o.benignPositive + o.falsePositive;
-    fillReportTable("reportVerdicts", ["Verdict", "Threat", "Benign positive", "False positive", "Undetermined", "Open"],
+    fillReportTable("reportVerdicts", ["Verdict", "True positive", "Benign positive", "False positive", "Undetermined", "Open"],
       verdicts.map(({ name, outcomes: o }) => [name, o.truePositive, o.benignPositive, o.falsePositive, o.undetermined, o.open]));
-    fillReportTable("reportRules", ["Rule", "False positive", "Benign positive", "Threat"], rules.map(({ name, outcomes: o }) => [name, o.falsePositive, o.benignPositive, o.truePositive]), "No rule matched in a case that was closed.");
-    fillReportTable("reportEmails", ["Subject", "Reports", "Threat", "No threat", "Open"], emails.map(({ name, received, outcomes: o }) => [name.replace(/^Reported email: /, ""), received, o.truePositive, noThreat(o), o.open]));
-    fillReportTable("reportSources", ["Source", "Cases", "Threat", "No threat", "Open"], sources.map(({ name, received, outcomes: o }) => [sourceLabel(name), received, o.truePositive, noThreat(o), o.open]));
+    const alarms = rules.filter(({ outcomes: o }) => o.falsePositive > 0);
+    fillReportTable("reportRules", ["Rule", "False positive", "Benign positive", "True positive"], alarms.map(({ name, outcomes: o }) => [name, o.falsePositive, o.benignPositive, o.truePositive]));
+    fillReportTable("reportEmails", ["Subject", "Reports", "True positive", "No threat", "Open"], emails.map(({ name, received, outcomes: o }) => [name.replace(/^Reported email: /, ""), received, o.truePositive, noThreat(o), o.open]));
+    fillReportTable("reportSources", ["Source", "Cases", "True positive", "No threat", "Open"], sources.map(({ name, received, outcomes: o }) => [sourceLabel(name), received, o.truePositive, noThreat(o), o.open]));
 
     const threats = verdicts.reduce((total, v) => total + v.outcomes.truePositive, 0);
     const missed = verdicts.filter((v) => ["Benign", "Unknown"].includes(v.name)).reduce((total, v) => total + v.outcomes.truePositive, 0);
@@ -4814,7 +4840,7 @@
       const seqTd = document.createElement("td");
       const seqBtn = document.createElement("button");
       seqBtn.type = "button";
-      seqBtn.className = "hash-btn";
+      seqBtn.className = "hash-btn entry-btn";
       seqBtn.dataset.seq = String(entry.sequenceId);
       seqBtn.setAttribute("aria-expanded", String(expandedAuditSeqs.has(entry.sequenceId)));
       seqBtn.setAttribute("aria-label", `Details of entry ${entry.sequenceId}`);
@@ -5364,7 +5390,6 @@
   el("refreshAllBtn")?.addEventListener("click", () => syncAllWorkspace(true));
 
   el("quickLaunchIntelBtn")?.addEventListener("click", () => {
-    openLivePreview("/cyberbro");
     scrollToSection("cyberbroCard");
     el("quickIntelInput")?.focus();
   });
@@ -5412,7 +5437,6 @@
     if (!evt.target.checked && !el("chamberTtl").validity.valid) el("chamberTtl").value = "15";
   });
 
-  el("cyberbroLiveBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
   el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history"));
 
   el("toggleLaunchChamberBtn")?.addEventListener("click", () => {
@@ -5474,7 +5498,7 @@
         el("targetUrl").value = "";
         el("rawInput").value = "Observed indicator hxxps://login-microsoft-verify[.]xyz/oauth?session=demo from 1.1.1.1 referencing CVE-2026-1337";
         el("runPhishing").checked = false;
-        el("runCyberbro").checked = true;
+        el("runCyberbro").checked = cyberbroEnabled;
         el("launchNeko").checked = false;
         el("caseForm").requestSubmit();
         NEW_CASE_FIELDS.forEach((id, i) => { el(id).value = begun[0][i]; });
@@ -5483,7 +5507,7 @@
         el("quickIntelInput").value = "1.1.1.1";
         el("quickIntelForm").requestSubmit();
       }
-      updateDemoUi(2);
+      updateDemoUi(cyberbroEnabled ? 2 : 3);
     } else if (demoStage === 2) {
       openLivePreview(lastAnalysisId ? `/results/${encodeURIComponent(lastAnalysisId)}` : "/cyberbro");
       updateDemoUi(3);
@@ -5502,7 +5526,7 @@
     const summary = el("quickIntelSummary");
     btn.disabled = true;
     summary.classList.remove("hidden");
-    summary.textContent = "Querying threat intelligence engines...";
+    summary.textContent = "Asking the services…";
 
     try {
       const report = await apiFetch("/api/v1/enrich/cyberbro", {
@@ -5521,14 +5545,13 @@
         analysisId: report.analysisId || null,
         extraText: report.completed
           ? outcome.join(", ")
-          : (report.errorMessage || "Live preview ready")
+          : (report.errorMessage || "The lookup did not finish.")
       });
 
-      openLivePreview(report.analysisId ? `/results/${encodeURIComponent(report.analysisId)}` : "/cyberbro");
+      if (report.analysisId) openLivePreview(`/results/${encodeURIComponent(report.analysisId)}`);
       await loadAudit();
     } catch (err) {
-      summary.textContent = `Error: ${err.message}`;
-      showToast(`Threat intel lookup failed: ${err.message}`, "danger");
+      renderCardMessage("quickIntelSummary", `The lookup failed: ${err.message}`, true);
     } finally {
       btn.disabled = false;
     }

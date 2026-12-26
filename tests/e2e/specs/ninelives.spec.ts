@@ -742,16 +742,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('cases-body')).toContainText('Demo: Suspected Credential Phishing Alert');
     await expect(page.locator('#caseTitle')).toHaveValue('Half a report');
 
-    // Step 2: Launch Live Threat Intel Preview inside the embedded iframe
-    await page.getByTestId('demo-next-btn').click();
-    const previewFrame = page.getByTestId('cyberbro-frame');
-    await expect(previewFrame).toBeVisible();
-    await expect(previewFrame).toHaveAttribute('src', /\/cyberbro|\/results\//);
+    // Threat intelligence is off here. The tour leaves it out, and nothing that cannot work is offered.
+    await expect(page.locator('#demoStepTitle')).toHaveText('Step 2 of 2: find the record');
+    await openWorkspace(page, 'cyberbroCard');
+    await expect(page.getByTestId('intel-off')).toBeVisible();
+    await expect(page.locator('#quickIntelForm')).toBeHidden();
+    await openWorkspace(page, 'analystFormsGrid');
+    await expect(page.locator('#runCyberbro')).toBeHidden();
 
-    const frameHandle = page.frameLocator('[data-testid="cyberbro-frame"]');
-    await expect(frameHandle.locator('body')).toContainText(/Threat intelligence is turned off|Observable Analysis/i);
-
-    // Confirm audit log captured the live preview launch
+    // The page of the analyser can be opened in a tab of its own, which the ledger notes
+    const analyser = await page.request.get('/cyberbro');
+    expect(await analyser.text()).toContain('Threat intelligence is turned off');
     await openWorkspace(page, 'auditCard');
     await page.locator('#verifyAuditBtn').click();
     await expect(page.getByTestId('audit-body')).toContainText('cyberbro.live_ui.open');
@@ -1771,14 +1772,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer).toContainText('ask a colleague with the role DetonationOperator');
 
     // Threat intelligence is turned off in this environment, and the case says so instead of looking clean
-    await link.getByRole('button', { name: 'Enrich' }).click();
-    await expect(page.locator('#toastRegion')).toContainText('Cyberbro CTI integration is disabled.');
+    await expect(link.getByRole('button', { name: 'Enrich' })).toHaveCount(0);
     await page.getByTestId('drawer-tab-overview').click();
-    await expect(drawer).toContainText('Threat intelligence: Cyberbro CTI integration is disabled.');
+    await expect(drawer).toContainText('Threat intelligence was not queried.');
     await expect(drawer).not.toContainText('The link was not opened');
     await page.getByTestId('drawer-tab-activity').click();
     await expect(drawer).toContainText('Inspected hxxp://127[.]0[.]0[.]1/admin');
-    await expect(drawer).toContainText('the lookup did not finish');
   });
 
   test('Journey 18 — A List That Could Not Be Refreshed Says So, and Bulk Quarantine Reaches Every Workspace', async ({ page }) => {
