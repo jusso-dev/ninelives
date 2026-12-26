@@ -68,7 +68,7 @@ Answers three questions in order: is this malicious, why, and what was not check
 - **Indicators** shows the first five, malicious ones and links before hashes. The tab has all of them.
 - The buttons below **Details**:
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
-  - **Export Report** *(all roles)*: Saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons for the verdict, what nobody has checked, who had contact, what was done, the evidence and the whole history with all notes. Read it before you pass it on, because it names people.
+  - **Export Report** *(all roles)*: Saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons for the verdict, what nobody has checked, who had contact, what was done, the evidence, the whole history with all notes, and the entries that the audit ledger has about the case. Read it before you pass it on, because it names people.
   - **Export Without Notes** *(all roles)*: The same report without the history and without anything that analysts have written, for readers outside the team.
   - **Export STIX 2.1** *(all roles)*: Saves the case with its indicators and ATT&CK techniques as a STIX bundle.
   - **Open Live Threat Intel Report** *(requires `enrich:cyberbro` + existing Cyberbro report)*: Closes the case and opens its report in **Threat intelligence**.

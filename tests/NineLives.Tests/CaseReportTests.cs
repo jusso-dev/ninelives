@@ -299,10 +299,23 @@ public sealed class CaseReportTests
         Assert.Contains("<h2>Another email, in r.eml</h2>\n<dl>\n<dt>From</dt><dd>original@contoso.com</dd>", written);
     }
 
-    private static string Write(InvestigationCase investigationCase, bool withNotes = true) => Encoding.UTF8.GetString(CaseReport.Write(investigationCase, new CaseReportOrigin(
-        "ana@contoso.com",
-        new AuditEntry(4711, "aud_1", Created.AddDays(1), "ana@contoso.com", "SocAnalyst", "SAML2", "203.0.113.7", "case.export.report", "InvestigationCase", "CASE", "Success", "{}", "", "abcdef"),
-        "1.1.0", "https://soar.example.com"), withNotes));
+    private static readonly AuditEntry Exported = new(4711, "aud_1", Created.AddDays(1), "ana@contoso.com", "SocAnalyst", "SAML2", "203.0.113.7", "case.export.report", "InvestigationCase", "CASE", "Success", "{}", "", "abcdef");
+
+    private static string Write(InvestigationCase investigationCase, bool withNotes = true, params AuditEntry[] ledger) => Encoding.UTF8.GetString(CaseReport.Write(
+        investigationCase, new CaseReportOrigin("ana@contoso.com", Exported, "1.1.0", "https://soar.example.com", ledger), withNotes));
+
+    /// <summary>The entries are the only part that a reader can check against something.</summary>
+    [Fact]
+    public void Report_ListsWhatTheLedgerHasAboutTheCase()
+    {
+        var closed = Exported with { SequenceId = 12, Action = "case.update", DetailsJson = """{"comment":"internal","previousStatus":"Open","status":"Closed","classification":"TruePositive","assignedTo":""}""", EntryHash = $"0123456789abcdef{new string('9', 48)}" };
+        var report = Write(NewCase(), ledger: [closed, Exported with { Outcome = "Denied" }]);
+
+        Assert.Contains("<td>12</td><td>2026-12-02 08:00</td><td>ana@contoso.com</td><td>case.update\nstatus: Closed, classification: TruePositive, assignedTo: none</td><td>0123456789abcdef</td>", report);
+        Assert.Contains("<td>case.export.report (Denied)</td><td>abcdef</td>", report);
+        Assert.DoesNotContain("internal", report);
+        Assert.DoesNotContain("<h2>Entries in the audit ledger</h2>", Write(NewCase()));
+    }
 
     private static InvestigationCase NewCase() => new(
         "CASE-20261201-0000ABCD", "Reported email: Your plan", "SampleUpload", null, null, null, null, null, "High", CaseStatus.Open, "ana@contoso.com", Created, Created, 90, ThreatVerdict.Malicious, "raw",

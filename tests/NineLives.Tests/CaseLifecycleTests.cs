@@ -349,6 +349,26 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
     }
 
+    /// <summary>Another case can mention this one, for example because both were closed together.</summary>
+    [Fact]
+    public async Task ExportedReport_HasTheLedgerEntriesOfItsCaseOnly()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await UploadAsync(client, "plan.txt", "The plan of the garden");
+        await PatchAsync(client, id, new(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Real."));
+        await PatchAsync(client, await SeedAsync("other"), new(Comment: $"Like {id}"));
+
+        var report = await client.GetStringAsync($"/api/v1/cases/{id}/export/report");
+        var shared = await client.GetStringAsync($"/api/v1/cases/{id}/export/report?notes=false");
+
+        var ledger = report.Split("<h2>Entries in the audit ledger</h2>")[1].Split("</table>")[0];
+        Assert.Equal(
+            ["sample.analyze", "case.update\nstatus: Closed, classification: TruePositive", "case.export.report"],
+            System.Text.RegularExpressions.Regex.Matches(ledger, "<td>ana@corp.local</td><td>([^<]+)</td>").Select(m => m.Groups[1].Value));
+        Assert.Contains("Closed as true positive\nReal.", report);
+        Assert.DoesNotContain("Entries in the audit ledger", shared);
+    }
+
     /// <summary>Each copy of an email can have its own link and attachment, but its sender and its subject stay the same.</summary>
     [Fact]
     public async Task RelatedCases_HaveAnEmailOfTheSameSenderWithTheSameSubject()

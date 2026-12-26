@@ -426,9 +426,10 @@ public static partial class NineLivesEndpoints
             var entry = await store.AppendAuditAsync(new LedgerEntry(
                 AuditActor.From(principal!, http.GetClientIp()), "case.export.report", "InvestigationCase", caseId, "Success",
                 new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture), ["notes"] = notes is false ? "left out" : "included" }));
+            var ledger = notes is not false && principal!.HasPermission(NineLivesPermissions.AuditRead) ? (await store.SearchAuditAsync(new AuditQuery(CaseId: caseId, IsExport: true), ct)).Entries.Reverse().ToList() : [];
             http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             return Results.File(
-                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl), withNotes: notes is not false),
+                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger), withNotes: notes is not false),
                 "text/html; charset=utf-8",
                 $"{found.CaseId}-report.html");
         });

@@ -1289,7 +1289,7 @@
     for (const entry of activity) {
       const item = document.createElement("li");
       const summary = document.createElement("strong");
-      summary.textContent = defangText(entry.summary);
+      summary.textContent = defangText(entry.summary.replace(/^Closed as (\w+)$/, (all, name) => (CLASSIFICATION_LABELS[name] ? `Closed as ${classificationName(name)}` : all)));
       const byline = document.createElement("span");
       byline.className = "cell-sub";
       byline.textContent = `${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`;
@@ -1306,6 +1306,15 @@
     created.append(createdTitle, createdBy);
     list.appendChild(created);
     timeline.appendChild(list);
+    if (hasPerm("audit:read")) {
+      const bar = document.createElement("div");
+      bar.className = "btn-group";
+      bar.appendChild(createButton("Show in Audit Ledger", "btn-secondary", () => {
+        closeCaseDrawer();
+        openLedger(caseData.caseId);
+      }, "case-ledger-btn"));
+      timeline.appendChild(bar);
+    }
     sections.push(timeline);
     return sections;
   }
@@ -3681,6 +3690,15 @@
     return applyCaseFilters();
   }
 
+  function openLedger(search) {
+    for (const [key, [id, usual]] of Object.entries(FILTERS.audit)) el(id).value = key === "q" ? search : usual;
+    auditPageSize = AUDIT_PAGE_SIZE;
+    scrollToSection("auditCard");
+    rememberFilters();
+    el("auditFilter").focus({ preventScroll: true });
+    return loadAudit();
+  }
+
   /** Where a list of the overview leads to. */
   function openList(name) {
     if (name === "audit") return scrollToSection("auditCard");
@@ -3804,7 +3822,8 @@
     button.className = "event-row";
     const what = document.createElement("span");
     const about = /^(?:CASE|chm)-/.test(entry.resourceId || "") || entry.resourceType === "Person" ? ` ${entry.resourceId}` : "";
-    what.textContent = ACTION_LABELS[entry.action] ? `${ACTION_LABELS[entry.action]}${about}` : entry.action;
+    const label = entry.action === "case.update" ? describeChange(entry).verb : ACTION_LABELS[entry.action];
+    what.textContent = label ? `${label}${about}` : entry.action;
     if (entry.outcome !== "Success") what.append(" ", renderOutcomeBadge(entry.outcome));
     const facts = createFacts(entry.actor, formatMinute(entry.timestampUtc));
     facts.classList.add("cell-sub");
@@ -3881,6 +3900,23 @@
     }
   }
 
+  /** What a change of a case was about. Nearly every entry about a case has the same action. */
+  function describeChange(entry) {
+    let details = {};
+    try { details = JSON.parse(entry.detailsJson || "{}"); } catch { /* The entry is shown without */ }
+    const { status, previousStatus, classification, assignedTo, severity, comment } = details;
+    const parts = [
+      status === "Closed" && ["Closed", `Closed as ${classificationName(classification)}`],
+      previousStatus === "Closed" && status !== "Closed" && ["Reopened", "Reopened"],
+      status === "InProgress" && previousStatus !== "Closed" && ["Started on", "Started"],
+      assignedTo && ["Assigned", `Assigned to ${assignedTo}`],
+      assignedTo === "" && ["Unassigned", "Unassigned"],
+      severity && ["Changed the severity of", `Severity ${severity.toLowerCase()}`],
+      comment && status !== "Closed" && ["Added a note to", "Note added"]
+    ].filter(Boolean);
+    return { verb: parts[0]?.[0] ?? ACTION_LABELS["case.update"], text: parts.map(([, text], i) => (i ? text.charAt(0).toLowerCase() + text.slice(1) : text)).join(", ") };
+  }
+
   function renderAuditTable() {
     const tbody = el("auditBody");
     if (!tbody) return;
@@ -3950,9 +3986,8 @@
       };
       const actorTd = twoLines(entry.actor, entry.actorRole);
 
-      const actionTd = document.createElement("td");
-      actionTd.className = "mono";
-      actionTd.textContent = entry.action;
+      const actionTd = twoLines(entry.action, entry.action === "case.update" ? describeChange(entry).text : "");
+      actionTd.firstChild.classList.add("mono");
 
       const resTd = twoLines(entry.resourceId, entry.resourceType);
       resTd.className = "col-resource";

@@ -497,6 +497,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             parameters.Add(new SqliteParameter("$term", query.Search.Trim().ToLowerInvariant()));
         }
 
+        if (query.CaseId is { } caseId)
+        {
+            filters.Add("(resource_id = $case_id OR (instr(details_json, $case_id) > 0 AND json_extract(details_json, '$.caseId') = $case_id))");
+            parameters.Add(new SqliteParameter("$case_id", caseId));
+        }
+
         var where = filters.Count > 0 ? $"WHERE {string.Join(" AND ", filters)}" : string.Empty;
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();

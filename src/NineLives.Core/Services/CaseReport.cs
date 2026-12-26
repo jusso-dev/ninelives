@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Unicode;
 using NineLives.Core.Models;
 
 namespace NineLives.Core.Services;
 
 /// <param name="Entry">The entry of the ledger for this report, with which a reader can ask whether it is the original.</param>
-public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl);
+/// <param name="Ledger">What the ledger has about the case, the oldest first.</param>
+public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl, IReadOnlyList<AuditEntry> Ledger);
 
 /// <summary>
 /// A case as a document for people without access: managers, lawyers, customers, or a ticket. It is one HTML file without
@@ -53,6 +55,7 @@ public static class CaseReport
         if (withNotes)
         {
             WriteTimeline(page, investigationCase);
+            WriteLedger(page, origin.Ledger);
         }
 
         WriteOrigin(page, investigationCase, origin, withNotes);
@@ -263,8 +266,49 @@ public static class CaseReport
         WriteTable(page, ["Time", "Who", "What"],
         [
             [Time(c.CreatedAtUtc), c.CreatedBy, "Created the case"],
-            .. (c.Activity ?? []).Select(a => (IReadOnlyList<string?>)[Time(a.AtUtc), a.Actor, a.Comment is null ? a.Summary : $"{a.Summary}\n{a.Comment}"])
+            .. (c.Activity ?? []).Select(a => (IReadOnlyList<string?>)[Time(a.AtUtc), a.Actor, a.Comment is null ? InWords(a.Summary) : $"{InWords(a.Summary)}\n{a.Comment}"])
         ], "entries");
+    }
+
+    private static string InWords(string summary) => summary switch
+    {
+        "Closed as TruePositive" => "Closed as true positive",
+        "Closed as BenignPositive" => "Closed as benign positive",
+        "Closed as FalsePositive" => "Closed as false positive",
+        "Closed as Undetermined" => "Closed as undetermined",
+        _ => summary
+    };
+
+    private static void WriteLedger(StringBuilder page, IReadOnlyList<AuditEntry> entries)
+    {
+        const int shownHash = 16;
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        Heading(page, "Entries in the audit ledger");
+        Paragraph(page, "Each entry of the ledger has the hash of the one before it, so that a later change to one of them can be found. The entries say who did what and when, and not whether the rest of the case is right.");
+        WriteTable(page, ["Number", "Time", "Who", "What", "Hash (beginning)"], entries.Select(e => (IReadOnlyList<string?>)
+        [
+            e.SequenceId.ToString(CultureInfo.InvariantCulture), Time(e.TimestampUtc), e.Actor,
+            $"{e.Action}{(e.Outcome == "Success" ? string.Empty : $" ({e.Outcome})")}{(DescribeChange(e) is { Length: > 0 } change ? $"\n{change}" : string.Empty)}",
+            e.EntryHash[..Math.Min(e.EntryHash.Length, shownHash)]
+        ]).ToList(), "ledger");
+    }
+
+    /// <summary>The most important details of an entry as the ledger has them. What somebody has written is in the history.</summary>
+    private static string DescribeChange(AuditEntry entry)
+    {
+        if (entry.Action != "case.update")
+        {
+            return string.Empty;
+        }
+
+        using var details = JsonDocument.Parse(entry.DetailsJson);
+        return string.Join(", ", new[] { "status", "classification", "assignedTo", "severity" }
+            .Select(name => (Name: name, Value: details.RootElement.TryGetProperty(name, out var value) ? value.GetString() : null))
+            .Where(d => d.Value is not null).Select(d => $"{d.Name}: {(d.Value!.Length > 0 ? d.Value : "none")}"));
     }
 
     private static void WriteOrigin(StringBuilder page, InvestigationCase c, CaseReportOrigin origin, bool withNotes)
@@ -397,6 +441,9 @@ public static class CaseReport
         .techniques .c0 { width: 62mm; }
         .sightings .c4, .entries .c0 { width: 32mm; }
         .entries .c1 { width: 45mm; }
+        .ledger .c0 { width: 16mm; }
+        .ledger .c1 { width: 32mm; }
+        .ledger .c4 { width: 33mm; }
         table { table-layout: fixed; }
         thead { display: table-header-group; }
         tr { break-inside: avoid; }

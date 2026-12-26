@@ -825,6 +825,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
     await expect(page.locator('#casesPageInfo')).toHaveText('Showing 1 of 1 case, oldest first.');
 
+    // Each case leads to what the ledger has about it, in words that say what happened
+    await page.getByTestId('inspect-case-btn').click();
+    await page.getByRole('tab', { name: /^Activity/ }).click();
+    await page.getByTestId('case-ledger-btn').click();
+    await expect(page.locator('#auditFilter')).toHaveValue(/^CASE-/);
+    await expect(page.locator('#auditFilter')).toBeFocused();
+    await expect(page).toHaveURL(/#auditCard\?q=CASE-/);
+    await expect(page.locator('#auditBody')).toContainText('Assigned to chloe@contoso.com');
+
     // A link with a name of the API works, and one that does not exist is not passed over in silence
     await page.goto('/#casesCard?assignedTo=chloe%40contoso.com');
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);

@@ -158,7 +158,8 @@ public sealed record AuditQueryResponse(
 /// <param name="From">The first moment that counts.</param>
 /// <param name="Before">The first moment that no longer counts.</param>
 /// <param name="IsExport">All matches at once, up to <see cref="MaxExport"/>.</param>
-public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100, DateTimeOffset? From = null, DateTimeOffset? Before = null, bool IsExport = false)
+/// <param name="CaseId">Only what is about this case, including its chambers and files, and not what merely mentions it.</param>
+public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100, DateTimeOffset? From = null, DateTimeOffset? Before = null, bool IsExport = false, string? CaseId = null)
 {
     public const int MaxExport = 50_000;
 }
