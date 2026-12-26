@@ -509,6 +509,8 @@ public sealed class SentinelIntegrationTests
         public Task<IReadOnlyList<DefenderIndicatorBlock>> BlockAsync(
             InvestigationCase investigationCase, IReadOnlyList<string> indicators, string reason, string actor, CancellationToken ct = default) =>
             throw new NotSupportedException();
+
+        public Task<string?> UnblockAsync(string indicatorId) => throw new NotSupportedException();
     }
 
     private sealed class HangingInspector(Action onStart) : IPhishingInspector

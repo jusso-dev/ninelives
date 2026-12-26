@@ -80,6 +80,7 @@ public sealed class DefenderClient : IDefenderClient
         try
         {
             using var response = await SendAsync(
+                HttpMethod.Post,
                 GraphResource,
                 HuntingEndpoint,
                 JsonContent.Create(
@@ -163,6 +164,25 @@ public sealed class DefenderClient : IDefenderClient
         return results;
     }
 
+    public async Task<string?> UnblockAsync(string indicatorId)
+    {
+        EnsureEnabled();
+        try
+        {
+            // Not cancellable, like a block: what has happened must be recorded
+            using var response = await SendAsync(HttpMethod.Delete, DefenderResource, $"{IndicatorEndpoint}/{Uri.EscapeDataString(indicatorId)}", content: null, CancellationToken.None).ConfigureAwait(false);
+
+            // Somebody can have removed it in the portal
+            return response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound ? null
+                : await DescribeFailureAsync(response, "Ti.ReadWrite.All", CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, CancellationToken.None))
+        {
+            _logger.LogWarning(ex, "Defender indicator {IndicatorId} could not be removed.", indicatorId);
+            return DescribeException(ex);
+        }
+    }
+
     private List<(ExtractedIoc Ioc, string IndicatorType)> ResolveTargets(
         InvestigationCase investigationCase,
         IReadOnlyList<string>? indicators)
@@ -214,6 +234,7 @@ public sealed class DefenderClient : IDefenderClient
         {
             // Not cancellable: every submitted block must be recorded, and the HTTP client timeout bounds the call.
             using var response = await SendAsync(
+                HttpMethod.Post,
                 DefenderResource,
                 IndicatorEndpoint,
                 JsonContent.Create(indicator, OrchestratorJsonContext.Default.DefenderIndicatorRequest),
@@ -235,9 +256,9 @@ public sealed class DefenderClient : IDefenderClient
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string resource, string endpoint, HttpContent content, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string resource, string endpoint, HttpContent? content, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = content };
+        using var request = new HttpRequestMessage(method, endpoint) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue(
             "Bearer",
             await _tokens.GetTokenAsync(resource, ct).ConfigureAwait(false));

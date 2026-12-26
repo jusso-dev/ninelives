@@ -601,7 +601,15 @@ public sealed record DefenderIndicatorBlock(
     DateTimeOffset ExpiresAtUtc,
     string RequestedBy,
     DateTimeOffset RequestedAtUtc,
-    string? Error = null);
+    string? Error = null)
+{
+    /// <summary>When somebody ended it before its time.</summary>
+    public DateTimeOffset? RemovedAtUtc { get; init; }
+
+    public string? RemovedBy { get; init; }
+
+    public bool IsActive(DateTimeOffset now) => Succeeded && RemovedAtUtc is null && ExpiresAtUtc > now;
+}
 
 public sealed record StoreStatistics(
     long TotalCases,

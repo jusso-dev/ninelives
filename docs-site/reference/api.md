@@ -69,6 +69,7 @@ Hunting and blocking return `503` (`DefenderNotConfigured`) when `Defender__Enab
 | `POST /api/v1/cases/{caseId}/defender/hunt` | `defender:hunt` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `401`, `403`, `404`, `503` | Searches tenant telemetry and returns the case with `exposure`. Microsoft errors are reported in `exposure.errorMessage`. |
 | `GET /api/v1/cases/{caseId}/defender/block-options` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404` | Lists each indicator with the action Defender would take, or the reason it is refused. |
 | `POST /api/v1/cases/{caseId}/defender/block` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `400`, `401`, `403`, `404`, `503` | Blocks `{ indicators, reason }`. Returns `400` without blocking anything if any value is refused. Check `defenderBlocks[].succeeded` for each result. |
+| `POST /api/v1/cases/{caseId}/defender/unblock` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `400`, `401`, `403`, `404`, `503` | Ends blocks of the case before their time: `{ indicators, reason }`. Returns the case, whose `defenderBlocks` have `removedAtUtc`, or an `error` when Defender did not remove one. One that another case has asked for, too, stays in Defender. |
 
 ## Detonation Chambers & Admin Workspace Quarantine
 

@@ -783,6 +783,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                             SELECT case_id FROM cases
                             WHERE updated_at_utc < $before AND json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Closed)}'
                               AND NOT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql}))
+                              AND NOT EXISTS (SELECT 1 FROM json_each(payload_json, '$.defenderBlocks') b
+                                  WHERE json_extract(b.value, '$.succeeded') AND json_extract(b.value, '$.removedAtUtc') IS NULL AND julianday(json_extract(b.value, '$.expiresAtUtc')) > julianday('now'))
                             ORDER BY updated_at_utc LIMIT $limit)
                         RETURNING case_id;
                         """).ConfigureAwait(false);

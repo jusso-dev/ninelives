@@ -304,6 +304,53 @@ public sealed class MicrosoftResponseTests
         Assert.Equal("blocked", await BlockAsync(HttpStatusCode.OK));
     }
 
+    /// <summary>Defender has one entry for an indicator, however many cases have asked for it.</summary>
+    [Fact]
+    public async Task Unblock_EndsABlockUnlessAnotherCaseNeedsIt()
+    {
+        const string link = "https://evil.example/login";
+        var microsoft = new FakeMicrosoft { IndicatorResponse = _ => (HttpStatusCode.OK, """{"id":"994"}""") };
+        await using var factory = new ApiFactory(microsoft);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var (first, second) = (await CreateCaseAsync(admin, link), await CreateCaseAsync(admin, link));
+        foreach (var caseId in new[] { first, second })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await PostBlockAsync(admin, caseId, new DefenderBlockRequest([link], "phishing"))).StatusCode);
+        }
+
+        async Task<(HttpStatusCode Status, DefenderIndicatorBlock? Block)> UnblockAsync(string caseId, HttpClient client, string indicator = link, string reason = "It is our own survey")
+        {
+            using var response = await client.PostAsJsonAsync($"/api/v1/cases/{caseId}/defender/unblock", new DefenderUnblockRequest([indicator], reason), NineLivesJsonContext.Default.DefenderUnblockRequest);
+            return (response.StatusCode, response.IsSuccessStatusCode ? (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.DefenderBlocks!.Single() : null);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await UnblockAsync(first, analyst)).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await UnblockAsync(first, admin, "https://other.example/")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await UnblockAsync(first, admin, reason: " ")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await UnblockAsync("CASE-NONE", admin)).Status);
+
+        Assert.NotNull((await UnblockAsync(first, admin)).Block!.RemovedAtUtc);
+        Assert.Empty(microsoft.Deleted);
+        var history = (await admin.GetFromJsonAsync($"/api/v1/cases/{first}", NineLivesJsonContext.Default.InvestigationCase))!.Activity![^1];
+        Assert.Equal($"Removed 1 of 1 blocks in Defender. Still blocked for another case: {link} ({second})", history.Summary);
+
+        // Defender does not always do what it is asked
+        microsoft.DeleteStatus = HttpStatusCode.InternalServerError;
+        var failed = (await UnblockAsync(second, admin)).Block!;
+        Assert.Equal((true, null, "Could not be removed. Defender returned HTTP 500."), (failed.IsActive(DateTimeOffset.UtcNow), failed.RemovedAtUtc, failed.Error));
+
+        // Somebody can have removed it in the portal meanwhile
+        microsoft.DeleteStatus = HttpStatusCode.NotFound;
+        var removed = (await UnblockAsync(second, admin)).Block!;
+        Assert.Equal((false, null), (removed.IsActive(DateTimeOffset.UtcNow), removed.Error));
+        Assert.Equal(["https://api.security.microsoft.com/api/indicators/994", "https://api.security.microsoft.com/api/indicators/994"], microsoft.Deleted);
+        Assert.Equal(HttpStatusCode.BadRequest, (await UnblockAsync(second, admin)).Status);
+
+        var audit = await admin.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
+        Assert.Equal(["Failed", "Success", "Success"], audit!.Entries.Where(e => e.Action == "defender.indicator.unblock").Select(e => e.Outcome).Order());
+    }
+
     [Fact]
     public async Task DefenderEndpoints_WhenDisabled_Return503()
     {
@@ -464,6 +511,8 @@ public sealed class MicrosoftResponseTests
         public string HuntingResponse { get; init; } = """{"results":[]}""";
         public HttpStatusCode HuntingStatus { get; init; } = HttpStatusCode.OK;
         public Func<string, (HttpStatusCode Status, string Body)> IndicatorResponse { get; init; } = _ => (HttpStatusCode.OK, """{"id":"1"}""");
+        public HttpStatusCode DeleteStatus { get; set; } = HttpStatusCode.NoContent;
+        public List<string> Deleted { get; } = [];
         public string? LastBody { get; private set; }
         public string? LastAuthorization { get; private set; }
 
@@ -471,6 +520,12 @@ public sealed class MicrosoftResponseTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.Method == HttpMethod.Delete)
+            {
+                Deleted.Add(request.RequestUri!.AbsoluteUri);
+                return Json(DeleteStatus, string.Empty);
+            }
+
             var body = await request.Content!.ReadAsStringAsync(ct);
             if (request.RequestUri!.Host == "login.microsoftonline.com")
             {

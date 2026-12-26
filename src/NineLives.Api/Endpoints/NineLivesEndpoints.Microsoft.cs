@@ -77,7 +77,39 @@ public static partial class NineLivesEndpoints
                 return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
             }
         });
+
+        MapDefenderUnblock(app);
     }
+
+    private static void MapDefenderUnblock(WebApplication app) =>
+        app.MapPost("/api/v1/cases/{caseId}/defender/unblock", async (
+            HttpContext http,
+            string caseId,
+            DefenderUnblockRequest request,
+            IDefenderClient defender,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.DefenderBlock))
+            {
+                return errorResult!;
+            }
+
+            if (!defender.IsEnabled)
+            {
+                return DefenderDisabled();
+            }
+
+            try
+            {
+                var updated = await workflow.UnblockCaseIndicatorsAsync(caseId, request, principal!, http.GetClientIp(), ct);
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+            }
+        });
 
     private static IResult DefenderDisabled() => Results.Json(
         new ErrorResponse("DefenderNotConfigured", "Microsoft Defender integration is disabled. Set Defender:Enabled and grant the application permissions."),

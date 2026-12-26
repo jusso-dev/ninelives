@@ -962,10 +962,24 @@
       "NineLives will not publish or export this case's indicators. Remove any that Sentinel already received in its threat intelligence page.",
       "cell-sub hidden"
     );
+    // A mistake that is blocked for everybody goes on costing something after the case is closed
+    const blocks = (caseData.defenderBlocks || []).filter(isActiveBlock);
+    const unblock = document.createElement("input");
+    unblock.type = "checkbox";
+    const blockNote = document.createElement(canRemoveBlocks() ? "label" : "p");
+    blockNote.className = canRemoveBlocks() ? "checkbox hidden" : "response-notice response-notice-warn hidden";
+    blockNote.dataset.testid = "close-unblock";
+    const blocked = `${blocks.slice(0, 3).map((block) => defang(block.value)).join(", ")}${blocks.length > 3 ? ` and ${blocks.length - 3} more` : ""}`;
+    if (canRemoveBlocks()) blockNote.append(unblock, ` Also remove the block of ${blocked} on every device`);
+    else blockNote.textContent = `Still blocked on every device: ${blocked}. Ask a colleague with the role PlatformAdmin to remove it under Response.`;
+
     keepDraft(caseData.caseId, classification);
     keepDraft(caseData.caseId, comment);
-    const refreshNote = () =>
-      harmlessNote.classList.toggle("hidden", !["FalsePositive", "BenignPositive"].includes(classification.value));
+    const refreshNote = () => {
+      const isHarmless = ["FalsePositive", "BenignPositive"].includes(classification.value);
+      harmlessNote.classList.toggle("hidden", !isHarmless);
+      blockNote.classList.toggle("hidden", !isHarmless || !blocks.length);
+    };
     classification.addEventListener("change", refreshNote);
     refreshNote();
 
@@ -978,6 +992,7 @@
     form.append(
       createField("Classification", classification),
       harmlessNote,
+      blockNote,
       createField("What did you find?", comment),
       same.section,
       errorText,
@@ -988,12 +1003,17 @@
       submit.disabled = true;
       const change = { status: "Closed", classification: classification.value, comment: comment.value };
       const others = same.chosen();
+      const removes = unblock.checked && !blockNote.classList.contains("hidden");
       await updateCase(caseData, change, {
         message: "Case closed.",
         focusId: "caseResolutionHeading",
         errorNode: errorText,
         drafts: ["classification", "finding"],
-        andThen: others.length ? () => closeTogether(caseData.caseId, others, change) : null
+        andThen: !others.length && !removes ? null : async () => {
+          const closed = others.length ? await closeTogether(caseData.caseId, others, change) : { message: "Case closed." };
+          const removed = removes ? await removeBlocks(caseData.caseId, blocks, change.comment) : null;
+          return removed && closed ? { message: `${closed.message} ${removed.message}`, tone: removed.tone || closed.tone } : closed;
+        }
       });
       submit.disabled = false;
     });
@@ -1450,12 +1470,12 @@
   }
 
   function isActiveBlock(block) {
-    return block.succeeded && new Date(block.expiresAtUtc) > new Date();
+    return block.succeeded && !block.removedAtUtc && new Date(block.expiresAtUtc) > new Date();
   }
 
   function buildResponseSections(caseData) {
     const sections = [buildExposureSection(caseData)];
-    if ((caseData.defenderBlocks || []).length > 0) sections.push(buildBlocksSection(caseData.defenderBlocks));
+    if ((caseData.defenderBlocks || []).length > 0) sections.push(buildBlocksSection(caseData));
     if (defenderEnabled && hasPerm("defender:block")) sections.push(buildBlockFormSection(caseData));
     return sections;
   }
@@ -1635,7 +1655,8 @@
     return container;
   }
 
-  function buildBlocksSection(blocks) {
+  function buildBlocksSection(caseData) {
+    const blocks = caseData.defenderBlocks;
     const section = createDrawerSection(`Defender Blocks (${blocks.length})`);
     const heading = section.querySelector("h3");
     heading.id = "defenderBlocksHeading";
@@ -1652,26 +1673,88 @@
       left.className = "ioc-row-left";
       const badge = document.createElement("span");
       badge.className = `badge ${active ? "pill-ok" : block.succeeded ? "badge-info" : "pill-danger"}`;
-      badge.textContent = active ? "Blocked" : block.succeeded ? "Expired" : "Failed";
+      badge.textContent = active ? "Blocked" : block.removedAtUtc ? "Removed" : block.succeeded ? "Expired" : "Failed";
       const text = document.createElement("div");
       const value = document.createElement("span");
       value.className = "ioc-value";
       value.textContent = defang(block.value);
       const detail = document.createElement("span");
       detail.className = "cell-sub";
-      detail.textContent = block.succeeded
-        ? `By ${block.requestedBy}, ${active ? "expires" : "expired"} ${formatUtcTimestamp(block.expiresAtUtc)}`
+      detail.textContent = block.removedAtUtc ? `By ${block.requestedBy}, removed ${formatUtcTimestamp(block.removedAtUtc)} by ${block.removedBy}`
+        : block.succeeded ? `By ${block.requestedBy}, ${active ? "expires" : "expired"} ${formatUtcTimestamp(block.expiresAtUtc)}`
         : block.error;
       text.append(value, detail);
+      if (active && block.error) text.appendChild(createCellNote(block.error));
       left.append(badge, text);
       row.appendChild(left);
       list.appendChild(row);
+      if (active && canRemoveBlocks()) row.appendChild(buildUnblockButton(caseData, block, row));
     }
-    section.append(list, createParagraph(
-      "To remove a block early, open Settings > Endpoints > Indicators in the Microsoft Defender portal.",
-      "cell-sub"
-    ));
+    section.appendChild(list);
+    if (blocks.some(isActiveBlock) && !canRemoveBlocks()) {
+      section.appendChild(createParagraph("A colleague with the role PlatformAdmin can remove a block early.", "cell-sub"));
+    }
     return section;
+  }
+
+  function canRemoveBlocks() {
+    return defenderEnabled && hasPerm("defender:block");
+  }
+
+  /** Asks for the reason in the same row, because removing a block affects everybody, too. */
+  function buildUnblockButton(caseData, block, row) {
+    const button = createButton("Remove Block", "btn-secondary btn-sm", () => {
+      const form = document.createElement("form");
+      form.className = "block-form";
+      form.dataset.testid = "defender-unblock-form";
+      const reason = document.createElement("input");
+      reason.type = "text";
+      reason.name = "unblockReason";
+      reason.maxLength = 500;
+      reason.required = true;
+      reason.autocomplete = "off";
+      const errorText = createErrorText();
+      const bar = document.createElement("div");
+      bar.className = "btn-group";
+      const submit = createButton("Remove Block", "btn-primary btn-sm", null, "defender-unblock-btn");
+      bar.append(submit, createButton("Cancel", "btn-secondary btn-sm", () => {
+        form.replaceWith(button);
+        button.focus();
+      }));
+      form.append(createField("Why is it no longer needed?", reason), errorText, bar);
+      form.addEventListener("submit", async (evt) => {
+        evt.preventDefault();
+        submit.disabled = true;
+        const result = await removeBlocks(caseData.caseId, [block], reason.value.trim());
+        showToast(result.message, result.tone || "ok");
+        if (!result.updated) {
+          errorText.textContent = result.message;
+          errorText.classList.remove("hidden");
+          submit.disabled = false;
+        }
+      });
+      button.replaceWith(form);
+      reason.focus();
+    });
+    button.setAttribute("aria-label", `Remove the block of ${defang(block.value)}`);
+    return button;
+  }
+
+  /** Returns what to tell the analyst. The case has the rest, for example that another case still needs a block. */
+  async function removeBlocks(caseId, blocks, reason) {
+    try {
+      const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/defender/unblock`, {
+        method: "POST",
+        body: JSON.stringify({ indicators: blocks.map((block) => block.value), reason: reason.slice(0, 500) })
+      });
+      showUpdatedCase(updated, "defenderBlocksHeading");
+      const left = (updated.defenderBlocks || []).filter((block) => isActiveBlock(block) && blocks.some((b) => b.value === block.value));
+      return left.length
+        ? { updated, message: `${pluralise(left.length, "block")} could not be removed. ${left[0].error || ""}`, tone: "danger" }
+        : { updated, message: `${pluralise(blocks.length, "block")} removed.` };
+    } catch (err) {
+      return { message: `The block was not removed. ${err.message}`, tone: "danger" };
+    }
   }
 
   function buildBlockFormSection(caseData) {

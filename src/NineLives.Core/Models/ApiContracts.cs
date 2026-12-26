@@ -40,6 +40,10 @@ public sealed record DefenderBlockRequest(
     IReadOnlyList<string> Indicators,
     string Reason);
 
+public sealed record DefenderUnblockRequest(
+    IReadOnlyList<string> Indicators,
+    string Reason);
+
 public sealed record InspectUrlRequest(
     string Url,
     string? CaseId = null);

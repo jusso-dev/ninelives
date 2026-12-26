@@ -253,6 +253,9 @@ public interface IDefenderClient
         string reason,
         string actor,
         CancellationToken ct = default);
+
+    /// <summary>Ends a block. Returns why it could not be ended, or null when it is gone.</summary>
+    Task<string?> UnblockAsync(string indicatorId);
 }
 
 public interface IDetonationWorkflowService
@@ -297,6 +300,17 @@ public interface IDetonationWorkflowService
     Task<InvestigationCase?> BlockCaseIndicatorsAsync(
         string caseId,
         DefenderBlockRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Ends blocks of the case before their time. One that another case has asked for, too, stays in Defender. Returns null when
+    /// the case does not exist.
+    /// </summary>
+    Task<InvestigationCase?> UnblockCaseIndicatorsAsync(
+        string caseId,
+        DefenderUnblockRequest request,
         AuthenticatedPrincipal principal,
         string sourceIp,
         CancellationToken ct = default);

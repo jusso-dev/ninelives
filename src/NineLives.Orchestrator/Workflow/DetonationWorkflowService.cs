@@ -769,6 +769,90 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
         return updated;
     }
 
+    public async Task<InvestigationCase?> UnblockCaseIndicatorsAsync(
+        string caseId,
+        DefenderUnblockRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        const int maxReasonLength = 500;
+        if (await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is not { } investigationCase)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > maxReasonLength)
+        {
+            throw new ArgumentException($"A reason of up to {maxReasonLength} characters is required to remove a block.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var active = (investigationCase.DefenderBlocks ?? []).Where(b => b.IsActive(now) && b.IndicatorId is not null).ToList();
+        var targets = (request.Indicators ?? []).Distinct(IndicatorComparer.Instance)
+            .Select(value => active.Find(b => IndicatorComparer.Instance.Equals(b.Value, value)) ?? throw new ArgumentException($"'{value}' is not blocked by case {caseId}.")).ToList();
+        if (targets.Count == 0)
+        {
+            throw new ArgumentException("Name the indicators whose block is to be removed.");
+        }
+
+        var results = new List<(DefenderIndicatorBlock Block, string? KeptFor, string? Error)>();
+        foreach (var block in targets)
+        {
+            // Defender has one entry for an indicator, whoever has asked for it
+            var keptFor = await FindOtherCaseWithBlockAsync(caseId, block.Value, now, ct).ConfigureAwait(false);
+            results.Add((block, keptFor, keptFor is null ? await _defenderClient.UnblockAsync(block.IndicatorId!).ConfigureAwait(false) : null));
+        }
+
+        var actor = ResolveActor(principal);
+        var removed = results.Where(r => r.Error is null).ToList();
+        var kept = removed.Where(r => r.KeptFor is not null).ToList();
+        var updated = await _store.UpdateCaseAsync(
+            caseId,
+            c => (c with
+            {
+                DefenderBlocks = [.. (c.DefenderBlocks ?? []).Select(b => results.Find(r => r.Block.IndicatorId == b.IndicatorId && IndicatorComparer.Instance.Equals(r.Block.Value, b.Value)) switch
+                {
+                    { Block: null } => b,
+                    { Error: { } error } => b with { Error = $"Could not be removed. {error}" },
+                    _ => b with { RemovedAtUtc = now, RemovedBy = actor, Error = null }
+                })]
+            }).WithActivity(
+                actor,
+                $"Removed {removed.Count} of {targets.Count} blocks in Defender" + (kept.Count == 0 ? string.Empty : $". Still blocked for another case: {string.Join(", ", kept.Select(r => $"{r.Block.Value} ({r.KeptFor})"))}"),
+                request.Reason.Trim()),
+            CancellationToken.None).ConfigureAwait(false);
+
+        await AuditDefenderActionAsync(
+            "defender.indicator.unblock",
+            caseId,
+            removed.Count == targets.Count ? "Success" : removed.Count == 0 ? "Failed" : "Partial",
+            new Dictionary<string, string>
+            {
+                ["removed"] = string.Join(' ', removed.Where(r => r.KeptFor is null).Select(r => r.Block.Value)),
+                ["stillBlockedForOtherCases"] = string.Join(' ', kept.Select(r => r.Block.Value)),
+                ["failed"] = string.Join(' ', results.Where(r => r.Error is not null).Select(r => r.Block.Value)),
+                ["reason"] = request.Reason.Trim()
+            },
+            principal,
+            sourceIp).ConfigureAwait(false);
+        return updated;
+    }
+
+    private async Task<string?> FindOtherCaseWithBlockAsync(string caseId, string indicator, DateTimeOffset now, CancellationToken ct)
+    {
+        foreach (var related in (await _store.FindRelatedCasesAsync(caseId, [indicator], [], ct).ConfigureAwait(false)).Cases)
+        {
+            if (await _store.GetCaseAsync(related.CaseId, ct).ConfigureAwait(false) is { DefenderBlocks: { } blocks } &&
+                blocks.Any(b => b.IsActive(now) && IndicatorComparer.Instance.Equals(b.Value, indicator)))
+            {
+                return related.CaseId;
+            }
+        }
+
+        return null;
+    }
+
     private Task AuditDefenderActionAsync(
         string action,
         string caseId,

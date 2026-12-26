@@ -970,6 +970,35 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       data: { indicators: ['https://login.microsoftonline.com/'], reason: 'mistake' }
     });
     expect(refused.status()).toBe(400);
+
+    // A mistake must not stay blocked for everybody when the case is closed
+    let unblockRequest: { indicators: string[]; reason: string } | undefined;
+    await page.route('**/defender/unblock', (route) => {
+      unblockRequest = route.request().postDataJSON();
+      return respondWith(route, {
+        status: 'Closed',
+        defenderBlocks: [{
+          value: unblockRequest!.indicators[0], type: 'Url', succeeded: true, indicatorId: '994', action: 'Block', requestedBy: 'response.admin@contoso.com',
+          requestedAtUtc: new Date().toISOString(), expiresAtUtc: new Date(Date.now() + 86_400_000).toISOString(), removedAtUtc: new Date().toISOString(), removedBy: 'response.admin@contoso.com'
+        }]
+      });
+    });
+    await drawer.getByRole('button', { name: 'Remove the block of hxxps://invoice-update[.]example/login' }).click();
+    await expect(drawer.getByTestId('defender-unblock-form').locator('input')).toBeFocused();
+    await drawer.getByTestId('defender-unblock-form').getByRole('button', { name: 'Cancel' }).click();
+    await drawer.getByTestId('drawer-tab-overview').click();
+    await drawer.getByTestId('case-close-btn').click();
+    const closing = drawer.getByTestId('case-close-form');
+    await closing.getByLabel('Classification').selectOption('TruePositive');
+    await expect(closing.getByTestId('close-unblock')).toBeHidden();
+    await closing.getByLabel('Classification').selectOption('FalsePositive');
+    await closing.getByLabel('Also remove the block of hxxps://invoice-update[.]example/login on every device').check();
+    await closing.getByLabel('What did you find?').fill('A survey of our own.');
+    await closing.getByTestId('case-close-confirm-btn').click();
+    await expect(page.locator('.toast').filter({ hasText: 'Case closed. 1 block removed.' })).toBeVisible();
+    expect(unblockRequest).toEqual({ indicators: ['https://invoice-update.example/login'], reason: 'A survey of our own.' });
+    await drawer.getByTestId('drawer-tab-response').click();
+    await expect(drawer.getByTestId('defender-blocks')).toContainText('Removed');
   });
 
   test('Journey 13 — Case Link from a Sentinel Comment Survives Sign-In', async ({ page }) => {

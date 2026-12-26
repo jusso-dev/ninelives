@@ -49,7 +49,7 @@ Only the Defender products your tenant is licensed for can be searched. Your own
 
 - Blocks expire after `DEFENDER_INDICATOR_EXPIRY_DAYS` (30 by default).
 - Every request is recorded in the audit ledger as `defender.indicator.block`, with the reason and the result.
-- To remove a block early, open **Settings > Endpoints > Indicators** in the Microsoft Defender portal.
+- To end a block early, click **Remove Block** next to it and say why. When you close a case as a false positive, NineLives offers to remove its blocks, which would otherwise stay until they expire. If another case has blocked the same indicator, it stays blocked for that case. Defender has one entry for each indicator, so this also ends a block that somebody has created for it in the Defender portal.
 
 NineLives refuses to block your protected domains, its own portal, private addresses, public DNS resolvers, and whole shared platforms such as `microsoft.com`, `gmail.com` or `pages.dev`. A specific URL on a shared platform can be blocked. So can the site of one customer at a hoster such as Cloudflare Pages, Azure, S3 or Zendesk, for example `fabrikam-login.pages.dev`, but not one at SharePoint, Okta, Atlassian or Slack, which can belong to a partner. Your own sites there, such as `contoso.zendesk.com`, are protected like your domains. If any selected value is refused, nothing is blocked.
 
