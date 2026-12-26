@@ -1,30 +1,41 @@
-# Audit Ledger, Chain Verification, CEF Export & RBAC Governance
+# Audit ledger
 
 <RoleBadges
   :roles="['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
-  :permissions="['audit:read', 'audit:export', 'admin:audit_ship', 'admin:rbac_read']"
-  label="Read/Verify (All) · CEF Export (Analyst+) · RBAC & DCR Ship (PlatformAdmin):"
+  :permissions="['audit:read', 'audit:export', 'admin:audit_ship']"
+  label="Read and verify (everybody) · Export (analysts):"
 />
 
-Every authentication, triage, enrichment, static analysis, chamber launch, quarantine, release, burn, and Sentinel write-back action in NineLives is recorded in an **immutable SHA-256 hash-chained SQLite audit ledger** (`#auditCard`).
+The ledger says who did what, when and from where: every sign-in, every change of a case, every chamber, block and export. Entries are only added. Each one is tied to the one before it, so that a later change can be found.
 
 <ScreenshotFigure
   src="/screenshots/06-audit-and-rbac.png"
-  alt="Expandable SHA-256 hash-chained Audit Ledger showing expanded forensic fields"
-  title="Audit Ledger — Click-to-Expand Cryptographic Linkage & Forensic Metadata"
-  caption="Clicking any audit row expands Auth Method, Source IP, Entry ID, Previous Hash, full 64-character SHA-256 Entry Hash, and structured Event Metadata JSON. Clicking a truncated hash pill copies the full SHA-256 hash directly to clipboard."
+  alt="The audit ledger with one entry opened"
+  title="The audit ledger"
+  caption="Each row says what happened. An open one has the address, the details and the hashes."
   :roles="['All Authenticated']"
 />
+
+## Find an entry
+
+- **Search** looks through every entry, not only the ones shown: for a person, a role, an address, an action, the number of a case or a chamber, or a link. A link can be entered as `hxxps://a[.]example`.
+- Filter by **outcome** and by date. Days are in UTC, and the last one counts.
+- Choose a row to see its details, the address it came from and its hashes. A click on the short hash copies the whole one.
+- A case leads to its entries with **Show in Audit Ledger** under **Activity**.
+
+**Download CSV** saves the entries that match the filters as a table, and **Export CEF** the whole ledger for another system. Both need `audit:export`.
+
+**Verify Ledger** checks every entry at once. The line above the table says when that was done last.
 
 ## What the chain proves, and what it does not
 
 Every entry has a number, the hash of the entry before it, and a hash of its own over all of its fields. Whoever changes, removes or inserts an entry with a database tool breaks the chain:
 
-- **Verify Ledger** and `GET /api/v1/audit/verify` report it at once, with the number of the first broken entry and the reason. The console shows **Audit ledger: TAMPER DETECTED**.
+- **Verify Ledger** and `GET /api/v1/audit/verify` report it at once, with the number of the first broken entry and the reason. The console shows it in the bar at the top.
 - NineLives checks new entries every five minutes and all of them every 15 minutes, also when nobody looks. What it finds goes into the log and into the ledger as `audit.chain.broken`, and `/readyz` answers `503`.
 - A ledger that is replaced while NineLives runs is reported until the next start, also when the new one has a valid chain.
 - Triggers in the database that could keep entries out of the ledger are reported as well.
-- In Sentinel, the rule **Audit Hash Chain Integrity Break** compares each entry that arrives with the one before it. So it notices a ledger that was rewritten or replaced, which NineLives cannot notice after a restart.
+- In Sentinel, the rule for a broken chain compares each entry that arrives with the one before it. So it notices a ledger that was rewritten or replaced, which NineLives cannot notice after a restart.
 
 ::: warning Somebody who can write to the database can compute a new chain
 The hashes need no secret, so the chain alone does not prove that the ledger is the original one. An administrator of the host can stop NineLives, replace the ledger, and compute every hash again. **Only a copy that they cannot change shows it:** [send the ledger to Sentinel](#continuous-shipping-to-microsoft-sentinel), or write down the number and the hash of the newest entry regularly. For the same reason, the chain does not cover the cases, only what the ledger says about them.
@@ -63,29 +74,18 @@ gives this text, whose hash is `entryHash`:
 
 The numbers give the order of the entries. The times come from the clock of the host, so an entry can have an earlier time than the one before it when somebody has set the clock back.
 
-## Audit Ledger Toolbar & Interactive Actions (`#auditCard`)
-
-| Control | Element ID | Permission | Action |
-| :--- | :--- | :--- | :--- |
-| **Search the Whole Ledger** | `#auditFilter` | `audit:read` | Searches every entry, not only the ones shown, by actor, role, address, action, resource, outcome and details, for example a case ID. The line under the table says how many match, and **Load More** shows up to 1,000. |
-| **Outcome Filter** | `#auditOutcomeFilter` | `audit:read` | Filter by `All outcomes`, `Success`, `Denied`, `Partial`, `Degraded`, or `Failed`. |
-| **Verify Ledger** | `#verifyAuditBtn` | `audit:read` | Re-fetches `/api/v1/audit` and runs cryptographic SHA-256 verification across every ledger entry; shows confirmation or tamper-alert toast. *(Also available via `⌘K → Verify Audit Hash Chain`.)* |
-| **Export CEF** | `#exportCefBtn` | `audit:export` | Saves the whole ledger as a file, oldest entry first, through `GET /api/v1/audit/export/cef?complete=true` (hidden for `SocViewer` & `SoarAutomation`) in ArcSight / Microsoft Sentinel Common Event Format v0 (`CEF:0|NineLives|CyberSOAR|1.0|...`). |
-| **Click Any Row** | `tbody#auditBody tr` | `audit:read` | Expands/collapses the forensic detail panel displaying `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, `Entry Hash (SHA-256)`, and `Event Metadata`. |
-| **Click Truncated Hash** | `button.hash-btn` | `audit:read` | Copies the full 64-character SHA-256 `EntryHash` to clipboard without collapsing the row. |
-
-## Complete Catalogue of Audited Actions
+## Every action in the ledger
 
 | Category | Audit Action Name | Outcomes | Trigger |
 | :--- | :--- | :--- | :--- |
-| **Platform** | `platform.startup` | `Success` | NineLives API startup genesis/boot record. |
+| **Platform** | `platform.startup` | `Success` | NineLives has started. |
 | **Platform** | `platform.backup` | `Success` | Somebody made a backup, which contains all cases, with the number and hash of its newest entry. |
 | **Platform** | `platform.restore` | `Success` | A backup replaced the database. The newest entries of both are named, so that everybody sees how many are missing. The replaced one was kept as a file. |
 | **Auth / SAML** | `saml.authn_request.issued` | `Success` | `GET /saml/login` issued an SP-initiated `AuthnRequest`. |
 | **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. The details have the SHA-256 hash of the assertion's ID, because some providers use the ID to end the session. |
 | **Auth / SAML** | `saml.acs.rejected` | `Denied` | Invalid XMLDSig, replay, XSW attempt, or fail-closed unmapped user. |
 | **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout ended a session. |
-| **Auth / Session** | `auth.dev_login` | `Success` | Local dev bootstrap sign-in (`EnableDevBootstrapAuth=true`). |
+| **Auth / Session** | `auth.dev_login` | `Success` | Somebody signed in without a password, which only works in development. |
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
 | **Auth / Session** | `session.end` | `Success` | An administrator ended all sessions of a person, with their IDs. |
 | **Auth / Session** | `auth.permission.denied` | `Denied` | A signed-in user or API key asked for something that the role does not allow. |
@@ -136,16 +136,4 @@ With Sentinel and the audit data collection rule configured, NineLives sends eve
 
 `ninelives_audit_unshipped_entries` in `/metrics` shows how many are waiting, and `ninelives_audit_unshipped_seconds` for how long. A `PlatformAdmin` can send it at once with `POST /api/v1/audit/ship-sentinel` (`admin:audit_ship`).
 
-## Access Control & Entra ID RBAC Matrix (`PlatformAdmin` Only)
-
-Located under **Governance → Access Control** (`#rbacCard`, backed by `GET /api/v1/rbac/matrix`), this panel gives `PlatformAdmin` real-time visibility into the active identity policy:
-
-<ScreenshotFigure
-  src="/screenshots/19-rbac-governance-matrix.png"
-  alt="PlatformAdmin Enterprise RBAC and Entra ID Mapping Matrix panel"
-  title="Access Control — Searchable Enterprise RBAC & Entra ID Mapping Matrix"
-  caption="Displays RequireMappedRole fail-closed state, DefaultRole, AppRolePrefix, mapped Entra ID Security Group count, live search filter (#rbacFilter), and all five role definitions with Entra App Role values and permission chips."
-  :roles="['PlatformAdmin']"
-/>
-
-Type any keyword in **Filter role or permission...** (`#rbacFilter`)—such as `quarantine`, `sentinel`, `DetonationOperator`, or `audit:export`—to filter the matrix instantaneously.
+Who is signed in and who gets which role is in **Access control**, see [PlatformAdmin](/roles/platform-admin#who-has-access).
