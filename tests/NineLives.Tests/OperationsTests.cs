@@ -63,6 +63,16 @@ public sealed class OperationsTests : IDisposable
         Assert.Single(byDetail);
         Assert.Equal((151L, 100, 151L), (total, everything.Count, everything[0].SequenceId));
         Assert.Equal(0, (await store.SearchAuditAsync(new AuditQuery("_ob@"))).TotalMatching); // no wildcards
+
+        // However the details are written in the database
+        const string comment = """Überprüfung: "a_b" & 100% of C:\Temp <x>""";
+        await store.AppendAuditAsync(new LedgerEntry(new AuditActor("eve@corp.local", "SocAnalyst", "SAML2", "203.0.113.7"), "case.update", "InvestigationCase", "CASE-odd", "Success", new() { ["comment"] = comment }));
+        string[] found = [comment, "überprüfung", "ÜBERPRÜFUNG", "\"a_b\" &", "100% of c:\\temp", "<X>", "InvestigationCase:case-odd"];
+        string[] missing = ["Uberprufung", "aXb", "100 of", "C:/Temp"];
+        foreach (var text in found.Concat(missing))
+        {
+            Assert.Equal((text, found.Contains(text) ? 1 : 0), (text, (await store.SearchAuditAsync(new AuditQuery(text))).TotalMatching));
+        }
     }
 
     [Fact]

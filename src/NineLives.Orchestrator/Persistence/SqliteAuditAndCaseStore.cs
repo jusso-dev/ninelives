@@ -494,12 +494,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // The details name what an entry is about, for example the case of a chamber. The time is as the console shows it.
             // In the details, a "&" is written as "\u0026", and so are letters that are not English, in capitals and small.
+            // Each column by itself is several times faster than one text of all of them.
+            const int maxLength = 2000;
+            string[] columns = ["replace(substr(timestamp_utc, 1, 19), 'T', ' ')", "actor", "actor_role", "source_ip", "action", "resource_type || ':' || resource_id", "outcome", "details_json"];
             string[] typed = [query.Search.Trim(), query.RefangedSearch?.Trim() ?? string.Empty];
-            var terms = typed.Where(t => t.Length > 0).SelectMany(t => CaseIndex.FormsOf(t).SelectMany(form => new[] { form, AsInJson(form) })).Select(t => t.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
-            const string entry = "lower(replace(substr(timestamp_utc, 1, 19), 'T', ' ') || ' ' || actor || ' ' || actor_role || ' ' || source_ip || ' ' || action || ' ' || resource_type || ':' || resource_id || ' ' || outcome || ' ' || details_json)";
-            filters.Add($"({string.Join(" OR ", terms.Select((_, i) => $"instr({entry}, $term{i}) > 0"))})");
-            parameters.AddRange(terms.Select((term, i) => new SqliteParameter($"$term{i}", term)));
-            static string AsInJson(string text) => JsonEncodedText.Encode(text).ToString();
+            var plain = typed.Where(t => t.Length > 0).SelectMany(t => CaseIndex.FormsOf(t[..Math.Min(t.Length, maxLength)])).Distinct(StringComparer.Ordinal).ToList();
+            var escaped = plain.Select(t => JsonEncodedText.Encode(t).ToString().ToLowerInvariant()).Distinct(StringComparer.Ordinal).Except(plain).ToList();
+            var tests = plain.SelectMany((_, n) => columns.Select(c => $"{c} LIKE $plain{n} ESCAPE '\\'")).Concat(escaped.Select((_, n) => $"details_json LIKE $escaped{n} ESCAPE '\\'"));
+            filters.Add($"({string.Join(" OR ", tests)})");
+            parameters.AddRange(plain.Select((term, n) => new SqliteParameter($"$plain{n}", Pattern(term))).Concat(escaped.Select((term, n) => new SqliteParameter($"$escaped{n}", Pattern(term)))));
+            static string Pattern(string text) => $"%{text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal)}%";
         }
 
         if (query.CaseId is { } caseId)
@@ -512,8 +516,29 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.Parameters.AddRange(parameters);
-        cmd.CommandText = $"SELECT COUNT(*) FROM audit_ledger {where};";
-        var total = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
+        var limit = query.IsExport ? AuditQuery.MaxExport : Math.Clamp(query.Limit, 1, 1000);
+        long total;
+        if (filters.Count == 0)
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM audit_ledger;";
+            total = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
+        }
+        else
+        {
+            // The whole ledger is read once, and not a second time to count
+            var matching = new List<long>();
+            cmd.CommandText = $"SELECT sequence_id FROM audit_ledger {where} ORDER BY sequence_id DESC;";
+            await using var found = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await found.ReadAsync(ct).ConfigureAwait(false))
+            {
+                matching.Add(found.GetInt64(0));
+            }
+
+            total = matching.Count;
+            cmd.Parameters.Clear();
+            cmd.Parameters.AddWithValue("$matching", $"[{string.Join(',', matching.Take(limit).Select(id => id.ToString(CultureInfo.InvariantCulture)))}]");
+            where = "WHERE sequence_id IN (SELECT value FROM json_each($matching))";
+        }
 
         cmd.CommandText = $"""
             SELECT sequence_id, entry_id, timestamp_utc, actor, actor_role, auth_method,
@@ -523,7 +548,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             ORDER BY sequence_id DESC
             LIMIT $limit;
             """;
-        cmd.Parameters.AddWithValue("$limit", query.IsExport ? AuditQuery.MaxExport : Math.Clamp(query.Limit, 1, 1000));
+        cmd.Parameters.AddWithValue("$limit", limit);
         var entries = new List<AuditEntry>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
