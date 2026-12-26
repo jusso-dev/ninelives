@@ -19,7 +19,7 @@ The menu on the left opens a workspace. It only shows those that your role can u
 
 | Workspace | What it is for | Permission |
 | :--- | :--- | :--- |
-| **Overview** | What others have changed in your cases, your cases, unassigned cases with the highest risk first, who has how many, and the latest activity. Several open reports of the same email are one row. | Everybody |
+| **Overview** | What others have changed in your cases, your cases, unassigned cases with the highest risk first, who has how many, the latest activity and, for those who can open them, the chambers that run now. Several open reports of the same email are one row. | Everybody |
 | **[Cases](/actions/investigation-cases)** | The queue, with filters and an export. | `cases:read` |
 | **[Triage](/actions/phishing-triage)** | Check an email or a file, or a link or text. Each becomes a case. | `cases:create` or `artifacts:analyze` |
 | **[Threat intelligence](/actions/live-threat-intel)** | Look up an address, a domain, a link or a hash. | `enrich:cyberbro` |

@@ -64,6 +64,10 @@ Use the status dropdown (`#chamberStatusFilter`) to filter by `All statuses`, `P
 
 Each row also names who started the chamber, who has opened it, and its case. **Burn Life** ends your own chamber at once. For the chamber of a colleague, or one that is quarantined, it asks first, because nothing in the browser can be brought back.
 
+::: warning A chamber opens links, not files
+NineLives does not keep the files that it analyses, so it cannot put one into a chamber. It reads them without running them, see [files](/actions/artifact-analysis). `sampleSha256` in the API only notes which file a chamber is about. To open a file, upload it to your own sandbox, or use the file transfer of Kasm if your workspace allows it.
+:::
+
 ## 4. Opening a Live Kasm Workspaces CE Browser Session (`Open Chamber`)
 
 Clicking **Open Chamber** (`[data-testid="open-chamber-btn"]`) on a `Running` chamber performs a secure, zero-trust handoff:

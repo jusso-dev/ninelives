@@ -265,6 +265,13 @@
             </section>
           </div>
           <div class="overview-main">
+            <section class="deck deck-flush hidden" aria-labelledby="runningHeading" id="runningCard">
+              <header class="deck-title-bar">
+                <h3 id="runningHeading">Running chambers <span class="count" id="runningCount"></span></h3>
+                <button class="btn btn-ghost btn-sm" type="button" data-leads-to="chambers">Show All</button>
+              </header>
+              <ul class="event-list" id="runningList" data-testid="running-list"></ul>
+            </section>
             <section class="deck deck-flush hidden" aria-labelledby="teamHeading" id="teamCard">
               <header class="deck-title-bar">
                 <h3 id="teamHeading">Who has how many</h3>

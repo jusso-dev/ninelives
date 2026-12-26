@@ -1808,7 +1808,15 @@ tbody tr.is-open {
   color: var(--color-muted);
 }
 
-.ttl-sub.is-soon {
+.running-target {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ttl-sub.is-soon,
+.cell-sub .is-soon {
   color: var(--color-warn);
   font-weight: 600;
 }

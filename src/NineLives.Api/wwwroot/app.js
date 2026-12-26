@@ -3067,8 +3067,7 @@
       delete list.dataset.content;
       list.replaceChildren();
     }
-    setVisible("changesCard", false);
-    setVisible("navChangesCount", false);
+    for (const id of ["changesCard", "navChangesCount", "runningCard"]) setVisible(id, false);
     el("reportFigures").replaceChildren();
     cachedAuditEntries = [];
     auditMatching = 0;
@@ -3570,6 +3569,31 @@
     }
   }
 
+  /** Whoever takes over the shift has to know what still runs, and whose it is. */
+  function renderRunningChambers() {
+    const shown = 5;
+    const running = cachedChambers.filter((ch) => ["Provisioning", "Running", "Quarantined"].includes(ch.status)).sort((a, b) => isMine(b) - isMine(a));
+    setVisible("runningCard", running.length > 0 && hasPerm("chambers:access"));
+    setText("runningCount", String(running.length));
+    fillOverviewList("runningList", running.slice(0, shown).map(({ chamberId, targetUrl, createdBy, status, expiresAtUtc }) => ({ chamberId, targetUrl, createdBy, status, expiresAtUtc })), createRunningRow, "");
+    refreshCountdowns();
+  }
+
+  function createRunningRow(ch) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "event-row";
+    const what = Object.assign(document.createElement("span"), { className: "running-target", textContent: ch.targetUrl ? defang(ch.targetUrl) : "Blank browser" });
+    const left = document.createElement("span");
+    if (ch.status === "Running") left.dataset.until = ch.expiresAtUtc;
+    else left.textContent = ch.status === "Quarantined" ? "Quarantined" : "Starting…";
+    const facts = createFacts(isMine(ch) ? "Yours" : ch.createdBy, left);
+    facts.classList.add("cell-sub");
+    button.append(what, facts);
+    button.addEventListener("click", () => scrollToSection("chambersCard"));
+    return button;
+  }
+
   /** A list that could not be refreshed looks as current as any other, so this says what it is. */
   function noteListLoaded(list) {
     loadedAt[list] = new Date();
@@ -3593,6 +3617,7 @@
       noteListLoaded("chambers");
       setText("navChambersCount", String(chambers.filter((ch) => ch.status !== "Burned" && ch.status !== "Failed").length));
       renderChambersTable();
+      renderRunningChambers();
       updateQuarantineControls();
       return true;
     } catch (err) {
@@ -3923,6 +3948,7 @@
   /** Where a list of the overview leads to. */
   function openList(name) {
     if (name === "audit") return scrollToSection("auditCard");
+    if (name === "chambers") return scrollToSection("chambersCard");
     return openQueue({ mine: { assignee: "me" }, waiting: { assignee: "none", sort: "created" } }[name] || { assignee: "none" });
   }
 
