@@ -243,6 +243,7 @@ await store.AppendAuditAsync(
 // Security-first middleware pipeline
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
+app.Use(StorageProblems.TranslateAsync);
 app.UseMiddleware<NineLivesAuthMiddleware>();
 app.UseMiddleware<CsrfOriginValidationMiddleware>();
 app.UseMiddleware<SlidingWindowRateLimiterMiddleware>();

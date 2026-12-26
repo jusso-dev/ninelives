@@ -75,7 +75,7 @@ never_direct allow all
 
 ## Monitoring
 
-`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken. `/metrics` needs `audit:read`.
+`/healthz` answers while the process runs. `/readyz` returns `503` when the audit chain is broken, or when nothing can be saved, for example because the disk is full. `/metrics` needs `audit:read`.
 
 Give Prometheus a key of its own with the role `SocViewer`, which can only read. Add it in `docker-compose.override.yml`:
 
@@ -105,6 +105,8 @@ scrape_configs:
 | :--- | :--- | :--- |
 | `up` | `== 0` for 5 minutes | Prometheus gets no answer. NineLives cannot report its own absence, and the other metrics disappear with it. |
 | `ninelives_audit_chain_valid` | `== 0` | The ledger was changed outside NineLives. See [below](#the-audit-chain-is-broken). |
+| `ninelives_storage_writable` | `== 0` | Nothing can be saved, so nobody can sign in and no report arrives. See [below](#the-disk-is-full). |
+| `ninelives_storage_free_bytes` | `< 2e9` | The disk with the database will soon be full. `ninelives_database_bytes` says how much of it is the database. |
 | `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
 | `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
 | `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
@@ -121,6 +123,12 @@ groups:
       - alert: NineLivesAuditChainBroken
         expr: ninelives_audit_chain_valid == 0
         labels: { severity: critical }
+      - alert: NineLivesCannotSave
+        expr: ninelives_storage_writable == 0
+        labels: { severity: critical }
+      - alert: NineLivesDiskAlmostFull
+        expr: ninelives_storage_free_bytes < 2e9
+        labels: { severity: warning }
       - alert: NineLivesAuditNotShipping
         expr: ninelives_audit_unshipped_seconds > 3600
         labels: { severity: warning }
@@ -226,6 +234,16 @@ The database is updated when the new version starts. To go back, set the previou
 | SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
 
 Apply a change with `docker compose up -d`.
+
+## The disk is full
+
+Signing in and every change answer `503` with `StorageUnavailable`, `/readyz` too, and the log says `NineLives cannot save anything`. What is stored stays intact.
+
+1. Find out what fills it: `docker system df -v` and `df -h`. It is rarely the database. Old images go with `docker image prune -a`, and a copy that somebody has left in the volume with `docker run --rm -v ninelives_ninelives_data:/data alpine ls -l /data`.
+2. Make room. NineLives saves again within half a minute, and needs no restart.
+3. Entries that `audit.jsonl` lacks are added to it with the next one.
+
+Set the alert for `ninelives_storage_free_bytes`, so that this does not happen.
 
 ## The audit chain is broken
 

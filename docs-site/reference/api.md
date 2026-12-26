@@ -26,6 +26,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
 | `DefenderNotConfigured`, `EmailRemovalNotConfigured`, `SamlNotConfigured` | `503` | Ask the operator. The function is switched off or not set up. |
 | `UpstreamUnavailable`, `ThreatIntelUnavailable` | `502` | Repeat it later. |
+| `StorageUnavailable` | `503` | Nothing was saved. Tell the operator that the [disk is full](/getting-started/operations#the-disk-is-full) or broken. |
 | `AuditChainCompromised` | `503` | Only from `/readyz`. See the [runbook](/getting-started/operations#the-audit-chain-is-broken). |
 | `InternalError`, `RequestFailed` | `500` | Report it with the `correlationId`, which is also in the log. |
 
@@ -34,7 +35,7 @@ Every endpoint is documented below along with its exact required permission, all
 | Method & Path | Auth / Permission | Responses | Description |
 | :--- | :--- | :--- | :--- |
 | `GET /healthz` | Public *(chamber count requires session)* | `200 OK` | Returns service version, `.NET` runtime, `isNativeAot`, `detonationProvider` (`KasmCE` or `NekoDocker`), integration booleans, and `activeChambers` (0 when unauthenticated). |
-| `GET /readyz` | Public | `200 OK`, `503 Service Unavailable` | Verifies new audit entries on each check and the whole chain every 15 minutes; returns `503 AuditChainCompromised` on tamper. |
+| `GET /readyz` | Public | `200 OK`, `503 Service Unavailable` | Verifies new audit entries on each check and the whole chain every 15 minutes; returns `503 AuditChainCompromised` on tamper. Also writes to the database twice a minute at most, and returns `503 StorageUnavailable` when that fails. |
 | `GET /metrics` | `audit:read` *(unless `RequireAuthForMetrics=false`)* | `200 OK`, `401`, `403` | Prometheus text exposition (`ninelives_active_chambers`, `ninelives_quarantined_chambers`, `ninelives_total_chambers`, `ninelives_total_cases`, `ninelives_audit_entries_total`, `ninelives_active_cases`, `ninelives_unassigned_cases`, `ninelives_terminating_chambers`, `ninelives_audit_unshipped_entries`, `ninelives_audit_unshipped_seconds`, `ninelives_saml_certificate_days_left`, `ninelives_audit_chain_valid`, `ninelives_native_aot`, `ninelives_uptime_seconds`). |
 
 ## SAML 2.0 SSO & Session Authentication

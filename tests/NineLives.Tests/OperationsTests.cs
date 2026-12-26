@@ -370,6 +370,33 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("\"sequenceId\":51,", lines[1], StringComparison.Ordinal);
     }
 
+    /// <summary>With a full disk everything stays readable, so only trying shows it. For SQLite, a file that nobody may write is much the same.</summary>
+    [Fact]
+    public async Task StorageThatTakesNoChanges_IsNoticed()
+    {
+        var live = Database("full");
+        using (var before = OpenStore(live))
+        {
+            await AppendAsync(before, 2);
+        }
+
+        using var store = OpenStore(live);
+        File.SetAttributes(live, FileAttributes.ReadOnly);
+        var broken = await store.GetStorageHealthAsync(TimeSpan.Zero);
+        var cached = await store.GetStorageHealthAsync(TimeSpan.FromMinutes(1));
+        var error = await Assert.ThrowsAsync<SqliteException>(() => AppendAsync(store, 1));
+        Assert.All(_directory.GetFiles($"{Path.GetFileName(live)}*"), file => File.SetAttributes(file.FullName, FileAttributes.Normal));
+        var healthy = await store.GetStorageHealthAsync(TimeSpan.Zero);
+
+        Assert.Equal(("The database is read-only.", "The database is read-only."), (broken.Problem, StorageHealth.Describe(error.SqliteErrorCode)));
+        Assert.Same(broken, cached);
+        Assert.Null(healthy.Problem);
+        Assert.True(healthy.FreeBytes > 0 && healthy.DatabaseBytes > 0);
+        Assert.Equal((true, 2), Summarise(await store.VerifyAuditChainAsync()));
+        Assert.Equal(("The disk is full.", null), (StorageHealth.Describe(13), StorageHealth.Describe(5)));
+        Assert.Equal([true, false, false], new long?[] { 1000, StorageHealth.LowFreeBytes, null }.Select(free => new StorageHealth(null, free, 1, DateTimeOffset.UtcNow).IsLow));
+    }
+
     /// <summary>A copy that stays in the volume of the container fills the disk, one more every day.</summary>
     [Fact]
     public async Task Backup_ToTheStandardOutputLeavesNothingBehind()

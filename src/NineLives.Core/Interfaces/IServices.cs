@@ -111,6 +111,12 @@ public interface IAuditAndCaseStore
 
     Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// Tries to write something, because a full disk leaves everything readable. The answer can be as old as
+    /// <paramref name="maxAge"/>.
+    /// </summary>
+    Task<StorageHealth> GetStorageHealthAsync(TimeSpan maxAge, CancellationToken ct = default);
+
     /// <summary>The last audit entry that Sentinel has accepted, or zero.</summary>
     Task<long> GetAuditShippingPositionAsync(CancellationToken ct = default);
     Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default);

@@ -50,6 +50,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     // Read on every authenticated request, so revocations are served from memory and written through to SQLite.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
     private volatile AuditVerificationResult? _lastVerification;
+    private volatile StorageHealth? _lastStorageHealth;
     private volatile VerifiedChain? _verifiedChain;
 
     // The newest entry that this process has written or checked. A ledger that was replaced as a whole can have a valid
@@ -678,6 +679,55 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
         static AuditVerificationResult? IsRecent(AuditVerificationResult? result, TimeSpan maxAge) =>
             result is not null && DateTimeOffset.UtcNow - result.VerifiedAtUtc < maxAge ? result : null;
+    }
+
+    public async Task<StorageHealth> GetStorageHealthAsync(TimeSpan maxAge, CancellationToken ct = default)
+    {
+        if (_lastStorageHealth is { } known && DateTimeOffset.UtcNow - known.CheckedAtUtc < maxAge)
+        {
+            return known;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        string? problem = null;
+        try
+        {
+            await EnsureInitializedAsync(ct).ConfigureAwait(false);
+            await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE IF NOT EXISTS write_probe (id INTEGER PRIMARY KEY CHECK (id = 1), written_at_utc TEXT NOT NULL);
+                INSERT INTO write_probe VALUES (1, $now) ON CONFLICT (id) DO UPDATE SET written_at_utc = excluded.written_at_utc;
+                """;
+            cmd.Parameters.AddWithValue("$now", now.ToString("O", CultureInfo.InvariantCulture));
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex)
+        {
+            problem = StorageHealth.Describe(ex.SqliteErrorCode);
+        }
+
+        var (free, size) = MeasureStorage();
+        return _lastStorageHealth = new StorageHealth(problem, free, size, now);
+    }
+
+    private (long? Free, long? Database) MeasureStorage()
+    {
+        if (_isMemoryDatabase)
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var file = new FileInfo(new SqliteConnectionStringBuilder(_effectiveConnectionString).DataSource);
+            var log = new FileInfo(file.FullName + "-wal");
+            return (new DriveInfo(file.DirectoryName ?? "/").AvailableFreeSpace, file.Length + (log.Exists ? log.Length : 0));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return (null, null);
+        }
     }
 
     public async Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default)

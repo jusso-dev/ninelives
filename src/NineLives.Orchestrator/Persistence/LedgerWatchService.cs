@@ -9,13 +9,14 @@ using NineLives.Orchestrator.Serialization;
 namespace NineLives.Orchestrator.Persistence;
 
 /// <summary>
-/// Checks the ledger also when nobody looks at the console or reads the metrics. What it finds goes into the log and, as an
+/// Checks the ledger and the disk also when nobody looks at the console or reads the metrics. What it finds goes into the log and, as an
 /// entry, to Sentinel, where whoever has changed the ledger cannot remove it.
 /// </summary>
 public sealed class LedgerWatchService(IAuditAndCaseStore store, TimeProvider clock, ILogger<LedgerWatchService> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private string? _reported;
+    private string? _reportedStorage;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -25,6 +26,7 @@ public sealed class LedgerWatchService(IAuditAndCaseStore store, TimeProvider cl
             {
                 try
                 {
+                    await CheckStorageAsync(stoppingToken).ConfigureAwait(false);
                     await CheckAsync(stoppingToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -38,6 +40,32 @@ public sealed class LedgerWatchService(IAuditAndCaseStore store, TimeProvider cl
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // The service stops
+        }
+    }
+
+    /// <summary>The ledger cannot say that nothing can be saved any more, so this is only in the log, /readyz and the metrics.</summary>
+    public async Task CheckStorageAsync(CancellationToken ct)
+    {
+        var storage = await store.GetStorageHealthAsync(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
+        var problem = storage.Problem ?? (storage.IsLow ? "The disk is almost full." : null);
+        if (problem == _reportedStorage)
+        {
+            return;
+        }
+
+        _reportedStorage = problem;
+        var megabytesLeft = storage.FreeBytes / (1024 * 1024);
+        if (storage.Problem is not null)
+        {
+            logger.LogCritical("NineLives cannot save anything: no case, no sign-in and no entry in the ledger. {Problem} {MegabytesLeft} MB are free.", storage.Problem, megabytesLeft);
+        }
+        else if (problem is not null)
+        {
+            logger.LogWarning("The disk with the database has only {MegabytesLeft} MB left. When it is full, nobody can sign in.", megabytesLeft);
+        }
+        else
+        {
+            logger.LogInformation("The disk with the database has {MegabytesLeft} MB left, and NineLives can save again.", megabytesLeft);
         }
     }
 

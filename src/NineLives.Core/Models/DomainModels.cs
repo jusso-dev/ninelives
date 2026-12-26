@@ -855,6 +855,30 @@ public sealed record StoreStatistics(
     long ActiveCases,
     long UnassignedCases);
 
+/// <param name="Problem">Why nothing can be saved, as a sentence. Null when the database takes changes.</param>
+/// <param name="FreeBytes">What the disk has left. Null when that is unknown, or for a database in memory.</param>
+public sealed record StorageHealth(string? Problem, long? FreeBytes, long? DatabaseBytes, DateTimeOffset CheckedAtUtc)
+{
+    /// <summary>Below this, a day with many reports or a backup can fill the disk.</summary>
+    public const long LowFreeBytes = 1024L * 1024 * 1024;
+
+    public bool IsLow => FreeBytes < LowFreeBytes;
+
+    /// <summary>For what SQLite reports when it cannot write. Null for everything else, for example when another program writes just now.</summary>
+    public static string? Describe(int sqliteErrorCode) => sqliteErrorCode switch
+    {
+        8 => "The database is read-only.",
+        10 => "The disk reports an error.",
+        11 or 26 => "The database is damaged.",
+        13 => "The disk is full.",
+        14 => "The database file cannot be opened.",
+        _ => null
+    };
+}
+
+/// <summary>Nothing can be saved, for example because the disk is full. The message is for the person who tried.</summary>
+public sealed class StorageUnavailableException(string problem, Exception inner) : Exception($"NineLives cannot save anything at the moment. {problem} Tell the administrator of NineLives.", inner);
+
 /// <summary>The database did not keep an entry of the ledger, so the action cannot be accounted for.</summary>
 public sealed class LedgerException(string message) : Exception(message);
 

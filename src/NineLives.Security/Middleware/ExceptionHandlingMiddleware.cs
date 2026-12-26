@@ -98,6 +98,13 @@ public sealed class ExceptionHandlingMiddleware
                 SecurityLogMessages.UpstreamDependencyFailed(_logger, exception, context.Request.Method, path, correlationId);
                 break;
 
+            case StorageUnavailableException:
+                statusCode = StatusCodes.Status503ServiceUnavailable;
+                error = "StorageUnavailable";
+                message = exception.Message;
+                SecurityLogMessages.UnhandledRequestException(_logger, exception, context.Request.Method, path, correlationId);
+                break;
+
             default:
                 statusCode = StatusCodes.Status500InternalServerError;
                 error = "InternalError";

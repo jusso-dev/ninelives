@@ -79,6 +79,12 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("AuditChainCompromised", verification.FailureReason ?? "Audit ledger integrity check failed."));
             }
 
+            // Everything can still be read then, so nothing else shows it
+            if ((await store.GetStorageHealthAsync(ProbeVerificationMaxAge, ct)).Problem is { } problem)
+            {
+                return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("StorageUnavailable", $"NineLives cannot save anything. {problem}"));
+            }
+
             return Results.Ok(verification);
         });
 
@@ -120,6 +126,14 @@ public static partial class NineLivesEndpoints
             sb.AppendLine("# HELP ninelives_audit_chain_valid 1 if the SHA-256 audit hash chain is intact, 0 if tampered.");
             sb.AppendLine("# TYPE ninelives_audit_chain_valid gauge");
             sb.Append("ninelives_audit_chain_valid ").AppendLine(verification.IsValid ? "1" : "0");
+            var storage = await store.GetStorageHealthAsync(ProbeVerificationMaxAge, ct);
+            AppendGauge(sb, "ninelives_storage_writable", "1 if the database takes changes, 0 if nothing can be saved, for example because the disk is full.", storage.Problem is null ? 1 : 0);
+            if (storage is { FreeBytes: { } free, DatabaseBytes: { } size })
+            {
+                AppendGauge(sb, "ninelives_storage_free_bytes", "Free space on the disk with the database.", free);
+                AppendGauge(sb, "ninelives_database_bytes", "Size of the database.", size);
+            }
+
             AppendGauge(sb, "ninelives_terminating_chambers", "Sessions whose upstream teardown has not been confirmed yet.", statistics.TerminatingChambers);
             AppendGauge(sb, "ninelives_active_cases", "Cases that are not closed.", statistics.ActiveCases);
             AppendGauge(sb, "ninelives_unassigned_cases", "Cases that are neither closed nor assigned.", statistics.UnassignedCases);
