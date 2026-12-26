@@ -15,7 +15,7 @@ interface CspViolation {
   blockedURI: string;
 }
 
-type Workspace = 'overviewView' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'auditCard' | 'rbacCard' | 'systemCard';
+type Workspace = 'overviewView' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'reportsCard' | 'auditCard' | 'rbacCard' | 'systemCard';
 
 const openWorkspace = async (page: Page, section: Workspace) => {
   await page.locator(`.rail-link[data-nav-target="${section}"]`).click();
