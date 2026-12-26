@@ -75,7 +75,7 @@ public static partial class NineLivesEndpoints
         {
             if (await store.GetCaseAsync(summary.CaseId, ct) is { } found)
             {
-                yield return found.WithoutChamberAccessUrls();
+                yield return found.ForAnswer();
             }
         }
     }
@@ -289,7 +289,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var updated = await workflow.UpdateCaseAsync(caseId, request, principal!, http.GetClientIp(), ct);
-                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
             }
             catch (ArgumentException ex)
             {
@@ -315,7 +315,7 @@ public static partial class NineLivesEndpoints
             var found = await store.GetCaseAsync(caseId, ct);
             return found is null
                 ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."))
-                : Results.Ok(found.WithoutChamberAccessUrls());
+                : Results.Ok(found.ForAnswer());
         });
 
         app.MapGet("/api/v1/cases/{caseId}/export/stix", async (
@@ -368,7 +368,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
-                return Results.Created($"/api/v1/cases/{created.CaseId}", created.WithoutChamberAccessUrls());
+                return Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
             }
             catch (ArgumentException ex)
             {

@@ -29,7 +29,7 @@ public static partial class NineLivesEndpoints
             }
 
             var updated = await workflow.HuntCaseAsync(caseId, principal!, http.GetClientIp(), ct);
-            return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+            return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
         });
 
         app.MapGet("/api/v1/cases/{caseId}/defender/block-options", async (
@@ -70,7 +70,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var updated = await workflow.BlockCaseIndicatorsAsync(caseId, request, principal!, http.GetClientIp(), ct);
-                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
             }
             catch (ArgumentException ex)
             {
@@ -103,7 +103,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var updated = await workflow.UnblockCaseIndicatorsAsync(caseId, request, principal!, http.GetClientIp(), ct);
-                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.WithoutChamberAccessUrls());
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
             }
             catch (ArgumentException ex)
             {
@@ -178,7 +178,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var result = await workflow.HandleSentinelIncidentAsync(payload, effectivePrincipal, http.GetClientIp(), ct);
-                return Results.Ok(result with { Case = result.Case.WithoutChamberAccessUrls() });
+                return Results.Ok(result with { Case = result.Case.ForAnswer() });
             }
             catch (ArgumentException ex)
             {

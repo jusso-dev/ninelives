@@ -91,6 +91,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### API
 
+- **Every case comes with an `explanation`:** the reasons for its verdict in plain words, and what nobody has checked. Only the console had these before.
 - **`sort=created` reads the queue without missing a case,** and `createdAfter` and `createdBefore` choose a time, also for the table of a report. The reference has a [script](docs-site/reference/api.md#reading-the-queue-with-a-script). An unknown `sort` is refused.
 - **`triagedAtUtc` says when the automated checks of a case had finished,** also in the queue. The console shows that checks are running.
 - The answer to an upload has the `caseVerdict` when the file was added to a case. A file that is too large is `413` with the code `SampleTooLarge`, as the reference said, and no longer `400`.

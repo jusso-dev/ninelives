@@ -534,9 +534,17 @@ public sealed record InvestigationCase(
     /// <summary>Why the chamber that was asked for did not start. Only in the answer to the creation of a case.</summary>
     public string? DetonationError { get; init; }
 
-    /// <summary>Removes live session URLs from every linked chamber. See <see cref="DetonationChamber.WithoutAccessUrl"/>.</summary>
-    public InvestigationCase WithoutChamberAccessUrls() =>
-        Chambers.Count == 0 ? this : this with { Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList() };
+    /// <summary>What speaks against the case, and what nobody has checked. Only in answers, because it follows from the rest.</summary>
+    public CaseExplanation? Explanation { get; init; }
+
+    /// <summary>
+    /// The case as others get it: explained, and without the addresses of live sessions. See <see cref="DetonationChamber.WithoutAccessUrl"/>.
+    /// </summary>
+    public InvestigationCase ForAnswer() => this with
+    {
+        Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList(),
+        Explanation = CaseExplainer.Explain(this, DateTimeOffset.UtcNow)
+    };
 
     /// <summary>Adds a chamber, or replaces the earlier copy of the same chamber.</summary>
     public InvestigationCase WithChamber(DetonationChamber chamber) => this with
@@ -565,6 +573,12 @@ public sealed record SentinelSyncState(
     /// <summary>The indicators Sentinel still holds.</summary>
     public IReadOnlyList<string> CurrentIndicators(DateTimeOffset now) => IndicatorsExpireAtUtc <= now ? [] : PublishedIndicators;
 }
+
+/// <param name="Severity"><c>Critical</c>, <c>High</c>, <c>Medium</c> or <c>Low</c>.</param>
+/// <param name="Detail">The file with the finding, or what was found at a link.</param>
+public sealed record VerdictReason(string Severity, string Text, string Detail, string? RuleId = null);
+
+public sealed record CaseExplanation(IReadOnlyList<VerdictReason> Reasons, IReadOnlyList<string> NotChecked);
 
 public sealed record AttackTechnique(
     string Id,

@@ -388,8 +388,8 @@
       analysisId: caseData.cyberbroReport?.analysisId || null,
       caseId: caseData.caseId,
       extraText: note,
-      reasons: explainVerdict(caseData),
-      gaps: listGaps(caseData)
+      reasons: caseData.explanation.reasons,
+      gaps: caseData.explanation.notChecked
     });
     const tone = { Malicious: "danger", Suspicious: "warn" }[caseData.verdict] || "ok";
     showToast(`Case ${caseData.caseId} created (${caseData.verdict}).`, tone);
@@ -555,7 +555,6 @@
   }
 
   const INDICATORS_SHOWN = 100;
-  const MAX_INDICATORS_PER_TYPE = 2000;
   let allIndicatorsShownFor = null;
 
   /** Finds what threat intelligence and the link inspections said about each indicator, strongest opinion first. */
@@ -1188,42 +1187,21 @@
 
   const SEVERITY_ORDER = ["Critical", "High", "Medium", "Low"];
 
-  /** Everything that counts against the case, in plain words and strongest first. */
-  function explainVerdict(caseData) {
-    const reasons = [];
-    for (const artifact of caseData.artifactAnalyses || []) {
-      for (const rule of artifact.matchedRules || []) {
-        reasons.push({
-          severity: rule.severity,
-          text: rule.description,
-          detail: `${artifact.fileName}: ${(rule.matchedIndicators || []).join(", ")}`,
-          ruleId: `${rule.ruleId} ${rule.ruleName}`
-        });
-      }
-      for (const reason of artifact.reasons || []) {
-        reasons.push({
-          severity: reason.points >= 25 ? "High" : reason.points >= 15 ? "Medium" : "Low",
-          text: reason.text,
-          detail: artifact.fileName
-        });
-      }
-    }
-    for (const inspection of caseData.phishingInspections || []) {
-      if (inspection.verdict !== "Malicious" && inspection.verdict !== "Suspicious") continue;
-      reasons.push({
-        severity: inspection.verdict === "Malicious" ? "High" : "Medium",
-        text: `A link is ${inspection.verdict.toLowerCase()}: ${defang(inspection.originalUrl)}`,
-        detail: (inspection.findings || []).join(" · ")
-      });
-    }
-    for (const result of caseData.cyberbroReport?.engineResults || []) {
-      if (result.verdict !== "Malicious" && result.verdict !== "Suspicious") continue;
-      reasons.push({
-        severity: result.verdict === "Malicious" ? "High" : "Medium",
-        text: `${engineLabel(result.engineName)} calls ${defang(result.indicator)} ${result.verdict.toLowerCase()}`,
-        detail: result.summary
-      });
-    }
+  /** What speaks against one file, strongest first. For a whole case, the server says it. */
+  function explainFile(artifact) {
+    const reasons = [
+      ...(artifact.matchedRules || []).map((rule) => ({
+        severity: rule.severity,
+        text: rule.description,
+        detail: (rule.matchedIndicators || []).join(", "),
+        ruleId: `${rule.ruleId} ${rule.ruleName}`
+      })),
+      ...(artifact.reasons || []).map((reason) => ({
+        severity: reason.points >= 25 ? "High" : reason.points >= 15 ? "Medium" : "Low",
+        text: reason.text,
+        detail: ""
+      }))
+    ];
     const rank = (reason) => (SEVERITY_ORDER.indexOf(reason.severity) + SEVERITY_ORDER.length + 1) % (SEVERITY_ORDER.length + 1);
     return reasons.sort((a, b) => rank(a) - rank(b));
   }
@@ -1232,38 +1210,6 @@
   function isBeingChecked({ triagedAtUtc, source, createdAtUtc }) {
     const longestCheck = 5 * 60 * 1000;
     return !triagedAtUtc && source === "MicrosoftSentinel" && Date.now() - Date.parse(createdAtUtc) < longestCheck;
-  }
-
-  /** What was left out or gave no answer, most useful first. Without this, silence reads as "checked and clean". */
-  function listGaps(caseData) {
-    const perText = Map.groupBy((caseData.artifactAnalyses || [])
-      .flatMap((artifact) => (artifact.findings || []).filter((finding) => finding.includes("may have been missed"))), (finding) => finding);
-    // Thirty photos can have the same problem
-    const gaps = [...perText].map(([finding, all]) => all.length > 1 ? `${finding} (${all.length} times)` : finding);
-    if (isBeingChecked(caseData)) gaps.unshift("The automated checks are still running.");
-    const report = caseData.cyberbroReport;
-    if (!report) gaps.push("Threat intelligence was not asked.");
-    else if (!report.completed) gaps.push(`Threat intelligence: ${report.errorMessage || "the lookup did not finish."}`);
-    else {
-      if (report.unansweredEngines?.length) gaps.push(`Threat intelligence: no answer from ${report.unansweredEngines.map(engineLabel).join(", ")}.`);
-      if (report.skippedIndicatorCount) gaps.push(`Threat intelligence: ${pluralise(report.skippedIndicatorCount, "indicator")} not looked up.`);
-    }
-    const inspections = caseData.phishingInspections || [];
-    const links = (caseData.extractedIocs || []).filter((ioc) => ioc.type === "Url").length;
-    const perType = Object.groupBy(caseData.extractedIocs || [], (ioc) => ioc.type);
-    for (const [type, iocs] of Object.entries(perType)) {
-      if (iocs.length >= MAX_INDICATORS_PER_TYPE) gaps.push(`Only the first ${iocs.length} indicators of the type ${INDICATOR_LABELS[type] || type} are kept.`);
-    }
-    if (links > inspections.length) gaps.push(`${links - inspections.length} of ${pluralise(links, "link")} not opened.`);
-    const unreachable = inspections.filter((inspection) => !inspection.httpStatusCode).length;
-    if (unreachable) gaps.push(`${pluralise(unreachable, "link")} did not answer, so the page itself was not seen.`);
-    for (const inspection of inspections) {
-      gaps.push(...(inspection.findings || [])
-        .filter((finding) => finding.includes("may have been missed") || finding.endsWith("This was not followed."))
-        .map((finding) => `${defang(inspection.originalUrl)}: ${finding}`));
-    }
-    if (caseData.exposure?.errorMessage) gaps.push(`Defender: ${caseData.exposure.errorMessage}`);
-    return gaps;
   }
 
   function buildReasonList(reasons) {
@@ -1292,7 +1238,7 @@
     const shown = 6;
     const section = createDrawerSection("Why This Verdict");
     section.dataset.testid = "verdict-reasons";
-    const reasons = explainVerdict(caseData);
+    const { reasons, notChecked: gaps } = caseData.explanation;
     if (reasons.length) section.appendChild(buildReasonList(reasons.slice(0, shown)));
     else section.appendChild(createParagraph({
       Unknown: "Nothing that was checked allows a verdict.",
@@ -1309,7 +1255,6 @@
         `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${describeSenderChecks(email).toLowerCase()}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (the sender is not confirmed)"}.` : ""}`, "cell-sub"));
     }
 
-    const gaps = listGaps(caseData);
     if (gaps.length) {
       const heading = document.createElement("h4");
       heading.className = "drawer-subheading";
@@ -1387,8 +1332,7 @@
   }
 
   function buildArtifactEvidence(artifact) {
-    const rules = explainVerdict({ artifactAnalyses: [artifact] })
-      .map((rule) => ({ ...rule, detail: rule.detail.slice(artifact.fileName.length + 2) }));
+    const rules = explainFile(artifact);
     // The rest repeats what is shown here anyway
     const reasons = new Set((artifact.reasons || []).map((reason) => reason.text));
     const other = (artifact.findings || []).filter((finding) => !reasons.has(finding) && !/^\[\w+\] Rule |^Email from |^Attachment /.test(finding));
