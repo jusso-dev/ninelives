@@ -333,7 +333,7 @@ public sealed partial class StaticArtifactAnalyzer
                 HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
                 MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,
                 SenderAddress = sender.Address.Length > 0 ? sender.Address : null,
-                IsForward = originalSender is null ? null : true,
+                Forwarded = originalSender is null ? null : new ForwardedEmail(EmailAddress().Match(originalSender) is { Success: true } writer ? writer.Value : null, ForwardedSubject().Replace(email.Header("Subject"), string.Empty).Trim()),
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)

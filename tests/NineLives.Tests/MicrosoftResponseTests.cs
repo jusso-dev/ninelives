@@ -24,7 +24,7 @@ using Xunit;
 namespace NineLives.Tests;
 
 /// <summary>Defender XDR hunting and blocking, ATT&amp;CK mapping, STIX export and Sentinel delivery handling.</summary>
-public sealed class MicrosoftResponseTests
+public sealed partial class MicrosoftResponseTests
 {
     private const string Sha256 = "a3f5c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b999";
 

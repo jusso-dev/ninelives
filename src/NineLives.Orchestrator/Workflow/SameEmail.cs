@@ -28,7 +28,7 @@ public static class SameEmail
     {
         ArgumentNullException.ThrowIfNull(one);
         ArgumentNullException.ThrowIfNull(other);
-        return other is { Status: CaseStatus.Open, AssignedTo: null, Chambers.Count: 0, Exposure: null, DefenderBlocks: null, Activity: null or { Count: <= 1 } } && one.Verdict == other.Verdict &&
+        return other is { Status: CaseStatus.Open, AssignedTo: null, Chambers.Count: 0, Exposure: null, EmailCopies: null, DefenderBlocks: null, Activity: null or { Count: <= 1 } } && one.Verdict == other.Verdict &&
                OriginalOf(one) is { Email: { Fingerprint: { } fingerprint } email } first && OriginalOf(other) is { Email: { } second } last && fingerprint == second.Fingerprint &&
                first.Verdict == last.Verdict && (email.From, email.ReplyTo, email.Authentication) == (second.From, second.ReplyTo, second.Authentication) &&
                first.MatchedRules.Select(r => r.RuleId).ToHashSet().SetEquals(last.MatchedRules.Select(r => r.RuleId)) &&

@@ -32,6 +32,27 @@ public static partial class NineLivesEndpoints
             return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
         });
 
+        app.MapPost("/api/v1/cases/{caseId}/defender/emails", async (
+            HttpContext http,
+            string caseId,
+            IDefenderClient defender,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.DefenderHunt))
+            {
+                return errorResult!;
+            }
+
+            if (!defender.IsEnabled)
+            {
+                return DefenderDisabled();
+            }
+
+            var updated = await workflow.FindEmailCopiesAsync(caseId, principal!, http.GetClientIp(), ct);
+            return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
+        });
+
         app.MapGet("/api/v1/cases/{caseId}/defender/block-options", async (
             HttpContext http,
             string caseId,

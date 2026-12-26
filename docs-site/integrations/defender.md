@@ -61,7 +61,18 @@ Incidents ingested from Sentinel are searched automatically, and the incident co
 Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. As soon as a case has something suspicious, pages found harmless on these sites are left out, and so are harmless pictures, because signatures have both. Everything else is searched, also what looks harmless, because a phishing page can show something else to a scanner. The result lists anything that was not searched.
 :::
 
-## 4. Block an indicator
+## 4. Find every copy of an email
+
+One person reports a phishing email, and others have it in their mailbox, too. **Search Mailboxes** (`defender:hunt`) finds them through the advanced hunting tables of Defender for Office 365, `EmailEvents`, `EmailAttachmentInfo` and `EmailUrlInfo`. They need Plan 2, which is a part of Microsoft 365 E5. The search only reads and needs no other permission than the one for hunting.
+
+NineLives looks for the message ID of the email, for its sender together with its subject, and for files and links of the case that were found malicious or suspicious. The list says which of them matched. A copy is **certain** when it has the same message ID, sender and subject, or the same malicious file. Look at all others before you act: the sender of an email writes its subject, its sender and its message ID, and can take those of a harmless one.
+
+- For a report, NineLives looks for the email that is attached to it. A colleague who sends an email on as text keeps its message ID out of the case, so then only the sender and the subject of the original are searched for. Ask for the original as an attachment.
+- An email with a forged address of your own organisation is not searched for by sender and subject, because that would find the real emails, too.
+- Emails that were never delivered to a mailbox, for example because they are in quarantine, are in the list and marked.
+- The list ends at 500 copies, with the certain ones first.
+
+## 5. Block an indicator
 
 `PlatformAdmin` only (`defender:block`). Select indicators, give a reason, then review and confirm. After a search, the form shows how many people and devices had contact with each of them, and the confirmation warns when it is many: that can be a site which your organisation needs. URLs, domains and IP addresses are blocked. For file hashes, Defender also quarantines copies it finds.
 

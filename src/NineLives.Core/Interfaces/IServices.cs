@@ -254,6 +254,12 @@ public interface IDefenderClient
     /// <summary>Searches tenant telemetry for the case's indicators. Upstream failures are reported in the result.</summary>
     Task<DefenderExposure> HuntAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default);
 
+    /// <summary>
+    /// Finds the emails of the case, and others with the same bad file or link, in the mailboxes of the organisation. Changes
+    /// nothing there. Upstream failures are reported in the result.
+    /// </summary>
+    Task<EmailCopies> FindEmailCopiesAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default);
+
     /// <summary>States which of the case's indicators can be blocked, using the same rules as <see cref="BlockAsync"/>.</summary>
     DefenderBlockOptionsResponse GetBlockOptions(InvestigationCase investigationCase);
 
@@ -309,6 +315,9 @@ public interface IDetonationWorkflowService
 
     /// <summary>Returns null when the case does not exist.</summary>
     Task<InvestigationCase?> HuntCaseAsync(string caseId, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);
+
+    /// <summary>Returns null when the case does not exist.</summary>
+    Task<InvestigationCase?> FindEmailCopiesAsync(string caseId, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);
 
     /// <summary>Returns null when the case does not exist.</summary>
     Task<InvestigationCase?> BlockCaseIndicatorsAsync(

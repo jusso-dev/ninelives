@@ -65,6 +65,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - A colleague who reports an email is no longer among the indicators of the case, once `DEFENDER_PROTECTED_DOMAIN` is set.
 - The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it. Like the case, it says when somebody else can have written these checks, or have used the name of a colleague.
 
+### Every copy of an email
+
+- **NineLives finds the other people who got a reported email,** and emails with the same malicious file or link, in the mailboxes of Microsoft 365. This needs Defender for Office 365 Plan 2 and no new permission. [How it searches](docs-site/integrations/defender.md#4-find-every-copy-of-an-email). It was tested with a stand-in for Microsoft and the official parser for the query, but not yet in a real tenant.
+
 ### Taking back a mistake
 
 - **Blocks can be removed in NineLives,** and closing a case as a false positive offers it. Before, a mistake stayed blocked on every device until the block expired, unless somebody remembered to look in the Defender portal.

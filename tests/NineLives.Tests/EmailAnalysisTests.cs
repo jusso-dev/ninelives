@@ -646,7 +646,7 @@ public sealed class EmailAnalysisTests
     {
         var email = Read($"Message-ID: {header}\r\n{Message("Plan", "text/plain")}").Email!;
 
-        Assert.Equal((expected, "ana@contoso.example", (bool?)null), (email.MessageId, email.SenderAddress, email.IsForward));
+        Assert.Equal((expected, "ana@contoso.example", (ForwardedEmail?)null), (email.MessageId, email.SenderAddress, email.Forwarded));
         Assert.Null(Read($"Message-ID: <{new string('a', 1000)}>\r\n{Message("Plan", "text/plain")}").Email!.MessageId);
     }
 
@@ -654,8 +654,15 @@ public sealed class EmailAnalysisTests
     [Fact]
     public void ForwardThatAStyleHides_IsFound() =>
         Assert.Contains(
-            Read(Message("<div style='display:none'><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Subject:</b> Payroll</div>", "text/html").Replace("Subject: ", "Subject: FW: ", StringComparison.Ordinal)) is { Email.IsForward: true } forward ? forward.Findings : [],
+            Read(Message("<div style='display:none'><b>From:</b> Payroll &lt;hr@garden-club.org&gt;<br><b>Subject:</b> Payroll</div>", "text/html").Replace("Subject: ", "Subject: FW: ", StringComparison.Ordinal)).Findings,
             f => f.Contains("The email is a forward.", StringComparison.Ordinal));
+
+    /// <summary>The identifier of the original is lost, so this is all that can find it in other mailboxes.</summary>
+    [Theory]
+    [InlineData("FW: Payroll", "From: Payroll <hr@garden-club.org>", "hr@garden-club.org", "Payroll")]
+    [InlineData("[EXTERNAL] Fwd: Your invoice", "From: Payroll", null, "Your invoice")]
+    public void Forward_NamesTheOriginal(string subject, string from, string? sender, string expected) =>
+        Assert.Equal(new ForwardedEmail(sender, expected), Read(Message($"{from}\r\nSubject: Payroll\r\n\r\nPlease", "text/plain").Replace("Subject: Garden", $"Subject: {subject}", StringComparison.Ordinal)).Email!.Forwarded);
 
     /// <summary>Templates bring a long style, and a forward to a whole team has a long list between the sender and the subject.</summary>
     [Fact]

@@ -716,6 +716,32 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 })).ConfigureAwait(false);
     }
 
+    public async Task<InvestigationCase?> FindEmailCopiesAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        if (await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is not { } investigationCase)
+        {
+            return null;
+        }
+
+        var found = await _defenderClient.FindEmailCopiesAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
+        return await RecordAsync(
+            caseId,
+            c => (c with { EmailCopies = found }).WithActivity(ResolveActor(principal), "Searched mailboxes for copies of the email"),
+            new LedgerEntry(
+                AuditActor.From(principal, sourceIp), "defender.email.search", "InvestigationCase", caseId, found.ErrorMessage is null ? "Success" : "Failed",
+                new()
+                {
+                    ["copies"] = found.Copies.Count.ToString(CultureInfo.InvariantCulture),
+                    ["mailboxes"] = found.Copies.Select(c => c.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count().ToString(CultureInfo.InvariantCulture),
+                    ["lookbackDays"] = found.LookbackDays.ToString(CultureInfo.InvariantCulture),
+                    ["error"] = found.ErrorMessage ?? string.Empty
+                })).ConfigureAwait(false);
+    }
+
     public async Task<InvestigationCase?> BlockCaseIndicatorsAsync(
         string caseId,
         DefenderBlockRequest request,

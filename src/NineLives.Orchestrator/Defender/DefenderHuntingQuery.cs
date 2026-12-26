@@ -25,15 +25,8 @@ internal static class DefenderHuntingQuery
     /// </summary>
     public static (IReadOnlyList<ExtractedIoc> Searched, IReadOnlyList<ExtractedIoc> Harmless) Choose(InvestigationCase investigationCase, IIndicatorPolicy indicatorPolicy)
     {
-        static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
-        static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : url;
-        var (pages, files) = (investigationCase.PhishingInspections, investigationCase.ArtifactAnalyses);
-        var bad = new HashSet<string>(IndicatorComparer.Instance);
-        bad.UnionWith((investigationCase.CyberbroReport?.EngineResults ?? []).Where(e => IsBad(e.Verdict)).Select(e => e.Indicator));
-        bad.UnionWith(pages.Where(p => IsBad(p.Verdict)).SelectMany(p => p.RedirectChain.Append(p.OriginalUrl).Append(p.FinalUrl ?? p.OriginalUrl)));
-        bad.UnionWith(files.Where(f => IsBad(f.Verdict)).SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }));
-        bad.UnionWith(bad.Select(HostOf).ToList());
-        var ordered = investigationCase.ExtractedIocs.OrderBy(ioc => bad.Contains(ioc.Value) || (ioc.Type == IocType.Url && bad.Contains(HostOf(ioc.Value))) ? 0 : 1).ToList();
+        var (pages, files, bad) = (investigationCase.PhishingInspections, investigationCase.ArtifactAnalyses, BadValues(investigationCase));
+        var ordered = investigationCase.ExtractedIocs.OrderBy(ioc => IsAmong(ioc, bad) ? 0 : 1).ToList();
         if (bad.Count == 0)
         {
             return (ordered, []);
@@ -45,6 +38,22 @@ internal static class DefenderHuntingQuery
         harmless.ExceptWith(bad);
         return (ordered.Where(ioc => !harmless.Contains(ioc.Value)).ToList(), ordered.Where(ioc => harmless.Contains(ioc.Value)).ToList());
     }
+
+    /// <summary>What was found to be malicious or suspicious, and the sites of all of its pages.</summary>
+    internal static HashSet<string> BadValues(InvestigationCase investigationCase)
+    {
+        static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
+        var bad = new HashSet<string>(IndicatorComparer.Instance);
+        bad.UnionWith((investigationCase.CyberbroReport?.EngineResults ?? []).Where(e => IsBad(e.Verdict)).Select(e => e.Indicator));
+        bad.UnionWith(investigationCase.PhishingInspections.Where(p => IsBad(p.Verdict)).SelectMany(p => p.RedirectChain.Append(p.OriginalUrl).Append(p.FinalUrl ?? p.OriginalUrl)));
+        bad.UnionWith(investigationCase.ArtifactAnalyses.Where(f => IsBad(f.Verdict)).SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }));
+        bad.UnionWith(bad.Select(HostOf).ToList());
+        return bad;
+    }
+
+    internal static bool IsAmong(ExtractedIoc ioc, HashSet<string> bad) => bad.Contains(ioc.Value) || (ioc.Type == IocType.Url && bad.Contains(HostOf(ioc.Value)));
+
+    private static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : url;
 
     /// <summary>Lists the indicators <see cref="Build"/> leaves out, with the reason.</summary>
     public static List<DefenderSkippedIndicator> Skipped(IReadOnlyList<ExtractedIoc> iocs, ISsrfGuard addressPolicy, IIndicatorPolicy indicatorPolicy)
@@ -152,7 +161,7 @@ internal static class DefenderHuntingQuery
             .ToString();
     }
 
-    private static string DynamicLiteral(List<string> values) =>
+    internal static string DynamicLiteral(List<string> values) =>
         $"dynamic({JsonSerializer.Serialize(values, OrchestratorJsonContext.Default.ListString)})";
 
     private static List<string> Values(IReadOnlyList<ExtractedIoc> iocs, IocType type) =>
@@ -167,7 +176,7 @@ internal static class DefenderHuntingQuery
 
     private static bool IsUsedByAll(string host, IIndicatorPolicy indicatorPolicy) => WellKnownDomains.IsUsedByMany(host) || indicatorPolicy.IsProtectedHost(host);
 
-    private static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
+    internal static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
         iocs.Where(ioc => ioc.Type is IocType.Domain or IocType.Url).Select(ioc => ioc.Value.Trim())
             .Select(value => value.Contains("://", StringComparison.Ordinal) ? WebTerm(value, indicatorPolicy) : value.Length == 0 || IsUsedByAll(value, indicatorPolicy) ? null : value).OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)

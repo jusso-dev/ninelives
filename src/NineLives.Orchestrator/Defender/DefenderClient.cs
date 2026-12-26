@@ -77,6 +77,31 @@ public sealed class DefenderClient : IDefenderClient
             return Result([], error: "This case has no file hash, public IP address or non-shared domain to search for.");
         }
 
+        var (sightings, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, ReadSighting, ct).ConfigureAwait(false);
+        return sightings.Count > DefenderHuntingQuery.MaxRows ? Result(sightings.GetRange(0, DefenderHuntingQuery.MaxRows), truncated: true) : Result(sightings, error: error);
+    }
+
+    public async Task<EmailCopies> FindEmailCopiesAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default)
+    {
+        EnsureEnabled();
+        var lookbackDays = Math.Clamp(_options.HuntLookbackDays, 1, 30);
+        var (emails, skipped) = EmailCopiesQuery.Choose(investigationCase, _indicatorPolicy);
+        EmailCopies Result(IReadOnlyList<EmailCopy> copies, bool truncated = false, string? error = null) =>
+            new(DateTimeOffset.UtcNow, actor, lookbackDays, truncated, copies, error, skipped.Count > 0 ? skipped : null);
+
+        if (EmailCopiesQuery.Build(investigationCase, emails, _indicatorPolicy) is not { } query)
+        {
+            return Result([], error: "This case has no email with a message ID or a sender, and no malicious file or link that an email could have brought.");
+        }
+
+        var (copies, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, row => ReadEmailCopy(row, emails), ct).ConfigureAwait(false);
+        var truncated = copies.Count > EmailCopiesQuery.MaxRows;
+        return Result([.. copies.Take(EmailCopiesQuery.MaxRows).OfType<EmailCopy>()], truncated, error);
+    }
+
+    /// <summary>Upstream failures are returned as a text for the analyst.</summary>
+    private async Task<(List<T> Rows, string? Error)> RunHuntingQueryAsync<T>(string caseId, string query, int lookbackDays, Func<JsonElement, T> read, CancellationToken ct)
+    {
         try
         {
             using var response = await SendAsync(
@@ -90,19 +115,17 @@ public sealed class DefenderClient : IDefenderClient
 
             if (!response.IsSuccessStatusCode)
             {
-                return Result([], error: await DescribeFailureAsync(response, "ThreatHunting.Read.All", ct).ConfigureAwait(false));
+                return ([], await DescribeFailureAsync(response, "ThreatHunting.Read.All", ct).ConfigureAwait(false));
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-            var sightings = ParseSightings(document.RootElement);
-            var truncated = sightings.Count > DefenderHuntingQuery.MaxRows;
-            return Result(truncated ? sightings.GetRange(0, DefenderHuntingQuery.MaxRows) : sightings, truncated);
+            return (document.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array ? [.. results.EnumerateArray().Select(read)] : [], null);
         }
         catch (Exception ex) when (IsUpstreamFailure(ex, ct))
         {
-            _logger.LogWarning(ex, "Defender XDR hunt failed for case {CaseId}.", investigationCase.CaseId);
-            return Result([], error: DescribeException(ex));
+            _logger.LogWarning(ex, "Defender XDR search failed for case {CaseId}.", caseId);
+            return ([], DescribeException(ex));
         }
     }
 
@@ -302,27 +325,28 @@ public sealed class DefenderClient : IDefenderClient
         }
     }
 
-    private static List<DefenderSighting> ParseSightings(JsonElement root)
+    private static DefenderSighting ReadSighting(JsonElement row) => new(
+        Source: GetText(row, "Source") ?? "Unknown",
+        Device: GetText(row, "Device"),
+        User: GetText(row, "User"),
+        Indicator: GetText(row, "Indicator") ?? string.Empty,
+        Hits: long.TryParse(GetText(row, "Hits"), CultureInfo.InvariantCulture, out var hits) ? hits : 1,
+        FirstSeenUtc: GetTimestamp(row, "FirstSeen"),
+        LastSeenUtc: GetTimestamp(row, "LastSeen"));
+
+    private static EmailCopy? ReadEmailCopy(JsonElement row, IReadOnlyList<EmailSummary> emails)
     {
-        var sightings = new List<DefenderSighting>();
-        if (!root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+        // Without both of them, nobody can say which email in which mailbox this is
+        if (GetText(row, "NetworkMessageId") is not { } id || GetText(row, "RecipientEmailAddress") is not { } recipient)
         {
-            return sightings;
+            return null;
         }
 
-        foreach (var row in results.EnumerateArray())
-        {
-            sightings.Add(new DefenderSighting(
-                Source: GetText(row, "Source") ?? "Unknown",
-                Device: GetText(row, "Device"),
-                User: GetText(row, "User"),
-                Indicator: GetText(row, "Indicator") ?? string.Empty,
-                Hits: long.TryParse(GetText(row, "Hits"), CultureInfo.InvariantCulture, out var hits) ? hits : 1,
-                FirstSeenUtc: GetTimestamp(row, "FirstSeen"),
-                LastSeenUtc: GetTimestamp(row, "LastSeen")));
-        }
-
-        return sightings;
+        var (sender, subject, location) = (GetText(row, "SenderFromAddress") ?? string.Empty, GetText(row, "Subject") ?? string.Empty, GetText(row, "Location"));
+        string[] matchedBy = (GetText(row, "Matches") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return new EmailCopy(id, recipient, sender, subject, GetTimestamp(row, "Timestamp"), location, matchedBy,
+            EmailCopiesQuery.IsCertain(emails, matchedBy, GetText(row, "InternetMessageId"), sender, subject, GetText(row, "EmailDirection")),
+            EmailCopiesQuery.IsInMailbox(location));
     }
 
     /// <summary>Graph documents both "Timestamp" and "timestamp" casing for result columns.</summary>

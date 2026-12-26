@@ -114,7 +114,7 @@ const rows: PermissionRow[] = [
     permission: 'defender:hunt',
     category: 'Defender XDR',
     description: 'Search Defender XDR for devices, users and mailboxes that met a case\'s indicators.',
-    endpoints: 'POST /api/v1/cases/{id}/defender/hunt',
+    endpoints: 'POST /api/v1/cases/{id}/defender/hunt, POST /api/v1/cases/{id}/defender/emails',
     roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {

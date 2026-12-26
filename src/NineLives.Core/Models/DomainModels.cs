@@ -365,9 +365,12 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
     /// <summary>The address in <see cref="From"/>, without the name.</summary>
     public string? SenderAddress { get; init; }
 
-    /// <summary>True when somebody sent another email on in the text of this one, so that its own sender is not the suspect.</summary>
-    public bool? IsForward { get; init; }
+    /// <summary>What this one says about the email in its text that somebody has sent on. Its own sender is not the suspect then.</summary>
+    public ForwardedEmail? Forwarded { get; init; }
 }
+
+/// <param name="Sender">Null when the text only has a name.</param>
+public sealed record ForwardedEmail(string? Sender, string Subject);
 
 public sealed record CyberbroEngineResult(
     string EngineName,
@@ -522,6 +525,9 @@ public sealed record InvestigationCase(
     IReadOnlyList<CaseActivity>? Activity = null,
     DateTimeOffset? TriagedAtUtc = null)
 {
+    /// <summary>Where else in the organisation the emails of the case are. Null until somebody has searched.</summary>
+    public EmailCopies? EmailCopies { get; init; }
+
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
 
@@ -631,6 +637,43 @@ public sealed record DefenderExposure(
             Sightings.Select(s => s.User).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count(user => !users.Contains(user)));
     }
 }
+
+/// <summary>An email in one mailbox of the organisation, as Defender for Office 365 knows it.</summary>
+/// <param name="NetworkMessageId">What Microsoft calls this email. Copies of it in several mailboxes can share the name.</param>
+/// <param name="Location">Where it is now, or where it was delivered to, in the words of Defender.</param>
+/// <param name="MatchedBy">What it has in common with the case, see <see cref="EmailMatch"/>.</param>
+/// <param name="IsCertain">
+/// True when it can only be the same email or has the same bad file. Everything else is a guess, because the sender of an email
+/// can write the subject, the sender and the message ID of a harmless one into it.
+/// </param>
+/// <param name="IsInMailbox">False for one that was never delivered, or was delivered to a mailbox outside of Microsoft 365.</param>
+public sealed record EmailCopy(
+    string NetworkMessageId,
+    string Recipient,
+    string Sender,
+    string Subject,
+    DateTimeOffset? ReceivedAtUtc,
+    string? Location,
+    IReadOnlyList<string> MatchedBy,
+    bool IsCertain,
+    bool IsInMailbox);
+
+public static class EmailMatch
+{
+    public const string Message = "message";
+    public const string Attachment = "attachment";
+    public const string Link = "link";
+    public const string Sender = "sender";
+}
+
+public sealed record EmailCopies(
+    DateTimeOffset SearchedAtUtc,
+    string SearchedBy,
+    int LookbackDays,
+    bool Truncated,
+    IReadOnlyList<EmailCopy> Copies,
+    string? ErrorMessage = null,
+    IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null);
 
 /// <summary>An indicator the hunt left out. Reported so that "no matches" is not mistaken for full coverage.</summary>
 public sealed record DefenderSkippedIndicator(string DefangedValue, string Reason);

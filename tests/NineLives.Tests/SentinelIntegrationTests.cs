@@ -537,6 +537,9 @@ public sealed class SentinelIntegrationTests
         public Task<DefenderExposure> HuntAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default) =>
             throw new UriFormatException("unforeseen");
 
+        public Task<EmailCopies> FindEmailCopiesAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
         public DefenderBlockOptionsResponse GetBlockOptions(InvestigationCase investigationCase) => throw new NotSupportedException();
 
         public Task<IReadOnlyList<DefenderIndicatorBlock>> BlockAsync(
