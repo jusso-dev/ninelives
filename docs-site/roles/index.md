@@ -42,7 +42,7 @@ Every control plane deck, sidebar item, action button, and `⌘K` Command Palett
 
 | UI Surface / Control | Required Permission | `SocViewer` | `SocAnalyst` | `DetonationOperator` | `SoarAutomation` | `PlatformAdmin` |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Topbar Telemetry (`Audit Chain`, `Active Lives`, Account Popover, Sign Out)** | Authenticated | Visible | Visible | Visible | Visible | Visible |
+| **Topbar Telemetry (`Audit Chain`, `Chambers`, Account Popover, Sign Out)** | Authenticated | Visible | Visible | Visible | Visible | Visible |
 | **Global `⌘K` Command Palette** *(filtered to allowed items)* | Authenticated | Visible | Visible | Visible | Visible | Visible |
 | **Executive KPI Summary Strip** | Authenticated | Visible | Visible | Visible | Visible | Visible |
 | **Sync Workspace Button** | Authenticated | Visible | Visible | Visible | Visible | Visible |

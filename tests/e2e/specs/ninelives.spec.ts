@@ -59,8 +59,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('dev-role')).toBeVisible();
     await expect(page.getByTestId('dev-login-btn')).toBeVisible();
 
-    // NineLives logo (/logo.png) must load cleanly with naturalWidth > 0
-    const logoImgs = page.locator('img[src="/logo.png"]');
+    // The logo must load cleanly with naturalWidth > 0
+    const logoImgs = page.locator('img.logo-mark');
     const logoCount = await logoImgs.count();
     expect(logoCount).toBeGreaterThan(0);
 
@@ -1459,7 +1459,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.unroute('**/healthz');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
-    await expect(page.locator('#chamberPill')).toContainText('Active Lives');
+    await expect(page.locator('#chamberPill')).toContainText('Chambers:');
     await page.click('#refreshChambersBtn');
     await expect(page.locator('#chambersNotice')).toBeHidden();
     await expect(page.locator('#toastRegion')).toContainText('Detonation chambers refreshed.');

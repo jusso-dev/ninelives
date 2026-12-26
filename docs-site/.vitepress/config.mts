@@ -10,7 +10,7 @@ export default defineConfig({
   lastUpdated: true,
 
   head: [
-    ['link', { rel: 'icon', type: 'image/png', href: '/ninelives/assets/ninelives-logo.png' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/ninelives/assets/ninelives-mark.svg' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'NineLives Cyber SOAR Documentation' }],
     [
@@ -31,7 +31,7 @@ export default defineConfig({
   ],
 
   themeConfig: {
-    logo: '/assets/ninelives-logo.png',
+    logo: '/assets/ninelives-mark.svg',
     siteTitle: 'NineLives',
 
     nav: [

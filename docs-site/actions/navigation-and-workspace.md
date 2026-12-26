@@ -20,10 +20,10 @@ The NineLives Security Operations Portal uses a full-bleed enterprise control-pl
 | Control | Element ID | Behaviour |
 | :--- | :--- | :--- |
 | **Sidebar Toggle** | `#sidebarToggleBtn` | Collapses or expands the left navigation rail (`is-sidebar-collapsed`), updating `aria-expanded` to maximise canvas space on dense tables. |
-| **Brand Wordmark** | `.brand` | Displays the NineLives shield logo (`/logo.png`) and suite label (`NineLives \| Security Operations`). |
+| **Brand Wordmark** | `.brand` | Displays the NineLives logo and suite label (`NineLives \| Security Operations`). |
 | **Command Palette Trigger** | `#cmdPaletteBtn` | Opens the Global Command Palette (`Search cases, chambers, or jump...` + `⌘K` badge). |
 | **Audit Chain Health Pill** | `#chainPill` | Live cryptographic verification status (`Audit Chain: Verified (N)` in green or `Audit Chain: TAMPER DETECTED` in red). |
-| **Active Lives Pill** | `#chamberPill` | Live active chamber count fetched from `GET /healthz` (`Active Lives: N`). |
+| **Chambers Pill** | `#chamberPill` | Live active chamber count fetched from `GET /healthz` (`Chambers: N`). |
 | **Session Identity Pill** | `#authPill` | Shows `email (Role1, Role2)`. Clicking opens the **[Session Account Popover](/getting-started/authentication#inspecting-your-active-session-account-popover)** displaying Auth Method, Session ID, Roles, Expiry (UTC), and all Granted Permissions. |
 | **Sign Out Button** | `#logoutBtn` | Immediately calls `POST /api/v1/auth/logout`, clears cookies and all in-memory UI state, and returns to the Zero-Leak SSO Gate. |
 

@@ -2744,7 +2744,7 @@
 
     setText("rbacMetaSummary", "");
     setText("chainPill", "Audit Chain: Checking...");
-    setText("chamberPill", "Active Lives: 0");
+    setText("chamberPill", "Chambers: 0");
     for (const pill of ["chainPill", "chamberPill"]) el(pill)?.classList.remove("status-ok", "status-warn", "status-danger");
     setText("navChambersCount", "0");
     setText("navCasesCount", "0");
@@ -2884,7 +2884,7 @@
       const h = await apiFetch("/healthz");
       defenderEnabled = h.defenderEnabled === true;
       emailRemovalEnabled = h.emailRemovalEnabled === true;
-      setText("chamberPill", `Active Lives: ${h.activeChambers}`);
+      setText("chamberPill", `Chambers: ${h.activeChambers}`);
       el("chamberPill")?.classList.remove("status-warn");
     } catch {
       setText("chamberPill", "Health: Degraded");

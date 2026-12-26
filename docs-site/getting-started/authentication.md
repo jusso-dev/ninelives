@@ -8,7 +8,7 @@ When you navigate to NineLives without a valid session cookie, the portal displa
 
 - **Left panel**: High-level platform overview (Isolated Detonation Chambers, Unified Threat Intelligence & Triage, Immutable Hash-Chained Audit Ledger).
 - **Right panel**: Primary **Sign in with SSO** action (`GET /saml/login`) that initiates an SP-initiated SAML 2.0 `AuthnRequest` redirect to your configured Identity Provider (Microsoft Entra ID, Okta, Ping, or Authentik/BlakID).
-- **Topbar status**: Shows `Sign in required`; the sidebar toggle, `⌘K` Command Palette, `Audit Chain` pill, `Active Lives` pill, and `Sign Out` button are all hidden.
+- **Topbar status**: Shows `Sign in required`; the sidebar toggle, `⌘K` Command Palette, `Audit Chain` pill, `Chambers` pill, and `Sign Out` button are all hidden.
 
 <ScreenshotFigure
   src="/screenshots/01-sso-gate.png"
@@ -61,7 +61,7 @@ When running locally with `Security__EnableDevBootstrapAuth=true` (such as via `
 
 1. Enter any **Analyst Email** (e.g. `analyst@ninelives.local`).
 2. Choose an **RBAC Role** from the dropdown (`PlatformAdmin`, `DetonationOperator`, `SocAnalyst`, `SocViewer`, or `SoarAutomation`) to test any role perspective immediately.
-3. Click **Dev Bootstrap Sign In** (`POST /api/v1/auth/dev-login`).
+3. Click **Sign In Without a Password** (`POST /api/v1/auth/dev-login`).
 
 Every dev bootstrap login is audited under `auth.dev_login` with `AuthMethod: DevBootstrap`. In production (`EnableDevBootstrapAuth=false`), the UI section is hidden and the API returns `403 Forbidden`.
 

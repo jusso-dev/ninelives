@@ -6,8 +6,8 @@ hero:
   text: Burn a life, not an endpoint.
   tagline: Exhaustive operator, analyst, administrator, and integration documentation for the .NET 11 Native AOT Cyber SOAR & Ephemeral Kasm Workspaces CE Browser Detonation Platform.
   image:
-    src: /assets/ninelives-logo.png
-    alt: NineLives Cyber SOAR Logo
+    src: /assets/ninelives-mark.svg
+    alt: NineLives
   actions:
     - theme: brand
       text: Explore All User Actions
