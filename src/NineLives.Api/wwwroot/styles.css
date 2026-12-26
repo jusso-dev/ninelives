@@ -3245,6 +3245,21 @@ tbody tr.is-open {
   }
 }
 
+/* While somebody holds a file over the page */
+.drop-hint {
+  position: fixed;
+  inset: var(--space-2xs);
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklch, var(--color-surface) 88%, transparent);
+  font-size: var(--text-xl);
+  font-weight: 650;
+  pointer-events: none;
+}
+
 /* Reports */
 .report-actions {
   margin-left: auto;

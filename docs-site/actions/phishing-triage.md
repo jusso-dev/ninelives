@@ -1,82 +1,57 @@
-# Link or text
+# Links and text
 
 <RoleBadges
   :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
   :permissions="['cases:create', 'inspect:url', 'enrich:cyberbro', 'chambers:launch']"
 />
 
-The **Link or text** workbench (`#triageCard`) is the primary manual incident intake workflow. In a single form submission, analysts create a persisted `InvestigationCase`, automatically extract and defang all embedded IoCs, execute SSRF-guarded URL/TLS pre-flight inspection, enrich indicators via Cyberbro, and (for `DetonationOperator`/`PlatformAdmin`) launch a linked disposable browser chamber.
+**Link or text** in **Triage** is for everything that is not a file: a link from a chat, an alert that somebody has copied, a list of addresses. NineLives finds the indicators in it, looks at the links, asks threat intelligence, and creates a [case](/actions/investigation-cases). For an email or a file, use [Email or file](/actions/artifact-analysis) next to it.
 
 <ScreenshotFigure
   src="/screenshots/15-phishing-and-artifact-triage.png"
-  alt="Link or text and Email or file side-by-side results in NineLives"
-  title="Link or text (Left) + Static Artefact Analysis (Right)"
-  caption="Completed intake showing extracted IoC count, visual verdict & risk meter summary card, the strongest reasons, the 'Open Case' button, and a copyable JSON telemetry panel."
+  alt="Triage with the forms for files and for links, and the result of a check"
+  title="Triage"
+  caption="The result has the verdict, the strongest reasons and what was not checked. Open Case has the rest."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 
-## Form Fields & Options (`#caseForm`)
+## Fill in the form
 
-| Field | Element ID | Required | Description |
-| :--- | :--- | :---: | :--- |
-| **Case Title** | `#caseTitle` | Yes | Short descriptive incident title (e.g., `Credential Harvest Lure — Finance Portal`). |
-| **Target URL** | `#targetUrl` | No | Suspicious URL to inspect (SSRF-guarded) and/or pre-load in a detonation chamber. A defanged one, such as `hxxps://example[.]com`, can be pasted as it is. |
-| **Raw Threat Text / Defanged IoCs / Email Headers** | `#rawInput` | No | Free-form email body, headers, chat alert, or logs containing URLs (`hxxps://...`), defanged domains (`example[.]com`), IPs (`198[.]51[.]100[.]42`), MD5/SHA-1/SHA-256 hashes, email addresses, or CVE IDs. |
-| **Open the links** | `#runPhishing` | Default: On | Inspects the `Target URL` and the links found in `Raw Input`, up to 10 together. |
-| **Look up in threat intelligence** | `#runCyberbro` | Default: On | Submits extracted IoCs to the internal Cyberbro CTI sidecar. |
-| **Open in a chamber** | `#launchNeko` | Default: Off | **Visible only to roles with `chambers:launch` (`DetonationOperator`, `SoarAutomation`, `PlatformAdmin`).** Provisions a disposable browser sandbox attached to the new case. |
-| **Browser Profile** | `#browserProfile` | Default: `Firefox` | Choose `Firefox`, `Chromium`, or `TorBrowser` when launching a chamber. |
-| **TTL (min)** | `#chamberTtl` | Default: `15` | Sandbox lifetime between `1` and `60` minutes before automatic reaping. |
+| Field | Meaning |
+| :--- | :--- |
+| **Case title** | What a colleague should read in the queue. |
+| **Link** | The link that matters most. A chamber opens this one. |
+| **Text** | Anything with links, addresses, hashes or CVE numbers in it: an alert, a log, a message, headers. |
+| **Open the links** | NineLives requests up to 10 links from the server. Their owner can see that somebody has been there. |
+| **Look up in threat intelligence** | Asks [Cyberbro](/actions/live-threat-intel) about the indicators. |
+| **Open in a chamber** | Starts a [disposable browser](/actions/detonation-chambers) for the case, with **Browser** and **Minutes**. Only for roles with `chambers:launch`. |
 
-::: info Role-Gated Permission Escalation Check
-Submitting `POST /api/v1/cases` with `launchDetonationChamber: false` requires **`cases:create`**. Submitting with `launchDetonationChamber: true` enforces **`chambers:launch`** server-side—so even a crafted API call from a `SocAnalyst` is rejected with `403 Forbidden`.
-:::
+Paste links as you have them. NineLives reads `hxxps://example[.]com`, `example(dot)com` and most other ways to make a link harmless, and always shows them in such a form itself.
 
-## Automatic IoC Extraction & Defanging (`IocExtractor`)
+What you have typed stays in the tab until the case is there, also after a reload. The result says what became of the same link before, if a colleague has confirmed it.
 
-NineLives automatically parses `Raw Input` and `Target URL`, refanging the notations of analysts and tools (`hxxp://`, `h**p://`, `[://]`, `[.]`, `(dot)`, ` DOT ` in an address, `[@]`, `(at)`, `*.example.com`), unwrapping links rewritten by Microsoft Safe Links, Proofpoint and Barracuda, and storing **both** the raw value and a safe defanged representation for display and Sentinel write-back across **8 IoC types**:
+## What counts as an indicator
 
-- `Url` (`hxxps://example[.]com/login`)
-- `Domain` (`example[.]com`)
-- `IpAddress` (`198[.]51[.]100[.]42`)
-- `Sha256`, `Sha1`, `Md5`
-- `Email` (`attacker[@]example[.]com`)
-- `Cve` (`CVE-2026-1337`)
+Links, domains, IP addresses, email addresses, hashes (MD5, SHA-1, SHA-256) and CVE numbers.
 
-Mail and chat programs also make a link out of `www.example.com` and `example.com/page`. In an email and in the text of a case, NineLives reads both as `https://…`.
+- Links that Microsoft Safe Links, Proofpoint or Barracuda have rewritten are turned back into the original. The address inside another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own, and so is the one behind a link of Google, Bing, Facebook, LinkedIn or YouTube.
+- Mail and chat programs also make a link out of `www.example.com` and `example.com/page`. In an email and in the text of a case, NineLives reads both as `https://…`.
+- `invoice.zip` could be a file or a site. It only counts as a domain in an address, or when its dot is in brackets.
+- Addresses that every computer has, such as `127.0.0.1`, are left out.
 
-A name such as `invoice.zip` could be a file or a site. It only counts as a `Domain` in an address or when a dot is in brackets. Addresses that every computer has, such as `127.0.0.1`, are left out. An address that is a part of another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own. So is the one behind a link that Google, Bing, Facebook, LinkedIn or YouTube passes on.
+## What NineLives does not open
 
-## SSRF-Guarded Pre-Flight Phishing Inspection (`PhishingInspector` & `SsrfGuard`)
+A link must not lead NineLives into your own network, whoever has sent it. Before each request, and again after each redirect, it looks at where the name leads, and refuses private, local and reserved addresses.
 
-When **Open the links** is enabled (or when calling `POST /api/v1/inspect/url` standalone), NineLives inspects the URL **without** rendering it in a browser:
+| Link | Result |
+| :--- | :--- |
+| To an address inside a network, such as `10.1.1.1`, `intranet` or `files.local`, or to your own domains in `Defender__ProtectedDomains` | **Unknown.** Emails in an organisation lead to its own servers every day. |
+| A redirect into a private network, or a link to the service of a cloud that gives out passwords | Counts as an attack. |
+| To a host that no longer exists | Says so. Phishing sites are often gone within hours. |
 
-1. **Strict SSRF Guard (`T-11`)**:
-   - Permits only `http://` and `https://` schemes.
-   - Resolves DNS **before** connecting and blocks RFC1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`, `::1`), cloud metadata IMDS (`169.254.169.254`), link-local, CGNAT/Tailnet (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and multicast ranges.
-   - **Re-validates every HTTP 3xx redirect hop** against `SsrfGuard` to defeat open-redirect / DNS-rebinding SSRF attacks.
-   - A host that no longer resolves is reported as such and is not treated as an attack on your network. Phishing domains are often taken down within hours.
-   - **A link to an address inside a network is Unknown.** Emails and shortcuts in an organisation lead to its own servers every day. This concerns private addresses, names such as `intranet` or `files.local`, and hosts of your `Defender__ProtectedDomains`. NineLives does not open them.
-   - A redirect into a private network, and a link to the service of a cloud that gives out passwords, always count as an attack.
-   - Blocked probes return `BlockedReason` and log `phishing.inspect.blocked_ssrf` (`Outcome: Denied`) to the audit ledger (monitored by Sentinel KQL Rule #1). A link to your own network that arrives in an email or an incident is no entry, because it is nobody's attempt.
-2. **Telemetry Collected**:
-   - Complete redirect chain (`OriginalUrl` → intermediate hops → `FinalUrl`)
-   - Resolved public IP addresses
-   - HTTP status code
-   - X.509 TLS certificate details (`TlsSubject`, `TlsIssuer`, `TlsValidFromUtc`, `TlsValidToUtc`)
-   - Punycode / IDN lookalike domain detection (`xn--...`)
-   - Structured phishing findings, numeric `RiskScore` (`0–100`), and `Verdict` (`Benign`, `Suspicious`, `Malicious`, `Unknown`)
+A refused link that somebody has entered is in the audit ledger as `phishing.inspect.blocked_ssrf`, and Sentinel can [alert on it](/integrations/sentinel-soar). One that has arrived in an email or an incident is not, because it is nobody's attempt.
 
-## Post-Triage Actions
-
-Once **Create Case** (`#runTriageBtn`) completes:
-1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, Case ID, the three strongest reasons, and what was not checked.
-2. Click **Open Case** to open the **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
-3. Click **Open Report in Live Preview**, when threat intelligence was asked, to jump to the Cyberbro workbench for that analysis.
-4. Open **Raw Result (JSON)** and click **Copy JSON** (`#copyTriageJsonBtn`) to copy the complete `InvestigationCase` payload to your clipboard.
-5. All workspaces have the new case at once.
-
-## How a URL Is Scored
+## How a link is judged
 
 NineLives judges the address, the certificate and the page itself. It opens the page once, without running scripts, and reads up to 4 MB of it.
 
@@ -121,4 +96,6 @@ An HTML **file** is judged in the same way in [Email or file](/actions/artifact-
 
 60 or more is `Malicious` and 25 or more is `Suspicious`. A site that never answered is `Unknown` rather than `Benign`, because nothing was seen of it.
 
-The requests look like those of an ordinary browser, and cookies are kept for the length of one inspection, because phishing pages hide from scanners. Redirects are followed whether the server sends them or the page contains them (`meta refresh`, or a script on a page that shows next to nothing else). The page behind a redirect does not make up for the one in front of it: the strongest evidence counts. A script redirect on a page that asks for a password is reported and not followed. The request looks like an ordinary browser, because phishing kits show scanners a harmless page. It still comes from your egress address, and some kits only show themselves to certain countries or once per visitor. When a page looks harmless but the email does not, open it in a [detonation chamber](/actions/detonation-chambers).
+The requests look like those of an ordinary browser, and cookies are kept for the length of one inspection, because phishing kits show scanners a harmless page. Redirects are followed whether the server sends them or the page contains them (`meta refresh`, or a script on a page that shows next to nothing else). The page behind a redirect does not make up for the one in front of it: the strongest evidence counts. A script redirect on a page that asks for a password is reported and not followed.
+
+The requests still come from your egress address, and some kits only show themselves to certain countries, or once to each visitor. When a page looks harmless but the email does not, open it in a [detonation chamber](/actions/detonation-chambers).

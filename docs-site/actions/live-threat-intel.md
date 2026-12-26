@@ -5,37 +5,27 @@
   :permissions="['enrich:cyberbro']"
 />
 
-NineLives runs **`ghcr.io/stanfrbd/cyberbro`** strictly on an isolated internal Docker bridge network (`ninelives_internal_net`; its only way out is the egress proxy, over `ninelives_cti_egress_net`) with **zero host ports exposed**—completely neutralising Cyberbro's lack of native authentication (`TM-02`). Authorized analysts interact with Cyberbro both programmatically via `POST /api/v1/enrich/cyberbro` and interactively via NineLives' RBAC-gated reverse proxy (`/cyberbro`).
+Has anybody seen this address, domain, link or hash before? **Threat intelligence** asks several services at once through [Cyberbro](https://github.com/stanfrbd/cyberbro), which runs next to NineLives. Nobody can reach it directly, because it has no sign-in of its own.
 
 <ScreenshotFigure
   src="/screenshots/14-live-threat-intel-preview.png"
-  alt="NineLives Threat intelligence with quick lookup, sample chips, verdict summary, and embedded live preview"
-  title="Threat intelligence — Quick Lookup, Sample Chips & Embedded Live Preview"
-  caption="Paste any raw text containing IPs, domains, URLs, SHA-256 hashes, or CVEs (or click a quick sample chip), submit 'Look Up', view the aggregated verdict strip, and interact with the authenticated Cyberbro workbench directly inside the portal."
+  alt="A lookup with its verdict and the full report below"
+  title="Threat intelligence"
+  caption="The verdict first, and the full report of Cyberbro below it."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 
-## Toolbar Controls (`#cyberbroCard`)
+## Look something up
 
-| Control | Element ID | Action |
-| :--- | :--- | :--- |
-| **Open Here** | `#cyberbroLiveBtn` | Loads `/cyberbro` directly inside the embedded `#cyberbroFrame` iframe and records `cyberbro.live_ui.open` in the audit ledger. |
-| **History** | `#cyberbroHistoryBtn` | Navigates the embedded iframe to `/history` to browse past Cyberbro analyses. |
-| **New Tab** | `#cyberbroFullscreenBtn` | Opens `/cyberbro` in a full-size browser tab (`target="_blank" rel="noopener"`), still authenticated via your NineLives session cookie. |
-| **Quick Observable Input** | `#quickIntelInput` | Accepts raw text, defanged URLs, IPs, domains, file hashes, or CVEs. |
-| **Look Up** | `#quickIntelSubmitBtn` | Calls `POST /api/v1/enrich/cyberbro`, renders the summary verdict strip (`#quickIntelSummary`), and automatically opens the live analysis report (`/results/{analysisId}`) in the embedded frame. |
+Enter one or more indicators, or a text that contains them, and choose **Look Up**. The result has a verdict and the report of each service.
 
-## One-Click Sample Observable Chips
+- **Open Here** shows Cyberbro itself on the page, **History** what was looked up before, and **New Tab** the same in a tab of its own.
+- In a case, **Enrich** next to an indicator adds the answers to the case and to its verdict.
+- When you create a case or upload a file, NineLives asks by itself unless you switch it off.
 
-Below the lookup bar, four preset chips (`[data-sample-ioc]`) immediately populate `#quickIntelInput` and focus it for rapid testing:
-- `1.1.1.1` (Public IPv4)
-- `8.8.8.8` (Public IPv4)
-- `hxxps://example[.]com/oauth` (Defanged URL — automatically refanged by NineLives `IocExtractor`)
-- `CVE-2026-1337` (Vulnerability identifier)
+## Whom it asks
 
-## Default CTI Enrichment Engines
-
-Configured under `Cyberbro:DefaultEngines` (customisable per deployment or per API request via `engines`):
+`Cyberbro:DefaultEngines` has the list, and a request to the API can name others in `engines`:
 
 | Engine Key | Intelligence Source |
 | :--- | :--- |
@@ -50,9 +40,8 @@ Configured under `Cyberbro:DefaultEngines` (customisable per deployment or per A
 
 NineLives sends only the indicators it finds in the text, never the text itself, and at most 50 per lookup. The strip says how many were left out or got no answer. Links and names inside your network, such as `http://intranet/` or `files.local`, are never sent, email addresses are not either, and a link is sent without the part from the first `?` or `#` on, which often names the recipient. A result that rests on the shorter link says so, and never makes the link Benign.
 
-## Verdict Calculation & Summary Strip
+## What the verdict means
 
-After `POST /api/v1/enrich/cyberbro` completes, the portal renders `#quickIntelSummary`:
 - **`Malicious`**: at least one engine calls an indicator malicious.
 - **`Suspicious`**: at least one engine calls an indicator suspicious.
 - **`Benign`**: no hits, and at least one engine that rates indicators found nothing against them.
@@ -71,24 +60,18 @@ Each engine is read by its own meaning:
 
 The number of AbuseIPDB reports does not count, because public resolvers have hundreds of them and a confidence of 0%. A ThreatFox entry for a shared platform such as GitHub does not count either, because Cyberbro looks up the host of a link and not the page. `phishtank`, `crowdstrike`, `misp`, `opencti`, `alienvault`, `criminalip`, `rl_analyze` and `bad_asn` have rules too, for deployments that add them to `Cyberbro:DefaultEngines`.
 
-The summary strip displays the verdict pill, the number of indicators, how many engines found something, and a quick button to **Open Report in Live Preview**. It also names the engines that gave **no answer**. An engine without an API key never answers, so check `CYBERBRO_*_API_KEY` in `.env` when the same names keep appearing.
+The result also names the services that gave **no answer**. One without an API key never answers, so check `CYBERBRO_*_API_KEY` in `.env` when the same names keep appearing.
 
-## Lookups From Investigation Cases
+## In a case
 
-Every indicator that engines can look up has an **Enrich** button in the **[Case Inspector Drawer](/actions/investigation-cases)**. It needs `enrich:cyberbro` and `cases:update`. The answers appear next to the indicator, stay with the case, and count towards its verdict. A lookup in the Live Threat Intel bar is not saved with any case.
+**Enrich** next to an indicator needs `enrich:cyberbro` and `cases:update`. The answers appear next to the indicator, stay with the case, and count towards its verdict. A lookup under **Threat intelligence** is not saved with any case.
 
-## RBAC-Gated Live Proxy Routes & Security Controls
+## How Cyberbro is protected
 
-NineLives proxies only an explicit allowlist of Cyberbro routes—all requiring `enrich:cyberbro` (`401` if unauthenticated, `403` for `SocViewer`):
-- `GET /cyberbro` (audited via `cyberbro.live_ui.open`)
-- `POST /analyze`
-- `GET /results/{analysisId}`, `GET /graph/{analysisId}`, `GET /export/{analysisId}`
-- `GET /history`, `GET /stats`, `GET /about`, `GET /static/{**assetPath}`
-- `GET /api/is_analysis_complete/{analysisId}`, `GET /api/results/{analysisId}`
+Cyberbro has no sign-in, and its pages show text that comes from elsewhere. So it has no port of its own, its only way out is the egress proxy, and NineLives stands in front of it:
 
-Security safeguards enforced by `ProxyToCyberbroAsync`:
-- Path traversal sequences (`..`, `\`) are rejected with `400 Bad Request`.
-- Absolute internal upstream redirects (`Location` headers pointing to `http://cyberbro:5000/...`) are rewritten to safe relative paths.
-- Pages run only the script that Cyberbro's server rendered. Script that arrives through an indicator or an engine's answer is blocked by the Content Security Policy.
-- When `Cyberbro:Enabled=false` (e.g., offline CI/test environments), `/cyberbro` serves a clean dry-run placeholder page instead of failing with `502`.
-- Upstream errors are sanitised via `Redactor.Sanitize(...)` so internal credentials or host details never leak.
+- Only a few of its pages can be reached, and only with `enrich:cyberbro`. Who opens it is in the ledger as `cyberbro.live_ui.open`.
+- Only the scripts of Cyberbro itself run on its pages. One that arrives through an indicator or the answer of a service is blocked.
+- Addresses that lead out of its folder are refused, and errors do not name internal hosts.
+
+The [threat model](/architecture/threat-model) has the details under `TM-02` and `TM-27`.

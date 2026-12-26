@@ -1531,6 +1531,20 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(table).toHaveLength(4);
     expect(table[1]).toContain('Reported email: Your new plan');
 
+    // A file that is dropped next to the field is not opened by the browser, but is ready to be checked
+    const dropped = await page.evaluateHandle(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['<h1>Hello</h1>'], 'hello.html', { type: 'text/html' }));
+      return data;
+    });
+    await page.dispatchEvent('#casesPageInfo', 'dragover', { dataTransfer: dropped });
+    await expect(page.locator('#dropHint')).toBeVisible();
+    await page.dispatchEvent('#casesPageInfo', 'drop', { dataTransfer: dropped });
+    await expect(page.locator('#dropHint')).toBeHidden();
+    await expect(page.getByTestId('sample-card')).toBeVisible();
+    expect(await page.locator('#sampleFile').evaluate((input: HTMLInputElement) => input.files?.[0]?.name)).toBe('hello.html');
+    await page.locator('#sampleFile').setInputFiles([]);
+
     // Whoever checks the same link later learns at once that somebody has confirmed it
     await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', 'Link in a text message');

@@ -5061,6 +5061,34 @@
     el("caseTitle")?.focus();
   });
 
+  // A browser opens a file that somebody drops next to a field, and a link as well. With a bad attachment, that would be here
+  // on the computer of the analyst.
+  const isEditable = (target) => target instanceof Element && target.closest("input:not([type=file]), textarea");
+  let dropTimer = 0;
+  document.addEventListener("dragover", (evt) => {
+    const hasFiles = evt.dataTransfer.types.includes("Files");
+    if (!hasFiles && isEditable(evt.target)) return;
+    evt.preventDefault();
+    const canTake = hasFiles && currentPrincipal && hasPerm("artifacts:analyze");
+    evt.dataTransfer.dropEffect = canTake ? "copy" : "none";
+    setVisible("dropHint", canTake);
+    window.clearTimeout(dropTimer);
+    dropTimer = window.setTimeout(() => setVisible("dropHint", false), 200);
+  });
+  document.addEventListener("drop", (evt) => {
+    const { files } = evt.dataTransfer;
+    if (!files.length && isEditable(evt.target)) return;
+    evt.preventDefault();
+    setVisible("dropHint", false);
+    if (!files.length || !currentPrincipal || !hasPerm("artifacts:analyze")) return;
+    if (files.length > 1) return showToast("Drop one file at a time.", "warn");
+    if (activeDrawerCase) closeCaseDrawer();
+    scrollToSection("sampleCard");
+    el("sampleFile").files = files;
+    el("analyzeArtifactBtn").focus({ preventScroll: true });
+    showToast(`${files[0].name} is chosen. Check File starts the check.`);
+  });
+
   el("quickLaunchFileBtn")?.addEventListener("click", () => {
     scrollToSection("sampleCard");
     el("sampleFile")?.focus();
