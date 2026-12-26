@@ -1,0 +1,15 @@
+# Answers like Kasm Workspaces, behind the certificate that its installer makes. For scripts/smoke-container.sh.
+{
+	auto_https off
+	admin off
+}
+
+:8443 {
+	tls /certs/kasm.crt /certs/kasm.key
+	header Content-Type application/json
+	respond /api/public/get_images `{"images":[{"image_id":"image-1","friendly_name":"Firefox","name":"kasmweb/firefox","enabled":true}]}`
+	respond /api/public/request_kasm `{"kasm_id":"session-1","user_id":"u","session_token":"t","kasm_url":"/#/connect/kasm/session-1/u/t"}`
+	respond /api/public/get_kasm_status `{"operational_status":"running","kasm_url":"/#/connect/kasm/session-1/u/t2"}`
+	respond /api/public/get_kasms `{"kasms":[]}`
+	respond /api/public/destroy_kasm `{}`
+}

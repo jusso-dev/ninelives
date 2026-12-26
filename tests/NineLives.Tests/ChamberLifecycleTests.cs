@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Security.Authentication;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -75,6 +76,23 @@ public sealed class ChamberLifecycleTests
         Assert.Equal((ChamberStatus.Failed, mayRun), (chamber.Status, chamber.BurnReason!.Contains("NINELIVES_CHAMBER_ID", StringComparison.Ordinal)));
         var entry = Assert.Single(await LedgerAsync(store));
         Assert.Equal(("alice@corp.local", "chamber.launch", "Failed"), (entry.Actor, entry.Action, entry.Outcome));
+    }
+
+    /// <summary>A new Kasm has signed its own certificate, so this is the first thing that everybody meets.</summary>
+    [Fact]
+    public async Task LaunchWithACertificateThatIsNotTrusted_SaysSo()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm
+        {
+            RequestAnswer = () => throw new HttpRequestException(HttpRequestError.SecureConnectionError, "The SSL connection could not be established, see inner exception.",
+                new AuthenticationException("Authentication failed, see inner exception.", new AuthenticationException("The remote certificate is invalid: UntrustedRoot")))
+        };
+        using var service = Kasm(store, kasm);
+
+        var error = await Assert.ThrowsAsync<UpstreamServiceException>(() => Launch(service, Alice));
+
+        Assert.Equal("Kasm Workspaces API gave no secure connection. The remote certificate is invalid: UntrustedRoot (request_kasm).", error.Message);
     }
 
     [Fact]

@@ -78,13 +78,10 @@ KASM_API_KEY_SECRET=<kasm-developer-api-secret>
 Bring up the hardened stack:
 
 ```bash
-# Standard production compose (external Kasm Workspaces CE server)
 docker compose up -d --build
-
-# Optional single-host lab/homelab overlay including Kasm CE container
-# (Kasm setup wizard on :3000, Kasm UI/API on :8443)
-docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 ```
+
+This expects a Kasm server on a host of its own, with the browsers *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host).
 
 ### An API key for Kasm
 
@@ -98,7 +95,7 @@ In Kasm, open **Settings → Developers → Add API Key**, and put the key and i
 
 ### Trusting the certificate of Kasm
 
-NineLives only talks to a Kasm server whose certificate it can verify, and there is no setting to skip the check. A new Kasm server, also the one of the overlay, has signed its certificate itself, so every launch fails with `502`. Give Kasm a certificate that your organisation trusts, or save the certificate (or the one of your own authority) in a folder and name the folder in `docker-compose.override.yml`:
+NineLives only talks to a Kasm server whose certificate it can verify, and there is no setting to skip the check. A new Kasm server has signed its certificate itself, so every launch fails with `gave no secure connection` and `UntrustedRoot`. Give Kasm a certificate that your organisation trusts, or save the certificate (or the one of your own authority) in a folder and name the folder in `docker-compose.override.yml`:
 
 ```bash
 mkdir -p certs
@@ -115,7 +112,50 @@ services:
       - ./certs:/certs:ro
 ```
 
-The name in `KASM_BASE_URL` must be one of those in the certificate. With several `-f` options, Compose does not read the override file by itself: add `-f docker-compose.override.yml`.
+The name in `KASM_BASE_URL` must be one of those in the certificate. Otherwise the message ends with `RemoteCertificateNameMismatch`. In a certificate that Kasm has made itself, the name is that of its host, which `-subject` shows after `CN=`.
+
+The browsers of your analysts open Kasm too, so they need to trust the certificate as well.
+
+### Kasm on the same host
+
+`docker-compose.kasm.yml` adds Kasm to the stack. It runs in a privileged container, so somebody who breaks out of a browser session is on the host of NineLives. Use this for a trial, or in a lab.
+
+1. Set these in `.env`, with your own domain. Leave the API key as it is for now.
+
+   ```dotenv
+   # From now on, every "docker compose" command includes Kasm. Add ":docker-compose.override.yml" if you have one.
+   COMPOSE_FILE=docker-compose.yml:docker-compose.kasm.yml
+   KASM_BASE_URL=https://kasm:8443
+   KASM_PUBLIC_BASE_URL=https://soar.example.com:8443
+   ```
+
+2. Start Kasm alone, and read the token of its setup wizard:
+
+   ```bash
+   docker compose up -d kasm
+   docker logs ninelives-kasm 2>&1 | grep -A1 "setup token"
+   ```
+
+3. The wizard sets the password of the administrator, so only the host itself reaches it. From your computer, use a tunnel, and open `https://localhost:3000/#token=<token>`:
+
+   ```bash
+   ssh -L 3000:localhost:3000 you@soar.example.com
+   ```
+
+   Choose the passwords, and *Firefox*, *Chromium* and *Tor Browser* as workspaces. The installation downloads several gigabytes.
+
+4. Sign in at `https://soar.example.com:8443` as `admin@kasm.local`, create [the API key with its permissions](#an-api-key-for-kasm), and put it into `.env`.
+
+5. Let NineLives trust the certificate. The first command takes it directly from Kasm, and the second must show `CN=kasm`:
+
+   ```bash
+   mkdir -p certs && docker exec ninelives-kasm cat /opt/kasm/current/certs/kasm_nginx.crt > certs/kasm.crt
+   openssl x509 -in certs/kasm.crt -noout -subject
+   ```
+
+6. Start the rest with `docker compose up -d --build`, and launch a chamber. The chamber opens in a new tab, where each browser asks once whether to trust the certificate of Kasm.
+
+7. [Close your network to the sessions](/getting-started/operations#what-a-browser-session-can-reach).
 
 ::: warning Upgrading a stack that already runs `docker-proxy`
 Compose does not stop a service that moved into a profile, so the old proxy would keep running on the network it shares with Cyberbro. Remove it once, before `docker compose up`:

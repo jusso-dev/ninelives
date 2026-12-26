@@ -1,28 +1,27 @@
 # ==============================================================================
-# NineLives + Kasm Workspaces Community Edition Overlay (Lab / Homelab)
-# Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d
+# NineLives + Kasm Workspaces Community Edition on one host (lab / homelab)
 #
-# Notes:
-# - Uses LinuxServer's Kasm Workspaces Community Edition DinD container so you
-#   can bootstrap a complete Kasm CE server on a single Docker host.
-# - First-time Kasm setup wizard runs on https://<host>:3000; once configured,
-#   Kasm serves workspaces on https://<host>:8443. The image needs the same port inside and outside.
-# - Set KASM_BASE_URL=https://kasm:8443 and KASM_PUBLIC_BASE_URL=https://<host>:8443 in your `.env`.
-# - Its certificate is self-signed, so NineLives has to be told to trust it. See "Trusting the certificate of Kasm" in
-#   docs-site/getting-started/quickstart.md.
-# - Create a Developer API key in Kasm UI (Settings -> Developers -> Add API Key)
-#   and set KASM_API_KEY / KASM_API_KEY_SECRET in your `.env`. It has no permissions at first: give it User,
-#   Users Auth Session, Images View and Sessions View.
+# Kasm has to be set up before NineLives can use it. The steps are in
+# docs-site/getting-started/quickstart.md under "Kasm on the same host".
+#
+# - Kasm runs in a privileged container, with Docker inside. Whoever breaks out
+#   of a browser session there is on this host, so give Kasm a host of its own
+#   for more than a trial.
+# - It has a network of its own. NineLives believes what a peer in frontend_net
+#   says about the address of a client, so nothing else may join that one.
 # ==============================================================================
 
 services:
   kasm:
-    image: lscr.io/linuxserver/kasm:latest
+    # The version of 26 December 2026. Kasm needs its wizard again for an update, see the notes of the image.
+    image: lscr.io/linuxserver/kasm:latest@sha256:cd8ca71ecdb1e9e44d3f316692f1feeee250e4b11d5d4c7e14511237084399e5
     container_name: ninelives-kasm
+    # Kasm puts this name into the certificate that it makes for itself, and NineLives compares it with KASM_BASE_URL
+    hostname: kasm
     privileged: true
     restart: unless-stopped
     environment:
+      # Kasm needs the same port inside and outside
       KASM_PORT: "8443"
     ports:
       # The wizard sets the administrator's password, so only this computer reaches it
@@ -32,8 +31,24 @@ services:
       - kasm_opt:/opt
       - kasm_profiles:/profiles
     networks:
-      - frontend_net
-      - detonation_net
+      - kasm_net
+
+  ninelives-api:
+    environment:
+      # Trusts the certificates in ./certs in addition to the usual authorities
+      SSL_CERT_DIR: /etc/ssl/certs:/certs
+    volumes:
+      - ./certs:/certs:ro
+    networks:
+      - kasm_net
+
+networks:
+  kasm_net:
+    name: ninelives_kasm_net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.219.6.0/28
 
 volumes:
   kasm_opt:

@@ -18,6 +18,7 @@ coverage/
 *.key
 *.pem
 data/
+/certs/
 *.db
 *.db-wal
 *.db-shm

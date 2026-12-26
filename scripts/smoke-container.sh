@@ -23,9 +23,9 @@ cleanup() {
     docker logs --tail 20 "$ID-caddy" 2>&1 || true
     docker logs --tail 20 "$ID-squid" 2>&1 || true
   fi
-  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" "$ID-chamber" "$ID-docker" >/dev/null 2>&1 || true
+  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" "$ID-chamber" "$ID-docker" "$ID-kasm" "$ID-with-kasm" >/dev/null 2>&1 || true
   SECURITY_SESSION_ENCRYPTION_KEY_BASE64=x "${COMPOSE[@]}" down >/dev/null 2>&1 || true
-  docker volume rm "$ID-data" "$ID-restored" >/dev/null 2>&1 || true
+  docker volume rm "$ID-data" "$ID-restored" "$ID-certs" >/dev/null 2>&1 || true
   docker network rm "$ID-net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -135,6 +135,40 @@ if "${RESTORE[@]}" /backup/backup.db >/dev/null 2>&1; then fail "replaced the da
 curl -sf "${AUTH[@]}" "$RESTORED/api/v1/audit/verify" | grep -q '"isValid":true' || fail "the refused restore has changed something"
 docker rm -f "$ID-restored" >/dev/null
 pass "backs up while running, restores into an empty volume, and refuses to replace a database in use"
+
+# --- Kasm with the certificate that it makes for itself -----------------------------------------------------------
+# It has no list of names, only "CN=" and the name of the host, and no authority.
+CERTS="$(mktemp -d)"
+openssl req -x509 -nodes -days 2 -newkey rsa:2048 -keyout "$CERTS/kasm.key" -out "$CERTS/kasm.crt" -subj "/O=None/CN=kasm" 2>/dev/null
+docker volume create "$ID-certs" >/dev/null
+docker create --name "$ID-kasm" --network "$ID-net" --network-alias kasm --network-alias other -v "$ID-certs:/certs" "$CADDY_IMAGE" >/dev/null
+docker cp -q "$ROOT/scripts/kasm-stand-in.Caddyfile" "$ID-kasm:/etc/caddy/Caddyfile"
+docker cp -q "$CERTS/." "$ID-kasm:/certs"
+rm "$CERTS/kasm.key" "$CERTS/kasm.crt"; rmdir "$CERTS"
+docker start "$ID-kasm" >/dev/null
+launch_in_kasm() { # certificate-folders host
+  docker rm -f "$ID-with-kasm" >/dev/null 2>&1 || true
+  docker run -d --name "$ID-with-kasm" --network "$ID-net" "${HARDENING[@]}" --tmpfs /data:uid=1654 -v "$ID-certs:/certs:ro" -p 127.0.0.1::8080 \
+    -e Security__SessionEncryptionKeyBase64="$SESSION_KEY" \
+    -e Security__ApiKeys__0__Name=smoke \
+    -e Security__ApiKeys__0__Secret="$API_KEY" \
+    -e Security__ApiKeys__0__Roles__0=PlatformAdmin \
+    -e SSL_CERT_DIR="$1" -e Kasm__BaseUrl="https://$2:8443" -e Kasm__PublicBaseUrl=https://kasm.example.com \
+    -e Kasm__ApiKey=key -e Kasm__ApiKeySecret=secret -e Cyberbro__Enabled=false \
+    "$IMAGE" >/dev/null
+  local api
+  api="http://$(docker port "$ID-with-kasm" 8080/tcp | head -1)"
+  for _ in $(seq 1 40); do curl -sf -o /dev/null "$api/healthz" && break; sleep 0.5; done
+  curl -s "${AUTH[@]}" "${JSON[@]}" "$api/api/v1/chambers/launch" -d '{"caseId":"CASE-SMOKE"}'
+}
+ANSWER="$(launch_in_kasm /etc/ssl/certs:/certs kasm)"
+grep -q '"status":"Running"' <<<"$ANSWER" || fail "no chamber in a Kasm whose certificate is trusted: $ANSWER"
+ANSWER="$(launch_in_kasm /etc/ssl/certs kasm)"
+grep -q "UntrustedRoot" <<<"$ANSWER" || fail "an untrusted certificate of Kasm: $ANSWER"
+ANSWER="$(launch_in_kasm /etc/ssl/certs:/certs other)"
+grep -q "RemoteCertificateNameMismatch" <<<"$ANSWER" || fail "a certificate of Kasm for another name: $ANSWER"
+docker rm -f "$ID-with-kasm" "$ID-kasm" >/dev/null
+pass "accepts the certificate of Kasm only when it is trusted and has the right name, and says which is wrong"
 
 # --- Production Caddyfile -------------------------------------------------------------------------------------
 # Copied rather than mounted, because the Docker context may be another machine.

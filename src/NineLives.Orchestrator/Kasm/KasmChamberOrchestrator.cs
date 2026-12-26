@@ -443,6 +443,9 @@ public sealed class KasmChamberOrchestrator : ChamberOrchestrator
                 HttpRequestException { StatusCode: { } status } => $"returned HTTP {(int)status}",
                 JsonException => "returned a response that is not valid JSON; check Kasm:BaseUrl",
                 OperationCanceledException => "timed out",
+                // Says whether the certificate is not trusted or is for another name
+                HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } =>
+                    $"gave no secure connection. {ex.GetBaseException().Message.TrimEnd('.')}",
                 _ => "could not be reached"
             };
             throw new UpstreamServiceException($"Kasm Workspaces API {cause} ({operation}).", ex);

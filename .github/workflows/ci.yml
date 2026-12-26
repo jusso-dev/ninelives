@@ -118,6 +118,12 @@ jobs:
             and .networks.frontend_net.ipam.config[0].subnet == "10.219.1.0/28"
           ' /tmp/compose.json
 
+          # NineLives believes a peer in frontend_net about the address of a client, and Kasm runs hostile pages
+          docker compose -f docker-compose.yml -f docker-compose.kasm.yml config --format json |
+            jq -e '(.services.kasm.networks | keys == ["kasm_net"])
+              and ([.services | to_entries[] | select(.value.networks | has("kasm_net")) | .key] | sort == ["kasm", "ninelives-api"])
+              and ([.services | to_entries[] | select(.value.networks | has("frontend_net")) | .key] | sort == ["caddy", "ninelives-api"])'
+
           # Its sign-in needs no password, so nobody else may reach it
           docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile caddy config --format json |
             jq -e '[.services[].ports[]?.host_ip] | length > 3 and all(. == "127.0.0.1")'

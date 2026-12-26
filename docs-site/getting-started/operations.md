@@ -7,6 +7,7 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - [ ] Every value containing `REPLACE_WITH_` in `.env` is replaced. NineLives refuses to start while one protects access.
 - [ ] `SAML2_REQUIRE_MAPPED_ROLE=true`, and each group or app role maps to the least role it needs.
 - [ ] `DEFENDER_PROTECTED_DOMAIN` is your primary domain, even when Defender is disabled. It keeps your own domains out of threat intelligence and blocks.
+- [ ] A browser in a chamber cannot open a page of your internal network. [Close it](#what-a-browser-session-can-reach), launch a chamber and try one.
 - [ ] The Sentinel audit data collection rule is configured, so the ledger has a copy that a compromised host cannot change.
 - [ ] A backup runs daily and is stored on another machine. You have restored one at least once.
 - [ ] Prometheus scrapes `/metrics` and the alerts below reach someone.
@@ -21,6 +22,31 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - Container logs are limited to 250 MB per service. Squid's own logs in the `squid_logs` volume rotate at 50 MB and stay below about 1 GB.
 - Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Large uploads wait for their turn so that they stay within it. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when analysts wait too long.
 - `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only, and you can delete the volume at any time.
+
+## What a browser session can reach
+
+NineLives refuses to inspect links into your network. The browser in a chamber is different: it opens whatever its page or an analyst tells it to, and a page can take it over. It then reaches everything that the host of Kasm can reach.
+
+Put Kasm into a network segment of its own whose firewall lets it out to the internet, but not to private addresses. When that is not possible, do it on the host itself. This leaves the web, and the way in for your analysts, open:
+
+```bash
+# Run as root after Kasm has started, and again after a restart or when its network is created anew
+out=$(ip route show default | awk '{ print $5; exit }')
+from=()
+# Kasm on the host of NineLives: concern only its network, and also close the services of the host, such as SSH
+from=(-i "br-$(docker network inspect ninelives_kasm_net --format '{{slice .Id 0 12}}')")
+iptables -I INPUT "${from[@]}" -m conntrack --ctstate NEW -j DROP
+
+# Each command puts its rule in front of the earlier ones
+for range in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
+  iptables -I DOCKER-USER "${from[@]}" -o "$out" -d "$range" -j DROP
+done
+iptables -I DOCKER-USER "${from[@]}" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+# Only when the DNS server of the host has a private address
+iptables -I DOCKER-USER "${from[@]}" -o "$out" -d 10.0.0.53 -p udp --dport 53 -j RETURN
+```
+
+On a host that runs only Kasm, leave out the three lines after `from=()`. `169.254.0.0/16` contains the metadata service of cloud providers, which gives credentials to whoever asks. For the legacy Neko chambers, use the [rules of the architecture page](/architecture/overview#production-linux-host-firewall-hardening-docker-user) instead.
 
 ## Behind an outbound proxy
 

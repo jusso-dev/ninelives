@@ -40,9 +40,10 @@ In Docker Compose / Homelab deployments, NineLives enforces strict Layer-3 netwo
 | `ninelives_docker_api_net` | `10.219.5.0/28` | `internal: true` (No Egress) | `ninelives-api`, `docker-proxy` | Docker lifecycle API for the legacy Neko backend (`EXEC=0`, `IMAGES=0`, `VOLUMES=0`, `SECRETS=0`). The proxy only runs with `--profile neko`. Creating containers is root-equivalent on the host, so no other service may join. |
 | `ninelives_detonation_net` | `10.219.3.0/26` | Isolated Bridge | `caddy`, `egress-proxy`, `ninelives-chm-*` | Untrusted browser detonation zone. Zero route to `internal_net` or `cti_egress_net`. |
 | `ninelives_cti_egress_net` | `10.219.4.0/28` | Isolated CTI Bridge | `cyberbro`, `egress-proxy` | Dedicated subnet for unauthenticated Cyberbro (`TM-02`), eliminating lateral movement from chambers while permitting audited CTI lookups. |
+| `ninelives_kasm_net` | `10.219.6.0/28` | Bridge | `kasm`, `ninelives-api` | Only with `docker-compose.kasm.yml`. Kasm runs hostile pages, so it must not join `frontend_net`, whose members NineLives believes about the address of a client. |
 
 ### Production Linux Host Firewall Hardening (`DOCKER-USER`)
-Even with `HTTP_PROXY`/`HTTPS_PROXY` and `Dns=["127.0.0.1"]` sinkhole (`TM-03`), a program in a chamber can ignore the proxy and open connections itself. These rules make the egress proxy the only way out of `ninelives_detonation_net`. They concern the legacy Neko chambers; for Kasm, restrict the network of the Kasm host.
+Even with `HTTP_PROXY`/`HTTPS_PROXY` and `Dns=["127.0.0.1"]` sinkhole (`TM-03`), a program in a chamber can ignore the proxy and open connections itself. These rules make the egress proxy the only way out of `ninelives_detonation_net`. They concern the legacy Neko chambers; for Kasm, see [what a browser session can reach](/getting-started/operations#what-a-browser-session-can-reach).
 
 ```bash
 # Run as root after the stack has started, and again whenever the networks are created anew

@@ -98,12 +98,12 @@ cp .env.example .env
 #    KASM_PUBLIC_BASE_URL=https://kasm.example.com
 #    KASM_API_KEY=...
 #    KASM_API_KEY_SECRET=...
+#    CADDY_TLS_DIRECTIVE=        (empty: a certificate from Let's Encrypt instead of one that Caddy signs itself)
 # Upgrading an older stack? Remove its Docker socket proxy first: docker rm -f ninelives-docker-proxy
 docker compose up -d --build
-
-# Optional single-host lab/homelab overlay including Kasm CE container (setup wizard on :3000, UI on :8443):
-docker compose -f docker-compose.yml -f docker-compose.kasm.yml up -d --build
 ```
+
+The [quickstart](./docs-site/getting-started/quickstart.md) has every setting, the permissions of the API key, and how to [run Kasm on the same host](./docs-site/getting-started/quickstart.md#kasm-on-the-same-host) for a trial.
 
 ### Option 3: Build & Test Locally with .NET 11 SDK & Playwright E2E
 
