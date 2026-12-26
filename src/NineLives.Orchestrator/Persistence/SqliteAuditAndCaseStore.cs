@@ -374,6 +374,19 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 await insertCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            // Whoever can write to the file can leave a trigger there that swallows the entries of one person
+            await using (var storedCmd = connection.CreateCommand())
+            {
+                storedCmd.Transaction = transaction;
+                storedCmd.CommandText = "SELECT entry_hash FROM audit_ledger WHERE sequence_id = $sequence_id AND entry_id = $entry_id;";
+                storedCmd.Parameters.AddWithValue("$sequence_id", nextSequenceId);
+                storedCmd.Parameters.AddWithValue("$entry_id", entryId);
+                if (await storedCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string != entryHash)
+                {
+                    throw new InvalidOperationException($"The database did not keep the entry of the audit ledger for {action}. Look for a trigger that NineLives did not create.");
+                }
+            }
+
             await transaction.CommitAsync(ct).ConfigureAwait(false);
 
             var entry = new AuditEntry(
@@ -557,6 +570,24 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     FirstBrokenSequenceId = result.TotalEntries + 1,
                     FailureReason = $"Entries are missing from the end: {issued} were written, but the ledger stops at {result.TotalEntries}."
                 };
+            }
+        }
+
+        if (result.IsValid)
+        {
+            // Neither belongs to the chain, so its hashes say nothing about them
+            await using var foreign = connection.CreateCommand();
+            foreign.Transaction = snapshot;
+            foreign.CommandText = """
+                SELECT 'There is an entry with the number ' || sequence_id || ', but the first one is 1.' FROM audit_ledger WHERE sequence_id < 1
+                UNION ALL
+                SELECT 'The database has a trigger that can change the ledger, which NineLives did not create: ' || name FROM sqlite_master
+                WHERE type = 'trigger' AND (tbl_name = 'audit_ledger' COLLATE NOCASE OR sql LIKE '%audit_ledger%' OR sql LIKE '%sqlite_sequence%')
+                LIMIT 1;
+                """;
+            if (await foreign.ExecuteScalarAsync(ct).ConfigureAwait(false) is string reason)
+            {
+                result = result with { IsValid = false, FailureReason = reason };
             }
         }
 

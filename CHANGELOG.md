@@ -69,6 +69,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Blocks can be removed in NineLives,** and closing a case as a false positive offers it. Before, a mistake stayed blocked on every device until the block expired, unless somebody remembered to look in the Defender portal.
 - **Indicators in Sentinel can be withdrawn,** too: close the case as a false positive and write it back. NineLives deletes what it has published for it since this version. Older ones have to be deleted in Sentinel.
 
+### Ledger
+
+- **More kinds of tampering are noticed:** a trigger in the database that keeps entries out of the ledger, and entries with a number below 1. An action whose entry the database does not keep now fails with an error.
+
 ### Deleting old cases
 
 - **Closed cases can be deleted some time after their last change,** with `STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`. It is off, so nothing is deleted when you upgrade. See the [runbook](docs-site/getting-started/operations.md#deleting-old-cases). `STORAGE_RETENTION_DAYS` never had an effect and still has none; remove it from your `.env`.

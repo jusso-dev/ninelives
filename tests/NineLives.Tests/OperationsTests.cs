@@ -144,6 +144,44 @@ public sealed class OperationsTests : IDisposable
         Assert.Equal((false, 11L), ((await store.VerifyAuditChainAsync()).IsValid, (await store.GetAuditEntriesAsync(1, 7))[0].SequenceId));
     }
 
+    /// <summary>SQLite runs triggers for whoever writes, so a planted one could keep the actions of one person out of the ledger.</summary>
+    [Theory]
+    [InlineData("CREATE TRIGGER quiet BEFORE INSERT ON audit_ledger WHEN NEW.actor = 'actor' BEGIN SELECT RAISE(IGNORE); END;")]
+    [InlineData("""
+        CREATE TRIGGER case_values_x AFTER INSERT ON audit_ledger BEGIN
+            DELETE FROM audit_ledger WHERE sequence_id = NEW.sequence_id;
+            UPDATE sqlite_sequence SET seq = seq - 1 WHERE name = 'audit_ledger';
+        END;
+        """)]
+    public async Task TriggerThatSwallowsEntries_IsNoticed(string trigger)
+    {
+        using var database = new SharedMemoryDatabase();
+        using var store = OpenStore(database.Name);
+        await AppendAsync(store, 3);
+        Execute(database.Name, trigger);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => AppendAsync(store, 1));
+        var result = await store.VerifyAuditChainAsync();
+
+        Assert.Contains("did not keep the entry", error.Message);
+        Assert.Equal((false, 3), Summarise(result));
+        Assert.Contains("a trigger", result.FailureReason);
+    }
+
+    [Fact]
+    public async Task EntryInFrontOfTheFirst_IsNoticed()
+    {
+        using var database = new SharedMemoryDatabase();
+        using var store = OpenStore(database.Name);
+        await AppendAsync(store, 3);
+        Execute(database.Name, "INSERT INTO audit_ledger SELECT -1, 'aud_x', timestamp_utc, 'boss', actor_role, auth_method, source_ip, action, resource_type, resource_id, outcome, details_json, previous_hash, 'x' FROM audit_ledger WHERE sequence_id = 1;");
+
+        var result = await store.VerifyAuditChainAsync();
+
+        Assert.Equal((false, 3), Summarise(result));
+        Assert.Contains("the number -1", result.FailureReason);
+    }
+
     [Fact]
     public async Task UnreadableTimestamp_IsReportedAsTamperingAndDoesNotStopShipping()
     {
