@@ -1545,7 +1545,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // Before they close it, they see how the others were closed, and why
     await page.locator('#triageSummaryCard').getByRole('button', { name: 'Open Case' }).click();
     await page.getByTestId('case-close-btn').click();
-    await expect(page.getByTestId('earlier-outcomes')).toContainText('Already closed with the same file or link: 1 as true positive. 2 true positives had a similar link, or the same sender and subject.');
+    await expect(page.getByTestId('earlier-outcomes')).toContainText('Already closed with the same content: 1 as true positive. 2 true positives had a similar link, or the same sender and subject.');
     await expect(page.getByTestId('earlier-outcomes').locator('li')).toHaveCount(2);
     await page.locator('#caseDrawerCloseBtn').click();
     await openWorkspace(page, 'analystFormsGrid');

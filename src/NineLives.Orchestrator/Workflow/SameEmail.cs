@@ -29,11 +29,31 @@ public static class SameEmail
         ArgumentNullException.ThrowIfNull(one);
         ArgumentNullException.ThrowIfNull(other);
         return other is { Status: CaseStatus.Open, AssignedTo: null, Chambers.Count: 0, Exposure: null, EmailCopies: null, DefenderBlocks: null, Activity: null or { Count: <= 1 } } && one.Verdict == other.Verdict &&
-               OriginalOf(one) is { Email: { Fingerprint: { } fingerprint } email } first && OriginalOf(other) is { Email: { } second } last && fingerprint == second.Fingerprint &&
-               first.Verdict == last.Verdict && (email.From, email.ReplyTo, email.Authentication) == (second.From, second.ReplyTo, second.Authentication) &&
-               first.MatchedRules.Select(r => r.RuleId).ToHashSet().SetEquals(last.MatchedRules.Select(r => r.RuleId)) &&
-               (ReportOf(other) is not { } report || StaticArtifactAnalyzer.WordsOfReporter(report, second) is null);
+               HasSameEmail(one, other) && (ReportOf(other) is not { } report || StaticArtifactAnalyzer.WordsOfReporter(report, OriginalOf(other)!.Email!) is null);
     }
+
+    /// <summary>
+    /// True when everything that this case is about is in the other one as well, so that a decision about the other one says
+    /// something about this one. A link, a file, a sender or a subject can be copied from a harmless email into a bad one.
+    /// </summary>
+    public static bool HasSameEvidence(InvestigationCase one, InvestigationCase other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+        if (OriginalOf(one) is not null)
+        {
+            return HasSameEmail(one, other);
+        }
+
+        var files = one.ArtifactAnalyses.Where(a => a.ContainedIn is null).Select(a => a.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var indicators = one.ExtractedIocs.Select(i => i.Value).ToHashSet(IndicatorComparer.Instance);
+        return files.Count + indicators.Count > 0 && files.IsSubsetOf(other.ArtifactAnalyses.Select(a => a.Sha256)) && indicators.IsSubsetOf(other.ExtractedIocs.Select(i => i.Value));
+    }
+
+    private static bool HasSameEmail(InvestigationCase one, InvestigationCase other) =>
+        OriginalOf(one) is { Email: { Fingerprint: { } fingerprint } email } first && OriginalOf(other) is { Email: { } second } last && fingerprint == second.Fingerprint &&
+        first.Verdict == last.Verdict && (email.From, email.ReplyTo, email.Authentication) == (second.From, second.ReplyTo, second.Authentication) &&
+        first.MatchedRules.Select(r => r.RuleId).ToHashSet().SetEquals(last.MatchedRules.Select(r => r.RuleId));
 
     /// <summary>Who has sent the report that has the email in it. Anyone can write to a mailbox with the name of a colleague.</summary>
     public static string? ReporterOf(InvestigationCase investigationCase)

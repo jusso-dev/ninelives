@@ -501,11 +501,16 @@
 
   const findRelated = (caseId) => apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/related`);
 
-  /** A hacked site has harmless pages too, so the same site or address is not enough. */
-  const isSameThing = (other) => other.sharedFiles.length || other.sharedIndicators.some((value) => /^https?:/i.test(value));
+  /**
+   * Whether the decision about the other case says something about this one. A true positive warns when it has the same file or
+   * link. Anybody can copy those from a harmless email into a bad one, so a harmless decision needs the same content.
+   */
+  const countsForThis = (other) => (other.classification === "TruePositive"
+    ? other.sharedFiles.length || other.hasSameEvidence || other.sharedIndicators.some((value) => /^https?:/i.test(value))
+    : other.hasSameEvidence);
 
   /** An outsider writes the sender and the subject, and what follows the "?". That may warn an analyst, but never reassure. */
-  const isLikeThreat = (other) => other.classification === "TruePositive" && !isSameThing(other) && (other.hasSameEmail || other.samePages.length);
+  const isLikeThreat = (other) => other.classification === "TruePositive" && !countsForThis(other) && (other.hasSameEmail || other.samePages.length);
 
   /** What a colleague has already found out about the same link or file counts for more than a verdict of the machine. */
   async function showSeenBefore(containerId, caseId) {
@@ -514,13 +519,13 @@
     card.dataset.caseId = caseId;
     const { cases } = await findRelated(caseId).catch(() => ({ cases: [] }));
     const confirmed = cases.filter((other) => other.classification === "TruePositive");
-    const other = confirmed.find(isSameThing) || confirmed.find(isLikeThreat) || cases.find((c) => c.sharedFiles.length) || confirmed[0];
+    const other = confirmed.find(countsForThis) || confirmed.find(isLikeThreat) || cases.find((c) => c.sharedFiles.length && (!c.classification || countsForThis(c))) || confirmed[0];
     const summary = card.querySelector(".verdict-meta");
 
     // The next result can be there already
     if (!other || !summary || card.dataset.caseId !== caseId) return;
     const text = other.classification === "TruePositive"
-      ? (isSameThing(other) ? "Confirmed as a true positive before: "
+      ? (countsForThis(other) ? "Confirmed as a true positive before: "
         : isLikeThreat(other) ? `A true positive had ${other.hasSameEmail ? "the same sender and subject" : "a link to the same page"}: `
           : "A confirmed case has the same site or address: ")
       : `The same file is in another case${other.classification ? `, closed as ${classificationName(other.classification)}` : ""}: `;
@@ -1596,7 +1601,8 @@
   function createRelatedItem(other) {
     const maxFinding = 200;
     const item = document.createElement("li");
-    const state = other.classification ? `closed as ${classificationName(other.classification)}` : (STATUS_LABELS[other.status] || other.status).toLowerCase();
+    const isOther = other.classification && !countsForThis(other) && other.classification !== "TruePositive";
+    const state = other.classification ? `closed as ${classificationName(other.classification)}${isOther ? ", but with other content" : ""}` : (STATUS_LABELS[other.status] || other.status).toLowerCase();
     const more = other.sharedCount - other.sharedFiles.length - other.sharedIndicators.length;
     const shared = [
       ...(other.sharedFiles.length ? [`Same file: ${other.sharedFiles.join(", ")}`] : []),
@@ -1606,7 +1612,7 @@
       ...(more > 0 ? [`${more} more`] : [])
     ];
     item.append(createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)), createCellNote(`${other.caseId}, ${state}. ${shared.join(". ")}`));
-    if (other.finding) item.append(createCellNote(`\u201C${defangText(other.finding.length > maxFinding ? `${other.finding.slice(0, maxFinding)}…` : other.finding)}\u201D`));
+    if (other.finding && !isOther) item.append(createCellNote(`\u201C${defangText(other.finding.length > maxFinding ? `${other.finding.slice(0, maxFinding)}…` : other.finding)}\u201D`));
     return item;
   }
 
@@ -1638,13 +1644,13 @@
     section.className = "block-form hidden";
     section.dataset.testid = "earlier-outcomes";
     findRelated(caseData.caseId).then(({ cases }) => {
-      const closed = cases.filter((other) => other.classification && isSameThing(other));
+      const closed = cases.filter((other) => other.classification && countsForThis(other));
       const similar = cases.filter(isLikeThreat);
       if (!closed.length && !similar.length) return;
       const byOutcome = Object.keys(CLASSIFICATION_LABELS).map((name) => closed.filter((other) => other.classification === name)).filter((group) => group.length);
       const counts = byOutcome.map((group) => `${group.length} as ${classificationName(group[0].classification)}`);
       const parts = [
-        closed.length && `Already closed with the same file or link: ${counts.join(", ")}.`,
+        closed.length && `Already closed with the same content: ${counts.join(", ")}.`,
         similar.length && `${pluralise(similar.length, "true positive")} had a similar link, or the same sender and subject.`
       ];
       section.append(createParagraph(parts.filter(Boolean).join(" ")), createRelatedList([...byOutcome.map(([first]) => first), ...similar.slice(0, 1)]));

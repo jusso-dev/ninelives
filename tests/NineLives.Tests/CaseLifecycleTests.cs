@@ -547,6 +547,34 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(longer, Assert.Single((await GetRelatedAsync(client, await ReceiveAsync("bo@mail.example", longSubject, "six.example"))).Cases).CaseId);
     }
 
+    /// <summary>A bad email with one link of a genuine newsletter must not look as harmless as the newsletter.</summary>
+    [Fact]
+    public async Task RelatedCases_HaveTheSameEvidence_OnlyWhenNothingIsNew()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        async Task<string> CloseAsync(string id)
+        {
+            await PatchAsync(client, id, new(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Genuine"));
+            return id;
+        }
+
+        async Task<bool?> IsSameAsync(string id, string closed) => (await GetRelatedAsync(client, id)).Cases.SingleOrDefault(c => c.CaseId == closed)?.HasSameEvidence;
+        async Task<string> ReceiveAsync(string text, string from = "News <news@garden-club.org>") =>
+            await UploadAsync(client, "a.eml", $"From: {from}\nSubject: News\nContent-Type: text/plain\n\n{text}\n");
+        const string news = "Read https://news.garden-club.org/privacy today";
+        var email = await CloseAsync(await ReceiveAsync(news));
+        var link = await CloseAsync(await CreateAsync(client, "By hand", "https://plans.garden-club.org/a 9.9.9.8"));
+        var file = await CloseAsync(await UploadAsync(client, "plan.txt", "The plan is at https://files.garden-club.org/plan"));
+
+        Assert.Equal([true, false, false, false], new[]
+        {
+            await IsSameAsync(await ReceiveAsync(news), email), await IsSameAsync(await ReceiveAsync($"{news} and https://login.other.example.net/enter"), email),
+            await IsSameAsync(await ReceiveAsync($"{news}. New bank details: 4711"), email), await IsSameAsync(await ReceiveAsync(news, "News <news@other-club.org>"), email)
+        });
+        Assert.Equal([true, false], new[] { await IsSameAsync(await CreateAsync(client, "Same", "https://plans.garden-club.org/a"), link), await IsSameAsync(await CreateAsync(client, "More", "https://plans.garden-club.org/a https://plans.garden-club.org/b"), link) });
+        Assert.True(await IsSameAsync(await UploadAsync(client, "copy.txt", "The plan is at https://files.garden-club.org/plan"), file));
+    }
+
     /// <summary>Phishing links have a parameter for each reader. On a shared platform, the parameter says whose page it is.</summary>
     [Theory]
     [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Ab?for=bo", true, true)]

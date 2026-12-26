@@ -237,13 +237,20 @@ public static partial class NineLivesEndpoints
             var pictures = investigationCase.ArtifactAnalyses.Where(a => a is { Verdict: ThreatVerdict.Benign, DetectedFileType: "Image" } or { SizeBytes: 0 })
                 .SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var indicators = investigationCase.ExtractedIocs.Where(ioc => indicatorPolicy.GetRefusal(ioc) is null).Select(ioc => ioc.Value).Where(value => !pictures.Contains(value)).Take(maxIndicators).ToList();
-            return Results.Ok(await store.FindRelatedCasesAsync(
+            var related = await store.FindRelatedCasesAsync(
                 caseId,
                 indicators,
                 [.. investigationCase.ArtifactAnalyses.Where(a => a.Sha256.Length > 0 && !pictures.Contains(a.Sha256))],
                 [.. ReportedEmails.In(investigationCase).Select(e => e.Email.Email!).Where(e => e is { From.Length: > 0, Subject.Length: > 0 })],
                 [.. indicators.Select(IndicatorComparer.PageOf).OfType<string>().Where(IsOnePage).Distinct(IndicatorComparer.Instance)],
-                ct));
+                ct);
+            var cases = new List<RelatedCase>();
+            foreach (var other in related.Cases)
+            {
+                cases.Add(other.Classification is not null && await store.GetCaseAsync(other.CaseId, ct) is { } closed ? other with { HasSameEvidence = SameEmail.HasSameEvidence(investigationCase, closed) } : other);
+            }
+
+            return Results.Ok(related with { Cases = cases });
 
             // On a platform, only the parameters say whose form or document it is: "forms.office.com/Pages/ResponsePage.aspx?id="
             bool IsOnePage(string page) => Uri.TryCreate(page, UriKind.Absolute, out var uri) && indicatorPolicy.GetRefusal(new ExtractedIoc(IocType.Domain, uri.SafeHost(), uri.SafeHost())) is null;

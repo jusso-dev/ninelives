@@ -258,7 +258,14 @@ public sealed record RelatedCase(
     int SharedCount,
     bool HasSameEmail,
     IReadOnlyList<string> SamePages,
-    string? Finding);
+    string? Finding)
+{
+    /// <summary>
+    /// Whether everything that the first case is about is in this one, too. Only then does a harmless decision say something
+    /// about the first case, because anybody can copy a link or a file from a harmless email into a bad one.
+    /// </summary>
+    public bool HasSameEvidence { get; init; }
+}
 
 /// <param name="Cases">Those with the same email on which nobody has worked yet.</param>
 /// <param name="Others">How many more open cases have the same title. Something is different, somebody works on it or has written something with the report.</param>
