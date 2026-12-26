@@ -74,7 +74,7 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
         });
 
@@ -107,14 +107,11 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
         });
 
-    private static IResult DefenderDisabled() => Results.Json(
-        new ErrorResponse("DefenderNotConfigured", "Microsoft Defender integration is disabled. Set Defender:Enabled and grant the application permissions."),
-        NineLivesJsonContext.Default.ErrorResponse,
-        statusCode: StatusCodes.Status503ServiceUnavailable);
+    private static IResult DefenderDisabled() => Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("DefenderNotConfigured", "Microsoft Defender integration is disabled. Set Defender:Enabled and grant the application permissions."));
 
     private static void MapSentinelSoar(WebApplication app)
     {
@@ -143,16 +140,10 @@ public static partial class NineLivesEndpoints
 
                 if (principal is not null)
                 {
-                    return Results.Json(
-                        new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{NineLivesPermissions.SentinelIngest}'."),
-                        NineLivesJsonContext.Default.ErrorResponse,
-                        statusCode: StatusCodes.Status403Forbidden);
+                    return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{NineLivesPermissions.SentinelIngest}'."));
                 }
 
-                return Results.Json(
-                    new ErrorResponse("Unauthorized", "Valid Sentinel HMAC signature or SoarAutomation credential required."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status401Unauthorized);
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Valid Sentinel HMAC signature or SoarAutomation credential required."));
             }
 
             SentinelIncidentWebhookPayload? payload;
@@ -160,20 +151,14 @@ public static partial class NineLivesEndpoints
             {
                 payload = JsonSerializer.Deserialize(rawBody, NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
-                return Results.Json(
-                    new ErrorResponse("InvalidPayload", "Malformed Sentinel incident webhook JSON payload."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status400BadRequest);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("InvalidPayload", InvalidRequestException.From(ex).Message));
             }
 
             if (payload is null || string.IsNullOrWhiteSpace(payload.IncidentId) || string.IsNullOrWhiteSpace(payload.Title))
             {
-                return Results.Json(
-                    new ErrorResponse("ValidationError", "IncidentId and Title are required."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status400BadRequest);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "IncidentId and Title are required."));
             }
 
             // Triage takes a minute and no longer needs the body

@@ -40,10 +40,7 @@ public static partial class NineLivesEndpoints
             };
     }
 
-    private static IResult UnknownFilter() => Results.Json(
-        new ErrorResponse("ValidationError", "Unknown status, verdict or classification filter."),
-        NineLivesJsonContext.Default.ErrorResponse,
-        statusCode: StatusCodes.Status400BadRequest);
+    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict or classification filter."));
 
     private static async IAsyncEnumerable<InvestigationCase> ReadCasesAsync(
         IReadOnlyList<CaseSummary> cases, IAuditAndCaseStore store, [EnumeratorCancellation] CancellationToken ct)
@@ -130,10 +127,7 @@ public static partial class NineLivesEndpoints
             var found = await store.QueryCasesAsync(query with { IsExport = true }, ct);
             if (found.Total > found.Cases.Count)
             {
-                return Results.Json(
-                    new ErrorResponse("ValidationError", $"{found.Total} cases match, and a table can have {CaseQuery.MaxExport}. Narrow the filters."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status400BadRequest);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{found.Total} cases match, and a table can have {CaseQuery.MaxExport}. Narrow the filters."));
             }
 
             await store.AppendAuditAsync(
@@ -222,7 +216,7 @@ public static partial class NineLivesEndpoints
 
             if (request.Classification is not { } classification || string.IsNullOrWhiteSpace(request.Comment) || request.Cases is not { Count: > 0 and <= MaxSameEmail } cases || cases.Any(c => c?.CaseId is not { Length: > 0 }))
             {
-                return Results.Json(new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {MaxSameEmail} cases with their activityCount."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {MaxSameEmail} cases with their activityCount."));
             }
 
             // Only what the analyst has seen in the list, and only as long as it still belongs there
@@ -243,7 +237,7 @@ public static partial class NineLivesEndpoints
                 }
                 catch (ArgumentException ex)
                 {
-                    return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                    return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
                 }
             }
 
@@ -269,14 +263,11 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
             catch (InvalidOperationException ex)
             {
-                return Results.Json(
-                    new ErrorResponse("CaseChanged", ex.Message),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status409Conflict);
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseChanged", ex.Message));
             }
         });
 
@@ -293,7 +284,7 @@ public static partial class NineLivesEndpoints
 
             var found = await store.GetCaseAsync(caseId, ct);
             return found is null
-                ? Results.Json(new ErrorResponse("NotFound", $"Case '{caseId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."))
                 : Results.Ok(found.WithoutChamberAccessUrls());
         });
 
@@ -351,14 +342,11 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string }, NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string });
             }
             catch (InvalidOperationException ex)
             {
-                return Results.Json(
-                    new ErrorResponse("PolicyViolation", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string },
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status400BadRequest);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("PolicyViolation", ex.Message) { CaseId = ex.Data[ErrorResponse.CaseIdKey] as string });
             }
         });
 
@@ -379,7 +367,7 @@ public static partial class NineLivesEndpoints
 
             if (string.IsNullOrWhiteSpace(request.Url))
             {
-                return Results.Json(new ErrorResponse("ValidationError", "Url is required."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Url is required."));
             }
 
             if (!string.IsNullOrWhiteSpace(request.CaseId) && await store.GetCaseAsync(request.CaseId, ct) is null)
@@ -466,17 +454,17 @@ public static partial class NineLivesEndpoints
             }
             catch (KeyNotFoundException ex)
             {
-                return Results.Json(new ErrorResponse("NotFound", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+                return Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", ex.Message));
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
             catch (InvalidOperationException ex)
             {
-                return Results.Json(new ErrorResponse("PolicyViolation", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("PolicyViolation", ex.Message));
             }
-        });
+        }).WithMetadata(new KnownParameters("fileName", "caseId", "runCyberbroHashLookup", "runPhishingInspection"));
     }
 
     private const int MaxSameEmail = 200;
@@ -538,6 +526,11 @@ public static partial class NineLivesEndpoints
             throw new BadHttpRequestException("The sample must be sent as JSON, or as it is with the type message/rfc822 or application/octet-stream.", StatusCodes.Status415UnsupportedMediaType);
         }
 
+        if (http.Request.Query.Count > 0)
+        {
+            throw new InvalidRequestException("With a JSON body, everything belongs into the body and not into the address.");
+        }
+
         try
         {
             var contract = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
@@ -550,7 +543,7 @@ public static partial class NineLivesEndpoints
         }
         catch (JsonException ex)
         {
-            throw new BadHttpRequestException("The request body is not valid JSON.", ex);
+            throw InvalidRequestException.From(ex);
         }
     }
 

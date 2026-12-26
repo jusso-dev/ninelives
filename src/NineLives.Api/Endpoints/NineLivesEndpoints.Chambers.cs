@@ -41,11 +41,12 @@ public static partial class NineLivesEndpoints
 
             var chamber = await store.GetChamberAsync(chamberId, ct);
             return chamber is null
-                ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."))
                 : Results.Ok(chamber.WithoutAccessUrl());
         });
 
-        app.MapGet("/api/v1/chambers/{chamberId}/authorize", HandleChamberAuthorize);
+        // The reverse proxy passes on what the page of the chamber has in its address
+        app.MapGet("/api/v1/chambers/{chamberId}/authorize", HandleChamberAuthorize).WithMetadata(new KnownParameters());
 
         app.MapPost("/api/v1/chambers/launch", async (
             HttpContext http,
@@ -83,11 +84,11 @@ public static partial class NineLivesEndpoints
             }
             catch (ArgumentException ex)
             {
-                return Results.Json(new ErrorResponse("ValidationError", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
             catch (InvalidOperationException ex)
             {
-                return Results.Json(new ErrorResponse("ChamberLaunchRejected", ex.Message), NineLivesJsonContext.Default.ErrorResponse, statusCode: 400);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ChamberLaunchRejected", ex.Message));
             }
         });
 
@@ -108,7 +109,7 @@ public static partial class NineLivesEndpoints
             var chamber = await store.GetChamberAsync(chamberId, ct);
             if (chamber is null)
             {
-                return Results.Json(new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+                return Refuse(StatusCodes.Status404NotFound, new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."));
             }
 
             if (chamber.Status == ChamberStatus.Quarantined)
@@ -125,16 +126,13 @@ public static partial class NineLivesEndpoints
                     detailsJson: SerializeDetails("reason", "Workspace is quarantined by an administrator."),
                     ct: ct);
 
-                return Results.Json(
-                    new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator ({chamber.QuarantineReason ?? "containment hold"})."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status423Locked);
+                return Refuse(StatusCodes.Status423Locked, new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator ({chamber.QuarantineReason ?? "containment hold"})."));
             }
 
             // One that has expired is ended within a minute
             if (chamber.Status != ChamberStatus.Running || chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
             {
-                return Results.Json(new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404);
+                return Refuse(StatusCodes.Status404NotFound, new ErrorResponse("ChamberUnavailable", "Chamber does not exist or is no longer running."));
             }
 
             var tokenExpiry = DateTimeOffset.UtcNow.AddMinutes(5);
@@ -189,7 +187,7 @@ public static partial class NineLivesEndpoints
 
             var burned = await orchestrator.BurnChamberAsync(chamberId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
             return burned is null
-                ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."))
                 : Results.Ok(burned.WithoutAccessUrl());
         });
 
@@ -217,15 +215,12 @@ public static partial class NineLivesEndpoints
                     ct);
 
                 return quarantined is null
-                    ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                    ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."))
                     : Results.Ok(quarantined.WithoutAccessUrl());
             }
             catch (InvalidOperationException ex)
             {
-                return Results.Json(
-                    new ErrorResponse("InvalidChamberState", ex.Message),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status409Conflict);
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("InvalidChamberState", ex.Message));
             }
         });
 
@@ -252,15 +247,12 @@ public static partial class NineLivesEndpoints
                     ct);
 
                 return released is null
-                    ? Results.Json(new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."), NineLivesJsonContext.Default.ErrorResponse, statusCode: 404)
+                    ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."))
                     : Results.Ok(released.WithoutAccessUrl());
             }
             catch (InvalidOperationException ex)
             {
-                return Results.Json(
-                    new ErrorResponse("InvalidChamberState", ex.Message),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status409Conflict);
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("InvalidChamberState", ex.Message));
             }
         });
     }
@@ -303,10 +295,7 @@ public static partial class NineLivesEndpoints
         var chamber = await store.GetChamberAsync(chamberId, ct);
         if (chamber is null)
         {
-            return Results.Json(
-                new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status404NotFound);
+            return Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."));
         }
 
         if (chamber.Status == ChamberStatus.Quarantined)
@@ -315,18 +304,12 @@ public static partial class NineLivesEndpoints
                 http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
                 "Workspace is quarantined by an administrator.");
 
-            return Results.Json(
-                new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status403Forbidden);
+            return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("ChamberQuarantined", $"Workspace '{chamber.ChamberId}' is quarantined by an administrator."));
         }
 
         if (chamber.Status != ChamberStatus.Running || chamber.ExpiresAtUtc <= DateTimeOffset.UtcNow)
         {
-            return Results.Json(
-                new ErrorResponse("ChamberUnavailable", "Chamber is not running or has expired."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status403Forbidden);
+            return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("ChamberUnavailable", "Chamber is not running or has expired."));
         }
 
         var secOpts = securityOptions.Value;
@@ -400,20 +383,14 @@ public static partial class NineLivesEndpoints
                 http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
                 $"Insufficient role '{principal.PrimaryRole}' for detonation chamber access.");
 
-            return Results.Json(
-                new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. DetonationOperator or PlatformAdmin required."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status403Forbidden);
+            return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. DetonationOperator or PlatformAdmin required."));
         }
 
         await AuditOpenEndpointAsync(
             http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
             "Valid chamber access token or DetonationOperator session required.");
 
-        return Results.Json(
-            new ErrorResponse("Unauthorized", "Valid chamber access token or DetonationOperator session required."),
-            NineLivesJsonContext.Default.ErrorResponse,
-            statusCode: StatusCodes.Status401Unauthorized);
+        return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Valid chamber access token or DetonationOperator session required."));
     }
 
     /// <summary>Neko asks for a name and a password. It takes both from the address, and then takes them out of it.</summary>

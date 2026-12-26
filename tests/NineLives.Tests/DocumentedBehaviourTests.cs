@@ -137,6 +137,57 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((expected, expected), (entered.Verdict, incident!.Case.Verdict));
     }
 
+    /// <summary>A name that is ignored can be the one that protects something, or that selects a few cases instead of all.</summary>
+    [Theory]
+    [InlineData("PATCH", "/api/v1/cases/CASE-1", """{"assignedTo":"bo@contoso.example","expectedActivityCont":0}""", "There is no field 'expectedActivityCont'.")]
+    [InlineData("PATCH", "/api/v1/cases/CASE-1", """{"status":"Finished"}""", "The field 'status' does not accept this value.")]
+    [InlineData("PATCH", "/api/v1/cases/CASE-1", "{\"comment\":\n\"a\" b}", "The JSON is not valid at line 2, character 5.")]
+    [InlineData("POST", "/api/v1/artifacts/analyze", """{"fileName":"a.txt","contentBase64":"YQ==","runPhishingInspecton":false}""", "There is no field 'runPhishingInspecton'.")]
+    [InlineData("POST", "/api/v1/artifacts/analyze?caseId=CASE-1", """{"fileName":"a.txt","contentBase64":"YQ=="}""", "With a JSON body, everything belongs into the body")]
+    [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entites":[]}""", "There is no field 'entites'.")]
+    [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entities":[{"kind":"Url","properties":{"url":"https://a.example"}}]}""", "There is no field 'properties'.")]
+    [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","browserProfile":"Safari"}""", "The field 'browserProfile' does not accept this value.")]
+    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedWithinHours, classification, limit, offset, q, sort, status, verdict.")]
+    [InlineData("GET", "/api/v1/cases/export.csv?severity=High", null, "There is no parameter 'severity'")]
+    [InlineData("GET", "/api/v1/cases/queue?limit=ten", null, "The parameter 'limit' does not accept this value.")]
+    [InlineData("GET", "/api/v1/cases/people?q=a", null, "There is no parameter 'q' at this address. It has none.")]
+    public async Task NameThatDoesNotExist_IsRefused(string method, string address, string? body, string message)
+    {
+        using var factory = new ApiFactory();
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        using var request = new HttpRequestMessage(new HttpMethod(method), address) { Content = body is null ? null : new StringContent(body, Encoding.UTF8, "application/json") };
+
+        using var answer = await soar.SendAsync(request);
+        var error = await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+
+        Assert.Equal(HttpStatusCode.BadRequest, answer.StatusCode);
+        Assert.StartsWith(message, error!.Message, StringComparison.Ordinal);
+        Assert.NotNull(error.CorrelationId);
+    }
+
+    /// <summary>Whoever reports a problem can quote the ID for each kind of refusal.</summary>
+    [Theory]
+    [InlineData("/api/v1/cases/NOPE", true, HttpStatusCode.NotFound, "NotFound")]
+    [InlineData("/api/v1/rbac/matrix", true, HttpStatusCode.Forbidden, "Forbidden")]
+    [InlineData("/api/v1/cases", false, HttpStatusCode.Unauthorized, "Unauthorized")]
+    [InlineData("/api/v1/cases/queue?verdict=Nice", true, HttpStatusCode.BadRequest, "ValidationError")]
+    public async Task EveryRefusal_HasACodeAndACorrelationId(string address, bool signsIn, HttpStatusCode status, string code)
+    {
+        using var factory = new ApiFactory();
+        using var soar = factory.CreateClient();
+        if (signsIn)
+        {
+            soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        }
+
+        using var answer = await soar.GetAsync(address);
+        var error = await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+
+        Assert.Equal((status, code), (answer.StatusCode, error!.Error));
+        Assert.False(string.IsNullOrEmpty(error.CorrelationId));
+    }
+
     /// <summary>Whoever reads the closed case later has to know which verdict the analyst agreed with.</summary>
     [Fact]
     public async Task EvidenceForAClosedCase_DoesNotChangeWhatTheAnalystHadSeen()

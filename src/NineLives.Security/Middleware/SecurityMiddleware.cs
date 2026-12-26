@@ -154,7 +154,7 @@ public sealed class SlidingWindowRateLimiterMiddleware
             SecurityLogMessages.RateLimitExceeded(_logger, Redactor.Sanitize(partitionKey), limit, retryAfter);
 
             var payload = new ErrorResponse(
-                Error: "rate_limit_exceeded",
+                Error: "RateLimitExceeded",
                 Message: $"Rate limit of {limit} requests per minute exceeded. Retry after {retryAfter} seconds.",
                 CorrelationId: context.TraceIdentifier);
 

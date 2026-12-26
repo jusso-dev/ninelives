@@ -51,6 +51,7 @@ public sealed record CaseActivity(
 /// How many timeline entries the caller has seen. When someone else has added one since, the change is refused, so
 /// one analyst cannot unknowingly take or reopen a case that a colleague is working on.
 /// </param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record UpdateCaseRequest(
     CaseStatus? Status = null,
     string? AssignedTo = null,
@@ -170,8 +171,10 @@ public sealed record SameEmailCase(string CaseId, string? Reporter, ThreatVerdic
 
 /// <summary>Closes other reports of the same email with the same finding.</summary>
 /// <param name="Cases">Those that the analyst has seen in the list, each with the activity count that it had there.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CloseSameEmailRequest(CaseClassification? Classification, string Comment, IReadOnlyList<SeenCase?> Cases);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SeenCase(string CaseId, int ActivityCount);
 
 /// <param name="Left">Those that are still open, because somebody has changed them or they do not look the same any more.</param>

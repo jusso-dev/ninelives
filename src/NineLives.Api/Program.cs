@@ -243,6 +243,7 @@ app.UseMiddleware<NineLivesAuthMiddleware>();
 app.UseMiddleware<CsrfOriginValidationMiddleware>();
 app.UseMiddleware<SlidingWindowRateLimiterMiddleware>();
 app.UseMiddleware<RequestBodyLimitMiddleware>();
+app.Use(KnownParameters.CheckAsync);
 
 // Serve embedded SOC Analyst Command Console static files
 app.UseDefaultFiles();

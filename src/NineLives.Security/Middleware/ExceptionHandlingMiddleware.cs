@@ -79,7 +79,14 @@ public sealed class ExceptionHandlingMiddleware
                 error = "InvalidRequest";
                 message = statusCode == StatusCodes.Status413PayloadTooLarge
                     ? "Request body is too large."
+                    : badRequest.InnerException is JsonException json ? InvalidRequestException.From(json).Message
                     : "The request body or parameters could not be read.";
+                break;
+
+            case InvalidRequestException:
+                statusCode = StatusCodes.Status400BadRequest;
+                error = "InvalidRequest";
+                message = exception.Message;
                 break;
 
             case UpstreamServiceException:

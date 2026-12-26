@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
@@ -31,6 +32,48 @@ public sealed partial class DocumentationTests
 
         Assert.InRange(settings.Count, 80, 200);
         Assert.DoesNotContain(settings, name => !Regex.IsMatch(reference, $"(?<![A-Za-z]){name}(?![A-Za-z])"));
+    }
+
+    /// <summary>A client decides by the code whether to try again.</summary>
+    [Fact]
+    public void EveryErrorCode_IsInTheReference()
+    {
+        var reference = Read("docs-site/reference/api.md");
+        var codes = SourceFiles().SelectMany(file => ErrorCode().Matches(File.ReadAllText(file))).Select(m => m.Groups[1].Value).Distinct().ToList();
+
+        Assert.InRange(codes.Count, 20, 60);
+        Assert.DoesNotContain(codes, code => !reference.Contains($"`{code}`", StringComparison.Ordinal));
+    }
+
+    [GeneratedRegex("(?:new ErrorResponse\\(|Error: |error = |Status\\d{3}\\w+ => \\()\"([A-Z][A-Za-z]+)\"")]
+    private static partial Regex ErrorCode();
+
+    private static IEnumerable<string> SourceFiles() => Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
+        .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
+
+    /// <summary>NineLives refuses a field that it does not know, so a playbook with one would fail for every incident.</summary>
+    [Theory]
+    [InlineData("NineLives-AutoTriage-Phishing.json")]
+    [InlineData("NineLives-Malware-Detonation.json")]
+    public void Playbook_SendsOnlyFieldsThatExist(string template)
+    {
+        using var document = JsonDocument.Parse(Read($"deploy/sentinel/{template}"));
+        var objects = Objects(document.RootElement).Select(o => o.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal)).ToList();
+        var payloads = objects.Where(o => o.Contains("incidentId")).ToList();
+        var entities = objects.Where(o => o.Contains("kind") && o.Contains("value")).ToList();
+
+        Assert.NotEmpty(payloads);
+        Assert.NotEmpty(entities);
+        Assert.All(payloads, names => Assert.Subset(NamesOf(NineLivesJsonContext.Default.SentinelIncidentWebhookPayload), names));
+        Assert.All(entities, names => Assert.Subset(NamesOf(NineLivesJsonContext.Default.SentinelEntityDto), names));
+
+        static HashSet<string> NamesOf(JsonTypeInfo type) => type.Properties.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        static IEnumerable<JsonElement> Objects(JsonElement element) => element.ValueKind switch
+        {
+            JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Objects(p.Value)).Prepend(element),
+            JsonValueKind.Array => element.EnumerateArray().SelectMany(Objects),
+            _ => []
+        };
     }
 
     /// <summary>An auditor writes a check of the ledger from this example.</summary>
@@ -70,9 +113,7 @@ public sealed partial class DocumentationTests
     public void EveryActionOfTheLedger_IsInTheCatalogue()
     {
         var catalogue = Read("docs-site/actions/audit-and-compliance.md");
-        var actions = Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
-            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .SelectMany(file => ActionName().Matches(File.ReadAllText(file))).Select(m => m.Groups[1].Value).Distinct().ToList();
+        var actions = SourceFiles().SelectMany(file => ActionName().Matches(File.ReadAllText(file))).Select(m => m.Groups[1].Value).Distinct().ToList();
 
         Assert.InRange(actions.Count, 25, 100);
         Assert.DoesNotContain(actions, action => !catalogue.Contains($"`{action}`", StringComparison.Ordinal));

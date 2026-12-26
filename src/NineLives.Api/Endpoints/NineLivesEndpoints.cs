@@ -75,10 +75,7 @@ public static partial class NineLivesEndpoints
             var verification = await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct);
             if (!verification.IsValid)
             {
-                return Results.Json(
-                    new ErrorResponse("AuditChainCompromised", verification.FailureReason ?? "Audit ledger integrity check failed."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
+                return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("AuditChainCompromised", verification.FailureReason ?? "Audit ledger integrity check failed."));
             }
 
             return Results.Ok(verification);
@@ -163,10 +160,7 @@ public static partial class NineLivesEndpoints
             var principal = http.GetPrincipal();
             if (principal is null)
             {
-                return Results.Json(
-                    new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status401Unauthorized);
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."));
             }
 
             var response = new RbacMeResponse(
@@ -203,10 +197,7 @@ public static partial class NineLivesEndpoints
         });
     }
 
-    private static IResult CaseNotFound(string caseId) => Results.Json(
-        new ErrorResponse("NotFound", $"Case '{caseId}' not found."),
-        NineLivesJsonContext.Default.ErrorResponse,
-        statusCode: StatusCodes.Status404NotFound);
+    private static IResult CaseNotFound(string caseId) => Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."));
 
     private static bool RequirePermission(
         HttpContext http,
@@ -222,20 +213,14 @@ public static partial class NineLivesEndpoints
                 AuditRefusal(http, "auth.api_key.rejected", "ApiKey", requiredPermission, "The API key is not known.");
             }
 
-            errorResult = Results.Json(
-                new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status401Unauthorized);
+            errorResult = Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "Authentication required via Enterprise SAML 2.0 SSO, session token, or scoped API key."));
             return true;
         }
 
         if (!principal.HasPermission(requiredPermission))
         {
             AuditRefusal(http, "auth.permission.denied", principal.AuthMethod, requiredPermission, $"The role does not have this permission: {http.Request.Method} {Redactor.Sanitize(http.Request.Path.Value)}");
-            errorResult = Results.Json(
-                new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status403Forbidden);
+            errorResult = Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."));
             return true;
         }
 
@@ -304,6 +289,17 @@ public static partial class NineLivesEndpoints
             resourceId: resourceId,
             outcome: outcome,
             detailsJson: SerializeDetails("reason", AuditFloodGuard.Describe(reason, attempt)));
+    }
+
+    /// <summary>Every refusal has the same body, with the ID under which the log has the request.</summary>
+    private static Refusal Refuse(int statusCode, ErrorResponse error) => new(statusCode, error);
+
+    private sealed class Refusal(int statusCode, ErrorResponse error) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext) => Results.Json(
+            error with { CorrelationId = error.CorrelationId ?? httpContext.TraceIdentifier },
+            NineLivesJsonContext.Default.ErrorResponse,
+            statusCode: statusCode).ExecuteAsync(httpContext);
     }
 
     private static string SerializeDetails(params string[] kvPairs)

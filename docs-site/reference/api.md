@@ -10,9 +10,24 @@ Every endpoint is documented below along with its exact required permission, all
 
 ::: info Errors & Limits
 - Every error has the body `{ error, message, correlationId, caseId? }`. `error` is stable, `message` is for people. `caseId` names a case that was stored before something failed, so that you do not create it again.
+- **A field or parameter that does not exist is refused** with `400`, and the message names it. Otherwise a misspelt `expectedActivityCount` would protect nothing, and a misspelt filter would select every case.
 - Every endpoint can answer `400` (a parameter or body that cannot be read), `413` (more than 8 MB, or 1 MB without credentials; samples have their own limit), `415` (a body that is not JSON) and `429`. After `429`, wait for the seconds in `Retry-After`. `X-RateLimit-Limit` and `X-RateLimit-Remaining` are in every answer.
 - `502` means that Kasm or Cyberbro could not be reached.
 :::
+
+| `error` | Status | What a client can do |
+| :--- | :--- | :--- |
+| `InvalidRequest`, `ValidationError`, `InvalidPayload`, `UnsupportedMediaType`, `MethodNotAllowed`, `InvalidPath` | `400`, `405`, `413`, `415` | Correct the request. The message says what is wrong with it. |
+| `PolicyViolation`, `ChamberLaunchRejected` | `400` | Nothing. The rules do not allow it, for example an address inside a network. |
+| `Unauthorized`, `Forbidden`, `CsrfValidationFailed`, `SamlValidationFailed` | `401`, `403` | Sign in, or ask for the role that the message names. |
+| `NotFound`, `ChamberUnavailable` | `404` | The case or chamber does not exist, or no longer. |
+| `CaseChanged`, `InvalidChamberState` | `409` | Read the case or chamber again and decide anew. |
+| `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
+| `RateLimitExceeded`, `Busy` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
+| `DefenderNotConfigured`, `SamlNotConfigured`, `ThreatIntelUnavailable` | `409`, `503` | Ask the operator. The function is switched off or not set up. |
+| `UpstreamUnavailable` | `502` | Repeat it later. |
+| `AuditChainCompromised` | `503` | Only from `/readyz`. See the [runbook](/getting-started/operations#the-audit-chain-is-broken). |
+| `InternalError`, `RequestFailed` | `500` | Report it with the `correlationId`, which is also in the log. |
 
 ## Health, Readiness & Observability
 

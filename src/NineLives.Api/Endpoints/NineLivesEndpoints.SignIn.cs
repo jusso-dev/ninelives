@@ -74,18 +74,12 @@ public static partial class NineLivesEndpoints
             var secOpts = securityOptions.Value;
             if (!secOpts.EnableDevBootstrapAuth)
             {
-                return Results.Json(
-                    new ErrorResponse("Forbidden", "Developer bootstrap authentication is disabled in this environment."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status403Forbidden);
+                return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", "Developer bootstrap authentication is disabled in this environment."));
             }
 
             if (string.IsNullOrWhiteSpace(request.Email))
             {
-                return Results.Json(
-                    new ErrorResponse("ValidationError", "Email is required."),
-                    NineLivesJsonContext.Default.ErrorResponse,
-                    statusCode: StatusCodes.Status400BadRequest);
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Email is required."));
             }
 
             var roles = request.Roles is { Count: > 0 }
@@ -269,10 +263,7 @@ public static partial class NineLivesEndpoints
         var opts = samlOptions.Value;
         if (!opts.Enabled || string.IsNullOrWhiteSpace(opts.IdpSsoUrl))
         {
-            return Results.Json(
-                new ErrorResponse("SamlNotConfigured", "SAML 2.0 SSO IdP endpoint (Saml2:IdpSsoUrl) is not configured."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("SamlNotConfigured", "SAML 2.0 SSO IdP endpoint (Saml2:IdpSsoUrl) is not configured."));
         }
 
         var safeRelayState = IsSafeRelativePath(relayState) ? relayState : "/";
@@ -301,18 +292,12 @@ public static partial class NineLivesEndpoints
     {
         if (!samlOptions.Value.Enabled)
         {
-            return Results.Json(
-                new ErrorResponse("SamlNotConfigured", "SAML 2.0 sign-in is switched off (Saml2:Enabled)."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("SamlNotConfigured", "SAML 2.0 sign-in is switched off (Saml2:Enabled)."));
         }
 
         if (!http.Request.HasFormContentType)
         {
-            return Results.Json(
-                new ErrorResponse("InvalidRequest", "SAML ACS requires application/x-www-form-urlencoded POST."),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status400BadRequest);
+            return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("InvalidRequest", "SAML ACS requires application/x-www-form-urlencoded POST."));
         }
 
         var form = await ReadFormAsync(http, ct);
@@ -406,10 +391,7 @@ public static partial class NineLivesEndpoints
     {
         if (!http.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
         {
-            return Results.Json(
-                new ErrorResponse("SamlValidationFailed", reason),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status401Unauthorized);
+            return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SamlValidationFailed", reason));
         }
 
         var page = $"""

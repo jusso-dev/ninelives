@@ -3,6 +3,7 @@ using NineLives.Core.Serialization;
 
 namespace NineLives.Core.Models;
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateCaseRequest(
     string Title,
     string? RawInput,
@@ -14,6 +15,7 @@ public sealed record CreateCaseRequest(
     NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
     int? ChamberTtlMinutes = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LaunchChamberRequest(
     string CaseId,
     string? TargetUrl,
@@ -21,13 +23,16 @@ public sealed record LaunchChamberRequest(
     NekoBrowserProfile BrowserProfile = NekoBrowserProfile.Firefox,
     int? TtlMinutes = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record BurnChamberRequest(
     string? Reason);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record QuarantineChamberRequest(
     string? Reason = null,
     bool TerminateUpstreamSession = false);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ReleaseChamberRequest(
     string? Reason = null);
 
@@ -36,24 +41,29 @@ public sealed record DefenderBlockOptionsResponse(
     int MaxIndicators,
     IReadOnlyList<DefenderBlockOption> Indicators);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DefenderBlockRequest(
     IReadOnlyList<string> Indicators,
     string Reason);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DefenderUnblockRequest(
     IReadOnlyList<string> Indicators,
     string Reason);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InspectUrlRequest(
     string Url,
     string? CaseId = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EnrichIocsRequest(
     string RawText,
     string? CaseId = null,
     IReadOnlyList<string>? Engines = null);
 
 /// <param name="Content">Sent as Base64. Decoded while the request is read, because the text of a large file would take twice its size again.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AnalyzeSampleRequest(
     string FileName,
     [property: JsonPropertyName("contentBase64"), JsonConverter(typeof(Base64ContentConverter))] byte[] Content,
@@ -68,11 +78,13 @@ public sealed record AnalyzedSample(
     bool RunCyberbroHashLookup,
     bool RunPhishingInspection);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SentinelEntityDto(
     string Kind,
     string Value,
     string? AdditionalData = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SentinelIncidentWebhookPayload(
     string IncidentId,
     int? IncidentNumber,
@@ -174,6 +186,7 @@ public sealed record RbacMatrixResponse(
     IReadOnlyList<RbacRoleDefinition> Roles,
     IReadOnlyDictionary<string, string> GroupToRoleMap);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DevLoginRequest(
     string Email,
     string? DisplayName,

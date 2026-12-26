@@ -168,10 +168,7 @@ public static partial class NineLivesEndpoints
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return Results.Json(
-                new ErrorResponse("ThreatIntelUnavailable", $"Unable to reach internal threat intel service: {Redactor.Sanitize(ex.Message)}"),
-                NineLivesJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status502BadGateway);
+            return Refuse(StatusCodes.Status502BadGateway, new ErrorResponse("ThreatIntelUnavailable", $"Unable to reach internal threat intel service: {Redactor.Sanitize(ex.Message)}"));
         }
     }
 }
