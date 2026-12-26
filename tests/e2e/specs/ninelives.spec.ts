@@ -22,6 +22,17 @@ const openWorkspace = async (page: Page, section: Workspace) => {
   await expect(page.locator(`#${section}`)).toBeVisible();
 };
 
+const signOut = async (page: Page) => {
+  await page.getByTestId('auth-pill').click();
+  await page.getByTestId('logout-btn').click();
+};
+
+const expectRoles = async (page: Page, ...roles: string[]) => {
+  await page.getByTestId('auth-pill').click();
+  for (const role of roles) await expect(page.locator('#popoverRoles')).toContainText(role);
+  await page.keyboard.press('Escape');
+};
+
 test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', () => {
   test('Journey 1 — Zero-Leak Unauthenticated Gate', async ({ page }) => {
     const consoleErrors: string[] = [];
@@ -152,7 +163,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('auth-gate')).not.toBeVisible();
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('auth-pill')).toContainText('viewer.entra@contoso.com');
-    await expect(page.getByTestId('auth-pill')).toContainText('SocViewer');
+    await expectRoles(page, 'SocViewer');
 
     // Verify SAML session uses configured SessionTtlMinutes (not clamped to short SAML Conditions/@NotOnOrAfter)
     const cookies = await page.context().cookies();
@@ -342,7 +353,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(login.acsStatus).toBe(302);
 
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
-    await expect(page.getByTestId('auth-pill')).toContainText('DetonationOperator');
+    await expectRoles(page, 'DetonationOperator');
     await expect(page.locator('#navItemRbac')).toBeHidden();
     await openWorkspace(page, 'chambersCard');
 
@@ -465,23 +476,22 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('auth-pill')).toContainText('admin.entra@contoso.com');
-    await expect(page.getByTestId('auth-pill')).toContainText('SocAnalyst');
-    await expect(page.getByTestId('auth-pill')).toContainText('PlatformAdmin');
+    await expectRoles(page, 'SocAnalyst', 'PlatformAdmin');
 
     // RBAC Governance Matrix must be visible with all 5 NineLives roles, Entra App Role values & mapped groups summary
     await openWorkspace(page, 'rbacCard');
-    const rbacMatrixBody = page.getByTestId('rbac-matrix-body');
-    await expect(rbacMatrixBody).toBeVisible();
+    const rbacMatrix = page.locator('.matrix-table');
+    await expect(rbacMatrix).toBeVisible();
 
     for (const role of ['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']) {
-      await expect(rbacMatrixBody, `RBAC matrix must list role ${role}`).toContainText(role);
-      await expect(rbacMatrixBody, `RBAC matrix must list Entra App Role NineLives.${role}`).toContainText(
+      await expect(rbacMatrix, `RBAC matrix must list role ${role}`).toContainText(role);
+      await expect(rbacMatrix, `RBAC matrix must list Entra App Role NineLives.${role}`).toContainText(
         `NineLives.${role}`
       );
     }
 
-    await expect(page.locator('#rbacMetaSummary')).toContainText('RequireMappedRole: true');
-    await expect(page.locator('#rbacMetaSummary')).toContainText('Mapped Groups: 4');
+    await expect(page.locator('#rbacMetaSummary')).toContainText('People without a mapped role cannot sign in.');
+    await expect(page.locator('#rbacMetaSummary')).toContainText('4 groups of Entra ID are mapped to a role.');
 
     const matrixResp = await page.request.get('/api/v1/rbac/matrix', {
       headers: { 'X-Requested-With': 'NineLives' }
@@ -502,8 +512,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // Click Verify Chain and confirm chain-pill displays Verified
     await openWorkspace(page, 'auditCard');
     await page.getByTestId('verify-audit-btn').click();
-    await expect(page.getByTestId('chain-pill')).toBeVisible();
-    await expect(page.getByTestId('chain-pill')).toContainText('Audit Chain: Verified');
+    await expect(page.locator('#auditHealthNote')).toContainText(/All \d+ entries are intact/);
+    await expect(page.getByTestId('chain-pill')).toBeHidden();
 
     // Verify CEF audit export returns 200 with ArcSight/Sentinel CEF v0 header
     const cefResp = await page.request.get('/api/v1/audit/export/cef', {
@@ -518,7 +528,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(file.suggestedFilename()).toMatch(/^ninelives-audit-\d{8}-\d{6}\.cef$/);
 
     // Sign Out must immediately lock out the UI and invalidate API access
-    await page.getByTestId('logout-btn').click();
+    await signOut(page);
     await expect(page.getByTestId('soc-workspace')).not.toBeVisible();
     await expect(page.getByTestId('auth-gate')).toBeVisible();
 
@@ -591,7 +601,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(login.acsStatus).toBe(302);
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('cases-body')).toContainText(incidentTitle);
-    await expect(page.getByTestId('cases-body')).toContainText('MicrosoftSentinel');
+    await expect(page.getByTestId('cases-body')).toContainText('Microsoft Sentinel');
 
     // 4. TM-04 CSRF Defense: cookie-authenticated POST without X-Requested-With and with cross-origin Origin MUST return 403
     const csrfResp = await page.request.post('/api/v1/cases', {
@@ -672,7 +682,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(viewerCyberbro.status(), 'SocViewer /cyberbro must return 403').toBe(403);
 
     // 3. Sign in as SocAnalyst and walk through the Interactive Guided Demo -> Live Preview iframe
-    await page.getByTestId('logout-btn').click();
+    await signOut(page);
     await expect(page.getByTestId('auth-gate')).toBeVisible();
 
     const analystLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
@@ -777,7 +787,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.selectOption('#auditOutcomeFilter', 'Success');
     await expect(page.getByTestId('audit-body')).toContainText('Success');
     await page.getByTestId('audit-body').locator('tr').first().click();
-    await expect(page.getByTestId('audit-body')).toContainText('Previous Hash');
+    await expect(page.getByTestId('audit-body')).toContainText('Previous hash');
 
     // The search covers the whole ledger, and details open without a mouse
     await page.selectOption('#auditOutcomeFilter', 'all');
@@ -787,7 +797,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const details = page.getByRole('button', { name: /Details of entry \d+/ });
     await details.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('audit-body')).toContainText('isNativeAot');
+    await expect(page.getByTestId('audit-body')).toContainText('Is native aot');
     await expect(details).toBeFocused();
     await expect(details).toHaveAttribute('aria-expanded', 'true');
     await page.fill('#auditFilter', 'no such entry');
@@ -834,7 +844,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(opQuarantineResp.status()).toBe(403);
 
     // 2. Sign out and sign in as PlatformAdmin
-    await page.getByTestId('logout-btn').click();
+    await signOut(page);
     const adminLogin = await loginViaSamlPost(page, E2E_BASE_URL, {
       email: 'admin.quarantine@contoso.com',
       displayName: 'Admin Quarantine Controller',
@@ -1279,7 +1289,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await drawer.getByTestId('drawer-tab-evidence').click();
     await expect(page.getByTestId('case-drawer-verdict')).toContainText('Malicious');
     await expect(drawer).toContainText('"PayPal Support" <support@paypal.com>');
-    await drawer.getByText('Text of the Email').click();
+    await drawer.getByText('Text of the email').click();
     await expect(drawer.locator('.email-text-body')).toHaveText('hxxps://www[.]paypal[.]com/');
     await expect(drawer.getByRole('heading', { name: 'invoice.pdf.js (in report.eml)' })).toBeVisible();
     // A phishing address is never shown in a form that can be opened by accident
@@ -1313,7 +1323,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'casesCard');
     const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
     await expect(rows).toHaveCount(3);
-    await expect(rows.first()).toContainText('One of 3 open reports with this subject');
+    await expect(rows.first()).toContainText('3 open reports');
     await page.fill('#caseFilter', 'Ana <');
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Contains ana <ana@contoso[.]com>');
@@ -1496,8 +1506,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'auditCard');
     await page.fill('#auditFilter', 'chamber.burn');
     await expect(page.locator('#auditNotice')).toContainText('The ledger could not be refreshed');
-    await expect(page.locator('#kpiAuditStatus')).toHaveText('Not Checked');
-    await expect(page.locator('#chainPill')).toHaveText('Audit Chain: Not Checked');
+    await expect(page.locator('#kpiAuditStatus')).toHaveText('Not checked');
+    await expect(page.locator('#chainPill')).toHaveText('Audit ledger: not checked');
 
     // On a phone, the bar at the top only has room for what is wrong
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1511,7 +1521,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#chainPill')).toBeHidden();
     await page.route('**/healthz', (route) => route.fulfill({ status: 503, body: '' }));
     await page.reload();
-    await expect(page.locator('#chamberPill')).toHaveText('Health: Degraded');
+    await expect(page.locator('#chamberPill')).toHaveText('NineLives does not answer');
     await expect(page.locator('#chamberPill')).toBeVisible();
     await page.unroute('**/healthz');
     await page.setViewportSize({ width: 1440, height: 900 });
