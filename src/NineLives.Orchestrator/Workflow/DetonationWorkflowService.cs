@@ -12,7 +12,7 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Workflow;
 
-public sealed class DetonationWorkflowService : IDetonationWorkflowService
+public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
 {
     private const int MaxUrlsToInspect = 10;
     private const int MaxTitleLength = 500;
@@ -26,6 +26,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
     private readonly KeyedLocks _incidentLocks = new();
     private readonly KeyedLocks _writeBackLocks = new();
+
+    // Defender has one entry for an indicator, whichever case has asked for it, so cases must not change them side by side
+    private readonly SemaphoreSlim _blockLock = new(1, 1);
 
     private readonly IIocExtractor _iocExtractor;
     private readonly IPhishingInspector _phishingInspector;
@@ -660,7 +663,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
                             [.. current.Union(published).Except(withdrawn)],
                             current.Count > 0 ? c.SentinelSync!.IndicatorsExpireAtUtc
                                 : published.Count > 0 ? now + SentinelSyncState.IndicatorLifetime
-                                : null) { IndicatorNames = names.Count > 0 ? names : null }
+                                : null)
+                        { IndicatorNames = names.Count > 0 ? names : null }
                     };
                 },
                 CancellationToken.None).ConfigureAwait(false) ?? investigationCase;
@@ -732,6 +736,24 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
         string sourceIp,
         CancellationToken ct = default)
     {
+        await _blockLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await BlockCaseIndicatorsInTurnAsync(caseId, request, principal, sourceIp, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _blockLock.Release();
+        }
+    }
+
+    private async Task<InvestigationCase?> BlockCaseIndicatorsInTurnAsync(
+        string caseId,
+        DefenderBlockRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct)
+    {
         var investigationCase = await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false);
         if (investigationCase is null)
         {
@@ -779,6 +801,24 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
         AuthenticatedPrincipal principal,
         string sourceIp,
         CancellationToken ct = default)
+    {
+        await _blockLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await UnblockCaseIndicatorsInTurnAsync(caseId, request, principal, sourceIp, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _blockLock.Release();
+        }
+    }
+
+    private async Task<InvestigationCase?> UnblockCaseIndicatorsInTurnAsync(
+        string caseId,
+        DefenderUnblockRequest request,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct)
     {
         const int maxReasonLength = 500;
         if (await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is not { } investigationCase)
@@ -845,12 +885,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
 
     private async Task<string?> FindOtherCaseWithBlockAsync(string caseId, string indicator, DateTimeOffset now, CancellationToken ct)
     {
-        foreach (var related in (await _store.FindRelatedCasesAsync(caseId, [indicator], [], ct).ConfigureAwait(false)).Cases)
+        foreach (var candidate in await _store.FindCasesWithBlockAsync(indicator, now, ct).ConfigureAwait(false))
         {
-            if (await _store.GetCaseAsync(related.CaseId, ct).ConfigureAwait(false) is { DefenderBlocks: { } blocks } &&
+            if (candidate != caseId && await _store.GetCaseAsync(candidate, ct).ConfigureAwait(false) is { DefenderBlocks: { } blocks } &&
                 blocks.Any(b => b.IsActive(now) && IndicatorComparer.Instance.Equals(b.Value, indicator)))
             {
-                return related.CaseId;
+                return candidate;
             }
         }
 
@@ -874,6 +914,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService
             resourceId: caseId,
             outcome: outcome,
             detailsJson: JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString));
+
+    public void Dispose() => _blockLock.Dispose();
 
     /// <summary>Callers record this as activity, so that nobody closes the case without having seen the new evidence.</summary>
     private InvestigationCase WithEvidence(

@@ -747,6 +747,33 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await WriteCaseAsync(connection, transaction: null, investigationCase, ct).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<string>> FindCasesWithBlockAsync(string indicator, DateTimeOffset now, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT DISTINCT c.case_id FROM case_values v JOIN cases c ON c.case_id = v.case_id
+            WHERE v.value = lower($indicator) AND v.kind = {CaseIndex.Indicator} AND EXISTS (SELECT 1 FROM {ActiveBlockSql("c", "$now")} AND lower(json_extract(b.value, '$.value')) = lower($indicator));
+            """;
+        command.Parameters.AddWithValue("$indicator", indicator);
+        command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        var cases = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            cases.Add(reader.GetString(0));
+        }
+
+        return cases;
+    }
+
+    /// <summary>The blocks of a case that still have an effect in Defender, called "b".</summary>
+    private static string ActiveBlockSql(string cases, string now) => $"""
+        json_each({cases}.payload_json, '$.defenderBlocks') b
+        WHERE json_extract(b.value, '$.succeeded') AND json_extract(b.value, '$.removedAtUtc') IS NULL AND julianday(json_extract(b.value, '$.expiresAtUtc')) > julianday({now})
+        """;
+
     public async Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default)
     {
         // The write is not cancelled half-way
@@ -783,8 +810,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                             SELECT case_id FROM cases
                             WHERE updated_at_utc < $before AND json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Closed)}'
                               AND NOT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql}))
-                              AND NOT EXISTS (SELECT 1 FROM json_each(payload_json, '$.defenderBlocks') b
-                                  WHERE json_extract(b.value, '$.succeeded') AND json_extract(b.value, '$.removedAtUtc') IS NULL AND julianday(json_extract(b.value, '$.expiresAtUtc')) > julianday('now'))
+                              AND NOT EXISTS (SELECT 1 FROM {ActiveBlockSql("cases", "'now'")})
                             ORDER BY updated_at_utc LIMIT $limit)
                         RETURNING case_id;
                         """).ConfigureAwait(false);

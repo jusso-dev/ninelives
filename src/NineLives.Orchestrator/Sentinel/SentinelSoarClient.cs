@@ -256,7 +256,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 ThreatIndicatorsPushed: published.Count,
                 Message: message,
                 PublishedIndicators: published,
-                ThreatIndicatorsFailed: failed) { IndicatorNames = names, WithdrawnIndicators = withdrawn };
+                ThreatIndicatorsFailed: failed)
+            { IndicatorNames = names, WithdrawnIndicators = withdrawn };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -275,7 +276,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 CommentPosted: commentPosted,
                 ThreatIndicatorsPushed: published.Count,
                 Message: $"Sentinel write-back failed: {ex.Message}",
-                PublishedIndicators: published) { IndicatorNames = names, WithdrawnIndicators = withdrawn };
+                PublishedIndicators: published)
+            { IndicatorNames = names, WithdrawnIndicators = withdrawn };
         }
     }
 

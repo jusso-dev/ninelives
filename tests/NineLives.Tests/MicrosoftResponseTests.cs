@@ -351,6 +351,35 @@ public sealed class MicrosoftResponseTests
         Assert.Equal(["Failed", "Success", "Success"], audit!.Entries.Where(e => e.Action == "defender.indicator.unblock").Select(e => e.Outcome).Order());
     }
 
+    /// <summary>In a campaign, many cases have the same link. Whoever ends a block has to find the one that needs it.</summary>
+    [Fact]
+    public async Task Unblock_FindsTheOtherCaseAmongMany()
+    {
+        const string link = "https://evil.example/login";
+        var microsoft = new FakeMicrosoft();
+        await using var factory = new ApiFactory(microsoft);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var first = await CreateCaseAsync(admin, link);
+        Assert.Equal(HttpStatusCode.OK, (await PostBlockAsync(admin, first, new DefenderBlockRequest([link], "phishing"))).StatusCode);
+        var last = string.Empty;
+        for (var i = 0; i < 25; i++)
+        {
+            last = await CreateCaseAsync(admin, link);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await PostBlockAsync(admin, last, new DefenderBlockRequest([link], "phishing"))).StatusCode);
+
+        Task<HttpResponseMessage> Unblock(string caseId) =>
+            admin.PostAsJsonAsync($"/api/v1/cases/{caseId}/defender/unblock", new DefenderUnblockRequest([link], "mistake"), NineLivesJsonContext.Default.DefenderUnblockRequest);
+        Assert.Equal(HttpStatusCode.OK, (await Unblock(last)).StatusCode);
+        Assert.Empty(microsoft.Deleted);
+
+        // Two people who end the last blocks at the same time must not each keep it for the other
+        Assert.Equal(HttpStatusCode.OK, (await PostBlockAsync(admin, last, new DefenderBlockRequest([link], "phishing"))).StatusCode);
+        await Task.WhenAll(Task.Run(() => Unblock(first)), Task.Run(() => Unblock(last)));
+        Assert.Single(microsoft.Deleted);
+    }
+
     [Fact]
     public async Task DefenderEndpoints_WhenDisabled_Return503()
     {

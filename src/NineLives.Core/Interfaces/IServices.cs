@@ -114,6 +114,9 @@ public interface IAuditAndCaseStore
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
 
+    /// <summary>All cases that can have an active block of the indicator in Defender. Their blocks have to be looked at, because the case of letters is ignored here.</summary>
+    Task<IReadOnlyList<string>> FindCasesWithBlockAsync(string indicator, DateTimeOffset now, CancellationToken ct = default);
+
     /// <summary>Deletes closed cases that nobody has changed since then, with their chambers, and records which ones. Returns how many it was.</summary>
     Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default);
 
