@@ -49,6 +49,11 @@ public static class StartupConfigurationValidator
             warnings.Add("Kasm:ApiKey and Kasm:ApiKeySecret are not set, so detonation chambers cannot be launched.");
         }
 
+        if (kasm is { Enabled: true, DryRunMode: false } && kasm.BaseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            warnings.Add("Kasm:BaseUrl begins with http, so the API key of Kasm, which can start and end every session, is sent without encryption.");
+        }
+
         if ((sentinel.Enabled || defender.Enabled) && !sentinel.UseManagedIdentity && (IsUnset(sentinel.TenantId) || IsUnset(sentinel.ClientId) || IsUnset(sentinel.ClientSecret)))
         {
             warnings.Add("Sentinel:TenantId, Sentinel:ClientId and Sentinel:ClientSecret are not all set, so Sentinel and Defender will refuse every request. Set them, or Sentinel:UseManagedIdentity.");

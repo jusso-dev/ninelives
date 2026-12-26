@@ -8,6 +8,8 @@ An existing database is read as it is. Going back to the version before was test
 
 ### Before you upgrade
 
+- **Read the pages on [architecture](docs-site/architecture/overview.md) and [threats](docs-site/architecture/threat-model.md) again.** They promised more than NineLives does with Kasm: Squid does not see the links that NineLives opens, and nothing limits what a Kasm session can reach until you close your network to its server.
+- **Behind a gateway or load balancer, set `TRUSTED_PROXY`** to its network. The ledger had its address for everybody.
 - **Look at your licence of Kasm.** Its Community Edition is for tests, non-profit organisations and non-commercial use. Earlier versions of this documentation recommended it for daily work without saying so. See [what it costs](docs-site/getting-started/quickstart.md#what-it-costs).
 - **The database must be on a local disk.** Earlier versions of the documentation recommended Azure Files, on which SQLite does not work. NineLives writes an error to its log when it finds its database on a network drive. Move it to a managed disk: make a backup, and restore it there.
 - **Set `DEFENDER_PROTECTED_DOMAIN` to your own domain, even without Defender.** The analysis now also uses it to notice sites, senders and links that imitate your organisation, and to tell your file servers from others. Hunts in Defender leave your own sites out; before, they found everybody who had opened one.

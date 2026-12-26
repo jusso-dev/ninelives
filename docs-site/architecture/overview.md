@@ -1,32 +1,94 @@
-# System & Azure Hosting Architecture
+# Architecture
 
-NineLives is delivered as a Docker Compose stack. It runs on a virtual machine in Azure or on a server of your own, with the same **six Zero-Trust boundaries (`TB-1` to `TB-6`)**:
-
-1. **Microsoft Azure Enterprise Hosting** (AKS or a virtual machine, Entra ID, Front Door / App Gateway WAF, Private Link, Key Vault, Azure Firewall, Kasm Workspaces CE / Isolated Detonation Subnet, Sentinel, Logic Apps, DCE/DCR).
-2. **Homelab / Self-Hosted Docker Compose Hosting** (Tailscale Serve `:8490` NineLives & `:8491` Kasm CE, BlakID Authentik SAML 2.0 IdP, Caddy 2 `forward_auth` edge, segmented `10.219.0.0/16` Docker bridge networks).
-
-## 1. Enterprise Microsoft Azure Hosting Architecture
+NineLives is one program with a database, and a few helpers around it. Everything except the disposable browsers runs on one server with Docker Compose.
 
 <ScreenshotFigure
-  src="/diagrams/azure-hosting-architecture.png"
-  alt="NineLives Enterprise Microsoft Azure Hosting Architecture Diagram"
-  title="Enterprise Microsoft Azure Hosting Architecture (TB-1 to TB-6)"
-  caption="Click to zoom. Vector SVG source is also bundled at /diagrams/azure-hosting-architecture.svg."
+  src="/diagrams/architecture.svg"
+  alt="Analysts reach NineLives through Caddy, and the disposable browsers directly on the server of Kasm. NineLives opens links itself, and asks threat intelligence through Cyberbro and Squid. Sentinel, Defender, Teams and the identity provider are outside."
+  title="What talks to what"
+  caption="The two grey areas are your servers. Everything else is outside."
 />
 
-### Azure Reference Components by Trust Boundary
+## The parts
 
-| Trust Boundary | Azure Services | Role & Security Controls |
+| Part | What it does | Who reaches it |
 | :--- | :--- | :--- |
-| **TB-1: Analysts & Identity** | **Microsoft Entra ID** | Enterprise SAML 2.0 IdP with Conditional Access, MFA, pinned X.509 signing certificates, and Security Group GUID / `NineLives.*` App Role → RBAC mapping. |
-| **TB-2: Ingress & WAF Edge** | **Azure Front Door Premium / App Gateway WAF v2** | TLS 1.3 termination, OWASP CRS 3.2 Prevention mode, chamber `forward_auth` token gate (`/api/v1/chambers/{id}/authorize`), HSTS/CSP enforcement, and `TrustedProxyCidrs` real IP propagation over Private Link. |
-| **TB-3: Control Plane (`10.219.1.0/24`)** | **AKS or a virtual machine**, **Managed Identity**, **Private ACR** | Runs `NineLives.Api` (~30 MB `.NET 11 Native AOT` chiseled non-root `UID 1654`, zero shell, zero JIT, `read_only: true`, `cap_drop: [ALL]`). |
-| **TB-4: Secrets, Data & CTI (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, an encrypted **managed disk** for SQLite, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, Kasm API credentials, SAML certs, and CTI API keys with zero public network access. Isolates Cyberbro from detonation chambers (`TM-02`). |
-| **TB-5: Isolated Detonation Subnet (`10.219.3.0/24`)** | **Kasm Workspaces CE (Primary)** or Legacy `m1k1o/neko`, **Azure Route Table (UDR)**, **Azure Firewall / Squid 6** | Provisions disposable Firefox, Chromium/Brave, and Tor Browser sessions via Kasm CE Developer API over KasmVNC with `PlatformAdmin` quarantine/release controls. NSGs deny east-west traffic; UDR `0.0.0.0/0` forces egress through Azure Firewall / Squid blocking RFC1918, `169.254.169.254` IMDS, Tailnet, and `10.219.0.0/16`. |
-| **TB-6: SOAR & SIEM Plane** | **Microsoft Sentinel**, **Azure Logic Apps**, **Azure Monitor (DCE/DCR)**, **Log Analytics** | Logic Apps call NineLives with a scoped API key from Key Vault. Other clients can sign with HMAC-SHA256 instead (`TM-05`). NineLives posts sanitised Markdown comments (`TM-06`), STIX 2.1 TI, and tamper-evident `NineLivesAudit_CL` logs. |
+| **Caddy** | Takes HTTPS connections and passes them on | Your analysts, Sentinel's playbooks and Prometheus |
+| **NineLives** | The console, the API and all checks. It keeps cases and the audit ledger in one SQLite file. | Only Caddy |
+| **Cyberbro** | Asks threat intelligence services. It has no sign-in of its own. | Only NineLives |
+| **Squid** | The way out for Cyberbro. It refuses private addresses and logs every request. | Cyberbro, and chambers of the older Neko backend |
+| **Kasm** | Runs the disposable browsers, on a server of its own | NineLives over its API, and your analysts for the screen of a browser |
+
+## Three things that people get wrong
+
+**NineLives opens links itself.** These requests go out directly, or through [your own proxy](/getting-started/operations#behind-an-outbound-proxy), and not through Squid. Before each request, also after a redirect, NineLives looks the name up and refuses private addresses.
+
+**Analysts talk to Kasm directly.** NineLives decides who gets the link to a session. After that, Kasm checks the link, and Caddy and NineLives do not see the connection any more.
+
+**Nothing in this stack limits what a Kasm session can reach.** The browser runs on the server of Kasm and reaches whatever that server reaches. [Close your network to it](/getting-started/operations#what-a-browser-session-can-reach) with a firewall.
+
+## The networks
+
+Each container only joins the networks that it needs. The names begin with `ninelives_`.
+
+| Network | Subnet | Who is in it | Way to the internet |
+| :--- | :--- | :--- | :--- |
+| `frontend_net` | `10.219.1.0/28` | Caddy, NineLives | Yes |
+| `internal_net` | `10.219.2.0/28` | NineLives, Cyberbro | No |
+| `cti_egress_net` | `10.219.4.0/28` | Cyberbro, Squid | Yes. Cyberbro is set to use Squid. |
+| `kasm_net` | `10.219.6.0/28` | NineLives, Kasm | Yes. Only with `docker-compose.kasm.yml`, for a trial on one server. |
+| `detonation_net` | `10.219.3.0/26` | Caddy, Squid, Neko chambers | Yes. Only used by the older backend. |
+| `docker_api_net` | `10.219.5.0/28` | NineLives, the proxy in front of Docker | No. Only used by the older backend. |
+
+`docker-compose.homelab.yml` differs: Cyberbro asks the services directly, Caddy speaks HTTP behind Tailscale, and NineLives calls Kasm without TLS inside a Docker network.
+
+## Behind a gateway or load balancer
+
+When an Azure Application Gateway, Front Door or a load balancer stands in front of Caddy, every request comes from its address. The ledger would name it for everybody, and the limit on requests without a sign-in would count all people together. Name its network in `.env`:
+
+```bash
+TRUSTED_PROXY=10.0.4.0/24
+```
+
+Caddy and NineLives then believe what this proxy says in `X-Forwarded-For`, and nobody else. Look at your own address in **Audit ledger** afterwards. The proxy must reach Caddy on port 443, and nothing else should.
+
+## Neko chambers
+
+The older backend starts browsers with Docker on the server of NineLives. It is only used when `KASM_ENABLED=false`.
+
+- **Whoever takes over NineLives can take over the server.** It has to create containers, which is as good as root. A proxy in front of Docker refuses everything else, such as running commands in other containers. Kasm does not need this.
+- Caddy asks NineLives about each request to a chamber.
+- A chamber is set to use Squid and cannot look up names itself. A program in it can ignore that and open connections of its own.
+
+### Production Linux Host Firewall Hardening (`DOCKER-USER`)
+
+These rules leave Squid as the only way from Neko chambers to other networks, and close the services of the host:
+
+```bash
+# Run as root after the stack has started, after a restart, and whenever Caddy or the egress proxy was created anew
+bridge="br-$(docker network inspect ninelives_detonation_net --format '{{slice .Id 0 12}}')"
+address() { docker inspect "$1" --format '{{(index .NetworkSettings.Networks "ninelives_detonation_net").IPAddress}}'; }
+
+# The services of the host itself, such as SSH
+iptables -I INPUT -i "$bridge" -m conntrack --ctstate NEW -j DROP
+
+# Each command puts its rule in front of the earlier ones, so the one that drops everything comes first here
+iptables -I DOCKER-USER -i "$bridge" ! -o "$bridge" -j DROP
+iptables -I DOCKER-USER -i "$bridge" -s "$(address ninelives-egress-proxy)" -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -s "$(address ninelives-caddy)" -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+```
+
+## In Azure
+
+Use a virtual machine with a managed disk and the production Compose stack, and a second one for Kasm in a subnet of its own. The repository has templates for the playbooks and the ledger in Sentinel, and none for machines, networks or firewalls.
+
+- **Secrets:** NineLives reads them from its environment and does not ask Key Vault. The [runbook](/getting-started/operations) has a script that fetches them at the start.
+- **Identity:** give the machine a managed identity for Sentinel and Defender, so there is no client secret that expires.
+- **Kasm:** its subnet needs the internet, and no way into your other networks or to `169.254.169.254`, which hands out the identity of the machine.
 
 ::: warning Not on Azure Container Apps
-NineLives keeps its data in SQLite, which [does not work on a network file system](https://www.sqlite.org/wal.html). The only storage of Azure Container Apps that outlives a restart is Azure Files. Use a virtual machine with the production Compose stack.
+NineLives keeps its data in SQLite, which [does not work on a network file system](https://www.sqlite.org/wal.html). The only storage of Azure Container Apps that outlives a restart is Azure Files.
 :::
 
 ::: details On AKS
@@ -40,46 +102,8 @@ This repository has no manifests for Kubernetes, and nobody has tested NineLives
 - **Cyberbro** has no authentication. A network policy has to let nobody but NineLives reach it.
 :::
 
-## 2. Segmented Docker Networks (`10.219.0.0/16`)
+## The program
 
-In Docker Compose / Homelab deployments, NineLives enforces strict Layer-3 network segmentation:
+NineLives is compiled to one native Linux program of about 30 MB with .NET 11, and the files of the console lie next to it. The image has no shell, no `curl` and no package manager. It runs as a user without rights (`1654`), with a read-only file system and without capabilities. CI starts the image exactly like this and tests it.
 
-| Network | Subnet | Mode | Attached Services | Security Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `ninelives_frontend_net` | `10.219.1.0/28` | Bridge | `caddy`, `ninelives-api` | TLS 1.3 ingress, `forward_auth` chamber verification, and trusted reverse-proxy headers. |
-| `ninelives_internal_net` | `10.219.2.0/28` | `internal: true` (No Egress) | `ninelives-api`, `cyberbro` | How the API reaches Cyberbro, which has no authentication of its own. |
-| `ninelives_docker_api_net` | `10.219.5.0/28` | `internal: true` (No Egress) | `ninelives-api`, `docker-proxy` | Docker lifecycle API for the legacy Neko backend (`EXEC=0`, `IMAGES=0`, `VOLUMES=0`, `SECRETS=0`). The proxy only runs with `--profile neko`. Creating containers is root-equivalent on the host, so no other service may join. |
-| `ninelives_detonation_net` | `10.219.3.0/26` | Isolated Bridge | `caddy`, `egress-proxy`, `ninelives-chm-*` | Untrusted browser detonation zone. Zero route to `internal_net` or `cti_egress_net`. |
-| `ninelives_cti_egress_net` | `10.219.4.0/28` | Isolated CTI Bridge | `cyberbro`, `egress-proxy` | Dedicated subnet for unauthenticated Cyberbro (`TM-02`), eliminating lateral movement from chambers while permitting audited CTI lookups. |
-| `ninelives_kasm_net` | `10.219.6.0/28` | Bridge | `kasm`, `ninelives-api` | Only with `docker-compose.kasm.yml`. Kasm runs hostile pages, so it must not join `frontend_net`, whose members NineLives believes about the address of a client. |
-
-### Production Linux Host Firewall Hardening (`DOCKER-USER`)
-Even with `HTTP_PROXY`/`HTTPS_PROXY` and `Dns=["127.0.0.1"]` sinkhole (`TM-03`), a program in a chamber can ignore the proxy and open connections itself. These rules make the egress proxy the only way out of `ninelives_detonation_net`. They concern the legacy Neko chambers; for Kasm, see [what a browser session can reach](/getting-started/operations#what-a-browser-session-can-reach).
-
-```bash
-# Run as root after the stack has started, and again whenever the networks are created anew
-bridge="br-$(docker network inspect ninelives_detonation_net --format '{{slice .Id 0 12}}')"
-address() { docker inspect "$1" --format '{{(index .NetworkSettings.Networks "ninelives_detonation_net").IPAddress}}'; }
-
-# Each command puts its rule in front of the earlier ones, so the one that drops everything comes first here
-iptables -I DOCKER-USER -i "$bridge" ! -o "$bridge" -j DROP
-iptables -I DOCKER-USER -i "$bridge" -s "$(address ninelives-egress-proxy)" -j RETURN
-iptables -I DOCKER-USER -i "$bridge" -s "$(address ninelives-caddy)" -j RETURN
-iptables -I DOCKER-USER -i "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-```
-
-## 3. Solution Architecture & Native AOT Design
-
-NineLives is partitioned across four `.NET 11` projects (`NineLives.slnx`), all compiled with `<IsAotCompatible>true</IsAotCompatible>`, `<EnableAotAnalyzer>true</EnableAotAnalyzer>`, and `<EnableTrimAnalyzer>true</EnableTrimAnalyzer>`:
-
-| Project | Responsibilities |
-| :--- | :--- |
-| **`NineLives.Core`** | Domain models (`InvestigationCase`, `DetonationChamber`, `ChamberStatus.Quarantined`, `AuditEntry`), API contracts, strongly typed configuration (`NineLivesOptions`), service interfaces, `StaticArtifactAnalyzer`, `PhishingInspector`, `SsrfGuard`, `IocExtractor`, `AuditHashChain`, and source-generated `System.Text.Json` context (`NineLivesJsonContext`). |
-| **`NineLives.Security`** | AOT-native SAML 2.0 Service Provider (`ExclusiveXmlCanonicalizer`, `XmlDsigVerifier`), AES-256-GCM session and chamber tokens (`SessionTokenService`), single-use replay-protected `SentinelHmacValidator`, `CsrfOriginValidationMiddleware`, and security headers/redaction middleware. |
-| **`NineLives.Orchestrator`** | Primary `KasmChamberOrchestrator` (`get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`, plus quarantine & release), optional legacy `NekoChamberOrchestrator` (Docker HTTP API v1.47 over `docker-proxy`, container `pause`/`unpause`), `ChamberReaperService`, `CyberbroClient`, sanitised `SentinelSoarClient`, and `SqliteAuditAndCaseStore`. |
-| **`NineLives.Api`** | Minimal API endpoints (including `/authorize`, `/quarantine`, `/release`, RBAC-gated `/cyberbro` proxy, auth-gated `/metrics`), CIDR-validated `GetClientIp()`, rate limiting, and the embedded single-file enterprise SOC portal UI (`wwwroot/`). |
-
-### Chiseled Native AOT Runtime Footprint
-- **Base Runtime**: `mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled`
-- **Build Flags**: `/p:PublishAot=true /p:InvariantGlobalization=true /p:StripSymbols=true`
-- **Security Posture**: Sub-50ms cold start, **zero JIT compiler** (no RWX memory pages), **zero reflection-based JSON serialisation**, **zero shell/curl/wget/apt**, strictly non-root `USER $APP_UID` (`UID 1654`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`.
+The code is split into four projects: `Core` has the checks, `Security` the sign-in and the protection of requests, `Orchestrator` the database and everything that talks to other services, and `Api` the endpoints and the console. [ARCHITECTURE.md](https://github.com/jusso-dev/ninelives/blob/main/docs/ARCHITECTURE.md) has more for people who change it.

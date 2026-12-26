@@ -52,7 +52,7 @@ NineLivesAudit_CL
 
 // -----------------------------------------------------------------------------
 // 3. ANALYTICS RULE: Tamper-Evident Audit Hash Chain Integrity Break
-// Severity: Critical | MITRE ATT&CK: T1070 (Indicator Removal)
+// Severity: High | MITRE ATT&CK: T1070 (Indicator Removal)
 // Verifies consecutive NineLivesAudit_CL records ordered by SequenceId to ensure
 // PreviousHash equals the prior record's EntryHash and detects sequence gaps.
 // It sees a ledger that was rewritten or replaced, once new entries of it arrive.
@@ -153,14 +153,14 @@ NineLivesAudit_CL
     by Actor, ActorRole
 | where ChambersLaunched > 5;
 
-// 5b. Unburned / orphaned detonation chambers exceeding max TTL (65 minutes):
+// 5b. Chambers that were not burned within 65 minutes. Those that got more time or are quarantined may live longer:
 let Launched = NineLivesAudit_CL
 | where TimeGenerated between (ago(24h) .. ago(65m))
 | where Action == "chamber.launch" and Outcome == "Success"
 | project LaunchedAt = TimeGenerated, ChamberId = ResourceId, Actor, SourceIp;
 let Burned = NineLivesAudit_CL
 | where TimeGenerated > ago(24h)
-| where Action == "chamber.burn" and Outcome == "Success"
+| where Action in ("chamber.burn", "chamber.extend", "chamber.quarantine") and Outcome == "Success"
 | distinct ChamberId = ResourceId;
 Launched
 | join kind=leftanti Burned on ChamberId

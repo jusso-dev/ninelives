@@ -67,6 +67,7 @@ pass "refuses to start with a published template secret"
 
 # --- Hardened container ---------------------------------------------------------------------------------------
 docker network create "$ID-net" >/dev/null
+SUBNET="$(docker network inspect "$ID-net" --format '{{(index .IPAM.Config 0).Subnet}}')"
 docker volume create "$ID-data" >/dev/null
 docker run -d --name "$ID-api" --network "$ID-net" --network-alias ninelives-api "${HARDENING[@]}" \
   --health-interval 1s -v "$ID-data:/data" -p 127.0.0.1::8080 \
@@ -75,6 +76,8 @@ docker run -d --name "$ID-api" --network "$ID-net" --network-alias ninelives-api
   -e Security__ApiKeys__0__Name=smoke \
   -e Security__ApiKeys__0__Secret="$API_KEY" \
   -e Security__ApiKeys__0__Roles__0=PlatformAdmin \
+  -e Security__TrustedProxyCidrs__0="$SUBNET" \
+  -e Security__TrustedProxyCidrs__1= \
   -e Kasm__DryRunMode=true \
   -e Cyberbro__Enabled=false \
   "$IMAGE" >/dev/null
@@ -187,12 +190,26 @@ pass "accepts the certificate of Kasm only when it is trusted and has the right 
 
 # --- Production Caddyfile -------------------------------------------------------------------------------------
 # Copied rather than mounted, because the Docker context may be another machine.
-docker create --name "$ID-caddy" --network "$ID-net" -p 127.0.0.1::80 \
-  -e NINELIVES_DOMAIN=http://localhost -e CADDY_TLS_DIRECTIVE= "$CADDY_IMAGE" >/dev/null
-docker cp -q "$ROOT/deploy/caddy/Caddyfile" "$ID-caddy:/etc/caddy/Caddyfile"
-docker start "$ID-caddy" >/dev/null
-PORT="$(docker port "$ID-caddy" 80/tcp | head -1 | sed 's/.*://')"
-for _ in $(seq 1 20); do curl -s -o /dev/null "http://localhost:$PORT/healthz" -H "Host: localhost" && break; sleep 0.5; done
+start_caddy() { # more arguments for the container
+  docker rm -f "$ID-caddy" >/dev/null 2>&1 || true
+  docker create --name "$ID-caddy" --network "$ID-net" -p 127.0.0.1::80 \
+    -e NINELIVES_DOMAIN=http://localhost -e CADDY_TLS_DIRECTIVE= "$@" "$CADDY_IMAGE" >/dev/null
+  docker cp -q "$ROOT/deploy/caddy/Caddyfile" "$ID-caddy:/etc/caddy/Caddyfile"
+  docker start "$ID-caddy" >/dev/null
+  PORT="$(docker port "$ID-caddy" 80/tcp | head -1 | sed 's/.*://')"
+  for _ in $(seq 1 20); do curl -s -o /dev/null "http://localhost:$PORT/healthz" -H "Host: localhost" && break; sleep 0.5; done
+}
+
+# This computer stands for a proxy in front, which says that a request is from 198.51.100.7
+address_in_ledger() {
+  curl -s -o /dev/null -H "Host: localhost" -H "X-Forwarded-For: 198.51.100.7" -H "X-Api-Key: wrong" "http://localhost:$PORT/api/v1/cases"
+  curl -sf "${AUTH[@]}" "$API/api/v1/audit?limit=1&q=auth.api_key.rejected" | grep -o '"sourceIp":"[^"]*"' | head -1
+}
+start_caddy -e CADDY_TRUSTED_PROXIES_OPTION="trusted_proxies static $SUBNET"
+[ "$(address_in_ledger)" = '"sourceIp":"198.51.100.7"' ] || fail "the ledger does not have the address that a trusted proxy names: $(address_in_ledger)"
+start_caddy
+[ "$(address_in_ledger)" != '"sourceIp":"198.51.100.7"' ] || fail "anybody can choose the address that the ledger has"
+pass "the ledger has the address of the client behind a trusted proxy, and nobody else can choose one"
 
 header() { # path name
   curl -s -D - -o /dev/null -H "Host: localhost" "http://localhost:$PORT$1" | tr -d '\r' | grep -i "^$2:" || true

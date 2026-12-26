@@ -1,4 +1,4 @@
-# Microsoft Sentinel Bidirectional SOAR Integration
+# Microsoft Sentinel
 
 NineLives integrates bidirectionally with **Microsoft Sentinel**:
 
@@ -193,7 +193,7 @@ Remove the category to have a report analysed again. While NineLives is down or 
 
 What somebody writes with a report, such as "I have entered my password", is under **Activity**.
 
-A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *The sender is not confirmed* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
+A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *(unverified sender)* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
 
 NineLives opens up to 10 links of each reported email, and their owner can see that. Deploy with `VisitLinks=false` if you do not want this.
 
@@ -240,11 +240,11 @@ Clients that can sign (an Azure Function, a CI job, another SOAR) may use HMAC-S
 - `X-NineLives-Timestamp`: Unix epoch seconds or ISO-8601 UTC timestamp (`yyyy-MM-ddTHH:mm:ss.fffffffZ`) validated within a ±5-minute skew window. Required unless `Sentinel__RequireWebhookTimestamp=false`.
 - `X-NineLives-Signature`: `sha256=<64-char-lowercase-hex>` computed over `{timestamp}.{rawRequestBody}` using `Sentinel__WebhookHmacSecret`. A legacy client allowed to omit the timestamp signs the raw body alone.
 
-`SentinelHmacValidator` performs constant-time comparison (`CryptographicOperations.FixedTimeEquals`) and enforces a **bounded single-use replay cache** rejecting any replayed signature within the validity window (`401 Unauthorized`). A client that retries must therefore sign again with a new timestamp, not repeat the request as it was.
+`SentinelHmacValidator` performs constant-time comparison (`CryptographicOperations.FixedTimeEquals`) and accepts each signature once (`401 Unauthorized` after that). The list of seen signatures is in memory, so after a restart a request can be repeated until its timestamp is more than five minutes old. A client that retries must therefore sign again with a new timestamp, not repeat the request as it was.
 
 ### Retries
 
-Logic Apps retries a call that times out. NineLives stores the case before it runs any check, and finishes the first request even after Logic Apps stops waiting. Checks run at the same time and stop after `Sentinel__TriageTimeoutSeconds` (75). A link that never answers is listed as not assessed, and does not hold up the case. For 10 minutes, the same incident returns the existing case when it brings no new indicator, whatever else has changed. So a retry does not create a second case, comment or detonation session. If the comment or the chamber failed the first time, the retry tries it again. Another alert in the same incident with an indicator of its own gets its own case. Run the playbook again after that to triage the incident afresh.
+Logic Apps retries a call that times out. NineLives stores the case before it runs any check, and finishes the first request even after Logic Apps stops waiting. Checks run at the same time and stop after `Sentinel__TriageTimeoutSeconds` (75). A link that never answers is listed as not assessed, and does not hold up the case. For 10 minutes, the same incident returns the existing case when it brings no new indicator, whatever else has changed. An incident without any indicator has to have the same text. So a retry does not create a second case, comment or detonation session. If the comment or the chamber failed the first time, the retry tries it again. Another alert in the same incident with an indicator of its own gets its own case. Run the playbook again after that to triage the incident afresh.
 
 ### Which indicators are published
 
@@ -267,17 +267,17 @@ These are never published, whatever the evidence:
 
 When a case is closed as a false positive or as harmless, write it back once more: NineLives deletes the indicators that it has published for it.
 
-A case publishes at most 50 indicators. Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports follow the same rules. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
+A case publishes at most 50 indicators. Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports need the same evidence for each indicator, but also have those of a `Suspicious` case with a risk below 60. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
 
 ## 6. KQL Analytics & Hunting Pack (`deploy/sentinel/kql/ninelives-hunting.kql`)
 
-Import all six production-ready KQL queries as Microsoft Sentinel Scheduled Analytics Rules or Hunting Queries:
+The file has six topics with eight queries, because number 5 has three. Copy each query into a scheduled analytics rule or a hunting query of its own. Nothing alerts you before you have done that:
 
 | # | Rule / Hunting Query | Severity | Detection Focus |
 | :---: | :--- | :---: | :--- |
 | **1** | **SSRF & Blocked Internal Network Probe Attempts** | High | Alerts on `phishing.inspect.blocked_ssrf` events targeting RFC1918 / IMDS / loopback. |
 | **2** | **SAML 2.0 / XSW / Replay Authentication Anomalies** | High | Alerts on spikes or malformed `saml.acs.rejected` assertions and `sentinel.ingest.rejected` webhooks. |
-| **3** | **Tamper-Evident Audit Hash Chain Integrity Break** | **Critical** | Independently verifies `prev(EntryHash) == PreviousHash` across `SequenceId` in `NineLivesAudit_CL`, and passes on what NineLives reports as `audit.chain.broken`. Set **Lookup data from the last** to 14 days. |
-| **4** | **High-Risk / Malicious Detonations, Quarantine & Burn Audit Trail** | Hunting | Correlates malicious cases with their `chamber.launch` and `chamber.burn` events. |
-| **5** | **Active Detonation Chamber Abuse & Orphan Detection** | Medium | Flags more than five launches by one person in 15 minutes, and chambers that were never burned. |
+| **3** | **Tamper-Evident Audit Hash Chain Integrity Break** | High | Independently verifies `prev(EntryHash) == PreviousHash` across `SequenceId` in `NineLivesAudit_CL`, and passes on what NineLives reports as `audit.chain.broken`. Set **Lookup data from the last** to 14 days. |
+| **4** | **High-Risk / Malicious Detonations & Burn Audit Trail** | Hunting | Correlates malicious cases with their `chamber.launch` and `chamber.burn` events. |
+| **5** | **Active Detonation Chamber Abuse & Orphan Detection** | Medium | Flags more than five launches by one person in 15 minutes, chambers that were not burned within 65 minutes and got neither more time nor a quarantine, and launches that Kasm did not answer. |
 | **6** | **NineLives STIX TI Correlation vs Live DNS Telemetry** | Hunting | Joins indicators published by NineLives (`ThreatIntelIndicators`) against DNS logs. |

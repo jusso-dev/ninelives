@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+<title id="t">What NineLives is made of</title>
+<desc id="d">Analysts reach NineLives through Caddy, and the disposable browsers directly on the server of Kasm. NineLives opens links itself. It asks threat intelligence through Cyberbro and Squid. Sentinel, Defender, Teams and the identity provider are outside.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7b8ba3"/></marker></defs>
+<rect width="1240" height="700" rx="12" fill="#ffffff"/>
+<rect x="400" y="40" width="470" height="400" rx="10" fill="#f3f6fa" stroke="#d3dbe6"/><text x="418" y="68" font-size="16" font-weight="650" fill="#1b2a41">Server of NineLives</text><text x="418" y="88" font-size="13" fill="#53627a">Docker Compose, each network separate</text>
+<rect x="400" y="500" width="470" height="160" rx="10" fill="#f3f6fa" stroke="#d3dbe6"/><text x="418" y="528" font-size="16" font-weight="650" fill="#1b2a41">Server of Kasm</text><text x="418" y="548" font-size="13" fill="#53627a">Close your network to it</text>
+<rect x="40" y="60" width="230" height="76" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="155.0" y="95.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Identity provider</text>
+<text x="155.0" y="113.5" text-anchor="middle" font-size="13" fill="#53627a">Entra ID, SAML 2.0</text>
+<rect x="40" y="210" width="230" height="76" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="155.0" y="245.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Analysts</text>
+<text x="155.0" y="263.5" text-anchor="middle" font-size="13" fill="#53627a">A browser</text>
+<rect x="40" y="356" width="230" height="84" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="155.0" y="387.0" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Microsoft Sentinel</text>
+<text x="155.0" y="405.0" text-anchor="middle" font-size="13" fill="#53627a">Playbooks, incidents,</text>
+<text x="155.0" y="422.0" text-anchor="middle" font-size="13" fill="#53627a">copy of the ledger</text>
+<rect x="40" y="500" width="230" height="84" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="155.0" y="539.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Defender and Teams</text>
+<text x="155.0" y="557.5" text-anchor="middle" font-size="13" fill="#53627a">Searches, blocks, messages</text>
+<rect x="430" y="110" width="170" height="60" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="515.0" y="137.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Caddy</text>
+<text x="515.0" y="155.5" text-anchor="middle" font-size="13" fill="#53627a">TLS, security headers</text>
+<rect x="430" y="230" width="410" height="80" rx="8" fill="#0b5cd7" stroke="#0b5cd7" stroke-width="1.5"/>
+<text x="635.0" y="267.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#ffffff">NineLives</text>
+<text x="635.0" y="285.5" text-anchor="middle" font-size="13" fill="#dbe8ff">Console, API and checks. SQLite with cases and ledger.</text>
+<rect x="430" y="360" width="170" height="60" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="515.0" y="387.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Cyberbro</text>
+<text x="515.0" y="405.5" text-anchor="middle" font-size="13" fill="#53627a">No sign-in of its own</text>
+<rect x="670" y="360" width="170" height="60" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="755.0" y="387.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Squid</text>
+<text x="755.0" y="405.5" text-anchor="middle" font-size="13" fill="#53627a">Refuses private addresses</text>
+<rect x="520" y="565" width="230" height="72" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="635.0" y="598.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Disposable browsers</text>
+<text x="635.0" y="616.5" text-anchor="middle" font-size="13" fill="#53627a">Firefox, Chromium, Tor</text>
+<rect x="980" y="226" width="220" height="88" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="1090.0" y="259.0" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Sites behind links</text>
+<text x="1090.0" y="277.0" text-anchor="middle" font-size="13" fill="#53627a">Opened by NineLives itself,</text>
+<text x="1090.0" y="294.0" text-anchor="middle" font-size="13" fill="#53627a">never on your computers</text>
+<rect x="980" y="346" width="220" height="88" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="1090.0" y="379.0" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Threat intelligence</text>
+<text x="1090.0" y="397.0" text-anchor="middle" font-size="13" fill="#53627a">VirusTotal, AbuseIPDB,</text>
+<text x="1090.0" y="414.0" text-anchor="middle" font-size="13" fill="#53627a">ThreatFox and others</text>
+<rect x="980" y="560" width="220" height="80" rx="8" fill="#ffffff" stroke="#b9c5d6" stroke-width="1.5"/>
+<text x="1090.0" y="597.5" text-anchor="middle" font-size="15.5" font-weight="650" fill="#1b2a41">Hostile pages</text>
+<text x="1090.0" y="615.5" text-anchor="middle" font-size="13" fill="#53627a">Seen as a picture only</text>
+<path d="M155 210 L155 138" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="166" y="180" text-anchor="start" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Sign in</text>
+<path d="M270 235 L330 235 L330 140 L428 140" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="350" y="130" text-anchor="start" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">HTTPS</text>
+<path d="M515 170 L515 228" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M270 380 L350 380 L350 155 L428 155" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="282" y="372" font-size="13" fill="#1b2a41">API key</text>
+<path d="M428 290 L370 290 L370 412 L272 412" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="282" y="430" text-anchor="start" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Comments</text>
+<path d="M428 300 L384 300 L384 540 L272 540" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="282" y="558" text-anchor="start" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Searches, blocks</text>
+<path d="M515 310 L515 358" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M600 390 L668 390" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M840 390 L978 390" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="912" y="340" text-anchor="middle" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Links without ?…,</text>
+<text x="912" y="356" text-anchor="middle" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">hashes, domains</text>
+<path d="M840 270 L978 270" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="912" y="260" text-anchor="middle" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Opens links</text>
+<path d="M635 310 L635 563" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="647" y="474" text-anchor="start" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Starts and ends</text>
+<path d="M750 600 L978 600" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="880" y="590" text-anchor="middle" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Whatever the page wants</text>
+<path d="M120 286 L120 320 L24 320 L24 624 L518 624" fill="none" stroke="#7b8ba3" stroke-width="1.75" marker-end="url(#a)"/>
+<text x="282" y="616" text-anchor="start" font-size="13" fill="#1b2a41" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">The screen of the browser, over HTTPS</text>
+</svg>

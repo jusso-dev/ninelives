@@ -750,6 +750,11 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             StartupConfigurationValidator.Validate(overHttp, ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings,
             w => w.Contains("nobody stays signed in"));
 
+        // The API key of Kasm can start and end every session
+        var kasm = ProductionKasm();
+        kasm.BaseUrl = "http://kasm.contoso.example";
+        Assert.Contains("is sent without encryption", Assert.Single(StartupConfigurationValidator.Validate(ProductionSecurity(), ProductionSaml(), kasm, new SentinelOptions(), new DefenderOptions()).Warnings));
+
         var findings = StartupConfigurationValidator.Validate(ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions());
 
         Assert.Empty(findings.Errors);
@@ -903,7 +908,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             Assert.Equal(settings.Select(p => p.Name).Order(), UnknownSettings.Names[option.Section].Order());
             Assert.All(settings, p => Assert.Equal(p.PropertyType != typeof(string) && p.PropertyType.IsAssignableTo(typeof(System.Collections.IEnumerable)), UnknownSettings.Lists.Contains(p.Name)));
         });
-        Assert.Equal(typeof(ScopedApiKeyConfig).GetProperties().Select(p => p.Name).Order(), ["Name", "Roles", "Secret"]);
+        Assert.Equal(typeof(ScopedApiKeyConfig).GetProperties().Where(p => p.CanWrite).Select(p => p.Name).Order(), ["Name", "Roles", "Secret"]);
     }
 
     /// <summary>Values that the template once had, and halves of a pair, fail much later and somewhere else.</summary>

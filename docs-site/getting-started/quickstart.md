@@ -1,4 +1,4 @@
-# Quickstart & Deployment
+# Install it
 
 NineLives supports three streamlined ways to run: **Local Development with Built-In SAML 2.0 Test IdP**, **Production Hardened Docker Compose with Kasm Workspaces CE**, and **Local .NET 11 Native AOT Build & Playwright E2E**.
 

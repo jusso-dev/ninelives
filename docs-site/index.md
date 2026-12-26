@@ -30,11 +30,11 @@ features:
     link: /integrations/sentinel-soar
     linkText: Sentinel integration
   - title: Microsoft Defender
-    details: Find who has met an indicator or got the same email, and block it on every device.
+    details: Find who has met an indicator or got the same email, and block it on the devices that Defender manages.
     link: /integrations/defender
     linkText: Defender integration
   - title: Audit ledger
-    details: Every action is in a hash-chained ledger that can be checked without NineLives.
+    details: Every sign-in, change, export and chamber is in a hash-chained ledger that can be checked without NineLives.
     link: /actions/audit-and-compliance
     linkText: Audit and compliance
   - title: Roles

@@ -1,4 +1,4 @@
-# Microsoft Defender XDR Response
+# Microsoft Defender
 
 NineLives connects a verdict to your own tenant: it finds who already met a case's indicators, states that in the Sentinel incident, and lets a `PlatformAdmin` block chosen indicators on every managed device.
 

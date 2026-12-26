@@ -1,4 +1,4 @@
-# Operations Runbook
+# Operate it
 
 How to run NineLives in production: sizing, monitoring, backup, upgrades and recovery. The commands assume the [production Compose stack](/getting-started/quickstart).
 

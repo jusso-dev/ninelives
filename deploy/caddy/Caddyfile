@@ -10,6 +10,8 @@
 	{$CADDY_EMAIL_OPTION}
 	servers {
 		protocols h1 h2
+		# Only when TRUSTED_PROXY names a proxy in front of this one, such as an Application Gateway
+		{$CADDY_TRUSTED_PROXIES_OPTION}
 	}
 }
 

@@ -17,9 +17,7 @@ NineLives is a **.NET 11 Native AOT** Cyber SOAR and ephemeral browser detonatio
 
 ## 2. Threat Model & Data Flow Diagram
 
-![NineLives STRIDE Threat Model DFD](diagrams/threat-model-dfd.png)
-
-*(Vector source: [threat-model-dfd.svg](diagrams/threat-model-dfd.svg))*
+> **What this document says about `forward_auth`, the DNS sinkhole and Squid for chambers is about the older Neko backend.** With Kasm, which is the default, analysts open a session directly on the server of Kasm, and nothing in this stack limits what the session can reach. The [architecture](../docs-site/architecture/overview.md) has the current picture. The [older data flow diagram](diagrams/threat-model-dfd.png) shows Neko only.
 
 ## 3. Protected Assets & Trust Boundaries
 

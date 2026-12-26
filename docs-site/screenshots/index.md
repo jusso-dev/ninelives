@@ -72,7 +72,7 @@ All pictures show the console with made-up cases. Click one to enlarge it.
     src="/screenshots/17-investigation-cases-queue.png"
     alt="The queue of cases"
     title="Cases"
-    caption="Unassigned cases first, those with the highest risk on top."
+    caption="Unassigned cases first, those that are urgent on top."
     :roles="['All Authenticated']"
   />
   <ScreenshotFigure
@@ -93,7 +93,7 @@ All pictures show the console with made-up cases. Click one to enlarge it.
     src="/screenshots/22-close-reports-together.png"
     alt="Closing several reports of the same email"
     title="Closing a campaign"
-    caption="One finding can close all reports of the same email."
+    caption="One finding can close the reports of the same email that nobody has worked on."
     :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
   />
   <ScreenshotFigure
@@ -176,7 +176,7 @@ All pictures show the console with made-up cases. Click one to enlarge it.
     src="/screenshots/09-role-soc-viewer.png"
     alt="The console of a SocViewer"
     title="SocViewer"
-    caption="Reads everything and changes nothing."
+    caption="Reads cases, chambers and the ledger, and changes nothing."
     :roles="['SocViewer']"
   />
   <ScreenshotFigure

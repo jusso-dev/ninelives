@@ -1,4 +1,4 @@
-# REST API Reference
+# API
 
 Every endpoint is documented below along with its exact required permission, allowed roles, HTTP status codes, and payload contracts.
 

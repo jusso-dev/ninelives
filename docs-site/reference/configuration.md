@@ -1,4 +1,4 @@
-# Configuration & Environment Variables Reference
+# Settings
 
 ::: warning Production startup checks
 With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses to start when the session key is missing, when a credential that grants access to NineLives (session key, API key, webhook secret) still holds a published template value, or when `EnableDevBootstrapAuth` is `true`. Risky but valid settings, such as an elevated `DefaultRole` for unmapped users, are logged as warnings.
@@ -28,7 +28,7 @@ services:
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
 | `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
 | `MetricsToken` | `""` | Opens `/metrics` and nothing else, as `Authorization: Bearer <token>`. An API key with `audit:read` works too, but it can also read every case. |
-| `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. |
+| `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. In Compose, `TRUSTED_PROXY` in `.env` [adds the network of a gateway](/architecture/overview#behind-a-gateway-or-load-balancer), here and in Caddy. |
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |
 | `RateLimitRequestsPerMinute` | `120` | Requests per minute, for each signed-in user or API key, and for each address without one. |

@@ -52,6 +52,7 @@ services:
       CADDY_ACME_EMAIL:
       # "-" rather than ":-", so an explicitly empty value selects Let's Encrypt instead of a self-signed cert
       CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE-tls internal}
+      CADDY_TRUSTED_PROXIES_OPTION: ${TRUSTED_PROXY:+trusted_proxies static ${TRUSTED_PROXY}}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -116,6 +117,11 @@ services:
       Security__RequireHttpsCookies: ${SECURITY_REQUIRE_HTTPS_COOKIES:-true}
       Security__RequireAuthForMetrics: "true"
       Security__MetricsToken: ${SECURITY_METRICS_TOKEN:-}
+      # Whom to believe about the address of a client: this host, Caddy, and a proxy in front of Caddy
+      Security__TrustedProxyCidrs__0: 127.0.0.1/32
+      Security__TrustedProxyCidrs__1: "::1/128"
+      Security__TrustedProxyCidrs__2: 10.219.1.0/28
+      Security__TrustedProxyCidrs__3: ${TRUSTED_PROXY:-}
       Security__EnableDevBootstrapAuth: "false"
       Security__RateLimitRequestsPerMinute: ${SECURITY_RATE_LIMIT_RPM:-120}
       Security__MaxSampleSizeBytes: ${SECURITY_MAX_SAMPLE_SIZE_BYTES:-26214400}

@@ -46,7 +46,7 @@ NineLives does not keep the files that it analyses, so it cannot put one into a 
 
 ## Look at the page
 
-**Open Chamber** shows the browser in a new tab. The link to it is valid for five minutes and for this chamber only, so it is no use to anybody else later.
+**Open Chamber** shows the browser in a new tab. Keep its address to yourself: with Kasm, whoever has it can use the browser until the session ends or is quarantined.
 
 - Never enter a real password. The page sees everything that you type.
 - Write down what you saw as a note in the case. The browser and its history will be gone.
@@ -100,6 +100,6 @@ Containers of the Neko backend have a name that NineLives knows beforehand, so i
 
 ## Chambers of the Neko backend
 
-Neko opens in the same way. The link signs you in to the page of the chamber, and the browser in it has already opened the target. Its traffic goes through the egress proxy, and it cannot resolve names by itself. The ad blocker of the Neko image is left out, because it would hide what a hostile page does.
+Neko opens in the same way, with a link that is valid for five minutes. The link signs you in to the page of the chamber, and the browser in it has already opened the target. Its traffic goes through the egress proxy, and it cannot resolve names by itself. The ad blocker of the Neko image is left out, because it would hide what a hostile page does.
 
 These chambers have the address of the console, so NineLives treats them as hostile. Caddy passes them no cookies, and of their answers only the headers that a page needs. It lets their page talk only to its own path, and refuses redirects. A hostile page can still sign you out of the console, but not act as you. If you use another proxy, it has to do the same for `/chambers/*`; the rules are in `deploy/caddy/Caddyfile`.

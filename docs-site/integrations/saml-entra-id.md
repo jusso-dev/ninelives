@@ -1,4 +1,4 @@
-# Enterprise SAML 2.0 SSO & Microsoft Entra ID Setup
+# Sign-in with Entra ID
 
 NineLives ships with a zero-dependency, **.NET 11 Native AOT** SAML 2.0 Service Provider (`Saml2ServiceProvider`, `ExclusiveXmlCanonicalizer`, `XmlDsigVerifier`) hardened against XXE, XML Signature Wrapping (XSW 1–8), rogue `<KeyInfo>` certificate injection, and assertion replay attacks.
 
@@ -15,7 +15,7 @@ NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**
 | [`SocViewer`](/roles/soc-viewer) | `NineLives.SocViewer` | `cases:read`, `chambers:read`, `audit:read` | `SG-NineLives-SocViewer` |
 | [`SocAnalyst`](/roles/soc-analyst) | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
 | [`DetonationOperator`](/roles/detonation-operator) | `NineLives.DetonationOperator` | `SocAnalyst` + `chambers:launch`, `chambers:access`, `chambers:burn` | `SG-NineLives-DetonationOperator` |
-| [`SoarAutomation`](/roles/soar-automation) | `NineLives.SoarAutomation` | `cases:*`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `chambers:read/launch/burn`, `audit:read`, `sentinel:ingest/writeback` | *(HMAC + Scoped API Key / Workload App Role)* |
+| [`SoarAutomation`](/roles/soar-automation) | `NineLives.SoarAutomation` | `cases:read`, `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `chambers:read/launch/burn`, `audit:read`, `sentinel:ingest/writeback` | *(HMAC + Scoped API Key / Workload App Role)* |
 | [`PlatformAdmin`](/roles/platform-admin) | `NineLives.PlatformAdmin` | All 22 permissions (including `defender:block`, `chambers:quarantine`, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`) | `SG-NineLives-PlatformAdmin` |
 
 When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives resolves the **deduplicated union** of all assigned roles and permissions.
@@ -31,7 +31,7 @@ When a user belongs to multiple mapped Entra ID groups or App Roles, NineLives r
 ### Fail-Closed Authorisation (`Saml2__RequireMappedRole=true`)
 For all production deployments, set **`Saml2__RequireMappedRole=true`**:
 - Any authenticated IdP user with **zero** matching security group mappings, `NineLives.*` App Roles, or direct role claims is **rejected with HTTP `401` (`SamlValidationFailed`)** instead of falling back to `DefaultRole`.
-- When `Saml2__RequireMappedRole=false` (local dev only), unmapped users fall back to `Saml2__DefaultRole` (default `SocViewer`).
+- When `Saml2__RequireMappedRole=false`, everybody whom the identity provider lets in gets `Saml2__DefaultRole`, which is `SocViewer` unless you change it. `docker-compose.homelab.yml` does this with the role `PlatformAdmin`, so there everybody becomes an administrator.
 
 ## 3. Configuring Microsoft Entra ID
 
@@ -119,7 +119,7 @@ The page shows the person a reason. For you, there is more in the audit ledger u
 | `… AudienceRestriction does not match SP EntityId` | **Identifier** in step 2 has to be `https://<NINELIVES_DOMAIN>/saml/metadata`, or what you have set as `SAML2_ENTITY_ID`, to the letter. |
 | `… does not match AssertionConsumerServiceUrl` | The same for **Reply URL** and `https://<NINELIVES_DOMAIN>/saml/acs`, or `SAML2_ACS_URL`. |
 | `… Issuer … does not match configured IdpEntityId` | Copy **Microsoft Entra Identifier** into `SAML2_IDP_ENTITY_ID`, with the slash at its end. |
-| `… not yet valid` or `… has expired` | The clock of this host is wrong. |
+| `… not yet valid` or `… has expired` | The clock of this host is wrong. If the message names an `AuthnRequest`, the person took more than 10 minutes, and has to sign in again. |
 
 ## 4. Zero-Downtime Signing Certificate Rotation
 
