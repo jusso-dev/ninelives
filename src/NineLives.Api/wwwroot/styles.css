@@ -2819,6 +2819,10 @@ th {
     grid-template-columns: 7.5rem minmax(0, 1fr);
   }
 
+  .copies-table tr:not(.hidden) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .sightings-table tbody tr {
     border-bottom: 1px solid var(--color-border);
   }

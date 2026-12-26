@@ -1431,6 +1431,7 @@
 
   function buildResponseSections(caseData) {
     const sections = [buildExposureSection(caseData)];
+    if (caseData.emailCopies || (defenderEnabled && canHaveEmailCopies(caseData))) sections.push(buildEmailCopiesSection(caseData));
     if ((caseData.defenderBlocks || []).length > 0) sections.push(buildBlocksSection(caseData));
     if (defenderEnabled && hasPerm("defender:block")) sections.push(buildBlockFormSection(caseData));
     return sections;
@@ -1548,39 +1549,14 @@
     const ordered = [...sightings].sort((a, b) =>
       Number(hadContact(b)) - Number(hadContact(a)) || String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || "")));
 
-    const container = document.createElement("div");
-    const wrap = document.createElement("div");
-    wrap.className = "table-wrap";
-    const table = document.createElement("table");
-    table.className = "sightings-table";
-    const headRow = table.createTHead().insertRow();
-    for (const label of ["Activity", "Device / User", "Indicator", "Last Seen (UTC)"]) {
-      const th = document.createElement("th");
-      th.scope = "col";
-      th.textContent = label;
-      headRow.appendChild(th);
-    }
-
-    const tbody = table.createTBody();
-    ordered.forEach((sighting, index) => {
-      const row = tbody.insertRow();
-      row.classList.toggle("hidden", index >= visibleRows);
-
+    return buildLongTable(["Activity", "Device / User", "Indicator", "Last Seen (UTC)"], ordered, visibleRows, (row, sighting) => {
       const activity = row.insertCell();
       activity.textContent = sighting.source;
-      const hits = document.createElement("span");
-      hits.className = "cell-sub";
-      hits.textContent = pluralise(sighting.hits, "event");
-      activity.appendChild(hits);
+      activity.appendChild(createCellNote(pluralise(sighting.hits, "event")));
 
       const subject = row.insertCell();
       subject.textContent = sighting.device || sighting.user || "—";
-      if (sighting.device && sighting.user) {
-        const user = document.createElement("span");
-        user.className = "cell-sub";
-        user.textContent = sighting.user;
-        subject.appendChild(user);
-      }
+      if (sighting.device && sighting.user) subject.appendChild(createCellNote(sighting.user));
 
       const indicator = row.insertCell();
       indicator.className = "mono";
@@ -1591,15 +1567,34 @@
       seen.className = "mono";
       seen.textContent = formatUtcTimestamp(sighting.lastSeenUtc).replace(/ UTC$/, "");
     });
+  }
+
+  /** A table that shows its first rows, and the rest when somebody asks for them. */
+  function buildLongTable(labels, items, visibleRows, fillRow) {
+    const container = document.createElement("div");
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    const table = document.createElement("table");
+    table.className = "sightings-table";
+    const headRow = table.createTHead().insertRow();
+    for (const label of labels) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = label;
+      headRow.appendChild(th);
+    }
+
+    const tbody = table.createTBody();
+    items.forEach((item, index) => {
+      const row = tbody.insertRow();
+      row.classList.toggle("hidden", index >= visibleRows);
+      fillRow(row, item);
+    });
     wrap.appendChild(table);
     container.appendChild(wrap);
 
-    if (ordered.length > visibleRows) {
-      const showAll = document.createElement("button");
-      showAll.type = "button";
-      showAll.className = "btn btn-ghost btn-sm";
-      showAll.textContent = `Show All ${ordered.length} Rows`;
-      showAll.addEventListener("click", () => {
+    if (items.length > visibleRows) {
+      const showAll = createButton(`Show All ${items.length} Rows`, "btn-ghost", () => {
         const firstHidden = tbody.querySelector("tr.hidden");
         for (const row of tbody.rows) row.classList.remove("hidden");
         showAll.remove();
@@ -1608,6 +1603,101 @@
       });
       container.appendChild(showAll);
     }
+    return container;
+  }
+
+  function canHaveEmailCopies(caseData) {
+    return (caseData.artifactAnalyses || []).some((artifact) => artifact.email) || ["Malicious", "Suspicious"].includes(caseData.verdict);
+  }
+
+  function buildEmailCopiesSection(caseData) {
+    const section = createDrawerSection("Copies in Other Mailboxes");
+    section.dataset.testid = "email-copies";
+    const found = caseData.emailCopies;
+    if (found) {
+      section.append(...buildEmailCopiesResult(found));
+    } else {
+      section.appendChild(createParagraph("Find everybody else who got this email, and emails with the same malicious file or link."));
+    }
+
+    if (defenderEnabled && hasPerm("defender:hunt")) {
+      const label = found ? "Search Again" : "Search Mailboxes";
+      const button = createButton(label, found ? "btn-secondary" : "btn-primary", async () => {
+        button.textContent = "Searching…";
+        try {
+          const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/defender/emails`, { method: "POST" });
+          showUpdatedCase(updated, "emailCopiesSummary");
+          await loadAudit();
+        } catch (err) {
+          showToast(`The mailboxes were not searched: ${err.message}`, "danger");
+          button.textContent = label;
+        }
+      }, "email-copies-btn");
+      if (found) button.setAttribute("aria-label", "Search the mailboxes again");
+      const bar = document.createElement("div");
+      bar.className = "btn-group";
+      bar.appendChild(button);
+      section.appendChild(bar);
+    }
+    return section;
+  }
+
+  /** What an email has in common with the case, the best proof first. */
+  function describeEmailMatch(copy) {
+    const matched = copy.matchedBy || [];
+    if (matched.includes("message")) return copy.isCertain || matched.includes("attachment") ? "Same email" : "Same message ID, but not the same sender or subject";
+    if (matched.includes("attachment")) return "Same malicious file";
+    return matched.includes("link") ? "Link to the same site" : "Same sender and subject";
+  }
+
+  function buildEmailCopiesResult(found) {
+    const copies = found.copies || [];
+    const inMailbox = copies.filter((copy) => copy.isInMailbox);
+    const mailboxes = (rows) => new Set(rows.map((copy) => copy.recipient.toLowerCase())).size;
+    const period = `in the last ${found.lookbackDays} days`;
+    let text = found.errorMessage;
+    if (!text && copies.length === 0) {
+      text = `No copy was found ${period}.`;
+    } else if (!text) {
+      const certain = inMailbox.filter((copy) => copy.isCertain);
+      const open = inMailbox.length - certain.length;
+      text = inMailbox.length === 0 ? `All ${copies.length} copies ${period} were stopped before a mailbox.`
+        : certain.length === 0 ? `No certain copy ${period}.`
+        : `${found.truncated ? "At least " : ""}${pluralise(certain.length, "copy", "copies")} in ${pluralise(mailboxes(certain), "mailbox", "mailboxes")} ${period}.`;
+      if (open > 0) text += ` ${pluralise(open, "other email", "other emails")} ${open === 1 ? "looks" : "look"} similar and ${open === 1 ? "needs" : "need"} a check.`;
+    }
+
+    const summary = createParagraph(text, `response-notice${found.errorMessage ? " response-notice-warn" : inMailbox.length ? " response-notice-danger" : ""}`);
+    summary.id = "emailCopiesSummary";
+    summary.tabIndex = -1;
+    const nodes = [summary];
+    if (copies.length > 0) nodes.push(buildEmailCopiesTable(copies));
+    if (found.truncated) nodes.push(createParagraph(`The list ends at ${copies.length} emails, and there are more.`, "cell-sub"));
+    for (const skipped of found.notSearched || []) {
+      nodes.push(createParagraph(`“${skipped.defangedValue}” is ${skipped.reason}.`, "cell-sub"));
+    }
+    nodes.push(createParagraph(`Searched ${formatUtcTimestamp(found.searchedAtUtc)} by ${found.searchedBy}, in Defender for Office 365.`, "cell-sub"));
+    return nodes;
+  }
+
+  function buildEmailCopiesTable(copies) {
+    const MAX_VISIBLE_ROWS = 10;
+    const ordered = [...copies].sort((a, b) => Number(b.isInMailbox) - Number(a.isInMailbox) || Number(b.isCertain) - Number(a.isCertain));
+    const container = buildLongTable(["Mailbox", "Email", "Match"], ordered, MAX_VISIBLE_ROWS, (row, copy) => {
+      const mailbox = row.insertCell();
+      mailbox.textContent = copy.recipient;
+      mailbox.appendChild(createCellNote(copy.isInMailbox ? copy.location || "Location unknown" : `${copy.location}, not in the mailbox`));
+      if (copy.receivedAtUtc) mailbox.appendChild(createCellNote(formatUtcTimestamp(copy.receivedAtUtc)));
+
+      const email = row.insertCell();
+      email.textContent = copy.subject || "(no subject)";
+      email.appendChild(createCellNote(defang(copy.sender)));
+
+      const match = row.insertCell();
+      match.textContent = describeEmailMatch(copy);
+      if (!copy.isCertain) match.appendChild(createCellNote("Not certain"));
+    });
+    container.querySelector("table").classList.add("copies-table");
     return container;
   }
 

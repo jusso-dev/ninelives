@@ -961,6 +961,30 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer.getByText('cara@contoso.com')).toBeVisible();
 
     // Blocking needs a selection, a reason and an explicit confirmation
+    // Who else got the email. What only looks like it is not counted as a copy.
+    const copy = (recipient: string, more: object = {}) => ({
+      networkMessageId: 'n-1', recipient, sender: 'hr@invoice-update.example', subject: 'Your invoice', receivedAtUtc: new Date().toISOString(),
+      location: 'Inbox/folder', matchedBy: ['message'], isCertain: true, isInMailbox: true, ...more
+    });
+    const emailCopies = {
+      searchedAtUtc: new Date().toISOString(), searchedBy: 'response.admin@contoso.com', lookbackDays: 30, truncated: false,
+      copies: [
+        copy('quarantined@contoso.com', { location: 'Quarantine', isInMailbox: false }),
+        copy('ceo@contoso.com', { networkMessageId: 'n-2', subject: 'Minutes of our meeting', matchedBy: ['link'], isCertain: false }),
+        ...Array.from({ length: 11 }, (_, i) => copy(`user${i}@contoso.com`))
+      ]
+    };
+    await page.route('**/defender/emails', (route) => respondWith(route, { exposure, emailCopies }));
+    const copies = drawer.getByTestId('email-copies');
+    await copies.getByTestId('email-copies-btn').click();
+    await expect(copies.locator('#emailCopiesSummary')).toHaveText('11 copies in 11 mailboxes in the last 30 days. 1 other email looks similar and needs a check.');
+    await expect(copies.locator('#emailCopiesSummary')).toBeFocused();
+    await expect(copies.locator('tbody tr').first()).toContainText('user0@contoso.com');
+    await expect(copies.locator('tbody tr').last()).toBeHidden();
+    await copies.getByRole('button', { name: 'Show All 13 Rows' }).click();
+    await expect(copies.locator('tbody tr').last()).toContainText('Quarantine, not in the mailbox');
+    await expect(copies.locator('tbody tr', { hasText: 'ceo@contoso.com' })).toContainText('Link to the same site');
+
     const form = drawer.getByTestId('defender-block-form');
     const reviewBtn = form.getByTestId('defender-review-btn');
     await expect(reviewBtn).toBeDisabled();
