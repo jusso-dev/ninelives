@@ -167,14 +167,24 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         }
 
         await ChamberCaseLink.SyncAsync(store, chamber, logger).ConfigureAwait(false);
-        await AuditAsync(actor, "chamber.launch", chamber, "Success", new()
+        try
         {
-            ["targetUrl"] = chamber.TargetUrl ?? string.Empty,
-            ["sampleSha256"] = chamber.SampleSha256 ?? string.Empty,
-            ["profile"] = chamber.BrowserProfile.ToString(),
-            ["expiresAtUtc"] = chamber.ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
-            ["dryRun"] = isDryRun ? "true" : "false"
-        }).ConfigureAwait(false);
+            await AuditAsync(actor, "chamber.launch", chamber, "Success", new()
+            {
+                ["targetUrl"] = chamber.TargetUrl ?? string.Empty,
+                ["sampleSha256"] = chamber.SampleSha256 ?? string.Empty,
+                ["profile"] = chamber.BrowserProfile.ToString(),
+                ["expiresAtUtc"] = chamber.ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
+                ["dryRun"] = isDryRun ? "true" : "false"
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Nobody may work in a browser that the ledger does not know
+            await FailLaunchAsync(chamber, actor, ex, mayRun: true).ConfigureAwait(false);
+            throw;
+        }
+
         return chamber;
     }
 
@@ -338,7 +348,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
 
     /// <summary>Without an answer there is no ID to end the session with, so all we can do is tell someone.</summary>
     private string HowToFind(DetonationChamber chamber) =>
-        $"{Product} may have started the session. Look there for one with NINELIVES_CHAMBER_ID={chamber.ChamberId} and delete it.";
+        $"{Product} may have started the session. Look there for one with {DetonationChamber.SearchHint}{chamber.ChamberId} and delete it.";
 
     private static bool IsEnded(DetonationChamber chamber) => chamber.Status is ChamberStatus.Burned or ChamberStatus.Failed;
 

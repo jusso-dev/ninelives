@@ -160,7 +160,7 @@ public sealed class OperationsTests : IDisposable
         await AppendAsync(store, 3);
         Execute(database.Name, trigger);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => AppendAsync(store, 1));
+        var error = await Assert.ThrowsAsync<LedgerException>(() => AppendAsync(store, 1));
         var result = await store.VerifyAuditChainAsync();
 
         Assert.Contains("did not keep the entry", error.Message);
@@ -181,6 +181,57 @@ public sealed class OperationsTests : IDisposable
         var after = await client.GetFromJsonAsync("/api/v1/audit?q=somebody", NineLivesJsonContext.Default.AuditQueryResponse);
 
         Assert.Equal((true, false, 1L), (before!.ChainHealth.IsValid, after!.ChainHealth.IsValid, after.ChainHealth.FirstBrokenSequenceId));
+    }
+
+    /// <summary>An alarm that the database refused has to be written later, or it never reaches Sentinel.</summary>
+    [Fact]
+    public async Task AlarmThatCouldNotBeWritten_IsWrittenWithTheNextCheck()
+    {
+        using var database = new SharedMemoryDatabase();
+        using var store = OpenStore(database.Name);
+        await AppendAsync(store, 3);
+        Execute(database.Name, "UPDATE audit_ledger SET actor = 'x' WHERE sequence_id = 2; CREATE TRIGGER quiet BEFORE INSERT ON audit_ledger BEGIN SELECT RAISE(IGNORE); END;");
+        var watch = new LedgerWatchService(store, TimeProvider.System, NullLogger<LedgerWatchService>.Instance);
+        await Assert.ThrowsAsync<LedgerException>(() => watch.CheckAsync(CancellationToken.None));
+        Execute(database.Name, "DROP TRIGGER quiet;");
+
+        await store.VerifyAuditChainAsync();
+        await watch.CheckAsync(CancellationToken.None);
+        await watch.CheckAsync(CancellationToken.None);
+
+        Assert.Single(await store.GetAuditEntriesAsync(100, 0), e => e.Action == "audit.chain.broken");
+    }
+
+    /// <summary>Nobody may work in a browser that the ledger does not know, and nobody may be told that it did not start while it runs.</summary>
+    [Fact]
+    public async Task ChamberWithoutAnEntry_IsEndedAgain()
+    {
+        using var database = new SharedMemoryDatabase();
+        await using var factory = new ApiFactory(new FakeAzure(), database.Name);
+        using var client = AdminClient(factory);
+        Execute(database.Name, "CREATE TRIGGER quiet BEFORE INSERT ON audit_ledger WHEN NEW.action = 'chamber.launch' BEGIN SELECT RAISE(IGNORE); END;");
+
+        using var launched = await client.PostAsJsonAsync("/api/v1/chambers/launch", new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, launched.StatusCode);
+        Assert.Equal(ChamberStatus.Failed, Assert.Single(await factory.Services.GetRequiredService<IAuditAndCaseStore>().ListChambersAsync()).Status);
+    }
+
+    /// <summary>A script remembers the time of the newest case that it has read. One that is stored later must not be older.</summary>
+    [Fact]
+    public async Task CasesThatAreStoredTogether_HaveTimesInTheOrderInWhichTheyAppear()
+    {
+        using var database = new SharedMemoryDatabase();
+        using var store = OpenStore(database.Name);
+        var early = DateTimeOffset.UtcNow.AddMinutes(-1);
+
+        await Task.WhenAll(Enumerable.Range(0, 60).Select(i => Task.Run(() => store.CreateCaseAsync(
+            NewCase($"CASE-{i}") with { CreatedAtUtc = early.AddSeconds(-i) }, new LedgerEntry(AuditActor.System("test"), "case.create", "InvestigationCase", $"CASE-{i}", "Success", [])))));
+
+        var stored = (await store.GetAuditEntriesAsync(100, 0)).Select(e => e.ResourceId);
+        var cases = (await store.QueryCasesAsync(new CaseQuery(Limit: 100) { OldestFirst = true })).Cases;
+        Assert.Equal(stored, cases.Select(c => c.CaseId));
+        Assert.Equal(60, cases.Select(c => c.CreatedAtUtc).Distinct().Count());
     }
 
     /// <summary>A crash between the two would have the same effect as this trigger: a change that nobody can account for.</summary>
@@ -317,6 +368,30 @@ public sealed class OperationsTests : IDisposable
         var lines = await File.ReadAllLinesAsync($"{live}.jsonl");
         Assert.Equal(2, lines.Length);
         Assert.Contains("\"sequenceId\":51,", lines[1], StringComparison.Ordinal);
+    }
+
+    /// <summary>The service rewrites the database once when it is told to delete old cases, which takes minutes. A backup must not make it do so again.</summary>
+    [Fact]
+    public async Task Backup_LeavesTheMarkOfADatabaseThatWasCleaned()
+    {
+        var live = Database("cleaned");
+        using (UseLiveDatabase(live))
+        {
+            using (var store = new SqliteAuditAndCaseStore(
+                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={live}", AuditLogExportPath = string.Empty, DeleteClosedCasesAfterDays = 30 }),
+                new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance))
+            {
+                await AppendAsync(store, 1);
+            }
+
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(Database("copy")));
+        }
+
+        using var connection = new SqliteConnection($"Data Source={live};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA user_version;";
+        Assert.Equal(1L, command.ExecuteScalar());
     }
 
     [Fact]

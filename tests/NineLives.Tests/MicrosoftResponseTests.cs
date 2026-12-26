@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -310,6 +311,28 @@ public sealed class MicrosoftResponseTests
         Assert.Contains(audit.Entries, e => e.Action == "defender.indicator.block" && e.DetailsJson.Contains("Confirmed credential phishing"));
     }
 
+    /// <summary>Defender has the block already. A case that does not know of it could never remove it.</summary>
+    [Fact]
+    public async Task BlockWithoutAnEntry_IsStillInTheCase()
+    {
+        const string database = "Data Source=block-without-entry;Mode=Memory;Cache=Shared";
+        await using var factory = new ApiFactory(new FakeMicrosoft(), database: database);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateCaseAsync(admin, "https://evil.example/login");
+        using (var connection = new SqliteConnection(database))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TRIGGER quiet BEFORE INSERT ON audit_ledger WHEN NEW.action LIKE 'defender%' BEGIN SELECT RAISE(IGNORE); END;";
+            command.ExecuteNonQuery();
+        }
+
+        using var answer = await PostBlockAsync(admin, caseId, new DefenderBlockRequest(["https://evil.example/login"], "reason"));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, answer.StatusCode);
+        Assert.True(Assert.Single((await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(caseId))!.DefenderBlocks!).Succeeded);
+    }
+
     [Fact]
     public async Task FailedRetry_DoesNotHideABlockThatIsStillActive()
     {
@@ -606,14 +629,14 @@ public sealed class MicrosoftResponseTests
             new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
-    private sealed class ApiFactory(FakeMicrosoft microsoft, bool defenderEnabled = true) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(FakeMicrosoft microsoft, bool defenderEnabled = true, string database = "Data Source=:memory:") : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:SqliteConnectionString"] = database,
                 ["Storage:AuditLogExportPath"] = string.Empty,
                 ["Kasm:DryRunMode"] = "true",
                 ["Cyberbro:Enabled"] = "false",

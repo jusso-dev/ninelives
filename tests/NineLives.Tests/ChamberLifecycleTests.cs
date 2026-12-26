@@ -78,6 +78,34 @@ public sealed class ChamberLifecycleTests
         Assert.Equal(("alice@corp.local", "chamber.launch", "Failed"), (entry.Actor, entry.Action, entry.Outcome));
     }
 
+    /// <summary>The playbook asks again. Kasm runs the session of a request that it did not answer, so that one is not repeated.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, 1)]
+    [InlineData(HttpStatusCode.GatewayTimeout, 0)]
+    public async Task IncidentWhoseChamberFailed_GetsOneWithTheRetryUnlessItMayRun(HttpStatusCode failure, int running)
+    {
+        var fails = true;
+        var kasm = new FakeKasm();
+        await using var factory = new Factory((request, ct) => fails && request.RequestUri!.Segments[^1] == "request_kasm"
+            ? Task.FromResult(Json("<html>gateway</html>", failure)) : kasm.HandleAsync(request, ct), TimeSpan.FromSeconds(5));
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        async Task<SentinelIngestResponse> IngestAsync()
+        {
+            using var answer = await admin.PostAsJsonAsync("/api/v1/sentinel/incidents/ingest",
+                new SentinelIncidentWebhookPayload("inc-1", 1, "Links", null, "Low", null, null, null, [new SentinelEntityDto("Url", "https://1.1.1.1/")], AutoLaunchDetonation: true, WriteBackToSentinel: false),
+                NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+            return (await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.SentinelIngestResponse))!;
+        }
+
+        var first = await IngestAsync();
+        fails = false;
+        var second = await IngestAsync();
+
+        Assert.NotNull(first.DetonationError);
+        Assert.Equal((true, running), (second.Existing, second.Case.Chambers.Count(c => c.Status == ChamberStatus.Running)));
+        Assert.Equal(running == 0, second.DetonationError?.Contains("NINELIVES_CHAMBER_ID", StringComparison.Ordinal) ?? false);
+    }
+
     /// <summary>A new Kasm has signed its own certificate, so this is the first thing that everybody meets.</summary>
     [Fact]
     public async Task LaunchWithACertificateThatIsNotTrusted_SaysSo()

@@ -463,6 +463,13 @@ public sealed record DetonationChamber(
     bool UpstreamTerminated = false,
     string? QuarantineWarning = null)
 {
+    /// <summary>What the reason of a failed launch contains when the product may run the session all the same.</summary>
+    public const string SearchHint = "NINELIVES_CHAMBER_ID=";
+
+    /// <summary>A launch that failed for certain, so that another one cannot lead to two sessions.</summary>
+    [JsonIgnore]
+    public bool HasNeverRun => Status == ChamberStatus.Failed && BurnReason?.Contains(SearchHint, StringComparison.Ordinal) != true;
+
     /// <summary>Stands for a case when somebody only wants to look at a page.</summary>
     public const string WithoutCase = "CASE-ADHOC";
 
@@ -640,6 +647,9 @@ public sealed record StoreStatistics(
     long TerminatingChambers,
     long ActiveCases,
     long UnassignedCases);
+
+/// <summary>The database did not keep an entry of the ledger, so the action cannot be accounted for.</summary>
+public sealed class LedgerException(string message) : Exception(message);
 
 public sealed class SampleTooLargeException(string message) : InvalidOperationException(message);
 

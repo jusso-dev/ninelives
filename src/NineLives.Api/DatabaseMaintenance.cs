@@ -32,7 +32,16 @@ internal static class DatabaseMaintenance
 
             // Whoever has the file has all cases, so the ledger says that there is one. A running service adds the entry to
             // its file for log collectors with the next one.
-            await RecordAsync("platform.backup", new() { ["file"] = target, ["newestEntry"] = await DescribeNewestEntryAsync(ConnectionString(target)) });
+            try
+            {
+                await RecordAsync("platform.backup", new() { ["file"] = target, ["newestEntry"] = await DescribeNewestEntryAsync(ConnectionString(target)) });
+            }
+            catch (Exception ex) when (ex is SqliteException or LedgerException)
+            {
+                DeleteDatabase(target);
+                return Fail($"The backup could not be recorded in the ledger, so it was deleted again: {ex.Message}");
+            }
+
             return Succeed($"Backup written to {target} and verified.");
         }
         catch (SqliteException ex)
@@ -87,7 +96,7 @@ internal static class DatabaseMaintenance
             await RecordAsync("platform.restore", details, Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath);
             return Succeed($"Restored {source}. Start NineLives to use it.");
         }
-        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is SqliteException or LedgerException or IOException or UnauthorizedAccessException)
         {
             return Fail(ex.Message);
         }
@@ -184,11 +193,15 @@ internal static class DatabaseMaintenance
     private static SqliteAuditAndCaseStore OpenStore(string connectionString, string exportPath = "") => new(
         Options.Create(new StorageOptions { SqliteConnectionString = connectionString, AuditLogExportPath = exportPath }),
         new AuditHashChain(),
-        NullLogger<SqliteAuditAndCaseStore>.Instance);
+        NullLogger<SqliteAuditAndCaseStore>.Instance)
+    { LeavesFreeSpace = true };
 
     private static async Task RecordAsync(string action, Dictionary<string, string> details, string exportPath = "")
     {
-        await using var store = OpenStore(LiveConnectionString(), exportPath);
+        // A running service can be busy with a large case or with deleting old ones
+        const int patienceSeconds = 60;
+        var connection = new SqliteConnectionStringBuilder(LiveConnectionString()) { DefaultTimeout = patienceSeconds }.ToString();
+        await using var store = OpenStore(connection, exportPath);
         await store.AppendAuditAsync(new LedgerEntry(new AuditActor("system:maintenance", "System", "CommandLine", "127.0.0.1"), action, "Database", "ninelives", "Success", details));
     }
 

@@ -49,7 +49,6 @@ public sealed class LedgerWatchService(IAuditAndCaseStore store, TimeProvider cl
             return;
         }
 
-        _reported = result.FailureReason;
         logger.LogCritical("The audit ledger was changed outside NineLives. {Reason}", result.FailureReason);
         var actor = AuditActor.System("ledger-watch");
         var details = new Dictionary<string, string> { ["reason"] = result.FailureReason ?? string.Empty };
@@ -57,5 +56,8 @@ public sealed class LedgerWatchService(IAuditAndCaseStore store, TimeProvider cl
             actor.Name, actor.Role, actor.AuthMethod, actor.SourceIp, "audit.chain.broken", "AuditLedger",
             result.FirstBrokenSequenceId?.ToString(CultureInfo.InvariantCulture) ?? "unknown", "Failed",
             JsonSerializer.Serialize(details, OrchestratorJsonContext.Default.DictionaryStringString), ct).ConfigureAwait(false);
+
+        // Only now, because an alarm that could not be written has to be written the next time
+        _reported = result.FailureReason;
     }
 }

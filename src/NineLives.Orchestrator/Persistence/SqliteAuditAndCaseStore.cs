@@ -39,6 +39,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly bool _overwritesDeleted;
     private readonly bool _isMemoryDatabase;
 
+    /// <summary>For a command that only adds an entry or checks a file, and must not rewrite anything.</summary>
+    public bool LeavesFreeSpace { get; init; }
+
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _auditWriteLock = new(1, 1);
     private readonly SemaphoreSlim _verificationLock = new(1, 1);
@@ -53,6 +56,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     // chain, but not this entry. The reason stays until the next start, because looking again proves nothing.
     private volatile AuditChainPosition? _knownEntry;
     private volatile string? _replaced;
+
+    // When the newest case was created. Guarded by _auditWriteLock.
+    private DateTimeOffset _newestCase;
 
     private SqliteConnection? _keeperConnection;
     private volatile bool _initialized;
@@ -394,7 +400,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 storedCmd.Parameters.AddWithValue("$entry_id", entryId);
                 if (await storedCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string != entryHash)
                 {
-                    throw new InvalidOperationException($"The database did not keep the entry of the audit ledger for {action}. Look for a trigger that NineLives did not create.");
+                    throw new LedgerException($"The database did not keep the entry of the audit ledger for {action}. Look for a trigger that NineLives did not create.");
                 }
             }
 
@@ -999,16 +1005,26 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
-    public async Task SaveCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default)
+    public async Task<InvestigationCase> CreateCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(investigationCase);
         ArgumentNullException.ThrowIfNull(entry);
         ct.ThrowIfCancellationRequested();
         await AppendAuditAsync(async (connection, transaction) =>
         {
+            // Nobody else writes now, so whoever reads the cases in this order never finds a new one in front of an old one
+            var now = DateTimeOffset.UtcNow;
+            _newestCase = now > _newestCase ? now : _newestCase.AddTicks(1);
+            investigationCase = investigationCase with
+            {
+                CreatedAtUtc = _newestCase,
+                UpdatedAtUtc = _newestCase,
+                TriagedAtUtc = investigationCase.TriagedAtUtc is null ? null : _newestCase
+            };
             await WriteCaseAsync(connection, transaction, investigationCase, CancellationToken.None).ConfigureAwait(false);
             return EntryText.From(entry);
         }).ConfigureAwait(false);
+        return investigationCase;
     }
 
     private static async Task<InvestigationCase?> ReadCaseAsync(SqliteConnection connection, SqliteTransaction? transaction, string caseId, CancellationToken ct)
@@ -1559,7 +1575,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version;";
         var isClean = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is clean;
-        if (_isMemoryDatabase || isClean == _overwritesDeleted)
+        if (_isMemoryDatabase || LeavesFreeSpace || isClean == _overwritesDeleted)
         {
             return;
         }

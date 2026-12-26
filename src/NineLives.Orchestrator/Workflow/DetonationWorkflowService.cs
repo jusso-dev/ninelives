@@ -148,7 +148,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             Chambers: []), [], phishingInspections, cyberbroReport);
         investigationCase = investigationCase with { Severity = NormalizeSeverity(severity, investigationCase.Verdict), TriagedAtUtc = now };
 
-        await _store.SaveCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
+        investigationCase = await _store.CreateCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp, request.TargetUrl), ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, phishingInspections, principal, sourceIp, isTyped: url => pastedEmail.Count == 0 || url == request.TargetUrl).ConfigureAwait(false);
 
         if (request.LaunchDetonationChamber)
@@ -255,9 +255,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
             // The earlier delivery may have failed before the incident got its chamber or its comment. This retry is the last chance.
             string? stillNotStarted = null;
-            if (payload.AutoLaunchDetonation && duplicate.Chambers.Count == 0)
+            if (payload.AutoLaunchDetonation && duplicate.Chambers.All(c => c.Status == ChamberStatus.Failed))
             {
-                (duplicate, stillNotStarted) = await LaunchForIncidentAsync(duplicate, payload, primaryTargetUrl ?? ResolvePrimaryUrl(null, duplicate.ExtractedIocs), principal, sourceIp).ConfigureAwait(false);
+                // Kasm may run the session of a launch that it did not answer, and must not run two
+                (duplicate, stillNotStarted) = duplicate.Chambers.FirstOrDefault(c => !c.HasNeverRun) is { } unclear
+                    ? (duplicate, unclear.BurnReason)
+                    : await LaunchForIncidentAsync(duplicate, payload, primaryTargetUrl ?? ResolvePrimaryUrl(null, duplicate.ExtractedIocs), principal, sourceIp).ConfigureAwait(false);
             }
 
             var known = payload.WriteBackToSentinel && duplicate.SentinelSync?.CommentedAtUtc is null
@@ -273,7 +276,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var investigationCase = duplicate ?? NewIncidentCase(payload, normalizedInput, actor);
         if (duplicate is null)
         {
-            await _store.SaveCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp), ct).ConfigureAwait(false);
+            investigationCase = await _store.CreateCaseAsync(investigationCase, CaseCreated(investigationCase, principal, sourceIp), ct).ConfigureAwait(false);
         }
 
         var caseId = investigationCase.CaseId;
@@ -822,7 +825,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         foreach (var block in targets)
         {
             // Defender has one entry for an indicator, whoever has asked for it
-            var keptFor = await FindOtherCaseWithBlockAsync(caseId, block.Value, now, ct).ConfigureAwait(false);
+            var keptFor = await FindOtherCaseWithBlockAsync(caseId, block.Value, now, CancellationToken.None).ConfigureAwait(false);
             results.Add((block, keptFor, keptFor is null ? await _defenderClient.UnblockAsync(block.IndicatorId!).ConfigureAwait(false) : null));
         }
 
@@ -872,7 +875,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     /// <summary>For what has already happened elsewhere, which is recorded even when the case has been deleted meanwhile.</summary>
     private async Task<InvestigationCase?> RecordAsync(string caseId, Func<InvestigationCase, InvestigationCase> change, LedgerEntry entry)
     {
-        var updated = await _store.UpdateCaseAsync(caseId, change, _ => entry, CancellationToken.None).ConfigureAwait(false);
+        InvestigationCase? updated;
+        try
+        {
+            updated = await _store.UpdateCaseAsync(caseId, change, _ => entry, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // A block that no case knows of could never be removed, so the case gets it even without an entry
+            _logger.LogCritical(ex, "The ledger has no entry for {Action} of case {CaseId}, which has already happened.", entry.Action, caseId);
+            await _store.UpdateCaseAsync(caseId, change, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+
         if (updated is null)
         {
             await _store.AppendAuditAsync(entry).ConfigureAwait(false);
@@ -1103,8 +1118,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         InvestigationCase? updatedCase;
         if (targetCaseId == sampleCase.CaseId)
         {
-            updatedCase = sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict), TriagedAtUtc = now };
-            await _store.SaveCaseAsync(updatedCase, entry, ct).ConfigureAwait(false);
+            updatedCase = await _store.CreateCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict), TriagedAtUtc = now }, entry, ct).ConfigureAwait(false);
         }
         else if ((updatedCase = await _store.UpdateCaseAsync(
             targetCaseId,

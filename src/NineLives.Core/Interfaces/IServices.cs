@@ -117,8 +117,11 @@ public interface IAuditAndCaseStore
 
     Task SaveCaseAsync(InvestigationCase investigationCase, CancellationToken ct = default);
 
-    /// <summary>Stores a case together with its entry in the ledger, so that a crash cannot leave one without the other.</summary>
-    Task SaveCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default);
+    /// <summary>
+    /// Stores a new case together with its entry in the ledger, so that a crash cannot leave one without the other. Returns it
+    /// with the time of its creation, which is always later than that of the case before.
+    /// </summary>
+    Task<InvestigationCase> CreateCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
 
     /// <summary>All cases that can have an active block of the indicator in Defender. Their blocks have to be looked at, because the case of letters is ignored here.</summary>
