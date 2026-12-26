@@ -8,7 +8,7 @@
 
 [![.NET 11 Native AOT](https://img.shields.io/badge/.NET_11-Native_AOT-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![Chiseled Distroless](https://img.shields.io/badge/Container-Chiseled_Non--Root-0db7ed?logo=docker&logoColor=white)](./Dockerfile)
-[![Microsoft Sentinel](https://img.shields.io/badge/SIEM%2FSOAR-Microsoft_Sentinel-0078D4?logo=microsoftazure&logoColor=white)](./docs/SENTINEL_SOAR.md)
+[![Microsoft Sentinel](https://img.shields.io/badge/SIEM%2FSOAR-Microsoft_Sentinel-0078D4?logo=microsoftazure&logoColor=white)](./docs-site/integrations/sentinel-soar.md)
 [![SAML 2.0 SSO](https://img.shields.io/badge/SSO-SAML_2.0_Entra_ID-00A4EF)](./docs/SAML_ENTRA_ID.md)
 [![Documentation](https://img.shields.io/badge/Docs-GitHub_Pages-0C66E4?logo=githubpages&logoColor=white)](https://jusso-dev.github.io/ninelives/)
 [![Licence: MIT](https://img.shields.io/badge/Licence-MIT-green.svg)](./LICENSE)
@@ -177,7 +177,7 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 - **System & Azure Hosting Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
 - **STRIDE Threat Model, DFD & Security Audit (`TM-01` to `TM-07`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)
 - **Microsoft Entra ID SAML 2.0 SSO Guide:** [`docs/SAML_ENTRA_ID.md`](./docs/SAML_ENTRA_ID.md)
-- **Microsoft Sentinel SOAR Playbooks & Audit DCR:** [`docs/SENTINEL_SOAR.md`](./docs/SENTINEL_SOAR.md)
+- **Microsoft Sentinel SOAR Playbooks & Audit DCR:** [`docs-site/integrations/sentinel-soar.md`](./docs-site/integrations/sentinel-soar.md)
 - **Security Policy & Vulnerability Reporting:** [`SECURITY.md`](./SECURITY.md)
 - **Sentinel KQL Analytics & Hunting Pack:** [`deploy/sentinel/kql/ninelives-hunting.kql`](./deploy/sentinel/kql/ninelives-hunting.kql)
 

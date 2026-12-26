@@ -47,10 +47,12 @@ az keyvault secret set --vault-name kv-sentinel-soc --name ninelives-soar-api-ke
 Deploy `deploy/sentinel/NineLives-Audit-DCR.json` to provision the Data Collection Endpoint (DCE), custom Analytics table `NineLivesAudit_CL`, and Data Collection Rule (DCR):
 
 ```bash
+# Azure Monitor wants the rule in the region of the workspace, which can differ from that of the resource group
 az deployment group create \
   --resource-group rg-sentinel-soc \
   --template-file deploy/sentinel/NineLives-Audit-DCR.json \
-  --parameters WorkspaceName=law-sentinel-soc
+  --parameters WorkspaceName=law-sentinel-soc \
+    Location=$(az monitor log-analytics workspace show --resource-group rg-sentinel-soc --workspace-name law-sentinel-soc --query location --output tsv)
 
 # What NineLives has to know, and the rule that it may write to
 az deployment group show --resource-group rg-sentinel-soc --name NineLives-Audit-DCR --query properties.outputs

@@ -1,7 +1,11 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
+using NineLives.Orchestrator.Serialization;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -23,6 +27,20 @@ public sealed partial class DocumentationTests
 
         Assert.InRange(settings.Count, 80, 200);
         Assert.DoesNotContain(settings, name => !Regex.IsMatch(reference, $"(?<![A-Za-z]){name}(?![A-Za-z])"));
+    }
+
+    /// <summary>Azure throws away a column that the rule does not know, and reports success.</summary>
+    [Fact]
+    public void TheAuditTableInAzure_HasTheColumnsOfTheLedger()
+    {
+        using var template = JsonDocument.Parse(Read("deploy/sentinel/NineLives-Audit-DCR.json"));
+        var columns = template.RootElement.GetProperty("variables").GetProperty("AuditColumns").EnumerateArray()
+            .ToDictionary(c => c.GetProperty("name").GetString()!, c => c.GetProperty("type").GetString());
+        var sent = typeof(SentinelDcrAuditRecord).GetProperties().ToDictionary(
+            p => p.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name,
+            p => p.PropertyType == typeof(long) ? "long" : p.PropertyType == typeof(DateTimeOffset) ? "datetime" : "string");
+
+        Assert.Equal(sent.OrderBy(c => c.Key, StringComparer.Ordinal), columns.OrderBy(c => c.Key, StringComparer.Ordinal)!);
     }
 
     /// <summary>Somebody who filters the ledger or writes a rule for it needs to know what can be in there.</summary>

@@ -27,6 +27,13 @@
         "description": "Name of the Azure Monitor Data Collection Rule."
       }
     },
+    "Location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region of the workspace. Azure Monitor requires the rule and its endpoint to be in the same one, which can differ from the region of the resource group."
+      }
+    },
     "RetentionInDays": {
       "type": "int",
       "defaultValue": 90,
@@ -73,7 +80,7 @@
       "type": "Microsoft.Insights/dataCollectionEndpoints",
       "apiVersion": "2022-06-01",
       "name": "[parameters('DceName')]",
-      "location": "[resourceGroup().location]",
+      "location": "[parameters('Location')]",
       "kind": "Linux",
       "properties": {
         "networkAcls": {
@@ -97,9 +104,9 @@
     },
     {
       "type": "Microsoft.Insights/dataCollectionRules",
-      "apiVersion": "2022-06-01",
+      "apiVersion": "2023-03-11",
       "name": "[parameters('DcrName')]",
-      "location": "[resourceGroup().location]",
+      "location": "[parameters('Location')]",
       "kind": "Direct",
       "dependsOn": [
         "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('DceName'))]",
@@ -138,7 +145,7 @@
   "outputs": {
     "dcrImmutableId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Insights/dataCollectionRules', parameters('DcrName')), '2022-06-01').immutableId]"
+      "value": "[reference(resourceId('Microsoft.Insights/dataCollectionRules', parameters('DcrName')), '2023-03-11').immutableId]"
     },
     "dceLogsIngestionEndpoint": {
       "type": "string",
