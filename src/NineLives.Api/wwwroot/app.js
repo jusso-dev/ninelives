@@ -26,6 +26,7 @@
     triage: { section: "analystFormsGrid", title: "Triage" },
     intel: { section: "cyberbroCard", title: "Threat intelligence" },
     chambers: { section: "chambersCard", title: "Detonation chambers" },
+    reports: { section: "reportsCard", title: "Reports" },
     audit: { section: "auditCard", title: "Audit ledger" },
     access: { section: "rbacCard", title: "Access control" },
     system: { section: "systemCard", title: "System" }
@@ -58,6 +59,8 @@
   let caseRequest = 0;
   let drawnCaseTable = "";
   let chamberRequest = 0;
+  let reportRequest = 0;
+  let drawnReport = null;
   let loadedAt = {};
   let drawerRequest = 0;
   let drawerRow = -1;
@@ -190,6 +193,7 @@
     document.title = `${WORKSPACES[name].title} - NineLives`;
     if (isNew) window.scrollTo(0, 0);
     if (name === "overview" && currentPrincipal) loadOverview();
+    if (name === "reports" && currentPrincipal) loadReport();
   }
 
   function workspaceOf(sectionId) {
@@ -201,6 +205,7 @@
   const FILTERS = {
     cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"],
       sort: ["caseSort", ""], from: ["caseFrom", ""], to: ["caseTo", ""] },
+    reports: { period: ["reportPeriod", "30"], from: ["reportFrom", ""], to: ["reportTo", ""] },
     audit: { q: ["auditFilter", ""], outcome: ["auditOutcomeFilter", "all"], from: ["auditFrom", ""], to: ["auditTo", ""] }
   };
 
@@ -264,6 +269,7 @@
     showWorkspace(name);
     if (isChanged && name === "cases") applyCaseFilters();
     if (isChanged && name === "audit") loadAudit();
+    if (isChanged && name === "reports") loadReport();
   }
 
   async function apiFetch(url, options = {}) {
@@ -2888,6 +2894,7 @@
       { label: "Triage", sub: "Workspace", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
       { label: "Detonation chambers", sub: "Workspace", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
       { label: "Cases", sub: "Workspace", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
+      { label: "Reports", sub: "Workspace", run: () => scrollToSection("reportsCard"), allowed: hasPerm("cases:read") },
       { label: "Audit ledger", sub: "Workspace", run: () => scrollToSection("auditCard"), allowed: hasPerm("audit:read") },
       { label: "Access control", sub: "Workspace", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") },
       { label: "System", sub: "Workspace", run: () => scrollToSection("systemCard"), allowed: hasPerm("admin:system") }
@@ -3021,7 +3028,10 @@
     drawnCaseTable = "";
     chamberRequest++;
     loadedAt = {};
-    for (const id of ["casesNotice", "chambersNotice", "auditNotice"]) setVisible(id, false);
+    for (const id of ["casesNotice", "chambersNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
+    reportRequest++;
+    drawnReport = null;
+    el("reportFigures").replaceChildren();
     cachedAuditEntries = [];
     auditMatching = 0;
     auditPageSize = AUDIT_PAGE_SIZE;
@@ -3202,6 +3212,7 @@
     if (hasPerm("cases:read")) loaders.push(loadCases());
     if (hasPerm("chambers:read")) loaders.push(loadChambers());
     if (hasPerm("audit:read")) loaders.push(loadAudit());
+    if (currentWorkspace === "reports") loaders.push(loadReport());
     if (hasPerm("admin:rbac_read")) loaders.push(loadRbacMatrix());
     if (hasPerm("admin:system")) loaders.push(loadSystem());
     const isCurrent = !(await Promise.all(loaders)).includes(false);
@@ -3982,6 +3993,217 @@
     }
   }
 
+  const isoDay = (date) => date.toISOString().slice(0, 10);
+
+  /** The first and the last day of the chosen period, in UTC like every time in the console. */
+  function reportRange() {
+    const period = el("reportPeriod").value;
+    const now = new Date();
+    const day = (year, month, date) => isoDay(new Date(Date.UTC(year, month, date)));
+    const [year, month, date] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
+    if (period === "own") return { from: el("reportFrom").value, to: el("reportTo").value };
+    if (period === "this-month") return { from: day(year, month, 1), to: day(year, month, date) };
+    if (period === "last-month") return { from: day(year, month - 1, 1), to: day(year, month, 0) };
+    return { from: day(year, month, date - Number(period) + 1), to: day(year, month, date) };
+  }
+
+  const dayAfter = (day) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000));
+
+  async function loadReport() {
+    const { from, to } = reportRange();
+    setVisible("reportRange", el("reportPeriod").value === "own");
+    if (!from || !to) return true;
+    const request = ++reportRequest;
+    const card = el("reportsCard");
+    card.setAttribute("aria-busy", "true");
+    try {
+      const before = dayAfter(to);
+      const report = await apiFetch(`/api/v1/reports/period?${new URLSearchParams({ from, before })}`);
+      if (request !== reportRequest) return true;
+      setVisible("reportNotice", false);
+      drawnReport = { report, from, to };
+      renderReport();
+      return true;
+    } catch (err) {
+      if (!currentPrincipal || request !== reportRequest) return true;
+      setText("reportNotice", err.message);
+      setVisible("reportNotice", true);
+      return false;
+    } finally {
+      if (request === reportRequest) card.removeAttribute("aria-busy");
+    }
+  }
+
+  function formatHours(hours) {
+    if (hours === undefined || hours === null) return "–";
+    if (hours < 1) return `${Math.round(hours * 60)} min`;
+    return hours < 48 ? `${hours.toFixed(1)} h` : `${(hours / 24).toFixed(1)} days`;
+  }
+
+  function renderReport() {
+    const { report, from, to } = drawnReport;
+    const { outcomes, before } = report;
+    const days = report.days.length;
+    setText("reportHeading", `Cases that came in from ${from} to ${to}`);
+    const csv = new URLSearchParams({ status: "all", createdAfter: from, createdBefore: dayAfter(to) });
+    el("reportCsvLink").href = `/api/v1/cases/export.csv?${csv}`;
+
+    const share = (count) => (count ? `${Math.round((count / report.received) * 100)}%` : "");
+    const earlier = (value) => (before.received ? `Previously ${value}` : "");
+    const previous = (day) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) - days * 86_400_000));
+    setText("reportCompared", before.received ? `Previously: ${previous(from)} to ${previous(to)}` : "");
+    const figures = [
+      ["Received", report.received, earlier(before.received), "all"],
+      ["Confirmed threats", outcomes.truePositive, share(outcomes.truePositive)],
+      ["No threat", outcomes.benignPositive + outcomes.falsePositive, share(outcomes.benignPositive + outcomes.falsePositive)],
+      ["Undetermined", outcomes.undetermined, share(outcomes.undetermined)],
+      ["Still open", outcomes.open, share(outcomes.open), "active"],
+      ["Median to first look", formatHours(report.hoursToFirstLook), before.hoursToFirstLook == null ? "" : earlier(formatHours(before.hoursToFirstLook))],
+      ["Median to closing", formatHours(report.hoursToClose), before.hoursToClose == null ? "" : earlier(formatHours(before.hoursToClose))]
+    ];
+    el("reportFigures").replaceChildren(...figures.map(([label, value, note, status]) => {
+      const group = document.createElement("div");
+      const dd = document.createElement("dd");
+      if (status && value) dd.appendChild(createButton(String(value), "btn-link", () => openQueue({ status, from, to })));
+      else dd.textContent = String(value);
+      dd.appendChild(Object.assign(document.createElement("span"), { className: "cell-sub", textContent: note }));
+      group.append(Object.assign(document.createElement("dt"), { textContent: label }), dd);
+      return group;
+    }));
+
+    setVisible("reportChartCard", report.received > 0);
+    setVisible("reportTables", report.received > 0);
+    if (report.received) {
+      renderPeriodChart(report.days);
+      renderReportTables(report);
+    }
+    const isIncomplete = report.casesAreDeletedAfterDays && Date.parse(from) < Date.now() - report.casesAreDeletedAfterDays * 86_400_000;
+    setText("reportNotice", isIncomplete ? `Closed cases are deleted ${report.casesAreDeletedAfterDays} days after their last change, so some of this period can be missing.` : "");
+    setVisible("reportNotice", Boolean(isIncomplete));
+  }
+
+  /** Days, or weeks or months when there would be too many bars to tell apart. */
+  function groupDays(days) {
+    const unit = days.length <= 45 ? "day" : days.length <= 200 ? "week" : "month";
+    const groups = [];
+    for (const day of days) {
+      const isNew = unit === "day" || !groups.length || (unit === "week" ? groups.at(-1).length === 7 : groups.at(-1)[0].day.slice(0, 7) !== day.day.slice(0, 7));
+      if (isNew) groups.push([]);
+      groups.at(-1).push(day);
+    }
+    const sum = (group, name) => group.reduce((total, day) => total + day[name], 0);
+    return { unit, groups: groups.map((group) => ({ from: group[0].day, to: group.at(-1).day, received: sum(group, "received"), threats: sum(group, "truePositive") })) };
+  }
+
+  /** The marks of the axis: four or fewer, at numbers that people count in. */
+  function axisSteps(max) {
+    let step = 1;
+    for (let i = 1; step * 4 < max; i++) step = [1, 2, 5][i % 3] * 10 ** Math.floor(i / 3);
+    return Array.from({ length: Math.ceil(max / step) + 1 }, (_, i) => i * step);
+  }
+
+  function renderPeriodChart(days) {
+    const { unit, groups } = groupDays(days);
+    setText("reportChartHeading", `Cases per ${unit}`);
+    const steps = axisSteps(Math.max(...groups.map((g) => g.received)));
+    const top = steps.at(-1);
+    const nameOfGroup = (g) => (g.from === g.to ? g.from : `${g.from} to ${g.to}`);
+    const textOf = (g) => `${pluralise(g.received, "case")}, ${pluralise(g.threats, "confirmed threat")}`;
+
+    const plot = document.createElement("div");
+    plot.className = "chart-plot";
+    for (const step of steps) {
+      const line = document.createElement("div");
+      line.className = "chart-line";
+      line.style.bottom = `${(step / top) * 100}%`;
+      line.appendChild(Object.assign(document.createElement("span"), { textContent: step.toLocaleString("en-GB") }));
+      plot.appendChild(line);
+    }
+
+    const tip = document.createElement("div");
+    tip.className = "chart-tip";
+    tip.hidden = true;
+    tip.setAttribute("aria-hidden", "true");
+    const columns = groups.map((g, i) => {
+      const column = document.createElement("button");
+      column.type = "button";
+      column.className = "chart-column";
+      column.tabIndex = i ? -1 : 0;
+      column.setAttribute("aria-label", `${nameOfGroup(g)}: ${textOf(g)}`);
+      for (const [name, count] of [["is-threat", g.threats], ["is-other", g.received - g.threats]]) {
+        if (!count) continue;
+        const bar = document.createElement("span");
+        bar.className = `chart-bar ${name}`;
+        bar.style.height = `${(count / top) * 100}%`;
+        column.appendChild(bar);
+      }
+      const show = () => {
+        tip.replaceChildren(Object.assign(document.createElement("strong"), { textContent: textOf(g) }), Object.assign(document.createElement("span"), { textContent: nameOfGroup(g) }));
+        tip.hidden = false;
+        const centre = column.offsetLeft + column.offsetWidth / 2;
+        tip.style.left = `${Math.min(Math.max(centre - tip.offsetWidth / 2, 0), plot.clientWidth - tip.offsetWidth)}px`;
+      };
+      column.addEventListener("pointerenter", show);
+      column.addEventListener("focus", show);
+      column.addEventListener("blur", () => { tip.hidden = true; });
+      column.addEventListener("click", () => openQueue({ status: "all", from: g.from, to: g.to }));
+      return column;
+    });
+    const bars = document.createElement("div");
+    bars.className = "chart-bars";
+    bars.append(...columns);
+    bars.addEventListener("pointerleave", () => { tip.hidden = true; });
+    // One stop for the whole chart, and the arrow keys inside it
+    bars.addEventListener("keydown", (evt) => {
+      const at = columns.indexOf(document.activeElement);
+      const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: columns.length - 1 }[evt.key];
+      if (at < 0 || next === undefined) return;
+      evt.preventDefault();
+      const target = columns[Math.min(Math.max(next, 0), columns.length - 1)];
+      columns[at].tabIndex = -1;
+      target.tabIndex = 0;
+      target.focus();
+    });
+    plot.append(bars, tip);
+
+    const axis = document.createElement("div");
+    axis.className = "chart-axis";
+    axis.setAttribute("aria-hidden", "true");
+    const every = Math.ceil(groups.length / 6);
+    axis.append(...groups.map((g, i) => Object.assign(document.createElement("span"), { textContent: i % every ? "" : unit === "month" ? g.from.slice(0, 7) : g.from.slice(5) })));
+    el("reportChart").replaceChildren(plot, axis);
+    fillReportTable("reportDays", [unit === "day" ? "Day" : "Period", "Cases", "Confirmed threats"], groups.map((g) => [nameOfGroup(g), g.received, g.threats]));
+  }
+
+  function fillReportTable(id, headings, rows, whenEmpty = "None in this period.") {
+    const cell = (tag, value, i) => {
+      const node = document.createElement(tag);
+      if (i) node.className = "col-number";
+      // The name of a rule is one long word for a browser
+      node.append(...String(value).split(/(?<=_)/).flatMap((part, at) => (at ? [document.createElement("wbr"), part] : [part])));
+      return node;
+    };
+    const head = document.createElement("thead");
+    head.insertRow().append(...headings.map((heading, i) => Object.assign(cell("th", heading, i), { scope: "col" })));
+    const body = document.createElement("tbody");
+    for (const row of rows) body.insertRow().append(...row.map((value, i) => cell("td", value, i)));
+    if (!rows.length) body.insertRow().appendChild(Object.assign(document.createElement("td"), { textContent: whenEmpty, className: "muted", colSpan: headings.length }));
+    el(id).replaceChildren(head, body);
+  }
+
+  function renderReportTables({ verdicts, rules, emails, sources }) {
+    const noThreat = (o) => o.benignPositive + o.falsePositive;
+    fillReportTable("reportVerdicts", ["Verdict", "Threat", "Benign positive", "False positive", "Undetermined", "Open"],
+      verdicts.map(({ name, outcomes: o }) => [name, o.truePositive, o.benignPositive, o.falsePositive, o.undetermined, o.open]));
+    fillReportTable("reportRules", ["Rule", "False positive", "Benign positive", "Threat"], rules.map(({ name, outcomes: o }) => [name, o.falsePositive, o.benignPositive, o.truePositive]), "No rule matched in a case that was closed.");
+    fillReportTable("reportEmails", ["Subject", "Reports", "Threat", "No threat", "Open"], emails.map(({ name, received, outcomes: o }) => [name.replace(/^Reported email: /, ""), received, o.truePositive, noThreat(o), o.open]));
+    fillReportTable("reportSources", ["Source", "Cases", "Threat", "No threat", "Open"], sources.map(({ name, received, outcomes: o }) => [sourceLabel(name), received, o.truePositive, noThreat(o), o.open]));
+
+    const threats = verdicts.reduce((total, v) => total + v.outcomes.truePositive, 0);
+    const missed = verdicts.filter((v) => ["Benign", "Unknown"].includes(v.name)).reduce((total, v) => total + v.outcomes.truePositive, 0);
+    setText("reportVerdictsNote", threats ? `The automated verdict was benign or unknown for ${missed} of ${pluralise(threats, "confirmed threat")}.` : "");
+  }
+
   /** What a change of a case was about. Nearly every entry about a case has the same action. */
   function describeChange(entry) {
     let details = {};
@@ -4736,6 +4958,16 @@
     return loadAudit();
   });
   el("rbacFilter")?.addEventListener("input", renderRbacMatrix);
+  for (const id of ["reportPeriod", "reportFrom", "reportTo"]) {
+    el(id).addEventListener("change", () => {
+      // The dates start with those that are shown
+      if (id === "reportPeriod" && el(id).value === "own" && drawnReport) [el("reportFrom").value, el("reportTo").value] = [drawnReport.from, drawnReport.to];
+      else if (id === "reportPeriod") [el("reportFrom").value, el("reportTo").value] = ["", ""];
+      rememberFilters();
+      loadReport();
+    });
+  }
+  el("printReportBtn").addEventListener("click", () => window.print());
   el("selectAllCases").addEventListener("change", (evt) => selectCases(evt.target.checked ? cachedCases : []));
   el("clearSelectionBtn").addEventListener("click", () => {
     selectCases([]);

@@ -35,6 +35,7 @@ public static partial class NineLivesEndpoints
         MapDefender(app);
         MapSentinelSoar(app);
         MapAuditEndpoints(app);
+        MapReportEndpoints(app);
         MapSystemEndpoints(app);
         MapCyberbroLiveProxy(app);
     }

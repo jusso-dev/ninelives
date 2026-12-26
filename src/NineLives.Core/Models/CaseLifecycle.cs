@@ -149,7 +149,7 @@ public sealed record CaseSummary(
 
     public bool? IsSeverityChosen { get; init; }
 
-    /// <summary>The rules that matched in files and emails, only in an export.</summary>
+    /// <summary>The rules that matched in files and emails, each with its number and name, only in an export. A comma separates them.</summary>
     public string? Rules { get; init; }
 
     /// <summary>How many open cases have the title of this reported email, when there are several.</summary>

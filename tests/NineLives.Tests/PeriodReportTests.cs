@@ -1,0 +1,90 @@
+using Xunit;
+
+using NineLives.Core.Models;
+using NineLives.Core.Services;
+
+namespace NineLives.Tests;
+
+public sealed class PeriodReportTests
+{
+    private static readonly DateTimeOffset Start = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static CaseSummary Case(int day, CaseClassification? outcome = null, ThreatVerdict verdict = ThreatVerdict.Unknown, double? closedAfter = null, string title = "A", string? reporter = null, string? rules = null, string source = "SampleUpload") => new(
+        "CASE", title, source, null, null, "Medium", outcome is null ? CaseStatus.Open : CaseStatus.Closed, null, "x", Start.AddDays(day - 1).AddHours(23), Start, verdict, 0, 0)
+    {
+        Classification = outcome,
+        FirstClosedAtUtc = closedAfter is { } hours ? Start.AddDays(day - 1).AddHours(23 + hours) : null,
+        ReportedBy = reporter,
+        Rules = rules
+    };
+
+    [Fact]
+    public void Report_AddsUp()
+    {
+        CaseSummary[] cases =
+        [
+            Case(1, CaseClassification.TruePositive, closedAfter: 1), Case(1, CaseClassification.FalsePositive, closedAfter: 2), Case(3, CaseClassification.BenignPositive, closedAfter: 300),
+            Case(3, CaseClassification.Undetermined, closedAfter: 5, source: "MicrosoftSentinel"), Case(30)
+        ];
+
+        var report = PeriodReport.Of(cases, Start, Start.AddDays(30));
+
+        Assert.Equal((5, new OutcomeCounts(1, 1, 1, 1, 1)), (report.Received, report.Outcomes));
+        Assert.Equal((3.5, null, 0), (report.HoursToClose, report.HoursToFirstLook, report.Reporters));
+        Assert.Equal([new("2026-11-01", 2, 1), new("2026-11-03", 2, 0), new("2026-11-30", 1, 0)], report.Days.Where(d => d.Received > 0));
+        Assert.Equal((30, "2026-11-01", "2026-11-30"), (report.Days.Count, report.Days[0].Day, report.Days[^1].Day));
+        Assert.Equal([("SampleUpload", 4), ("MicrosoftSentinel", 1)], report.Sources.Select(s => (s.Name, s.Received)));
+    }
+
+    /// <summary>What the tool said counts, and not what somebody has added since.</summary>
+    [Fact]
+    public void Report_ComparesTheVerdictWithTheDecision()
+    {
+        CaseSummary[] cases =
+        [
+            Case(1, CaseClassification.FalsePositive, ThreatVerdict.Malicious), Case(1, CaseClassification.TruePositive, ThreatVerdict.Malicious) with { VerdictWhenClosed = ThreatVerdict.Benign },
+            Case(1, CaseClassification.TruePositive, ThreatVerdict.Malicious)
+        ];
+
+        var verdicts = PeriodReport.Of(cases, Start, Start.AddDays(1)).Verdicts;
+
+        Assert.Equal([("Malicious", 1, 1), ("Benign", 1, 0)], verdicts.Select(v => (v.Name, v.Outcomes.TruePositive, v.Outcomes.FalsePositive)));
+    }
+
+    [Fact]
+    public void Report_NamesTheRulesThatWereWrongMostOften()
+    {
+        CaseSummary[] cases =
+        [
+            Case(1, CaseClassification.TruePositive, rules: "R-1 Good,R-2 Both"), Case(1, CaseClassification.FalsePositive, rules: "R-2 Both,R-3 Bad"), Case(1, CaseClassification.FalsePositive, rules: "R-3 Bad"),
+            Case(1, rules: "R-4 Nobody_Knows_Yet")
+        ];
+
+        var rules = PeriodReport.Of(cases, Start, Start.AddDays(1)).Rules;
+
+        Assert.Equal([("R-3 Bad", 0, 2), ("R-2 Both", 1, 1), ("R-1 Good", 1, 0)], rules.Select(r => (r.Name, r.Outcomes.TruePositive, r.Outcomes.FalsePositive)));
+    }
+
+    [Fact]
+    public void Report_ListsEmailsThatSeveralPeopleHaveReported()
+    {
+        CaseSummary[] cases =
+        [
+            Case(1, title: "Plan", reporter: "Ana"), Case(1, title: "Plan", reporter: "Bo"), Case(1, title: "Plan", reporter: "ana"), Case(1, title: "Bill", reporter: "Ana"), Case(1, title: "By hand"), Case(1, title: "By hand")
+        ];
+
+        var report = PeriodReport.Of(cases, Start, Start.AddDays(1));
+
+        Assert.Equal(("Plan", 3), report.Emails.Select(e => (e.Name, e.Received)).Single());
+        Assert.Equal(2, report.Reporters);
+    }
+
+    [Fact]
+    public void ReportOfAnEmptyPeriod_HasEveryDay()
+    {
+        var report = PeriodReport.Of([], Start, Start.AddHours(36));
+
+        Assert.Equal((0, null, null, 2), (report.Received, report.HoursToClose, report.HoursToFirstLook, report.Days.Count));
+        Assert.Equal(0, report.Rules.Count + report.Emails.Count + report.Sources.Count + report.Verdicts.Count);
+    }
+}

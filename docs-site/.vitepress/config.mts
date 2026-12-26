@@ -93,6 +93,7 @@ export default defineConfig({
           { text: 'Detonation Chambers (Kasm CE)', link: '/actions/detonation-chambers' },
           { text: 'Admin Workspace Quarantine', link: '/actions/workspace-quarantine' },
           { text: 'Cases Queue & Inspector Drawer', link: '/actions/investigation-cases' },
+          { text: 'Reports', link: '/actions/reports' },
           { text: 'Audit Ledger, Verify & CEF Export', link: '/actions/audit-and-compliance' }
         ]
       },

@@ -349,6 +349,48 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
     }
 
+    [Fact]
+    public async Task PeriodReport_CountsWhatCameInAndTheTimeBefore()
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        async Task CaseAsync(string id, DateTimeOffset created, CaseClassification? outcome) => await Store.SaveCaseAsync(NewCase(id, id, ThreatVerdict.Unknown, $"{id}.example.org", null) with
+        {
+            CreatedAtUtc = created,
+            Status = outcome is null ? CaseStatus.Open : CaseStatus.Closed,
+            Resolution = outcome is { } classification ? new CaseResolution(classification, "x", "ana@corp.local", created.AddHours(4)) : null
+        });
+        var start = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        await CaseAsync("a", start.AddHours(1), CaseClassification.TruePositive);
+        await CaseAsync("b", start.AddDays(29).AddHours(23), null);
+        await CaseAsync("later", start.AddDays(30), null);
+        await CaseAsync("earlier", start.AddDays(-30).AddHours(1), CaseClassification.TruePositive);
+        await CaseAsync("long ago", start.AddDays(-31), null);
+
+        var report = (await viewer.GetFromJsonAsync("/api/v1/reports/period?from=2026-11-01&before=2026-12-01", NineLivesJsonContext.Default.PeriodReport))!;
+
+        Assert.Equal((2, 1, 1, 4d), (report.Received, report.Outcomes.TruePositive, report.Outcomes.Open, report.HoursToClose));
+        Assert.Equal(new PeriodTotals(1, 1, null, 4), report.Before);
+        Assert.Null(report.CasesAreDeletedAfterDays);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("?from=2026-11-01")]
+    [InlineData("?from=2026-11-01&before=2026-11-01")]
+    [InlineData("?from=2026-12-01&before=2026-11-01")]
+    [InlineData("?from=2026-01-01&before=2027-01-03")]
+    [InlineData("?from=01.11.2026&before=2026-12-01")]
+    [InlineData("?from=0001-01-01&before=0001-02-01")]
+    [InlineData("?from=2026-11-01&before=2026-12-01&person=ana")]
+    public async Task PeriodReport_NeedsAPeriod(string query)
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+
+        using var refused = await viewer.GetAsync($"/api/v1/reports/period{query}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+    }
+
     /// <summary>The list of a lead is some minutes old when they share out what is in it.</summary>
     [Fact]
     public async Task AssigningSeveral_LeavesWhatSomebodyHasTakenOrClosed()

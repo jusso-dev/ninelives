@@ -176,6 +176,12 @@
         <div class="rail-section">
           <ul class="rail-list">
             <li>
+              <a class="rail-link" href="#reportsCard" data-nav-target="reportsCard">
+                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h14M5.5 13.5V9M10 13.5v-10M14.5 13.5V7"/></svg>
+                <span class="rail-label">Reports</span>
+              </a>
+            </li>
+            <li>
               <a class="rail-link" href="#auditCard" data-nav-target="auditCard">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 16 5v4.5c0 3.7-2.6 6.3-6 7.5-3.4-1.2-6-3.8-6-7.5V5l6-2.5Z"/><path d="m7.7 10 1.6 1.6 3.2-3.4"/></svg>
                 <span class="rail-label">Audit ledger</span>
@@ -592,6 +598,71 @@
             <button class="btn btn-secondary btn-sm hidden" id="loadMoreCasesBtn" type="button">Load More</button>
           </div>
         </section>
+
+        <!-- REPORTS: what became of the cases of a period -->
+        <div class="view view-stack" data-view="reports" id="reportsCard" data-testid="reports-card">
+          <div class="toolbar-controls report-bar">
+            <select id="reportPeriod" class="filter-select" aria-label="Period">
+              <option value="7">Last 7 days</option>
+              <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="this-month">This month</option>
+              <option value="last-month">Last month</option>
+              <option value="own">Other period</option>
+            </select>
+            <span class="date-range hidden" id="reportRange">
+              <label class="date-filter">From <input type="date" id="reportFrom" class="filter-input"></label>
+              <label class="date-filter">To <input type="date" id="reportTo" class="filter-input"></label>
+            </span>
+            <span class="btn-group report-actions">
+              <a class="btn btn-secondary btn-sm" id="reportCsvLink" href="/api/v1/cases/export.csv?status=all" download title="Every case of this period, as a table for a spreadsheet">Download CSV</a>
+              <button class="btn btn-secondary btn-sm" id="printReportBtn" type="button">Print</button>
+            </span>
+          </div>
+          <p class="response-notice response-notice-warn hidden" id="reportNotice" role="alert"></p>
+          <section class="deck" aria-labelledby="reportHeading">
+            <header class="report-head">
+              <h3><span id="reportHeading" role="status">Cases</span></h3>
+              <span class="cell-sub" id="reportCompared"></span>
+            </header>
+            <dl class="report-figures" id="reportFigures" data-testid="report-figures"></dl>
+          </section>
+          <section class="deck deck-flush" aria-labelledby="reportChartHeading" id="reportChartCard">
+            <header class="deck-title-bar chart-head">
+              <h3 id="reportChartHeading">Cases per day</h3>
+              <ul class="chart-legend">
+                <li><span class="chart-key is-threat"></span>Confirmed threats</li>
+                <li><span class="chart-key"></span>Other cases</li>
+              </ul>
+            </header>
+            <div class="chart" id="reportChart" data-testid="report-chart" role="group" aria-labelledby="reportChartHeading"></div>
+            <details class="chart-table">
+              <summary>Show as a table</summary>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Cases over time">
+                <table id="reportDays"></table>
+              </div>
+            </details>
+          </section>
+          <div class="deck-grid report-tables" id="reportTables">
+            <section class="deck deck-flush" aria-labelledby="reportVerdictsHeading">
+              <header class="deck-title-bar"><h3 id="reportVerdictsHeading">Automated verdict and decision</h3></header>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Table of verdicts and decisions"><table id="reportVerdicts"></table></div>
+              <p class="table-foot" id="reportVerdictsNote"></p>
+            </section>
+            <section class="deck deck-flush" aria-labelledby="reportRulesHeading">
+              <header class="deck-title-bar"><h3 id="reportRulesHeading">Rules with the most false alarms</h3></header>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Table of rules"><table id="reportRules"></table></div>
+            </section>
+            <section class="deck deck-flush" aria-labelledby="reportEmailsHeading">
+              <header class="deck-title-bar"><h3 id="reportEmailsHeading">Emails that several people reported</h3></header>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Table of emails"><table id="reportEmails"></table></div>
+            </section>
+            <section class="deck deck-flush" aria-labelledby="reportSourcesHeading">
+              <header class="deck-title-bar"><h3 id="reportSourcesHeading">Where the cases came from</h3></header>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Table of sources"><table id="reportSources"></table></div>
+            </section>
+          </div>
+        </div>
 
         <!-- AUDIT LOG -->
         <section class="deck deck-flush view" data-view="audit" id="auditCard" data-testid="audit-card">

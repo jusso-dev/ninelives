@@ -36,6 +36,7 @@ namespace NineLives.Core.Serialization;
 [JsonSerializable(typeof(UpdateCaseRequest))]
 [JsonSerializable(typeof(AssignCasesRequest))]
 [JsonSerializable(typeof(AssignedCases))]
+[JsonSerializable(typeof(PeriodReport))]
 [JsonSerializable(typeof(CaseQueueResponse))]
 [JsonSerializable(typeof(RelatedCases))]
 [JsonSerializable(typeof(IReadOnlyList<CaseWorkload>))]

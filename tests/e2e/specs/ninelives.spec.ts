@@ -854,6 +854,23 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.fill('#caseFilter', 'cleo@contoso.com');
     await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
 
+    // The report of a period leads to its cases, with the mouse and with the keyboard
+    await openWorkspace(page, 'reportsCard');
+    await expect(page.locator('#reportHeading')).toHaveText(/^Cases that came in from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/);
+    const received = await page.getByTestId('report-figures').getByRole('button').first().innerText();
+    await expect(page.locator('.chart-column')).toHaveCount(30);
+    await page.locator('.chart-column').first().focus();
+    await page.keyboard.press('End');
+    await expect(page.locator('.chart-column').last()).toBeFocused();
+    await expect(page.locator('.chart-tip')).toContainText(`${received} case`);
+    await page.locator('#reportPeriod').selectOption('own');
+    await expect(page).toHaveURL(/#reportsCard\?period=own&from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$/);
+    await page.reload();
+    await expect(page.locator('.chart-column')).toHaveCount(30);
+    await page.getByTestId('report-figures').getByRole('button', { name: received, exact: true }).first().click();
+    await expect(page).toHaveURL(/#casesCard\?status=all&from=/);
+    await expect(page.locator('#casesPageInfo')).toContainText(`of ${received} case`);
+
     // Filter audit log by outcome and expand an audit row (Datadog / Elastic explorer)
     await openWorkspace(page, 'auditCard');
     await page.selectOption('#auditOutcomeFilter', 'Success');
@@ -1535,7 +1552,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.uncheck('#runCyberbro');
     await page.click('#caseForm button[type="submit"]');
     await expect(page.locator('#triageSummaryCard')).toContainText('Case CASE-');
-    for (const workspace of ['analystFormsGrid', 'cyberbroCard', 'chambersCard', 'auditCard', 'rbacCard', 'systemCard', 'casesCard'] as const) {
+    for (const workspace of ['analystFormsGrid', 'cyberbroCard', 'chambersCard', 'reportsCard', 'auditCard', 'rbacCard', 'systemCard', 'casesCard'] as const) {
       await openWorkspace(page, workspace);
       await audit(workspace);
     }

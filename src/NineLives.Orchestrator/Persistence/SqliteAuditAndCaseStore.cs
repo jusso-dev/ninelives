@@ -1561,7 +1561,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.reopenCount'),
                        json_extract(payload_json, '$.isSeverityChosen'),
                        {(query.IsExport ? """
-                           (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
+                           (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
                            """ : "NULL")}
                 FROM cases {where}
                 ORDER BY {order}
