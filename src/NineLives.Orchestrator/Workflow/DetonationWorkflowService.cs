@@ -943,13 +943,15 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             PhishingInspections = allInspections,
             CyberbroReport = report,
             RiskScore = riskScore,
-            Verdict = verdict == ThreatVerdict.Benign && allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks) && LeadsToUnseenSite(iocs, allInspections) ? ThreatVerdict.Unknown : verdict
+            Verdict = verdict == ThreatVerdict.Benign && (allArtifacts.Count == 0 || allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks)) && LeadsToUnseenSite(iocs, allInspections)
+                ? ThreatVerdict.Unknown
+                : verdict
         };
     }
 
     /// <summary>
-    /// An email or a shortcut is as harmless as the pages that it leads to. A newsletter has dozens of links to the same few
-    /// sites, so one page of each is enough.
+    /// An email or a shortcut is as harmless as the pages that it leads to, and so is an incident or a text that somebody has
+    /// entered. A newsletter has dozens of links to the same few sites, so one page of each is enough.
     /// </summary>
     private static bool LeadsToUnseenSite(IReadOnlyList<ExtractedIoc> iocs, IReadOnlyList<PhishingInspectionResult> inspections)
     {

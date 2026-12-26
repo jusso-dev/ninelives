@@ -116,6 +116,27 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(expected, stored.Verdict);
     }
 
+    /// <summary>The same goes for links that somebody enters, and for those of an incident.</summary>
+    [Theory]
+    [InlineData(10, ThreatVerdict.Benign)]
+    [InlineData(11, ThreatVerdict.Unknown)]
+    public async Task LinksWithoutAFile_AreHarmlessOnlyWhenEverySiteWasSeen(int sites, ThreatVerdict expected)
+    {
+        using var factory = new ApiFactory() { Inspector = new CalmInspector() };
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        using var soar = factory.CreateClient();
+        soar.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var links = Enumerable.Range(1, sites).Select(i => $"https://garden-{i}.org/plan").ToList();
+
+        var entered = await CreateAsync(analyst, new CreateCaseRequest("a", string.Join('\n', links), null, null, RunCyberbro: false));
+        using var answer = await soar.PostAsJsonAsync("/api/v1/sentinel/incidents/ingest",
+            new SentinelIncidentWebhookPayload("inc-1", 1, "Links", null, "Low", null, null, null, [.. links.Select(l => new SentinelEntityDto("Url", l))], WriteBackToSentinel: false),
+            NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+        var incident = await answer.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.SentinelIngestResponse);
+
+        Assert.Equal((expected, expected), (entered.Verdict, incident!.Case.Verdict));
+    }
+
     /// <summary>Anyone can put pages at a hoster, so one of them says nothing about the others. Neither does a short link.</summary>
     [Theory]
     [InlineData("https://storage.googleapis.com/garden-{0}/index.html")]
