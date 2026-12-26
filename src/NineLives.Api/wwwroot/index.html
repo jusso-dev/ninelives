@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- GLOBAL ENTERPRISE NAVIGATION HEADER (SERVICENOW / ATLASSIAN CHROME) -->
+  <!-- GLOBAL ENTERPRISE NAVIGATION HEADER -->
   <header class="topbar" id="topbar" role="banner">
     <div class="topbar-left">
       <button
@@ -146,198 +146,190 @@
     </div>
   </main>
 
-  <!-- AUTHENTICATED FULL-BLEED ENTERPRISE CONTROL PLANE (SERVICENOW / CLOUDFLARE / JIRA SHELL) -->
+  <!-- AUTHENTICATED FULL-BLEED ENTERPRISE CONTROL PLANE -->
   <datalist id="knownPeople"></datalist>
 
   <div id="socWorkspace" class="app-shell hidden" data-testid="soc-workspace">
     <aside class="side-rail" id="sideNav" aria-label="Control plane navigation">
       <div class="rail-scroll">
         <div class="rail-section">
-          <span class="rail-heading">Workspace</span>
+          <span class="rail-heading">Investigate</span>
           <ul class="rail-list">
             <li id="navItemQuickStart">
               <a class="rail-link is-active" href="#quickStartHub" data-nav-target="quickStartHub">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>
-                <span class="rail-label">Overview &amp; Launch</span>
-              </a>
-            </li>
-            <li id="navItemCyberbro">
-              <a class="rail-link" href="#cyberbroCard" data-nav-target="cyberbroCard">
-                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m16.5 16.5-3.4-3.4"/></svg>
-                <span class="rail-label">Live Threat Intel</span>
-              </a>
-            </li>
-            <li id="navItemTriage">
-              <a class="rail-link" href="#analystFormsGrid" data-nav-target="analystFormsGrid">
-                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h12M4 10h8M4 15h10"/></svg>
-                <span class="rail-label">Triage &amp; Analysis</span>
-              </a>
-            </li>
-          </ul>
-        </div>
-
-        <div class="rail-section">
-          <span class="rail-heading">Operations</span>
-          <ul class="rail-list">
-            <li>
-              <a class="rail-link" href="#chambersCard" data-nav-target="chambersCard">
-                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="11" rx="1.5"/><path d="M7 17.5h6M10 15v2.5"/></svg>
-                <span class="rail-label">Detonation Chambers</span>
-                <span class="rail-count" id="navChambersCount">0</span>
+                <span class="rail-label">Overview</span>
               </a>
             </li>
             <li>
               <a class="rail-link" href="#casesCard" data-nav-target="casesCard">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5.5h13v10.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5.5Z"/><path d="M7 5.5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1.5"/></svg>
-                <span class="rail-label">Investigation Cases</span>
+                <span class="rail-label">Cases</span>
                 <span class="rail-count" id="navCasesCount">0</span>
+              </a>
+            </li>
+            <li id="navItemTriage">
+              <a class="rail-link" href="#analystFormsGrid" data-nav-target="analystFormsGrid">
+                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h12M4 10h8M4 15h10"/></svg>
+                <span class="rail-label">Triage</span>
+              </a>
+            </li>
+            <li id="navItemCyberbro">
+              <a class="rail-link" href="#cyberbroCard" data-nav-target="cyberbroCard">
+                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m16.5 16.5-3.4-3.4"/></svg>
+                <span class="rail-label">Threat intelligence</span>
+              </a>
+            </li>
+            <li>
+              <a class="rail-link" href="#chambersCard" data-nav-target="chambersCard">
+                <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="11" rx="1.5"/><path d="M7 17.5h6M10 15v2.5"/></svg>
+                <span class="rail-label">Detonation chambers</span>
+                <span class="rail-count" id="navChambersCount">0</span>
               </a>
             </li>
           </ul>
         </div>
 
         <div class="rail-section">
-          <span class="rail-heading">Governance</span>
+          <span class="rail-heading">Govern</span>
           <ul class="rail-list">
             <li>
               <a class="rail-link" href="#auditCard" data-nav-target="auditCard">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 16 5v4.5c0 3.7-2.6 6.3-6 7.5-3.4-1.2-6-3.8-6-7.5V5l6-2.5Z"/><path d="m7.7 10 1.6 1.6 3.2-3.4"/></svg>
-                <span class="rail-label">Audit Ledger</span>
+                <span class="rail-label">Audit ledger</span>
                 <span class="rail-count" id="navAuditCount">0</span>
               </a>
             </li>
             <li class="hidden" id="navItemRbac">
               <a class="rail-link" href="#rbacCard" data-nav-target="rbacCard">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="7" r="3"/><path d="M2.5 16c0-2.5 2.2-4 5-4s5 1.5 5 4"/><path d="M13.5 9.5a2.5 2.5 0 1 0 0-5M17.5 16c0-1.9-1.2-3.2-3-3.7"/></svg>
-                <span class="rail-label">Access Control</span>
+                <span class="rail-label">Access control</span>
               </a>
             </li>
           </ul>
         </div>
       </div>
 
-      <div class="rail-footer">
-        <span class="rail-footer-label">Command Palette</span>
-        <kbd class="kbd">⌘K</kbd>
-      </div>
     </aside>
 
     <main class="workspace-canvas">
       <div class="workspace-container">
-        <!-- CONTEXTUAL WORKSPACE HEADER (ATLASSIAN BREADCRUMBS + SERVICENOW SUB-HEADER) -->
-        <div class="workspace-header">
+        <header class="workspace-header">
           <div class="workspace-header-left">
-            <nav class="breadcrumbs" aria-label="Breadcrumb">
-              <span>Security Operations</span>
-              <span class="crumb-sep" aria-hidden="true">/</span>
-              <span class="crumb-current" id="activeBreadcrumb">Control Plane Overview</span>
-            </nav>
-            <h2 class="workspace-title">Operations Control Plane</h2>
+            <h2 class="workspace-title" id="workspaceTitle" tabindex="-1">Overview</h2>
+            <p class="workspace-about" id="workspaceAbout"></p>
           </div>
           <div class="workspace-header-actions">
-            <button class="btn btn-secondary btn-sm" id="refreshAllBtn" type="button">Sync Workspace</button>
-            <button class="btn btn-primary btn-sm" id="startDemoBtn" data-testid="start-demo-btn" type="button">
-              Run Guided Demo
+            <button class="btn btn-ghost btn-sm" id="startDemoBtn" data-testid="start-demo-btn" data-only-view="overview" type="button">Guided Tour</button>
+            <button class="btn btn-secondary btn-sm" id="refreshAllBtn" type="button">Refresh</button>
+          </div>
+        </header>
+
+        <!-- GUIDED TOUR: leads through several workspaces, so it stays on top of all of them -->
+        <div class="demo-banner hidden" id="demoBanner" data-testid="demo-banner">
+          <div class="demo-banner-head">
+            <div>
+              <h3 class="demo-title" id="demoStepTitle">Step 1 of 3: Load sample threat indicators</h3>
+              <p class="muted" id="demoStepDesc">Loads a safe phishing URL, public IP, and CVE into Triage, runs enrichment, and launches the live preview.</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="closeDemoBtn" type="button">Close Tour</button>
+          </div>
+          <ol class="demo-steps" aria-label="Demo progress">
+            <li class="demo-step is-current" id="demoStep1"><span class="step-num">1</span> Triage sample indicators</li>
+            <li class="demo-step" id="demoStep2"><span class="step-num">2</span> Open the threat intelligence</li>
+            <li class="demo-step" id="demoStep3"><span class="step-num">3</span> Read the case and the ledger</li>
+          </ol>
+          <div class="btn-group">
+            <button class="btn btn-primary btn-sm" id="demoNextBtn" data-testid="demo-next-btn" type="button">
+              Run Step 1: Load &amp; Triage Sample
+            </button>
+            <button class="btn btn-secondary btn-sm" id="demoOpenLiveBtn" type="button">
+              Jump Straight to Live Preview
             </button>
           </div>
         </div>
 
-        <!-- EXECUTIVE OPERATIONAL SUMMARY STRIP -->
-        <section class="kpi-strip" id="kpiStrip" data-testid="kpi-strip" aria-label="Operational summary">
-          <article class="kpi-card">
-            <span class="kpi-label">Active Chambers</span>
-            <strong class="kpi-value" id="kpiActiveChambers">0</strong>
-            <span class="kpi-sub" id="kpiActiveChambersSub">0 total provisioned</span>
-          </article>
-          <article class="kpi-card">
-            <span class="kpi-label">Active Cases</span>
-            <strong class="kpi-value" id="kpiTotalCases">0</strong>
-            <span class="kpi-sub" id="kpiCasesSub">0 high-priority findings</span>
-          </article>
-          <article class="kpi-card">
-            <span class="kpi-label">Audit Ledger Integrity</span>
-            <strong class="kpi-value kpi-value-ok" id="kpiAuditStatus">Checking...</strong>
-            <span class="kpi-sub" id="kpiAuditSub">SHA-256 hash chain</span>
-          </article>
-          <article class="kpi-card">
-            <span class="kpi-label">Session Access Scope</span>
-            <strong class="kpi-value kpi-value-role" id="kpiRoleScope">—</strong>
-            <span class="kpi-sub" id="kpiRoleSub">0 granted permissions</span>
-          </article>
-        </section>
-
-        <!-- QUICK LAUNCH & INTERACTIVE GUIDED WALKTHROUGH -->
-        <section class="deck" id="quickStartHub" data-testid="quickstart-hub">
-          <div class="deck-bar">
-            <header class="deck-head">
-              <span class="section-eyebrow">Quick Workflows</span>
-              <h2>Start an investigation</h2>
-              <p class="deck-sub">Jump straight into observable enrichment, phishing URL inspection, in-memory file analysis, or isolated browser sessions.</p>
-            </header>
-          </div>
-
-          <div class="action-hub-grid">
-            <button class="action-tile" id="quickLaunchIntelBtn" type="button">
-              <span class="tile-tag">Threat Intelligence</span>
-              <strong class="tile-title">Launch Live Threat Intel</strong>
-              <span class="tile-desc">Open the interactive observable analyser directly inside the embedded preview workspace.</span>
+        <!-- OVERVIEW: what needs somebody now -->
+        <div class="view" data-view="overview" id="overviewView">
+          <section class="kpi-strip" id="kpiStrip" data-testid="kpi-strip" aria-label="Key figures">
+            <button class="kpi-card" type="button" data-kpi="cases">
+              <span class="kpi-label">Active cases</span>
+              <strong class="kpi-value" id="kpiTotalCases">0</strong>
+              <span class="kpi-sub" id="kpiCasesSub">0 malicious or suspicious</span>
             </button>
-
-            <button class="action-tile" id="quickLaunchUrlBtn" type="button">
-              <span class="tile-tag">Phishing &amp; IoCs</span>
-              <strong class="tile-title">Inspect Suspicious URL</strong>
-              <span class="tile-desc">Inspect redirects, TLS certificates, lookalike domains, and optionally provision a sandbox.</span>
+            <button class="kpi-card" type="button" data-kpi="unassigned">
+              <span class="kpi-label">Waiting for an owner</span>
+              <strong class="kpi-value" id="kpiUnassigned">0</strong>
+              <span class="kpi-sub" id="kpiUnassignedSub">0 assigned to you</span>
             </button>
-
-            <button class="action-tile" id="quickLaunchFileBtn" type="button">
-              <span class="tile-tag">Artefact Triage</span>
-              <strong class="tile-title">Scan Suspicious File</strong>
-              <span class="tile-desc">Hash, score Shannon entropy, match detection rules, and carve indicators safely in memory.</span>
+            <button class="kpi-card" type="button" data-kpi="chambers">
+              <span class="kpi-label">Running chambers</span>
+              <strong class="kpi-value" id="kpiActiveChambers">0</strong>
+              <span class="kpi-sub" id="kpiActiveChambersSub">0 total provisioned</span>
             </button>
-
-            <button class="action-tile action-tile-ember" id="quickLaunchChamberBtn" type="button">
-              <span class="tile-tag tile-tag-ember">Browser Sandbox</span>
-              <strong class="tile-title">Manage Detonation Chambers</strong>
-              <span class="tile-desc" id="chamberTileText">Launch Kasm CE browser profiles, quarantine suspect workspaces, or burn active sandboxes.</span>
+            <button class="kpi-card" type="button" data-kpi="audit">
+              <span class="kpi-label">Audit ledger</span>
+              <strong class="kpi-value kpi-value-ok" id="kpiAuditStatus">Checking...</strong>
+              <span class="kpi-sub" id="kpiAuditSub">SHA-256 hash chain</span>
             </button>
-          </div>
+          </section>
 
-          <!-- INTERACTIVE GUIDED WALKTHROUGH BANNER -->
-          <div class="demo-banner hidden" id="demoBanner" data-testid="demo-banner">
-            <div class="demo-banner-head">
-              <div>
-                <span class="section-eyebrow">Interactive Walkthrough</span>
-                <h3 class="demo-title" id="demoStepTitle">Step 1 of 3: Load sample threat indicators</h3>
-                <p class="muted" id="demoStepDesc">Loads a safe phishing URL, public IP, and CVE into Triage, runs enrichment, and launches the live preview.</p>
-              </div>
-              <button class="btn btn-secondary btn-sm" id="closeDemoBtn" type="button">Close Demo</button>
+          <div class="overview-grid">
+            <div class="overview-main">
+              <section class="deck deck-flush" aria-labelledby="attentionHeading">
+                <header class="deck-title-bar">
+                  <h3 id="attentionHeading">Waiting for an owner</h3>
+                  <button class="btn btn-ghost btn-sm" type="button" data-kpi="unassigned">Show All</button>
+                </header>
+                <ul class="case-list" id="attentionList" data-testid="attention-list"></ul>
+              </section>
+              <section class="deck deck-flush" aria-labelledby="mineHeading">
+                <header class="deck-title-bar">
+                  <h3 id="mineHeading">Assigned to you</h3>
+                  <button class="btn btn-ghost btn-sm" type="button" data-kpi="mine">Show All</button>
+                </header>
+                <ul class="case-list" id="mineList" data-testid="mine-list"></ul>
+              </section>
             </div>
-            <ol class="demo-steps" aria-label="Demo progress">
-              <li class="demo-step is-current" id="demoStep1"><span class="step-num">1</span> Load &amp; Triage Sample IoCs</li>
-              <li class="demo-step" id="demoStep2"><span class="step-num">2</span> Launch Live Threat Intel Preview</li>
-              <li class="demo-step" id="demoStep3"><span class="step-num">3</span> Review Case &amp; Audit Trail</li>
-            </ol>
-            <div class="btn-group">
-              <button class="btn btn-primary btn-sm" id="demoNextBtn" data-testid="demo-next-btn" type="button">
-                Run Step 1: Load &amp; Triage Sample
-              </button>
-              <button class="btn btn-secondary btn-sm" id="demoOpenLiveBtn" type="button">
-                Jump Straight to Live Preview
-              </button>
+            <div class="overview-side">
+              <section class="deck deck-flush" id="quickStartHub" data-testid="quickstart-hub" aria-labelledby="startHeading">
+                <header class="deck-title-bar"><h3 id="startHeading">Start</h3></header>
+                <div class="action-list">
+                  <button class="action-row" id="quickLaunchFileBtn" type="button">
+                    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="m3 5.5 7 5.5 7-5.5"/></svg>
+                    <span><strong>Check a reported email or file</strong><span>Upload an .eml, .msg or any other file</span></span>
+                  </button>
+                  <button class="action-row" id="quickLaunchUrlBtn" type="button">
+                    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 0 0 4.3 0l3-3a3 3 0 0 0-4.3-4.3l-1 1"/><path d="M11.5 8.5a3 3 0 0 0-4.3 0l-3 3a3 3 0 0 0 4.3 4.3l1-1"/></svg>
+                    <span><strong>Check a link or a text</strong><span>Paste what somebody sent you</span></span>
+                  </button>
+                  <button class="action-row" id="quickLaunchIntelBtn" type="button">
+                    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m16.5 16.5-3.4-3.4"/></svg>
+                    <span><strong>Look up an indicator</strong><span>Address, domain, link or hash</span></span>
+                  </button>
+                  <button class="action-row" id="quickLaunchChamberBtn" type="button">
+                    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="11" rx="1.5"/><path d="M7 17.5h6M10 15v2.5"/></svg>
+                    <span><strong>Isolated browsers</strong><span id="chamberTileText">Open a page where it can do no harm</span></span>
+                  </button>
+                </div>
+              </section>
+              <section class="deck deck-flush" aria-labelledby="recentHeading">
+                <header class="deck-title-bar">
+                  <h3 id="recentHeading">Latest activity</h3>
+                  <button class="btn btn-ghost btn-sm" type="button" data-kpi="audit">Show All</button>
+                </header>
+                <ul class="event-list" id="recentList" data-testid="recent-list"></ul>
+              </section>
             </div>
           </div>
-        </section>
+        </div>
 
-        <!-- LIVE THREAT INTEL WORKSPACE (VIRUSTOTAL / ANY.RUN INSPIRED) -->
-        <section class="deck" id="cyberbroCard" data-testid="cyberbro-card">
+        <!-- LIVE THREAT INTEL WORKSPACE -->
+        <section class="deck view" data-view="intel" id="cyberbroCard" data-testid="cyberbro-card">
           <div class="deck-bar">
-            <header class="deck-head">
-              <span class="section-eyebrow">Threat Intelligence</span>
-              <h2>Interactive Observable Analyser</h2>
-              <p class="deck-sub">Submit IPs, domains, URLs, or hashes for multi-engine enrichment, or work directly in the authenticated preview below.</p>
-            </header>
+            <p class="deck-sub">Asks the engines that your organisation has connected. The full analyser opens below.</p>
             <div class="btn-group">
-              <button class="btn btn-primary btn-sm" id="cyberbroLiveBtn" data-testid="cyberbro-live-btn" type="button">
+              <button class="btn btn-secondary btn-sm" id="cyberbroLiveBtn" data-testid="cyberbro-live-btn" type="button">
                 Load Live Preview
               </button>
               <button class="btn btn-secondary btn-sm" id="cyberbroHistoryBtn" type="button">History</button>
@@ -370,14 +362,8 @@
 
           <div class="live-preview-shell" id="livePreviewShell">
             <div class="live-preview-empty" id="cyberbroEmptyState">
-              <span class="section-eyebrow">Embedded Workspace Ready</span>
-              <h3>Launch the interactive observable analyser</h3>
-              <p class="muted">
-                Select <strong>Load Live Preview</strong> to open the authenticated analyser inside this portal, or submit an indicator above to inspect its report.
-              </p>
-              <button class="btn btn-primary" id="cyberbroEmptyLaunchBtn" type="button">
-                Launch Live Preview
-              </button>
+              <h3>Nothing looked up yet</h3>
+              <p class="muted">Enter an indicator above to see its report, or open the analyser to work in it directly.</p>
             </div>
             <iframe
               id="cyberbroFrame"
@@ -388,88 +374,22 @@
           </div>
         </section>
 
-        <!-- TRIAGE & STATIC MALWARE ANALYSIS (CORTEX XSOAR / SENTINEL WORKBENCH) -->
-        <div class="deck-grid" id="analystFormsGrid">
-          <section class="deck" id="triageCard" data-testid="triage-card">
-            <header class="deck-head">
-              <span class="section-eyebrow">Incident Intake</span>
-              <h2>Phishing &amp; IoC Triage</h2>
-              <p class="deck-sub">Create an investigation case, inspect suspicious links, enrich indicators, and optionally launch an isolated browser.</p>
-            </header>
-
-            <form id="caseForm" class="stack">
-              <label class="field">
-                <span class="field-label">Case Title</span>
-                <input type="text" id="caseTitle" placeholder="Suspicious credential phishing link" required>
-              </label>
-
-              <label class="field">
-                <span class="field-label">Target URL <span class="label-optional">(optional)</span></span>
-                <input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" id="targetUrl" placeholder="hxxps://suspicious-login[.]example/verify">
-              </label>
-
-              <label class="field">
-                <span class="field-label">Raw Threat Text / Defanged IoCs / Email Headers</span>
-                <textarea id="rawInput" rows="4" placeholder="Paste raw logs, hxxps://phish[.]example/login, hashes, IPs, or CVE IDs..."></textarea>
-              </label>
-
-              <div class="toggle-strip">
-                <label class="checkbox">
-                  <input type="checkbox" id="runPhishing" checked>
-                  <span>Inspect URL</span>
-                </label>
-                <label class="checkbox">
-                  <input type="checkbox" id="runCyberbro" checked>
-                  <span>Threat Intel Enrichment</span>
-                </label>
-                <label class="checkbox checkbox-ember" id="launchNekoWrap" data-testid="launch-neko-wrap">
-                  <input type="checkbox" id="launchNeko">
-                  <span>Launch Detonation Chamber</span>
-                </label>
-              </div>
-
-              <div class="form-action-row">
-                <label class="field field-compact">
-                  <span class="field-label">Browser Profile</span>
-                  <select id="browserProfile">
-                    <option value="Firefox">Firefox</option>
-                    <option value="Chromium">Chromium</option>
-                    <option value="TorBrowser">Tor Browser</option>
-                  </select>
-                </label>
-                <label class="field field-ttl">
-                  <span class="field-label">TTL (min)</span>
-                  <input type="number" id="chamberTtl" min="1" max="60" value="15">
-                </label>
-                <button class="btn btn-primary" type="submit" id="runTriageBtn">Run Triage</button>
-              </div>
-            </form>
-
-            <div class="verdict-card hidden" id="triageSummaryCard"></div>
-            <details class="output-panel hidden" id="triageOutputPanel">
-              <summary class="output-summary">Raw Result (JSON)</summary>
-              <pre class="output" id="triageOutput" tabindex="0" role="region" aria-label="Case telemetry"></pre>
-              <div class="output-bar">
-                <button class="btn btn-ghost btn-xs" type="button" id="copyTriageJsonBtn">Copy JSON</button>
-              </div>
-            </details>
-          </section>
-
+        <!-- TRIAGE & STATIC MALWARE ANALYSIS -->
+        <div class="deck-grid view" data-view="triage" id="analystFormsGrid">
           <section class="deck" id="sampleCard" data-testid="sample-card">
             <header class="deck-head">
-              <span class="section-eyebrow">Static Malware Analysis</span>
-              <h2>Artefact Triage</h2>
-              <p class="deck-sub">In-memory hashing, entropy scoring, YARA rule matching, and indicator carving. Files are never executed on the host.</p>
+              <h3>Reported email or file</h3>
+              <p class="deck-sub">Reads the email, its attachments and its links. The file is never executed.</p>
             </header>
 
             <form id="sampleForm" class="stack">
               <label class="field">
-                <span class="field-label">Suspicious Artefact or Reported Email <span class="label-optional">(.eml or .msg, max 25 MiB)</span></span>
+                <span class="field-label">File <span class="label-optional">(emails as .eml or .msg, up to 25 MiB)</span></span>
                 <input type="file" id="sampleFile" required>
               </label>
 
               <label class="field">
-                <span class="field-label">Password of the File <span class="label-optional">(optional, not stored)</span></span>
+                <span class="field-label">Password of the file <span class="label-optional">(optional, not stored)</span></span>
                 <input type="text" id="samplePassword" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="samplePasswordHint">
                 <span class="cell-sub" id="samplePasswordHint">Only needed when the email does not name it. &ldquo;infected&rdquo; and other usual ones are tried anyway.</span>
               </label>
@@ -501,16 +421,75 @@
               </div>
             </details>
           </section>
+
+          <section class="deck" id="triageCard" data-testid="triage-card">
+            <header class="deck-head">
+              <h3>Link or text</h3>
+              <p class="deck-sub">Finds the links, addresses, hashes and CVE numbers in what you paste, and checks them.</p>
+            </header>
+
+            <form id="caseForm" class="stack">
+              <label class="field">
+                <span class="field-label">Title of the case</span>
+                <input type="text" id="caseTitle" placeholder="For example: sign-in page in an SMS" required>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Link <span class="label-optional">(optional)</span></span>
+                <input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" id="targetUrl" placeholder="hxxps://suspicious-login[.]example/verify">
+              </label>
+
+              <label class="field">
+                <span class="field-label">Text <span class="label-optional">(logs, headers, indicators; defanged ones are understood)</span></span>
+                <textarea id="rawInput" rows="4" placeholder="hxxps://phish[.]example/login"></textarea>
+              </label>
+
+              <div class="toggle-strip">
+                <label class="checkbox">
+                  <input type="checkbox" id="runPhishing" checked>
+                  <span>Open the links</span>
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="runCyberbro" checked>
+                  <span>Ask threat intelligence</span>
+                </label>
+                <label class="checkbox" id="launchNekoWrap" data-testid="launch-neko-wrap">
+                  <input type="checkbox" id="launchNeko">
+                  <span>Start an isolated browser</span>
+                </label>
+              </div>
+
+              <div class="form-action-row">
+                <label class="field field-compact" data-chamber-option>
+                  <span class="field-label">Browser</span>
+                  <select id="browserProfile">
+                    <option value="Firefox">Firefox</option>
+                    <option value="Chromium">Chromium</option>
+                    <option value="TorBrowser">Tor Browser</option>
+                  </select>
+                </label>
+                <label class="field field-ttl" data-chamber-option>
+                  <span class="field-label">Minutes</span>
+                  <input type="number" id="chamberTtl" min="1" max="60" value="15">
+                </label>
+                <button class="btn btn-primary" type="submit" id="runTriageBtn">Run Triage</button>
+              </div>
+            </form>
+
+            <div class="verdict-card hidden" id="triageSummaryCard"></div>
+            <details class="output-panel hidden" id="triageOutputPanel">
+              <summary class="output-summary">Raw Result (JSON)</summary>
+              <pre class="output" id="triageOutput" tabindex="0" role="region" aria-label="Case telemetry"></pre>
+              <div class="output-bar">
+                <button class="btn btn-ghost btn-xs" type="button" id="copyTriageJsonBtn">Copy JSON</button>
+              </div>
+            </details>
+          </section>
         </div>
 
-        <!-- DETONATION CHAMBERS (KASM WORKSPACES LAUNCHER SHELF + SESSION TABLE) -->
-        <section class="deck" id="chambersCard" data-testid="chambers-card">
+        <!-- DETONATION CHAMBERS -->
+        <section class="deck deck-flush view" data-view="chambers" id="chambersCard" data-testid="chambers-card">
           <div class="deck-bar">
-            <header class="deck-head">
-              <span class="section-eyebrow">Browser Isolation</span>
-              <h2>Detonation Chambers</h2>
-              <p class="deck-sub">Disposable Kasm Workspaces CE browser sessions streamed via KasmVNC with automatic TTL expiry, admin quarantine controls, and one-click destruction.</p>
-            </header>
             <div class="toolbar-controls">
               <select id="chamberStatusFilter" class="filter-select" aria-label="Filter chambers by status">
                 <option value="all">All statuses</option>
@@ -521,15 +500,13 @@
                 <option value="Failed">Failed</option>
               </select>
               <button class="btn btn-primary btn-sm hidden" id="toggleLaunchChamberBtn" type="button">Custom Launch</button>
-              <button class="btn btn-secondary btn-sm" id="refreshChambersBtn" type="button">Refresh</button>
             </div>
           </div>
 
           <!-- PLATFORM ADMIN WORKSPACE QUARANTINE CONTROL BAR -->
           <div class="admin-containment-bar hidden" id="adminQuarantineBar" data-testid="admin-quarantine-bar" role="region" aria-label="Administrator workspace quarantine controls">
             <div class="containment-meta">
-              <span class="containment-badge">PlatformAdmin Control</span>
-              <strong class="containment-title">Workspace Quarantine &amp; Containment</strong>
+              <strong class="containment-title">Quarantine</strong>
               <span class="containment-desc" id="quarantineSummaryText">Lock analyst KasmVNC access immediately while holding a workspace for forensic review, then release or burn.</span>
             </div>
             <div class="containment-controls">
@@ -550,54 +527,19 @@
           <p class="muted hidden" id="chamberRoleHint" data-testid="chamber-role-hint">Your role can see chambers, but not launch them. Ask a colleague with the role DetonationOperator to open a link in one.</p>
 
           <!-- KASM-INSPIRED ONE-CLICK WORKSPACE PROFILE LAUNCHER -->
-          <div class="kasm-shelf hidden" id="kasmLauncherShelf" data-testid="kasm-launcher-shelf">
-            <article class="profile-card">
-              <div class="profile-card-head">
-                <span class="profile-icon profile-icon-firefox" aria-hidden="true">
-                  <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M3.5 10h13M10 3a11 11 0 0 1 0 14M10 3a11 11 0 0 0 0 14"/></svg>
-                </span>
-                <div>
-                  <strong class="profile-name">Firefox Isolated</strong>
-                  <span class="profile-meta">Kasm CE · 15m TTL · KasmVNC</span>
-                </div>
-              </div>
-              <p class="profile-desc">Hardened ephemeral Firefox container for general phishing and credential-harvest inspection.</p>
-              <div class="profile-actions">
-                <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="Firefox">Launch Firefox</button>
-              </div>
-            </article>
-
-            <article class="profile-card">
-              <div class="profile-card-head">
-                <span class="profile-icon profile-icon-chromium" aria-hidden="true">
-                  <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="2.7"/><path d="M10 7.3h6.4M7.7 11.4 4.5 5.9M12.3 11.4l-3.2 5.5"/></svg>
-                </span>
-                <div>
-                  <strong class="profile-name">Chromium Isolated</strong>
-                  <span class="profile-meta">Kasm CE · 15m TTL · KasmVNC</span>
-                </div>
-              </div>
-              <p class="profile-desc">Disposable Chromium workspace for JavaScript-heavy lures, OAuth consent flows, and DevTools capture.</p>
-              <div class="profile-actions">
-                <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="Chromium">Launch Chromium</button>
-              </div>
-            </article>
-
-            <article class="profile-card">
-              <div class="profile-card-head">
-                <span class="profile-icon profile-icon-tor" aria-hidden="true">
-                  <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="4.2"/><circle cx="10" cy="10" r="1.6"/></svg>
-                </span>
-                <div>
-                  <strong class="profile-name">Tor Browser Isolated</strong>
-                  <span class="profile-meta">Kasm CE · 15m TTL · KasmVNC</span>
-                </div>
-              </div>
-              <p class="profile-desc">Onion-routed disposable browser chamber for threat-actor infrastructure and sensitive attribution checks.</p>
-              <div class="profile-actions">
-                <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="TorBrowser">Launch Tor</button>
-              </div>
-            </article>
+          <div class="kasm-shelf hidden" id="kasmLauncherShelf" data-testid="kasm-launcher-shelf" role="group" aria-label="Launch an empty browser for 15 minutes">
+            <div class="profile-card">
+              <div><strong class="profile-name">Firefox</strong><span class="profile-desc">For most pages and sign-in forms</span></div>
+              <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="Firefox">Launch Firefox</button>
+            </div>
+            <div class="profile-card">
+              <div><strong class="profile-name">Chromium</strong><span class="profile-desc">For pages that only work in Chrome</span></div>
+              <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="Chromium">Launch Chromium</button>
+            </div>
+            <div class="profile-card">
+              <div><strong class="profile-name">Tor Browser</strong><span class="profile-desc">For onion sites, and to hide where you are</span></div>
+              <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="TorBrowser">Launch Tor</button>
+            </div>
           </div>
 
           <div class="inline-form-drawer hidden" id="standaloneChamberFormWrap">
@@ -649,15 +591,17 @@
           </div>
         </section>
 
-        <!-- INVESTIGATION CASES (SENTINEL / CROWDSTRIKE FACETED QUEUE) -->
-        <section class="deck" id="casesCard" data-testid="cases-card">
+        <!-- INVESTIGATION CASES -->
+        <section class="deck deck-flush view" data-view="cases" id="casesCard" data-testid="cases-card">
+          <div class="facet-bar" id="caseFacetBar" role="group" aria-label="Quick verdict filter">
+            <button class="facet-chip is-active" type="button" data-verdict-facet="all">All <span class="facet-count" id="facetAllCount">0</span></button>
+            <button class="facet-chip" type="button" data-verdict-facet="Malicious">Malicious <span class="facet-count" id="facetMaliciousCount">0</span></button>
+            <button class="facet-chip" type="button" data-verdict-facet="Suspicious">Suspicious <span class="facet-count" id="facetSuspiciousCount">0</span></button>
+            <button class="facet-chip" type="button" data-verdict-facet="Benign">Benign <span class="facet-count" id="facetBenignCount">0</span></button>
+            <button class="facet-chip" type="button" data-verdict-facet="Unknown">Unknown <span class="facet-count" id="facetUnknownCount">0</span></button>
+          </div>
           <div class="deck-bar">
-            <header class="deck-head">
-              <span class="section-eyebrow">Incident Queue</span>
-              <h2>Investigation Cases</h2>
-              <p class="deck-sub">Select a case to investigate it, take ownership, add notes or close it.</p>
-            </header>
-            <div class="toolbar-controls">
+            <div class="toolbar-controls toolbar-wide">
               <input type="search" id="caseFilter" class="filter-input" placeholder="Case, incident or indicator" aria-label="Search cases by title, ID, incident, person or indicator">
               <select id="caseStatusFilter" class="filter-select" aria-label="Filter cases by status">
                 <option value="active">Active</option>
@@ -678,24 +622,15 @@
                 <option value="me">Assigned to me</option>
                 <option value="none">Unassigned</option>
               </select>
-              <select id="caseVerdictFilter" class="filter-select" aria-label="Filter cases by verdict">
+              <select id="caseVerdictFilter" class="filter-select" hidden aria-label="Filter cases by verdict">
                 <option value="all">All verdicts</option>
                 <option value="Malicious">Malicious</option>
                 <option value="Suspicious">Suspicious</option>
                 <option value="Benign">Benign</option>
                 <option value="Unknown">Unknown</option>
               </select>
-              <button class="btn btn-secondary btn-sm" id="refreshCasesBtn" type="button">Refresh</button>
               <a class="btn btn-secondary btn-sm" id="exportCasesLink" href="/api/v1/cases/export.csv" download title="The cases that match the filters, as a table for a spreadsheet">Download CSV</a>
             </div>
-          </div>
-
-          <div class="facet-bar" id="caseFacetBar" role="group" aria-label="Quick verdict filter">
-            <button class="facet-chip is-active" type="button" data-verdict-facet="all">All <span class="facet-count" id="facetAllCount">0</span></button>
-            <button class="facet-chip" type="button" data-verdict-facet="Malicious">Malicious <span class="facet-count" id="facetMaliciousCount">0</span></button>
-            <button class="facet-chip" type="button" data-verdict-facet="Suspicious">Suspicious <span class="facet-count" id="facetSuspiciousCount">0</span></button>
-            <button class="facet-chip" type="button" data-verdict-facet="Benign">Benign <span class="facet-count" id="facetBenignCount">0</span></button>
-            <button class="facet-chip" type="button" data-verdict-facet="Unknown">Unknown <span class="facet-count" id="facetUnknownCount">0</span></button>
           </div>
 
           <p class="response-notice response-notice-warn hidden" id="casesNotice" role="alert"></p>
@@ -725,14 +660,9 @@
           </div>
         </section>
 
-        <!-- AUDIT LOG (DATADOG / ELASTIC EXPANDABLE EVENT EXPLORER) -->
-        <section class="deck" id="auditCard" data-testid="audit-card">
+        <!-- AUDIT LOG -->
+        <section class="deck deck-flush view" data-view="audit" id="auditCard" data-testid="audit-card">
           <div class="deck-bar">
-            <header class="deck-head">
-              <span class="section-eyebrow">Compliance &amp; Forensics</span>
-              <h2>Audit Ledger</h2>
-              <p class="deck-sub" id="auditHealthNote">Immutable SHA-256 hash-chained operational audit ledger. Click any row to inspect chain linkage and metadata.</p>
-            </header>
             <div class="toolbar-controls">
               <input type="search" id="auditFilter" class="filter-input" placeholder="Search the whole ledger..." aria-label="Search audit entries">
               <select id="auditOutcomeFilter" class="filter-select" aria-label="Filter audit entries by outcome">
@@ -748,6 +678,7 @@
             </div>
           </div>
 
+          <p class="deck-note" id="auditHealthNote"></p>
           <p class="response-notice response-notice-warn hidden" id="auditNotice" role="alert"></p>
 
           <div class="table-wrap" tabindex="0" role="region" aria-label="Audit entries">
@@ -772,19 +703,14 @@
           </div>
         </section>
 
-        <!-- ENTERPRISE RBAC & ENTRA ID MAPPING MATRIX (OKTA / ENTRA ADMIN CENTER) -->
-        <section class="deck hidden" id="rbacCard" data-testid="rbac-card">
+        <!-- ENTERPRISE RBAC & ENTRA ID MAPPING MATRIX -->
+        <section class="deck deck-flush view hidden" data-view="access" id="rbacCard" data-testid="rbac-card">
           <div class="deck-bar">
-            <header class="deck-head">
-              <span class="section-eyebrow">Identity &amp; Governance</span>
-              <h2>Enterprise RBAC &amp; Entra ID Mapping Matrix</h2>
-              <p class="deck-sub mono" id="rbacMetaSummary"></p>
-            </header>
             <div class="toolbar-controls">
               <input type="search" id="rbacFilter" class="filter-input" placeholder="Filter role or permission..." aria-label="Filter RBAC roles or permissions">
-              <span class="badge badge-info">PlatformAdmin Only</span>
             </div>
           </div>
+          <p class="deck-note mono" id="rbacMetaSummary"></p>
 
           <div class="table-wrap" tabindex="0" role="region" aria-label="Roles and permissions">
             <table>
@@ -801,16 +727,11 @@
           </div>
         </section>
 
-        <footer class="inline-footer">
-          <span>Security Operations Control Plane</span>
-          <span class="sep" aria-hidden="true">&middot;</span>
-          <span>Burn a life, not an endpoint</span>
-        </footer>
       </div>
     </main>
   </div>
 
-  <!-- TABBED CASE INSPECTOR SLIDE-OVER DRAWER (SERVICENOW / SENTINEL BLADE) -->
+  <!-- TABBED CASE INSPECTOR SLIDE-OVER DRAWER -->
   <div class="drawer-backdrop hidden" id="caseDrawerBackdrop" aria-hidden="true"></div>
   <div
     class="detail-drawer hidden"
@@ -822,7 +743,7 @@
     aria-labelledby="caseDrawerTitle">
     <div class="drawer-header">
       <div class="drawer-heading-group">
-        <span class="section-eyebrow" id="caseDrawerMeta">Investigation Case</span>
+        <span class="drawer-meta" id="caseDrawerMeta">Investigation Case</span>
         <h2 class="drawer-title" id="caseDrawerTitle">Case Details</h2>
         <div class="verdict-meta drawer-verdict" id="caseDrawerVerdict" data-testid="case-drawer-verdict"></div>
       </div>
@@ -834,7 +755,7 @@
     <div class="drawer-body" id="caseDrawerBody"></div>
   </div>
 
-  <!-- GLOBAL COMMAND PALETTE (JIRA / ATLASSIAN ⌘K) -->
+  <!-- GLOBAL COMMAND PALETTE -->
   <div class="modal-backdrop hidden" id="cmdBackdrop" aria-hidden="true"></div>
   <div
     class="cmd-modal hidden"

@@ -18,14 +18,15 @@
   };
   const el = (id) => document.getElementById(id);
 
-  const SECTION_BREADCRUMBS = {
-    quickStartHub: "Control Plane Overview",
-    cyberbroCard: "Live Threat Intelligence",
-    analystFormsGrid: "Phishing & Malware Triage",
-    chambersCard: "Detonation Chambers",
-    casesCard: "Investigation Cases",
-    auditCard: "Audit Ledger",
-    rbacCard: "Identity & Access Governance"
+  /** The workspaces, by the section that the menu and links from Sentinel name. */
+  const WORKSPACES = {
+    overview: { section: "quickStartHub", title: "Overview", about: "What needs somebody now." },
+    cases: { section: "casesCard", title: "Cases", about: "Take a case, write down what you find, and close it." },
+    triage: { section: "analystFormsGrid", title: "Triage", about: "Everything that you check here becomes a case." },
+    intel: { section: "cyberbroCard", title: "Threat intelligence", about: "What others know about an address, a domain, a link or a file." },
+    chambers: { section: "chambersCard", title: "Detonation chambers", about: "Disposable browsers for pages that nobody should open on their own computer." },
+    audit: { section: "auditCard", title: "Audit ledger", about: "Who did what, and when. Each entry seals the one before it." },
+    access: { section: "rbacCard", title: "Access control", about: "What each role may do, and which app role of Entra ID grants it." }
   };
 
   let currentPrincipal = null;
@@ -60,7 +61,8 @@
   let lastAnalysisId = null;
 
   // Sentinel comments link to /cases/<id>. Kept here so the case still opens after a sign-in in between.
-  let linkedCaseId = /^\/cases\/([\w-]+)$/.exec(window.location.pathname)?.[1] ?? null;
+  const CASE_PATH = /^\/cases\/([\w-]+)$/;
+  let linkedCaseId = CASE_PATH.exec(window.location.pathname)?.[1] ?? null;
 
   const hasPerm = (permission) => currentPermissions.has(permission);
 
@@ -148,11 +150,53 @@
     }
   }
 
+  let currentWorkspace = "overview";
+
+  /** Shows one workspace and hides the others. */
+  function showWorkspace(name) {
+    const isNew = name !== currentWorkspace;
+    currentWorkspace = name;
+    for (const view of document.querySelectorAll(".view[data-view]")) view.toggleAttribute("data-inactive", view.dataset.view !== name);
+    for (const control of document.querySelectorAll("[data-only-view]")) control.toggleAttribute("data-inactive", control.dataset.onlyView !== name);
+    for (const link of document.querySelectorAll(".rail-link[data-nav-target]")) {
+      const isCurrent = link.dataset.navTarget === WORKSPACES[name].section;
+      link.classList.toggle("is-active", isCurrent);
+      if (isCurrent) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    setText("workspaceTitle", WORKSPACES[name].title);
+    setText("workspaceAbout", WORKSPACES[name].about);
+    document.title = `${WORKSPACES[name].title} · NineLives`;
+    if (isNew) window.scrollTo(0, 0);
+    if (name === "overview" && currentPrincipal) loadOverview();
+  }
+
+  function workspaceOf(sectionId) {
+    const name = el(sectionId)?.closest(".view[data-view]")?.dataset.view;
+    return name && !el(WORKSPACES[name].section).classList.contains("hidden") ? name : null;
+  }
+
+  const addressOf = (name) => (name === "overview" ? "/" : `/#${WORKSPACES[name].section}`);
+
+  /** Opens the workspace that has this section, and scrolls to the section when it is not the whole workspace. */
   function scrollToSection(sectionId) {
-    const target = el(sectionId);
-    if (!target) return;
-    setActiveNav(sectionId);
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    const name = workspaceOf(sectionId);
+    if (!name) return;
+    if (name !== currentWorkspace && !activeDrawerCase) window.history.pushState(null, "", addressOf(name));
+    showWorkspace(name);
+    if (sectionId !== WORKSPACES[name].section) el(sectionId).scrollIntoView({ block: "nearest" });
+  }
+
+  /** The address decides what is open, also after "Back" and for a link that somebody has sent. */
+  function followAddress() {
+    if (!currentPrincipal) return;
+    const caseId = CASE_PATH.exec(window.location.pathname)?.[1];
+    if (caseId) {
+      if (activeDrawerCase?.caseId !== caseId) openCaseDrawer(caseId, true);
+      return;
+    }
+    if (activeDrawerCase) closeCaseDrawer(true);
+    showWorkspace(workspaceOf(window.location.hash.slice(1)) || "overview");
   }
 
   async function apiFetch(url, options = {}) {
@@ -350,15 +394,6 @@
         setText("kpiAuditSub", cachedChainHealth.failureReason || "Chain integrity failed");
       }
     }
-
-    if (currentPrincipal) {
-      const roles = currentPrincipal.roles || [];
-      setText("kpiRoleScope", roles.join(", ") || "Authenticated");
-      setText("kpiRoleSub", `${currentPermissions.size} granted permissions`);
-    } else {
-      setText("kpiRoleScope", "—");
-      setText("kpiRoleSub", "0 granted permissions");
-    }
   }
 
   function openLivePreview(path) {
@@ -503,9 +538,10 @@
     target?.focus({ preventScroll: true });
   }
 
-  function closeCaseDrawer() {
+  function closeCaseDrawer(isAddressCurrent = false) {
     const caseId = activeDrawerCase?.caseId;
     closeDialog("caseDetailDrawer", "caseDrawerBackdrop", () => {
+      if (currentWorkspace !== "cases") return el("workspaceTitle");
       // A case that was taken or closed here moves down the queue. Whoever works through it goes on with the next one.
       const rows = [...document.querySelectorAll("#casesBody [data-case-id]")];
       const at = rows.findIndex((btn) => btn.dataset.caseId === caseId);
@@ -513,13 +549,19 @@
     });
     activeDrawerCase = null;
     drawerRequest++;
-    showCaseInAddressBar(null);
+    if (isAddressCurrent !== true) showCaseInAddressBar(null);
   }
 
-  /** Makes the open case linkable without adding a history entry for every case an analyst looks at. */
+  /**
+   * Makes the open case linkable, and "Back" leads to where it was opened. A closed case leaves its entry to the next one, so
+   * that whoever works through a queue does not have to go back through all of it.
+   */
   function showCaseInAddressBar(caseId) {
-    const path = caseId ? `/cases/${encodeURIComponent(caseId)}` : "/";
-    if (window.location.pathname !== path) window.history.replaceState(null, "", path);
+    if (!caseId) {
+      window.history.replaceState({ isLeftOver: true }, "", addressOf(currentWorkspace));
+    } else if (window.location.pathname !== `/cases/${encodeURIComponent(caseId)}`) {
+      window.history[window.history.state?.isLeftOver ? "replaceState" : "pushState"](null, "", `/cases/${encodeURIComponent(caseId)}`);
+    }
   }
 
   function createMetaItem(key, value, isMono = false) {
@@ -2292,6 +2334,14 @@
         // Rendering replaces the tabs, so return keyboard focus to the one that was activated.
         tabsBar.querySelector(".is-active")?.focus();
       });
+      btn.tabIndex = tab.id === activeDrawerTab ? 0 : -1;
+      btn.addEventListener("keydown", (evt) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[evt.key];
+        if (!step) return;
+        evt.preventDefault();
+        const tabs = [...tabsBar.children];
+        tabs[(tabs.indexOf(btn) + step + tabs.length) % tabs.length].click();
+      });
       tabsBar.appendChild(btn);
     }
     tabsBar.querySelector(".is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -2543,20 +2593,20 @@
   }
 
   // =========================================================================
-  // GLOBAL COMMAND PALETTE (JIRA / ATLASSIAN ⌘K)
+  // GLOBAL COMMAND PALETTE
   // =========================================================================
   function buildCommandItems(query) {
     const q = (query || "").trim().toLowerCase();
     const groups = [];
 
     const navActions = [
-      { label: "Overview & Quick Launch", sub: "Section", run: () => scrollToSection("quickStartHub"), allowed: true },
-      { label: "Live Threat Intel Analyser", sub: "Section", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
-      { label: "Phishing & Malware Triage", sub: "Section", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
-      { label: "Detonation Chambers", sub: "Section", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
-      { label: "Investigation Cases Queue", sub: "Section", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
-      { label: "Audit Ledger", sub: "Section", run: () => scrollToSection("auditCard"), allowed: hasPerm("audit:read") },
-      { label: "Access Control & RBAC Matrix", sub: "Admin", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") }
+      { label: "Overview", sub: "Workspace", run: () => scrollToSection("quickStartHub"), allowed: true },
+      { label: "Threat Intelligence", sub: "Workspace", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
+      { label: "Triage", sub: "Workspace", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
+      { label: "Detonation Chambers", sub: "Workspace", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
+      { label: "Cases", sub: "Workspace", run: () => scrollToSection("casesCard"), allowed: hasPerm("cases:read") },
+      { label: "Audit Ledger", sub: "Workspace", run: () => scrollToSection("auditCard"), allowed: hasPerm("audit:read") },
+      { label: "Access Control", sub: "Workspace", run: () => scrollToSection("rbacCard"), allowed: hasPerm("admin:rbac_read") }
     ].filter((a) => a.allowed);
 
     const quickActions = [
@@ -2565,7 +2615,7 @@
       { label: "Launch Isolated Firefox Chamber", sub: "Kasm Profile", run: () => quickLaunchBrowserProfile("Firefox"), allowed: hasPerm("chambers:launch") },
       { label: "Launch Isolated Chromium Chamber", sub: "Kasm Profile", run: () => quickLaunchBrowserProfile("Chromium"), allowed: hasPerm("chambers:launch") },
       { label: "Launch Isolated Tor Browser Chamber", sub: "Kasm Profile", run: () => quickLaunchBrowserProfile("TorBrowser"), allowed: hasPerm("chambers:launch") },
-      { label: "Run Guided Demo Walkthrough", sub: "Action", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("quickStartHub"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
+      { label: "Guided Tour", sub: "Action", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("quickStartHub"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
     ].filter((a) => a.allowed);
 
     const caseItems = cachedCases.map((c) => ({
@@ -2807,9 +2857,8 @@
     setVisible("toggleLaunchChamberBtn", canLaunchChambers);
     setVisible("kasmLauncherShelf", canLaunchChambers);
     setVisible("chamberRoleHint", !canLaunchChambers);
-    setText("chamberTileText", canLaunchChambers
-      ? "Launch Kasm CE browser profiles, quarantine suspect workspaces, or burn active sandboxes."
-      : "See which isolated browsers are running, and for which case.");
+    setText("chamberTileText", canLaunchChambers ? "Open a page where it can do no harm" : "See which ones are running, and for which case");
+    for (const option of document.querySelectorAll("[data-chamber-option]")) option.classList.toggle("hidden", !canLaunchChambers);
     setVisible("adminQuarantineBar", canQuarantineChambers);
     if (!canLaunchChambers) {
       const launchNeko = el("launchNeko");
@@ -2824,26 +2873,8 @@
     setVisible("rbacCard", canReadRbac);
     setVisible("navItemRbac", canReadRbac);
 
-    setActiveNav("quickStartHub");
     updateAccountPopover();
     updateKpiStrip();
-  }
-
-  function setActiveNav(targetId) {
-    const links = document.querySelectorAll(".rail-link[data-nav-target]");
-    links.forEach((link) => {
-      if (link.getAttribute("data-nav-target") === targetId) {
-        link.classList.add("is-active");
-        link.setAttribute("aria-current", "page");
-      } else {
-        link.classList.remove("is-active");
-        link.removeAttribute("aria-current");
-      }
-    });
-
-    if (SECTION_BREADCRUMBS[targetId]) {
-      setText("activeBreadcrumb", SECTION_BREADCRUMBS[targetId]);
-    }
   }
 
   function updateDemoUi(stage) {
@@ -2925,8 +2956,9 @@
         setVisible("logoutBtn", true);
 
         applyRolePermissions();
+        showWorkspace(workspaceOf(window.location.hash.slice(1)) || "overview");
         await syncAllWorkspace(false);
-        if (linkedCaseId && hasPerm("cases:read")) await openCaseDrawer(linkedCaseId);
+        if (linkedCaseId && hasPerm("cases:read")) await openCaseDrawer(linkedCaseId, true);
         linkedCaseId = null;
       } else {
         applyUnauthenticatedView(Boolean(status && status.devBootstrapEnabled));
@@ -3348,6 +3380,7 @@
         setText("kpiCasesSub", `${highRisk} malicious or suspicious`);
       }
       updateCaseFacetCounts();
+      if (currentWorkspace === "overview") loadOverview();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
       const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value]);
       if (content !== drawnCaseTable) {
@@ -3358,6 +3391,85 @@
       return true;
     } catch (err) {
       if (currentPrincipal && request === caseRequest) noteListProblem("cases", "The queue", err);
+      return false;
+    }
+  }
+
+  // =========================================================================
+  // OVERVIEW
+  // =========================================================================
+
+  /** Where a figure or a list of the overview leads to. */
+  function openFigure(name) {
+    if (name === "chambers") return scrollToSection("chambersCard");
+    if (name === "audit") return scrollToSection("auditCard");
+    for (const [id, value] of [["caseFilter", ""], ["caseStatusFilter", "active"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", { unassigned: "none", mine: "me" }[name] || "all"]]) el(id).value = value;
+    scrollToSection("casesCard");
+    return applyCaseFilters();
+  }
+
+  function createCaseRow(c) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "case-row";
+    button.addEventListener("click", () => openCaseDrawer(c.caseId));
+    const text = document.createElement("span");
+    text.className = "case-row-text";
+    const title = document.createElement("strong");
+    title.textContent = c.title;
+    title.title = c.title;
+    text.append(title, createCellNote([c.severity, formatUtcTimestamp(c.createdAtUtc).replace(/:\d\d UTC$/, " UTC"), c.openReportCount ? `one of ${c.openReportCount} reports` : ""].filter(Boolean).join(" · ")));
+    button.append(renderVerdictBadge(c.verdict), text, renderRiskMeter(c.riskScore));
+    return button;
+  }
+
+  function fillOverviewList(id, items, createRow, whenEmpty) {
+    const list = el(id);
+    const rows = items.map((item) => {
+      const li = document.createElement("li");
+      li.appendChild(createRow(item));
+      return li;
+    });
+    if (!rows.length) {
+      const li = document.createElement("li");
+      li.className = "list-empty";
+      li.textContent = whenEmpty;
+      rows.push(li);
+    }
+
+    // Drawing the same list again would take the keyboard focus from it
+    const content = JSON.stringify(items);
+    if (list.dataset.content === content) return;
+    list.dataset.content = content;
+    list.replaceChildren(...rows);
+  }
+
+  function createEventRow(entry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "event-row";
+    const what = document.createElement("span");
+    what.className = "event-action";
+    what.textContent = entry.action;
+    if (entry.outcome !== "Success") what.append(" ", renderOutcomeBadge(entry.outcome));
+    button.append(what, createCellNote(`${entry.actor} · ${formatUtcTimestamp(entry.timestampUtc)}`));
+    button.addEventListener("click", () => scrollToSection("auditCard"));
+    return button;
+  }
+
+  /** The start page has its own lists, because somebody can have set other filters in the queue. */
+  async function loadOverview() {
+    const shown = 6;
+    const queue = (assignedTo) => apiFetch(`/api/v1/cases/queue?${new URLSearchParams({ status: "active", assignedTo, sort: "urgent", limit: String(shown) })}`);
+    if (!hasPerm("cases:read")) return true;
+    try {
+      const [open, mine] = await Promise.all([queue("none"), queue("me")]);
+      fillOverviewList("attentionList", open.cases, createCaseRow, "Every active case has an owner.");
+      fillOverviewList("mineList", mine.cases, createCaseRow, "No active case is assigned to you.");
+      setText("kpiUnassigned", String(open.total));
+      setText("kpiUnassignedSub", `${mine.total} assigned to you`);
+      return true;
+    } catch {
       return false;
     }
   }
@@ -3379,7 +3491,7 @@
   }
 
   // =========================================================================
-  // EXPANDABLE AUDIT LEDGER (DATADOG / ELASTIC SECURITY PATTERN)
+  // EXPANDABLE AUDIT LEDGER
   // =========================================================================
   function createAuditDetailCell(label, value) {
     const item = document.createElement("div");
@@ -3531,6 +3643,7 @@
       noteListLoaded("audit");
       cachedAuditEntries = data.entries || [];
       auditMatching = data.totalMatching || 0;
+      if (!search && outcome === "all") fillOverviewList("recentList", cachedAuditEntries.slice(0, 8), createEventRow, "Nothing has happened yet.");
       cachedChainHealth = data.chainHealth || null;
       setText("navAuditCount", String(cachedChainHealth?.totalEntries ?? 0));
 
@@ -3725,12 +3838,18 @@
     }
   });
 
-  document.querySelectorAll(".rail-link[data-nav-target]").forEach((link) => {
-    link.addEventListener("click", () => {
-      const targetId = link.getAttribute("data-nav-target");
-      if (targetId) setActiveNav(targetId);
+  for (const link of document.querySelectorAll(".rail-link[data-nav-target]")) {
+    link.addEventListener("click", (evt) => {
+      // Another tab or window is up to the browser
+      if (evt.metaKey || evt.ctrlKey || evt.shiftKey) return;
+      evt.preventDefault();
+      scrollToSection(link.dataset.navTarget);
     });
-  });
+  }
+  window.addEventListener("popstate", followAddress);
+  window.addEventListener("hashchange", followAddress);
+
+  for (const button of document.querySelectorAll("[data-kpi]")) button.addEventListener("click", () => openFigure(button.dataset.kpi));
 
   document.querySelectorAll("[data-quick-launch-profile]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -3785,7 +3904,6 @@
   });
 
   el("cyberbroLiveBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
-  el("cyberbroEmptyLaunchBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
   el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history"));
 
   el("toggleLaunchChamberBtn")?.addEventListener("click", () => {
@@ -4078,10 +4196,6 @@
     }
   });
 
-  el("refreshChambersBtn")?.addEventListener("click", async () => {
-    if (await loadChambers()) showToast("Detonation chambers refreshed.", "info");
-  });
-
   el("quarantineAllBtn")?.addEventListener("click", async () => {
     if (!hasPerm("chambers:quarantine")) return;
     const btn = el("quarantineAllBtn");
@@ -4118,10 +4232,6 @@
       if (btn) btn.disabled = false;
       updateKpiStrip();
     }
-  });
-
-  el("refreshCasesBtn")?.addEventListener("click", async () => {
-    if (await loadCases()) showToast("Investigation cases refreshed.", "info");
   });
 
   el("verifyAuditBtn")?.addEventListener("click", () => loadAudit(true));

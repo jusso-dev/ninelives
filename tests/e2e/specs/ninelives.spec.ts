@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
-import { expect, request as playwrightRequest, test, type Route } from '@playwright/test';
+import { expect, request as playwrightRequest, test, type Page, type Route } from '@playwright/test';
 import {
   computeSentinelSignature,
   E2E_BASE_URL,
@@ -14,6 +14,13 @@ interface CspViolation {
   violatedDirective: string;
   blockedURI: string;
 }
+
+type Workspace = 'quickStartHub' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'auditCard' | 'rbacCard';
+
+const openWorkspace = async (page: Page, section: Workspace) => {
+  await page.locator(`.rail-link[data-nav-target="${section}"]`).click();
+  await expect(page.locator(`#${section}`)).toBeVisible();
+};
 
 test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', () => {
   test('Journey 1 — Zero-Leak Unauthenticated Gate', async ({ page }) => {
@@ -168,16 +175,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // Read-only views are visible
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
-    await expect(page.getByTestId('cases-card')).toBeVisible();
-    await expect(page.getByTestId('chambers-card')).toBeVisible();
+    await openWorkspace(page, 'casesCard');
+    await openWorkspace(page, 'auditCard');
+    await openWorkspace(page, 'chambersCard');
     await expect(page.getByTestId('chamber-role-hint')).toContainText('Ask a colleague with the role DetonationOperator');
-    await expect(page.getByTestId('audit-card')).toBeVisible();
 
     // Write / triage / export / admin UI surfaces MUST be hidden
-    await expect(page.getByTestId('triage-card')).not.toBeVisible();
-    await expect(page.getByTestId('sample-card')).not.toBeVisible();
-    await expect(page.getByTestId('export-cef-btn')).not.toBeVisible();
-    await expect(page.getByTestId('rbac-card')).not.toBeVisible();
+    for (const item of ['#navItemTriage', '#navItemCyberbro', '#navItemRbac']) await expect(page.locator(item)).toBeHidden();
+    for (const id of ['triage-card', 'sample-card', 'export-cef-btn', 'rbac-card']) await expect(page.getByTestId(id)).toHaveClass(/\bhidden\b/);
+
+    // An address of a workspace that the role does not have leads to the overview
+    await page.goto('/#rbacCard');
+    await expect(page.locator('#workspaceTitle')).toHaveText('Overview');
 
     // Server-side RBAC enforcement: privileged API calls with valid cookie + CSRF header MUST return 403
     const csrfHeaders = {
@@ -228,11 +237,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // SocAnalyst sees triage, static malware analysis, and CEF export, but NOT detonation launch or RBAC admin
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
-    await expect(page.getByTestId('triage-card')).toBeVisible();
-    await expect(page.getByTestId('sample-card')).toBeVisible();
+    await openWorkspace(page, 'auditCard');
     await expect(page.getByTestId('export-cef-btn')).toBeVisible();
+    await page.locator('.rail-link[data-nav-target="quickStartHub"]').click();
+    await page.getByRole('button', { name: 'Check a reported email or file' }).click();
+    await expect(page.locator('#sampleFile')).toBeFocused();
+    await expect(page.getByTestId('triage-card')).toBeVisible();
+    await expect(page.locator('#browserProfile')).toBeHidden();
     await expect(page.getByTestId('launch-neko-wrap')).not.toBeVisible();
-    await expect(page.getByTestId('rbac-card')).not.toBeVisible();
+    await expect(page.locator('#navItemRbac')).toBeHidden();
 
     // 1. Fill & submit Phishing & IoC Triage form
     const caseTitle = 'E2E O365 Credential Phishing Triage';
@@ -330,8 +343,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await expect(page.getByTestId('auth-pill')).toContainText('DetonationOperator');
-    await expect(page.getByTestId('launch-neko-wrap')).toBeVisible();
-    await expect(page.getByTestId('rbac-card')).not.toBeVisible();
+    await expect(page.locator('#navItemRbac')).toBeHidden();
+    await openWorkspace(page, 'chambersCard');
 
     // One click for a browser without a case
     const quickLaunch = page.waitForResponse((r) => r.url().endsWith('/api/v1/chambers/launch'));
@@ -343,6 +356,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.request.post(`/api/v1/chambers/${quickChamber}/burn`, { headers: { 'X-Requested-With': 'NineLives' }, data: { reason: 'Done' } });
 
     // A chamber never opens an address inside a network. The case is stored all the same, and can be opened from here.
+    await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', 'E2E Refused Detonation');
     await page.fill('#targetUrl', 'http://10.1.1.1/a');
     await page.check('#launchNeko');
@@ -369,6 +383,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // 1. Submit triage case with Launch Neko Chamber checked (Firefox, 15m TTL)
     // Use a public IP literal with pre-flight phishing probe unchecked so SsrfGuard validates
     // deterministically with zero external DNS or network dependency in CI.
+    await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', 'E2E Ephemeral Neko Detonation');
     await page.fill('#targetUrl', 'https://93.184.216.34/verify');
     await page.fill('#rawInput', 'Detonating credential lure at https://93.184.216.34/verify (CVE-2026-4242)');
@@ -390,6 +405,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // 2. Verify new chamber row appears in chambers-body with Running status, Open Chamber, and Burn Life buttons
     const chamberRow = page.getByTestId('chambers-body').locator('tr', { hasText: chamberId! });
+    await openWorkspace(page, 'chambersCard');
     await expect(chamberRow).toBeVisible();
     await expect(chamberRow).toContainText('Running');
     await expect(chamberRow.getByTestId('open-chamber-btn')).toBeVisible();
@@ -453,7 +469,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('auth-pill')).toContainText('PlatformAdmin');
 
     // RBAC Governance Matrix must be visible with all 5 NineLives roles, Entra App Role values & mapped groups summary
-    await expect(page.getByTestId('rbac-card')).toBeVisible();
+    await openWorkspace(page, 'rbacCard');
     const rbacMatrixBody = page.getByTestId('rbac-matrix-body');
     await expect(rbacMatrixBody).toBeVisible();
 
@@ -484,6 +500,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     expect(matrixJson.groupToRoleMap?.[ENTRA_GROUPS.PLATFORM_ADMIN]).toBe('PlatformAdmin');
 
     // Click Verify Chain and confirm chain-pill displays Verified
+    await openWorkspace(page, 'auditCard');
     await page.getByTestId('verify-audit-btn').click();
     await expect(page.getByTestId('chain-pill')).toBeVisible();
     await expect(page.getByTestId('chain-pill')).toContainText('Audit Chain: Verified');
@@ -650,7 +667,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]
     });
     expect(viewerLogin.acsStatus).toBe(302);
-    await expect(page.getByTestId('cyberbro-card')).not.toBeVisible();
+    await expect(page.locator('#navItemCyberbro')).toBeHidden();
     const viewerCyberbro = await page.request.get('/cyberbro');
     expect(viewerCyberbro.status(), 'SocViewer /cyberbro must return 403').toBe(403);
 
@@ -665,7 +682,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(analystLogin.acsStatus).toBe(302);
     await expect(page.getByTestId('quickstart-hub')).toBeVisible();
-    await expect(page.getByTestId('cyberbro-card')).toBeVisible();
+    await expect(page.locator('#navItemCyberbro')).toBeVisible();
 
     // Start the Guided Demo
     await page.getByTestId('start-demo-btn').click();
@@ -686,6 +703,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(frameHandle.locator('body')).toContainText(/Live Threat Intel Preview|Observable Analysis/i);
 
     // Confirm audit log captured the live preview launch
+    await openWorkspace(page, 'auditCard');
     await page.locator('#verifyAuditBtn').click();
     await expect(page.getByTestId('audit-body')).toContainText('cyberbro.live_ui.open');
   });
@@ -704,16 +722,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const kpiStrip = page.getByTestId('kpi-strip');
     await expect(kpiStrip).toBeVisible();
     await expect(page.locator('#kpiAuditStatus')).toContainText('Verified');
-    await expect(page.locator('#kpiRoleScope')).toContainText('DetonationOperator');
 
     // Create a case so we can inspect it via the slide-over Case Inspector drawer
     const title = 'Enterprise Drawer Inspection Case';
+    await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', title);
     await page.fill('#rawInput', 'Observed beacon to 198.51.100.42 referencing CVE-2026-9901');
     await page.uncheck('#runPhishing');
     await page.uncheck('#runCyberbro');
     await page.click('#caseForm button[type="submit"]');
 
+    await expect(page.locator('#triageSummaryCard')).toContainText('Case CASE-');
+    await openWorkspace(page, 'casesCard');
     const caseRow = page.getByTestId('cases-body').locator('tr', { hasText: title });
     await expect(caseRow).toBeVisible();
 
@@ -732,6 +752,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer).not.toBeVisible();
 
     // Verify Kasm-style Browser Profile Launcher shelf is visible for DetonationOperator
+    await openWorkspace(page, 'chambersCard');
     await expect(page.getByTestId('kasm-launcher-shelf')).toBeVisible();
 
     // Open Global Command Palette (Jira / Atlassian Cmd+K) and search for the new case
@@ -752,6 +773,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(popover).not.toBeVisible();
 
     // Filter audit log by outcome and expand an audit row (Datadog / Elastic explorer)
+    await openWorkspace(page, 'auditCard');
     await page.selectOption('#auditOutcomeFilter', 'Success');
     await expect(page.getByTestId('audit-body')).toContainText('Success');
     await page.getByTestId('audit-body').locator('tr').first().click();
@@ -782,7 +804,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       entraGroupGuids: [ENTRA_GROUPS.DETONATION_OPERATOR]
     });
     expect(opLogin.acsStatus).toBe(302);
-    await expect(page.getByTestId('admin-quarantine-bar')).not.toBeVisible();
+    await openWorkspace(page, 'chambersCard');
+    await expect(page.getByTestId('admin-quarantine-bar')).toBeHidden();
 
     // Launch a workspace as DetonationOperator via API
     const launchResp = await page.request.post('/api/v1/chambers/launch', {
@@ -819,6 +842,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(adminLogin.acsStatus).toBe(302);
 
+    await openWorkspace(page, 'chambersCard');
     await expect(page.getByTestId('admin-quarantine-bar')).toBeVisible();
 
     const row = page.getByTestId('chambers-body').locator('tr', { hasText: launched.chamberId });
@@ -921,6 +945,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       });
     });
 
+    await openWorkspace(page, 'casesCard');
     await page.locator('#refreshAllBtn').click();
     await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
     const drawer = page.getByTestId('case-detail-drawer');
@@ -1114,12 +1139,23 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const drawer = page.getByTestId('case-detail-drawer');
     await expect(drawer).toContainText(title);
 
-    // The address follows the open case, so it can be copied, and clears when the case is closed
+    // The address follows the open case, so it can be copied, and "Back" leads to where it was opened
     await page.locator('#caseDrawerCloseBtn').click();
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(`${E2E_BASE_URL}/`);
+    await openWorkspace(page, 'casesCard');
+    await expect(page).toHaveURL(`${E2E_BASE_URL}/#casesCard`);
     await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
     await expect(page).toHaveURL(`${E2E_BASE_URL}${casePath}`);
+    await page.goBack();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(`${E2E_BASE_URL}/#casesCard`);
+    await page.goForward();
+    await expect(drawer).toContainText(title);
+    await page.locator('#caseDrawerCloseBtn').click();
+    await openWorkspace(page, 'auditCard');
+    await page.goBack();
+    await expect(page.locator('#workspaceTitle')).toHaveText('Cases');
   });
 
   test('Journey 14 — Analyst Takes, Annotates and Closes a Case, and an Expired Session Is Obvious', async ({ page }) => {
@@ -1133,6 +1169,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // Search covers indicators, including ones pasted defanged
     const row = page.getByTestId('cases-body').locator('tr', { hasText: title });
+    await openWorkspace(page, 'casesCard');
     await page.fill('#caseFilter', 'supplier-invoice[.]sbs');
     await expect(row).toContainText('Unassigned');
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
@@ -1220,6 +1257,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       '--b1--'
     ].join('\r\n');
 
+    await openWorkspace(page, 'analystFormsGrid');
     await page.locator('#sampleFile').setInputFiles({ name: 'report.eml', mimeType: 'message/rfc822', buffer: Buffer.from(email) });
     await page.uncheck('#sampleCyberbro');
     await page.click('#analyzeArtifactBtn');
@@ -1272,6 +1310,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       await page.click('#analyzeArtifactBtn');
       await expect(page.locator('#sampleOutput')).toContainText(`${name}@contoso.com`);
     }
+    await openWorkspace(page, 'casesCard');
     const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('One of 3 open reports with this subject');
@@ -1280,6 +1319,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(rows).toContainText('Contains ana <ana@contoso[.]com>');
     await page.fill('#caseFilter', '');
     await expect(rows).toHaveCount(3);
+    await openWorkspace(page, 'analystFormsGrid');
     await card.getByRole('button', { name: 'Open Case' }).click();
     await expect(reasons).toContainText('From hr@garden-club.invalid, replies go to the sender. Sender checks: none recorded. Reported by bo <bo@contoso.com> (the sender is not confirmed).');
     await drawer.getByTestId('drawer-tab-activity').click();
@@ -1295,6 +1335,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // For the monthly report, the lead takes what the queue shows along
     await page.locator('#caseDrawerCloseBtn').click();
+    await openWorkspace(page, 'casesCard');
     await page.selectOption('#caseStatusFilter', 'Closed/TruePositive');
     await page.fill('#caseFilter', 'Your new plan');
     await expect(rows).toHaveCount(3);
@@ -1321,14 +1362,20 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       expect(problems, `accessibility problems in ${view}`).toEqual([]);
     };
     const title = 'Case for the keyboard';
+    await audit('the overview');
+    await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', title);
     await page.fill('#rawInput', 'Beacon to 198.51.100.44');
     await page.uncheck('#runPhishing');
     await page.uncheck('#runCyberbro');
     await page.click('#caseForm button[type="submit"]');
+    await expect(page.locator('#triageSummaryCard')).toContainText('Case CASE-');
+    for (const workspace of ['analystFormsGrid', 'cyberbroCard', 'chambersCard', 'auditCard', 'rbacCard', 'casesCard'] as const) {
+      await openWorkspace(page, workspace);
+      await audit(workspace);
+    }
     const inspect = page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn');
     await expect(inspect).toBeVisible();
-    await audit('the console');
 
     // The keyboard moves into the open case, stays there, and returns to the same case afterwards
     const drawer = page.getByTestId('case-detail-drawer');
@@ -1344,6 +1391,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       await drawer.getByTestId(`drawer-tab-${tab}`).click();
       await audit(`the ${tab} tab of a case`);
     }
+
+    // The arrow keys move between the tabs, as in every list of tabs
+    await drawer.getByTestId('drawer-tab-raw').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(drawer.getByTestId('drawer-tab-overview')).toBeFocused();
+    await expect(drawer.getByTestId('drawer-tab-overview')).toHaveAttribute('aria-selected', 'true');
 
     // The palette opens above the case, says which result is selected, and closes on its own
     await page.keyboard.press('ControlOrMeta+k');
@@ -1378,11 +1431,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
     });
     const title = 'Case with an unchecked link';
+    await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', title);
     await page.fill('#rawInput', 'Reported hxxp://127[.]0[.]0[.]1/admin and CVE-2026-1337');
     await page.uncheck('#runPhishing');
     await page.uncheck('#runCyberbro');
     await page.click('#caseForm button[type="submit"]');
+    await openWorkspace(page, 'casesCard');
     await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
     const drawer = page.locator('#caseDetailDrawer');
     await expect(drawer).toContainText('1 of 1 link not opened.');
@@ -1430,13 +1485,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.route(lists, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Back in a minute"}' }));
 
     // Old entries stay, but do not pass for the current state
-    await page.click('#refreshChambersBtn');
+    await openWorkspace(page, 'chambersCard');
+    await page.click('#refreshAllBtn');
     await expect(page.locator('#chambersNotice')).toContainText('The chambers could not be refreshed (Back in a minute). What you see is from 20');
-    await page.click('#refreshCasesBtn');
+    await expect(page.locator('#toastRegion')).toContainText('Some parts of the workspace could not be refreshed.');
+    await openWorkspace(page, 'casesCard');
     await expect(page.locator('#casesNotice')).toContainText('The queue could not be refreshed');
-    await expect(page.locator('#toastRegion')).not.toContainText('refreshed.');
 
     // Results of an earlier search under a new one would be wrong, and so would a chain that nobody checked
+    await openWorkspace(page, 'auditCard');
     await page.fill('#auditFilter', 'chamber.burn');
     await expect(page.locator('#auditNotice')).toContainText('The ledger could not be refreshed');
     await expect(page.locator('#kpiAuditStatus')).toHaveText('Not Checked');
@@ -1460,9 +1517,10 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await expect(page.locator('#chamberPill')).toContainText('Chambers:');
-    await page.click('#refreshChambersBtn');
+    await openWorkspace(page, 'chambersCard');
+    await page.click('#refreshAllBtn');
     await expect(page.locator('#chambersNotice')).toBeHidden();
-    await expect(page.locator('#toastRegion')).toContainText('Detonation chambers refreshed.');
+    await expect(page.locator('#toastRegion')).toContainText('Workspace synchronised.');
 
     // Someone else launches chambers, of which the page only knows the first
     const launch = async () => {
@@ -1474,7 +1532,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       return ((await response.json()) as { chamberId: string }).chamberId;
     };
     const chambers = [await launch()];
-    await page.click('#refreshChambersBtn');
+    await page.click('#refreshAllBtn');
     await expect(page.locator('#quarantineAllBtn')).toBeEnabled();
     chambers.push(await launch());
     await page.click('#quarantineAllBtn');
