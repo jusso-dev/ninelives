@@ -31,19 +31,22 @@ Put Kasm into a network segment of its own whose firewall lets it out to the int
 
 ```bash
 # Run as root after Kasm has started, and again after a restart or when its network is created anew
-out=$(ip route show default | awk '{ print $5; exit }')
+# Every way out of the host, also to a second network. Add those that come later, such as the one of a VPN.
+ways=$(ls /sys/class/net | grep -vE '^(lo|docker|br-|veth)')
 from=()
 # Kasm on the host of NineLives: concern only its network, and also close the services of the host, such as SSH
 from=(-i "br-$(docker network inspect ninelives_kasm_net --format '{{slice .Id 0 12}}')")
 iptables -I INPUT "${from[@]}" -m conntrack --ctstate NEW -j DROP
 
 # Each command puts its rule in front of the earlier ones
-for range in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
-  iptables -I DOCKER-USER "${from[@]}" -o "$out" -d "$range" -j DROP
+for out in $ways; do
+  for range in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
+    iptables -I DOCKER-USER "${from[@]}" -o "$out" -d "$range" -j DROP
+  done
 done
 iptables -I DOCKER-USER "${from[@]}" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 # Only when the DNS server of the host has a private address
-iptables -I DOCKER-USER "${from[@]}" -o "$out" -d 10.0.0.53 -p udp --dport 53 -j RETURN
+iptables -I DOCKER-USER "${from[@]}" -d 10.0.0.53 -p udp --dport 53 -j RETURN
 ```
 
 On a host that runs only Kasm, leave out the three lines after `from=()`. `169.254.0.0/16` contains the metadata service of cloud providers, which gives credentials to whoever asks. For the legacy Neko chambers, use the [rules of the architecture page](/architecture/overview#production-linux-host-firewall-hardening-docker-user) instead.

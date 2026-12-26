@@ -48,6 +48,8 @@ services:
       NINELIVES_DOMAIN: ${NINELIVES_DOMAIN:-localhost}
       # The whole line of the Caddyfile, because Let's Encrypt needs no address but refuses one at example.com
       CADDY_EMAIL_OPTION: ${CADDY_ACME_EMAIL:+email ${CADDY_ACME_EMAIL}}
+      # For a Caddyfile of your own from an earlier version. Only passed on when it is set.
+      CADDY_ACME_EMAIL:
       # "-" rather than ":-", so an explicitly empty value selects Let's Encrypt instead of a self-signed cert
       CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE-tls internal}
     volumes:

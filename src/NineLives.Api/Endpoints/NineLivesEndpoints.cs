@@ -252,12 +252,13 @@ public static partial class NineLivesEndpoints
             return true;
         }
 
-        if (!Enum.TryParse<TEnum>(value, ignoreCase: true, out var result) || !Enum.IsDefined(result))
+        // Parsing alone also takes numbers, and adds up several names to another one
+        if (Enum.GetNames<TEnum>().FirstOrDefault(name => string.Equals(name, value.Trim(), StringComparison.OrdinalIgnoreCase)) is not { } known)
         {
             return false;
         }
 
-        parsed = result;
+        parsed = Enum.Parse<TEnum>(known);
         return true;
     }
 

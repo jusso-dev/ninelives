@@ -49,9 +49,22 @@ public static partial class NineLivesEndpoints
     /// <summary>Without a time zone, it is in UTC, like every time in an answer.</summary>
     private static bool TryParseTime(string? value, out DateTimeOffset? time)
     {
+        time = null;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        // The year comes first, because 05/12 is a day in May for some and in December for others
+        if (!DateOnly.TryParseExact(value.AsSpan(0, Math.Min(10, value.Length)), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            return false;
+        }
+
         // A time from an answer ends with "+00:00", and a plus sign in an address means a space
-        time = DateTimeOffset.TryParse(value?.Contains('T') == true ? value.Replace(' ', '+') : value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
-        return time is not null || string.IsNullOrWhiteSpace(value);
+        var isParsed = DateTimeOffset.TryParse(value.Contains('T') ? value.Replace(' ', '+') : value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed);
+        time = isParsed ? parsed : null;
+        return isParsed;
     }
 
     /// <summary>Complete cases can hold megabytes, so only one at a time is in memory while the answer is written.</summary>
@@ -540,7 +553,7 @@ public static partial class NineLivesEndpoints
 
         if (!http.Request.HasJsonContentType())
         {
-            throw new BadHttpRequestException("The sample must be sent as JSON, or as it is with the type message/rfc822 or application/octet-stream.", StatusCodes.Status415UnsupportedMediaType);
+            throw new InvalidRequestException("The sample must be sent as JSON, or as it is with the type message/rfc822 or application/octet-stream.", statusCode: StatusCodes.Status415UnsupportedMediaType);
         }
 
         if (http.Request.Query.Count > 0)
@@ -551,7 +564,7 @@ public static partial class NineLivesEndpoints
         try
         {
             var contract = (JsonTypeInfo<AnalyzeSampleRequest>)json.SerializerOptions.GetTypeInfo(typeof(AnalyzeSampleRequest));
-            var request = JsonSerializer.Deserialize(ToUtf8(await ReadBodyAsync(http, ct), http.Request.ContentType).Span, contract) ?? throw new BadHttpRequestException("The request body is empty.");
+            var request = JsonSerializer.Deserialize(ToUtf8(await ReadBodyAsync(http, ct), http.Request.ContentType).Span, contract) ?? throw new InvalidRequestException("The body must be a JSON object.");
             return await workflow.AnalyzeSampleAsync(request, ct);
         }
         catch (JsonException ex) when (ex.Path == "$.contentBase64")

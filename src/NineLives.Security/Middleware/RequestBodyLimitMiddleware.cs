@@ -104,7 +104,7 @@ public sealed class RequestBodyLimitMiddleware : IDisposable
         // The framework would answer this with a server error, and before the endpoint checks permissions
         if (length > 0 && !TryGetCharset(context.Request.ContentType, out _))
         {
-            throw new BadHttpRequestException("The character set of the body is not known.", StatusCodes.Status415UnsupportedMediaType);
+            throw new InvalidRequestException("The character set of the body is not known.", statusCode: StatusCodes.Status415UnsupportedMediaType);
         }
 
         // Ordinary requests of an analyst never wait for uploads: ending a chamber cannot be put off

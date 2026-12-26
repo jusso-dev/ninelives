@@ -36,7 +36,8 @@ NineLivesAudit_CL
 | where Action in ("saml.acs.rejected", "sentinel.ingest.rejected")
 | extend Details = parse_json(DetailsJson)
 | extend FailureReason = coalesce(tostring(Details.reason), DetailsJson)
-| extend IsSignatureOrReplayAnomaly = FailureReason has_any (
+// An account without a role comes with the names of its groups, and those can contain any of these words
+| extend IsSignatureOrReplayAnomaly = FailureReason !has "has no NineLives role" and FailureReason has_any (
     "signature", "xmldsig", "xsw", "replay", "inResponseTo", "audience", "hmac", "certificate", "xxe", "dtd"
 )
 | summarize

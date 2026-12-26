@@ -94,6 +94,11 @@ expect_status "cases need authentication" 401 "$API/api/v1/cases"
 expect_status "metrics need authentication" 401 "$API/metrics"
 expect_status "metrics with a key" 200 "${AUTH[@]}" "$API/metrics"
 expect_status "developer sign-in is disabled" 403 -X POST "${JSON[@]}" -d '{"email":"a@b.c"}' "$API/api/v1/auth/dev-login"
+# The names of the parameters come from metadata that a native build could have lost
+expect_status "known parameters" 200 "${AUTH[@]}" "$API/api/v1/cases/queue?status=all&sort=created&createdAfter=2026-01-01&limit=5"
+expect_status "unknown parameter" 400 "${AUTH[@]}" "$API/api/v1/cases/queue?state=all"
+expect_status "wrong value of a parameter" 400 "${AUTH[@]}" "$API/api/v1/cases/queue?limit=ten"
+expect_status "unknown field" 400 -X POST "${AUTH[@]}" "${JSON[@]}" -d '{"title":"a","runCyberbroo":false}' "$API/api/v1/cases"
 expect_status "malformed JSON" 400 -X POST "${AUTH[@]}" "${JSON[@]}" -d '{bad' "$API/api/v1/cases"
 
 # Exercises SQLite, source-generated JSON and the chamber lifecycle in the compiled binary.

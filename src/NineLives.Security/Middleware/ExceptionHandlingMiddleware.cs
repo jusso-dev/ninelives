@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
@@ -80,11 +81,12 @@ public sealed class ExceptionHandlingMiddleware
                 message = statusCode == StatusCodes.Status413PayloadTooLarge
                     ? "Request body is too large."
                     : badRequest.InnerException is JsonException json ? InvalidRequestException.From(json).Message
+                    : context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == false ? "The request has no body."
                     : "The request body or parameters could not be read.";
                 break;
 
-            case InvalidRequestException:
-                statusCode = StatusCodes.Status400BadRequest;
+            case InvalidRequestException invalid:
+                statusCode = invalid.StatusCode;
                 error = "InvalidRequest";
                 message = exception.Message;
                 break;

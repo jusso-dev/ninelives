@@ -151,6 +151,13 @@ public sealed class DocumentedBehaviourTests
     [InlineData("GET", "/api/v1/cases/export.csv?severity=High", null, "There is no parameter 'severity'")]
     [InlineData("GET", "/api/v1/cases/queue?limit=ten", null, "The parameter 'limit' does not accept this value.")]
     [InlineData("GET", "/api/v1/cases/people?q=a", null, "There is no parameter 'q' at this address. It has none.")]
+    [InlineData("GET", "/api/v1/cases/queue?status=Open,InProgress", null, "Unknown status")]
+    [InlineData("GET", "/api/v1/cases/queue?verdict=Benign,Suspicious", null, "Unknown status")]
+    [InlineData("GET", "/api/v1/cases/queue?verdict=3", null, "Unknown status")]
+    [InlineData("GET", "/api/v1/cases/queue?createdAfter=05/12/2026", null, "Unknown status")]
+    [InlineData("GET", "/api/v1/cases/queue?createdBefore=10:00", null, "Unknown status")]
+    [InlineData("POST", "/api/v1/cases", "[]", "The body must be a JSON object.")]
+    [InlineData("POST", "/api/v1/cases", null, "The request has no body.")]
     public async Task NameThatDoesNotExist_IsRefused(string method, string address, string? body, string message)
     {
         using var factory = new ApiFactory();

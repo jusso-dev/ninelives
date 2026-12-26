@@ -46,8 +46,7 @@ public static partial class NineLivesEndpoints
         var path = http.Request.Path.Value ?? "/";
         if (path.Contains("..", StringComparison.Ordinal) || path.Contains('\\'))
         {
-            return Task.FromResult<IResult>(Results.BadRequest(
-                new ErrorResponse("InvalidPath", "Disallowed path characters.")));
+            return Task.FromResult<IResult>(Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("InvalidPath", "Disallowed path characters.")));
         }
 
         return ProxyToCyberbroAsync(http, path, auditOpen: false, httpClientFactory, cyberbroOptions.Value, store, ct);

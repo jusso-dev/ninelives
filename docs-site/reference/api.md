@@ -24,8 +24,8 @@ Every endpoint is documented below along with its exact required permission, all
 | `CaseChanged`, `InvalidChamberState` | `409` | Read the case or chamber again and decide anew. |
 | `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
 | `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
-| `DefenderNotConfigured`, `SamlNotConfigured`, `ThreatIntelUnavailable` | `409`, `503` | Ask the operator. The function is switched off or not set up. |
-| `UpstreamUnavailable` | `502` | Repeat it later. |
+| `DefenderNotConfigured`, `SamlNotConfigured` | `503` | Ask the operator. The function is switched off or not set up. |
+| `UpstreamUnavailable`, `ThreatIntelUnavailable` | `502` | Repeat it later. |
 | `AuditChainCompromised` | `503` | Only from `/readyz`. See the [runbook](/getting-started/operations#the-audit-chain-is-broken). |
 | `InternalError`, `RequestFailed` | `500` | Report it with the `correlationId`, which is also in the log. |
 
@@ -62,7 +62,7 @@ Every endpoint is documented below along with its exact required permission, all
 | :--- | :--- | :--- | :--- | :--- |
 | `GET /api/v1/cases?limit=50` | `cases:read` | All 5 roles | `200 OK`, `401`, `403` | Lists recent investigation cases (`limit` clamped `1–200`). |
 | `GET /api/v1/cases/{caseId}` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Returns complete `InvestigationCase` dossier including IoCs, phishing telemetry, artefact analyses, Cyberbro report, and linked chambers. |
-| `GET /api/v1/cases/queue` | `cases:read` | All 5 roles | `200 OK`, `400`, `401`, `403` | Filters and searches every case. Returns `{ cases, total, verdictCounts, matchesElsewhere }`, where each case is a summary with an `indicatorCount`, the `classification` of a closed case, the `lastNote`, the `openReportCount` of a reported email whose subject several open cases have and, for a search, the `matchedIndicator` (an indicator, or the sender of an email) or `matchedFile`. `matchesElsewhere` counts what the search would find without the other filters. Get the whole case by its ID. Parameters: `status` (`active`, `Open`, `InProgress`, `Closed` or `all`), `assignedTo` (`me`, `none` or an address), `verdict`, `classification`, `changedWithinHours`, `q` (title, IDs, people, file names, indicators, and the senders and subjects of emails, defanged or not; exact indicators come first), `createdAfter` and `createdBefore` (UTC, such as `2026-12-31` or `2026-12-31T08:00:00Z`), `sort` (`recent` for the latest change first, `urgent` for unassigned and highest risk first, or `created`), `limit` (`1–200`) and `offset`. `triagedAtUtc` says when the automated checks had finished. Without it, the verdict is `Unknown` because nobody knows yet. |
+| `GET /api/v1/cases/queue` | `cases:read` | All 5 roles | `200 OK`, `400`, `401`, `403` | Filters and searches every case. Returns `{ cases, total, verdictCounts, matchesElsewhere }`, where each case is a summary with an `indicatorCount`, the `classification` of a closed case, the `lastNote`, the `openReportCount` of a reported email whose subject several open cases have and, for a search, the `matchedIndicator` (an indicator, or the sender of an email) or `matchedFile`. `matchesElsewhere` counts what the search would find without the other filters. Get the whole case by its ID. Parameters: `status` (`active`, `Open`, `InProgress`, `Closed` or `all`), `assignedTo` (`me`, `none` or an address), `verdict` and `classification` (one value each, or `all`), `changedWithinHours`, `q` (title, IDs, people, file names, indicators, and the senders and subjects of emails, defanged or not; exact indicators come first), `createdAfter` and `createdBefore` (UTC, such as `2026-12-31` or `2026-12-31T08:00:00Z`), `sort` (`recent` for the latest change first, `urgent` for unassigned and highest risk first, or `created`), `limit` (`1–200`) and `offset`. `triagedAtUtc` says when the automated checks had finished. Without it, the verdict is `Unknown` because nobody knows yet. |
 | `GET /api/v1/cases/export.csv` | `cases:read` | All 5 roles | `200 OK`, `400`, `401`, `403` | The cases of the queue as a table for a spreadsheet, up to 50,000, with when, by whom and as what each was closed. Takes the filters of `/cases/queue`, without `limit` and `offset`, and is recorded as `case.export`. |
 | `GET /api/v1/cases/{caseId}/related` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Other cases with the same file or indicator, as `{ cases, total }`. The first 20 are listed as `{ caseId, title, status, classification, verdict, updatedAtUtc, sharedFiles, sharedIndicators, sharedCount }`. Addresses of your organisation, shared platforms and logos connect nothing. |
 | `GET /api/v1/cases/{caseId}/same-email` | `cases:read` | All 5 roles | `200 OK`, `401`, `403`, `404` | Other open cases with the same reported email and verdict on which nobody has worked yet, as `{ cases, others }`. Each is `{ caseId, reporter, verdict, status, assignedTo, createdAtUtc, activityCount }`. `others` counts the remaining open cases with the same subject: something in the email is different, a colleague works on it, or the reporter has written something with it. |
@@ -103,7 +103,7 @@ while :; do
 done
 ```
 
-For a monthly report, download the table of a month: `/api/v1/cases/export.csv?status=Closed&createdAfter=2026-11-30T23:59:59Z&createdBefore=2027-01-01`.
+For a monthly report, download the table of a month: `/api/v1/cases/export.csv?status=Closed&createdAfter=2026-12-01&createdBefore=2027-01-01`. Both are in UTC, or say otherwise: `2026-12-01T00:00:00+11:00`.
 
 ## Detonation Chambers & Admin Workspace Quarantine
 
