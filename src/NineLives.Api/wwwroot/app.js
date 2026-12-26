@@ -3023,24 +3023,32 @@
 
   const queueIsActive = () => ["active", "Open", "InProgress"].includes(el("caseStatusFilter").value);
 
-  /** Filtering happens on the server, so a search covers every case rather than only the ones already loaded. */
-  async function loadCases() {
-    const request = ++caseRequest;
+  function caseQuery() {
     const [status, classification] = el("caseStatusFilter").value.split("/");
     const query = new URLSearchParams({
       status: status === "changed" ? "all" : status,
       assignedTo: el("caseAssigneeFilter").value,
       verdict: el("caseVerdictFilter").value,
       q: el("caseFilter").value.trim(),
-      sort: queueIsActive() ? "urgent" : "recent",
-      limit: String(casePageSize)
+      sort: queueIsActive() ? "urgent" : "recent"
     });
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
     if (classification) query.set("classification", classification);
     if (status === "changed") query.set("changedWithinHours", "12");
-    const exported = new URLSearchParams(query);
-    exported.delete("limit");
-    el("exportCasesLink").href = `/api/v1/cases/export.csv?${exported}`;
+    return query;
+  }
+
+  /** Also while somebody types, because the queue follows a moment later and the table would have the filters from before. */
+  function updateExportLink() {
+    el("exportCasesLink").href = `/api/v1/cases/export.csv?${caseQuery()}`;
+  }
+
+  /** Filtering happens on the server, so a search covers every case rather than only the ones already loaded. */
+  async function loadCases() {
+    const request = ++caseRequest;
+    const query = caseQuery();
+    query.set("limit", String(casePageSize));
+    updateExportLink();
     try {
       const page = await apiFetch(`/api/v1/cases/queue?${query}`);
       // A slower, older request must not overwrite the result of a newer one.
@@ -3624,6 +3632,7 @@
 
   let caseSearchTimer = 0;
   el("caseFilter")?.addEventListener("input", () => {
+    updateExportLink();
     window.clearTimeout(caseSearchTimer);
     caseSearchTimer = window.setTimeout(applyCaseFilters, 250);
   });
