@@ -410,10 +410,40 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("\"replacedNewestEntry\":\"52 ", entry.DetailsJson, StringComparison.Ordinal);
         Assert.Contains("\"restoredNewestEntry\":\"50 ", entry.DetailsJson, StringComparison.Ordinal);
 
-        // The file for log collectors has entries that the ledger no longer has, and then the one that says why
-        var lines = await File.ReadAllLinesAsync($"{live}.jsonl");
-        Assert.Equal(2, lines.Length);
-        Assert.Contains("\"sequenceId\":51,", lines[1], StringComparison.Ordinal);
+        // The file for log collectors had entries that the ledger no longer has, so a new one begins with the one that says why
+        Assert.Contains("\"sequenceId\":51,", Assert.Single(await File.ReadAllLinesAsync($"{live}.jsonl")), StringComparison.Ordinal);
+        Assert.Equal("{\"sequenceId\":52}", Assert.Single(await File.ReadAllLinesAsync(Assert.Single(_directory.GetFiles("live.db.jsonl.before-restore-*")).FullName)));
+    }
+
+    /// <summary>On a new host there is no container to copy a file into, and a copy in the volume would stay there with every case.</summary>
+    [Fact]
+    public async Task Restore_FromTheStandardInputWorksOnAnEmptyHostAndLeavesNothingBehind()
+    {
+        var (first, second) = (Database("first-host"), Database("second-host"));
+        using var backup = new MemoryStream();
+        using (var store = OpenStore(first))
+        using (UseLiveDatabase(first))
+        {
+            await store.SaveCaseAsync(NewCase("CASE-KEPT"));
+            await AppendAsync(store, 3);
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync("-", backup));
+        }
+
+        using (UseLiveDatabase(second))
+        {
+            Assert.Equal(1, await DatabaseMaintenance.RestoreAsync("-", new MemoryStream()));
+            Assert.Equal(1, await DatabaseMaintenance.RestoreAsync("-", new MemoryStream(Encoding.UTF8.GetBytes("this is not a database"))));
+            Assert.False(File.Exists(second));
+            Assert.Empty(_directory.GetFiles("second-host*"));
+            backup.Position = 0;
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync("-", backup));
+        }
+
+        Assert.Empty(_directory.GetFiles("second-host.db.restoring*"));
+        using var restored = OpenStore(second);
+        Assert.NotNull(await restored.GetCaseAsync("CASE-KEPT"));
+        Assert.Equal((true, 4), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Contains("\"file\":\"the standard input\"", (await restored.GetAuditEntriesAsync(1))[0].DetailsJson, StringComparison.Ordinal);
     }
 
     /// <summary>With a full disk everything stays readable, so only trying shows it. For SQLite, a file that nobody may write is much the same.</summary>
@@ -441,6 +471,25 @@ public sealed class OperationsTests : IDisposable
         Assert.Equal((true, 2), Summarise(await store.VerifyAuditChainAsync()));
         Assert.Equal(("The disk is full.", null), (StorageHealth.Describe(13), StorageHealth.Describe(5)));
         Assert.Equal([true, false, false], new long?[] { 1000, StorageHealth.LowFreeBytes, null }.Select(free => new StorageHealth(null, free, 1, DateTimeOffset.UtcNow).IsLow));
+    }
+
+    /// <summary>Whoever sits down at this computer next must not be signed in because the disk was full.</summary>
+    [Fact]
+    public async Task SigningOutWithAFullDisk_StillClearsTheBrowser()
+    {
+        await using var original = new ApiFactory(new FakeAzure());
+        await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<ISessionRevocationStore>(new FullDisk())));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var token = factory.Services.GetRequiredService<ISessionTokenService>().IssueSessionToken(
+            new AuthenticatedPrincipal("ana", "Ana", "ana@contoso.com", [NineLivesRoles.SocAnalyst], "SAML2", "session-1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1)));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
+        request.Headers.Add("Cookie", $"{factory.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.SessionCookieName}={token}");
+        request.Headers.Add("X-Requested-With", "NineLives");
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("This browser is signed out.", await response.Content.ReadAsStringAsync());
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"), c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>A copy that stays in the volume of the container fills the disk, one more every day.</summary>
@@ -968,6 +1017,19 @@ public sealed class OperationsTests : IDisposable
 
             return new(Status) { Content = new StringContent(string.Empty) };
         }
+    }
+
+    private sealed class FullDisk : ISessionRevocationStore
+    {
+        private static SqliteException Full() => new("database or disk is full", 13);
+
+        public Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw Full();
+        public bool IsSessionRevoked(string sessionId) => false;
+        public Task RememberSessionAsync(AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default) => throw Full();
+        public Task<IReadOnlyList<SignedInSession>> GetSessionsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<SignedInSession>>([]);
+        public Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw Full();
+        public Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>>([]);
     }
 
     private sealed class ApiFactory(FakeAzure azure, string? database = null) : WebApplicationFactory<Program>

@@ -15,13 +15,13 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 
 ## Sizing and limits
 
-- **Run one instance.** Sessions in progress, replay protection and the SQLite database belong to one process. Two instances on one database are not supported. For a standby, restore a backup on a second host.
+- **Run one instance.** Sessions in progress, replay protection and the SQLite database belong to one process. Two instances on one database are not supported. For a standby, [restore a backup on a second host](#on-another-host).
 - Detonation runs on the Kasm host, so size that host for the browsers and this one for the API and Cyberbro.
 - The database holds cases, chambers and the ledger. Nothing is deleted unless you [ask for it](#deleting-old-cases).
 - `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger. After a crash or a full disk, NineLives adds the entries the file lacks. You can rotate the file by moving it away: a new one starts with the next entry.
 - Container logs are limited to 250 MB per service. Squid's own logs in the `squid_logs` volume rotate at 50 MB and stay below about 1 GB.
 - Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Large uploads wait for their turn so that they stay within it. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when analysts wait too long.
-- `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only, and you can delete the volume at any time.
+- `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only. To delete them: `docker compose rm -sf cyberbro && docker volume rm ninelives_cyberbro_data && docker compose up -d`.
 
 ## What a browser session can reach
 
@@ -67,6 +67,8 @@ NineLives then opens links, and asks Sentinel and Defender, through the proxy. C
 cache_peer proxy.example.com parent 3128 0 no-query no-digest default
 never_direct allow all
 ```
+
+Then `docker compose restart egress-proxy`. Compose does not notice that a file has changed, and Squid would go on asking directly.
 
 - **The proxy has to refuse addresses inside your network.** NineLives checks where a name leads before it opens a link, but the proxy looks the name up again and could get another answer.
 - **NineLives needs a DNS server that knows public names,** because it does not open a link whose address it cannot check. Such a link is Unknown.
@@ -154,20 +156,21 @@ Save this as `/etc/cron.daily/ninelives-backup`, and make it executable:
 #!/bin/bash
 set -euo pipefail
 umask 077
+mkdir -p /srv/backups
 cd /srv/backups
 file="ninelives-$(date +%Y%m%d).db"
 result=0
 docker exec ninelives-api /app/NineLives.Api --backup - > "$file.part" || result=$?
 case "$result" in
   0) mv "$file.part" "$file"; find . -name 'ninelives-*.db' -mtime +30 -delete ;;
-  2) mv "$file.part" "$file" ;;
+  2) mv "$file.part" "changed-ledger-$(date +%Y%m%d-%H%M%S).db" ;;
   *) rm "$file.part" ;;
 esac
 exit "$result"
 ```
 
-- With `-`, the backup goes straight to your disk. NineLives needs room for one more copy of the database while it runs, and removes it afterwards. With a path such as `/data/copy.db` instead, the file stays in the volume.
-- `2` means that the copy is complete, but that somebody has [changed the ledger](#the-audit-chain-is-broken). It is kept, and so are the older ones. Everything else is a failure, and the message says which.
+- With `-`, the backup goes straight to your disk. NineLives needs room for one more copy of the database while it runs, and removes it afterwards. With a path such as `/data/copy.db` instead, the file stays in the volume, with every case in it, until you delete it.
+- `2` means that the copy is complete, but that somebody has [changed the ledger](#the-audit-chain-is-broken). It gets another name, so that it never replaces the last good one, and nothing is deleted. Everything else is a failure, and the message says which.
 - The file contains case evidence and the names of your users. Encrypt it, restrict who can read it, and store it on another machine.
 - Back up `.env` separately in your secret manager.
 
@@ -175,18 +178,30 @@ exit "$result"
 
 ```bash
 docker compose stop ninelives-api
-docker cp /srv/backups/ninelives-20261224.db ninelives-api:/data/restore.db
-# NineLives runs as user 1654, which cannot read a protected file of another user
-docker run --rm -v ninelives_ninelives_data:/data alpine chown 1654:1654 /data/restore.db
-docker compose run --rm --no-deps ninelives-api --restore /data/restore.db
-docker compose start ninelives-api
+docker compose run --rm -T --no-deps ninelives-api --restore - < /srv/backups/ninelives-20261224.db &&
+  docker compose up -d --no-build
 ```
 
-A damaged backup is refused, one whose ledger was altered, and a restore while NineLives is running. Nothing changes then. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server. Otherwise the replaced database stays in the volume as `ninelives.db.before-restore-<time>`.
+NineLives refuses a damaged backup, one whose ledger was changed, and a restore while it is running. Nothing changes then. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server.
 
-Sessions that were ended since the backup stay ended. When the replaced database is damaged, NineLives cannot know them and says so. Then set a new `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`, after which everybody has to sign in again.
+What was there before stays in the volume, with the time in its name: the database as `ninelives.db.before-restore-…`, and the copy for log collectors as `audit.jsonl.before-restore-…`. Both have cases or notes in them, so [delete them](#files-that-stay-in-the-volume) when you are sure that you do not need them.
+
+Sessions that were ended since the backup stay ended. When NineLives cannot know them, because the replaced database is damaged or there was none, it says so. Then set a new `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`, after which everybody has to sign in again.
 
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
+
+### On another host
+
+Copy the folder with `docker-compose.yml`, `deploy/` and `.env` to it, and give `.env` a **new** `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`. Otherwise whoever was signed out since the backup is signed in again, because this host does not know about it. Then use the commands above. Send the name in DNS to the new host only when the old one is off: two of them would write two different ledgers.
+
+### Files that stay in the volume
+
+The image has no shell, so look with another one:
+
+```bash
+docker run --rm -v ninelives_ninelives_data:/data alpine ls -l /data
+docker run --rm -v ninelives_ninelives_data:/data alpine rm /data/ninelives.db.before-restore-20261224071500
+```
 
 ## Deleting old cases
 
@@ -210,18 +225,19 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 
 - The case, its evidence, its notes and its chambers are gone at once. Earlier versions of it can be in the free space of the database file until NineLives starts again. Restart it when that matters: `docker compose restart ninelives-api`. This rewrites the database, which can take minutes for a large one.
 - It is refused as long as a chamber runs, a block in Defender is active, or emails that were removed from mailboxes can still be put back, because nobody could undo these without the case.
-- The ledger, `audit.jsonl`, Sentinel and your backups keep what they have: the names of files, links, notes and closing comments.
+- The ledger, `audit.jsonl`, Sentinel and your backups keep what they have: the title, the names of files, links, notes and closing comments.
+- Whole copies of the case can be in [files that stay in the volume](#files-that-stay-in-the-volume), such as `ninelives.db.before-restore-…` or a backup that somebody has left there. Delete them, too.
 
 ## Upgrade
 
 ::: tip No release yet?
-As long as the list of [releases](https://github.com/jusso-dev/ninelives/releases) is empty, build from source: note the commit that you run (`git rev-parse HEAD`), take a backup, then `git pull` and `docker compose up -d --build`. To go back, check out the commit that you noted, build again and restore the backup.
+As long as the list of [releases](https://github.com/jusso-dev/ninelives/releases) is empty, build from source: note the commit that you run (`git rev-parse HEAD`), take a backup, then `git pull` and `docker compose up -d --build`. To go back, check out the commit that you noted, run `docker compose build`, and [restore the backup](#restore).
 :::
 
 These steps use a published release, for example `1.1.0`.
 
 1. Read the release notes and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a backup.
-2. Set the version in `.env`, for example `NINELIVES_VERSION=1.1.0`. Avoid `latest` in production.
+2. Check out the files of the release, `git fetch --tags && git checkout v1.1.0`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.1.0`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
 ```bash
@@ -231,7 +247,7 @@ docker compose up -d --no-build
 curl -fsS https://soar.example.com/healthz
 ```
 
-The database is updated when the new version starts. To go back, set the previous version and restore the backup from step 1. Published images are `linux/amd64`; on other platforms, build with `docker compose up -d --build`.
+The database is updated when the new version starts. To go back, check out the previous version, set it in `.env`, and [restore the backup](#restore) from step 1. Its last command starts the version that is in `.env` then. Published images are `linux/amd64`; on other platforms, build with `docker compose up -d --build`.
 
 ## Secrets from Azure Key Vault
 
@@ -247,10 +263,12 @@ for name in SECURITY_SESSION_ENCRYPTION_KEY_BASE64 SECURITY_METRICS_TOKEN SOAR_A
   value="$(az keyvault secret show --vault-name kv-soc --name "${name//_/-}" --query value --output tsv)"
   printf '%s=%s\n' "$name" "$value"
 done > /run/ninelives.env
-docker compose --env-file .env --env-file /run/ninelives.env up -d
+COMPOSE_ENV_FILES=.env,/run/ninelives.env docker compose up -d
 ```
 
-`/run` is in memory. Docker still keeps the values with the container, so whoever is `root` on the host can read them.
+- **Take these names out of `.env`,** so that nobody starts NineLives with the placeholders of the template.
+- **Every other `docker compose` command on this host needs the file, too,** also those of this page. Put this into the profile of whoever works on it: `export COMPOSE_ENV_FILES=.env,/run/ninelives.env`. Without it, Compose says that a required variable is missing.
+- `/run` is in memory and empty after a restart of the host. Docker starts the containers again by itself with the values that it has kept, but run the script before you change anything. Whoever is `root` on the host can read them.
 
 ## Rotating secrets
 
@@ -265,15 +283,17 @@ docker compose --env-file .env --env-file /run/ninelives.env up -d
 | `CYBERBRO_…` | Replaces the keys of the engines. Checks that are running are lost. |
 | SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
 
-Apply a change with `docker compose up -d`.
+Apply a change with `docker compose up -d`. This starts NineLives anew, which takes less than a second. Requests wait for it, and a form that somebody is filling in is not lost.
 
 ## The disk is full
 
-Signing in and every change answer `503` with `StorageUnavailable`, `/readyz` too, and the log says `NineLives cannot save anything`. What is stored stays intact.
+Signing in and every change answer `503` with `StorageUnavailable`, `/readyz` too, and the log says `NineLives cannot save anything`. Exports fail as well, because each has an entry in the ledger. Cases can still be read. What is stored stays intact.
 
-1. Find out what fills it: `docker system df -v` and `df -h`. It is rarely the database. Old images go with `docker image prune -a`, and a copy that somebody has left in the volume with `docker run --rm -v ninelives_ninelives_data:/data alpine ls -l /data`.
-2. Make room. NineLives saves again within half a minute, and needs no restart.
-3. Entries that `audit.jsonl` lacks are added to it with the next one.
+1. **Do not restart NineLives.** It goes on showing the cases, but it cannot start until there is room.
+2. Find out what fills the disk: `docker system df -v` and `df -h`. It is rarely the database. Old images go with `docker image prune -a`. Then look for [files that stay in the volume](#files-that-stay-in-the-volume).
+3. Make room. NineLives saves again within half a minute, by itself.
+4. Entries that `audit.jsonl` lacks are added to it with the next one.
+5. Whoever has signed out in the meantime is signed out in their browser, but a copy of their session would still work. End it under **Access control**.
 
 Set the alert for `ninelives_storage_free_bytes`, so that this does not happen.
 
@@ -281,8 +301,14 @@ Set the alert for `ninelives_storage_free_bytes`, so that this does not happen.
 
 `/readyz` returns `503` and the console shows **Audit ledger: changed by something else**. The console keeps working, so you can still investigate.
 
-1. Preserve the evidence before anything else: `docker cp ninelives-api:/data ./evidence`.
+1. Preserve the evidence before anything else, where only you can read it:
+
+   ```bash
+   (umask 077; mkdir evidence && docker cp ninelives-api:/data evidence/)
+   ```
+
 2. `GET /api/v1/audit/verify` returns `firstBrokenSequenceId` and the reason.
-3. Compare the entries around it with `NineLivesAudit_CL` in Sentinel, which holds what NineLives originally wrote.
+3. Compare the entries around it with `audit.jsonl` in this copy, and with `NineLivesAudit_CL` in Sentinel. Both got each entry when NineLives wrote it. Whoever changed the database could change the file as well, but not Sentinel.
 4. Find out who had access to the host or the volume. NineLives itself only appends.
-5. Restore the last backup from before the change.
+5. **Save what came in since the last good backup,** because restoring removes it: download the queue as CSV with the date of the backup as **From**, and **Export Report** for each case that matters.
+6. Restore the last backup from before the change, and create the cases that are still open again.

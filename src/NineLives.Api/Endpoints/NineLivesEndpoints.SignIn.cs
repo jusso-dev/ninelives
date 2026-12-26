@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -138,21 +139,30 @@ public static partial class NineLivesEndpoints
             CancellationToken ct) =>
         {
             var principal = http.GetPrincipal();
-            await EndSessionAsync(http, principal, securityOptions.Value, revocations, ct);
-
-            if (principal is not null)
+            try
             {
-                await store.AppendAuditAsync(
-                    actor: principal.Email,
-                    actorRole: principal.PrimaryRole,
-                    authMethod: principal.AuthMethod,
-                    sourceIp: http.GetClientIp(),
-                    action: "auth.logout",
-                    resourceType: "Session",
-                    resourceId: principal.SessionId,
-                    outcome: "Success",
-                    detailsJson: "{}",
-                    ct: ct);
+                await EndSessionAsync(http, principal, securityOptions.Value, revocations, ct);
+
+                if (principal is not null)
+                {
+                    await store.AppendAuditAsync(
+                        actor: principal.Email,
+                        actorRole: principal.PrimaryRole,
+                        authMethod: principal.AuthMethod,
+                        sourceIp: http.GetClientIp(),
+                        action: "auth.logout",
+                        resourceType: "Session",
+                        resourceId: principal.SessionId,
+                        outcome: "Success",
+                        detailsJson: "{}",
+                        ct: ct);
+                }
+            }
+            catch (SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)
+            {
+                // The cookie is gone with this answer. An error page would have left it, for whoever sits down here next.
+                return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse(
+                    "StorageUnavailable", $"This browser is signed out. NineLives cannot save anything, so a copy of the session works until its time is over. {problem}"));
             }
 
             // The identity provider still knows the user, so the next person at this computer could sign in with one click

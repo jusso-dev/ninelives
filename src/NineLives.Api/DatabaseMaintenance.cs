@@ -117,38 +117,55 @@ internal static class DatabaseMaintenance
         }
     }
 
-    /// <summary>NineLives must be stopped. The replaced database is kept beside the restored one.</summary>
-    public static async Task<int> RestoreAsync(string source)
+    /// <summary>
+    /// NineLives must be stopped. The replaced database is kept beside the restored one. With "-", the backup comes from the
+    /// standard input, so no copy of it has to get into the volume of the container, and none stays there.
+    /// </summary>
+    public static async Task<int> RestoreAsync(string source, Stream? input = null)
     {
-        if (!File.Exists(source))
+        var isStream = source == "-";
+        var name = isStream ? "the backup from the standard input" : source;
+        if (!isStream && !File.Exists(source))
         {
             return Fail($"{source} does not exist.");
         }
 
+        // Work on a copy: the backup may be read-only, and it must stay as it is if anything goes wrong.
+        var live = LiveConnectionString();
+        var livePath = new SqliteConnectionStringBuilder(live).DataSource;
+        var candidate = $"{livePath}.restoring";
         try
         {
-            // Work on a copy: the backup may be read-only, and it must stay as it is if anything goes wrong.
-            var live = LiveConnectionString();
-            var livePath = new SqliteConnectionStringBuilder(live).DataSource;
-            var details = new Dictionary<string, string> { ["file"] = source };
-            var candidate = $"{livePath}.restoring";
+            var details = new Dictionary<string, string> { ["file"] = isStream ? "the standard input" : source };
             DeleteDatabase(candidate);
-            File.Copy(source, candidate);
+            if (isStream)
+            {
+                await using var file = File.Create(candidate);
+                await (input ?? Console.OpenStandardInput()).CopyToAsync(file);
+                if (file.Length == 0)
+                {
+                    return Fail("Nothing came from the standard input, so nothing was changed. End the command with '< backup.db', and give 'docker compose run' the option -T.");
+                }
+            }
+            else
+            {
+                File.Copy(source, candidate);
+            }
+
             if (await FindProblemAsync(candidate) is { Problem: { } problem })
             {
-                DeleteDatabase(candidate);
                 return Fail($"The backup is not usable, so nothing was changed: {problem}");
             }
 
             string? previous = null;
+            var asideSuffix = $".before-restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
             if (File.Exists(livePath))
             {
-                previous = $"{livePath}.before-restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
+                previous = $"{livePath}{asideSuffix}";
                 details["replacedNewestEntry"] = await DescribeNewestEntryAsync(live);
                 details["replacedKeptAs"] = previous;
                 if (await SetAsideAsync(live, livePath, previous) is { } refusal)
                 {
-                    DeleteDatabase(candidate);
                     return Fail(refusal);
                 }
 
@@ -157,21 +174,33 @@ internal static class DatabaseMaintenance
 
             details["restoredNewestEntry"] = await DescribeNewestEntryAsync(ConnectionString(candidate));
             await CopyAsync(ConnectionString(candidate), live);
-            DeleteDatabase(candidate);
 
-            // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
-            // The file for log collectors is ahead of the ledger now, so the service would not add this entry to it.
-            await RecordAsync("platform.restore", details, Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath);
-            if (previous is not null && !await KeepEndedSessionsAsync(live, previous))
+            // The file for log collectors has entries that the ledger lacks now. With those that follow, its numbers would
+            // start again in the middle, which looks like a changed ledger.
+            var export = Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath;
+            if (!string.IsNullOrWhiteSpace(export) && File.Exists(export))
             {
-                Console.Error.WriteLine("The sessions that were ended since the backup could not be read. Whoever was signed out since then may still be signed in: set a new SECURITY_SESSION_ENCRYPTION_KEY_BASE64, after which everybody has to sign in again.");
+                File.Move(export, $"{export}{asideSuffix}");
+                Console.Error.WriteLine($"{export} was kept as {export}{asideSuffix}, and a new one begins.");
             }
 
-            return Succeed($"Restored {source}. Start NineLives to use it.");
+            // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
+            await RecordAsync("platform.restore", details, export);
+            if (previous is null || !await KeepEndedSessionsAsync(live, previous))
+            {
+                Console.Error.WriteLine($"{(previous is null ? "There was no database here before, so nobody knows which sessions were ended since the backup." : "The sessions that were ended since the backup could not be read.")} Whoever was signed out since then may still be signed in: set a new SECURITY_SESSION_ENCRYPTION_KEY_BASE64, after which everybody has to sign in again.");
+            }
+
+            return Succeed($"Restored {name}. Start NineLives to use it.");
         }
         catch (Exception ex) when (ex is SqliteException or LedgerException or IOException or UnauthorizedAccessException)
         {
             return Fail(ex.Message);
+        }
+        finally
+        {
+            // It has every case
+            DeleteDatabase(candidate);
         }
     }
 

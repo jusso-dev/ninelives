@@ -173,6 +173,8 @@ services:
       - ./certs:/certs:ro
 ```
 
+When Kasm gets another certificate later, save it the same way and run `docker compose restart ninelives-api`. NineLives reads the folder only when it starts.
+
 The name in `KASM_BASE_URL` must be one of those in the certificate. Otherwise the message ends with `RemoteCertificateNameMismatch`. In a certificate that Kasm has made itself, the name is that of its host, which `-subject` shows after `CN=`.
 
 The browsers of your analysts open Kasm too, so they need to trust the certificate as well.
