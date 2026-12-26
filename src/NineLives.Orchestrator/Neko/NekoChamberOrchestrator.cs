@@ -156,6 +156,19 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
         await TryToggleDockerPauseAsync(chamber.ContainerId, pause: false).ConfigureAwait(false) ? chamber
         : throw new UpstreamServiceException($"Docker did not resume the container of chamber '{chamber.ChamberId}', so it stays quarantined. Try again or burn it.");
 
+    protected override async Task<bool> IsGoneAsync(DetonationChamber chamber)
+    {
+        try
+        {
+            using var response = await SendDockerAsync(client => client.GetAsync($"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(chamber.ContainerId)}/json", CancellationToken.None)).ConfigureAwait(false);
+            return response.StatusCode == HttpStatusCode.NotFound;
+        }
+        catch (UpstreamServiceException)
+        {
+            return false;
+        }
+    }
+
     protected override async Task<IReadOnlyList<UpstreamSession>?> ListSessionsAsync(CancellationToken ct)
     {
         var filter = Uri.EscapeDataString($$"""{"label":["{{ManagedLabel}}=true"]}""");

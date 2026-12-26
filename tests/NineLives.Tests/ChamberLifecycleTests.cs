@@ -143,6 +143,21 @@ public sealed class ChamberLifecycleTests
         Assert.Equal((ChamberStatus.Running, $"http://ninelives-{chamber.ChamberId}:8080"), (chamber.Status, chamber.InternalEndpoint));
     }
 
+    /// <summary>After a crash, only the name of the container is known, and Docker lists IDs.</summary>
+    [Fact]
+    public async Task ContainerThatIsOnlyKnownByName_IsNotMissing()
+    {
+        await using var store = await StoreAsync();
+        var docker = new FakeDocker();
+        using var neko = Neko(store, docker);
+        var chamber = await neko.LaunchChamberAsync("CASE-1", null, null, NekoBrowserProfile.Firefox, 15, Alice);
+        await store.SaveChamberAsync(chamber with { ContainerId = chamber.ContainerName, Status = ChamberStatus.Quarantined, CreatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-3) });
+
+        Assert.Equal((0, 0), (await neko.ReapExpiredChambersAsync(), await neko.ReapExpiredChambersAsync()));
+
+        Assert.Single(docker.Containers);
+    }
+
     [Fact]
     public async Task ContainerWithoutAChamber_IsRemovedAfterItsTime()
     {
@@ -225,6 +240,88 @@ public sealed class ChamberLifecycleTests
         Assert.Equal(1, await service.ReapExpiredChambersAsync());
         Assert.Equal((ChamberStatus.Burned, "The session had already ended in Kasm"), (await store.GetChamberAsync(ended.ChamberId)) is { } gone ? (gone.Status, gone.BurnReason) : default);
         Assert.Equal(ChamberStatus.Running, (await store.GetChamberAsync(alive.ChamberId))!.Status);
+    }
+
+    /// <summary>Nobody may lose the browser that they are working in, because one answer of Kasm was wrong.</summary>
+    [Fact]
+    public async Task KasmThatListsNothing_EndsNothing()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm { ListAnswer = () => Json("""{"kasms":[]}""") };
+        using var service = Kasm(store, kasm);
+        for (var i = 0; i < 3; i++)
+        {
+            await store.SaveChamberAsync((await Launch(service, Alice)) with { CreatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-3) });
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(0, await service.ReapExpiredChambersAsync());
+        }
+
+        Assert.Equal((3, 2), (kasm.Live.Count, kasm.ListCalls));
+    }
+
+    /// <summary>A chamber that is launched long after the last one is watched, too.</summary>
+    [Fact]
+    public async Task SessionThatEndsAfterAQuietTime_IsNoticed()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm();
+        using var service = Kasm(store, kasm);
+        await service.ReapExpiredChambersAsync();
+        await store.SaveChamberAsync((await Launch(service, Alice)) with { CreatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-3) });
+        kasm.Live.Clear();
+
+        Assert.Equal((0, 1), (await service.ReapExpiredChambersAsync(), await service.ReapExpiredChambersAsync()));
+    }
+
+    /// <summary>An administrator holds a chamber to look at it. It must not end because the person who launched it closes the page.</summary>
+    [Fact]
+    public async Task ChamberThatIsHeldWhileItStarts_OutlivesItsLauncher()
+    {
+        await using var store = await StoreAsync();
+        using var page = new CancellationTokenSource();
+        var kasm = new FakeKasm { Status = "starting" };
+        using var service = Kasm(store, kasm, readyAfterSeconds: 20);
+        var launch = service.LaunchChamberAsync("CASE-1", null, null, NekoBrowserProfile.Firefox, 15, Alice, page.Token);
+        var chamber = await FirstChamberAsync(store);
+        await service.QuarantineChamberAsync(chamber.ChamberId, "hold", Admin);
+
+        await page.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launch);
+
+        var held = (await store.GetChamberAsync(chamber.ChamberId))!;
+        Assert.Equal((ChamberStatus.Quarantined, null, 1), (held.Status, held.QuarantineWarning, kasm.Live.Count));
+        Assert.EndsWith($"/token-{kasm.StatusCalls}", held.AccessUrl);
+        Assert.Equal(["chamber.launch Success", "chamber.quarantine Success"], (await LedgerAsync(store)).Select(e => $"{e.Action} {e.Outcome}").Order());
+    }
+
+    /// <summary>NineLives can be stopped while Kasm is asked. The ledger must have who wanted it, and the hold must still come.</summary>
+    [Fact]
+    public async Task HoldAndBurnThatAStopInterrupts_AreFinishedAndNameWhoWantedThem()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm();
+        using var before = Kasm(store, kasm);
+        var (held, burned) = (await Launch(before, Alice), await Launch(before, Alice));
+        kasm.Hang = true;
+        _ = before.QuarantineChamberAsync(held.ChamberId, "hold", Admin);
+        _ = before.BurnChamberAsync(burned.ChamberId, "done", Bob);
+        while ((await store.GetChamberAsync(held.ChamberId))!.Status != ChamberStatus.Quarantined || (await store.GetChamberAsync(burned.ChamberId))!.Status != ChamberStatus.Terminating)
+        {
+            await Task.Delay(5);
+        }
+
+        kasm.Hang = false;
+        using var after = Kasm(store, kasm);
+        await after.ReapExpiredChambersAsync();
+
+        Assert.Equal((ChamberStatus.Quarantined, null), ((await store.GetChamberAsync(held.ChamberId))!.Status, (await store.GetChamberAsync(held.ChamberId))!.QuarantineWarning));
+        Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(burned.ChamberId))!.Status);
+        var ledger = await LedgerAsync(store);
+        Assert.Contains(ledger, e => (e.Action, e.Actor, e.ResourceId) == ("chamber.quarantine", "root@corp.local", held.ChamberId));
+        Assert.Contains(ledger, e => e.Action == "chamber.burn" && e.ResourceId == burned.ChamberId && e.DetailsJson.Contains("\"requestedBy\":\"bob@corp.local\"", StringComparison.Ordinal));
     }
 
     /// <summary>The key for the API of Kasm can lack the permission, and that must not end anything.</summary>
@@ -454,7 +551,8 @@ public sealed class ChamberLifecycleTests
         public List<string> Live { get; } = [];
         public int StatusCalls => _statusCalls;
         public int ListCalls => _listCalls;
-        public string Status { get; init; } = "running";
+        public string Status { get; set; } = "running";
+        public Action? OnStatus { get; set; }
         public HttpStatusCode StatusCode { get; init; } = HttpStatusCode.OK;
         public string Images { get; set; } = "{}";
         public bool Hang { get; set; }
@@ -495,6 +593,15 @@ public sealed class ChamberLifecycleTests
                 case "get_kasm_status":
                     var call = Interlocked.Increment(ref _statusCalls);
                     await HangAsync(ct);
+                    lock (Live)
+                    {
+                        if (!Live.Contains(Session()))
+                        {
+                            return Json("""{"error_message":"Invalid kasm_id"}""");
+                        }
+                    }
+
+                    OnStatus?.Invoke();
                     return Json($$"""{"operational_status":"{{Status}}","kasm_url":"/#/connect/kasm/{{Session()}}/u/token-{{call}}"}""", StatusCode);
                 case "destroy_kasm":
                     await HangAsync(ct);

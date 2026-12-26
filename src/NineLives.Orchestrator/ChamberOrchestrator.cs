@@ -35,6 +35,8 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _starting = new(StringComparer.Ordinal);
     private HashSet<string> _missing = new(StringComparer.Ordinal);
     private DateTimeOffset _nextList = DateTimeOffset.MinValue;
+    private bool _hasListFailed;
+    private bool _isListUsable = true;
 
     /// <summary>The name of the product in the ledger.</summary>
     protected abstract string Provider { get; }
@@ -85,6 +87,9 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
 
     /// <summary>Makes a session that was held usable again, or throws.</summary>
     protected abstract Task<DetonationChamber> ResumeAsync(DetonationChamber chamber);
+
+    /// <summary>True only when the product says that there is no such session. It is asked before one that is missing in the list is ended.</summary>
+    protected abstract Task<bool> IsGoneAsync(DetonationChamber chamber);
 
     /// <summary>All sessions that the product knows, or null when it does not say.</summary>
     protected abstract Task<IReadOnlyList<UpstreamSession>?> ListSessionsAsync(CancellationToken ct);
@@ -248,19 +253,30 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             throw new InvalidOperationException(reason);
         }
 
-        if (failure is not null)
+        // An administrator can also hold a chamber that is still starting. That must not end because the launcher has gone.
+        var isHeld = current.Status == ChamberStatus.Quarantined;
+        if (failure is not null && !(isHeld && failure is OperationCanceledException))
         {
             await FailLaunchAsync(current, actor, failure, mayRun: true).ConfigureAwait(false);
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
 
-        // An administrator can also hold a chamber that is still starting
-        var ready = current with
+        var ready = current with { Status = isHeld ? ChamberStatus.Quarantined : ChamberStatus.Running, AccessUrl = newestLink ?? current.AccessUrl };
+        if (isHeld || current.AccessUrl != chamber.AccessUrl)
         {
-            Status = current.Status == ChamberStatus.Provisioning ? ChamberStatus.Running : current.Status,
-            AccessUrl = newestLink ?? current.AccessUrl
-        };
+            // Both the wait and the hold got new links, and nobody knows whose is the newest
+            (ready, var isConfirmed) = await TryHoldAsync(current with { Status = ready.Status }).ConfigureAwait(false);
+            ready = ready with { QuarantineWarning = isHeld && !isConfirmed ? HoldFailedWarning : null };
+        }
+
         await store.SaveChamberAsync(ready, CancellationToken.None).ConfigureAwait(false);
+        if (failure is not null)
+        {
+            await ChamberCaseLink.SyncAsync(store, ready, logger).ConfigureAwait(false);
+            await AuditAsync(actor, "chamber.launch", ready, "Success", new() { ["note"] = $"The caller stopped waiting. {ready.QuarantinedBy} holds the chamber, so it was not ended." }).ConfigureAwait(false);
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        }
+
         return ready;
     }
 
@@ -327,7 +343,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             if (!isRetry)
             {
                 // First, because others could still open the chamber while the product takes its time
-                chamber = chamber with { Status = ChamberStatus.Terminating, BurnReason = effectiveReason };
+                chamber = chamber with { Status = ChamberStatus.Terminating, BurnReason = effectiveReason, BurnedBy = actor.Name };
                 await SaveAsync(chamber).ConfigureAwait(false);
                 if (_starting.TryGetValue(chamberId, out var launch))
                 {
@@ -340,7 +356,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
                 // NineLives stopped before the product had answered
                 var lost = chamber with { Status = ChamberStatus.Failed, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = $"The launch was interrupted before {Product} answered. {HowToFind(chamber)}" };
                 await SaveAsync(lost).ConfigureAwait(false);
-                await AuditAsync(actor, "chamber.burn", lost, "Failed", new() { ["reason"] = lost.BurnReason, ["launchedBy"] = lost.CreatedBy }).ConfigureAwait(false);
+                await AuditAsync(actor, "chamber.burn", lost, "Failed", new() { ["reason"] = lost.BurnReason, ["launchedBy"] = lost.CreatedBy, ["requestedBy"] = lost.BurnedBy ?? actor.Name }).ConfigureAwait(false);
                 return lost;
             }
 
@@ -351,12 +367,15 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             }
         }
 
-        var burned = chamber with { Status = ChamberStatus.Burned, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = effectiveReason };
+        var burned = chamber with { Status = ChamberStatus.Burned, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = effectiveReason, BurnedBy = chamber.BurnedBy ?? actor.Name };
         await SaveAsync(burned).ConfigureAwait(false);
         await AuditAsync(actor, "chamber.burn", burned, "Success", new()
         {
             ["reason"] = effectiveReason,
             ["launchedBy"] = burned.CreatedBy,
+
+            // NineLives can have been stopped before, and then the reaper finishes what somebody has asked for
+            ["requestedBy"] = burned.BurnedBy ?? actor.Name,
             ["dryRun"] = isSimulated ? "true" : "false"
         }).ConfigureAwait(false);
         logger.LogInformation("Burned {Product} detonation chamber {ChamberId} ({UpstreamId}): {Reason}", Product, burned.ChamberId, burned.ContainerId, effectiveReason);
@@ -397,8 +416,15 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             throw new InvalidOperationException($"Cannot quarantine a chamber that is already {chamber.Status.ToString().ToLowerInvariant()}.");
         }
 
-        // An existing hold can still be escalated to terminate the upstream session.
-        if (chamber.Status == ChamberStatus.Quarantined && (!terminateUpstreamSession || chamber.UpstreamTerminated))
+        // An existing hold can still be confirmed, or escalated to terminate the upstream session.
+        var isNew = chamber.Status != ChamberStatus.Quarantined;
+        if (isNew && actor.IsSystem)
+        {
+            // An administrator has released it since the reaper has seen it
+            return chamber;
+        }
+
+        if (!isNew && (chamber.UpstreamTerminated || (!terminateUpstreamSession && chamber.QuarantineWarning is null)))
         {
             return chamber;
         }
@@ -419,6 +445,11 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         {
             // First, because others could still open the chamber while the product takes its time
             await SaveAsync(held).ConfigureAwait(false);
+            if (isNew)
+            {
+                await AuditAsync(actor, "chamber.quarantine", held, "Success", new() { ["reason"] = effectiveReason, ["effect"] = $"Access is locked. {Product} is being asked to hold the session." }).ConfigureAwait(false);
+            }
+
             isTerminated = terminateUpstreamSession && await TryEndAsync(held).ConfigureAwait(false);
             if (!isTerminated)
             {
@@ -427,8 +458,15 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             }
         }
 
+        // It is no news that the reaper could not confirm a hold again, or that one was confirmed whose entry was just written
+        var isKnown = warning is not null ? actor.IsSystem : isNew && !terminateUpstreamSession && !isSimulated;
         held = held with { UpstreamTerminated = isTerminated, QuarantineWarning = warning };
         await SaveAsync(held).ConfigureAwait(false);
+        if (isKnown)
+        {
+            return held;
+        }
+
         await AuditAsync(actor, "chamber.quarantine", held, warning is null ? "Success" : "Degraded", new()
         {
             ["reason"] = effectiveReason,
@@ -487,6 +525,22 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
         var now = DateTimeOffset.UtcNow;
         var due = active.Select(chamber => (chamber, Reason: ReasonToEnd(chamber, now))).Where(d => d.Reason is not null).Select(d => (d.chamber, d.Reason!)).ToList();
         var count = await EndAllAsync(due, ct).ConfigureAwait(false);
+
+        // Somebody who is connected to one of these may still be able to go on
+        await Parallel.ForEachAsync(
+            active.Where(c => c is { Status: ChamberStatus.Quarantined, UpstreamTerminated: false } && c.QuarantineWarning == HoldFailedWarning && ReasonToEnd(c, now) is null),
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+            async (held, token) =>
+            {
+                try
+                {
+                    await QuarantineChamberAsync(held.ChamberId, held.QuarantineReason ?? string.Empty, AuditActor.System("chamber-reaper"), ct: token).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException)
+                {
+                    // It has been burned since
+                }
+            }).ConfigureAwait(false);
         return count + await EndMissingAsync(active.Except(due.Select(d => d.chamber)).ToList(), now, ct).ConfigureAwait(false);
     }
 
@@ -526,7 +580,7 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
     private async Task<int> EndMissingAsync(IReadOnlyList<DetonationChamber> active, DateTimeOffset now, CancellationToken ct)
     {
         var expected = active.Where(c => c is { Status: ChamberStatus.Running or ChamberStatus.Quarantined, UpstreamTerminated: false } && !IsSimulated(c) && now - c.CreatedAtUtc > TimeToAppear).ToList();
-        if (now < _nextList || IsDryRun)
+        if (IsDryRun || !_isListUsable || (now < _nextList && (expected.Count == 0 || _hasListFailed)))
         {
             return 0;
         }
@@ -541,14 +595,16 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
             logger.LogWarning(ex, "{Product} does not list its sessions, so chambers whose session has ended keep their place until they expire.", Product);
         }
 
-        _nextList = sessions is not null && expected.Count > 0 ? DateTimeOffset.MinValue : now + IdleListInterval;
+        _nextList = now + IdleListInterval;
+        _hasListFailed = sessions is null;
         if (sessions is null)
         {
             return 0;
         }
 
         var running = sessions.Select(s => KeyOf(s.Id)).ToHashSet(StringComparer.Ordinal);
-        var missing = expected.Where(c => !running.Contains(KeyOf(c.ContainerId))).ToList();
+        var chambers = sessions.Select(s => s.ChamberId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var missing = expected.Where(c => !running.Contains(KeyOf(c.ContainerId)) && !chambers.Contains(c.ChamberId)).ToList();
         var known = active.Select(c => c.ChamberId).ToHashSet(StringComparer.Ordinal);
         foreach (var leftover in sessions.Where(s => s.ExpiresAtUtc + LeftoverGrace < now && s.ChamberId is not null && !known.Contains(s.ChamberId)))
         {
@@ -557,7 +613,22 @@ public abstract class ChamberOrchestrator(IAuditAndCaseStore store, ISsrfGuard s
 
         var before = _missing;
         _missing = [.. missing.Select(c => c.ChamberId)];
-        return await EndAllAsync(missing.Where(c => before.Contains(c.ChamberId)).Select(c => (c, $"The session had already ended in {Product}")), ct).ConfigureAwait(false);
+        var gone = new List<(DetonationChamber, string)>();
+        foreach (var chamber in missing.Where(c => before.Contains(c.ChamberId)))
+        {
+            if (await IsGoneAsync(chamber).ConfigureAwait(false))
+            {
+                gone.Add((chamber, $"The session had already ended in {Product}"));
+                continue;
+            }
+
+            // A list that is wrong once would end the work of everybody
+            logger.LogWarning("{Product} does not list the session of chamber {ChamberId} and does not say that it has ended. Its list is not used any more, so chambers whose session has ended keep their place until they expire.", Product, chamber.ChamberId);
+            _isListUsable = false;
+            break;
+        }
+
+        return await EndAllAsync(gone, ct).ConfigureAwait(false);
     }
 
     /// <summary>A session without a chamber, for example because the disk was full when it started.</summary>

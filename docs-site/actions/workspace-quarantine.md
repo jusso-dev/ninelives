@@ -55,7 +55,7 @@ curl -sS -X POST "https://soar.example.com/api/v1/chambers/chm-3459ebcb8a10/quar
   }' | jq
 ```
 
-If Kasm or Docker does not confirm the hold, the workspace is still locked in NineLives, but the session itself may keep running. The row then shows a red `quarantineWarning`, and the ledger records the outcome `Degraded`. Burn the workspace to end the session.
+If Kasm or Docker does not confirm the hold, the workspace is still locked in NineLives, but the session itself may keep running. The row then shows a red `quarantineWarning`, and the ledger records the outcome `Degraded`. NineLives asks again every 30 seconds and removes the warning when it was confirmed. Burn the workspace to end the session.
 
 The response reports `upstreamTerminated: true` once Kasm confirms. You can send this request for a workspace that is already quarantined. A terminated workspace cannot be released, only burned.
 

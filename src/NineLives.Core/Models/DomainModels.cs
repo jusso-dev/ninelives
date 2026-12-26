@@ -458,6 +458,9 @@ public sealed record DetonationChamber(
     bool UpstreamTerminated = false,
     string? QuarantineWarning = null)
 {
+    /// <summary>Who has asked for the end. The session can end later, and somebody else can have finished it.</summary>
+    public string? BurnedBy { get; init; }
+
     /// <summary>
     /// Removes the live session URL. In Kasm mode it embeds a bearer session token, so it may only leave the API
     /// through the audited, quarantine-aware <c>/chambers/{id}/token</c> endpoint.

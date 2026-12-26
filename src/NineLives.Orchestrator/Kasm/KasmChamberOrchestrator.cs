@@ -142,6 +142,19 @@ public sealed class KasmChamberOrchestrator : ChamberOrchestrator
         }
     }
 
+    protected override async Task<bool> IsGoneAsync(DetonationChamber chamber)
+    {
+        try
+        {
+            // While a session starts, Kasm also answers with an error, but it says which state the session is in
+            return await GetKasmStatusAsync(chamber.ContainerId, chamber.ContainerName, CancellationToken.None).ConfigureAwait(false) is { ErrorMessage.Length: > 0, Kasm: null, OperationalStatus: null or "" };
+        }
+        catch (UpstreamServiceException ex)
+        {
+            return ex.InnerException is HttpRequestException { StatusCode: HttpStatusCode.NotFound };
+        }
+    }
+
     /// <summary>Needs the permission "Sessions View", which a launch does not.</summary>
     protected override async Task<IReadOnlyList<UpstreamSession>?> ListSessionsAsync(CancellationToken ct)
     {
