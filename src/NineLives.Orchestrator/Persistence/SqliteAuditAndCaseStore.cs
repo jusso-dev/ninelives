@@ -1791,6 +1791,34 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
+    public async Task<IReadOnlyList<CaseChange>> GetChangesByOthersAsync(string person, DateTimeOffset sinceUtc, CancellationToken ct = default)
+    {
+        const int maxCases = 50;
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT c.case_id, json_extract(c.payload_json, '$.title'), json_extract(a.value, '$.actor'), json_extract(a.value, '$.summary'), json_extract(a.value, '$.atUtc')
+            FROM cases c JOIN json_each(c.payload_json, '$.activity') a ON a.key = (
+                SELECT max(o.key) FROM json_each(c.payload_json, '$.activity') o WHERE json_extract(o.value, '$.actor') <> $person COLLATE NOCASE)
+            WHERE c.updated_at_utc >= $since
+              AND julianday(json_extract(a.value, '$.atUtc')) >= julianday($since)
+              AND coalesce((SELECT max(m.key) FROM json_each(c.payload_json, '$.activity') m WHERE json_extract(m.value, '$.actor') = $person COLLATE NOCASE),
+                           iif(json_extract(c.payload_json, '$.assignedTo') = $person COLLATE NOCASE, -1, NULL)) < a.key
+            ORDER BY julianday(json_extract(a.value, '$.atUtc')) DESC, c.case_id LIMIT {maxCases};
+            """;
+        cmd.Parameters.AddWithValue("$person", person);
+        cmd.Parameters.AddWithValue("$since", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        var changes = new List<CaseChange>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            changes.Add(new CaseChange(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), ReadTime(reader, 4)!.Value));
+        }
+
+        return changes;
+    }
+
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)
     {
         const int maxPeople = 1000;

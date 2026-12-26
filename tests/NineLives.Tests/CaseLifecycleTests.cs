@@ -349,6 +349,27 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
     }
 
+    /// <summary>Nobody should learn by chance that a decision was corrected or a case has a new owner.</summary>
+    [Fact]
+    public async Task Changes_AreThoseOfOthersInCasesOfMine()
+    {
+        using var ana = await SignInAsync("Ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var ben = await SignInAsync("ben@corp.local", NineLivesRoles.SocAnalyst);
+        var (corrected, given, answered, foreign, old) = (await SeedAsync("corrected"), await SeedAsync("given"), await SeedAsync("answered"), await SeedAsync("foreign"), await SeedAsync("old"));
+        await PatchAsync(ana, corrected, new(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Newsletter"));
+        await PatchAsync(ben, corrected, new(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "It asks for a password"));
+        await PatchAsync(ben, answered, new(AssignedTo: "ana@corp.local"));
+        await PatchAsync(ana, answered, new(Comment: "Thank you"));
+        await PatchAsync(ben, foreign, new(Comment: "Mine"));
+        await Store.UpdateCaseAsync(old, c => c with { AssignedTo = "ana@corp.local", Activity = [new CaseActivity(DateTimeOffset.UtcNow.AddDays(-15), "ben@corp.local", "Assigned to ana@corp.local")] });
+        await PatchAsync(ben, given, new(AssignedTo: "ana@corp.local"));
+
+        var changes = (await ana.GetFromJsonAsync("/api/v1/cases/changes", NineLivesJsonContext.Default.IReadOnlyListCaseChange))!;
+
+        Assert.Equal([(given, "ben@corp.local", "Assigned to ana@corp.local"), (corrected, "ben@corp.local", "Closed as TruePositive")], changes.Select(c => (c.CaseId, c.Actor, c.Summary)));
+        Assert.DoesNotContain((await ben.GetFromJsonAsync("/api/v1/cases/changes", NineLivesJsonContext.Default.IReadOnlyListCaseChange))!, c => c.CaseId != answered);
+    }
+
     /// <summary>People remember who had the case and one word of its title.</summary>
     [Theory]
     [InlineData("hana mailbox", "both")]

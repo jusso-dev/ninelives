@@ -17,6 +17,8 @@
     Undetermined: "Undetermined"
   };
   const classificationName = (classification) => CLASSIFICATION_LABELS[classification].replace(/ \(.*/, "").toLowerCase();
+  /** The history has the exact name of a classification. */
+  const inWords = (summary) => summary.replace(/^Closed as (\w+)$/, (all, name) => (CLASSIFICATION_LABELS[name] ? `Closed as ${classificationName(name)}` : all));
   const el = (id) => document.getElementById(id);
 
   /** The workspaces, by the section that the menu and links from Sentinel name. */
@@ -66,6 +68,7 @@
   let drawerRow = -1;
   let wasCaseChanged = false;
   let knownPeople = new Set();
+  let caseChanges = [];
   let cachedAuditEntries = [];
   let auditMatching = 0;
   let auditPageSize = AUDIT_PAGE_SIZE;
@@ -1300,7 +1303,7 @@
     for (const entry of activity) {
       const item = document.createElement("li");
       const summary = document.createElement("strong");
-      summary.textContent = defangText(entry.summary.replace(/^Closed as (\w+)$/, (all, name) => (CLASSIFICATION_LABELS[name] ? `Closed as ${classificationName(name)}` : all)));
+      summary.textContent = defangText(inWords(entry.summary));
       const byline = document.createElement("span");
       byline.className = "cell-sub";
       byline.textContent = `${entry.actor}, ${formatUtcTimestamp(entry.atUtc)}`;
@@ -2872,6 +2875,8 @@
       // A slow response must not replace a case opened since, or the buttons would act on the wrong one.
       if (fresh && request === drawerRequest) {
         renderCaseDrawerContent(fresh);
+        const change = caseChanges.find((c) => c.caseId === caseId);
+        if (change) markSeen([change]);
       }
     } catch (err) {
       if (currentPrincipal && request === drawerRequest) {
@@ -3031,6 +3036,9 @@
     for (const id of ["casesNotice", "chambersNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
     drawnReport = null;
+    caseChanges = [];
+    setVisible("changesCard", false);
+    setVisible("navChangesCount", false);
     el("reportFigures").replaceChildren();
     cachedAuditEntries = [];
     auditMatching = 0;
@@ -3757,6 +3765,7 @@
       noteListLoaded("cases");
       updateCaseFacetCounts();
       loadWorkload();
+      loadChanges();
       if (currentWorkspace === "overview") loadOverview();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
       const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value]);
@@ -3922,6 +3931,62 @@
     facts.classList.add("cell-sub");
     button.append(what, facts);
     button.addEventListener("click", () => scrollToSection("auditCard"));
+    return button;
+  }
+
+  const seenKey = () => `ninelives:seen:${currentPrincipal.email.toLowerCase()}`;
+
+  /** The newest change that somebody has seen, for each case of the list. */
+  function readSeen() {
+    try { return JSON.parse(window.localStorage.getItem(seenKey())) || {}; } catch { return {}; }
+  }
+
+  function markSeen(changes) {
+    const seen = readSeen();
+    for (const { caseId, atUtc } of changes) seen[caseId] = atUtc;
+    // Only what the list can still show
+    const listed = new Set(caseChanges.map((change) => change.caseId));
+    const kept = Object.entries(seen).filter(([caseId]) => listed.has(caseId));
+    try { window.localStorage.setItem(seenKey(), JSON.stringify(Object.fromEntries(kept))); } catch { /* Then they are shown again */ }
+    renderChanges();
+  }
+
+  /** What colleagues have done in the cases of whoever is signed in, until they have opened the case. */
+  async function loadChanges() {
+    if (!hasPerm("cases:update")) return;
+    try {
+      caseChanges = await apiFetch("/api/v1/cases/changes");
+      renderChanges();
+    } catch { /* The lists of cases say when nothing can be loaded */ }
+  }
+
+  function renderChanges() {
+    const shown = 6;
+    const seen = readSeen();
+    const news = caseChanges.filter(({ caseId, atUtc }) => !(Date.parse(seen[caseId]) >= Date.parse(atUtc)));
+    setVisible("changesCard", news.length > 0);
+    setVisible("navChangesCount", news.length > 0);
+    setText("changesCount", String(news.length));
+    el("navChangesCount").replaceChildren(String(news.length), Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: " changed by others" }));
+    fillOverviewList("changesList", news.slice(0, shown), createChangeRow, "");
+  }
+
+  function createChangeRow(change) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "case-row change-row";
+    button.addEventListener("click", () => openCaseDrawer(change.caseId));
+    const text = document.createElement("span");
+    text.className = "case-row-text";
+    const isForMe = change.summary.toLowerCase() === `assigned to ${currentPrincipal.email.toLowerCase()}`;
+    const facts = createFacts(change.actor, formatMinute(change.atUtc));
+    facts.classList.add("cell-sub");
+    text.append(
+      Object.assign(document.createElement("strong"), { textContent: change.title, title: change.title }),
+      Object.assign(document.createElement("span"), { className: "change-text", textContent: isForMe ? "Assigned to you" : defangText(inWords(change.summary)) }),
+      facts
+    );
+    button.appendChild(text);
     return button;
   }
 
@@ -4967,6 +5032,10 @@
       loadReport();
     });
   }
+  el("changesSeenBtn").addEventListener("click", () => {
+    markSeen(caseChanges);
+    el("workspaceTitle").focus({ preventScroll: true });
+  });
   el("printReportBtn").addEventListener("click", () => window.print());
   el("selectAllCases").addEventListener("change", (evt) => selectCases(evt.target.checked ? cachedCases : []));
   el("clearSelectionBtn").addEventListener("click", () => {

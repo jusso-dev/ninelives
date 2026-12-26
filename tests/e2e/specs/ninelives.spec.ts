@@ -1352,6 +1352,27 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await loginViaSamlPost(page, E2E_BASE_URL, { ...analyst, relayState: casePath });
     await drawer.getByTestId('drawer-tab-activity').click();
     await expect(drawer.getByTestId('case-note-form').getByLabel('Note')).toHaveValue('Unsaved thought');
+
+    // A colleague comes to another conclusion, and whoever had closed the case learns of it
+    const other = await page.context().browser()!.newContext({ baseURL: E2E_BASE_URL });
+    const theirs = await other.newPage();
+    await loginViaSamlPost(theirs, E2E_BASE_URL, { email: 'second.opinion@contoso.com', displayName: 'Second Opinion', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST] });
+    const corrected = await theirs.request.patch(`/api/v1${casePath}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { status: 'Closed', classification: 'FalsePositive', comment: 'Known newsletter.' } });
+    expect(corrected.ok()).toBe(true);
+    await other.close();
+    await page.keyboard.press('Escape');
+    await openWorkspace(page, 'overviewView');
+    await page.click('#refreshAllBtn');
+    const change = page.getByTestId('changes-list').locator('li', { hasText: 'Closed as false positive' });
+    await expect(change).toContainText('second.opinion@contoso.com');
+    await expect(page.locator('#navChangesCount')).toBeVisible();
+    await change.getByRole('button').click();
+    await expect(drawer.getByTestId('case-resolution')).toContainText('Known newsletter.');
+    await page.keyboard.press('Escape');
+    await expect(change).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId('attention-list').locator('li').first()).toBeVisible();
+    await expect(change).toHaveCount(0);
   });
 
   test('Journey 15 — A Reported Phishing Email Becomes a Case With Its Links and Attachments', async ({ page }) => {

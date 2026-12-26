@@ -19,11 +19,12 @@ The menu on the left opens a workspace. It only shows those that your role can u
 
 | Workspace | What it is for | Permission |
 | :--- | :--- | :--- |
-| **Overview** | Your cases, unassigned cases with the highest risk first, and the latest activity. Several open reports of the same email are one row. | Everybody |
+| **Overview** | What others have changed in your cases, your cases, unassigned cases with the highest risk first, who has how many, and the latest activity. Several open reports of the same email are one row. | Everybody |
 | **[Cases](/actions/investigation-cases)** | The queue, with filters and an export. | `cases:read` |
 | **[Triage](/actions/phishing-triage)** | Check an email or a file, or a link or text. Each becomes a case. | `cases:create` or `artifacts:analyze` |
 | **[Threat intelligence](/actions/live-threat-intel)** | Look up an address, a domain, a link or a hash. | `enrich:cyberbro` |
 | **[Detonation chambers](/actions/detonation-chambers)** | Disposable browsers: start, open, quarantine and burn them. | `chambers:read` |
+| **[Reports](/actions/reports)** | What became of the cases of a month or another period, to print or to improve the rules. | `cases:read` |
 | **[Audit ledger](/actions/audit-and-compliance)** | Who did what, with search, verification and export. | `audit:read` |
 | **System** | Whether the connections to other services work, warnings about settings, and the settings in force. | `admin:system` |
 | **Access control** | Who is signed in, which group gives which role, and what each role may do. | `admin:rbac_read` |

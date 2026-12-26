@@ -202,6 +202,14 @@ public static partial class NineLivesEndpoints
         app.MapGet("/api/v1/cases/workload", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult! : Results.Ok(await store.GetWorkloadAsync(ct)));
 
+        // Otherwise somebody learns by chance that their case has a new owner or their decision was corrected
+        app.MapGet("/api/v1/cases/changes", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
+        {
+            const int days = 14;
+            return RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
+                : Results.Ok(await store.GetChangesByOthersAsync(principal!.Email, DateTimeOffset.UtcNow.AddDays(-days), ct));
+        });
+
         // Who can be given a case. A name with a typing error belongs to nobody, and the case would be in no one's list.
         app.MapGet("/api/v1/cases/people", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesUpdate) ? errorResult! : Results.Ok(await store.GetPeopleAsync(ct)));

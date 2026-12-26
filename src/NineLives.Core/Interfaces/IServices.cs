@@ -168,6 +168,11 @@ public interface IAuditAndCaseStore
 
     Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 
+    /// <summary>
+    /// Cases that this person has or has worked on, and in which somebody else has done something since then, the newest first.
+    /// </summary>
+    Task<IReadOnlyList<CaseChange>> GetChangesByOthersAsync(string person, DateTimeOffset sinceUtc, CancellationToken ct = default);
+
     /// <summary>The people who have signed in or worked on a case.</summary>
     Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default);
 

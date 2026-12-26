@@ -195,6 +195,9 @@ public sealed record CaseQueueResponse(
 /// <param name="OverADay">Those that came in more than 24 hours ago.</param>
 public sealed record CaseWorkload(string? Person, int Active, int NotStarted, int OverADay, DateTimeOffset OldestCreatedAtUtc);
 
+/// <summary>What somebody else has done last in a case of the person who asks.</summary>
+public sealed record CaseChange(string CaseId, string Title, string Actor, string Summary, DateTimeOffset AtUtc);
+
 /// <param name="Cases">Those with the same file first, then those with the same email, then those that share the most.</param>
 /// <param name="Total">How many there are, also when only some of them are listed.</param>
 public sealed record RelatedCases(IReadOnlyList<RelatedCase> Cases, int Total);

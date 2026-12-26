@@ -142,6 +142,7 @@
               <a class="rail-link is-active" href="#overviewView" data-nav-target="overviewView">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>
                 <span class="rail-label">Overview</span>
+                <span class="rail-count hidden" id="navChangesCount"></span>
               </a>
             </li>
             <li>
@@ -238,6 +239,13 @@
         <!-- OVERVIEW: what needs somebody now -->
         <div class="view overview-grid" data-view="overview" id="overviewView" data-testid="overview">
           <div class="overview-main">
+            <section class="deck deck-flush hidden" aria-labelledby="changesHeading" id="changesCard">
+              <header class="deck-title-bar">
+                <h3 id="changesHeading">Changed by others <span class="count" id="changesCount"></span></h3>
+                <button class="btn btn-ghost btn-sm" type="button" id="changesSeenBtn">Mark All as Seen</button>
+              </header>
+              <ul class="case-list" id="changesList" data-testid="changes-list"></ul>
+            </section>
             <section class="deck deck-flush" aria-labelledby="mineHeading" id="mineCard">
               <header class="deck-title-bar">
                 <h3 id="mineHeading">Assigned to you <span class="count" id="mineCount"></span></h3>
