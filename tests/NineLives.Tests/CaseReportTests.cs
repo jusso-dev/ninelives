@@ -131,6 +131,34 @@ public sealed class CaseReportTests
         Assert.All(["internal", "bo@", "boss@"], text => Assert.DoesNotContain(text, reply.Text));
     }
 
+    /// <summary>To ask somebody whether they entered a password, when they have just written that they did, says that nobody read it.</summary>
+    [Theory]
+    [InlineData("I clicked it and\n entered my password. ", "\u201CI clicked it and entered my password\u201D. If you have entered a password, change it now")]
+    [InlineData("Is https://garden-club.example/a real?", "\u201CIs hxxps://garden-club[.]example/a real?\u201D.")]
+    [InlineData(" \n\u200B", null)]
+    public void Reply_DoesNotAskWhatTheReporterHasWritten(string message, string? expected)
+    {
+        var reported = Reported(CaseClassification.TruePositive);
+        reported = reported with { Reporter = reported.Reporter! with { Message = message } };
+
+        Assert.Equal(expected is null, ReporterReply.For(reported).Text.Contains("entered a password?"));
+        Assert.Contains(expected ?? "Have you opened", ReporterReply.For(reported).Text);
+        Assert.DoesNotContain("You wrote", ReporterReply.For(reported with { Resolution = reported.Resolution! with { Classification = CaseClassification.FalsePositive } }).Text);
+
+        // It may be somebody else who gets the answer to a report that nobody proved to be from its sender
+        Assert.DoesNotContain("You wrote", ReporterReply.For(reported with { Reporter = reported.Reporter with { IsConfirmed = false } }).Text);
+    }
+
+    [Fact]
+    public void Reply_KeepsALongMessageShort()
+    {
+        var reported = Reported(null);
+        var text = ReporterReply.For(reported with { Reporter = reported.Reporter! with { Message = string.Concat(Enumerable.Repeat("password ", 60)) } }).Text;
+
+        Assert.Contains("password password…\u201D. If you", text);
+        Assert.InRange(text.Split("\n\n")[2].Length, 250, 420);
+    }
+
     [Fact]
     public void Reply_OnlySaysWhatIsTrueForTheMailbox()
     {
@@ -223,7 +251,7 @@ public sealed class CaseReportTests
     private static InvestigationCase Reported(CaseClassification? outcome) => NewCase() with
     {
         Title = "internal title",
-        Reporter = new CaseReporter("\"boss@contoso.com\" <ana@contoso.com>", true, "internal") { Address = "ana@contoso.com" },
+        Reporter = new CaseReporter("\"boss@contoso.com\" <ana@contoso.com>", true, null) { Address = "ana@contoso.com" },
         ArtifactAnalyses = [Email("report.eml", "FW: Is this real?", true, null), Email("other.eml", "Other", null, "x.eml"), Email("a.eml", "Your plan at https://garden-club.example/a", null, "report.eml")],
         Activity = [new CaseActivity(Created, "bo@contoso.com", "Added a note", "internal")],
         Resolution = outcome is { } classification ? new CaseResolution(classification, "internal", "bo@contoso.com", Created) : null

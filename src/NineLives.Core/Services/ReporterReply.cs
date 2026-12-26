@@ -4,7 +4,8 @@ namespace NineLives.Core.Services;
 
 /// <summary>
 /// What to tell the person who has reported something. People who hear nothing stop reporting. It has nothing internal in
-/// it, such as notes, titles, other mailboxes or the names of analysts, and whoever sends it can change it first.
+/// it, such as notes, titles, other mailboxes or the names of analysts, and whoever sends it can change it first. Only the
+/// person who wrote something with the report gets those words to read again.
 /// </summary>
 /// <param name="To">The address of the reporter. Null when nobody proved that the report is from there.</param>
 public sealed record ReporterReply(string? To, string Subject, string Text)
@@ -15,7 +16,9 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
         var c = investigationCase;
         var to = c.Reporter is { IsConfirmed: true } reporter ? reporter.Address : null;
         var name = ReportedEmails.SubjectOf(c);
-        const string tell = "Have you opened a link or a file in it, or entered a password? Then tell us right away, also when you are not sure.";
+        var tell = to is not null && Quote(c.Reporter!.Message) is { } words
+            ? $"You wrote to us: \u201C{words}\u201D. If you have entered a password, change it now, everywhere you use it. If you have opened a link or a file in it and have not told us yet, tell us right away."
+            : "Have you opened a link or a file in it, or entered a password? Then tell us right away, also when you are not sure.";
         string[] paragraphs = c.Resolution?.Classification switch
         {
             CaseClassification.TruePositive =>
@@ -42,6 +45,20 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
             .. paragraphs.Skip(1),
             $"The number of your report is {c.CaseId}."
         ]));
+    }
+
+    /// <summary>On one line, short, and without a link that works, because a reply is an email as well.</summary>
+    private static string? Quote(string? message)
+    {
+        const int maxLength = 200;
+        var words = string.Join(' ', CaseExplainer.DefangText(CaseExplainer.WithoutInvisible(message ?? string.Empty)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (words.Length <= maxLength)
+        {
+            return words.Length == 0 ? null : words.TrimEnd('.');
+        }
+
+        var end = words.LastIndexOf(' ', maxLength);
+        return $"{words[..(end > 0 ? end : maxLength)]}…";
     }
 
     private static List<EmailCopy> CopiesOf(string? person, InvestigationCase c) =>

@@ -73,6 +73,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **The drafted reply no longer asks what the reporter has already written.** It quotes their words and tells them to change a password they have entered.
 - **The overview says who has how many cases,** how old the oldest is, and how many unassigned ones have been waiting for more than a day. The queue can be filtered by any colleague and by date, and sorted with the oldest first. Each active case shows its age, and each closed one who closed it, when and why.
 - **A corrected case keeps its first decision and its times.** Before, somebody who opened a case again after three weeks made the whole month look slow, and the table named them as the one who had closed it. The CSV has the first look, the first closing and who did it, how often a case was opened again, and the rules that matched. `closedFrom` and `closedBefore` select what was closed in a month, also when it came in earlier.
 - **A severity that a person has chosen comes before the computed risk.** "High" for a colleague who has entered a password now puts the case at the top.
