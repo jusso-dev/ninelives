@@ -65,6 +65,14 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - A colleague who reports an email is no longer among the indicators of the case, once `DEFENDER_PROTECTED_DOMAIN` is set.
 - The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it. Like the case, it says when somebody else can have written these checks, or have used the name of a colleague.
 
+### The console
+
+- **Each entry of the menu is a workspace of its own,** instead of a place on one long page. The addresses in older Sentinel comments still work. "Back" closes a case, and a view with its filters can be sent to a colleague.
+- **The overview starts with your own cases,** then those that nobody has taken. Several reports of the same email are one row.
+- **A case names its assignee, severity and status at the top.** A score of an unknown case is a dash, because "0/100" read as safe.
+- **Access control is a table** with a row for each permission and a column for each role.
+- **New logo, larger text and fewer words.** Some buttons have new names: *Check File* was *Analyse Artefact*, *Create Case* was *Run Triage*, *Verify Ledger* was *Verify Chain*, and **Sign Out** is behind your address at the top right.
+
 ### Every copy of an email
 
 - **NineLives finds the other people who got a reported email,** and emails with the same malicious file or link, in the mailboxes of Microsoft 365. This needs Defender for Office 365 Plan 2 and no new permission. [How it searches](docs-site/integrations/defender.md#4-find-every-copy-of-an-email). It was tested with a stand-in for Microsoft and the official parser for the query, but not yet in a real tenant.

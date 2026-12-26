@@ -20,13 +20,13 @@
 
   /** The workspaces, by the section that the menu and links from Sentinel name. */
   const WORKSPACES = {
-    overview: { section: "quickStartHub", title: "Overview", about: "What needs attention now." },
-    cases: { section: "casesCard", title: "Cases", about: "Take a case, write down what you find, and close it." },
-    triage: { section: "analystFormsGrid", title: "Triage", about: "Everything that you check here becomes a case." },
-    intel: { section: "cyberbroCard", title: "Threat intelligence", about: "What others know about an address, a domain, a link or a file." },
-    chambers: { section: "chambersCard", title: "Detonation chambers", about: "Disposable browsers for pages that nobody should open on their own computer." },
-    audit: { section: "auditCard", title: "Audit ledger", about: "Who did what, and when. Each entry seals the one before it." },
-    access: { section: "rbacCard", title: "Access control", about: "What each role may do, and which app role of Entra ID grants it." }
+    overview: { section: "overviewView", title: "Overview" },
+    cases: { section: "casesCard", title: "Cases" },
+    triage: { section: "analystFormsGrid", title: "Triage" },
+    intel: { section: "cyberbroCard", title: "Threat intelligence" },
+    chambers: { section: "chambersCard", title: "Detonation chambers" },
+    audit: { section: "auditCard", title: "Audit ledger" },
+    access: { section: "rbacCard", title: "Access control" }
   };
 
   const SOURCE_LABELS = { SampleUpload: "Uploaded file", Manual: "Entered by hand", MicrosoftSentinel: "Microsoft Sentinel" };
@@ -60,7 +60,6 @@
   let auditPageSize = AUDIT_PAGE_SIZE;
   let auditRequest = 0;
   let cachedChainHealth = null;
-  let chainCheckText = "Checking...";
   let cachedRbacMatrix = null;
   let expandedAuditSeqs = new Set();
   let activeDrawerCase = null;
@@ -162,6 +161,7 @@
     }
   }
 
+  const CASE_TABS = ["overview", "activity", "indicators", "evidence", "response", "raw"];
   let currentWorkspace = "overview";
 
   /** Shows one workspace and hides the others. */
@@ -177,8 +177,7 @@
       else link.removeAttribute("aria-current");
     }
     setText("workspaceTitle", WORKSPACES[name].title);
-    setText("workspaceAbout", WORKSPACES[name].about);
-    document.title = `${WORKSPACES[name].title} · NineLives`;
+    document.title = `${WORKSPACES[name].title} - NineLives`;
     if (isNew) window.scrollTo(0, 0);
     if (name === "overview" && currentPrincipal) loadOverview();
   }
@@ -188,7 +187,40 @@
     return name && !el(WORKSPACES[name].section).classList.contains("hidden") ? name : null;
   }
 
-  const addressOf = (name) => (name === "overview" ? "/" : `/#${WORKSPACES[name].section}`);
+  /** The filters of a workspace, by their name in the address, with what they are when nobody has set them. */
+  const FILTERS = {
+    cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"] },
+    audit: { q: ["auditFilter", ""], outcome: ["auditOutcomeFilter", "all"] }
+  };
+
+  function addressOf(name) {
+    if (name === "overview") return "/";
+    const set = Object.entries(FILTERS[name] || {}).map(([key, [id, usual]]) => [key, el(id).value.trim(), usual]).filter(([, value, usual]) => value !== usual);
+    const query = new URLSearchParams(set.map(([key, value]) => [key, value])).toString();
+    return `/#${WORKSPACES[name].section}${query ? `?${query}` : ""}`;
+  }
+
+  /** A view with its filters can be sent to a colleague, and survives a reload. */
+  function rememberFilters() {
+    if (!activeDrawerCase) window.history.replaceState(window.history.state, "", addressOf(currentWorkspace));
+  }
+
+  /** Returns the workspace of the address, after setting its filters. */
+  function readAddress() {
+    const [section, query] = window.location.hash.slice(1).split("?");
+    const name = workspaceOf(section) || "overview";
+    const values = new URLSearchParams(query || "");
+    let isChanged = false;
+    for (const [key, [id, usual]] of Object.entries(FILTERS[name] || {})) {
+      const control = el(id);
+      const before = control.value;
+      control.value = values.get(key) ?? usual;
+      // A select has no value when the address names one that does not exist
+      if (control.value === "" && usual) control.value = usual;
+      isChanged ||= control.value !== before;
+    }
+    return { name, isChanged };
+  }
 
   /** Opens the workspace that has this section, and scrolls to the section when it is not the whole workspace. */
   function scrollToSection(sectionId) {
@@ -204,11 +236,14 @@
     if (!currentPrincipal) return;
     const caseId = CASE_PATH.exec(window.location.pathname)?.[1];
     if (caseId) {
-      if (activeDrawerCase?.caseId !== caseId) openCaseDrawer(caseId, true);
+      if (activeDrawerCase?.caseId !== caseId) openCaseDrawer(caseId);
       return;
     }
     if (activeDrawerCase) closeCaseDrawer(true);
-    showWorkspace(workspaceOf(window.location.hash.slice(1)) || "overview");
+    const { name, isChanged } = readAddress();
+    showWorkspace(name);
+    if (isChanged && name === "cases") applyCaseFilters();
+    if (isChanged && name === "audit") loadAudit();
   }
 
   async function apiFetch(url, options = {}) {
@@ -266,23 +301,34 @@
     for (const name of names) window.sessionStorage.removeItem(`${draftPrefix()}${caseId}:${name}`);
   }
 
+  /** Several facts in one line. The space between them separates them, so that no character has to. */
+  function createFacts(...facts) {
+    const line = document.createElement("span");
+    line.className = "facts";
+    for (const fact of facts.filter(Boolean)) {
+      const part = document.createElement("span");
+      part.textContent = fact;
+      line.appendChild(part);
+    }
+    return line;
+  }
+
+  const formatMinute = (timestamp) => formatUtcTimestamp(timestamp).replace(/:\d\d UTC$/, " UTC");
+
   function renderCaseStatusBadge(status) {
     const span = document.createElement("span");
-    span.className = "badge";
+    span.className = status === "Open" ? "muted" : "";
     span.textContent = STATUS_LABELS[status] || status;
-    span.classList.add("badge-quiet");
-    if (status === "InProgress") span.classList.add("pill-info");
-    else if (status === "Closed") span.classList.add("pill-ok");
     return span;
   }
 
+  /** Only what is bad stands out. Everything else is a word. */
   function renderVerdictBadge(verdict) {
     const span = document.createElement("span");
-    span.className = "badge";
     span.textContent = verdict || "Unknown";
-    if (verdict === "Malicious") span.classList.add("pill-danger");
-    else if (verdict === "Suspicious") span.classList.add("pill-warn");
-    else if (verdict === "Benign") span.classList.add("pill-ok");
+    if (verdict === "Malicious") span.className = "badge pill-danger";
+    else if (verdict === "Suspicious") span.className = "badge pill-warn";
+    else span.className = verdict === "Benign" ? "" : "muted";
     return span;
   }
 
@@ -300,37 +346,21 @@
 
   function renderOutcomeBadge(outcome) {
     const span = document.createElement("span");
-    span.className = "badge";
     span.textContent = outcome || "Unknown";
-    if (outcome === "Success") span.classList.add("pill-ok", "badge-quiet");
-    else if (outcome === "Denied" || outcome === "Failed") span.classList.add("pill-danger");
-    else if (outcome === "Degraded" || outcome === "Partial") span.classList.add("pill-warn");
+    if (outcome === "Denied" || outcome === "Failed") span.className = "badge pill-danger";
+    else if (outcome === "Degraded" || outcome === "Partial") span.className = "badge pill-warn";
+    else span.className = "muted";
     return span;
   }
 
-  /** Without a verdict, "0/100" would read as safe. */
-  function renderRiskMeter(score, verdict) {
-    const clamped = Math.max(0, Math.min(100, Number(score) || 0));
-    const wrap = document.createElement("div");
-    wrap.className = "risk-cell";
-
-    const track = document.createElement("div");
-    track.className = "risk-track";
-    const fill = document.createElement("div");
-    fill.className = "risk-fill";
-    // The same limits as for a verdict
-    if (clamped >= 60) fill.classList.add("risk-high");
-    else if (clamped >= 25) fill.classList.add("risk-med");
-    fill.style.width = `${clamped}%`;
-    track.appendChild(fill);
-
-    const num = document.createElement("span");
-    num.className = "risk-score";
-    num.textContent = clamped === 0 && (verdict || "Unknown") === "Unknown" ? "–" : `${clamped}/100`;
-    if (num.textContent === "–") num.setAttribute("aria-label", "not known");
-
-    wrap.append(track, num);
-    return wrap;
+  /** Without a verdict, a zero would read as safe. */
+  function renderRiskScore(score, verdict) {
+    const span = document.createElement("span");
+    span.className = "risk-score";
+    const isKnown = Number(score) > 0 || !["Unknown", undefined, null].includes(verdict);
+    span.textContent = isKnown ? `${Math.max(0, Math.min(100, Number(score) || 0))}/100` : "–";
+    if (!isKnown) span.setAttribute("aria-label", "Risk not known");
+    return span;
   }
 
   function updateAccountPopover() {
@@ -370,44 +400,8 @@
     el("authPill")?.setAttribute("aria-expanded", "false");
   }
 
-  function updateKpiStrip() {
-    const runningCount = cachedChambers.filter((c) => c.status === "Running").length;
-    const quarantinedCount = cachedChambers.filter((c) => c.status === "Quarantined").length;
-    setText("kpiActiveChambers", String(runningCount));
-    setText(
-      "kpiActiveChambersSub",
-      quarantinedCount > 0
-        ? `${quarantinedCount} quarantined · ${chamberTotal()} total provisioned`
-        : `${chamberTotal()} total provisioned`
-    );
-
-    const quarantineAllBtn = el("quarantineAllBtn");
-    if (quarantineAllBtn) {
-      quarantineAllBtn.disabled = runningCount === 0;
-    }
-    if (hasPerm("chambers:quarantine")) {
-      setText(
-        "quarantineSummaryText",
-        quarantinedCount > 0 ? `${pluralise(quarantinedCount, "chamber is", "chambers are")} quarantined.` : ""
-      );
-    }
-
-
-    const auditStatusNode = el("kpiAuditStatus");
-    if (auditStatusNode) {
-      auditStatusNode.classList.remove("kpi-value-ok", "kpi-value-danger");
-      if (!cachedChainHealth) {
-        auditStatusNode.textContent = chainCheckText;
-      } else if (cachedChainHealth.isValid) {
-        auditStatusNode.textContent = "Verified";
-        auditStatusNode.classList.add("kpi-value-ok");
-        setText("kpiAuditSub", `${cachedChainHealth.totalEntries} chained entries`);
-      } else {
-        auditStatusNode.textContent = "Changed";
-        auditStatusNode.classList.add("kpi-value-danger");
-        setText("kpiAuditSub", cachedChainHealth.failureReason || "Chain integrity failed");
-      }
-    }
+  function updateQuarantineControls() {
+    el("quarantineAllBtn").disabled = !cachedChambers.some((c) => c.status === "Running");
   }
 
   function openLivePreview(path) {
@@ -457,13 +451,13 @@
     meta.appendChild(renderVerdictBadge(verdict));
 
     if (typeof riskScore === "number") {
-      meta.appendChild(renderRiskMeter(riskScore, verdict));
+      meta.appendChild(renderRiskScore(riskScore, verdict));
     }
 
     if (typeof iocCount === "number") {
       const iocBadge = document.createElement("span");
       iocBadge.className = "muted";
-      iocBadge.textContent = `${iocCount} IoC${iocCount === 1 ? "" : "s"}`;
+      iocBadge.textContent = pluralise(iocCount, "indicator");
       meta.appendChild(iocBadge);
     }
 
@@ -490,7 +484,7 @@
     if (caseId && hasPerm("cases:read")) {
       const inspectBtn = document.createElement("button");
       inspectBtn.type = "button";
-      inspectBtn.className = "btn btn-primary btn-sm";
+      inspectBtn.className = "btn btn-secondary btn-sm";
       inspectBtn.textContent = "Open Case";
       inspectBtn.addEventListener("click", () => openCaseDrawer(caseId));
       actions.appendChild(inspectBtn);
@@ -636,7 +630,7 @@
     if (answers.length && !opinions.length) parts.push(`No opinion from ${pluralise(answers.length, "engine")}`);
     if (inspection) parts.unshift(`Link: ${inspection.verdict === "Unknown" ? "not assessed" : inspection.verdict}`);
     const verdict = order.find((v) => inspection?.verdict === v || opinions[0]?.verdict === v);
-    return { verdict, text: parts.join(" · ") };
+    return { verdict, text: parts.join(", ") };
   }
 
   /** Runs one more check for the open case, which keeps the result, and stays where the analyst is working. */
@@ -1525,7 +1519,7 @@
     if (defenderEnabled && hasPerm("defender:hunt")) {
       const huntBtn = document.createElement("button");
       huntBtn.type = "button";
-      huntBtn.className = exposure ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+      huntBtn.className = "btn btn-secondary btn-sm";
       huntBtn.dataset.testid = "defender-hunt-btn";
       const label = exposure ? "Search Again" : "Search Defender";
       huntBtn.textContent = label;
@@ -1634,7 +1628,7 @@
       indicator.textContent = shortenIndicator(sighting.indicator);
 
       const seen = row.insertCell();
-      seen.className = "mono";
+      seen.className = "col-time";
       seen.textContent = formatUtcTimestamp(sighting.lastSeenUtc).replace(/ UTC$/, "");
     });
   }
@@ -1692,7 +1686,7 @@
 
     if (defenderEnabled && hasPerm("defender:hunt")) {
       const label = found ? "Search Again" : "Search Mailboxes";
-      const button = createButton(label, found ? "btn-secondary" : "btn-primary", async () => {
+      const button = createButton(label, "btn-secondary", async () => {
         button.textContent = "Searching…";
         try {
           const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/defender/emails`, { method: "POST" });
@@ -2344,6 +2338,7 @@
       btn.textContent = tab.label;
       btn.addEventListener("click", () => {
         activeDrawerTab = tab.id;
+        window.history.replaceState(window.history.state, "", `${window.location.pathname}${tab.id === "overview" ? "" : `#${tab.id}`}`);
         renderCaseDrawerContent(activeDrawerCase);
         // Rendering replaces the tabs, so return keyboard focus to the one that was activated.
         tabsBar.querySelector(".is-active")?.focus();
@@ -2366,8 +2361,9 @@
       el("caseDrawerVerdict")?.replaceChildren();
       return;
     }
-    const facts = [`${caseData.severity || "Medium"} severity`, STATUS_LABELS[caseData.status] || caseData.status, caseData.assignedTo || "No owner", caseData.createdAtUtc ? `Created ${formatUtcTimestamp(caseData.createdAtUtc).replace(/:\d\d UTC$/, " UTC")}` : ""];
-    el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskMeter(caseData.riskScore, caseData.verdict), createParagraph(facts.filter(Boolean).join(" · "), "drawer-facts"));
+    const facts = createFacts(`${caseData.severity || "Medium"} severity`, STATUS_LABELS[caseData.status] || caseData.status, caseData.assignedTo || "Unassigned", caseData.createdAtUtc && `Created ${formatMinute(caseData.createdAtUtc)}`);
+    facts.classList.add("drawer-facts");
+    el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskScore(caseData.riskScore, caseData.verdict), facts);
   }
 
   function renderCaseDrawerContent(caseData) {
@@ -2376,7 +2372,7 @@
     if (!body) return;
     body.replaceChildren();
 
-    setText("caseDrawerMeta", `${caseData.caseId} · ${sourceLabel(caseData.source)}`);
+    el("caseDrawerMeta").replaceChildren(createFacts(caseData.caseId, sourceLabel(caseData.source)));
     setText("caseDrawerTitle", caseData.title || caseData.caseId);
     renderCaseDrawerVerdict(caseData);
     renderCaseDrawerTabs(caseData);
@@ -2446,7 +2442,7 @@
       if (hasPerm("enrich:cyberbro") && caseData.cyberbroReport && caseData.cyberbroReport.analysisId) {
         const openIntelBtn = document.createElement("button");
         openIntelBtn.type = "button";
-        openIntelBtn.className = "btn btn-primary btn-sm";
+        openIntelBtn.className = "btn btn-secondary btn-sm";
         openIntelBtn.textContent = "Open Live Threat Intel Report";
         openIntelBtn.addEventListener("click", () => {
           closeCaseDrawer();
@@ -2541,7 +2537,7 @@
           left.appendChild(renderStatusBadge(ch.status));
           const idSpan = document.createElement("span");
           idSpan.className = "ioc-value";
-          idSpan.textContent = `${ch.chamberId} · ${ch.browserProfile}`;
+          idSpan.appendChild(createFacts(ch.chamberId, ch.browserProfile));
           left.appendChild(idSpan);
           row.appendChild(left);
           list.appendChild(row);
@@ -2582,7 +2578,9 @@
   async function openCaseDrawer(caseId) {
     if (!caseId) return;
     const request = ++drawerRequest;
-    activeDrawerTab = "overview";
+    const isInAddress = CASE_PATH.exec(window.location.pathname)?.[1] === caseId;
+    const tab = window.location.hash.slice(1);
+    activeDrawerTab = isInAddress && CASE_TABS.includes(tab) ? tab : "overview";
     showCaseInAddressBar(caseId);
     openDialog("caseDetailDrawer", "caseDrawerBackdrop", "caseDetailDrawer");
 
@@ -2591,7 +2589,7 @@
     drawerRow = cachedCases.indexOf(outline);
     wasCaseChanged = false;
     activeDrawerCase = { caseId };
-    setText("caseDrawerMeta", outline ? `${caseId} · ${sourceLabel(outline.source)}` : caseId);
+    el("caseDrawerMeta").replaceChildren(createFacts(caseId, outline && sourceLabel(outline.source)));
     setText("caseDrawerTitle", outline?.title || caseId);
     renderCaseDrawerVerdict(outline);
     el("caseDrawerTabs")?.replaceChildren();
@@ -2619,7 +2617,7 @@
     const groups = [];
 
     const navActions = [
-      { label: "Overview", sub: "Workspace", run: () => scrollToSection("quickStartHub"), allowed: true },
+      { label: "Overview", sub: "Workspace", run: () => scrollToSection("overviewView"), allowed: true },
       { label: "Threat intelligence", sub: "Workspace", run: () => scrollToSection("cyberbroCard"), allowed: hasPerm("enrich:cyberbro") },
       { label: "Triage", sub: "Workspace", run: () => scrollToSection("analystFormsGrid"), allowed: hasPerm("cases:create") || hasPerm("artifacts:analyze") },
       { label: "Detonation chambers", sub: "Workspace", run: () => scrollToSection("chambersCard"), allowed: hasPerm("chambers:read") },
@@ -2634,13 +2632,13 @@
       { label: "Launch a Firefox chamber", sub: "Action", run: () => quickLaunchBrowserProfile("Firefox"), allowed: hasPerm("chambers:launch") },
       { label: "Launch a Chromium chamber", sub: "Action", run: () => quickLaunchBrowserProfile("Chromium"), allowed: hasPerm("chambers:launch") },
       { label: "Launch a Tor Browser chamber", sub: "Action", run: () => quickLaunchBrowserProfile("TorBrowser"), allowed: hasPerm("chambers:launch") },
-      { label: "Guided tour", sub: "Action", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("quickStartHub"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
+      { label: "Guided tour", sub: "Action", run: () => { setVisible("demoBanner", true); updateDemoUi(1); scrollToSection("overviewView"); }, allowed: hasPerm("cases:create") || hasPerm("enrich:cyberbro") }
     ].filter((a) => a.allowed);
 
     const caseItems = cachedCases.map((c) => ({
       label: c.title,
       note: c.caseId,
-      sub: `${c.verdict}${c.verdict === "Unknown" && !c.riskScore ? "" : ` · ${c.riskScore}/100`}`,
+      sub: c.verdict,
       run: () => openCaseDrawer(c.caseId)
     }));
 
@@ -2757,14 +2755,11 @@
     chamberRequest++;
     loadedAt = {};
     for (const id of ["casesNotice", "chambersNotice", "auditNotice"]) setVisible(id, false);
-    setText("kpiTotalCases", "0");
-    setText("kpiCasesSub", "0 malicious or suspicious");
     cachedAuditEntries = [];
     auditMatching = 0;
     auditPageSize = AUDIT_PAGE_SIZE;
     auditRequest++;
     cachedChainHealth = null;
-    chainCheckText = "Checking...";
     cachedRbacMatrix = null;
     expandedAuditSeqs = new Set();
     demoStage = 0;
@@ -2824,7 +2819,7 @@
     setVisible("loadMoreAuditBtn", false);
     setText("auditHealthNote", "Immutable SHA-256 hash-chained operational audit ledger. Click any row to inspect chain linkage and metadata.");
     updateAccountPopover();
-    updateKpiStrip();
+    updateQuarantineControls();
     updateCaseFacetCounts();
   }
 
@@ -2878,7 +2873,6 @@
     setVisible("toggleLaunchChamberBtn", canLaunchChambers);
     setVisible("kasmLauncherShelf", canLaunchChambers);
     setVisible("chamberRoleHint", !canLaunchChambers);
-    setText("chamberTileText", canLaunchChambers ? "Open a page where it can do no harm" : "See which ones are running, and for which case");
     for (const option of document.querySelectorAll("[data-chamber-option]")) option.classList.toggle("hidden", !canLaunchChambers);
     setVisible("adminQuarantineBar", canQuarantineChambers);
     if (!canLaunchChambers) {
@@ -2895,38 +2889,25 @@
     setVisible("navItemRbac", canReadRbac);
 
     updateAccountPopover();
-    updateKpiStrip();
+    updateQuarantineControls();
   }
 
   function updateDemoUi(stage) {
     demoStage = stage;
-    const s1 = el("demoStep1");
-    const s2 = el("demoStep2");
-    const s3 = el("demoStep3");
     const nextBtn = el("demoNextBtn");
 
-    [s1, s2, s3].forEach((node) => {
-      if (node) node.className = "demo-step";
-    });
-
     if (stage === 1) {
-      s1?.classList.add("is-current");
-      setText("demoStepTitle", "Step 1 of 3: Load & triage sample threat indicators");
-      setText("demoStepDesc", "Populates a safe phishing URL, public IP, and CVE, then runs automated triage and threat intel enrichment.");
-      if (nextBtn) nextBtn.textContent = "Run Step 1: Load & Triage Sample";
+      setText("demoStepTitle", "Step 1 of 3: check a sample");
+      setText("demoStepDesc", "Creates a case from a harmless link, an address and a CVE number.");
+      if (nextBtn) nextBtn.textContent = "Create Sample Case";
     } else if (stage === 2) {
-      s1?.classList.add("is-done");
-      s2?.classList.add("is-current");
-      setText("demoStepTitle", "Step 2 of 3: Launch Live Threat Intel Preview");
-      setText("demoStepDesc", "Opens the live interactive analyser directly inside NineLives so you can pivot across engines and graphs.");
-      if (nextBtn) nextBtn.textContent = "Run Step 2: Open Live Preview";
+      setText("demoStepTitle", "Step 2 of 3: look at the threat intelligence");
+      setText("demoStepDesc", "Opens what other engines know about these indicators.");
+      if (nextBtn) nextBtn.textContent = "Open Threat Intelligence";
     } else {
-      s1?.classList.add("is-done");
-      s2?.classList.add("is-done");
-      s3?.classList.add("is-current");
-      setText("demoStepTitle", "Step 3 of 3: Demo live. Explore Cases & Audit Log");
-      setText("demoStepDesc", "Every lookup and session action is recorded in the Investigation Cases queue and hash-chained Audit Log below.");
-      if (nextBtn) nextBtn.textContent = "Jump to Audit Log";
+      setText("demoStepTitle", "Step 3 of 3: find the record");
+      setText("demoStepDesc", "The ledger has an entry for everything that you just did.");
+      if (nextBtn) nextBtn.textContent = "Open Audit Ledger";
     }
   }
 
@@ -2976,9 +2957,9 @@
         setVisible("logoutBtn", true);
 
         applyRolePermissions();
-        showWorkspace(workspaceOf(window.location.hash.slice(1)) || "overview");
+        showWorkspace(linkedCaseId ? "overview" : readAddress().name);
         await syncAllWorkspace(false);
-        if (linkedCaseId && hasPerm("cases:read")) await openCaseDrawer(linkedCaseId, true);
+        if (linkedCaseId && hasPerm("cases:read")) await openCaseDrawer(linkedCaseId);
         linkedCaseId = null;
       } else {
         applyUnauthenticatedView(Boolean(status && status.devBootstrapEnabled));
@@ -3058,7 +3039,7 @@
     const buttons = [];
     if (ch.status === "Running" && hasPerm("chambers:access")) {
       buttons.push(chamberButton(ch, {
-        action: "token", label: "Open Chamber", busy: "Authorising...", style: "btn-primary", testId: "open-chamber-btn",
+        action: "token", label: "Open Chamber", busy: "Authorising...", style: "btn-secondary", testId: "open-chamber-btn",
         done: (token) => {
           window.open(token.accessUrl, "_blank", "noopener,noreferrer");
           return [`Ephemeral session token issued for ${ch.chamberId}.`, "ok"];
@@ -3152,14 +3133,14 @@
       if (ch.allocatedUdpStart > 0) profileTd.appendChild(createCellNote(`UDP ${ch.allocatedUdpStart}–${ch.allocatedUdpEnd}`));
 
       const expTd = document.createElement("td");
-      expTd.className = "mono col-time";
+      expTd.className = "col-time";
       expTd.title = ch.expiresAtUtc || "";
       expTd.textContent = formatUtcTimestamp(ch.expiresAtUtc).replace(/ UTC$/, "");
       if (ch.status === "Running" || ch.status === "Quarantined") {
         const sub = document.createElement("span");
         sub.className = "ttl-sub";
         sub.textContent = ch.status === "Quarantined"
-          ? `Access locked · ${formatRemainingTtl(ch.expiresAtUtc)}`
+          ? `Locked, ${formatRemainingTtl(ch.expiresAtUtc)}`
           : formatRemainingTtl(ch.expiresAtUtc);
         expTd.appendChild(sub);
       }
@@ -3209,7 +3190,7 @@
       noteListLoaded("chambers");
       setText("navChambersCount", String(chambers.filter((ch) => ch.status !== "Burned" && ch.status !== "Failed").length));
       renderChambersTable();
-      updateKpiStrip();
+      updateQuarantineControls();
       return true;
     } catch (err) {
       if (currentPrincipal && request === chamberRequest) noteListProblem("chambers", "The chambers", err);
@@ -3287,7 +3268,7 @@
         const th = document.createElement("th");
         th.colSpan = 8;
         th.scope = "rowgroup";
-        th.textContent = group ? "Assigned" : "Waiting for an owner";
+        th.textContent = group ? "Assigned" : "Unassigned";
         groupRow.appendChild(th);
       }
       const tr = document.createElement("tr");
@@ -3306,9 +3287,8 @@
         evt.stopPropagation();
         openCaseDrawer(c.caseId);
       });
-      const idText = document.createElement("span");
-      idText.className = "cell-sub mono queue-id";
-      idText.textContent = [c.caseId, sourceLabel(c.source), c.openReportCount ? `${c.openReportCount} open reports` : ""].filter(Boolean).join(" · ");
+      const idText = createFacts(c.caseId, sourceLabel(c.source), c.openReportCount && `${c.openReportCount} open reports`);
+      idText.classList.add("cell-sub", "queue-id");
       titleTd.append(titleText, idText);
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
@@ -3322,7 +3302,8 @@
       if (isBeingChecked(c)) verdictTd.appendChild(createCellNote("Checks are running"));
 
       const riskTd = document.createElement("td");
-      riskTd.appendChild(renderRiskMeter(c.riskScore, c.verdict));
+      riskTd.className = "col-number";
+      riskTd.appendChild(renderRiskScore(c.riskScore, c.verdict));
 
       const statusTd = document.createElement("td");
       statusTd.appendChild(renderCaseStatusBadge(c.status));
@@ -3339,7 +3320,7 @@
       iocTd.textContent = String(c.indicatorCount);
 
       const timeTd = document.createElement("td");
-      timeTd.className = "mono col-time";
+      timeTd.className = "col-time";
       timeTd.title = c.createdAtUtc || "";
       // The heading says that it is UTC, and nobody works through a queue by the second
       timeTd.textContent = formatUtcTimestamp(c.createdAtUtc).replace(/:\d\d UTC$/, "");
@@ -3395,10 +3376,7 @@
       caseQueue = page;
       noteListLoaded("cases");
       if (caseFiltersAreDefault()) {
-        const highRisk = (page.verdictCounts.Malicious || 0) + (page.verdictCounts.Suspicious || 0);
         setText("navCasesCount", String(page.total));
-        setText("kpiTotalCases", String(page.total));
-        setText("kpiCasesSub", `${highRisk} malicious or suspicious`);
       }
       updateCaseFacetCounts();
       if (currentWorkspace === "overview") loadOverview();
@@ -3408,7 +3386,7 @@
         renderCasesTable();
         drawnCaseTable = content;
       }
-      updateKpiStrip();
+      updateQuarantineControls();
       return true;
     } catch (err) {
       if (currentPrincipal && request === caseRequest) noteListProblem("cases", "The queue", err);
@@ -3420,9 +3398,8 @@
   // OVERVIEW
   // =========================================================================
 
-  /** Where a figure or a list of the overview leads to. */
-  function openFigure(name) {
-    if (name === "chambers") return scrollToSection("chambersCard");
+  /** Where a list of the overview leads to. */
+  function openList(name) {
     if (name === "audit") return scrollToSection("auditCard");
     for (const [id, value] of [["caseFilter", ""], ["caseStatusFilter", "active"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", { unassigned: "none", mine: "me" }[name] || "all"]]) el(id).value = value;
     scrollToSection("casesCard");
@@ -3439,8 +3416,10 @@
     const title = document.createElement("strong");
     title.textContent = c.title;
     title.title = c.title;
-    text.append(title, createCellNote([c.severity, formatUtcTimestamp(c.createdAtUtc).replace(/:\d\d UTC$/, " UTC"), c.openReportCount ? `${c.openReportCount} open reports` : ""].filter(Boolean).join(" · ")));
-    button.append(renderVerdictBadge(c.verdict), text, renderRiskMeter(c.riskScore, c.verdict));
+    const facts = createFacts(`${c.severity || "Medium"} severity`, formatMinute(c.createdAtUtc), c.openReportCount && `${c.openReportCount} open reports`);
+    facts.classList.add("cell-sub");
+    text.append(title, facts);
+    button.append(text, renderVerdictBadge(c.verdict), renderRiskScore(c.riskScore, c.verdict));
     return button;
   }
 
@@ -3473,7 +3452,9 @@
     const about = /^(?:CASE|chm)-/.test(entry.resourceId || "") ? ` ${entry.resourceId}` : "";
     what.textContent = ACTION_LABELS[entry.action] ? `${ACTION_LABELS[entry.action]}${about}` : entry.action;
     if (entry.outcome !== "Success") what.append(" ", renderOutcomeBadge(entry.outcome));
-    button.append(what, createCellNote(`${entry.actor} · ${formatUtcTimestamp(entry.timestampUtc)}`));
+    const facts = createFacts(entry.actor, formatMinute(entry.timestampUtc));
+    facts.classList.add("cell-sub");
+    button.append(what, facts);
     button.addEventListener("click", () => scrollToSection("auditCard"));
     return button;
   }
@@ -3488,10 +3469,11 @@
     if (!hasPerm("cases:read")) return true;
     try {
       const [open, mine] = await Promise.all([queue("none"), queue("me")]);
-      fillOverviewList("attentionList", oneOfEach(open.cases), createCaseRow, "Every active case has an owner.");
-      fillOverviewList("mineList", oneOfEach(mine.cases), createCaseRow, "No active case is assigned to you.");
-      setText("kpiUnassigned", String(open.total));
-      setText("kpiUnassignedSub", `${mine.total} assigned to you`);
+      fillOverviewList("attentionList", oneOfEach(open.cases), createCaseRow, "Every active case is assigned.");
+      fillOverviewList("mineList", oneOfEach(mine.cases), createCaseRow, "");
+      setVisible("mineCard", mine.total > 0);
+      setText("mineCount", String(mine.total));
+      setText("unassignedCount", String(open.total));
       return true;
     } catch {
       return false;
@@ -3499,6 +3481,7 @@
   }
 
   function applyCaseFilters() {
+    if (currentWorkspace === "cases") rememberFilters();
     casePageSize = CASE_PAGE_SIZE;
     return loadCases();
   }
@@ -3594,7 +3577,7 @@
       seqTd.appendChild(seqBtn);
 
       const timeTd = document.createElement("td");
-      timeTd.className = "mono col-time";
+      timeTd.className = "col-time";
       timeTd.title = entry.timestampUtc || "";
       // The heading says that it is UTC
       timeTd.textContent = formatUtcTimestamp(entry.timestampUtc).replace(" UTC", "");
@@ -3706,7 +3689,7 @@
       }
 
       renderAuditTable();
-      updateKpiStrip();
+      updateQuarantineControls();
       return true;
     } catch (err) {
       if (announceResult) {
@@ -3718,11 +3701,10 @@
         // A chain found to be broken stays broken, but one that was fine need not be so any more
         if (cachedChainHealth?.isValid !== false) {
           cachedChainHealth = null;
-          chainCheckText = "Not checked";
           setText("chainPill", "Audit ledger: not checked");
+          setText("auditHealthNote", "The ledger has not been checked.");
           el("chainPill").className = "topbar-meta status-warn";
-          setText("kpiAuditSub", "The ledger could not be read");
-          updateKpiStrip();
+          updateQuarantineControls();
         }
       }
 
@@ -3882,7 +3864,7 @@
   window.addEventListener("popstate", followAddress);
   window.addEventListener("hashchange", followAddress);
 
-  for (const button of document.querySelectorAll("[data-kpi]")) button.addEventListener("click", () => openFigure(button.dataset.kpi));
+  for (const button of document.querySelectorAll("[data-leads-to]")) button.addEventListener("click", () => openList(button.dataset.leadsTo));
 
   document.querySelectorAll("[data-quick-launch-profile]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -3932,10 +3914,6 @@
     el("sampleFile")?.focus();
   });
 
-  el("quickLaunchChamberBtn")?.addEventListener("click", () => {
-    scrollToSection("chambersCard");
-  });
-
   el("cyberbroLiveBtn")?.addEventListener("click", () => openLivePreview("/cyberbro"));
   el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history"));
 
@@ -3978,19 +3956,14 @@
   });
 
   el("startDemoBtn")?.addEventListener("click", () => {
+    closeAccountPopover();
     setVisible("demoBanner", true);
     updateDemoUi(1);
-    scrollToSection("quickStartHub");
+    scrollToSection("overviewView");
   });
 
   el("closeDemoBtn")?.addEventListener("click", () => {
     setVisible("demoBanner", false);
-  });
-
-  el("demoOpenLiveBtn")?.addEventListener("click", () => {
-    openLivePreview(lastAnalysisId ? `/results/${encodeURIComponent(lastAnalysisId)}` : "/cyberbro");
-    updateDemoUi(3);
-    scrollToSection("cyberbroCard");
   });
 
   el("demoNextBtn")?.addEventListener("click", async () => {
@@ -4044,7 +4017,7 @@
         iocCount: (report.submittedIndicators || []).length,
         analysisId: report.analysisId || null,
         extraText: report.completed
-          ? outcome.join(" · ")
+          ? outcome.join(", ")
           : (report.errorMessage || "Live preview ready")
       });
 
@@ -4082,6 +4055,7 @@
   el("showElsewhereBtn")?.addEventListener("click", () => searchCases(el("caseFilter").value.trim()));
   el("chamberStatusFilter")?.addEventListener("change", renderChambersTable);
   const applyAuditFilters = () => {
+    if (currentWorkspace === "audit") rememberFilters();
     auditPageSize = AUDIT_PAGE_SIZE;
     return loadAudit();
   };
@@ -4216,8 +4190,8 @@
       // The case also has the inspected links and the attachments' indicators
       const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);
       renderCaseSummary("sampleSummaryCard", opened, result.email
-        ? `${result.email.subject || "No subject"} · ${pluralise((result.attachments || []).length, "attachment")}`
-        : `${result.detectedFileType} · ${formatBytes(result.sizeBytes)}`);
+        ? `${opened.title}${(result.attachments || []).length ? ` with ${pluralise(result.attachments.length, "attachment")}` : ""}`
+        : `${result.detectedFileType}, ${formatBytes(result.sizeBytes)}`);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("sampleOutputPanel", true);
       await Promise.all([loadCases(), loadAudit()]);
@@ -4263,7 +4237,7 @@
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } finally {
       if (btn) btn.disabled = false;
-      updateKpiStrip();
+      updateQuarantineControls();
     }
   });
 

@@ -8,7 +8,7 @@ When you navigate to NineLives without a valid session cookie, the portal displa
 
 - **Left panel**: High-level platform overview (Isolated Detonation Chambers, Unified Threat Intelligence & Triage, Immutable Hash-Chained Audit Ledger).
 - **Right panel**: Primary **Sign in with SSO** action (`GET /saml/login`) that initiates an SP-initiated SAML 2.0 `AuthnRequest` redirect to your configured Identity Provider (Microsoft Entra ID, Okta, Ping, or Authentik/BlakID).
-- **Topbar status**: Shows `Sign in required`; the sidebar toggle, `⌘K` Command Palette, `Audit Chain` pill, `Chambers` pill, and `Sign Out` button are all hidden.
+- **Nothing else is shown**: the menu, the search and all data stay hidden until you have signed in.
 
 <ScreenshotFigure
   src="/screenshots/01-sso-gate.png"
@@ -91,7 +91,7 @@ Click **Sign Out** (`#logoutBtn`) in the top-right corner at any time to termina
 
 1. Calls `POST /api/v1/auth/logout` with the `X-Requested-With: NineLives` CSRF header.
 2. Deletes the `__Host-ninelives_session` cookie server-side and appends an `auth.logout` entry to the SHA-256 audit ledger.
-3. Clears **all** in-memory client state (cached cases, chambers, audit rows, RBAC matrix, active drawer/modals, Live Threat Intel iframe `src`, and filter inputs).
+3. Clears **all** in-memory client state (cached cases, chambers, audit rows, RBAC matrix, active drawer/modals, the embedded analyser, and filter inputs).
 4. Immediately returns the browser to the Zero-Leak SSO Gate; subsequent API requests return `401 Unauthorized`.
 
 ### At the identity provider, too

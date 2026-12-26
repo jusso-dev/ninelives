@@ -66,7 +66,7 @@ Answers three questions in order: is this malicious, why, and what was not check
   - **Copy Case JSON** *(all roles)*: Copies the complete pretty-printed JSON dossier to clipboard.
   - **Export Report** *(all roles)*: Saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons for the verdict, what nobody has checked, who had contact, what was done, the evidence and the whole history with all notes. Read it before you pass it on: it names people, and colleagues may have written notes for the team only.
   - **Export STIX 2.1** *(all roles)*: Saves the case with its indicators and ATT&CK techniques as a STIX bundle.
-  - **Open Live Threat Intel Report** *(requires `enrich:cyberbro` + existing Cyberbro report)*: Closes the drawer, loads `/results/{analysisId}` in the embedded Live Threat Intel frame, and scrolls to `#cyberbroCard`.
+  - **Open Live Threat Intel Report** *(requires `enrich:cyberbro` + existing Cyberbro report)*: Closes the case and opens its report in **Threat intelligence**.
   - **Write Back to Sentinel** *(requires `sentinel:writeback` + `sentinelIncidentId`)*: Invokes `POST /api/v1/sentinel/cases/{caseId}/writeback` to post a sanitised Markdown summary comment to the Microsoft Sentinel Incident and upload confirmed STIX 2.1 Threat Intelligence indicators, then refreshes the audit ledger (`sentinel.writeback`).
 
 <ScreenshotFigure

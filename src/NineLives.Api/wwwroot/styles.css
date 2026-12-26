@@ -127,6 +127,17 @@ body {
   min-height: 100vh;
 }
 
+.rail-scroll,
+.table-wrap,
+.drawer-tabs,
+.drawer-body,
+.facet-bar,
+.cmd-results,
+.output {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
 /* ==========================================================================
    GLOBAL ENTERPRISE HEADER (SERVICENOW / ATLASSIAN NAVIGATION CHROME)
    ========================================================================== */
@@ -197,16 +208,6 @@ body {
   display: block;
   width: auto;
   height: 1.625rem;
-}
-
-.product-suite {
-  padding-left: var(--space-xs);
-  border-left: 1px solid var(--color-chrome-border);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--color-chrome-muted);
-  white-space: nowrap;
 }
 
 /* Global Command Palette Trigger */
@@ -472,8 +473,6 @@ body {
   flex-shrink: 0;
 }
 
-/* A verdict is filled. A state only has its dot, so that red and amber keep their meaning. */
-.badge-quiet,
 .reason-list .badge {
   min-height: 0;
   padding: 0;
@@ -527,12 +526,6 @@ body {
   background-color: var(--color-danger);
 }
 
-.badge.badge-quiet {
-  border: 0;
-  background-color: transparent;
-  color: var(--color-ink-secondary);
-}
-
 .reason-list .badge {
   border: 0;
   background-color: transparent;
@@ -554,94 +547,40 @@ body {
 /* ==========================================================================
    ZERO-LEAK ENTERPRISE SSO PORTAL GATE
    ========================================================================== */
-body:has(.auth-shell:not(.hidden)) #authPill {
-  display: none;
+/* There is nothing to do up there before somebody has signed in */
+body:has(.auth-shell:not(.hidden)) .topbar {
+  visibility: hidden;
+}
+
+body:has(.auth-shell:not(.hidden)) {
+  background-color: var(--color-chrome);
 }
 
 .auth-shell {
-  width: 100%;
   min-height: calc(100vh - var(--topbar-height));
+  padding: var(--space-md);
   display: grid;
+  place-items: center;
+  background-color: var(--color-chrome);
 }
 
 .auth-portal {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  width: 100%;
+  max-width: 25rem;
   background-color: var(--color-surface);
-}
-
-/* One surface with the top bar above it */
-.auth-portal-overview {
-  padding: clamp(var(--space-lg), 6vw, 5.5rem);
-  background-color: var(--color-chrome);
-  color: var(--color-chrome-ink);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3rem;
-}
-
-.auth-statement {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-}
-
-.auth-gate-title {
-  margin: 0;
-  max-width: 16ch;
-  font-size: clamp(1.75rem, 1.2rem + 1.8vw, 2.75rem);
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: -0.03em;
-}
-
-.auth-gate-desc {
-  margin: 0;
-  max-width: 46ch;
-  font-size: var(--text-lg);
-  line-height: 1.6;
-  color: var(--color-chrome-muted);
-}
-
-.auth-capabilities {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.auth-capabilities > div {
-  display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
-  gap: var(--space-xs);
-  padding: 0.7rem 0;
-  border-top: 1px solid var(--color-chrome-border);
-  font-size: var(--text-md);
-}
-
-.auth-capabilities dt {
-  font-weight: 600;
-}
-
-.auth-capabilities dd {
-  margin: 0;
-  color: var(--color-chrome-muted);
+  border-radius: var(--radius-md);
 }
 
 .auth-portal-signin {
-  width: 100%;
-  max-width: 26rem;
-  margin: auto;
   padding: var(--space-xl) var(--space-lg);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
 }
 
-.auth-signin-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3xs);
+.auth-signin-header img {
+  display: block;
+  margin-bottom: var(--space-md);
 }
 
 .auth-panel-heading {
@@ -650,19 +589,11 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.02em;
-  color: var(--color-ink);
-}
-
-.auth-panel-copy {
-  margin: 0;
-  font-size: var(--text-md);
 }
 
 .auth-gate-actions {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
-  margin-top: var(--space-3xs);
 }
 
 .provider-signout {
@@ -752,14 +683,6 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   gap: 0.2rem;
 }
 
-.rail-heading {
-  display: block;
-  padding: 0.2rem 0.6rem;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-muted);
-}
-
 .rail-list {
   list-style: none;
   margin: 0;
@@ -794,7 +717,6 @@ body:has(.auth-shell:not(.hidden)) #authPill {
 .rail-link.is-active {
   background-color: var(--color-accent-soft);
   color: var(--color-accent-hover);
-  font-weight: 600;
 }
 
 .rail-link:focus-visible {
@@ -874,12 +796,6 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   outline: none;
 }
 
-.workspace-about {
-  margin: 0.1rem 0 0;
-  font-size: var(--text-md);
-  color: var(--color-muted);
-}
-
 .workspace-header-actions {
   display: flex;
   flex-wrap: wrap;
@@ -890,100 +806,6 @@ body:has(.auth-shell:not(.hidden)) #authPill {
 /* ==========================================================================
    OVERVIEW
    ========================================================================== */
-#overviewView {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-}
-
-.kpi-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-  padding: 0.85rem var(--space-sm);
-  border: 0;
-  border-left: 1px solid var(--color-border);
-  background-color: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--dur-short) var(--ease-out);
-}
-
-.kpi-card:first-child {
-  border-left: 0;
-}
-
-.kpi-card:hover,
-.case-row:hover,
-.event-row:hover,
-.action-row:hover {
-  background-color: var(--color-accent-soft);
-}
-
-.kpi-card:focus-visible,
-.case-row:focus-visible,
-.event-row:focus-visible,
-.action-row:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
-}
-
-.kpi-label {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--color-ink-secondary);
-}
-
-.kpi-value {
-  font-size: var(--text-2xl);
-  font-weight: 650;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-ink);
-}
-
-.kpi-value-ok,
-.kpi-value-danger {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.kpi-value-ok::before,
-.kpi-value-danger::before {
-  content: "";
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-ok);
-  flex-shrink: 0;
-}
-
-.kpi-value-danger {
-  color: var(--color-danger);
-}
-
-.kpi-value-danger::before {
-  background-color: var(--color-danger);
-}
-
-.kpi-sub {
-  font-size: var(--text-sm);
-  color: var(--color-muted);
-}
-
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
@@ -991,12 +813,26 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   align-items: start;
 }
 
-.overview-main,
-.overview-side {
+.overview-main {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
   min-width: 0;
+}
+
+/* Facts that belong together, in one line and without a character between them */
+.facts,
+.facts.cell-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-xs);
+}
+
+.count {
+  margin-left: 0.25rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
 }
 
 .case-list,
@@ -1011,20 +847,15 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   border-top: 1px solid var(--color-border);
 }
 
-/* A role does not see all of them */
-.action-row:not(.hidden) ~ .action-row {
-  border-top: 1px solid var(--color-border);
-}
-
 .list-empty {
   padding: var(--space-sm);
   color: var(--color-muted);
 }
 
 .case-row,
-.event-row,
-.action-row {
+.event-row {
   width: 100%;
+  padding: 0.55rem var(--space-sm);
   border: 0;
   background-color: transparent;
   color: var(--color-ink);
@@ -1034,12 +865,22 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   transition: background-color var(--dur-short) var(--ease-out);
 }
 
+.case-row:hover,
+.event-row:hover {
+  background-color: var(--color-accent-soft);
+}
+
+.case-row:focus-visible,
+.event-row:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
 .case-row {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 6.5rem 3.75rem;
   align-items: center;
   gap: var(--space-xs);
-  padding: 0.55rem var(--space-sm);
 }
 
 .case-row .badge {
@@ -1052,46 +893,15 @@ body:has(.auth-shell:not(.hidden)) #authPill {
 
 .case-row-text strong {
   display: block;
+  color: var(--color-accent-hover);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.event-row {
-  display: block;
-  padding: 0.5rem var(--space-sm);
-}
-
-.event-action {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-}
-
-.event-row .cell-note {
-  overflow-wrap: anywhere;
-}
-
-.action-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: 0.65rem var(--space-sm);
-}
-
-.action-row svg {
-  flex-shrink: 0;
-  color: var(--color-accent);
-}
-
-.action-row strong {
-  display: block;
-  font-weight: 600;
-}
-
-.action-row > span > span {
-  font-size: var(--text-sm);
-  color: var(--color-muted);
+.case-row:hover strong {
+  text-decoration: underline;
 }
 
 /* ==========================================================================
@@ -1207,45 +1017,9 @@ body:has(.auth-shell:not(.hidden)) #authPill {
   min-width: 0;
 }
 
-.deck-sub {
-  margin: 0;
-  font-size: var(--text-md);
-  color: var(--color-muted);
-  max-width: 70ch;
-}
-
 /* ==========================================================================
    KASM WORKSPACES BROWSER PROFILE LAUNCHER SHELF
    ========================================================================== */
-.kasm-shelf {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--color-border);
-}
-
-.profile-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs);
-  padding: 0.6rem var(--space-sm);
-}
-
-.profile-card + .profile-card {
-  border-left: 1px solid var(--color-border);
-}
-
-.profile-name {
-  display: block;
-  font-weight: 600;
-}
-
-.profile-desc {
-  display: block;
-  font-size: var(--text-sm);
-  color: var(--color-muted);
-}
-
 /* ==========================================================================
    CROWDSTRIKE / VIRUSTOTAL FACET & SAMPLE CHIPS
    ========================================================================== */
@@ -1285,7 +1059,6 @@ body:has(.auth-shell:not(.hidden)) #authPill {
 
 .facet-chip.is-active {
   color: var(--color-accent-hover);
-  font-weight: 600;
 }
 
 .facet-chip.is-active::after {
@@ -1411,9 +1184,11 @@ textarea::placeholder {
 textarea {
   min-height: 5.75rem;
   resize: vertical;
+}
+
+#rawInput {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  line-height: 1.45;
 }
 
 input:hover:not(:disabled),
@@ -1641,25 +1416,6 @@ select.filter-select {
   gap: var(--space-2xs) var(--space-xs);
 }
 
-.containment-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem 0.65rem;
-  min-width: 0;
-  flex: 1 1 24rem;
-}
-
-.containment-title {
-  font-weight: 600;
-}
-
-.containment-desc {
-  flex: 1 1 20rem;
-  font-size: var(--text-sm);
-  color: var(--color-muted);
-}
-
 .containment-controls {
   display: flex;
   flex-wrap: wrap;
@@ -1668,7 +1424,7 @@ select.filter-select {
 }
 
 input.containment-reason-input {
-  width: 23rem;
+  width: 17rem;
 }
 
 .quarantine-note {
@@ -1769,7 +1525,6 @@ th {
   white-space: nowrap;
 }
 
-.col-actions,
 .col-time {
   white-space: nowrap;
 }
@@ -1798,7 +1553,7 @@ th {
   padding: 0;
   border: 0;
   background-color: transparent;
-  color: var(--color-ink);
+  color: var(--color-accent-hover);
   font: inherit;
   font-weight: 600;
   text-align: left;
@@ -1806,7 +1561,6 @@ th {
 }
 
 .is-clickable:hover .row-link {
-  color: var(--color-accent-hover);
   text-decoration: underline;
 }
 
@@ -1860,46 +1614,10 @@ tbody tr.is-open {
   font-family: var(--font-mono);
 }
 
-.col-actions {
-  width: 1%;
-}
-
 /* Sentinel / Defender XDR Risk Score Meter */
 .risk-score {
-  min-width: 3.25rem;
   text-align: right;
-  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-}
-
-.risk-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  white-space: nowrap;
-}
-
-.risk-track {
-  width: 3.5rem;
-  height: 0.375rem;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-surface-muted);
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-}
-
-.risk-fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-ok);
-}
-
-.risk-fill.risk-med {
-  background-color: var(--color-warn);
-}
-
-.risk-fill.risk-high {
-  background-color: var(--color-danger);
 }
 
 .ttl-sub {
@@ -1982,11 +1700,7 @@ tbody tr.is-open {
    OUTPUT PANELS & CODE WELLS
    ========================================================================== */
 .output-panel {
-  margin-top: var(--space-xs);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background-color: var(--color-surface-subtle);
+  margin-top: var(--space-sm);
 }
 
 .output-bar {
@@ -1997,12 +1711,6 @@ tbody tr.is-open {
   padding: 0.35rem 0.65rem;
   background-color: var(--color-surface-muted);
   border-bottom: 1px solid var(--color-border);
-}
-
-.output-label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-muted);
 }
 
 .output {
@@ -2075,53 +1783,6 @@ tbody tr.is-open {
   color: var(--color-ink);
 }
 
-.demo-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2xs);
-}
-
-.demo-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding-right: var(--space-xs);
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-}
-
-.step-num {
-  width: 1.2rem;
-  height: 1.2rem;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-surface-muted);
-  color: var(--color-ink-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.demo-step.is-current {
-  color: var(--color-ink);
-  font-weight: 600;
-}
-
-.demo-step.is-current .step-num {
-  background-color: var(--color-accent);
-  color: var(--color-accent-ink);
-}
-
-.demo-step.is-done .step-num {
-  background-color: var(--color-ok);
-  color: var(--color-accent-ink);
-}
-
 .quick-intel-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2137,12 +1798,9 @@ tbody tr.is-open {
 
 .summary-strip,
 .verdict-card {
-  margin-top: var(--space-xs);
-  margin-bottom: var(--space-xs);
-  padding: 0.65rem 0.85rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface-subtle);
+  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-border);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2155,6 +1813,16 @@ tbody tr.is-open {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2xs);
+}
+
+.intel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.intel > * {
+  margin: 0;
 }
 
 .live-preview-shell {
@@ -3064,29 +2732,8 @@ tbody tr.is-open {
    RESPONSIVE BREAKPOINTS (VERIFIED 320px / 375px / 414px / 768px / 1280px+)
    ========================================================================== */
 @media (max-width: 72rem) {
-  .kpi-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .kpi-card:nth-child(odd) {
-    border-left: 0;
-  }
-
-  .kpi-card:nth-child(n + 3) {
-    border-top: 1px solid var(--color-border);
-  }
-
   .overview-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .kasm-shelf {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .profile-card + .profile-card {
-    border-top: 1px solid var(--color-border);
-    border-left: 0;
   }
 
   .inline-form-grid {
@@ -3120,10 +2767,6 @@ tbody tr.is-open {
     gap: 0.2rem;
   }
 
-  .rail-heading {
-    display: none;
-  }
-
   .rail-list {
     flex-direction: row;
     gap: 0.25rem;
@@ -3144,21 +2787,6 @@ tbody tr.is-open {
 }
 
 @media (max-width: 52rem) {
-  .auth-portal {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .auth-portal-overview {
-    padding: var(--space-lg) var(--space-md);
-    gap: var(--space-md);
-  }
-
-  /* Whoever opens this on a phone wants to sign in */
-  .auth-portal-signin {
-    order: -1;
-    padding: var(--space-md);
-  }
-
   .audit-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3197,10 +2825,6 @@ tbody tr.is-open {
     vertical-align: middle;
   }
 
-  .product-suite {
-    display: none;
-  }
-
   .deck:not(.deck-flush) {
     padding: var(--space-sm);
   }
@@ -3213,10 +2837,6 @@ tbody tr.is-open {
   .case-row-text {
     grid-row: 2;
     grid-column: 1 / -1;
-  }
-
-  #startDemoBtn {
-    display: none;
   }
 
   .meta-grid,

@@ -1,16 +1,16 @@
-# Phishing & IoC Triage
+# Link or text
 
 <RoleBadges
   :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
   :permissions="['cases:create', 'inspect:url', 'enrich:cyberbro', 'chambers:launch']"
 />
 
-The **Phishing & IoC Triage** workbench (`#triageCard`) is the primary manual incident intake workflow. In a single form submission, analysts create a persisted `InvestigationCase`, automatically extract and defang all embedded IoCs, execute SSRF-guarded URL/TLS pre-flight inspection, enrich indicators via Cyberbro, and (for `DetonationOperator`/`PlatformAdmin`) launch a linked disposable browser chamber.
+The **Link or text** workbench (`#triageCard`) is the primary manual incident intake workflow. In a single form submission, analysts create a persisted `InvestigationCase`, automatically extract and defang all embedded IoCs, execute SSRF-guarded URL/TLS pre-flight inspection, enrich indicators via Cyberbro, and (for `DetonationOperator`/`PlatformAdmin`) launch a linked disposable browser chamber.
 
 <ScreenshotFigure
   src="/screenshots/15-phishing-and-artifact-triage.png"
-  alt="Phishing & IoC Triage and Static Artefact Triage side-by-side results in NineLives"
-  title="Phishing & IoC Triage (Left) + Static Artefact Analysis (Right)"
+  alt="Link or text and Email or file side-by-side results in NineLives"
+  title="Link or text (Left) + Static Artefact Analysis (Right)"
   caption="Completed intake showing extracted IoC count, visual verdict & risk meter summary card, the strongest reasons, the 'Open Case' button, and a copyable JSON telemetry panel."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
@@ -22,9 +22,9 @@ The **Phishing & IoC Triage** workbench (`#triageCard`) is the primary manual in
 | **Case Title** | `#caseTitle` | Yes | Short descriptive incident title (e.g., `Credential Harvest Lure — Finance Portal`). |
 | **Target URL** | `#targetUrl` | No | Suspicious URL to inspect (SSRF-guarded) and/or pre-load in a detonation chamber. A defanged one, such as `hxxps://example[.]com`, can be pasted as it is. |
 | **Raw Threat Text / Defanged IoCs / Email Headers** | `#rawInput` | No | Free-form email body, headers, chat alert, or logs containing URLs (`hxxps://...`), defanged domains (`example[.]com`), IPs (`198[.]51[.]100[.]42`), MD5/SHA-1/SHA-256 hashes, email addresses, or CVE IDs. |
-| **Inspect URL** | `#runPhishing` | Default: On | Inspects the `Target URL` and the links found in `Raw Input`, up to 10 together. |
-| **Threat Intel Enrichment** | `#runCyberbro` | Default: On | Submits extracted IoCs to the internal Cyberbro CTI sidecar. |
-| **Launch Detonation Chamber** | `#launchNeko` | Default: Off | **Visible only to roles with `chambers:launch` (`DetonationOperator`, `SoarAutomation`, `PlatformAdmin`).** Provisions a disposable browser sandbox attached to the new case. |
+| **Open the links** | `#runPhishing` | Default: On | Inspects the `Target URL` and the links found in `Raw Input`, up to 10 together. |
+| **Look up in threat intelligence** | `#runCyberbro` | Default: On | Submits extracted IoCs to the internal Cyberbro CTI sidecar. |
+| **Open in a chamber** | `#launchNeko` | Default: Off | **Visible only to roles with `chambers:launch` (`DetonationOperator`, `SoarAutomation`, `PlatformAdmin`).** Provisions a disposable browser sandbox attached to the new case. |
 | **Browser Profile** | `#browserProfile` | Default: `Firefox` | Choose `Firefox`, `Chromium`, or `TorBrowser` when launching a chamber. |
 | **TTL (min)** | `#chamberTtl` | Default: `15` | Sandbox lifetime between `1` and `60` minutes before automatic reaping. |
 
@@ -49,7 +49,7 @@ A name such as `invoice.zip` could be a file or a site. It only counts as a `Dom
 
 ## SSRF-Guarded Pre-Flight Phishing Inspection (`PhishingInspector` & `SsrfGuard`)
 
-When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` standalone), NineLives inspects the URL **without** rendering it in a browser:
+When **Open the links** is enabled (or when calling `POST /api/v1/inspect/url` standalone), NineLives inspects the URL **without** rendering it in a browser:
 
 1. **Strict SSRF Guard (`T-11`)**:
    - Permits only `http://` and `https://` schemes.
@@ -69,12 +69,12 @@ When **Inspect URL** is enabled (or when calling `POST /api/v1/inspect/url` stan
 
 ## Post-Triage Actions
 
-Once **Run Triage** (`#runTriageBtn`) completes:
+Once **Create Case** (`#runTriageBtn`) completes:
 1. A visual **Verdict Summary Card** (`#triageSummaryCard`) appears showing the Verdict badge, inline Risk Score meter (`0–100`), extracted IoC count, Case ID, the three strongest reasons, and what was not checked.
 2. Click **Open Case** to open the **[Case Inspector Drawer](/actions/investigation-cases)** for the new case.
 3. Click **Open Report in Live Preview**, when threat intelligence was asked, to jump to the Cyberbro workbench for that analysis.
 4. Open **Raw Result (JSON)** and click **Copy JSON** (`#copyTriageJsonBtn`) to copy the complete `InvestigationCase` payload to your clipboard.
-5. The **Investigation Cases**, **Detonation Chambers**, **KPI Strip**, and **Audit Ledger** refresh automatically.
+5. All workspaces have the new case at once.
 
 ## How a URL Is Scored
 
@@ -117,7 +117,7 @@ A phishing site decides what it sends to whom, so an answer without the page is 
 
 NineLives takes the names of your organisation from [`Defender:ProtectedDomains`](/reference/configuration). Without that list, it only knows the brands that attackers imitate most often.
 
-An HTML **file** is judged in the same way in [Artefact Triage](/actions/artifact-analysis). A file has less reason than a site to ask for a password: when a script in it sends something to another site, that adds 25 points, and when it only has scripts, it is **Unknown**.
+An HTML **file** is judged in the same way in [Email or file](/actions/artifact-analysis). A file has less reason than a site to ask for a password: when a script in it sends something to another site, that adds 25 points, and when it only has scripts, it is **Unknown**.
 
 60 or more is `Malicious` and 25 or more is `Suspicious`. A site that never answered is `Unknown` rather than `Benign`, because nothing was seen of it.
 

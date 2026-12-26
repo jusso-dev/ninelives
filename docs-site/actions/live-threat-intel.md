@@ -1,4 +1,4 @@
-# Live Threat Intel (Cyberbro Observable Analyser)
+# Threat intelligence
 
 <RoleBadges
   :roles="['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
@@ -9,9 +9,9 @@ NineLives runs **`ghcr.io/stanfrbd/cyberbro`** strictly on an isolated internal 
 
 <ScreenshotFigure
   src="/screenshots/14-live-threat-intel-preview.png"
-  alt="NineLives Interactive Observable Analyser with quick lookup, sample chips, verdict summary, and embedded live preview"
-  title="Interactive Observable Analyser — Quick Lookup, Sample Chips & Embedded Live Preview"
-  caption="Paste any raw text containing IPs, domains, URLs, SHA-256 hashes, or CVEs (or click a quick sample chip), submit 'Analyse & Preview', view the aggregated verdict strip, and interact with the authenticated Cyberbro workbench directly inside the portal."
+  alt="NineLives Threat intelligence with quick lookup, sample chips, verdict summary, and embedded live preview"
+  title="Threat intelligence — Quick Lookup, Sample Chips & Embedded Live Preview"
+  caption="Paste any raw text containing IPs, domains, URLs, SHA-256 hashes, or CVEs (or click a quick sample chip), submit 'Look Up', view the aggregated verdict strip, and interact with the authenticated Cyberbro workbench directly inside the portal."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 
@@ -19,11 +19,11 @@ NineLives runs **`ghcr.io/stanfrbd/cyberbro`** strictly on an isolated internal 
 
 | Control | Element ID | Action |
 | :--- | :--- | :--- |
-| **Load Live Preview** | `#cyberbroLiveBtn` | Loads `/cyberbro` directly inside the embedded `#cyberbroFrame` iframe and records `cyberbro.live_ui.open` in the audit ledger. |
+| **Open Here** | `#cyberbroLiveBtn` | Loads `/cyberbro` directly inside the embedded `#cyberbroFrame` iframe and records `cyberbro.live_ui.open` in the audit ledger. |
 | **History** | `#cyberbroHistoryBtn` | Navigates the embedded iframe to `/history` to browse past Cyberbro analyses. |
-| **Open Fullscreen** | `#cyberbroFullscreenBtn` | Opens `/cyberbro` in a full-size browser tab (`target="_blank" rel="noopener"`), still authenticated via your NineLives session cookie. |
+| **New Tab** | `#cyberbroFullscreenBtn` | Opens `/cyberbro` in a full-size browser tab (`target="_blank" rel="noopener"`), still authenticated via your NineLives session cookie. |
 | **Quick Observable Input** | `#quickIntelInput` | Accepts raw text, defanged URLs, IPs, domains, file hashes, or CVEs. |
-| **Analyse & Preview** | `#quickIntelSubmitBtn` | Calls `POST /api/v1/enrich/cyberbro`, renders the summary verdict strip (`#quickIntelSummary`), and automatically opens the live analysis report (`/results/{analysisId}`) in the embedded frame. |
+| **Look Up** | `#quickIntelSubmitBtn` | Calls `POST /api/v1/enrich/cyberbro`, renders the summary verdict strip (`#quickIntelSummary`), and automatically opens the live analysis report (`/results/{analysisId}`) in the embedded frame. |
 
 ## One-Click Sample Observable Chips
 

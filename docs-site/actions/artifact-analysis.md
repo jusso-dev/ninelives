@@ -5,22 +5,22 @@
   :permissions="['artifacts:analyze']"
 />
 
-The **Artefact Triage** workbench (`#sampleCard`) performs zero-execution, **strictly in-memory static malware and script analysis** for suspicious files up to **25 MiB** (`Security:MaxSampleSizeBytes`). Uploaded payloads are **never** written as executable files or executed on the NineLives host.
+The **Email or file** workbench (`#sampleCard`) performs zero-execution, **strictly in-memory static malware and script analysis** for suspicious files up to **25 MiB** (`Security:MaxSampleSizeBytes`). Uploaded payloads are **never** written as executable files or executed on the NineLives host.
 
 <ScreenshotFigure
   src="/screenshots/15-phishing-and-artifact-triage.png"
-  alt="Artefact Triage result for a reported phishing email"
-  title="Artefact Triage — a Reported Email and Why It Is Malicious"
+  alt="Email or file result for a reported phishing email"
+  title="Email or file — a Reported Email and Why It Is Malicious"
   caption="A reported phishing email: Malicious (95/100), the three strongest reasons in plain words, and the way to the case. The raw result is one click away."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 
 ## How to Analyse a Suspicious File
 
-1. In **Artefact Triage** (or via Quick Workflows → **Scan Suspicious File**), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
+1. In **Email or file** (or **Check Email or File** on the overview), click **Choose File** (`#sampleFile`) and select a sample up to **25 MiB**. *(Files exceeding 25 MiB are rejected immediately client-side and server-side.)*
 2. Optionally toggle **Look up file hashes and email links in threat intelligence** (`#sampleCyberbro`, enabled by default). For a file this looks up its SHA-256 hash, for an email its links and the hashes of its attachments.
 3. **Visit the links in an email, a document, a shortcut or a QR code** (`#sampleInspect`) is enabled, too. A link can contain a code for its recipient, so whoever sent it can see that somebody has opened it. Turn it off when the sender must not notice. An email, a shortcut or a QR code is then **Unknown** unless something else is suspicious. For a document, the case lists the links that were not opened under **Not Checked**.
-4. Click **Analyse Artefact** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
+4. Click **Check File** (`#analyzeArtifactBtn`). The browser Base64-encodes the file in memory and sends it to `POST /api/v1/artifacts/analyze`.
 5. Review the **Verdict Summary Card** (`#sampleSummaryCard`), which gives the strongest reasons and what was not checked, and click **Open Case**. The case is also listed in **Investigation Cases** (`Source: SampleUpload`).
 
 ## Reported Emails

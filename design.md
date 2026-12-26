@@ -1,47 +1,62 @@
-# Design: NineLives Enterprise Security Operations Portal
+# Design of the NineLives console
 
-An enterprise control-plane design system benchmarked against **10 leading enterprise operational portals, SOC consoles, and browser-isolation platforms**, engineered for high information density, calm visual hierarchy, long analyst shifts, and strict Content-Security-Policy compliance.
+The console is a tool for people who work through a queue for eight hours. It shows what needs a decision, says why, and gets out of the way. Every change to the interface follows this file. When the system has to grow, change this file first.
 
-## 10-Product Enterprise UI Benchmark & Adaptations
+## Brand
 
-| Reference Product | Adopted Enterprise UI Pattern | NineLives Implementation |
-| :--- | :--- | :--- |
-| **ServiceNow Next Experience (Polaris)** | Unified top chrome, contextual workspace sub-header, collapsible left rail, and tabbed right-hand record inspector. | Collapsible docked sidebar (`#sidebarToggleBtn`), contextual workspace header with breadcrumbs, and 6-tab slide-over Case Inspector (`Overview`, `Activity`, `Indicators`, `Evidence & Sandboxes`, `Exposure & Response`, `Raw JSON`). |
-| **Jira Service Management / Confluence** | Global `⌘K` / `Ctrl+K` Command Palette in top navigation bar and breadcrumb context trails. | Global search and command palette (`#cmdPaletteBtn` / `⌘K`) searching sections, live cases, chambers, and RBAC-gated actions with keyboard navigation. |
-| **Kasm Workspaces** | Profile card launcher grid for disposable browser workspaces, active session countdown visibility, and administrator session containment. | One-click Kasm CE Browser Profile Launcher Shelf (`Firefox Isolated`, `Chromium Isolated`, `Tor Browser Isolated`), live remaining TTL countdowns, and a dedicated `PlatformAdmin` Workspace Quarantine bar with single-workspace and bulk containment actions (`Quarantine`, `Release`, `Burn Life`). |
-| **Microsoft Sentinel / Defender XDR** | Incident queue with visual risk-score bars, entity counts, and slide-over blade with Sentinel write-back. | Inline Risk Score progress meters (`0 to 100`), IoC count badges, and contextual Sentinel write-back action inside the Case Inspector. |
-| **CrowdStrike Falcon Console** | Fast one-click inline verdict/severity facet filter pills with live counts. | Synchronised verdict facet strip (`All`, `Malicious`, `Suspicious`, `Benign`, `Unknown`) with live counts above the Investigation Cases table. |
-| **Cloudflare Zero Trust / One** | Full-bleed docked enterprise app shell (flush top bar, full-height left navigation rail, and structured content canvas). | Full-bleed CSS grid shell (`.app-shell`) with sticky full-height `.side-rail` (`#FAFBFC`) and structured content canvas collapsing cleanly on mobile and tablet viewports. |
-| **Okta / Microsoft Entra Admin Centre** | Topbar session identity popover and searchable RBAC role/permission governance matrix. | Interactive Account Popover (`#accountPopover`) showing display name, auth method, session ID, expiry, roles, and granted permissions, plus a live search filter (`#rbacFilter`) on the RBAC Matrix. |
-| **Splunk SOAR / Cortex XSOAR** | Structured triage summary cards paired with copyable telemetry payloads. | Visual verdict, risk meter, and IoC count cards above copyable JSON panels for both Phishing Triage and Static Artefact Analysis. |
-| **Datadog / Elastic Security (Kibana)** | Expandable audit/event log rows revealing full cryptographic and forensic fields on click. | Click-to-expand Audit Ledger rows surfacing `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, full `SHA-256 Entry Hash`, and `Event Metadata`. |
-| **VirusTotal Enterprise / Any.Run** | Front-and-centre observable lookup bar with quick sample chips and full-bleed interactive preview. | Quick sample observable chips (`1.1.1.1`, `8.8.8.8`, sample URL, CVE) paired with the embedded RBAC-gated Cyberbro preview frame. |
+- **Mark:** a shield whose top edge is a pair of ears, with a nine cut out of it. `docs/assets/ninelives-mark.svg` is cobalt. On the dark bar the mark is white.
+- **Wordmark:** outlines of Schibsted Grotesk Bold (SIL Open Font License). Use the files `ninelives-logo.svg` and `ninelives-logo-inverse.svg`, and never set the name in another typeface next to the mark.
+- **Slogan:** "Burn a life, not an endpoint." belongs to the README and to pages about NineLives, not into the console.
 
-## Visual Direction
-- **Enterprise Control Plane**: Crisp neutral light surfaces, high-contrast slate typography, structured 1px borders, subtle elevation, and quiet status-dot telemetry.
-- **Zero visual noise**: No dark cyberpunk neon blooms, glowing borders, background grid patterns, loud coloured header pills, duplicated brand logos, slash-prefixed kickers, or ornamental brackets.
-- **Role-scoped admin containment**: `PlatformAdmin` users see a restrained slate containment bar with an amber left accent border above the Detonation Chambers table to quarantine individual or all active Kasm workspaces with an audited reason, while non-admin roles never see administrative controls.
+## Shell
 
-## Colour System (OKLCH Enterprise Neutral & Cobalt Tokens)
-- `--color-canvas`: `oklch(96.8% 0.004 250)` (`#F4F5F7`: calm neutral portal backdrop)
-- `--color-surface`: `oklch(100% 0 0)` (`#FFFFFF`: cards, drawers, topbar, modals)
-- `--color-surface-subtle`: `oklch(98.4% 0.003 250)` (`#FAFBFC`: docked sidebar, table headers, wells)
-- `--color-surface-muted`: `oklch(95.2% 0.005 250)` (`#F1F2F4`: interactive hover fill)
-- `--color-ink`: `oklch(26.5% 0.032 256)` (`#172B4D`: primary headings and body text)
-- `--color-ink-secondary`: `oklch(42.5% 0.028 256)` (`#44546F`: secondary copy and labels)
-- `--color-muted`: `oklch(52.5% 0.022 254)` (`#626F86`: metadata and helper captions)
-- `--color-border`: `oklch(89.5% 0.008 250)` (`#DFE1E6`: standard structural rules)
-- `--color-border-strong`: `oklch(79.5% 0.014 252)` (`#C1C7D0`: inputs and emphasis borders)
-- `--color-accent`: `oklch(51.0% 0.185 256)` (`#0C66E4`: enterprise cobalt primary action)
-- `--color-accent-hover`: `oklch(44.5% 0.175 256)` (`#0055CC`: primary hover)
-- `--color-accent-soft`: `oklch(95.2% 0.024 252)` (`#E9F2FF`: active nav and callout fill)
-- `--color-ok`: `oklch(46.0% 0.125 154)` (`#1F845A`: subtle status dots only)
-- `--color-warn`: `oklch(48.0% 0.130 62)` (`#974F0C`: suspicious, warning, and quarantine status)
-- `--color-danger`: `oklch(49.0% 0.185 25)` (`#AE2E24`: malicious, failed, and tamper alerts)
-- `--color-focus`: `oklch(58.0% 0.175 254)` (`#388BFF`: crisp 2px focus ring)
+- A dark bar at the top with the logo, the search (`⌘K`) and the account. It shows a warning only when something is wrong, such as a ledger that was changed.
+- A white rail with one entry for each workspace. An entry opens a workspace. It does not scroll a page.
+- Each workspace has one title, its actions at the top right, and one main thing below.
+- A case opens in a drawer on the right, on top of the workspace that it was opened from.
+- The address names the workspace, its filters, the open case and its tab. "Back", a reload and a link to a colleague all lead to the same view.
 
-## Typography & Accessibility (Strict CSP `font-src 'self'`)
-- UI & Headings: `-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif`
-- Technical / Monospace (strictly for IDs, SHA-256 hashes, IPs, UDP ranges, timestamps, JSON): `"SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace`
-- Full keyboard accessibility (`⌘K`/`Ctrl+K` palette, `Escape` modal/drawer/popover dismiss, `2px` `:focus-visible` rings, `aria-live="polite"` toasts, and `@media (prefers-reduced-motion: reduce)`).
-- Zero external CDN assets, zero `innerHTML` with dynamic data, zero horizontal overflow across `320px` to `1440px+`.
+## Text
+
+- Delete what nobody needs in order to act. A title needs no sentence that explains it.
+- One word for one thing: case, chamber, indicator, assignee, audit ledger. Exact names such as `chamber.quarantine` or `SocAnalyst` appear only where somebody has to use them exactly.
+- Buttons name the action in Title Case ("Check File", "Verify Ledger"). Headings and labels are in sentence case.
+- No capitals for whole words, no labels above headings, no slogans, and no character between two facts. A gap separates them (`.facts`).
+- An input has one label. The placeholder is an example, and an error stands below.
+- Say each fact once on a page.
+
+## Colour
+
+All colours are tokens in `styles.css`, in OKLCH.
+
+| Token | Use |
+| :--- | :--- |
+| `--color-canvas`, `--color-surface`, `--color-surface-subtle` | Background, panels, table heads |
+| `--color-ink`, `--color-ink-secondary`, `--color-muted` | Text, by importance |
+| `--color-border`, `--color-border-strong` | Lines between things, edges of inputs |
+| `--color-accent` | What can be clicked, and the one main button |
+| `--color-danger`, `--color-warn`, `--color-ok` | Malicious, suspicious, and only for a confirmation |
+| `--color-chrome` and its family | The bar at the top and the sign-in page |
+
+- Colour means something. Red is for malicious, failed and destructive, and for nothing else.
+- Only an exception gets a filled badge: malicious, suspicious, quarantined, failed. Benign, unknown, open and successful are words.
+- A score without a verdict is a dash, because a zero reads as safe.
+- No gradients, glows, coloured stripes, or icons as decoration.
+
+## Type and space
+
+- System fonts, because the content policy allows no foreign server: `--font-sans`, and `--font-mono` for IDs, hashes, addresses and code only.
+- Six sizes: 12, 13, 14, 16, 20 and 24 px (`--text-xs` to `--text-2xl`). Nothing is smaller than 12 px.
+- Space in steps of 4 px (`--space-*`). The content of every panel starts 16 px from its edge.
+- Panels are flat, with one line around them and a radius of 4 px. A box never contains another box.
+- Numbers and times have digits of the same width, and numbers are aligned to the right.
+
+## Behaviour
+
+- One filled button for each view.
+- Whoever acts on others gives a reason, sees what will happen, and confirms on a panel of its own. That button is never focused by itself.
+- A row that opens something has a blue title, so that it can be recognised without a mouse.
+- Long lists show the beginning and a button for the rest.
+- Selecting never moves anything: no other weight, no other size.
+- Everything works with a keyboard and a screen reader. CI checks each workspace and each tab of a case against WCAG 2.2 AA, and the layout from 320 px on.
+- No motion except a short fade of colours, and none at all with `prefers-reduced-motion`.

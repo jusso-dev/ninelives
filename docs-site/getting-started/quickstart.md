@@ -23,7 +23,7 @@ Once running:
 | :--- | :--- | :--- |
 | **NineLives API & SOC Console** | `http://localhost:8080` | Full enterprise control plane UI & REST API |
 | **Liveness Health Endpoint** | `http://localhost:8080/healthz` | Runtime, Native AOT status, and integration health |
-| **Readiness / Audit Chain Probe** | `http://localhost:8080/readyz` | Verifies SHA-256 audit hash-chain integrity (`503` on tamper) |
+| **Readiness / Audit ledger Probe** | `http://localhost:8080/readyz` | Verifies SHA-256 audit hash-chain integrity (`503` on tamper) |
 | **Local SAML 2.0 Test IdP** | `http://localhost:8081` | `user1` / `user1pass` → `SocAnalyst` · `user2` / `user2pass` → `PlatformAdmin` |
 
 ::: warning Development Overlay Only

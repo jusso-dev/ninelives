@@ -13,7 +13,7 @@ The **Detonation Chambers** deck (`#chambersCard`) orchestrates disposable, netw
 | Action | Required Permission | Allowed Roles |
 | :--- | :--- | :--- |
 | View chambers, filter by status, monitor TTLs | `chambers:read` | All 5 roles (`SocViewer`+) |
-| Launch via Kasm Profile Shelf, Custom Launch, or Triage | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` |
+| Launch via Kasm Profile Shelf, Open Link in Chamber, or Triage | `chambers:launch` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` |
 | Click **Open Chamber** (mint token & browse via KasmVNC) | `chambers:access` | `DetonationOperator`, `PlatformAdmin` *(intentionally omitted from `SoarAutomation`)* |
 | Click **Burn Life** (immediately destroy chamber) | `chambers:burn` | `DetonationOperator`, `SoarAutomation`, `PlatformAdmin` |
 | **Quarantine**, **Quarantine All Running**, **Release** | `chambers:quarantine` | `PlatformAdmin` only ([see Quarantine Guide](/actions/workspace-quarantine)) |
@@ -32,15 +32,15 @@ You can also launch any of the three profiles instantly from anywhere using **`�
 
 From a case, click **Open Isolated** next to a link under **Indicators**. That fills in the custom launch form below with the case and the link. A role that cannot launch chambers sees whom to ask instead.
 
-## 2. Custom Launch Inline Drawer (`#standaloneChamberFormWrap`)
+## 2. Open Link in Chamber Inline Drawer (`#standaloneChamberFormWrap`)
 
-Need to bind a chamber to a specific `CaseId`, pre-load a `TargetUrl`, or set a custom TTL (`1–60` minutes)? Click **Custom Launch** (`#toggleLaunchChamberBtn`) in the Detonation Chambers toolbar:
+Need to bind a chamber to a specific `CaseId`, pre-load a `TargetUrl`, or set a custom TTL (`1–60` minutes)? Click **Open Link in Chamber** (`#toggleLaunchChamberBtn`) in the Detonation Chambers toolbar:
 
 <ScreenshotFigure
   src="/screenshots/16-custom-chamber-launch.png"
   alt="Custom Detonation Chamber Launch inline drawer expanded above the chambers table"
   title="Custom Detonation Chamber Launch Drawer"
-  caption="Clicking 'Custom Launch' reveals the inline form to specify Case Reference, optional SSRF-guarded Target URL, Browser Profile (Firefox / Chromium / TorBrowser), and custom TTL (1–60 min), then click 'Provision'."
+  caption="Clicking 'Open Link in Chamber' reveals the inline form to specify Case Reference, optional SSRF-guarded Target URL, Browser Profile (Firefox / Chromium / TorBrowser), and custom TTL (1–60 min), then click 'Provision'."
   :roles="['DetonationOperator', 'PlatformAdmin']"
 />
 

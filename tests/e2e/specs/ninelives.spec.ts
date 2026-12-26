@@ -15,7 +15,7 @@ interface CspViolation {
   blockedURI: string;
 }
 
-type Workspace = 'quickStartHub' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'auditCard' | 'rbacCard';
+type Workspace = 'overviewView' | 'casesCard' | 'analystFormsGrid' | 'cyberbroCard' | 'chambersCard' | 'auditCard' | 'rbacCard';
 
 const openWorkspace = async (page: Page, section: Workspace) => {
   await page.locator(`.rail-link[data-nav-target="${section}"]`).click();
@@ -78,7 +78,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('dev-login-btn')).toBeVisible();
 
     // The logo must load cleanly with naturalWidth > 0
-    const logoImgs = page.locator('img.logo-mark');
+    const logoImgs = page.locator('img.logo-mark, .auth-signin-header img');
     const logoCount = await logoImgs.count();
     expect(logoCount).toBeGreaterThan(0);
 
@@ -250,8 +250,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('soc-workspace')).toBeVisible();
     await openWorkspace(page, 'auditCard');
     await expect(page.getByTestId('export-cef-btn')).toBeVisible();
-    await page.locator('.rail-link[data-nav-target="quickStartHub"]').click();
-    await page.getByRole('button', { name: 'Check a reported email or file' }).click();
+    await page.locator('.rail-link[data-nav-target="overviewView"]').click();
+    await page.getByRole('button', { name: 'Check Email or File' }).click();
     await expect(page.locator('#sampleFile')).toBeFocused();
     await expect(page.getByTestId('triage-card')).toBeVisible();
     await expect(page.locator('#browserProfile')).toBeHidden();
@@ -691,10 +691,11 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
     });
     expect(analystLogin.acsStatus).toBe(302);
-    await expect(page.getByTestId('quickstart-hub')).toBeVisible();
+    await expect(page.getByTestId('overview')).toBeVisible();
     await expect(page.locator('#navItemCyberbro')).toBeVisible();
 
     // Start the Guided Demo
+    await page.getByTestId('auth-pill').click();
     await page.getByTestId('start-demo-btn').click();
     await expect(page.getByTestId('demo-banner')).toBeVisible();
 
@@ -710,7 +711,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(previewFrame).toHaveAttribute('src', /\/cyberbro|\/results\//);
 
     const frameHandle = page.frameLocator('[data-testid="cyberbro-frame"]');
-    await expect(frameHandle.locator('body')).toContainText(/Live Threat Intel Preview|Observable Analysis/i);
+    await expect(frameHandle.locator('body')).toContainText(/Threat intelligence is turned off|Observable Analysis/i);
 
     // Confirm audit log captured the live preview launch
     await openWorkspace(page, 'auditCard');
@@ -727,11 +728,6 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       entraGroupGuids: [ENTRA_GROUPS.DETONATION_OPERATOR]
     });
     expect(login.acsStatus).toBe(302);
-
-    // Executive KPI summary strip renders real telemetry
-    const kpiStrip = page.getByTestId('kpi-strip');
-    await expect(kpiStrip).toBeVisible();
-    await expect(page.locator('#kpiAuditStatus')).toContainText('Verified');
 
     // Create a case so we can inspect it via the slide-over Case Inspector drawer
     const title = 'Enterprise Drawer Inspection Case';
@@ -1217,6 +1213,20 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.selectOption('#caseStatusFilter', 'Closed');
     await expect(row).toContainText('Closed');
 
+    // A view with its filters is an address, which survives a reload and can be sent to a colleague
+    await expect(page).toHaveURL(/#casesCard\?q=supplier-invoice.*&status=Closed$/);
+    await page.reload();
+    await expect(page.locator('#caseStatusFilter')).toHaveValue('Closed');
+    await expect(row).toContainText('Closed');
+    await row.getByTestId('inspect-case-btn').click();
+    await drawer.getByTestId('drawer-tab-activity').click();
+    await page.reload();
+    await expect(drawer.getByTestId('case-activity')).toContainText('Supplier confirmed it was not them.');
+    await expect(page.getByTestId('cyberbro-card')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await openWorkspace(page, 'casesCard');
+    await page.selectOption('#caseStatusFilter', 'Closed');
+
     // A colleague's change made while the case was open is not overwritten
     await row.getByTestId('inspect-case-btn').click();
     await expect(drawer.getByTestId('case-reopen-btn')).toBeVisible();
@@ -1272,7 +1282,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.uncheck('#sampleCyberbro');
     await page.click('#analyzeArtifactBtn');
     const card = page.locator('#sampleSummaryCard');
-    await expect(card).toContainText('Your account is limited · 1 attachment');
+    await expect(card).toContainText('Reported email: Your account is limited with 1 attachment');
     await expect(card).toContainText('Malicious');
     await expect(card).toContainText('the message does not come from the domain it names');
     await card.getByRole('button', { name: 'Open Case' }).click();
@@ -1490,7 +1500,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       displayName: 'Admin With a Bad Connection',
       entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
     });
-    await expect(page.locator('#kpiAuditStatus')).toHaveText('Verified');
+    await expect(page.locator('#auditHealthNote')).toContainText('entries are intact');
     const lists = /\/api\/v1\/(chambers\?|audit\?|cases\/queue)/;
     await page.route(lists, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Back in a minute"}' }));
 
@@ -1506,7 +1516,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'auditCard');
     await page.fill('#auditFilter', 'chamber.burn');
     await expect(page.locator('#auditNotice')).toContainText('The ledger could not be refreshed');
-    await expect(page.locator('#kpiAuditStatus')).toHaveText('Not checked');
+    await expect(page.locator('#auditHealthNote')).toHaveText('The ledger has not been checked.');
     await expect(page.locator('#chainPill')).toHaveText('Audit ledger: not checked');
 
     // On a phone, the bar at the top only has room for what is wrong
@@ -1516,7 +1526,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     await page.unroute(lists);
     await page.fill('#auditFilter', '');
-    await expect(page.locator('#kpiAuditStatus')).toHaveText('Verified');
+    await expect(page.locator('#auditHealthNote')).toContainText('entries are intact');
     await expect(page.locator('#auditNotice')).toBeHidden();
     await expect(page.locator('#chainPill')).toBeHidden();
     await page.route('**/healthz', (route) => route.fulfill({ status: 503, body: '' }));

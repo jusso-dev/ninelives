@@ -38,25 +38,24 @@ In production, set `Saml2__RequireMappedRole=true`. Any IdP-authenticated user w
 
 ## UI Surface Visibility Matrix by Role
 
-Every control plane deck, sidebar item, action button, and `⌘K` Command Palette entry is dynamically gated by the session's resolved permissions (`applyRolePermissions()` in `app.js`):
+The console only shows what your role can use. The server checks the same permissions again for every request.
 
 | UI Surface / Control | Required Permission | `SocViewer` | `SocAnalyst` | `DetonationOperator` | `SoarAutomation` | `PlatformAdmin` |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Topbar Telemetry (`Audit Chain`, `Chambers`, Account Popover, Sign Out)** | Authenticated | Visible | Visible | Visible | Visible | Visible |
+| **Topbar Telemetry (`Audit ledger`, `Chambers`, Account Popover, Sign Out)** | Authenticated | Visible | Visible | Visible | Visible | Visible |
 | **Global `⌘K` Command Palette** *(filtered to allowed items)* | Authenticated | Visible | Visible | Visible | Visible | Visible |
-| **Executive KPI Summary Strip** | Authenticated | Visible | Visible | Visible | Visible | Visible |
-| **Sync Workspace Button** | Authenticated | Visible | Visible | Visible | Visible | Visible |
-| **Run Guided Demo Button & Banner** | `cases:create` or `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
-| **Quick Tile: Launch Live Threat Intel** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
+| **Refresh Button** | Authenticated | Visible | Visible | Visible | Visible | Visible |
+| **Guided Tour & Banner** | `cases:create` or `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
+| **Look Up Indicator** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
 | **Quick Tile: Inspect Suspicious URL** | `cases:create` | Hidden | Visible | Visible | Visible | Visible |
 | **Quick Tile: Scan Suspicious File** | `artifacts:analyze` | Hidden | Visible | Visible | Visible | Visible |
 | **Quick Tile: Manage Detonation Chambers** | `chambers:read` | Visible | Visible | Visible | Visible | Visible |
-| **Live Threat Intel Deck & Embedded `/cyberbro` Preview** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
-| **Phishing & IoC Triage Form** | `cases:create` | Hidden | Visible | Visible | Visible | Visible |
-| **Checkbox: Launch Detonation Chamber (inside Triage)** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
-| **Static Artefact Triage Form (25 MiB)** | `artifacts:analyze` | Hidden | Visible | Visible | Visible | Visible |
+| **Threat intelligence and its analyser (`/cyberbro`)** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
+| **Link or text Form** | `cases:create` | Hidden | Visible | Visible | Visible | Visible |
+| **Checkbox: Open in a chamber (inside Triage)** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
+| **Email or file Form (25 MiB)** | `artifacts:analyze` | Hidden | Visible | Visible | Visible | Visible |
 | **Detonation Chambers Table & Status Filter** | `chambers:read` | Visible | Visible | Visible | Visible | Visible |
-| **Kasm CE Browser Profile Launcher Shelf & Custom Launch** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
+| **Kasm CE Browser Profile Launcher Shelf & Open Link in Chamber** | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
 | **Case Inspector Action: `Open Isolated`** *(links)* | `chambers:launch` | Hidden | Hidden | Visible | Visible | Visible |
 | **Chamber Row Button: `Open Chamber`** | `chambers:access` | Hidden | Hidden | Visible | **Hidden** | Visible |
 | **Chamber Row Button: `Burn Life`** | `chambers:burn` | Hidden | Hidden | Visible | Visible | Visible |
@@ -65,7 +64,7 @@ Every control plane deck, sidebar item, action button, and `⌘K` Command Palett
 | **Investigation Cases Table, Facet Pills & 4-Tab Case Inspector** | `cases:read` | Visible | Visible | Visible | Visible | Visible |
 | **Case Inspector Action: `Enrich` IoC Pivot & `Open Live Report`** | `enrich:cyberbro` | Hidden | Visible | Visible | Visible | Visible |
 | **Case Inspector Action: `Write Back to Sentinel`** *(when linked)* | `sentinel:writeback` | Hidden | Visible | Visible | Visible | Visible |
-| **Audit Ledger, Expandable Forensic Rows & `Verify Chain`** | `audit:read` | Visible | Visible | Visible | Visible | Visible |
+| **Audit Ledger, Expandable Forensic Rows & `Verify Ledger`** | `audit:read` | Visible | Visible | Visible | Visible | Visible |
 | **Audit Ledger Button: `Export CEF`** | `audit:export` | Hidden | Visible | Visible | Hidden | Visible |
 | **Access Control / Enterprise RBAC Matrix Card** | `admin:rbac_read` | Hidden | Hidden | Hidden | Hidden | **Visible** |
 

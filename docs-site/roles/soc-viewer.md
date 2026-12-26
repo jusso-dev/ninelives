@@ -14,7 +14,7 @@
   src="/screenshots/09-role-soc-viewer.png"
   alt="NineLives SOC Console rendered for a SocViewer user"
   title="SocViewer Workspace — Strict Read-Only Control Plane"
-  caption="Notice what is visible vs. hidden: left navigation shows only Overview & Launch, Detonation Chambers, Investigation Cases, and Audit Ledger. Live Threat Intel, Triage & Analysis, Run Guided Demo, Kasm Launcher Shelf, Admin Quarantine Bar, Export CEF, and Access Control are completely omitted. Running chambers display 'Read-only' and quarantined chambers display 'Quarantined (Admin Hold)'."
+  caption="The menu only has the overview, the cases, the chambers and the audit ledger. Everything that changes something is left out. Running chambers display 'Read-only' and quarantined chambers display 'Quarantined (Admin Hold)'."
   :roles="['SocViewer']"
 />
 
@@ -24,15 +24,15 @@
 | :--- | :--- |
 | `cases:read` | View the Investigation Cases table, filter by keyword or verdict facet pills, open the **Case Inspector Drawer**, copy defanged IoCs, and copy full Case JSON. |
 | `chambers:read` | View the Detonation Chambers table, filter by status (`Running`, `Quarantined`, `Burned`, `Failed`), monitor live TTL countdowns, and inspect quarantine reasons/metadata. |
-| `audit:read` | Browse and filter the immutable SHA-256 **Audit Ledger**, expand rows to inspect cryptographic chain linkage & metadata, copy SHA-256 hashes, run **Verify Chain**, and read `/metrics` (when auth-gated). |
+| `audit:read` | Browse and filter the immutable SHA-256 **Audit Ledger**, expand rows to inspect cryptographic chain linkage & metadata, copy SHA-256 hashes, run **Verify Ledger**, and read `/metrics` (when auth-gated). |
 
 ## Complete List of Allowed User Actions
 
 1. **Navigation & Session Inspection**
-   - Collapse/expand the left navigation rail (`#sidebarToggleBtn`).
+   - Hide the menu to have more room for a table.
    - Open the **Session Account Popover** (`#authPill`) to verify email, auth method, session ID, expiry, and the 3 granted permissions.
    - Open the **Global `⌘K` Command Palette** to jump to `Overview & Quick Launch`, `Detonation Chambers`, `Investigation Cases Queue`, `Audit Ledger`, search cases/chambers, run `Verify Audit Hash Chain`, or `Sync All Workspace Data`.
-   - Click **Sync Workspace** (`#refreshAllBtn`) or **Sign Out** (`#logoutBtn`).
+   - Click **Refresh** (`#refreshAllBtn`) or **Sign Out** (`#logoutBtn`).
 2. **Monitoring Detonation Chambers (Read-Only)**
    - Filter chambers by status (`All statuses`, `Running`, `Quarantined`, `Burned`, `Failed`) and click **Refresh**.
    - Observe chamber profile, target URL/hash, status badge, transport (`KasmVNC (Kasm CE)` or legacy WebRTC UDP port range), remaining TTL countdown, and quarantine notices.
@@ -45,7 +45,7 @@
    - Search the whole ledger by actor, role, address, action, resource or details (`#auditFilter`) and filter by outcome (`Success`, `Denied`, `Partial`, `Degraded`, `Failed`).
    - Click any audit row to expand `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, full `Entry Hash (SHA-256)`, and `Event Metadata`.
    - Click any truncated hash button to copy the full 64-character SHA-256 hash.
-   - Click **Verify Chain** (`GET /api/v1/audit/verify`) to cryptographically re-verify every row in SQLite.
+   - Click **Verify Ledger** (`GET /api/v1/audit/verify`) to cryptographically re-verify every row in SQLite.
 
 ## Explicitly Blocked Actions (HTTP `403 Forbidden`)
 

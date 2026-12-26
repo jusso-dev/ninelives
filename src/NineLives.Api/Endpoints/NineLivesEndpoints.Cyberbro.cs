@@ -88,19 +88,14 @@ public static partial class NineLivesEndpoints
                 <html lang="en">
                 <head>
                   <meta charset="UTF-8">
-                  <title>Threat Intel Live Preview</title>
+                  <title>Threat intelligence</title>
                   <style>
-                    body { margin: 0; padding: 2rem; background: #f4f5f7; color: #172b4d; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-                    .box { max-width: 38rem; margin: 2rem auto; padding: 1.5rem; border: 1px solid #dfe1e6; border-left: 4px solid #0c66e4; border-radius: 6px; background: #ffffff; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.08); }
-                    h2 { margin: 0 0 0.5rem; color: #172b4d; font-size: 1.05rem; font-weight: 700; }
-                    p { margin: 0; color: #44546f; font-size: 0.88rem; line-height: 1.55; }
+                    body { margin: 0; padding: 3rem 1rem; color: #44546f; font: 0.875rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; text-align: center; }
+                    p { margin: 0; }
                   </style>
                 </head>
                 <body>
-                  <div class="box" data-testid="cyberbro-offline-preview">
-                    <h2>Live Threat Intel Preview (Dry-Run Mode)</h2>
-                    <p>The live Cyberbro sidecar is currently disabled in this test environment. On homelab or production, this live preview streams the authenticated Cyberbro workbench directly behind NineLives SSO and RBAC.</p>
-                  </div>
+                  <p data-testid="cyberbro-offline-preview">Threat intelligence is turned off. An administrator can turn it on with the setting Cyberbro__Enabled.</p>
                 </body>
                 </html>
                 """;

@@ -20,7 +20,7 @@ Every authentication, triage, enrichment, static analysis, chamber launch, quara
 
 Every entry has a number, the hash of the entry before it, and a hash of its own over all of its fields. Whoever changes, removes or inserts an entry with a database tool breaks the chain:
 
-- **Verify Chain** and `GET /api/v1/audit/verify` report it at once, with the number of the first broken entry and the reason. The console shows **Audit Chain: TAMPER DETECTED**.
+- **Verify Ledger** and `GET /api/v1/audit/verify` report it at once, with the number of the first broken entry and the reason. The console shows **Audit ledger: TAMPER DETECTED**.
 - NineLives checks new entries every five minutes and all of them every 15 minutes, also when nobody looks. What it finds goes into the log and into the ledger as `audit.chain.broken`, and `/readyz` answers `503`.
 - A ledger that is replaced while NineLives runs is reported until the next start, also when the new one has a valid chain.
 - Triggers in the database that could keep entries out of the ledger are reported as well.
@@ -69,7 +69,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | :--- | :--- | :--- | :--- |
 | **Search the Whole Ledger** | `#auditFilter` | `audit:read` | Searches every entry, not only the ones shown, by actor, role, address, action, resource, outcome and details, for example a case ID. The line under the table says how many match, and **Load More** shows up to 1,000. |
 | **Outcome Filter** | `#auditOutcomeFilter` | `audit:read` | Filter by `All outcomes`, `Success`, `Denied`, `Partial`, `Degraded`, or `Failed`. |
-| **Verify Chain** | `#verifyAuditBtn` | `audit:read` | Re-fetches `/api/v1/audit` and runs cryptographic SHA-256 verification across every ledger entry; shows confirmation or tamper-alert toast. *(Also available via `⌘K → Verify Audit Hash Chain`.)* |
+| **Verify Ledger** | `#verifyAuditBtn` | `audit:read` | Re-fetches `/api/v1/audit` and runs cryptographic SHA-256 verification across every ledger entry; shows confirmation or tamper-alert toast. *(Also available via `⌘K → Verify Audit Hash Chain`.)* |
 | **Export CEF** | `#exportCefBtn` | `audit:export` | Saves the whole ledger as a file, oldest entry first, through `GET /api/v1/audit/export/cef?complete=true` (hidden for `SocViewer` & `SoarAutomation`) in ArcSight / Microsoft Sentinel Common Event Format v0 (`CEF:0|NineLives|CyberSOAR|1.0|...`). |
 | **Click Any Row** | `tbody#auditBody tr` | `audit:read` | Expands/collapses the forensic detail panel displaying `Auth Method`, `Source IP`, `Entry ID`, `Previous Hash`, `Entry Hash (SHA-256)`, and `Event Metadata`. |
 | **Click Truncated Hash** | `button.hash-btn` | `audit:read` | Copies the full 64-character SHA-256 `EntryHash` to clipboard without collapsing the row. |
