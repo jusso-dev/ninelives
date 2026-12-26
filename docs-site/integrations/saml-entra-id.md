@@ -2,6 +2,10 @@
 
 NineLives ships with a zero-dependency, **.NET 11 Native AOT** SAML 2.0 Service Provider (`Saml2ServiceProvider`, `ExclusiveXmlCanonicalizer`, `XmlDsigVerifier`) hardened against XXE, XML Signature Wrapping (XSW 1–8), rogue `<KeyInfo>` certificate injection, and assertion replay attacks.
 
+::: warning Not tried with a real Entra ID tenant yet
+The sign-in was tested with a test identity provider and with made-up answers of an attacker. Keep the old way in open until somebody from your team has signed in.
+:::
+
 ## 1. Enterprise RBAC & Entra ID Mapping Overview
 
 NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**, or direct role claims to five least-privilege RBAC roles:

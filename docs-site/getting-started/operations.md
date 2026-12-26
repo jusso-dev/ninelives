@@ -190,7 +190,7 @@ Entries written after the backup are gone from the ledger but remain in Sentinel
 
 ## Deleting old cases
 
-Reported emails contain personal data, and most organisations may not keep them for ever. NineLives keeps every case unless you set a limit in `.env`:
+Reported emails contain [personal data](/architecture/personal-data), and most organisations may not keep them for ever. NineLives keeps every case unless you set a limit in `.env`:
 
 ```bash
 STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS=365

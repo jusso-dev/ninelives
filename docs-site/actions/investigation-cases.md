@@ -18,7 +18,7 @@ Everything that NineLives has checked is a case: a reported email, an incident f
   :roles="['All Authenticated']"
 />
 
-Active cases are ordered by unassigned, a severity that a person has chosen, highest risk, a message from the reporter, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first. **Oldest first** finds what has been lying around.
+Active cases are ordered by unassigned, a severity that a person has chosen or a high one from Sentinel, highest risk, a message from the reporter, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first. **Oldest first** finds what has been lying around.
 
 The queue refreshes every 30 seconds while the tab is visible. A warning appears above it when that fails.
 

@@ -41,6 +41,8 @@ The button in the message leads to `SENTINEL_PUBLIC_PORTAL_BASE_URL`, which is `
 
 ## 3. Try it
 
+This was not tried with a real channel yet, so this step matters.
+
 Open **System** as a `PlatformAdmin` and choose **Send Test Message**. The workflow answers before it has written to the channel, so look into the channel, too.
 
 If nothing arrives although NineLives says that the workflow has taken the message, open the workflow in Power Automate. Its history says what went wrong, for example that it may not write to a private channel.

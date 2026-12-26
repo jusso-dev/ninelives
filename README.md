@@ -22,6 +22,8 @@ Somebody reports a suspicious email. NineLives reads it, its attachments and its
 | **Response** | Findings go back to the Sentinel incident. Defender shows who already met an indicator or got the same email, and blocks it on every device. |
 | **Evidence** | Every action is in a hash-chained ledger that can be checked without NineLives. Each case can be exported as a report, as STIX 2.1 or as JSON. |
 
+**What it is not:** NineLives reads files and never runs them, so it does not replace a sandbox that shows what a program does. A chamber is a browser for links. There is one server with one database, and no cluster. For a company, the browsers need a [paid licence of Kasm](#status-and-help).
+
 [Quickstart](#quickstart) · [Documentation](https://jusso-dev.github.io/ninelives/) · [Threat model](./docs/THREAT_MODEL.md) · [Changelog](./CHANGELOG.md)
 
 ## The console
@@ -42,7 +44,7 @@ Somebody reports a suspicious email. NineLives reads it, its attachments and its
 
 ![NineLives Enterprise Microsoft Azure Hosting Architecture](./docs/diagrams/azure-hosting-architecture.png)
 
-For full **Azure Enterprise** and **Homelab Docker Compose** network segmentation, Kasm Workspaces CE detonation and quarantine sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md). For the formal **STRIDE Threat Model**, Data Flow Diagram, and verified security audit remediations (`TM-01` to `TM-07`), see [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
+For full **Azure Enterprise** and **Homelab Docker Compose** network segmentation, Kasm Workspaces CE detonation and quarantine sequence flows, and Native AOT design details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md). For the formal **STRIDE Threat Model**, Data Flow Diagram, and what the project's own reviews have found (`TM-01` to `TM-07`), see [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
 
 ## Capabilities
 
@@ -53,13 +55,31 @@ For full **Azure Enterprise** and **Homelab Docker Compose** network segmentatio
 | **Admin Workspace Quarantine Controls** | `PlatformAdmin`-exclusive (`chambers:quarantine`) containment controls for single-session or bulk quarantine (`POST /api/v1/chambers/{chamberId}/quarantine`), immediate `423 Locked` / `403 Forbidden` analyst lockout, forensic hold release (`/release`), hard upstream termination, and SHA-256 hash-chained audit logging. |
 | **Cyberbro CTI Enrichment** | Runs `ghcr.io/stanfrbd/cyberbro` without host ports, because it has no authentication of its own. Only NineLives reaches it, over an `internal: true` network, and it asks the intelligence services through the egress proxy. Multi-engine enrichment (VirusTotal, AbuseIPDB, ThreatFox, Google Safe Browsing, RDAP/WHOIS, MDE) is behind NineLives RBAC. |
 | **Pre-Flight Phishing & Static Artefact Analysis** | SSRF-guarded URL redirect-chain inspection, TLS certificate inspection, punycode/IDN detection, IOC extraction and automatic defanging, plus static binary/script analysis (SHA-256/SHA-1/MD5, Shannon entropy, magic bytes, YARA-style heuristic rules, carved IOCs). |
-| **Microsoft Sentinel Bidirectional SOAR** | Deployable Azure Logic App ARM templates ([Phishing Auto-Triage](./deploy/sentinel/NineLives-AutoTriage-Phishing.json), [Malware Detonation](./deploy/sentinel/NineLives-Malware-Detonation.json), [Emails that Users Report in Outlook](./deploy/sentinel/NineLives-Reported-Email.json)), HMAC-SHA256 webhook verification, automated Incident Comments, STIX 2.1 Threat Intelligence upload, and Azure Monitor DCR audit ingestion (`NineLivesAudit_CL`) plus a KQL hunting pack. |
+| **Microsoft Sentinel Bidirectional SOAR** | Deployable Azure Logic App ARM templates ([Phishing Auto-Triage](./deploy/sentinel/NineLives-AutoTriage-Phishing.json), [Malware Alerts](./deploy/sentinel/NineLives-Malware-Detonation.json), [Emails that Users Report in Outlook](./deploy/sentinel/NineLives-Reported-Email.json)), HMAC-SHA256 webhook verification, automated Incident Comments, STIX 2.1 Threat Intelligence upload, and Azure Monitor DCR audit ingestion (`NineLivesAudit_CL`) plus a KQL hunting pack. |
 | **Microsoft Defender XDR Response** | Finds the devices, users and mailboxes in your tenant that already met a case's indicators (Microsoft Graph advanced hunting), reports them in the Sentinel incident, and lets a `PlatformAdmin` block indicators on every managed device. Blocks need a reason and a confirmation, expire automatically, and refuse shared platforms and your own domains. See the [Defender guide](https://jusso-dev.github.io/ninelives/integrations/defender). |
 | **Messages to Microsoft Teams** | Tells a channel about a dangerous case that a playbook has brought in and nobody has yet. A campaign is one message, and the words of the sender cannot become a link in it. |
 | **MITRE ATT&CK & STIX 2.1** | Maps analysis evidence to ATT&CK techniques and exports any case as a STIX 2.1 bundle. |
 | **Enterprise SAML 2.0 SSO & RBAC** | AOT-native SAML 2.0 Service Provider with hardened Exclusive XML Canonicalisation (`xml-exc-c14n#`), pinned-certificate XMLDSig verification (XSW/XXE/replay defences), Entra ID security group GUID -> role mapping, and AES-256-GCM encrypted `__Host-` session cookies. |
 | **Tamper-Evident Audit Ledger** | Every action is SHA-256 hash-chained in SQLite, exportable in JSONL/CEF, verifiable via API and Sentinel KQL analytics. |
 | **Zero-JIT Chiseled Native AOT** | Single native Linux binary built with `.NET 11` (`PublishAot=true`, `StripSymbols=true`, `InvariantGlobalization=true`) running on `runtime-deps:11.0-resolute-chiseled` as non-root `USER $APP_UID` with `read_only: true` and `cap_drop: [ALL]`. |
+
+## Status and help
+
+There is no released version yet. `main` is tested on every change, and what changed for you is in the [changelog](./CHANGELOG.md). It is a project of one person, without commercial support. Ask questions and report problems as [issues](https://github.com/jusso-dev/ninelives/issues), and vulnerabilities as [SECURITY.md](./SECURITY.md) says.
+
+**Try the parts that you need in your own tenant before you rely on them.** So far, they were tested like this:
+
+| Part | Tested with |
+| :--- | :--- |
+| The console, the API, the ledger, backups and upgrades | Automated tests, real browsers, and the containers as they are shipped |
+| Sign-in | A test identity provider, and not with a real Entra ID tenant |
+| Sentinel and its playbooks | Stand-ins for Azure. The queries were checked with Microsoft's own parser. |
+| Defender, also the search in mailboxes and removing emails | Stand-ins that answer as Microsoft's documentation says |
+| Messages to Teams | A stand-in |
+| Kasm Workspaces | A real server with an earlier version, and a stand-in since |
+| Cyberbro | The real program, without keys for the services behind it |
+
+**What it costs to run** is in the [quickstart](./docs-site/getting-started/quickstart.md#what-it-costs). NineLives itself is free, but Kasm's Community Edition is only for tests, non-profit organisations and non-commercial use.
 
 ## Quickstart
 
@@ -168,15 +188,16 @@ dotnet publish src/NineLives.Api/NineLives.Api.csproj \
 - **Changelog (what to know before you upgrade):** [`CHANGELOG.md`](./CHANGELOG.md)
 - **Enterprise Portal Design System:** [`design.md`](./design.md)
 - **System & Azure Hosting Architecture:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
-- **STRIDE Threat Model, DFD & Security Audit (`TM-01` to `TM-07`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)
+- **STRIDE Threat Model, with what the project's own reviews have found (`TM-01` to `TM-38`):** [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md)
 - **Microsoft Entra ID SAML 2.0 SSO Guide:** [`docs-site/integrations/saml-entra-id.md`](./docs-site/integrations/saml-entra-id.md)
 - **Microsoft Sentinel SOAR Playbooks & Audit DCR:** [`docs-site/integrations/sentinel-soar.md`](./docs-site/integrations/sentinel-soar.md)
+- **Personal Data (what is kept, where it goes, how it is deleted):** [`docs-site/architecture/personal-data.md`](./docs-site/architecture/personal-data.md)
 - **Security Policy & Vulnerability Reporting:** [`SECURITY.md`](./SECURITY.md)
 - **Sentinel KQL Analytics & Hunting Pack:** [`deploy/sentinel/kql/ninelives-hunting.kql`](./deploy/sentinel/kql/ninelives-hunting.kql)
 
 ## Security Highlights
 
-- **Verified Threat-Model Hardening (`TM-01` to `TM-07`):** Mandatory Caddy `forward_auth` chamber authorisation (`/api/v1/chambers/{chamberId}/authorize`), `PlatformAdmin` workspace quarantine controls (`/quarantine` and `/release`), dedicated `cti_egress_net` (`10.219.4.0/28`) isolation for Cyberbro, `Dns=["127.0.0.1"]` sinkhole on legacy Neko chambers, `CsrfOriginValidationMiddleware`, single-use Sentinel HMAC replay cache, Markdown-sanitised Sentinel comments, auth-gated `/metrics`, and `TrustedProxyCidrs` real client IP extraction.
+- **Threat-Model Hardening:** Mandatory Caddy `forward_auth` chamber authorisation (`/api/v1/chambers/{chamberId}/authorize`), `PlatformAdmin` workspace quarantine controls (`/quarantine` and `/release`), dedicated `cti_egress_net` (`10.219.4.0/28`) isolation for Cyberbro, `Dns=["127.0.0.1"]` sinkhole on legacy Neko chambers, `CsrfOriginValidationMiddleware`, single-use Sentinel HMAC replay cache, Markdown-sanitised Sentinel comments, auth-gated `/metrics`, and `TrustedProxyCidrs` real client IP extraction.
 - **No Direct Docker Socket:** With **Kasm Workspaces CE** enabled (default), `ninelives-api` communicates strictly over HTTPS with the Kasm Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `destroy_kasm`) and needs zero Docker socket access. For optional legacy Docker/`m1k1o/neko` deployments (`Kasm:Enabled=false`), `ninelives-api` talks only to `tecnativa/docker-socket-proxy` (started with `docker compose --profile neko up -d`) over a network no other service joins, with `EXEC=0`, `SECRETS=0`, `IMAGES=0`, `VOLUMES=0`, `SYSTEM=0`, `SWARM=0`, `BUILD=0`.
 - **Egress Control:** Link inspection, Cyberbro and legacy Neko chambers go through hardened Squid 6 (`deploy/squid/squid.conf`), which logs as JSON. Kasm sessions run on the Kasm host: route them through Squid, Azure Firewall or a web filter there. The rules block RFC1918, `10.219.0.0/16`, loopback, IPv6 ULA, Tailnet, and cloud metadata (`169.254.169.254`).
 - **Chiseled Non-Root API:** No shell, no curl, no JIT, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`.

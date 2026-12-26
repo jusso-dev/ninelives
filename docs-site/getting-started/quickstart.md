@@ -37,9 +37,20 @@ Once running:
 | | |
 | :--- | :--- |
 | **Server** | Linux with Docker and Compose, 4 CPU cores and 8 GB of memory. The containers may use up to 5 GB together, and building the image needs some, too. A small reported email takes about 15 KB with its entries in the ledger, so the database stays small. Plan 20 GB of disk for images, logs and the database, plus your backups. |
-| **Browsers for detonation** | A Kasm server on a host of its own, with *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host). Everything else works without it. |
+| **Browsers for detonation** | A Kasm server on a host of its own, with *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host). Everything else works without it. A company needs a [paid licence](#what-it-costs). |
 | **Name** | A DNS name such as `soar.example.com` for the server, and a certificate for it. |
 | **In Microsoft Entra ID** | Somebody who may create an enterprise application. For Sentinel and Defender, also somebody who may give consent for the tenant. |
+
+### What it costs
+
+| | |
+| :--- | :--- |
+| **NineLives** | Nothing. It is open source under the MIT licence, and comes without support. |
+| **Two servers** | One for NineLives, and one for Kasm |
+| **Kasm Workspaces** | Its Community Edition is free for [tests, non-profit organisations and non-commercial use](https://docs.kasm.com/docs/reference/license), with up to five sessions. A company needs a paid licence for daily work. Without Kasm, everything works except the chambers. |
+| **Threat intelligence** | Each service has its own terms. The free API of VirusTotal is for [non-commercial use](https://docs.virustotal.com/docs/difference-public-private). |
+| **Azure**, with Sentinel | The runs of the Logic Apps, a Key Vault, and the volume of the audit ledger in Log Analytics, which is about 1 KB for each entry |
+| **Microsoft licences** | Defender for Endpoint for blocks and searches on devices, Defender for Office 365 Plan 2 for searches in mailboxes. Both are in Microsoft 365 E5. |
 
 Open these in your firewall:
 

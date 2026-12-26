@@ -93,8 +93,8 @@ az deployment group create \
     BrowserProfile=Firefox
 ```
 
-### Playbook B: Malware Detonation & STIX Threat Intelligence (`NineLives-Malware-Detonation.json`)
-Triggered on Microsoft Sentinel Alert creation (FileHash / URL entities). Enriches hashes via Cyberbro, launches an ephemeral **TorBrowser** (or Firefox) Kasm CE detonation chamber, and uploads confirmed malicious/suspicious IoCs back to Sentinel Threat Intelligence.
+### Playbook B: Malware alerts and threat intelligence (`NineLives-Malware-Detonation.json`)
+Triggered on Microsoft Sentinel Alert creation (FileHash / URL entities). Enriches hashes via Cyberbro, opens the link of the alert in a chamber with **TorBrowser** (or Firefox), and uploads confirmed malicious/suspicious IoCs back to Sentinel Threat Intelligence.
 
 ```bash
 az deployment group create \
@@ -106,6 +106,8 @@ az deployment group create \
     SentinelWorkspaceName=law-sentinel-soc \
     DetonationBrowserProfile=TorBrowser
 ```
+
+**It does not run the malware.** NineLives never sees the file, only its hash and what threat intelligence knows of it. An alert without a link starts no chamber, and the case says that the file was not seen.
 
 The playbook looks up the alert's incident, and NineLives writes the results to it. An alert without an incident is triaged in NineLives only.
 

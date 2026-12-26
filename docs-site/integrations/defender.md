@@ -10,6 +10,10 @@ NineLives connects a verdict to your own tenant: it finds who already met a case
   :roles="['PlatformAdmin']"
 />
 
+::: warning Not tried in a real tenant yet
+The searches, blocks and removals were tested with stand-ins that answer as Microsoft's documentation says. Try each of them with a harmless case before you rely on it.
+:::
+
 ## 1. Grant permissions
 
 NineLives uses the same managed identity or app registration as the [Sentinel integration](/integrations/sentinel-soar). Add these **application** permissions and grant admin consent:

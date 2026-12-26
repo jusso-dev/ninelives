@@ -6,7 +6,7 @@
   label="Roles (Scoped):"
 />
 
-A chamber is a browser on another machine. You see its screen and can use it, but nothing of the page reaches your computer or your network. When you are done, the whole browser is destroyed. It runs in **Kasm Workspaces**, or in Docker with the older [Neko backend](#chambers-of-the-neko-backend).
+A chamber is a browser on another machine. You see its screen and can use it, but nothing of the page reaches your computer. What it can reach from there is up to you: close your network to the server of Kasm [with a firewall](/getting-started/operations#what-a-browser-session-can-reach) before you open the first page. When you are done, the whole browser is destroyed. It runs in **Kasm Workspaces**, or in Docker with the older [Neko backend](#chambers-of-the-neko-backend).
 
 | You want to | Permission | Roles |
 | :--- | :--- | :--- |

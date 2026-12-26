@@ -112,7 +112,8 @@ export default defineConfig({
           { text: 'Microsoft Defender XDR', link: '/integrations/defender' },
           { text: 'Microsoft Teams', link: '/integrations/teams' },
           { text: 'System & Azure Architecture', link: '/architecture/overview' },
-          { text: 'STRIDE Threat Model & Audit', link: '/architecture/threat-model' }
+          { text: 'STRIDE Threat Model & Audit', link: '/architecture/threat-model' },
+          { text: 'Personal Data', link: '/architecture/personal-data' }
         ]
       },
       {
