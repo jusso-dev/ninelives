@@ -3029,6 +3029,7 @@
       notice.setAttribute("role", "alert");
       el("caseDrawerBody").replaceChildren(notice);
       el("caseDrawerVerdict").replaceChildren();
+      if (isGone) setText("caseDrawerTitle", "Case not found");
       if (!isGone) el("caseDrawerBody").appendChild(createButton("Try Again", "btn-secondary", () => openCaseDrawer(caseId)));
     }
   }
@@ -4501,7 +4502,7 @@
     if (!hasPerm("cases:read")) return true;
     try {
       const [open, mine] = await Promise.all([queue("none"), queue("me")]);
-      fillOverviewList("attentionList", open.cases, createCaseRow, "Every active case is assigned.");
+      fillOverviewList("attentionList", open.cases, createCaseRow, "No case waits for somebody.");
       fillOverviewList("mineList", mine.cases, createCaseRow, "");
       setVisible("mineCard", mine.total > 0);
       setText("mineCount", String(mine.total));
@@ -4593,12 +4594,14 @@
       if (request !== reportRequest) return true;
       setVisible("reportNotice", false);
       drawnReport = { report, from, to, at: new Date().toISOString() };
+      card.classList.remove("is-empty");
       renderReport();
       return true;
     } catch (err) {
       if (!currentPrincipal || request !== reportRequest) return true;
       setText("reportNotice", err.status === 400 ? err.message : `The report could not be loaded. ${err.message}`);
       setVisible("reportNotice", true);
+      card.classList.toggle("is-empty", !drawnReport);
       return false;
     } finally {
       if (request === reportRequest) card.removeAttribute("aria-busy");

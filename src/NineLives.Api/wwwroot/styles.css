@@ -3474,6 +3474,12 @@ tbody tr.is-open {
 }
 
 /* Reports */
+.is-empty > .deck,
+.is-empty > .deck-grid,
+.is-empty .report-actions {
+  display: none;
+}
+
 .report-actions {
   margin-left: auto;
 }

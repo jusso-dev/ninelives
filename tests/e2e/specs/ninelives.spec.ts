@@ -1306,6 +1306,11 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'auditCard');
     await page.goBack();
     await expect(page.locator('#workspaceTitle')).toHaveText('Cases');
+
+    // Somebody can have deleted the case that a link leads to
+    await page.goto('/cases/CASE-20260101-00000000');
+    await expect(drawer.getByRole('alert')).toHaveText('This case does not exist, or somebody has deleted it.');
+    await expect(page.locator('#caseDrawerTitle')).toHaveText('Case not found');
   });
 
   test('Journey 14 — Analyst Takes, Annotates and Closes a Case, and an Expired Session Is Obvious', async ({ page }) => {
