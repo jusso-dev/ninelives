@@ -86,7 +86,7 @@ New chambers use it only when `Kasm__Enabled=false`. Chambers that are already r
 | `Sentinel__WebhookHmacSecret` | `""` | Shared secret for HMAC-SHA256 inbound webhook verification (`TM-05`). |
 | `Sentinel__RequireWebhookTimestamp` | `true` | Rejects signed webhooks without `X-NineLives-Timestamp`, which could otherwise be replayed indefinitely. |
 | `Sentinel__TriageTimeoutSeconds` | `75` | Time limit for the automated checks of one incident, and for opening the links of an upload or a new case (clamped `1–600`). Checks still running are reported as unfinished. Logic Apps stops waiting after two minutes. |
-| `Sentinel__UseManagedIdentity` | `false` | Uses Azure Managed Identity instead of `TenantId`/`ClientId`/`ClientSecret`. |
+| `Sentinel__UseManagedIdentity` | `false` | Uses the managed identity of the machine instead of `TenantId` and `ClientSecret`. Leave `ClientId` empty for the system-assigned one, or set it to that of a user-assigned identity. |
 | `Sentinel__SubscriptionId`, `ResourceGroupName`, `WorkspaceName` | `""` | Target Microsoft Sentinel workspace coordinates. |
 | `Sentinel__DcrImmutableId`, `DceEndpoint`, `AuditStreamName` | `Custom-NineLivesAudit_CL` | Azure Monitor Logs Ingestion API target. When set, every audit entry is shipped continuously. |
 | `Sentinel__PublicPortalBaseUrl` | `https://ninelives.local` | Deep-link base URL included in Sentinel Incident Comments. |

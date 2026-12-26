@@ -45,6 +45,17 @@ public static class StartupConfigurationValidator
             warnings.Add("Kasm:ApiKey and Kasm:ApiKeySecret are not set, so detonation chambers cannot be launched.");
         }
 
+        if ((sentinel.Enabled || defender.Enabled) && !sentinel.UseManagedIdentity && (IsUnset(sentinel.TenantId) || IsUnset(sentinel.ClientId) || IsUnset(sentinel.ClientSecret)))
+        {
+            warnings.Add("Sentinel:TenantId, Sentinel:ClientId and Sentinel:ClientSecret are not all set, so Sentinel and Defender will refuse every request. Set them, or Sentinel:UseManagedIdentity.");
+        }
+
+        var destination = new[] { sentinel.DceEndpoint, sentinel.DcrImmutableId };
+        if (sentinel.Enabled && (destination.Any(v => v.Contains("-xxxx", StringComparison.Ordinal) || v.EndsWith("-00000000000000000000000000000000", StringComparison.Ordinal)) || destination.Count(string.IsNullOrWhiteSpace) == 1))
+        {
+            warnings.Add("Sentinel:DceEndpoint and Sentinel:DcrImmutableId do not name a data collection rule, so the audit ledger does not arrive in Sentinel. Take both from the outputs of the template, or leave both empty.");
+        }
+
         if ((sentinel.Enabled || defender.Enabled) && defender.ProtectedDomains.All(string.IsNullOrWhiteSpace))
         {
             warnings.Add("Defender:ProtectedDomains is empty, so your own domains can be published to Sentinel as threat indicators or blocked in Defender.");
@@ -145,7 +156,7 @@ public static class StartupConfigurationValidator
         }
     }
 
-    private static bool IsUnset(string? value) => string.IsNullOrWhiteSpace(value) || IsPlaceholder(value);
+    private static bool IsUnset(string? value) => string.IsNullOrWhiteSpace(value) || IsPlaceholder(value) || (Guid.TryParse(value, out var id) && id == Guid.Empty);
 
     private static bool IsPlaceholder(string value) => value.Contains(PlaceholderMarker, StringComparison.OrdinalIgnoreCase);
 }

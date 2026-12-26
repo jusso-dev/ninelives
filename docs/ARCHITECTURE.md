@@ -4,7 +4,7 @@
 
 NineLives is a security-first **.NET 11 Native AOT** Cyber SOAR and ephemeral browser detonation platform designed for SOC teams operating **Microsoft Sentinel**, **Microsoft Entra ID (SAML 2.0)**, **Cyberbro**, and **Kasm Workspaces Community Edition** (with an optional legacy `m1k1o/neko` Docker fallback). It supports two first-class deployment topologies sharing the exact same Zero-Trust network boundaries (`TB-1` to `TB-6`):
 
-1. **Microsoft Azure Enterprise Hosting** (Container Apps / AKS, Entra ID, Front Door / Application Gateway WAF, Private Link, Key Vault, Azure Firewall, Kasm Workspaces CE / Isolated Detonation Subnet, Sentinel, Logic Apps, DCE/DCR).
+1. **Microsoft Azure Enterprise Hosting** (AKS or a virtual machine, Entra ID, Front Door / Application Gateway WAF, Private Link, Key Vault, Azure Firewall, Kasm Workspaces CE / Isolated Detonation Subnet, Sentinel, Logic Apps, DCE/DCR).
 2. **Homelab / Self-Hosted Docker Compose Hosting** (Tailscale Serve `:8490` for NineLives and `:8491` for Kasm Workspaces CE, BlakID Authentik SAML 2.0 IdP, Caddy 2 `forward_auth` edge, segmented `10.219.x.x` Docker networks).
 
 For the full STRIDE Threat Model, Data Flow Inventory (`DF-01` to `DF-12`), and verified security audit remediations (`TM-01` to `TM-07`), see [`docs/THREAT_MODEL.md`](./THREAT_MODEL.md).
@@ -21,8 +21,8 @@ For the full STRIDE Threat Model, Data Flow Inventory (`DF-01` to `DF-12`), and 
 | :--- | :--- | :--- |
 | **TB-1: Analysts & Identity** | **Microsoft Entra ID** | Enterprise SAML 2.0 Identity Provider with Conditional Access, MFA, pinned X.509 signing certificates, and Security Group GUID -> RBAC role mapping (`SocViewer`, `SocAnalyst`, `DetonationOperator`, `PlatformAdmin`). |
 | **TB-2: Ingress & WAF Edge** | **Azure Front Door Premium / Application Gateway WAF v2** | TLS 1.3 termination, OWASP CRS 3.2 WAF in Prevention mode, chamber `forward_auth` token gate (`/api/v1/chambers/{id}/authorize`), HSTS/CSP enforcement, and `TrustedProxyCidrs` real client IP propagation over **Azure Private Link**. |
-| **TB-3: Control Plane Subnet (`10.219.1.0/24`)** | **Azure Container Apps / AKS**, **Managed Identity**, **Azure Container Registry (ACR)** | Runs `NineLives.Api` (~30 MB `.NET 11 Native AOT` chiseled non-root UID `1654`, zero shell, zero JIT, `read_only: true`, `cap_drop: [ALL]`). Pulls signed images from private ACR and authenticates passwordlessly via Managed Identity. |
-| **TB-4: Secrets, Data & CTI Plane (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, **Encrypted Azure Files** or a managed disk for SQLite, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, SAML certs, and CTI API keys in Key Vault with zero public network access. Hosts **Cyberbro** on an isolated internal subnet (`10.219.4.0/28`) unreachable from detonation chambers (`TM-02`). |
+| **TB-3: Control Plane Subnet (`10.219.1.0/24`)** | **AKS or a virtual machine**, **Managed Identity**, **Azure Container Registry (ACR)** | Runs `NineLives.Api` (~30 MB `.NET 11 Native AOT` chiseled non-root UID `1654`, zero shell, zero JIT, `read_only: true`, `cap_drop: [ALL]`). Pulls signed images from private ACR and authenticates passwordlessly via Managed Identity. |
+| **TB-4: Secrets, Data & CTI Plane (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, an encrypted **managed disk** for SQLite, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, SAML certs, and CTI API keys in Key Vault with zero public network access. Hosts **Cyberbro** on an isolated internal subnet (`10.219.4.0/28`) unreachable from detonation chambers (`TM-02`). |
 | **TB-5: Isolated Detonation Subnet (`10.219.3.0/24`)** | **Kasm Workspaces Community Edition (Primary)** or **Legacy `m1k1o/neko` Chambers**, **Azure Route Table (UDR)**, **Azure Firewall / Squid Egress Proxy** | Provisions disposable Firefox, Chromium/Brave, and Tor Browser sessions via Kasm CE Developer API (`request_kasm`, `get_kasm_status`, `destroy_kasm`, streamed over HTTPS/KasmVNC with TTL auto-reaper) and enforces `PlatformAdmin` workspace quarantine controls (`POST /api/v1/chambers/{id}/quarantine` and `/release`). Optional legacy Docker/`m1k1o/neko` mode (`Kasm:Enabled=false`) enforces `CapDrop=ALL`, 2 GiB RAM, 2 vCPU, 512 PIDs, `Dns=["127.0.0.1"]` sinkhole, and Docker `pause` on quarantine. NSGs deny east-west traffic; UDR `0.0.0.0/0` forces egress through Azure Firewall / Squid blocking RFC1918, `169.254.169.254` IMDS, Tailnet, and `10.219.0.0/16`. |
 | **TB-6: SOAR & SIEM Plane** | **Microsoft Sentinel**, **Azure Logic Apps**, **Azure Monitor (DCE/DCR)**, **Log Analytics Workspace** | Logic Apps (`NineLives-AutoTriage-Phishing`, `NineLives-Malware-Detonation`, `NineLives-Reported-Email`) call NineLives with a scoped API key from Key Vault. Clients that can sign use single-use webhooks with a time stamp and HMAC-SHA256 instead (`TM-05`). The playbook for reported emails reads one Exchange Online mailbox through Microsoft Graph with its managed identity. NineLives posts sanitised Markdown incident comments (`TM-06`), STIX 2.1 Threat Intelligence, and tamper-evident `NineLivesAudit_CL` logs via DCE/DCR. |
 
@@ -59,7 +59,7 @@ flowchart TB
     Analyst -->|"HTTPS (Portal & API)"| Caddy
     Analyst -->|"HTTPS / KasmVNC (Signed Session Token)"| KasmApi
     Analyst <-->|"SAML 2.0 Redirect / POST"| IdP
-    Sentinel -->|"HMAC-SHA256 Single-Use Webhook"| Caddy
+    Sentinel -->|"Playbooks with a scoped API key"| Caddy
     Caddy -->|"API + RBAC"| Api
 
     Api --> Sqlite
@@ -112,8 +112,8 @@ sequenceDiagram
     participant KS as Ephemeral Kasm Browser Session
     participant R as Admin / ChamberReaperService
 
-    S->>A: POST /api/v1/sentinel/incidents/ingest (HMAC-SHA256 + Timestamp)
-    A->>A: Verify HMAC, +/- 5m window, single-use replay cache & RBAC
+    S->>A: POST /api/v1/sentinel/incidents/ingest (API key, or HMAC-SHA256 + timestamp)
+    A->>A: Verify the key and RBAC, or HMAC, +/- 5m window and single-use replay cache
     A->>A: Extract & defang IOCs (URL, Domain, IP, SHA256, Email, CVE)
     A->>G: Validate target URL against RFC1918/IMDS/Loopback denylist
     G-->>A: Safe public IP + Redirect chain + TLS cert + Phishing risk score

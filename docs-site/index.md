@@ -37,7 +37,7 @@ features:
     link: /actions/phishing-triage
     linkText: Triage & Analysis Workflows
   - title: Microsoft Sentinel Bidirectional SOAR
-    details: HMAC-SHA256 replay-protected Logic App webhooks, sanitised Incident Comments, STIX 2.1 Threat Intelligence upload, and Azure Monitor DCR audit streaming (NineLivesAudit_CL).
+    details: Logic App playbooks with a scoped key from Key Vault, replay-protected HMAC-SHA256 webhooks for other clients, sanitised Incident Comments, STIX 2.1 Threat Intelligence upload, and Azure Monitor DCR audit streaming (NineLivesAudit_CL).
     link: /integrations/sentinel-soar
     linkText: Sentinel SOAR Integration
   - title: Tamper-Evident SHA-256 Audit Ledger

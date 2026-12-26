@@ -8,6 +8,7 @@ An existing database is read as it is. Going back to the version before was test
 
 ### Before you upgrade
 
+- **The database must be on a local disk.** Earlier versions of the documentation recommended Azure Files, on which SQLite does not work. NineLives writes an error to its log when it finds its database on a network drive. Move it to a managed disk: make a backup, and restore it there.
 - **Set `DEFENDER_PROTECTED_DOMAIN` to your own domain, even without Defender.** The analysis now also uses it to notice sites, senders and links that imitate your organisation, and to tell your file servers from others. Hunts in Defender leave your own sites out; before, they found everybody who had opened one.
 - **`/metrics` needs an API key or a session with `audit:read`.** The Compose stack already required it. Elsewhere, give Prometheus a key, or set `Security__RequireAuthForMetrics=false` if nobody else can reach the port.
 - **Your threat intelligence keys now reach Cyberbro.** They had names that it does not read, so its engines answered without them or not at all. Its requests also go through the egress proxy now. `CYBERBRO_URLHAUS_API_KEY` is not used any more.
@@ -50,6 +51,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Microsoft Sentinel and Outlook
 
+- **A system-assigned managed identity works** with the template of `.env`. Its zeros in `SENTINEL_CLIENT_ID` stood for an identity that does not exist, so Sentinel and Defender refused everything. NineLives also gets its token where Container Apps and App Service offer it, and warns at the start when its identity or the destination of the ledger cannot work.
 - **New playbook `NineLives-Reported-Email.json`:** it takes the emails that users report in Outlook from your reporting mailbox, has them analysed in full, and marks each one with the verdict. It needs access to that one mailbox only, and a mailbox that is used for nothing else. See the [guide](docs-site/integrations/sentinel-soar.md).
 - The playbook for phishing incidents also passes on the sender, the subject and the links of the emails in an incident, and raises the severity when the same incident comes a second time. Deploy both older playbooks again: they also relied on an expression that Microsoft does not document.
 - A case for a reported email is named after that email, and its history says who reported it. The queue says how many open reports have the same subject, and those with the same email can be closed together.

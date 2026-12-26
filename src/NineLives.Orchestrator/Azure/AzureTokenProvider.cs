@@ -16,11 +16,13 @@ public sealed class AzureTokenProvider : IDisposable
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly SentinelOptions _options;
+    private readonly Func<string, string?> _environment;
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
     private readonly ConcurrentDictionary<string, CachedAccessToken> _tokenCache = new(StringComparer.Ordinal);
 
-    public AzureTokenProvider(IHttpClientFactory httpClientFactory, IOptions<SentinelOptions> options)
+    public AzureTokenProvider(IHttpClientFactory httpClientFactory, IOptions<SentinelOptions> options, Func<string, string?>? environment = null)
     {
+        _environment = environment ?? Environment.GetEnvironmentVariable;
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
     }
@@ -50,22 +52,14 @@ public sealed class AzureTokenProvider : IDisposable
 
             if (_options.UseManagedIdentity)
             {
-                var imdsUrl =
-                    $"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={Uri.EscapeDataString(resource)}";
-                if (!string.IsNullOrWhiteSpace(_options.ClientId))
-                {
-                    imdsUrl += $"&client_id={Uri.EscapeDataString(_options.ClientId)}";
-                }
-
-                using var imdsRequest = new HttpRequestMessage(HttpMethod.Get, imdsUrl);
-                imdsRequest.Headers.TryAddWithoutValidation("Metadata", "true");
+                using var imdsRequest = BuildManagedIdentityRequest(resource);
 
                 using var imdsResponse = await client.SendAsync(imdsRequest, ct).ConfigureAwait(false);
                 if (!imdsResponse.IsSuccessStatusCode)
                 {
                     var errBody = await imdsResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                     throw new InvalidOperationException(
-                        $"Azure IMDS token acquisition failed (HTTP {(int)imdsResponse.StatusCode}): {errBody}");
+                        $"The managed identity got no token (HTTP {(int)imdsResponse.StatusCode}): {errBody}");
                 }
 
                 tokenResponse = await imdsResponse.Content.ReadFromJsonAsync(
@@ -119,6 +113,24 @@ public sealed class AzureTokenProvider : IDisposable
         {
             _tokenLock.Release();
         }
+    }
+
+    /// <summary>A virtual machine asks an address of the network. Container Apps and App Service say where to ask, and expect a secret of their own.</summary>
+    private HttpRequestMessage BuildManagedIdentityRequest(string resource)
+    {
+        // Empty stands for the identity of the machine itself. A template can have zeros there.
+        var client = Guid.TryParse(_options.ClientId, out var id) && id == Guid.Empty || string.IsNullOrWhiteSpace(_options.ClientId) ? string.Empty : $"&client_id={Uri.EscapeDataString(_options.ClientId)}";
+        var query = $"resource={Uri.EscapeDataString(resource)}{client}";
+        if (_environment("IDENTITY_ENDPOINT") is { Length: > 0 } endpoint && _environment("IDENTITY_HEADER") is { Length: > 0 } secret)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, $"{endpoint}?api-version=2019-08-01&{query}");
+            request.Headers.TryAddWithoutValidation("X-IDENTITY-HEADER", secret);
+            return request;
+        }
+
+        var imds = new HttpRequestMessage(HttpMethod.Get, $"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&{query}");
+        imds.Headers.TryAddWithoutValidation("Metadata", "true");
+        return imds;
     }
 
     private static DateTimeOffset ResolveTokenExpiry(AzureOAuthTokenResponse token)

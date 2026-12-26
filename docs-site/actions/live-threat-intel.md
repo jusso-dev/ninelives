@@ -5,7 +5,7 @@
   :permissions="['enrich:cyberbro']"
 />
 
-NineLives runs **`ghcr.io/stanfrbd/cyberbro`** strictly on an isolated internal Docker bridge network (`ninelives_cti_egress_net`, `10.219.4.0/28`) with **zero host ports exposed**—completely neutralising Cyberbro's lack of native authentication (`TM-02`). Authorized analysts interact with Cyberbro both programmatically via `POST /api/v1/enrich/cyberbro` and interactively via NineLives' RBAC-gated reverse proxy (`/cyberbro`).
+NineLives runs **`ghcr.io/stanfrbd/cyberbro`** strictly on an isolated internal Docker bridge network (`ninelives_internal_net`; its only way out is the egress proxy, over `ninelives_cti_egress_net`) with **zero host ports exposed**—completely neutralising Cyberbro's lack of native authentication (`TM-02`). Authorized analysts interact with Cyberbro both programmatically via `POST /api/v1/enrich/cyberbro` and interactively via NineLives' RBAC-gated reverse proxy (`/cyberbro`).
 
 <ScreenshotFigure
   src="/screenshots/14-live-threat-intel-preview.png"

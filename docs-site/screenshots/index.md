@@ -197,7 +197,7 @@ Compare how the control plane dynamically adapts its navigation, forms, and acti
     src="/diagrams/azure-hosting-architecture.png"
     alt="NineLives Enterprise Microsoft Azure Hosting Architecture Diagram"
     title="Enterprise Microsoft Azure Hosting Architecture (TB-1 to TB-6)"
-    caption="Reference Azure architecture spanning Entra ID, Front Door/App Gateway WAF, Container Apps/AKS (.NET 11 Native AOT), Private Link Key Vault, Isolated Kasm Detonation Subnet, and Microsoft Sentinel."
+    caption="Reference Azure architecture spanning Entra ID, Front Door/App Gateway WAF, AKS (.NET 11 Native AOT), Private Link Key Vault, Isolated Kasm Detonation Subnet, and Microsoft Sentinel."
   />
   <ScreenshotFigure
     src="/diagrams/threat-model-dfd.png"

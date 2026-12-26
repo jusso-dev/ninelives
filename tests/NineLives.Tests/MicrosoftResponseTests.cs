@@ -222,6 +222,35 @@ public sealed class MicrosoftResponseTests
         Assert.NotNull(options[1].Refusal);
     }
 
+    /// <summary>A virtual machine, Container Apps, and an identity of its own in both.</summary>
+    [Theory]
+    [InlineData(null, "", "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fgraph.microsoft.com%2F")]
+    [InlineData(null, "00000000-0000-0000-0000-000000000000", "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fgraph.microsoft.com%2F")]
+    [InlineData("http://localhost:42356/msi/token", "11111111-2222-3333-4444-555555555555", "http://localhost:42356/msi/token?api-version=2019-08-01&resource=https%3A%2F%2Fgraph.microsoft.com%2F&client_id=11111111-2222-3333-4444-555555555555")]
+    public async Task ManagedIdentity_IsAskedWhereItIs(string? endpoint, string clientId, string expected)
+    {
+        HttpRequestMessage? asked = null;
+        using var http = new StubHandler(request =>
+        {
+            asked = request;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"t","expires_on":"4102444800"}""", Encoding.UTF8, "application/json") };
+        });
+        using var tokens = new AzureTokenProvider(
+            http, Options.Create(new SentinelOptions { UseManagedIdentity = true, ClientId = clientId }), name => name == "IDENTITY_ENDPOINT" ? endpoint : name == "IDENTITY_HEADER" ? "secret-of-the-platform" : null);
+
+        Assert.Equal("t", await tokens.GetTokenAsync("https://graph.microsoft.com/", CancellationToken.None));
+
+        Assert.Equal(expected, asked!.RequestUri!.AbsoluteUri);
+        Assert.Equal(endpoint is null ? "Metadata: true" : "X-IDENTITY-HEADER: secret-of-the-platform", string.Join("", asked.Headers.Select(h => $"{h.Key}: {h.Value.Single()}")));
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(answer(request));
+    }
+
     [Theory]
     [InlineData(IocType.Url, "https://drive.google.com/file/d/malware")]
     [InlineData(IocType.Domain, "notmicrosoft.com")]

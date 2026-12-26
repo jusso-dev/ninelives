@@ -32,6 +32,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly StorageOptions _options;
     private readonly IAuditHashChain _hashChain;
     private readonly ILogger<SqliteAuditAndCaseStore> _logger;
+    // As Linux calls them, also the one of Azure Files
+    private static readonly string[] NetworkDrives = ["cifs", "smb", "smb2", "smb3", "nfs", "nfs4", "fuse.sshfs", "fuse.glusterfs", "ceph", "9p"];
+
     private readonly string _effectiveConnectionString;
     private readonly bool _overwritesDeleted;
     private readonly bool _isMemoryDatabase;
@@ -110,7 +113,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             if (!_isMemoryDatabase)
             {
-                EnsureParentDirectoryExists(_effectiveConnectionString);
+                WarnAboutNetworkDrive(EnsureParentDirectoryExists(_effectiveConnectionString));
             }
             else if (_keeperConnection is null)
             {
@@ -1651,7 +1654,23 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return sequenceId > 0;
     }
 
-    private static void EnsureParentDirectoryExists(string connectionString)
+    /// <summary>SQLite needs memory that all its users share, which a drive of another computer does not have. The database gets damaged there sooner or later.</summary>
+    private void WarnAboutNetworkDrive(string? directory)
+    {
+        try
+        {
+            if (directory is not null && OperatingSystem.IsLinux() && new DriveInfo(directory).DriveFormat is { } format && NetworkDrives.Contains(format, StringComparer.OrdinalIgnoreCase))
+            {
+                _logger.LogError("The database is on a network drive ({Format}). SQLite does not work there, and the database can be damaged. Move {Directory} to a local disk, for example a managed disk.", format, directory);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _logger.LogDebug(ex, "The kind of drive could not be found out.");
+        }
+    }
+
+    private static string? EnsureParentDirectoryExists(string connectionString)
     {
         var builder = new SqliteConnectionStringBuilder(connectionString);
         var dataSource = builder.DataSource;
@@ -1659,7 +1678,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase) ||
             dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            return null;
         }
 
         var fullPath = Path.GetFullPath(dataSource);
@@ -1668,6 +1687,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             Directory.CreateDirectory(directory);
         }
+
+        return directory;
     }
 
     public void Dispose()

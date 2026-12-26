@@ -196,7 +196,7 @@
 <text x="1596.0" y="173.0" font-family="'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">Azure Logic Apps SOAR</text>
 <text x="1596.0" y="191.0" font-family="'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">AutoTriage-Phishing Playbook</text>
 <text x="1596.0" y="206.2" font-family="'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">Malware-Detonation Playbook</text>
-<text x="1596.0" y="221.4" font-family="'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">HMAC-SHA256 + Timestamp Header</text>
+<text x="1596.0" y="221.4" font-family="'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">API Key, or HMAC-SHA256</text>
 <text x="1596.0" y="236.6" font-family="'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">Key Vault MI + secureData</text>
 <g filter="url(#cardShadow)">
 <rect x="1210.0" y="306.0" width="626.0" height="122.0" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>

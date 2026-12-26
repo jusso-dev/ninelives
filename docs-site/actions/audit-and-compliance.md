@@ -24,7 +24,7 @@ Each row (`AuditEntry`) stores:
 - `EntryHash = SHA256(SequenceId | EntryId | TimestampUtc | Actor | ActorRole | AuthMethod | SourceIp | Action | ResourceType | ResourceId | Outcome | DetailsJson | PreviousHash)`
 
 If **any** field in **any** historical row is altered, deleted (including from the end of the ledger), or inserted out of order directly in SQLite:
-- `GET /api/v1/audit/verify` immediately, and `GET /readyz` within 15 minutes, report `isValid: false` with `firstBrokenSequenceId` and `failureReason` (`GET /readyz` returns **HTTP `503 Service Unavailable`** so Kubernetes/Container Apps pulls the tampered replica from rotation).
+- `GET /api/v1/audit/verify` immediately, and `GET /readyz` within 15 minutes, report `isValid: false` with `firstBrokenSequenceId` and `failureReason` (`GET /readyz` returns **HTTP `503 Service Unavailable`** so Kubernetes pulls the tampered replica from rotation).
 - The topbar `#chainPill` switches to **`Audit Chain: TAMPER DETECTED`** (red) and the Executive KPI card displays **`Tamper Alert`**.
 - The Sentinel KQL rule (**Audit Hash Chain Integrity Break**, `Critical`) detects chain breaks independently inside Log Analytics `NineLivesAudit_CL`.
 

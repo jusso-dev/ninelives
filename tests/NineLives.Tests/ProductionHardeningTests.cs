@@ -745,11 +745,26 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Contains(findings.Warnings, w => w.Contains("Saml2:DefaultRole"));
     }
 
+    /// <summary>Values that the template once had, and halves of a pair, fail much later and somewhere else.</summary>
+    [Theory]
+    [InlineData("t", "c", "s", false, "", "", 0)]
+    [InlineData("00000000-0000-0000-0000-000000000000", "c", "s", false, "", "", 1)]
+    [InlineData("", "", "", true, "", "", 0)]
+    [InlineData("", "", "", false, "", "", 1)]
+    [InlineData("t", "c", "s", false, "https://dce-ninelives-xxxx.australiaeast-1.ingest.monitor.azure.com", "dcr-00000000000000000000000000000000", 1)]
+    [InlineData("t", "c", "s", false, "https://dce-a1b2.australiaeast-1.ingest.monitor.azure.com", "", 1)]
+    [InlineData("t", "c", "s", false, "https://dce-a1b2.australiaeast-1.ingest.monitor.azure.com", "dcr-0123456789abcdef0123456789abcdef", 0)]
+    public void SentinelThatCannotWork_IsNoticedAtTheStart(string tenant, string client, string secret, bool managed, string endpoint, string rule, int warnings) =>
+        Assert.Equal(warnings, StartupConfigurationValidator.Validate(
+            ProductionSecurity(), ProductionSaml(), ProductionKasm(),
+            new SentinelOptions { Enabled = true, TenantId = tenant, ClientId = client, ClientSecret = secret, UseManagedIdentity = managed, DceEndpoint = endpoint, DcrImmutableId = rule },
+            new DefenderOptions { ProtectedDomains = ["contoso.com"] }).Warnings.Count);
+
     [Fact]
     public void StartupValidation_WarnsWhenYourOwnDomainsAreNotProtected()
     {
         List<string> WarningsFor(params string[] protectedDomains) => StartupConfigurationValidator.Validate(
-            ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions { Enabled = true },
+            ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions { Enabled = true, UseManagedIdentity = true },
             new DefenderOptions { ProtectedDomains = [.. protectedDomains] }).Warnings.ToList();
 
         Assert.Contains(WarningsFor(""), w => w.Contains("Defender:ProtectedDomains"));

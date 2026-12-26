@@ -2,7 +2,7 @@
 
 NineLives supports two first-class deployment topologies sharing the exact same **six Zero-Trust boundaries (`TB-1` to `TB-6`)**:
 
-1. **Microsoft Azure Enterprise Hosting** (Container Apps / AKS, Entra ID, Front Door / App Gateway WAF, Private Link, Key Vault, Azure Firewall, Kasm Workspaces CE / Isolated Detonation Subnet, Sentinel, Logic Apps, DCE/DCR).
+1. **Microsoft Azure Enterprise Hosting** (AKS or a virtual machine, Entra ID, Front Door / App Gateway WAF, Private Link, Key Vault, Azure Firewall, Kasm Workspaces CE / Isolated Detonation Subnet, Sentinel, Logic Apps, DCE/DCR).
 2. **Homelab / Self-Hosted Docker Compose Hosting** (Tailscale Serve `:8490` NineLives & `:8491` Kasm CE, BlakID Authentik SAML 2.0 IdP, Caddy 2 `forward_auth` edge, segmented `10.219.0.0/16` Docker bridge networks).
 
 ## 1. Enterprise Microsoft Azure Hosting Architecture
@@ -20,10 +20,14 @@ NineLives supports two first-class deployment topologies sharing the exact same 
 | :--- | :--- | :--- |
 | **TB-1: Analysts & Identity** | **Microsoft Entra ID** | Enterprise SAML 2.0 IdP with Conditional Access, MFA, pinned X.509 signing certificates, and Security Group GUID / `NineLives.*` App Role → RBAC mapping. |
 | **TB-2: Ingress & WAF Edge** | **Azure Front Door Premium / App Gateway WAF v2** | TLS 1.3 termination, OWASP CRS 3.2 Prevention mode, chamber `forward_auth` token gate (`/api/v1/chambers/{id}/authorize`), HSTS/CSP enforcement, and `TrustedProxyCidrs` real IP propagation over Private Link. |
-| **TB-3: Control Plane (`10.219.1.0/24`)** | **Azure Container Apps / AKS**, **Managed Identity**, **Private ACR** | Runs `NineLives.Api` (~30 MB `.NET 11 Native AOT` chiseled non-root `UID 1654`, zero shell, zero JIT, `read_only: true`, `cap_drop: [ALL]`). |
-| **TB-4: Secrets, Data & CTI (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, **Encrypted Azure Files** or a managed disk for SQLite, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, Kasm API credentials, SAML certs, and CTI API keys with zero public network access. Isolates Cyberbro from detonation chambers (`TM-02`). |
+| **TB-3: Control Plane (`10.219.1.0/24`)** | **AKS or a virtual machine**, **Managed Identity**, **Private ACR** | Runs `NineLives.Api` (~30 MB `.NET 11 Native AOT` chiseled non-root `UID 1654`, zero shell, zero JIT, `read_only: true`, `cap_drop: [ALL]`). |
+| **TB-4: Secrets, Data & CTI (`10.219.2.0/24` + `10.219.4.0/28`)** | **Azure Key Vault (Private Endpoint)**, an encrypted **managed disk** for SQLite, **Cyberbro (`cti_egress_net`)** | Stores session AES-256-GCM key, Sentinel HMAC secret, Kasm API credentials, SAML certs, and CTI API keys with zero public network access. Isolates Cyberbro from detonation chambers (`TM-02`). |
 | **TB-5: Isolated Detonation Subnet (`10.219.3.0/24`)** | **Kasm Workspaces CE (Primary)** or Legacy `m1k1o/neko`, **Azure Route Table (UDR)**, **Azure Firewall / Squid 6** | Provisions disposable Firefox, Chromium/Brave, and Tor Browser sessions via Kasm CE Developer API over KasmVNC with `PlatformAdmin` quarantine/release controls. NSGs deny east-west traffic; UDR `0.0.0.0/0` forces egress through Azure Firewall / Squid blocking RFC1918, `169.254.169.254` IMDS, Tailnet, and `10.219.0.0/16`. |
-| **TB-6: SOAR & SIEM Plane** | **Microsoft Sentinel**, **Azure Logic Apps**, **Azure Monitor (DCE/DCR)**, **Log Analytics** | Logic Apps trigger timestamped single-use HMAC-SHA256 webhooks (`TM-05`). NineLives posts sanitised Markdown comments (`TM-06`), STIX 2.1 TI, and tamper-evident `NineLivesAudit_CL` logs. |
+| **TB-6: SOAR & SIEM Plane** | **Microsoft Sentinel**, **Azure Logic Apps**, **Azure Monitor (DCE/DCR)**, **Log Analytics** | Logic Apps call NineLives with a scoped API key from Key Vault. Other clients can sign with HMAC-SHA256 instead (`TM-05`). NineLives posts sanitised Markdown comments (`TM-06`), STIX 2.1 TI, and tamper-evident `NineLivesAudit_CL` logs. |
+
+::: warning Not on Azure Container Apps
+NineLives keeps its data in SQLite, which [does not work on a network file system](https://www.sqlite.org/wal.html). The only storage of Azure Container Apps that outlives a restart is Azure Files. Use a virtual machine with the production Compose stack, or AKS with one replica and a managed disk (`ReadWriteOnce`).
+:::
 
 ## 2. Segmented Docker Networks (`10.219.0.0/16`)
 
