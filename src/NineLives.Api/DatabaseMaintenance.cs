@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
+using NineLives.Core.Models;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Persistence;
 
@@ -24,8 +25,15 @@ internal static class DatabaseMaintenance
         try
         {
             await CopyAsync(LiveConnectionString(), ConnectionString(target));
-            var problem = await FindProblemAsync(target);
-            return problem is null ? Succeed($"Backup written to {target} and verified.") : Fail($"The backup is not usable: {problem}");
+            if (await FindProblemAsync(target) is { } problem)
+            {
+                return Fail($"The backup is not usable: {problem}");
+            }
+
+            // Whoever has the file has all cases, so the ledger says that there is one. A running service adds the entry to
+            // its file for log collectors with the next one.
+            await RecordAsync("platform.backup", new() { ["file"] = target, ["newestEntry"] = await DescribeNewestEntryAsync(ConnectionString(target)) });
+            return Succeed($"Backup written to {target} and verified.");
         }
         catch (SqliteException ex)
         {
@@ -46,6 +54,7 @@ internal static class DatabaseMaintenance
             // Work on a copy: the backup may be read-only, and it must stay as it is if anything goes wrong.
             var live = LiveConnectionString();
             var livePath = new SqliteConnectionStringBuilder(live).DataSource;
+            var details = new Dictionary<string, string> { ["file"] = source };
             var candidate = $"{livePath}.restoring";
             DeleteDatabase(candidate);
             File.Copy(source, candidate);
@@ -58,6 +67,8 @@ internal static class DatabaseMaintenance
             if (File.Exists(livePath))
             {
                 var previous = $"{livePath}.before-restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
+                details["replacedNewestEntry"] = await DescribeNewestEntryAsync(live);
+                details["replacedKeptAs"] = previous;
                 if (await SetAsideAsync(live, livePath, previous) is { } refusal)
                 {
                     DeleteDatabase(candidate);
@@ -67,8 +78,13 @@ internal static class DatabaseMaintenance
                 Console.WriteLine($"The previous database was kept as {previous}.");
             }
 
+            details["restoredNewestEntry"] = await DescribeNewestEntryAsync(ConnectionString(candidate));
             await CopyAsync(ConnectionString(candidate), live);
             DeleteDatabase(candidate);
+
+            // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
+            // The file for log collectors is ahead of the ledger now, so the service would not add this entry to it.
+            await RecordAsync("platform.restore", details, Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath);
             return Succeed($"Restored {source}. Start NineLives to use it.");
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
@@ -159,22 +175,50 @@ internal static class DatabaseMaintenance
             }
         }
 
-        await using var store = new SqliteAuditAndCaseStore(
-            Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(path), AuditLogExportPath = string.Empty }),
-            new AuditHashChain(),
-            NullLogger<SqliteAuditAndCaseStore>.Instance);
+        await using var store = OpenStore(ConnectionString(path));
         var chain = await store.VerifyAuditChainAsync();
         Console.WriteLine($"{chain.TotalEntries} audit entries checked.");
         return chain.IsValid ? null : chain.FailureReason;
     }
 
+    private static SqliteAuditAndCaseStore OpenStore(string connectionString, string exportPath = "") => new(
+        Options.Create(new StorageOptions { SqliteConnectionString = connectionString, AuditLogExportPath = exportPath }),
+        new AuditHashChain(),
+        NullLogger<SqliteAuditAndCaseStore>.Instance);
+
+    private static async Task RecordAsync(string action, Dictionary<string, string> details, string exportPath = "")
+    {
+        await using var store = OpenStore(LiveConnectionString(), exportPath);
+        await store.AppendAuditAsync(new LedgerEntry(new AuditActor("system:maintenance", "System", "CommandLine", "127.0.0.1"), action, "Database", "ninelives", "Success", details));
+    }
+
+    /// <summary>Its number and hash, with which an auditor can tell what a file contains.</summary>
+    private static async Task<string> DescribeNewestEntryAsync(string connectionString)
+    {
+        try
+        {
+            await using var connection = new SqliteConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT sequence_id || ' ' || entry_hash FROM audit_ledger ORDER BY sequence_id DESC LIMIT 1;";
+            return await command.ExecuteScalarAsync() as string ?? "none";
+        }
+        catch (SqliteException)
+        {
+            // A damaged database is a common reason to restore
+            return "unknown";
+        }
+    }
+
+    private static IConfigurationRoot Configuration() => new ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: true)
+        .AddEnvironmentVariables()
+        .Build();
+
     private static string LiveConnectionString()
     {
-        var configured = new ConfigurationBuilder()
-            .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: true)
-            .AddEnvironmentVariables()
-            .Build()["Storage:SqliteConnectionString"] ?? new StorageOptions().SqliteConnectionString;
+        var configured = Configuration()["Storage:SqliteConnectionString"] ?? new StorageOptions().SqliteConnectionString;
         return ConnectionString(new SqliteConnectionStringBuilder(configured).DataSource);
     }
 

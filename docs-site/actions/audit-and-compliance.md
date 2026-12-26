@@ -79,6 +79,8 @@ The numbers give the order of the entries. The times come from the clock of the 
 | Category | Audit Action Name | Outcomes | Trigger |
 | :--- | :--- | :--- | :--- |
 | **Platform** | `platform.startup` | `Success` | NineLives API startup genesis/boot record. |
+| **Platform** | `platform.backup` | `Success` | Somebody made a backup, which contains all cases, with the number and hash of its newest entry. |
+| **Platform** | `platform.restore` | `Success` | A backup replaced the database. The newest entries of both are named, so that everybody sees how many are missing. The replaced one was kept as a file. |
 | **Auth / SAML** | `saml.authn_request.issued` | `Success` | `GET /saml/login` issued an SP-initiated `AuthnRequest`. |
 | **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. The details have the SHA-256 hash of the assertion's ID, because some providers use the ID to end the session. |
 | **Auth / SAML** | `saml.acs.rejected` | `Denied` | Invalid XMLDSig, replay, XSW attempt, or fail-closed unmapped user. |

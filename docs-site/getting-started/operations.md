@@ -148,9 +148,9 @@ docker compose run --rm --no-deps ninelives-api --restore /data/restore.db
 docker compose start ninelives-api
 ```
 
-A damaged or altered backup is refused, and so is a restore while NineLives is running. In both cases nothing changes. Otherwise the replaced database stays in the volume as `ninelives.db.before-restore-<time>`.
+A damaged backup is refused, one whose ledger was altered, and a restore while NineLives is running. Nothing changes then. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server. Otherwise the replaced database stays in the volume as `ninelives.db.before-restore-<time>`.
 
-Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. Record the restore in that alert.
+Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
 
 ## Deleting old cases
 

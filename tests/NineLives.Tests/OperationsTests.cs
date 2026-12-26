@@ -274,9 +274,15 @@ public sealed class OperationsTests : IDisposable
             Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
             Assert.Equal(1, await DatabaseMaintenance.BackupAsync(backup)); // never overwrites a backup
             await store.SaveCaseAsync(NewCase("CASE-LATER"));
+
+            // The service goes on behind the entry that the other process has written
+            await AppendAsync(store, 1);
+            Assert.Equal((true, 52), Summarise(await store.VerifyAuditChainAsync()));
+            Assert.Equal("platform.backup", (await store.GetAuditEntriesAsync(2))[1].Action);
         }
 
         Assert.False(File.Exists(backup + "-wal"));
+        await File.WriteAllTextAsync($"{live}.jsonl", "{\"sequenceId\":52}\n");
         using (UseLiveDatabase(live))
         {
             Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
@@ -285,8 +291,17 @@ public sealed class OperationsTests : IDisposable
         using var restored = OpenStore(live);
         Assert.NotNull(await restored.GetCaseAsync("CASE-KEPT"));
         Assert.Null(await restored.GetCaseAsync("CASE-LATER"));
-        Assert.Equal((true, 50), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Equal((true, 51), Summarise(await restored.VerifyAuditChainAsync()));
         Assert.Single(_directory.GetFiles("live.db.before-restore-*"));
+        var entry = (await restored.GetAuditEntriesAsync(1))[0];
+        Assert.Equal("platform.restore", entry.Action);
+        Assert.Contains("\"replacedNewestEntry\":\"52 ", entry.DetailsJson, StringComparison.Ordinal);
+        Assert.Contains("\"restoredNewestEntry\":\"50 ", entry.DetailsJson, StringComparison.Ordinal);
+
+        // The file for log collectors has entries that the ledger no longer has, and then the one that says why
+        var lines = await File.ReadAllLinesAsync($"{live}.jsonl");
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("\"sequenceId\":51,", lines[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -373,7 +388,8 @@ public sealed class OperationsTests : IDisposable
 
         using var restored = OpenStore(live);
         Assert.NotNull(await restored.GetCaseAsync("CASE-1"));
-        Assert.Equal((true, 20), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Equal((true, 21), Summarise(await restored.VerifyAuditChainAsync()));
+        Assert.Contains("\"restoredNewestEntry\":\"20 ", (await restored.GetAuditEntriesAsync(1))[0].DetailsJson, StringComparison.Ordinal);
         Assert.Single(_directory.GetFiles("broken.db.before-restore-*"), f => !f.Name.EndsWith("-wal") && !f.Name.EndsWith("-shm"));
         Assert.Empty(_directory.GetFiles("*.restoring*"));
     }
@@ -626,9 +642,14 @@ public sealed class OperationsTests : IDisposable
     /// <summary>The commands find the database the way the container does, through the environment.</summary>
     private static IDisposable UseLiveDatabase(string path)
     {
-        const string variable = "Storage__SqliteConnectionString";
+        const string variable = "Storage__SqliteConnectionString", export = "Storage__AuditLogExportPath";
         Environment.SetEnvironmentVariable(variable, $"Data Source={path};Cache=Shared");
-        return new Restore(() => Environment.SetEnvironmentVariable(variable, null));
+        Environment.SetEnvironmentVariable(export, $"{path}.jsonl");
+        return new Restore(() =>
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+            Environment.SetEnvironmentVariable(export, null);
+        });
     }
 
     private sealed class Restore(Action action) : IDisposable
