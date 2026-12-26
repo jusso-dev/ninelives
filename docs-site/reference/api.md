@@ -24,7 +24,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `CaseChanged`, `InvalidChamberState` | `409` | Read the case or chamber again and decide anew. |
 | `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
 | `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
-| `DefenderNotConfigured`, `SamlNotConfigured` | `503` | Ask the operator. The function is switched off or not set up. |
+| `DefenderNotConfigured`, `EmailRemovalNotConfigured`, `SamlNotConfigured` | `503` | Ask the operator. The function is switched off or not set up. |
 | `UpstreamUnavailable`, `ThreatIntelUnavailable` | `502` | Repeat it later. |
 | `AuditChainCompromised` | `503` | Only from `/readyz`. See the [runbook](/getting-started/operations#the-audit-chain-is-broken). |
 | `InternalError`, `RequestFailed` | `500` | Report it with the `correlationId`, which is also in the log. |
@@ -79,12 +79,14 @@ Every endpoint is documented below along with its exact required permission, all
 
 ## Microsoft Defender XDR
 
-Hunting and blocking return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`. The options for blocking can always be read.
+Hunting and blocking return `503` (`DefenderNotConfigured`) when `Defender__Enabled=false`. The options for blocking can always be read. Removing emails returns `503` (`EmailRemovalNotConfigured`) unless `Defender__AllowEmailRemoval=true`.
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST /api/v1/cases/{caseId}/defender/hunt` | `defender:hunt` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `401`, `403`, `404`, `503` | Searches tenant telemetry and returns the case with `exposure`. Microsoft errors are reported in `exposure.errorMessage`. |
 | `POST /api/v1/cases/{caseId}/defender/emails` | `defender:hunt` | `SocAnalyst`+, `SoarAutomation` | `200 OK`, `401`, `403`, `404`, `503` | Finds the emails of the case, and others with the same malicious file or link, in all mailboxes. Changes nothing there. Returns the case with `emailCopies`: up to 500 `copies` with `matchedBy`, `isCertain`, `isInMailbox` and `location`, what was `notSearched`, and `errorMessage` when Microsoft refused. |
+| `POST /api/v1/cases/{caseId}/defender/emails/remove` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `400`, `401`, `403`, `404`, `503` | Has Defender take emails out of their mailboxes: `{ copies: [{ networkMessageId, recipient }], reason }`. Only those in `emailCopies` that are in a mailbox. Otherwise `400`, and nothing is removed. Returns the case, whose copies have `removedAtUtc`, or an `error`. |
+| `POST /api/v1/cases/{caseId}/defender/emails/return` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `400`, `401`, `403`, `404`, `503` | Has removed emails put back into the inbox, with the same body. The copies have `returnedAtUtc`. |
 | `GET /api/v1/cases/{caseId}/defender/block-options` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `401`, `403`, `404` | Lists each indicator with the action Defender would take, or the reason it is refused. |
 | `POST /api/v1/cases/{caseId}/defender/block` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `400`, `401`, `403`, `404`, `503` | Blocks `{ indicators, reason }`. Returns `400` without blocking anything if any value is refused. Check `defenderBlocks[].succeeded` for each result. |
 | `POST /api/v1/cases/{caseId}/defender/unblock` | `defender:block` | **`PlatformAdmin` only** | `200 OK`, `400`, `401`, `403`, `404`, `503` | Ends blocks of the case before their time: `{ indicators, reason }`. Returns the case, whose `defenderBlocks` have `removedAtUtc`, or an `error` when Defender did not remove one. One that another case has asked for, too, stays in Defender. |

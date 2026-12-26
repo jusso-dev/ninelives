@@ -65,7 +65,8 @@ public static partial class NineLivesEndpoints
                 SentinelConfigured: sentinelOptions.Value.Enabled,
                 TimestampUtc: DateTimeOffset.UtcNow,
                 DetonationProvider: kasmOptions.Value.Enabled ? "KasmCE" : "NekoDocker",
-                DefenderEnabled: defender.IsEnabled);
+                DefenderEnabled: defender.IsEnabled,
+                EmailRemovalEnabled: defender.CanRemoveEmails);
 
             return Results.Ok(response);
         });

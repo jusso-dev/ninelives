@@ -11,7 +11,7 @@
 1. **Workspace Quarantine & Bulk Containment (`chambers:quarantine`)**
 2. **Enterprise RBAC & Entra ID Governance Matrix (`admin:rbac_read`)**
 3. **On-Demand Sentinel DCR Audit Ledger Shipping (`admin:audit_ship`)**
-4. **Blocking Indicators in Microsoft Defender (`defender:block`)**
+4. **Blocking Indicators and Removing Emails in Microsoft Defender (`defender:block`)**
 
 ## Workspace Screenshots (`PlatformAdmin`)
 

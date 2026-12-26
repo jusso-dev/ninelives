@@ -268,6 +268,12 @@ public sealed class DefenderOptions
     public int IndicatorExpiryDays { get; set; } = 30;
 
     /// <summary>
+    /// Lets a PlatformAdmin have the copies of a malicious email taken out of the mailboxes, and put back. Needs the Graph
+    /// permission SecurityAnalyzedMessage.ReadWrite.All, which also allows to delete emails for good. NineLives never does that.
+    /// </summary>
+    public bool AllowEmailRemoval { get; set; } = false;
+
+    /// <summary>
     /// Your own domains, never blocked in addition to the built-in list of shared platforms such as microsoft.com.
     /// </summary>
     public List<string> ProtectedDomains { get; set; } = [];

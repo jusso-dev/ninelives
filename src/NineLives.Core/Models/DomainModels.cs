@@ -656,7 +656,28 @@ public sealed record EmailCopy(
     string? Location,
     IReadOnlyList<string> MatchedBy,
     bool IsCertain,
-    bool IsInMailbox);
+    bool IsInMailbox)
+{
+    /// <summary>When somebody had Defender take it out of the mailbox. It does so within minutes, and does not report back.</summary>
+    public DateTimeOffset? RemovedAtUtc { get; init; }
+
+    public string? RemovedBy { get; init; }
+
+    /// <summary>When somebody had it put back after that.</summary>
+    public DateTimeOffset? ReturnedAtUtc { get; init; }
+
+    public string? ReturnedBy { get; init; }
+
+    /// <summary>Why the last request for it was refused.</summary>
+    public string? Error { get; init; }
+
+    [JsonIgnore]
+    public bool IsRemoved => RemovedAtUtc is not null && ReturnedAtUtc is null;
+
+    /// <summary>One email can be in many mailboxes, and one mailbox can have many emails.</summary>
+    public bool Is(string? networkMessageId, string? recipient) =>
+        string.Equals(NetworkMessageId, networkMessageId, StringComparison.OrdinalIgnoreCase) && string.Equals(Recipient, recipient, StringComparison.OrdinalIgnoreCase);
+}
 
 public static class EmailMatch
 {
@@ -673,7 +694,41 @@ public sealed record EmailCopies(
     bool Truncated,
     IReadOnlyList<EmailCopy> Copies,
     string? ErrorMessage = null,
-    IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null);
+    IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null)
+{
+    /// <summary>The page of the Defender portal that shows what became of the last request to remove or return emails.</summary>
+    public string? TrackingUrl { get; init; }
+
+    /// <summary>
+    /// The result of a new search with what is known about earlier removals. An email that was removed stays in the list even
+    /// when the search no longer finds it, because it could not be put back otherwise.
+    /// </summary>
+    public EmailCopies After(EmailCopies? earlier)
+    {
+        if (earlier is null)
+        {
+            return this;
+        }
+
+        var touched = earlier.Copies.Where(c => c.RemovedAtUtc is not null).ToList();
+        return this with
+        {
+            TrackingUrl = earlier.TrackingUrl,
+            Copies =
+            [
+                .. Copies.Select(c => touched.Find(t => t.Is(c.NetworkMessageId, c.Recipient)) is { } known
+                    ? c with { RemovedAtUtc = known.RemovedAtUtc, RemovedBy = known.RemovedBy, ReturnedAtUtc = known.ReturnedAtUtc, ReturnedBy = known.ReturnedBy, Error = known.Error }
+                    : c),
+                .. touched.Where(t => t.IsRemoved && !Copies.Any(c => c.Is(t.NetworkMessageId, t.Recipient)))
+            ]
+        };
+    }
+}
+
+/// <param name="TrackingUrl">Where the Defender portal shows the progress, if it said so.</param>
+/// <param name="Error">Null when Defender accepted the request.</param>
+/// <param name="IsUnclear">True when Defender can have done it all the same, for example because its answer came too late.</param>
+public sealed record EmailMoveResult(string? TrackingUrl, string? Error, bool IsUnclear = false);
 
 /// <summary>An indicator the hunt left out. Reported so that "no matches" is not mistaken for full coverage.</summary>
 public sealed record DefenderSkippedIndicator(string DefangedValue, string Reason);

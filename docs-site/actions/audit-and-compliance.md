@@ -112,6 +112,8 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Audit** | `audit.chain.broken` | `Failed` | NineLives noticed that the ledger was changed by something else, with the reason. Recorded once for each reason until the next start. |
 | **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |
 | **Defender** | `defender.email.search` | `Success` / `Failed` | The mailboxes of the organisation were searched for the emails of a case, with the number of copies and mailboxes. |
+| **Defender** | `defender.email.remove` | `Success` / `Degraded` / `Failed` | Emails were taken out of mailboxes, with every recipient and the reason. `Degraded` means that Defender did not confirm it. |
+| **Defender** | `defender.email.return` | `Success` / `Degraded` / `Failed` | Removed emails were put back, with every recipient and the reason. |
 | **Defender** | `defender.indicator.block` | `Success` / `Partial` / `Failed` | Indicators were blocked on managed devices. |
 | **Defender** | `defender.indicator.unblock` | `Success` / `Partial` / `Failed` | Blocks were removed before their time, with the reason. |
 | **Sentinel SOAR** | `sentinel.incident.ingest` | `Success` | An incident arrived and was triaged. |

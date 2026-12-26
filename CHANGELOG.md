@@ -68,6 +68,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 ### Every copy of an email
 
 - **NineLives finds the other people who got a reported email,** and emails with the same malicious file or link, in the mailboxes of Microsoft 365. This needs Defender for Office 365 Plan 2 and no new permission. [How it searches](docs-site/integrations/defender.md#4-find-every-copy-of-an-email). It was tested with a stand-in for Microsoft and the official parser for the query, but not yet in a real tenant.
+- **A `PlatformAdmin` can have the copies removed, and put back.** [This is off](docs-site/integrations/defender.md#5-remove-the-copies) until you set `DEFENDER_EMAIL_REMOVAL=true` and grant one more permission. NineLives only asks for a removal that can be undone.
 
 ### Taking back a mistake
 

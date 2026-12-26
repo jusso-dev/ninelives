@@ -17,7 +17,8 @@ NineLives uses the same managed identity or app registration as the [Sentinel in
 | API | Permission | Used for |
 | :--- | :--- | :--- |
 | Microsoft Graph | `ThreatHunting.Read.All` | Searching Defender XDR telemetry |
-| WindowsDefenderATP | `Ti.ReadWrite.All` | Creating and removing block indicators. Omit it to keep NineLives read-only. |
+| WindowsDefenderATP | `Ti.ReadWrite.All` | Creating and removing block indicators. Omit it if NineLives must not block anything. |
+| Microsoft Graph | `SecurityAnalyzedMessage.ReadWrite.All` | Removing copies of an email from mailboxes, and putting them back. Omit it unless you [want this](#_5-remove-the-copies). |
 
 The portal cannot do this for a managed identity. These commands work for both kinds, and need a **Privileged Role Administrator**:
 
@@ -33,6 +34,8 @@ grant() {
 }
 grant 00000003-0000-0000-c000-000000000000 ThreatHunting.Read.All   # Microsoft Graph
 grant fc780465-2017-40d4-a0c5-307022471b92 Ti.ReadWrite.All         # WindowsDefenderATP
+# Only to remove emails from mailboxes:
+# grant 00000003-0000-0000-c000-000000000000 SecurityAnalyzedMessage.ReadWrite.All
 ```
 
 `WindowsDefenderATP` is only in tenants that use Defender for Endpoint. Azure can take up to a day to notice a new permission of a managed identity that is already in use.
@@ -72,7 +75,27 @@ NineLives looks for the message ID of the email, for its sender together with it
 - Emails that were never delivered to a mailbox, for example because they are in quarantine, are in the list and marked.
 - The list ends at 500 copies, with the certain ones first.
 
-## 5. Block an indicator
+## 5. Remove the copies
+
+This is **off by default**, because it changes the mailboxes of everybody. Grant `SecurityAnalyzedMessage.ReadWrite.All` and set:
+
+```dotenv
+DEFENDER_EMAIL_REMOVAL=true
+```
+
+A `PlatformAdmin` (`defender:block`) then selects copies in the list, gives a reason, reviews and confirms. NineLives selects only the certain ones beforehand. It asks Defender for a **soft delete**: the email disappears from the mailbox, and its recipient and an administrator can still restore it. NineLives never deletes an email for good.
+
+- **Put Back** next to a removed email has Defender move it to the inbox again. When you close a case as a false positive, NineLives offers this for all emails that it had removed.
+- Only emails that the last search of the case has found can be removed, never one by its name. Emails in quarantine or outside of Microsoft 365 cannot be removed.
+- Defender works on a request for some minutes and does not report back. Follow the link to its action center, or search the mailboxes again.
+- Every request is in the audit ledger as `defender.email.remove` or `defender.email.return`, with all recipients and the reason.
+- What the sender of an internal email has in the folder for sent emails stays there.
+
+::: warning This permission can do more than NineLives does
+`SecurityAnalyzedMessage.ReadWrite.All` also allows to delete emails for good, in every mailbox, and Microsoft offers no smaller one. Whoever takes over the machine of NineLives could use it. Leave it out if you would rather remove emails in the Defender portal, and use only the list. Microsoft offers this function in its global cloud, but not in those for the US government and China.
+:::
+
+## 6. Block an indicator
 
 `PlatformAdmin` only (`defender:block`). Select indicators, give a reason, then review and confirm. After a search, the form shows how many people and devices had contact with each of them, and the confirmation warns when it is many: that can be a site which your organisation needs. URLs, domains and IP addresses are blocked. For file hashes, Defender also quarantines copies it finds.
 

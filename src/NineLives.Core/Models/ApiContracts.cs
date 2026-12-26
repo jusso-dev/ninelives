@@ -51,6 +51,17 @@ public sealed record DefenderUnblockRequest(
     IReadOnlyList<string> Indicators,
     string Reason);
 
+/// <summary>One of the emails that the last search for the case has found.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record EmailCopyReference(
+    string NetworkMessageId,
+    string Recipient);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record DefenderEmailRequest(
+    IReadOnlyList<EmailCopyReference> Copies,
+    string Reason);
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InspectUrlRequest(
     string Url,
@@ -158,7 +169,8 @@ public sealed record HealthStatusResponse(
     bool SentinelConfigured,
     DateTimeOffset TimestampUtc,
     string DetonationProvider = "KasmCE",
-    bool DefenderEnabled = false);
+    bool DefenderEnabled = false,
+    bool EmailRemovalEnabled = false);
 
 public sealed record SamlStatusResponse(
     bool Enabled,

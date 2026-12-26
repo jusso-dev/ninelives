@@ -202,6 +202,7 @@ services:
       Defender__Enabled: ${DEFENDER_ENABLED:-false}
       Defender__HuntLookbackDays: ${DEFENDER_HUNT_LOOKBACK_DAYS:-30}
       Defender__IndicatorExpiryDays: ${DEFENDER_INDICATOR_EXPIRY_DAYS:-30}
+      Defender__AllowEmailRemoval: ${DEFENDER_EMAIL_REMOVAL:-false}
       Defender__ProtectedDomains__0: ${DEFENDER_PROTECTED_DOMAIN:-}
 
       # --- Storage & Tamper-Evident Audit Ledger ---

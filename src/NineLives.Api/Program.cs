@@ -166,6 +166,10 @@ builder.Services.AddHttpClient("defender", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    // Graph can answer the removal of an email with the address of a page for people, which says nothing about success
+    AllowAutoRedirect = false
 });
 
 // Core analysis & cryptography services

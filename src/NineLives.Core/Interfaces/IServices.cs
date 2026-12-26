@@ -251,6 +251,9 @@ public interface IDefenderClient
 {
     bool IsEnabled { get; }
 
+    /// <summary>Whether the deployment lets NineLives change mailboxes. It does not by default.</summary>
+    bool CanRemoveEmails { get; }
+
     /// <summary>Searches tenant telemetry for the case's indicators. Upstream failures are reported in the result.</summary>
     Task<DefenderExposure> HuntAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default);
 
@@ -259,6 +262,12 @@ public interface IDefenderClient
     /// nothing there. Upstream failures are reported in the result.
     /// </summary>
     Task<EmailCopies> FindEmailCopiesAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default);
+
+    /// <summary>
+    /// Has Defender take emails out of their mailboxes, or put them back. It never deletes them for good: their recipient and an
+    /// administrator can restore them. Upstream failures are returned.
+    /// </summary>
+    Task<EmailMoveResult> MoveEmailsAsync(InvestigationCase investigationCase, IReadOnlyList<EmailCopy> copies, bool back, string reason, string actor);
 
     /// <summary>States which of the case's indicators can be blocked, using the same rules as <see cref="BlockAsync"/>.</summary>
     DefenderBlockOptionsResponse GetBlockOptions(InvestigationCase investigationCase);
@@ -318,6 +327,18 @@ public interface IDetonationWorkflowService
 
     /// <summary>Returns null when the case does not exist.</summary>
     Task<InvestigationCase?> FindEmailCopiesAsync(string caseId, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);
+
+    /// <summary>
+    /// Has emails that the last search found removed from their mailboxes, or put back. Returns null when the case does not
+    /// exist, and throws <see cref="ArgumentException"/> without changing a mailbox when one of them is not in the list.
+    /// </summary>
+    Task<InvestigationCase?> MoveEmailCopiesAsync(
+        string caseId,
+        DefenderEmailRequest request,
+        bool back,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
 
     /// <summary>Returns null when the case does not exist.</summary>
     Task<InvestigationCase?> BlockCaseIndicatorsAsync(

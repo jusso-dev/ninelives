@@ -540,6 +540,11 @@ public sealed class SentinelIntegrationTests
         public Task<EmailCopies> FindEmailCopiesAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
+        public bool CanRemoveEmails => false;
+
+        public Task<EmailMoveResult> MoveEmailsAsync(InvestigationCase investigationCase, IReadOnlyList<EmailCopy> copies, bool back, string reason, string actor) =>
+            throw new NotSupportedException();
+
         public DefenderBlockOptionsResponse GetBlockOptions(InvestigationCase investigationCase) => throw new NotSupportedException();
 
         public Task<IReadOnlyList<DefenderIndicatorBlock>> BlockAsync(

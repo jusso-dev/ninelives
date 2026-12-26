@@ -25,6 +25,8 @@ public sealed class DefenderClient : IDefenderClient
 
     private const string GraphResource = "https://graph.microsoft.com/";
     private const string HuntingEndpoint = "https://graph.microsoft.com/v1.0/security/runHuntingQuery";
+    private const string RemediationEndpoint = "https://graph.microsoft.com/v1.0/security/collaboration/analyzedEmails/remediate";
+    private const string Portal = "security.microsoft.com";
 
     // The API lives on api.security.microsoft.com, but it still requires tokens issued for the legacy audience.
     private const string DefenderResource = "https://api.securitycenter.microsoft.com/";
@@ -54,6 +56,8 @@ public sealed class DefenderClient : IDefenderClient
     }
 
     public bool IsEnabled => _options.Enabled;
+
+    public bool CanRemoveEmails => _options is { Enabled: true, AllowEmailRemoval: true };
 
     public async Task<DefenderExposure> HuntAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default)
     {
@@ -97,6 +101,44 @@ public sealed class DefenderClient : IDefenderClient
         var (copies, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, row => ReadEmailCopy(row, emails), ct).ConfigureAwait(false);
         var truncated = copies.Count > EmailCopiesQuery.MaxRows;
         return Result([.. copies.Take(EmailCopiesQuery.MaxRows).OfType<EmailCopy>()], truncated, error);
+    }
+
+    public async Task<EmailMoveResult> MoveEmailsAsync(InvestigationCase investigationCase, IReadOnlyList<EmailCopy> copies, bool back, string reason, string actor)
+    {
+        if (!CanRemoveEmails)
+        {
+            throw new InvalidOperationException("Removing emails is turned off (Defender:AllowEmailRemoval).");
+        }
+
+        var request = new GraphRemediateRequest
+        {
+            DisplayName = $"NineLives {investigationCase.CaseId}{(back ? " (put back)" : string.Empty)}",
+            Description = $"{reason} (requested by {actor})",
+            Severity = investigationCase.Verdict == ThreatVerdict.Malicious && !back ? "high" : "medium",
+
+            // Whoever got the email and an administrator can still restore it. What is deleted for good is also lost as evidence.
+            Action = back ? "moveToInbox" : "softDelete",
+            AnalyzedEmails = [.. copies.Select(c => new GraphAnalyzedEmail { NetworkMessageId = c.NetworkMessageId, RecipientEmailAddress = c.Recipient })]
+        };
+        try
+        {
+            // Not cancellable, like a block: what has happened must be recorded
+            using var response = await SendAsync(HttpMethod.Post, GraphResource, RemediationEndpoint, JsonContent.Create(request, OrchestratorJsonContext.Default.GraphRemediateRequest), CancellationToken.None).ConfigureAwait(false);
+
+            // The address has quotation marks and brackets in it, which make it none for the usual reader of this header
+            var location = response.Headers.NonValidated.TryGetValues("Location", out var values) && Uri.TryCreate(values.ToString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.Host == Portal ? uri.AbsoluteUri : null;
+
+            // Some tenants answer with a redirect to the portal instead of "accepted"
+            var isAccepted = response.IsSuccessStatusCode || (response.StatusCode is HttpStatusCode.Found or HttpStatusCode.SeeOther && location is not null);
+            return isAccepted
+                ? new EmailMoveResult(location, null)
+                : new EmailMoveResult(null, await DescribeFailureAsync(response, "SecurityAnalyzedMessage.ReadWrite.All", CancellationToken.None).ConfigureAwait(false), IsUnclear: response.StatusCode >= HttpStatusCode.InternalServerError);
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, CancellationToken.None))
+        {
+            _logger.LogWarning(ex, "Defender did not take the request to {Action} emails of case {CaseId}.", request.Action, investigationCase.CaseId);
+            return new EmailMoveResult(null, DescribeException(ex), IsUnclear: ex is OperationCanceledException or HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded or HttpRequestError.HttpProtocolError });
+        }
     }
 
     /// <summary>Upstream failures are returned as a text for the analyst.</summary>

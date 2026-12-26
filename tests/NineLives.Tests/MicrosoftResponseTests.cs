@@ -592,6 +592,8 @@ public sealed partial class MicrosoftResponseTests
         public string HuntingResponse { get; init; } = """{"results":[]}""";
         public HttpStatusCode HuntingStatus { get; init; } = HttpStatusCode.OK;
         public Func<string, (HttpStatusCode Status, string Body)> IndicatorResponse { get; init; } = _ => (HttpStatusCode.OK, """{"id":"1"}""");
+        public Func<(HttpStatusCode Status, string? Location)> RemediationResponse { get; set; } = () => (HttpStatusCode.Accepted, null);
+        public List<string> Remediations { get; } = [];
         public HttpStatusCode DeleteStatus { get; set; } = HttpStatusCode.NoContent;
         public List<string> Deleted { get; } = [];
         public string? LastBody { get; private set; }
@@ -614,6 +616,19 @@ public sealed partial class MicrosoftResponseTests
                 return Json(HttpStatusCode.OK, $$"""{"access_token":"token-for-{{Uri.UnescapeDataString(scope)}}","expires_in":3599}""");
             }
 
+            if (request.RequestUri.AbsoluteUri == "https://graph.microsoft.com/v1.0/security/collaboration/analyzedEmails/remediate")
+            {
+                Remediations.Add(body);
+                var (accepted, location) = RemediationResponse();
+                var answer = Json(accepted, string.Empty);
+                if (location is not null)
+                {
+                    answer.Headers.TryAddWithoutValidation("Location", location);
+                }
+
+                return answer;
+            }
+
             LastBody = body;
             LastAuthorization = request.Headers.Authorization?.ToString();
             var (status, response) = request.RequestUri.AbsoluteUri switch
@@ -629,7 +644,7 @@ public sealed partial class MicrosoftResponseTests
             new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
-    private sealed class ApiFactory(FakeMicrosoft microsoft, bool defenderEnabled = true, string database = "Data Source=:memory:") : WebApplicationFactory<Program>
+    private sealed class ApiFactory(FakeMicrosoft microsoft, bool defenderEnabled = true, string database = "Data Source=:memory:", bool emailRemoval = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -641,6 +656,7 @@ public sealed partial class MicrosoftResponseTests
                 ["Kasm:DryRunMode"] = "true",
                 ["Cyberbro:Enabled"] = "false",
                 ["Defender:Enabled"] = defenderEnabled ? "true" : "false",
+                ["Defender:AllowEmailRemoval"] = emailRemoval ? "true" : "false",
                 ["Sentinel:TenantId"] = "tenant",
                 ["Sentinel:ClientId"] = "client",
                 ["Sentinel:ClientSecret"] = "secret",

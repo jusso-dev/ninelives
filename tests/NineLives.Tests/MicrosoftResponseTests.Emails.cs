@@ -167,4 +167,130 @@ public sealed partial class MicrosoftResponseTests
         var audit = await analyst.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
         Assert.Contains(audit!.Entries, e => e.Action == "defender.email.search" && e.ResourceId == caseId && e.DetailsJson.Contains("\"mailboxes\":\"2\""));
     }
+
+    private const string Center = "https://security.microsoft.com/action-center/history?filters={\"bulkId\":[\"7\"]}&tid=t";
+
+    private static Task<HttpResponseMessage> MoveAsync(HttpClient client, string caseId, string action, DefenderEmailRequest request) =>
+        client.PostAsJsonAsync($"/api/v1/cases/{caseId}/defender/emails/{action}", request, NineLivesJsonContext.Default.DefenderEmailRequest);
+
+    private static async Task<string> CreateSearchedCaseAsync(HttpClient client)
+    {
+        var caseId = await CreateCaseAsync(client, Email("<billing@sign-in.example.net>", "Your invoice"));
+        (await client.PostAsync($"/api/v1/cases/{caseId}/defender/emails", null)).EnsureSuccessStatusCode();
+        return caseId;
+    }
+
+    private static async Task<EmailCopies> CopiesOfAsync(HttpResponseMessage response) =>
+        (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.EmailCopies!;
+
+    [Fact]
+    public async Task EmailRemoval_CanBeUndoneAndIsRecorded()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message"), Row("message", recipient: "bo@contoso.com"), Row("message", recipient: "cy@contoso.com", location: "Quarantine")),
+            RemediationResponse = () => (HttpStatusCode.Accepted, Center)
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var caseId = await CreateSearchedCaseAsync(analyst);
+        var both = new DefenderEmailRequest([new("n-1", "ana@contoso.com"), new("N-1", "BO@contoso.com"), new("n-1", "ana@contoso.com")], " Confirmed phishing ");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await MoveAsync(analyst, caseId, "remove", both)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await MoveAsync(admin, "CASE-NONE", "remove", both)).StatusCode);
+        foreach (var refused in new[]
+        {
+            both with { Reason = " " }, both with { Copies = [] }, both with { Copies = null! }, both with { Copies = [both.Copies[0], null!] },
+            both with { Copies = [both.Copies[0], new("n-1", "dana@contoso.com")] }, both with { Copies = [both.Copies[0], new("n-1", "cy@contoso.com")] }
+        })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await MoveAsync(admin, caseId, "remove", refused)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await MoveAsync(admin, caseId, "return", both)).StatusCode);
+        Assert.Empty(microsoft.Remediations);
+
+        var removed = await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", both));
+        using (var sent = JsonDocument.Parse(Assert.Single(microsoft.Remediations)))
+        {
+            Assert.Equal(("softDelete", false, 2), (sent.RootElement.GetProperty("action").GetString(), sent.RootElement.GetProperty("remediateSendersCopy").GetBoolean(), sent.RootElement.GetProperty("analyzedEmails").GetArrayLength()));
+            Assert.Equal("""{"networkMessageId":"n-1","recipientEmailAddress":"ana@contoso.com"}""", sent.RootElement.GetProperty("analyzedEmails")[0].GetRawText());
+            Assert.Contains("Confirmed phishing (requested by", sent.RootElement.GetProperty("description").GetString());
+        }
+
+        Assert.Equal([true, true, false], removed.Copies.Select(c => c.IsRemoved));
+        Assert.StartsWith("https://security.microsoft.com/action-center/history?", removed.TrackingUrl);
+
+        // A later search knows what was removed, also when it does not find it again
+        var again = await CopiesOfAsync(await analyst.PostAsync($"/api/v1/cases/{caseId}/defender/emails", null));
+        Assert.Equal([true, true, false], again.Copies.Select(c => c.IsRemoved));
+
+        var returned = await CopiesOfAsync(await MoveAsync(admin, caseId, "return", both with { Copies = [both.Copies[1]] }));
+        Assert.Contains("\"action\":\"moveToInbox\"", microsoft.Remediations[1]);
+        Assert.Equal([true, false, false], returned.Copies.Select(c => c.IsRemoved));
+
+        var audit = await admin.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
+        var entry = Assert.Single(audit!.Entries, e => e.Action == "defender.email.remove");
+        Assert.Equal(("Success", true, true), (entry.Outcome, entry.DetailsJson.Contains("ana@contoso.com bo@contoso.com"), entry.DetailsJson.Contains("Confirmed phishing")));
+        Assert.Single(audit.Entries, e => e.Action == "defender.email.return");
+    }
+
+    [Theory]
+    [InlineData(true, false, "EmailRemovalNotConfigured")]
+    [InlineData(false, true, "DefenderNotConfigured")]
+    public async Task EmailRemoval_HasToBeTurnedOn(bool defenderEnabled, bool emailRemoval, string code)
+    {
+        var microsoft = new FakeMicrosoft();
+        await using var factory = new ApiFactory(microsoft, defenderEnabled, emailRemoval: emailRemoval);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+
+        using var response = await MoveAsync(admin, "CASE-1", "remove", new([new("n-1", "ana@contoso.com")], "phishing"));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains(code, await response.Content.ReadAsStringAsync());
+        var health = await admin.GetFromJsonAsync("/healthz", NineLivesJsonContext.Default.HealthStatusResponse);
+        Assert.False(health!.EmailRemovalEnabled);
+    }
+
+    /// <summary>What may be gone must stay in the list of what can be put back.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, null, "Failed", false, "SecurityAnalyzedMessage.ReadWrite.All")]
+    [InlineData(HttpStatusCode.Found, "https://login.example.net/", "Failed", false, "HTTP 302")]
+    [InlineData(HttpStatusCode.GatewayTimeout, null, "Degraded", true, "Nobody knows")]
+    [InlineData(HttpStatusCode.Found, Center, "Success", true, null)]
+    [InlineData(null, null, "Degraded", true, "Nobody knows")]
+    public async Task EmailRemoval_SaysWhatBecameOfIt(HttpStatusCode? status, string? location, string outcome, bool isRemoved, string? error)
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message")),
+            RemediationResponse = () => status is { } code ? (code, location) : throw new TaskCanceledException("too late")
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateSearchedCaseAsync(admin);
+
+        var copies = await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", new([new("n-1", "ana@contoso.com")], "phishing")));
+
+        var copy = Assert.Single(copies.Copies);
+        Assert.Equal((isRemoved, error is null), (copy.IsRemoved, copy.Error is null));
+        Assert.Contains(error ?? string.Empty, copy.Error ?? string.Empty);
+        var audit = await admin.GetFromJsonAsync("/api/v1/audit?limit=200", NineLivesJsonContext.Default.AuditQueryResponse);
+        Assert.Equal(outcome, Assert.Single(audit!.Entries, e => e.Action == "defender.email.remove").Outcome);
+    }
+
+    /// <summary>Defender keeps 30 days, and somebody can notice a mistake later.</summary>
+    [Fact]
+    public void RemovedEmail_StaysInTheListWhenASearchNoLongerFindsIt()
+    {
+        var now = DateTimeOffset.UtcNow;
+        EmailCopy Copy(string id) => new(id, "ana@contoso.com", "a@b.example", "Hi", now, "Inbox/folder", ["message"], true, true);
+        var earlier = new EmailCopies(now, "a", 30, false, [Copy("1") with { RemovedAtUtc = now, RemovedBy = "b" }, Copy("2") with { RemovedAtUtc = now, ReturnedAtUtc = now }, Copy("3")]);
+
+        var after = new EmailCopies(now, "a", 30, false, [Copy("4")]).After(earlier);
+
+        Assert.Equal(["4", "1"], after.Copies.Select(c => c.NetworkMessageId));
+        Assert.True(after.Copies[1].IsRemoved);
+    }
 }

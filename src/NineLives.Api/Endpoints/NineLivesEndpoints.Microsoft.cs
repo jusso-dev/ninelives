@@ -100,7 +100,44 @@ public static partial class NineLivesEndpoints
         });
 
         MapDefenderUnblock(app);
+        MapEmailMove(app, "/api/v1/cases/{caseId}/defender/emails/remove", back: false);
+        MapEmailMove(app, "/api/v1/cases/{caseId}/defender/emails/return", back: true);
     }
+
+    private static void MapEmailMove(WebApplication app, string path, bool back) =>
+        app.MapPost(path, async (
+            HttpContext http,
+            string caseId,
+            DefenderEmailRequest request,
+            IDefenderClient defender,
+            IDetonationWorkflowService workflow,
+            CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.DefenderBlock))
+            {
+                return errorResult!;
+            }
+
+            if (!defender.IsEnabled)
+            {
+                return DefenderDisabled();
+            }
+
+            if (!defender.CanRemoveEmails)
+            {
+                return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("EmailRemovalNotConfigured", "NineLives may not change mailboxes. Set Defender:AllowEmailRemoval and grant the application permission."));
+            }
+
+            try
+            {
+                var updated = await workflow.MoveEmailCopiesAsync(caseId, request, back, principal!, http.GetClientIp(), ct);
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
+            }
+            catch (ArgumentException ex)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
+            }
+        });
 
     private static void MapDefenderUnblock(WebApplication app) =>
         app.MapPost("/api/v1/cases/{caseId}/defender/unblock", async (

@@ -730,7 +730,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var found = await _defenderClient.FindEmailCopiesAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
         return await RecordAsync(
             caseId,
-            c => (c with { EmailCopies = found }).WithActivity(ResolveActor(principal), "Searched mailboxes for copies of the email"),
+            c => (c with { EmailCopies = found.After(c.EmailCopies) }).WithActivity(ResolveActor(principal), "Searched mailboxes for copies of the email"),
             new LedgerEntry(
                 AuditActor.From(principal, sourceIp), "defender.email.search", "InvestigationCase", caseId, found.ErrorMessage is null ? "Success" : "Failed",
                 new()
@@ -739,6 +739,90 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     ["mailboxes"] = found.Copies.Select(c => c.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count().ToString(CultureInfo.InvariantCulture),
                     ["lookbackDays"] = found.LookbackDays.ToString(CultureInfo.InvariantCulture),
                     ["error"] = found.ErrorMessage ?? string.Empty
+                })).ConfigureAwait(false);
+    }
+
+    public async Task<InvestigationCase?> MoveEmailCopiesAsync(
+        string caseId,
+        DefenderEmailRequest request,
+        bool back,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        // One removes an email while somebody else puts it back, and Defender does both in any order
+        await _blockLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await MoveEmailCopiesInTurnAsync(caseId, request, back, principal, sourceIp, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _blockLock.Release();
+        }
+    }
+
+    private async Task<InvestigationCase?> MoveEmailCopiesInTurnAsync(
+        string caseId,
+        DefenderEmailRequest request,
+        bool back,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct)
+    {
+        const int maxReasonLength = 500;
+        if (await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is not { } investigationCase)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > maxReasonLength)
+        {
+            throw new ArgumentException($"A reason of up to {maxReasonLength} characters is required to {(back ? "put emails back" : "remove emails")}.");
+        }
+
+        // Everything is checked first, so that a refused email never leaves a request half done
+        var known = investigationCase.EmailCopies?.Copies ?? [];
+        var targets = (request.Copies ?? []).Select(r => known.FirstOrDefault(c => c.Is(r?.NetworkMessageId, r?.Recipient)) switch
+        {
+            null => throw new ArgumentException($"The email '{r?.NetworkMessageId}' to '{r?.Recipient}' is not one that the search for case {caseId} has found."),
+            { IsRemoved: false } copy when back => throw new ArgumentException($"The email to '{copy.Recipient}' was not removed."),
+            { IsInMailbox: false } copy when !back => throw new ArgumentException($"The email to '{copy.Recipient}' is not in the mailbox ({copy.Location})."),
+            var copy => copy
+        }).Distinct().ToList();
+        if (targets.Count == 0)
+        {
+            throw new ArgumentException($"Name the emails to {(back ? "put back" : "remove")}.");
+        }
+
+        var (actor, reason) = (ResolveActor(principal), request.Reason.Trim());
+        var result = await _defenderClient.MoveEmailsAsync(investigationCase, targets, back, reason, actor).ConfigureAwait(false);
+        var now = DateTimeOffset.UtcNow;
+        EmailCopy Update(EmailCopy copy) => !targets.Exists(t => t.Is(copy.NetworkMessageId, copy.Recipient)) ? copy
+            : result is { Error: { } error, IsUnclear: false } ? copy with { Error = $"Could not be {(back ? "put back" : "removed")}. {error}" }
+
+            // What may be gone has to be in the list of what can be put back, and what may still be gone stays there
+            : back ? result.IsUnclear ? copy with { Error = $"Nobody knows whether it is back. {result.Error}" } : copy with { ReturnedAtUtc = now, ReturnedBy = actor, Error = null }
+            : copy with { RemovedAtUtc = now, RemovedBy = actor, ReturnedAtUtc = null, ReturnedBy = null, Error = result.IsUnclear ? $"Nobody knows whether it was removed. {result.Error}" : null };
+
+        var emails = targets.Count == 1 ? "1 email" : $"{targets.Count} emails";
+        var action = back ? "put back" : "remove";
+        var summary = result.Error is null ? (back ? $"Had {emails} put back into mailboxes" : $"Had {emails} removed from mailboxes")
+            : result.IsUnclear ? $"Asked Defender to {action} {emails}, which it did not confirm"
+            : $"Defender refused to {action} {emails}";
+        return await RecordAsync(
+            caseId,
+            c => (c.EmailCopies is not { } copies ? c : c with { EmailCopies = copies with { Copies = [.. copies.Copies.Select(Update)], TrackingUrl = result.TrackingUrl ?? copies.TrackingUrl } })
+                .WithActivity(actor, summary, reason),
+            new LedgerEntry(
+                AuditActor.From(principal, sourceIp), back ? "defender.email.return" : "defender.email.remove", "InvestigationCase", caseId, result.Error is null ? "Success" : result.IsUnclear ? "Degraded" : "Failed",
+                new()
+                {
+                    ["emails"] = targets.Count.ToString(CultureInfo.InvariantCulture),
+                    ["recipients"] = string.Join(' ', targets.Select(t => t.Recipient).Distinct(StringComparer.OrdinalIgnoreCase)),
+                    ["networkMessageIds"] = string.Join(' ', targets.Select(t => t.NetworkMessageId).Distinct(StringComparer.OrdinalIgnoreCase)),
+                    ["reason"] = reason,
+                    ["error"] = result.Error ?? string.Empty
                 })).ConfigureAwait(false);
     }
 

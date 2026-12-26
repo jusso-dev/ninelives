@@ -120,8 +120,8 @@ const rows: PermissionRow[] = [
   {
     permission: 'defender:block',
     category: 'Defender XDR',
-    description: 'Block case indicators on every device managed by Defender for Endpoint.',
-    endpoints: 'GET /api/v1/cases/{id}/defender/block-options, POST /api/v1/cases/{id}/defender/block, POST /api/v1/cases/{id}/defender/unblock',
+    description: 'Block case indicators on every device managed by Defender for Endpoint, and take copies of a malicious email out of the mailboxes.',
+    endpoints: 'GET /api/v1/cases/{id}/defender/block-options, POST /api/v1/cases/{id}/defender/block, POST /api/v1/cases/{id}/defender/unblock, POST /api/v1/cases/{id}/defender/emails/remove, POST /api/v1/cases/{id}/defender/emails/return',
     roles: ['PlatformAdmin']
   },
   {

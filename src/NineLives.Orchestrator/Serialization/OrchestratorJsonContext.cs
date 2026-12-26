@@ -440,6 +440,37 @@ public sealed class GraphHuntingQueryRequest
     public string Timespan { get; set; } = string.Empty;
 }
 
+/// <summary>POST /security/collaboration/analyzedEmails/remediate</summary>
+public sealed class GraphRemediateRequest
+{
+    [JsonPropertyName("displayName")]
+    public string DisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("severity")]
+    public string Severity { get; set; } = string.Empty;
+
+    [JsonPropertyName("action")]
+    public string Action { get; set; } = string.Empty;
+
+    [JsonPropertyName("remediateSendersCopy")]
+    public bool RemediateSendersCopy { get; set; }
+
+    [JsonPropertyName("analyzedEmails")]
+    public List<GraphAnalyzedEmail> AnalyzedEmails { get; set; } = [];
+}
+
+public sealed class GraphAnalyzedEmail
+{
+    [JsonPropertyName("networkMessageId")]
+    public string NetworkMessageId { get; set; } = string.Empty;
+
+    [JsonPropertyName("recipientEmailAddress")]
+    public string RecipientEmailAddress { get; set; } = string.Empty;
+}
+
 public sealed class DefenderIndicatorRequest
 {
     [JsonPropertyName("indicatorValue")]
@@ -529,6 +560,7 @@ public sealed class SentinelDcrAuditRecord
     WriteIndented = false)]
 [JsonSerializable(typeof(GraphHuntingQueryRequest))]
 [JsonSerializable(typeof(DefenderIndicatorRequest))]
+[JsonSerializable(typeof(GraphRemediateRequest))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(DockerEmptyObject))]
 [JsonSerializable(typeof(DockerPortBinding))]
