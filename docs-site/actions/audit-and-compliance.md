@@ -24,6 +24,7 @@ Every entry has a number, the hash of the entry before it, and a hash of its own
 - NineLives checks new entries every five minutes and all of them every 15 minutes, also when nobody looks. What it finds goes into the log and into the ledger as `audit.chain.broken`, and `/readyz` answers `503`.
 - A ledger that is replaced while NineLives runs is reported until the next start, also when the new one has a valid chain.
 - Triggers in the database that could keep entries out of the ledger are reported as well.
+- In Sentinel, the rule **Audit Hash Chain Integrity Break** compares each entry that arrives with the one before it. So it notices a ledger that was rewritten or replaced, which NineLives cannot notice after a restart.
 
 ::: warning Somebody who can write to the database can compute a new chain
 The hashes need no secret, so the chain alone does not prove that the ledger is the original one. An administrator of the host can stop NineLives, replace the ledger, and compute every hash again. **Only a copy that they cannot change shows it:** [send the ledger to Sentinel](#continuous-shipping-to-microsoft-sentinel), or write down the number and the hash of the newest entry regularly. For the same reason, the chain does not cover the cases, only what the ledger says about them.

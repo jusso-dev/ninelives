@@ -276,7 +276,7 @@ Import all six production-ready KQL queries as Microsoft Sentinel Scheduled Anal
 | :---: | :--- | :---: | :--- |
 | **1** | **SSRF & Blocked Internal Network Probe Attempts** | High | Alerts on `phishing.inspect.blocked_ssrf` events targeting RFC1918 / IMDS / loopback. |
 | **2** | **SAML 2.0 / XSW / Replay Authentication Anomalies** | High | Alerts on spikes or malformed `saml.acs.rejected` assertions and `sentinel.ingest.rejected` webhooks. |
-| **3** | **Tamper-Evident Audit Hash Chain Integrity Break** | **Critical** | Independently verifies `prev(EntryHash) == PreviousHash` across `SequenceId` in `NineLivesAudit_CL`. |
+| **3** | **Tamper-Evident Audit Hash Chain Integrity Break** | **Critical** | Independently verifies `prev(EntryHash) == PreviousHash` across `SequenceId` in `NineLivesAudit_CL`, and passes on what NineLives reports as `audit.chain.broken`. Set **Lookup data from the last** to 14 days. |
 | **4** | **High-Risk / Malicious Detonations, Quarantine & Burn Audit Trail** | Hunting | Correlates malicious cases with their `chamber.launch` and `chamber.burn` events. |
 | **5** | **Active Detonation Chamber Abuse & Orphan Detection** | Medium | Flags more than five launches by one person in 15 minutes, and chambers that were never burned. |
 | **6** | **NineLives STIX TI Correlation vs Live DNS Telemetry** | Hunting | Joins indicators published by NineLives (`ThreatIntelIndicators`) against DNS logs. |

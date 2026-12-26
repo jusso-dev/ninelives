@@ -54,9 +54,22 @@ NineLivesAudit_CL
 // Severity: Critical | MITRE ATT&CK: T1070 (Indicator Removal)
 // Verifies consecutive NineLivesAudit_CL records ordered by SequenceId to ensure
 // PreviousHash equals the prior record's EntryHash and detects sequence gaps.
+// It sees a ledger that was rewritten or replaced, once new entries of it arrive.
+// Entries that are only changed on the host stay as they were here: NineLives
+// notices those itself and reports audit.chain.broken, which this rule includes.
 // -----------------------------------------------------------------------------
+let Window = 24h;
+// After a quiet day, the first new entry still has to fit the last one from before. For this, set "Lookup data from the
+// last" of the rule to 14 days, which is the most that Sentinel allows.
+let LastBefore = NineLivesAudit_CL
+| where TimeGenerated between (ago(14d) .. ago(Window))
+| summarize arg_max(SequenceId, *);
+let Reported = NineLivesAudit_CL
+| where TimeGenerated > ago(Window) and Action == "audit.chain.broken"
+| project TimeGenerated, SequenceId, EntryId, Action, Actor, EntryHash, Reason = tostring(parse_json(DetailsJson).reason);
 NineLivesAudit_CL
-| where TimeGenerated > ago(24h)
+| where TimeGenerated > ago(Window)
+| union LastBefore
 // An interrupted upload is sent again, so identical copies are expected. A rewritten entry has a different hash and stays.
 | summarize arg_min(TimeGenerated, *) by SequenceId, EntryHash
 | sort by SequenceId asc
@@ -80,7 +93,8 @@ NineLivesAudit_CL
     ObservedPreviousHash = PreviousHash,
     EntryHash,
     HasSequenceGap,
-    HasHashMismatch;
+    HasHashMismatch
+| union Reported;
 
 // -----------------------------------------------------------------------------
 // 4. HUNTING QUERY: High-Risk / Malicious Detonations & Burn Audit Trail
