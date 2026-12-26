@@ -195,14 +195,17 @@ public sealed record CaseQueueResponse(
 /// <param name="OverADay">Those that came in more than 24 hours ago.</param>
 public sealed record CaseWorkload(string? Person, int Active, int NotStarted, int OverADay, DateTimeOffset OldestCreatedAtUtc);
 
-/// <param name="Cases">Those with the same file first, then those that share the most.</param>
+/// <param name="Cases">Those with the same file first, then those with the same email, then those that share the most.</param>
 /// <param name="Total">How many there are, also when only some of them are listed.</param>
 public sealed record RelatedCases(IReadOnlyList<RelatedCase> Cases, int Total);
 
-/// <summary>Another case with the same file, or with an indicator that says something.</summary>
+/// <summary>Another case with the same file or email, or with an indicator that says something.</summary>
 /// <param name="SharedFiles">What the first few of the same files are called in the other case.</param>
 /// <param name="SharedIndicators">The first few of the other indicators, without the hashes of those files.</param>
 /// <param name="SharedCount">How many of both there are.</param>
+/// <param name="HasSameEmail">Whether an email of the same sender with the same subject is in it. Each copy can have a link and a file of its own.</param>
+/// <param name="SamePages">The first few links to the same page with other parameters, which can be different for each reader. They do not count as shared.</param>
+/// <param name="Finding">What was found when it was closed.</param>
 public sealed record RelatedCase(
     string CaseId,
     string Title,
@@ -212,7 +215,10 @@ public sealed record RelatedCase(
     DateTimeOffset UpdatedAtUtc,
     IReadOnlyList<string> SharedFiles,
     IReadOnlyList<string> SharedIndicators,
-    int SharedCount);
+    int SharedCount,
+    bool HasSameEmail,
+    IReadOnlyList<string> SamePages,
+    string? Finding);
 
 /// <param name="Cases">Those with the same email on which nobody has worked yet.</param>
 /// <param name="Others">How many more open cases have the same title. Something is different, somebody works on it or has written something with the report.</param>

@@ -497,9 +497,9 @@ public sealed class SentinelIntegrationTests
             await File.WriteAllBytesAsync(path, file);
             using (var store = Open())
             {
-                Assert.Equal(6, (await store.FindRelatedCasesAsync("other", ["garden-club.org"], [])).Total);
+                Assert.Equal(6, (await store.FindRelatedCasesAsync("other", ["garden-club.org"], [], [], [])).Total);
                 await store.SaveCaseAsync(MaliciousCase(new ExtractedIoc(IocType.Domain, "garden-club.org", "")) with { CaseId = "CASE-8" });
-                Assert.Equal(7, (await store.FindRelatedCasesAsync("other", ["garden-club.org"], [])).Total);
+                Assert.Equal(7, (await store.FindRelatedCasesAsync("other", ["garden-club.org"], [], [], [])).Total);
             }
         }
         finally

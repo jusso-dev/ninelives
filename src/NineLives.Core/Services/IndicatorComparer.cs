@@ -21,6 +21,15 @@ public sealed class IndicatorComparer : IEqualityComparer<string>
 
     public int GetHashCode(string value) => StringComparer.OrdinalIgnoreCase.GetHashCode(value);
 
+    /// <summary>A link without what is different for each reader, such as "?for=ana". Null for anything else and for the front page of a site.</summary>
+    public static string? PageOf(string link)
+    {
+        var path = PathOf(link);
+        var end = link.IndexOfAny(['?', '#'], path);
+        var page = end < 0 ? link : link[..end];
+        return page.Length > path + 1 ? page : null;
+    }
+
     private static int PathOf(string value)
     {
         const string scheme = "://";

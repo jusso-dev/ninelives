@@ -171,8 +171,10 @@ public interface IAuditAndCaseStore
     /// <summary>The people who have signed in or worked on a case.</summary>
     Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default);
 
-    /// <summary>Other cases with one of these indicators or files, the ones with the same file and most in common first.</summary>
-    Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, CancellationToken ct = default);
+    /// <summary>Other cases with one of these indicators or files, or an email of the same sender with the same subject. The ones with the same file come first, then those with the email.</summary>
+    /// <param name="emails">Those that have a sender and a subject.</param>
+    /// <param name="pages">Links without their parameters, for cases with others.</param>
+    Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, IReadOnlyList<EmailSummary> emails, IReadOnlyList<string> pages, CancellationToken ct = default);
 
     Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default);
     Task<DetonationChamber?> GetChamberAsync(string chamberId, CancellationToken ct = default);

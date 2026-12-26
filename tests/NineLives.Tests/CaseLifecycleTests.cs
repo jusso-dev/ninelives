@@ -349,6 +349,47 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.All(related.Cases.Skip(1), c => Assert.Equal((121, 5), (c.SharedCount, c.SharedIndicators.Count)));
     }
 
+    /// <summary>Each copy of an email can have its own link and attachment, but its sender and its subject stay the same.</summary>
+    [Fact]
+    public async Task RelatedCases_HaveAnEmailOfTheSameSenderWithTheSameSubject()
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var longSubject = $"Rechnung Ä {new string('a', 800)} B";
+        async Task<string> ReceiveAsync(string from, string subject, string link) => await UploadAsync(client, "a.eml", $"From: {from}\nSubject: {subject}\nContent-Type: text/plain; charset=utf-8\n\nSee https://{link}/\n");
+        var closed = await ReceiveAsync("Anna <Anna@mail.example>", "Your PLAN", "one.example");
+        await PatchAsync(client, closed, new(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Known supplier"));
+        await ReceiveAsync("Anna <anna@mail.example>", "Something else", "two.example");
+        await ReceiveAsync("bo@mail.example", "Your plan", "three.example");
+        var longer = await ReceiveAsync("bo@mail.example", longSubject, "four.example");
+
+        var related = await GetRelatedAsync(client, await ReceiveAsync("Anna <anna@mail.example>", "Your plan", "five.example"));
+
+        var other = Assert.Single(related.Cases);
+        Assert.Equal((closed, true, 0, CaseClassification.FalsePositive, "Known supplier", 1), (other.CaseId, other.HasSameEmail, other.SharedCount, other.Classification, other.Finding, related.Total));
+        Assert.Equal(longer, Assert.Single((await GetRelatedAsync(client, await ReceiveAsync("bo@mail.example", longSubject, "six.example"))).Cases).CaseId);
+    }
+
+    /// <summary>Phishing links have a parameter for each reader, and forms on a shared platform have nothing else in common.</summary>
+    [Theory]
+    [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Ab?for=bo", true, true)]
+    [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Ab#bo", true, true)]
+    [InlineData("https://files.garden-club.org/Ab", "https://files.garden-club.org/Ab?for=bo", true, true)]
+    [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/aB?for=bo", true, false)]
+    [InlineData("https://files.garden-club.org/Ab?for=ana", "https://files.garden-club.org/Abc?for=bo", true, false)]
+    [InlineData("https://files.garden-club.org/?for=ana", "https://files.garden-club.org/?for=bo", true, false)]
+    [InlineData("https://docs.google.com/forms/d/e/1FAIpQLSdK3jX/viewform?a=ana", "https://docs.google.com/forms/d/e/1FAIpQLSdK3jX/viewform?a=bo", true, true)]
+    [InlineData("https://www.google.com/url?q=ana", "https://www.google.com/url?q=bo", false, false)]
+    public async Task RelatedCases_CanHaveALinkWithOtherParameters(string link, string otherLink, bool isRelated, bool isSamePage)
+    {
+        using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        await CreateAsync(client, "Other", otherLink);
+
+        var related = await GetRelatedAsync(client, await CreateAsync(client, "New", link));
+
+        Assert.Equal(isRelated, related.Cases.Count == 1);
+        Assert.Equal(isSamePage ? [otherLink] : [], related.Cases.SelectMany(c => c.SamePages));
+    }
+
     private static async Task<RelatedCases> GetRelatedAsync(HttpClient client, string id) =>
         (await client.GetFromJsonAsync($"/api/v1/cases/{id}/related", NineLivesJsonContext.Default.RelatedCases))!;
 

@@ -6,7 +6,7 @@ namespace NineLives.Core.Services;
 /// The emails of a case, each with the message in which somebody has reported it. That message is not one of them: it has
 /// what a colleague wrote to the security team. A case can have several, all of which can be called "user-report.eml".
 /// </summary>
-internal static class ReportedEmails
+public static class ReportedEmails
 {
     public static IReadOnlyList<(StaticArtifactAnalysisResult Email, StaticArtifactAnalysisResult? Report)> In(InvestigationCase investigationCase)
     {

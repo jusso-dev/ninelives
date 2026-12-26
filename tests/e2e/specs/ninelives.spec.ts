@@ -1474,6 +1474,14 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.uncheck('#runCyberbro');
     await page.click('#runTriageBtn');
     await expect(page.locator('#triageSummaryCard').getByTestId('seen-before')).toHaveText('Confirmed as a true positive before: Reported email: Your new plan');
+
+    // Before they close it, they see how the others were closed, and why
+    await page.locator('#triageSummaryCard').getByRole('button', { name: 'Open Case' }).click();
+    await page.getByTestId('case-close-btn').click();
+    await expect(page.getByTestId('earlier-outcomes')).toContainText('Already closed with the same file, link or email: 3 as true positive.');
+    await expect(page.getByTestId('earlier-outcomes').locator('li')).toHaveCount(1);
+    await page.locator('#caseDrawerCloseBtn').click();
+    await openWorkspace(page, 'analystFormsGrid');
     await expect(page.locator('#caseTitle')).toHaveValue('');
     await page.locator('#sampleFile').setInputFiles({ name: 'invoice.html', mimeType: 'text/html', buffer: Buffer.from(form) });
     await page.click('#analyzeArtifactBtn');

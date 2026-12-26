@@ -228,11 +228,22 @@ public static partial class NineLivesEndpoints
             // the logo below every email of a company.
             var pictures = investigationCase.ArtifactAnalyses.Where(a => a is { Verdict: ThreatVerdict.Benign, DetectedFileType: "Image" } or { SizeBytes: 0 })
                 .SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var indicators = investigationCase.ExtractedIocs.Where(ioc => indicatorPolicy.GetRefusal(ioc) is null).Select(ioc => ioc.Value).Where(value => !pictures.Contains(value)).Take(maxIndicators).ToList();
             return Results.Ok(await store.FindRelatedCasesAsync(
                 caseId,
-                [.. investigationCase.ExtractedIocs.Where(ioc => indicatorPolicy.GetRefusal(ioc) is null).Select(ioc => ioc.Value).Where(value => !pictures.Contains(value)).Take(maxIndicators)],
+                indicators,
                 [.. investigationCase.ArtifactAnalyses.Where(a => a.Sha256.Length > 0 && !pictures.Contains(a.Sha256))],
+                [.. ReportedEmails.In(investigationCase).Select(e => e.Email.Email!).Where(e => e is { From.Length: > 0, Subject.Length: > 0 })],
+                [.. indicators.Select(IndicatorComparer.PageOf).OfType<string>().Where(IsOnePage).Distinct(IndicatorComparer.Instance)],
                 ct));
+
+            // "google.com/url?q=" leads anywhere, while the path of a form or a shared document names it
+            bool IsOnePage(string page)
+            {
+                const int minPathOnPlatform = 20;
+                return Uri.TryCreate(page, UriKind.Absolute, out var uri)
+                    && (uri.AbsolutePath.Length >= minPathOnPlatform || indicatorPolicy.GetRefusal(new ExtractedIoc(IocType.Domain, uri.Host, uri.Host)) is null);
+            }
         });
 
         // For a file that should never have been uploaded, or a person who asks for it

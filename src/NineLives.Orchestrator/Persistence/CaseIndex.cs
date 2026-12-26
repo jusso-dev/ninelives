@@ -61,6 +61,9 @@ internal static class CaseIndex
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.resolution.comment'), json_extract(new.payload_json, '$.reporter.message'))) n WHERE n.value <> '';
         """;
 
+    /// <summary>How the rows above write a sender or a subject, for a search that needs all of it.</summary>
+    public static string ValueOf(string text) => $"lower(iif(length({text}) > 700, substr({text}, 1, 350) || ' … ' || substr({text}, -350), {text}))";
+
     /// <summary>
     /// How the database can have written what somebody types. It only knows the small letters of English, so a title such as
     /// "Rechnung Übersicht" is there as "rechnung Übersicht". Each word of a text with such letters is searched for by itself,

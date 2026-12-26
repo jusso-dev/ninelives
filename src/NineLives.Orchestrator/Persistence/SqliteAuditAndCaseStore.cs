@@ -1640,14 +1640,44 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return [.. cases.Select(c => c.Status != CaseStatus.Closed && counts.GetValueOrDefault(c.Title) is > 1 and var reports ? c with { OpenReportCount = reports } : c)];
     }
 
-    public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, CancellationToken ct = default)
+    public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, IReadOnlyList<EmailSummary> emails, IReadOnlyList<string> pages, CancellationToken ct = default)
     {
         const int maxMatches = 100_000;
         const int maxCases = 20;
         const int maxShared = 5;
-        if (indicators.Count + files.Count == 0)
+        const int samePage = 100;
+        if (indicators.Count + files.Count + emails.Count + pages.Count == 0)
         {
             return new RelatedCases([], 0);
+        }
+
+        // One person sends many emails, and many people send one with the subject "Invoice", so only both together say something
+        var matching = $"""
+            SELECT case_id, kind, value, shown FROM case_values
+            WHERE case_id <> $case_id
+              AND ((kind = {CaseIndex.Indicator} AND value IN (SELECT value FROM json_each($indicators)))
+                OR (kind = {CaseIndex.File} AND value IN (SELECT value FROM json_each($hashes))))
+            UNION ALL
+            SELECT s.case_id, s.kind, s.value, s.shown
+            FROM json_each($emails) e
+            JOIN case_values s ON s.value = {CaseIndex.ValueOf("json_extract(e.value, '$[0]')")} AND s.kind = {CaseIndex.Sender}
+            WHERE s.case_id <> $case_id
+              AND EXISTS (SELECT 1 FROM case_values t WHERE t.case_id = s.case_id AND t.kind = {CaseIndex.Subject} AND t.value = {CaseIndex.ValueOf("json_extract(e.value, '$[1]')")})
+            UNION ALL
+            SELECT v.case_id, {samePage}, v.value, v.shown
+            FROM json_each($pages) p
+            JOIN case_values v ON v.value >= p.value AND v.value < p.value || char(1114111)
+            WHERE v.case_id <> $case_id AND v.kind = {CaseIndex.Indicator}
+              AND substr(v.value, length(p.value) + 1, 1) IN ('', '?', '#')
+              AND v.value NOT IN (SELECT value FROM json_each($indicators))
+            """;
+        void AddParameters(SqliteCommand command)
+        {
+            command.Parameters.AddWithValue("$case_id", caseId);
+            command.Parameters.AddWithValue("$indicators", AsJson(indicators));
+            command.Parameters.AddWithValue("$hashes", AsJson(files.Select(f => f.Sha256)));
+            command.Parameters.AddWithValue("$pages", AsJson(pages));
+            command.Parameters.AddWithValue("$emails", $"[{string.Join(',', emails.Select(e => JsonSerializer.Serialize([e.From!, e.Subject!], OrchestratorJsonContext.Default.ListString)).Distinct())}]");
         }
 
         static string AsJson(IEnumerable<string> values) => JsonSerializer.Serialize(values.Select(v => v.ToLowerInvariant()).Distinct().ToList(), OrchestratorJsonContext.Default.ListString);
@@ -1656,20 +1686,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = $"""
             SELECT v.case_id, v.kind, v.value, v.shown, c.updated_at_utc
-            FROM case_values v JOIN cases c ON c.case_id = v.case_id
-            WHERE v.case_id <> $case_id
-              AND ((v.kind = {CaseIndex.Indicator} AND v.value IN (SELECT value FROM json_each($indicators)))
-                OR (v.kind = {CaseIndex.File} AND v.value IN (SELECT value FROM json_each($hashes))))
+            FROM ({matching}) v JOIN cases c ON c.case_id = v.case_id
             ORDER BY v.kind DESC, c.updated_at_utc DESC LIMIT {maxMatches};
             """;
-        cmd.Parameters.AddWithValue("$case_id", caseId);
-        cmd.Parameters.AddWithValue("$indicators", AsJson(indicators));
-        cmd.Parameters.AddWithValue("$hashes", AsJson(files.Select(f => f.Sha256)));
+        AddParameters(cmd);
 
         var known = indicators.ToHashSet(IndicatorComparer.Instance);
+        var knownPages = pages.ToHashSet(IndicatorComparer.Instance);
         var matches = 0;
         var hashesOf = files.ToLookup(f => f.Sha256, StringComparer.OrdinalIgnoreCase);
-        var shared = new Dictionary<string, (string UpdatedAt, List<string> Files, List<string> Indicators, HashSet<string> Hashes)>(StringComparer.Ordinal);
+        var shared = new Dictionary<string, (string UpdatedAt, List<string> Files, List<string> Indicators, List<string> Pages, HashSet<string> Hashes)>(StringComparer.Ordinal);
+        var sameEmail = new HashSet<string>(StringComparer.Ordinal);
         await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -1678,10 +1705,22 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 var (id, value, shown) = (reader.GetString(0), reader.GetString(2), reader.GetString(3));
                 if (!shared.TryGetValue(id, out var other))
                 {
-                    shared[id] = other = (reader.GetString(4), [], [], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    shared[id] = other = (reader.GetString(4), [], [], [], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                 }
 
-                if (reader.GetInt32(1) == CaseIndex.File)
+                var link = shown.Length > 0 ? shown : value;
+                if (reader.GetInt32(1) == samePage)
+                {
+                    if (IndicatorComparer.PageOf(link) is { } page && knownPages.Contains(page))
+                    {
+                        other.Pages.Add(link);
+                    }
+                }
+                else if (reader.GetInt32(1) == CaseIndex.Sender)
+                {
+                    sameEmail.Add(id);
+                }
+                else if (reader.GetInt32(1) == CaseIndex.File)
                 {
                     other.Files.Add(shown);
                     other.Hashes.UnionWith(hashesOf[value].SelectMany(f => new[] { f.Sha256, f.Sha1, f.Md5 }));
@@ -1694,14 +1733,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
         }
 
-        var ranked = shared.Where(s => s.Value.Files.Count + s.Value.Indicators.Count > 0)
-            .OrderByDescending(s => s.Value.Files.Count > 0).ThenByDescending(s => s.Value.Files.Count + s.Value.Indicators.Count).ThenByDescending(s => s.Value.UpdatedAt, StringComparer.Ordinal).ToList();
+        var ranked = shared.Where(s => s.Value.Files.Count + s.Value.Indicators.Count + s.Value.Pages.Count > 0 || sameEmail.Contains(s.Key))
+            .OrderByDescending(s => s.Value.Files.Count > 0).ThenByDescending(s => sameEmail.Contains(s.Key)).ThenByDescending(s => s.Value.Files.Count + s.Value.Indicators.Count + s.Value.Pages.Count).ThenByDescending(s => s.Value.UpdatedAt, StringComparer.Ordinal).ToList();
         var cases = new List<RelatedCase>();
         foreach (var (id, other) in ranked.Take(maxCases))
         {
             await using var details = connection.CreateCommand();
             details.CommandText = """
-                SELECT json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'), verdict, updated_at_utc
+                SELECT json_extract(payload_json, '$.title'), json_extract(payload_json, '$.status'), json_extract(payload_json, '$.resolution.classification'), verdict, updated_at_utc, json_extract(payload_json, '$.resolution.comment')
                 FROM cases WHERE case_id = $case_id;
                 """;
             details.Parameters.AddWithValue("$case_id", id);
@@ -1711,7 +1750,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 cases.Add(new RelatedCase(
                     id, reader.GetString(0), Enum.Parse<CaseStatus>(reader.GetString(1)), reader.IsDBNull(2) ? null : Enum.Parse<CaseClassification>(reader.GetString(2)),
                     Enum.Parse<ThreatVerdict>(reader.GetString(3)), DateTimeOffset.ParseExact(reader.GetString(4), "O", CultureInfo.InvariantCulture),
-                    [.. other.Files.Take(maxShared)], [.. other.Indicators.OrderBy(i => i.Contains("://", StringComparison.Ordinal) ? 0 : 1).Take(maxShared)], other.Files.Count + other.Indicators.Count));
+                    [.. other.Files.Take(maxShared)], [.. other.Indicators.OrderBy(i => i.Contains("://", StringComparison.Ordinal) ? 0 : 1).Take(maxShared)], other.Files.Count + other.Indicators.Count,
+                    sameEmail.Contains(id), [.. other.Pages.Take(maxShared)], reader.IsDBNull(5) ? null : reader.GetString(5)));
             }
         }
 
@@ -1721,15 +1761,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         async Task<int> CountCasesAsync()
         {
             await using var count = connection.CreateCommand();
-            count.CommandText = $"""
-                SELECT COUNT(DISTINCT case_id) FROM case_values
-                WHERE case_id <> $case_id
-                  AND ((kind = {CaseIndex.Indicator} AND value IN (SELECT value FROM json_each($indicators)))
-                    OR (kind = {CaseIndex.File} AND value IN (SELECT value FROM json_each($hashes))));
-                """;
-            count.Parameters.AddWithValue("$case_id", caseId);
-            count.Parameters.AddWithValue("$indicators", AsJson(indicators));
-            count.Parameters.AddWithValue("$hashes", AsJson(files.Select(f => f.Sha256)));
+            count.CommandText = $"SELECT COUNT(DISTINCT case_id) FROM ({matching});";
+            AddParameters(count);
             return Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
         }
     }
