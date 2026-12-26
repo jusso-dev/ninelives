@@ -74,6 +74,7 @@ NineLives looks for the message ID of the email, for its sender together with it
 - An email with a forged address of your own organisation is not searched for by sender and subject, because that would find the real emails, too.
 - Emails that were never delivered to a mailbox, for example because they are in quarantine, are in the list and marked.
 - The list ends at 500 copies, with the certain ones first.
+- The [report](/actions/investigation-cases) and the comment in Sentinel say how many certain copies there were and how many were removed.
 
 ## 5. Remove the copies
 

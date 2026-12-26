@@ -42,6 +42,7 @@ public static class CaseReport
         WriteEmails(page, investigationCase);
         WriteExplanation(page, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
+        WriteCopies(page, investigationCase.EmailCopies);
         WriteMeasures(page, investigationCase);
         WriteEvidence(page, investigationCase);
         WriteTimeline(page, investigationCase);
@@ -159,6 +160,28 @@ public static class CaseReport
         }
     }
 
+    private static void WriteCopies(StringBuilder page, EmailCopies? copies)
+    {
+        if (copies is null)
+        {
+            return;
+        }
+
+        Heading(page, "Who got the email");
+        Paragraph(page, $"{copies.Summarise()} Searched on {Time(copies.SearchedAtUtc)}.");
+        var delivered = copies.Delivered().ToList();
+        if (delivered.Count > 0)
+        {
+            WriteTable(page, ["Mailbox", "Subject", "Received", "Now"], delivered.Select(c => (IReadOnlyList<string?>)
+            [
+                c.Recipient, c.Subject, c.ReceivedAtUtc is { } received ? Time(received) : null,
+                c.IsRemoved ? $"Removed on {Time(c.RemovedAtUtc!.Value)} by {c.RemovedBy}{(c.Error is null ? string.Empty : ", which Defender did not confirm")}"
+                : c.ReturnedAtUtc is { } returned ? $"Put back on {Time(returned)} by {c.ReturnedBy}"
+                : c.Location ?? "In the mailbox"
+            ]).ToList(), "sightings");
+        }
+    }
+
     private static void WriteMeasures(StringBuilder page, InvestigationCase c)
     {
         var measures = new List<string>();
@@ -166,6 +189,11 @@ public static class CaseReport
             !b.Succeeded ? $"{CaseExplainer.Defang(b.Value)} could not be blocked in Microsoft Defender."
             : b.RemovedAtUtc is { } removed ? $"{CaseExplainer.Defang(b.Value)} was blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} to {Time(removed)}."
             : $"{CaseExplainer.Defang(b.Value)} is blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}, by {b.RequestedBy}."));
+        if (c.EmailCopies?.Copies.Where(e => e.IsRemoved).ToList() is { Count: > 0 } removedEmails)
+        {
+            measures.Add($"{removedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(removedEmails.Count == 1 ? "email was" : "emails were")} taken out of the mailboxes, last on {Time(removedEmails.Max(e => e.RemovedAtUtc!.Value))}. {(removedEmails.Count == 1 ? "It" : "They")} can be restored.");
+        }
+
         if (c.SentinelSync is { } sync)
         {
             if (sync.CommentedAtUtc is { } commented)

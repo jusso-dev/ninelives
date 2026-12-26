@@ -613,6 +613,13 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine();
         }
 
+        if (investigationCase.EmailCopies is { } copies)
+        {
+            sb.AppendLine("#### Copies of the Email (Defender for Office 365)");
+            sb.AppendLine($"- {SanitizeMarkdownCell(copies.Summarise())}");
+            sb.AppendLine();
+        }
+
         // Active detonation chambers. Link to the portal, not the session: a Kasm session URL carries a bearer
         // token, and incident comments are readable by everyone with access to the Sentinel workspace.
         var activeChambers = investigationCase.Chambers

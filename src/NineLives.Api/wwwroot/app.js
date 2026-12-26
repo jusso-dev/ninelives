@@ -1748,7 +1748,7 @@
         isRemovedEmail(copy) ? `Removed ${formatUtcTimestamp(copy.removedAtUtc)} by ${copy.removedBy}`
           : copy.isInMailbox ? copy.location || "Location unknown"
           : `${copy.location}, not in the mailbox`));
-      if (copy.receivedAtUtc) mailbox.appendChild(createCellNote(formatUtcTimestamp(copy.receivedAtUtc)));
+      if (copy.receivedAtUtc) mailbox.appendChild(createCellNote(`Received ${formatUtcTimestamp(copy.receivedAtUtc)}`));
 
       const email = row.insertCell();
       email.textContent = copy.subject || "(no subject)";

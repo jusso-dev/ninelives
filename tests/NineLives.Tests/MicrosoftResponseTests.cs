@@ -519,12 +519,14 @@ public sealed partial class MicrosoftResponseTests
         var target = NewCase() with
         {
             Exposure = new DefenderExposure(DateTimeOffset.UtcNow, "a", 30, 1, 1, Truncated: true,
-                [new DefenderSighting("Link clicked", "PC`[x](http://evil)", "ana@contoso.com", "i", 2, null, DateTimeOffset.UtcNow)])
+                [new DefenderSighting("Link clicked", "PC`[x](http://evil)", "ana@contoso.com", "i", 2, null, DateTimeOffset.UtcNow)]),
+            EmailCopies = new EmailCopies(DateTimeOffset.UtcNow, "a", 30, Truncated: true, [new("n", "ana@contoso.com", "a@b.example", "Hi", null, null, ["message"], true, true)])
         };
 
         var markdown = SentinelSoarClient.BuildIncidentCommentMarkdown(target, "https://soar.example.net");
 
         Assert.Contains("at least 1 device(s)", markdown);
+        Assert.Contains("- At least 1 copy in 1 mailbox in the last 30 days. None was removed with NineLives.", markdown);
         Assert.Contains("ana@contoso.com", markdown);
         Assert.DoesNotContain("[x](http://evil)", markdown);
     }

@@ -699,6 +699,29 @@ public sealed record EmailCopies(
     /// <summary>The page of the Defender portal that shows what became of the last request to remove or return emails.</summary>
     public string? TrackingUrl { get; init; }
 
+    /// <summary>The certain copies that a mailbox has or had. Everything else was stopped before, or only looks similar.</summary>
+    public IEnumerable<EmailCopy> Delivered() => Copies.Where(c => c.IsCertain && (c.IsInMailbox || c.RemovedAtUtc is not null));
+
+    /// <summary>For people who do not see the list.</summary>
+    public string Summarise()
+    {
+        var delivered = Delivered().ToList();
+        if (ErrorMessage is not null)
+        {
+            return $"The mailboxes could not be searched. {ErrorMessage}";
+        }
+
+        if (delivered.Count == 0)
+        {
+            return $"No certain copy was found in a mailbox in the last {LookbackDays} days.";
+        }
+
+        var mailboxes = delivered.Select(c => c.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var removed = delivered.Count(c => c.IsRemoved);
+        return $"{(Truncated ? "At least " : string.Empty)}{delivered.Count} {(delivered.Count == 1 ? "copy" : "copies")} in {mailboxes} {(mailboxes == 1 ? "mailbox" : "mailboxes")} in the last {LookbackDays} days. " +
+               (removed == 0 ? "None was removed with NineLives." : removed == delivered.Count ? "NineLives had all of them removed." : $"NineLives had {removed} of them removed.");
+    }
+
     /// <summary>
     /// The result of a new search with what is known about earlier removals. An email that was removed stays in the list even
     /// when the search no longer finds it, because it could not be put back otherwise.

@@ -96,6 +96,32 @@ public sealed class CaseReportTests
         Assert.DoesNotContain("Who had contact</h2>\n<p>According", open);
     }
 
+    /// <summary>What only looks similar can be anything, and what was stopped before a mailbox needs nobody's attention.</summary>
+    [Fact]
+    public void Report_SaysWhoGotTheEmailAndWhatBecameOfIt()
+    {
+        static EmailCopy Copy(string recipient, bool isCertain = true, bool isInMailbox = true) => new("n", recipient, "a@b.example", "Your <b>invoice</b>", Created, "Inbox/folder", ["message"], isCertain, isInMailbox);
+        var report = Write(NewCase() with
+        {
+            EmailCopies = new EmailCopies(Created.AddHours(3), "bo@contoso.com", 30, false,
+            [
+                Copy("ana@contoso.com") with { RemovedAtUtc = Created.AddHours(1), RemovedBy = "root@contoso.com" },
+                Copy("cy@contoso.com") with { RemovedAtUtc = Created.AddHours(1), RemovedBy = "root@contoso.com", ReturnedAtUtc = Created.AddHours(2), ReturnedBy = "eve@contoso.com" },
+                Copy("dan@contoso.com"), Copy("similar@contoso.com", isCertain: false), Copy("stopped@contoso.com", isInMailbox: false)
+            ])
+        });
+
+        Assert.All(
+            [
+                "3 copies in 3 mailboxes in the last 30 days. NineLives had 1 of them removed. Searched on 2026-12-01 11:00", "Removed on 2026-12-01 09:00 by root@contoso.com",
+                "Put back on 2026-12-01 10:00 by eve@contoso.com", "Your &lt;b&gt;invoice", "1 email was taken out of the mailboxes, last on 2026-12-01 09:00. It can be restored."
+            ],
+            text => Assert.Contains(text, report, StringComparison.Ordinal));
+        Assert.DoesNotContain("similar@contoso.com", report);
+        Assert.DoesNotContain("stopped@contoso.com", report);
+        Assert.DoesNotContain("Who got the email", Write(NewCase()));
+    }
+
     /// <summary>The one that was reported is what matters, and its reader wants to know who has reported it.</summary>
     [Fact]
     public void Report_ShowsEveryEmailAndWhoReportedIt()

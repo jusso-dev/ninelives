@@ -133,6 +133,11 @@ public static partial class CaseExplainer
             gaps.Add($"Defender: {error}");
         }
 
+        if (investigationCase.EmailCopies?.ErrorMessage is { } mailboxError)
+        {
+            gaps.Add($"Other mailboxes: {mailboxError}");
+        }
+
         return gaps;
     }
 
