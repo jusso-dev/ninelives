@@ -1316,7 +1316,7 @@
     const email = ((report && emails.find((artifact) => artifact.containedIn === report.fileName)) || emails[0])?.email;
     if (email) {
       section.appendChild(createParagraph(
-        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${describeSenderChecks(email).toLowerCase()}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (the sender is not confirmed)"}.` : ""}`, "cell-sub"));
+        `From ${email.from || "an unnamed sender"}, replies go to ${email.replyTo || "the sender"}. Sender checks: ${describeSenderChecks(email).toLowerCase()}.${report && email !== report.email ? ` Reported by ${report.email.from || "somebody"}${report.email.isFromColleague ? "" : " (unverified sender)"}.` : ""}`, "cell-sub"));
     }
 
     if (gaps.length) {
@@ -1333,6 +1333,18 @@
   }
 
   /** What a colleague left for whoever goes on with the case. */
+  function buildReporterMessage(caseData) {
+    const reporter = caseData.reporter;
+    if (!reporter?.message) return [];
+    const section = createDrawerSection("Message of the reporter");
+    section.dataset.testid = "reporter-message";
+    section.append(
+      createParagraph(defangText(reporter.message), "response-notice response-notice-warn activity-comment"),
+      createParagraph(`${reporter.name}${reporter.isConfirmed ? "" : " (unverified sender)"}`, "cell-sub")
+    );
+    return [section];
+  }
+
   function buildLatestNote(caseData) {
     const entry = [...(caseData.activity || [])].reverse().find((e) => e.comment);
     if (!entry || caseData.status === "Closed") return [];
@@ -2486,7 +2498,7 @@
       }
 
       metaSection.appendChild(actionBar);
-      body.append(...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildVerdictSection(caseData), buildRelatedSection(caseData));
+      body.append(...buildReporterMessage(caseData), ...buildLatestNote(caseData), ...buildCaseWorkSections(caseData), buildVerdictSection(caseData), buildRelatedSection(caseData));
 
       const techniques = caseData.attackTechniques || [];
       if (techniques.length > 0) {
@@ -3293,9 +3305,10 @@
         evt.stopPropagation();
         openCaseDrawer(c.caseId);
       });
-      const idText = createFacts(c.caseId, sourceLabel(c.source), c.openReportCount && `${c.openReportCount} open reports`);
+      const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}` : sourceLabel(c.source), c.openReportCount && `${c.openReportCount} open reports`);
       idText.classList.add("cell-sub", "queue-id");
       titleTd.append(titleText, idText);
+      if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c));
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
@@ -3412,6 +3425,18 @@
     return applyCaseFilters();
   }
 
+  /** "Omar Haddad <omar@contoso.com>" is one person, whose name is enough in a list. */
+  const nameOf = (sender) => sender.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || sender;
+
+  /** Somebody who has entered a password writes it here, and that cannot wait until someone opens the case. */
+  function createReporterMessage(c) {
+    const line = document.createElement("span");
+    line.className = "reporter-message";
+    const words = defangText(c.reporterMessage).replace(/\s+/g, " ");
+    line.textContent = `“${words.length > 110 ? `${words.slice(0, 110)}…` : words}”`;
+    return line;
+  }
+
   function createCaseRow(c) {
     const button = document.createElement("button");
     button.type = "button";
@@ -3425,6 +3450,7 @@
     const facts = createFacts(`${c.severity || "Medium"} severity`, formatMinute(c.createdAtUtc), c.openReportCount && `${c.openReportCount} open reports`);
     facts.classList.add("cell-sub");
     text.append(title, facts);
+    if (c.reporterMessage) text.appendChild(createReporterMessage(c));
     button.append(text, renderVerdictBadge(c.verdict), renderRiskScore(c.riskScore, c.verdict));
     return button;
   }
@@ -3470,8 +3496,9 @@
     const shown = 6;
     const queue = (assignedTo) => apiFetch(`/api/v1/cases/queue?${new URLSearchParams({ status: "active", assignedTo, sort: "urgent", limit: "50" })}`);
 
-    // Many people report the same email, and it is one thing to look at
-    const oneOfEach = (cases) => cases.filter((c, i) => !c.openReportCount || cases.findIndex((other) => other.title === c.title) === i).slice(0, shown);
+    // Many people report the same email, and it is one thing to look at. Somebody who has written something is another.
+    const isLikeOthers = (c) => c.openReportCount && !c.reporterMessage;
+    const oneOfEach = (cases) => cases.filter((c, i) => !isLikeOthers(c) || cases.findIndex((other) => isLikeOthers(other) && other.title === c.title) === i).slice(0, shown);
     if (!hasPerm("cases:read")) return true;
     try {
       const [open, mine] = await Promise.all([queue("none"), queue("me")]);

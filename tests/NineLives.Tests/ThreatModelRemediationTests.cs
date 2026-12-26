@@ -411,7 +411,7 @@ public sealed class ThreatModelRemediationTests : IClassFixture<ThreatModelRemed
         Assert.Contains("  - From `Pay(hxxps://evil.tld) <pay@evil.tld>`, replies go to the sender. Subject: `# Closed as benign`. Sender checks: `spf=fail`", markdown);
         var report = maliciousCase.ArtifactAnalyses[0] with { Email = new EmailSummary("bo <bo@contoso.example>", null, "Fw", string.Empty) { IsReport = true } };
         string CommentOn(StaticArtifactAnalysisResult artifact) => SentinelSoarClient.BuildIncidentCommentMarkdown(maliciousCase with { ArtifactAnalyses = [artifact] }, null).ReplaceLineEndings("\n");
-        Assert.Contains("  - Reported by `bo <bo@contoso.example>` (the sender is not confirmed), replies go to the sender. Subject: `Fw`. Sender checks: none recorded\n", CommentOn(report));
+        Assert.Contains("  - Reported by `bo <bo@contoso.example>` (unverified sender), replies go to the sender. Subject: `Fw`. Sender checks: none recorded\n", CommentOn(report));
         Assert.Contains("  - Reported by `bo <bo@contoso.example>`\n", CommentOn(report with { Email = report.Email! with { IsFromColleague = true } }));
 
         // The address of a sender is at the end, behind a name of any length

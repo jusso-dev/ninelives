@@ -70,6 +70,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Each entry of the menu is a workspace of its own,** instead of a place on one long page. The addresses in older Sentinel comments still work. "Back" closes a case, and a view with its filters can be sent to a colleague.
 - **The overview starts with your own cases,** then those that nobody has taken. Several reports of the same email are one row.
 - **A case names its assignee, severity and status at the top.** A score of an unknown case is a dash, because "0/100" read as safe.
+- **What somebody writes with a report is shown in the queue** and at the top of the case. "I have entered my password!" was only under Activity before. The CSV has the reporter and the message, too.
 - **Access control is a table** with a row for each permission and a column for each role.
 - **New logo, larger text and fewer words.** Some buttons have new names: *Check File* was *Analyse Artefact*, *Create Case* was *Run Triage*, *Verify Ledger* was *Verify Chain*, and **Sign Out** is behind your address at the top right.
 

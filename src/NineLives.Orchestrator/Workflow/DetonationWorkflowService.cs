@@ -1194,7 +1194,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var now = DateTimeOffset.UtcNow;
         var sampleCase = WithEvidence(new InvestigationCase(
             CaseId: GenerateCaseId(now),
-            Title: (original ?? analysisResult).Email is { } email ? SameEmail.TitleOf(email, safeFileName) : $"Malware Artifact Triage: {safeFileName}",
+            Title: (original ?? analysisResult).Email is { } email ? SameEmail.TitleOf(email, safeFileName) : $"Suspicious file: {safeFileName}",
             Source: UploadSource,
             SentinelIncidentId: null,
             SentinelIncidentNumber: null,
@@ -1214,8 +1214,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ArtifactAnalyses: [],
             CyberbroReport: null,
             Chambers: []), artifacts, inspections, cyberbroReport);
-        var reporter = StaticArtifactAnalyzer.FindReporter(analysisResult) is { } person ? $"Reported by {person}" : null;
-        sampleCase = reporter is null ? sampleCase : sampleCase.WithActivity(actor, reporter);
+        var reporter = StaticArtifactAnalyzer.FindReporter(analysisResult);
+        sampleCase = reporter is null ? sampleCase : (sampleCase with { Reporter = reporter }).WithActivity(actor, StaticArtifactAnalyzer.Describe(reporter));
 
         // Whoever asks about a file wants to know about its links and what others know about it as well
         if (sampleCase.Verdict != analysisResult.Verdict)
@@ -1251,8 +1251,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
         else if ((updatedCase = await _store.UpdateCaseAsync(
             targetCaseId,
-            c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]) }, artifacts, inspections, cyberbroReport)
-                .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {reporter}")}"),
+            c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]), Reporter = c.Reporter ?? reporter }, artifacts, inspections, cyberbroReport)
+                .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {StaticArtifactAnalyzer.Describe(reporter)}")}"),
             _ => entry,
             ct).ConfigureAwait(false)) is null)
         {

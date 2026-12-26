@@ -176,14 +176,14 @@ public static partial class NineLivesEndpoints
             string?[] headings =
             [
                 "Case", "Title", "Source", "Sentinel incident", "Severity", "Status", "Verdict", "Risk score", "Classification", "Assigned to", "Created by",
-                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note"
+                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note", "Reported by", "Message of the reporter"
             ];
             return Results.File(
                 CsvTable.Write(found.Cases.Select(c => (IReadOnlyList<string?>)
                 [
                     c.CaseId, c.Title, c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
                     c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
-                    c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote
+                    c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote, c.ReportedBy, c.ReporterMessage
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");

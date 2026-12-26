@@ -136,6 +136,12 @@ public sealed record CaseSummary(
     /// <summary>The newest note of a person, shortened.</summary>
     public string? LastNote { get; init; }
 
+    /// <summary>Who has reported the email, as the report says.</summary>
+    public string? ReportedBy { get; init; }
+
+    /// <summary>What they have written with it, shortened. Somebody can have entered a password.</summary>
+    public string? ReporterMessage { get; init; }
+
     /// <summary>The indicator, or the sender of an email, that the search found, exactly or as a part of it.</summary>
     public string? MatchedIndicator { get; init; }
 

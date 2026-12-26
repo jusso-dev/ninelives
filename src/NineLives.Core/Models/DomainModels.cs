@@ -525,6 +525,9 @@ public sealed record InvestigationCase(
     IReadOnlyList<CaseActivity>? Activity = null,
     DateTimeOffset? TriagedAtUtc = null)
 {
+    /// <summary>Who has sent the email in as a report. Null for a case that came in another way.</summary>
+    public CaseReporter? Reporter { get; init; }
+
     /// <summary>Where else in the organisation the emails of the case are. Null until somebody has searched.</summary>
     public EmailCopies? EmailCopies { get; init; }
 
@@ -569,6 +572,11 @@ public sealed record InvestigationCase(
             : [.. Chambers, chamber]
     };
 }
+
+/// <param name="Name">What the report says about its sender.</param>
+/// <param name="IsConfirmed">True when the receiving server found that it comes from the organisation. Anyone can write a name.</param>
+/// <param name="Message">What they have written with it, for example that they have entered their password. Null when a program wrote all of it.</param>
+public sealed record CaseReporter(string Name, bool IsConfirmed, string? Message);
 
 /// <summary>What Sentinel already has for a case, so a retry completes the write-back instead of repeating it.</summary>
 /// <param name="IndicatorsExpireAtUtc">When the first of the published indicators expires and all may be published again.</param>

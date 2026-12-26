@@ -1286,7 +1286,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.resolution.closedAtUtc'),
                        json_extract(payload_json, '$.resolution.closedBy'),
                        json_extract(payload_json, '$.resolution.verdict'),
-                       json_extract(payload_json, '$.triagedAtUtc')
+                       json_extract(payload_json, '$.triagedAtUtc'),
+                       json_extract(payload_json, '$.reporter.name'),
+                       substr(json_extract(payload_json, '$.reporter.message'), 1, {MaxNoteInQueue})
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1318,7 +1320,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     ClosedAtUtc = reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
                     ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19),
                     VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20)),
-                    TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)
+                    TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                    ReportedBy = reader.IsDBNull(22) ? null : reader.GetString(22),
+                    ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23)
                 });
             }
         }

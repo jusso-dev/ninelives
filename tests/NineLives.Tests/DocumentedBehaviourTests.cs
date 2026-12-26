@@ -387,9 +387,9 @@ public sealed class DocumentedBehaviourTests
     /// see what was reported and by whom.
     /// </summary>
     [Theory]
-    [InlineData("3|0ffdb402-ec03-42c8-5d32-08d4f37bb517|203.0.113.5|hr@garden-club.org|(Plan)", "Ana <ana@contoso.example>", "mixed", "See below", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed): \u201CSee below\u201D")]
-    [InlineData("Look at this", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed): \u201CLook at this\u201D")]
-    [InlineData("Fwd: Your plan", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (the sender is not confirmed)")]
+    [InlineData("3|0ffdb402-ec03-42c8-5d32-08d4f37bb517|203.0.113.5|hr@garden-club.org|(Plan)", "Ana <ana@contoso.example>", "mixed", "See below", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (unverified sender): \u201CSee below\u201D")]
+    [InlineData("Look at this", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (unverified sender): \u201CLook at this\u201D")]
+    [InlineData("Fwd: Your plan", "Ana <ana@contoso.example>", "mixed", "", "Reported email: Your plan", "Reported by Ana <ana@contoso.example> (unverified sender)")]
     [InlineData("Your invoice", "Bo <bo@contoso.example>", "mixed", "Please pay the invoice. The old email is attached.", "Reported email: Your invoice", null)]
     [InlineData("Undeliverable: Your plan", "Postmaster <postmaster@contoso.example>", "mixed", "", "Reported email: Undeliverable: Your plan", null)]
     [InlineData("Undeliverable: Your plan", "Mail <noreply@mta.example.net>", "report; report-type=delivery-status", "", "Reported email: Undeliverable: Your plan", null)]
@@ -425,10 +425,17 @@ public sealed class DocumentedBehaviourTests
 
         Assert.Equal(4, new[] { first, second, written, later }.Select(c => c.CaseId).Distinct().Count());
         Assert.Equal(ThreatVerdict.Malicious, later.Verdict);
-        Assert.Equal((second.CaseId, "Bo <Bo@contoso.example> (the sender is not confirmed)", 1, 2), (Assert.Single(found.Cases).CaseId, found.Cases[0].Reporter, found.Cases[0].ActivityCount, found.Others));
+        Assert.Equal((second.CaseId, "Bo <Bo@contoso.example> (unverified sender)", 1, 2), (Assert.Single(found.Cases).CaseId, found.Cases[0].Reporter, found.Cases[0].ActivityCount, found.Others));
         Assert.EndsWith("\u201CI have entered my password!\u201D", Assert.Single(written.Activity!).Summary, StringComparison.Ordinal);
         Assert.Equal(2, (await SameEmailAsync(analyst, written.CaseId)).Cases.Count);
-        Assert.All((await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery())).Cases, c => Assert.Equal(4, c.OpenReportCount));
+        var queue = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery())).Cases;
+        Assert.All(queue, c => Assert.Equal(4, c.OpenReportCount));
+
+        // The queue and the table for a spreadsheet show what somebody wrote with the report, without opening the case
+        Assert.Equal(new CaseReporter("Di <Di@contoso.example>", IsConfirmed: false, "I have entered my password!"), written.Reporter);
+        Assert.Equal(("Di <Di@contoso.example>", "I have entered my password!"), queue.Where(c => c.CaseId == written.CaseId).Select(c => (c.ReportedBy, c.ReporterMessage)).Single());
+        Assert.Null(queue.Single(c => c.CaseId == first.CaseId).ReporterMessage);
+        Assert.Contains(",Di <Di@contoso.example>,I have entered my password!", await analyst.GetStringAsync("/api/v1/cases/export.csv"), StringComparison.Ordinal);
 
         // "What happened to the email that I reported?"
         async Task<IEnumerable<string>> FindAsync(string text) => (await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery { Search = text })).Cases.Select(c => c.CaseId);
@@ -556,7 +563,7 @@ public sealed class DocumentedBehaviourTests
 
         var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
 
-        Assert.Equal(("Your plan", "Ana <ana@contoso.com>"), (StaticArtifactAnalyzer.FindReportedEmail(result)?.Email?.Subject, StaticArtifactAnalyzer.FindReporter(result)));
+        Assert.Equal(("Your plan", "Ana <ana@contoso.com>"), (StaticArtifactAnalyzer.FindReportedEmail(result)?.Email?.Subject, StaticArtifactAnalyzer.FindReporter(result)?.Name));
         Assert.Equal((true, null), (result.Email!.IsFromColleague, StaticArtifactAnalyzer.FindReportedEmail(result)!.Email!.IsFromColleague));
         Assert.Equal(["hr@garden-club.org", "garden-club.org"], result.CarvedIocs.Where(i => i.Type is IocType.Email or IocType.Domain).Select(i => i.Value));
     }

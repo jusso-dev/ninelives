@@ -419,10 +419,10 @@ public sealed partial class StaticArtifactAnalyzer
     /// </summary>
     public static StaticArtifactAnalysisResult? FindReportedEmail(StaticArtifactAnalysisResult result) => result is { Email.IsReport: true, Attachments: [{ Email: not null } original] } ? original : null;
 
-    public const string NotConfirmed = " (the sender is not confirmed)";
+    public const string NotConfirmed = " (unverified sender)";
 
     /// <summary>Who has reported it, or null when this is no report. Anyone can write to a mailbox, and with any name.</summary>
-    public static string? FindReporter(StaticArtifactAnalysisResult result)
+    public static CaseReporter? FindReporter(StaticArtifactAnalysisResult result)
     {
         const int maxLength = 200;
         const int maxText = 500;
@@ -431,10 +431,17 @@ public sealed partial class StaticArtifactAnalyzer
             return null;
         }
 
-        // Some write that they have entered their password, and that must not be a detail of the evidence
         var (from, text) = (result.Email!.From, WordsOfReporter(result.Email, FindReportedEmail(result)!.Email!));
-        return $"{ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)])}{(result.Email.IsFromColleague is true ? string.Empty : NotConfirmed)}" +
-               $"{(text is not { Length: > 0 } ? string.Empty : $": \u201C{(text.Length > maxText ? $"{text[..maxText]}…" : text)}\u201D")}";
+        return new CaseReporter(
+            ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)]),
+            result.Email.IsFromColleague is true,
+            text is not { Length: > 0 } ? null : text.Length > maxText ? $"{text[..maxText]}…" : text);
+    }
+
+    public static string Describe(CaseReporter reporter)
+    {
+        ArgumentNullException.ThrowIfNull(reporter);
+        return $"Reported by {reporter.Name}{(reporter.IsConfirmed ? string.Empty : NotConfirmed)}{(reporter.Message is null ? string.Empty : $": \u201C{reporter.Message}\u201D")}";
     }
 
     /// <summary>What somebody has written with a report, in its subject or below it. Null when a program has made all of it.</summary>
@@ -567,7 +574,7 @@ public sealed partial class StaticArtifactAnalyzer
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-001", "Email_Sender_Forged", "High",
-                "The receiving server found that the message does not come from the domain it names.", [domain, .. results.Where(r => r.EndsWith("=fail", StringComparison.Ordinal))]);
+                "The sender's domain failed authentication.", [domain, .. results.Where(r => r.EndsWith("=fail", StringComparison.Ordinal))]);
         }
         else if (!results.Contains("dkim=pass") && !results.Contains("dmarc=pass") && (results.Contains("spf=fail") || results.Contains("spf=softfail")))
         {
@@ -678,7 +685,7 @@ public sealed partial class StaticArtifactAnalyzer
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-003", "Email_Link_Shows_Another_Site", namesKnownSite ? "High" : "Medium",
-                "The text of a link names one site and the link opens another. Newsletters do this to count clicks.",
+                "The link text shows one site but opens another. Newsletters do this to count clicks.",
                 deceptive.Distinct(StringComparer.Ordinal).Take(5).ToList());
         }
     }

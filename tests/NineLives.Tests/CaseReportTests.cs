@@ -28,7 +28,7 @@ public sealed class CaseReportTests
                 "A picture could not be read, so a link may have been missed. (2 times)",
                 "Threat intelligence: no answer from AbuseIPDB.",
                 "Threat intelligence: 1 indicator not looked up.",
-                "1 of 3 links not opened.",
+                "1 of 3 links were not opened.",
                 "1 link did not answer, so the page itself was not seen.",
                 "hxxps://a[.]example/: It leads to another page. This was not followed.",
                 "Defender: Microsoft did not answer."
@@ -132,7 +132,7 @@ public sealed class CaseReportTests
         var written = Write(NewCase() with { ArtifactAnalyses = [Email("r.eml", null, "question"), Email("o.eml", "r.eml", "original")] });
 
         Assert.Contains("<h2>The email</h2>\n<dl>\n<dt>From</dt><dd>original@contoso.com</dd>", reported);
-        Assert.Contains("<dt>Reported by</dt><dd>report@contoso.com (the sender is not confirmed)</dd>", reported);
+        Assert.Contains("<dt>Reported by</dt><dd>report@contoso.com (unverified sender)</dd>", reported);
         Assert.DoesNotContain("Another email", reported);
         Assert.Contains("<h2>The email</h2>\n<dl>\n<dt>From</dt><dd>question@contoso.com</dd>", written);
         Assert.Contains("<h2>Another email, in r.eml</h2>\n<dl>\n<dt>From</dt><dd>original@contoso.com</dd>", written);

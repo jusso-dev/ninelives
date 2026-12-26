@@ -900,6 +900,13 @@ body:has(.auth-shell:not(.hidden)) {
   white-space: nowrap;
 }
 
+.reporter-message {
+  display: block;
+  color: var(--color-warn);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .case-row:hover strong {
   text-decoration: underline;
 }

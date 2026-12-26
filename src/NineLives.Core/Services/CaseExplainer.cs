@@ -92,7 +92,7 @@ public static partial class CaseExplainer
         switch (investigationCase.CyberbroReport)
         {
             case null:
-                gaps.Add("Threat intelligence was not asked.");
+                gaps.Add("Threat intelligence was not queried.");
                 break;
             case { Completed: false } report:
                 gaps.Add($"Threat intelligence: {report.ErrorMessage ?? "the lookup did not finish."}");
@@ -117,7 +117,7 @@ public static partial class CaseExplainer
         var links = investigationCase.ExtractedIocs.Count(i => i.Type == IocType.Url);
         if (links > inspections.Count)
         {
-            gaps.Add($"{links - inspections.Count} of {Count(links, "link")} not opened.");
+            gaps.Add(links == 1 ? "The link was not opened." : inspections.Count == 0 ? $"None of the {links} links was opened." : $"{links - inspections.Count} of {links} links were not opened.");
         }
 
         if (inspections.Count(i => i.HttpStatusCode == 0) is > 0 and var unreachable)

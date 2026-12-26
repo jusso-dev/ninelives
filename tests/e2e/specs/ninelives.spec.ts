@@ -1285,7 +1285,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const card = page.locator('#sampleSummaryCard');
     await expect(card).toContainText('Reported email: Your account is limited with 1 attachment');
     await expect(card).toContainText('Malicious');
-    await expect(card).toContainText('the message does not come from the domain it names');
+    await expect(card).toContainText("The sender's domain failed authentication");
     await card.getByRole('button', { name: 'Open Case' }).click();
 
     // The verdict, the reasons and what was left out come first
@@ -1294,7 +1294,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const reasons = page.getByTestId('verdict-reasons');
     await expect(reasons.locator('li').first()).toContainText('High');
     await expect(reasons).toContainText('www.paypal.com opens paypal-login.invalid');
-    await expect(page.getByTestId('verdict-gaps')).toContainText('Threat intelligence was not asked.');
+    await expect(page.getByTestId('verdict-gaps')).toContainText('Threat intelligence was not queried.');
     await expect(page.getByTestId('verdict-gaps')).toContainText('1 link did not answer');
 
     await drawer.getByTestId('drawer-tab-evidence').click();
@@ -1335,6 +1335,14 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('3 open reports');
+    // The overview has one row for all who only reported it, and one for whoever wrote something
+    await openWorkspace(page, 'overviewView');
+    await expect(page.getByTestId('attention-list').locator('li', { hasText: 'Your new plan' })).toHaveCount(2);
+    await expect(page.getByTestId('attention-list')).toContainText('“I have entered my password!”');
+    await openWorkspace(page, 'casesCard');
+
+    // What somebody writes with a report can be urgent, so it is not hidden in the case
+    await expect(rows.filter({ hasText: 'Reported by bo' })).toContainText('“I have entered my password!”');
     await page.fill('#caseFilter', 'Ana <');
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Contains ana <ana@contoso[.]com>');
@@ -1342,7 +1350,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(rows).toHaveCount(3);
     await openWorkspace(page, 'analystFormsGrid');
     await card.getByRole('button', { name: 'Open Case' }).click();
-    await expect(reasons).toContainText('From hr@garden-club.invalid, replies go to the sender. Sender checks: none recorded. Reported by bo <bo@contoso.com> (the sender is not confirmed).');
+    await expect(page.getByTestId('reporter-message')).toContainText('I have entered my password!');
+    await expect(reasons).toContainText('From hr@garden-club.invalid, replies go to the sender. Sender checks: none recorded. Reported by bo <bo@contoso.com> (unverified sender).');
     await drawer.getByTestId('drawer-tab-activity').click();
     await expect(page.getByTestId('case-activity')).toContainText('I have entered my password!');
     await drawer.getByTestId('drawer-tab-overview').click();
@@ -1461,12 +1470,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'casesCard');
     await page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn').click();
     const drawer = page.locator('#caseDetailDrawer');
-    await expect(drawer).toContainText('1 of 1 link not opened.');
+    await expect(drawer).toContainText('The link was not opened.');
 
     // A check updates the view around a form that is being filled in, and does not get in the way of saving it
     await drawer.locator('input[name="assignee"]').fill('night.shift@contoso.com');
     await drawer.getByTestId('ioc-row').getByRole('button', { name: 'Inspect' }).click();
-    await expect(drawer.getByTestId('verdict-reasons')).not.toContainText('link not opened');
+    await expect(drawer.getByTestId('verdict-reasons')).not.toContainText('The link was not opened');
     await expect(drawer.locator('input[name="assignee"]')).toHaveValue('night.shift@contoso.com');
     await page.getByTestId('case-save-btn').dblclick();
 
@@ -1489,7 +1498,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#toastRegion')).toContainText('Cyberbro CTI integration is disabled.');
     await page.getByTestId('drawer-tab-overview').click();
     await expect(drawer).toContainText('Threat intelligence: Cyberbro CTI integration is disabled.');
-    await expect(drawer).not.toContainText('link not opened');
+    await expect(drawer).not.toContainText('The link was not opened');
     await page.getByTestId('drawer-tab-activity').click();
     await expect(drawer).toContainText('Inspected hxxp://127[.]0[.]0[.]1/admin');
     await expect(drawer).toContainText('the lookup did not finish');
