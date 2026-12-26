@@ -488,6 +488,29 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((12, 4), (await CountAsync(analyst), await CountAsync(script)));
     }
 
+    /// <summary>A script with a wrong key must not look like an outage to the reverse proxy or to the monitoring.</summary>
+    [Fact]
+    public async Task ProbesAndMetrics_AreNotStoppedByWhatOthersAsk()
+    {
+        const string token = "a-token-only-for-the-tests-0123456789abcdef";
+        using var factory = new ApiFactory(("Security:RateLimitRequestsPerMinute", "4"), ("Security:MetricsToken", token));
+        using var unknown = factory.CreateClient();
+        var answers = new List<HttpStatusCode>();
+        for (var i = 0; i < 6; i++)
+        {
+            using var response = await unknown.GetAsync("/api/v1/rbac/me");
+            answers.Add(response.StatusCode);
+        }
+
+        using var healthy = await unknown.GetAsync("/healthz");
+        using var ready = await unknown.GetAsync("/readyz");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/metrics") { Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) } };
+        using var metrics = await unknown.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, answers[^1]);
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK], new[] { healthy.StatusCode, ready.StatusCode, metrics.StatusCode });
+    }
+
     /// <summary>All tabs of a browser share one session. A page that still shows another name must not act with it.</summary>
     [Theory]
     [InlineData("socanalyst%40corp.local", HttpStatusCode.OK)]

@@ -71,7 +71,10 @@
 	# Health probe endpoint (used by external load balancers / uptime monitors since
 	# the chiseled .NET 11 Native AOT container intentionally ships without curl/wget)
 	handle /healthz {
-		reverse_proxy ninelives-api:8080
+		reverse_proxy ninelives-api:8080 {
+			lb_try_duration 10s
+			lb_try_interval 250ms
+		}
 	}
 
 	# SAML 2.0 Service Provider endpoints (Metadata, ACS, SLO, Login)
@@ -80,6 +83,8 @@
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-Host {host}
 			header_up X-Real-IP {remote_host}
+			lb_try_duration 10s
+			lb_try_interval 250ms
 		}
 	}
 

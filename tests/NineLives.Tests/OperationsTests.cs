@@ -646,6 +646,59 @@ public sealed class OperationsTests : IDisposable
         Assert.True(restored.IsSessionRevoked("leaver"));
     }
 
+    /// <summary>The database is replaced by then, so the rest has to happen: otherwise a copied cookie works again, and nobody is told.</summary>
+    [Fact]
+    public async Task Restore_WhenTheExportCannotBeSetAside_StillEndsSessionsAndSaysWhatHappened()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            return; // There is no folder in which this user may not write
+        }
+
+        var (live, backup) = (Database("readonly-export"), Database("readonly-export-backup"));
+        var folder = _directory.CreateSubdirectory("collector");
+        var export = Path.Combine(folder.FullName, "audit.jsonl");
+        await File.WriteAllTextAsync(export, "{\"sequenceId\":9}\n");
+        using (UseLiveDatabase(live, export))
+        {
+            using (var store = OpenStore(live))
+            {
+                await AppendAsync(store, 2);
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+                await store.RevokeSessionAsync("leaver", DateTimeOffset.UtcNow.AddHours(8));
+            }
+
+            File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+            }
+            finally
+            {
+                File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        using var restored = OpenStore(live);
+        Assert.Equal("platform.restore", (await restored.GetAuditEntriesAsync(1))[0].Action);
+        Assert.True(restored.IsSessionRevoked("leaver"));
+    }
+
+    [Fact]
+    public async Task Restore_IntoAFolderThatDoesNotExist_SaysSo()
+    {
+        var backup = Database("nowhere-backup");
+        using (var store = OpenStore(backup))
+        {
+            await AppendAsync(store, 1);
+        }
+
+        using (UseLiveDatabase(Path.Combine(_directory.FullName, "no-such-folder", "live.db")))
+        {
+            Assert.Equal(1, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+    }
+
     [Fact]
     public async Task BackupsToTheStandardOutput_CanOverlap()
     {
@@ -964,11 +1017,11 @@ public sealed class OperationsTests : IDisposable
     }
 
     /// <summary>The commands find the database the way the container does, through the environment.</summary>
-    private static IDisposable UseLiveDatabase(string path)
+    private static IDisposable UseLiveDatabase(string path, string? exportPath = null)
     {
         const string variable = "Storage__SqliteConnectionString", export = "Storage__AuditLogExportPath";
         Environment.SetEnvironmentVariable(variable, $"Data Source={path};Cache=Shared");
-        Environment.SetEnvironmentVariable(export, $"{path}.jsonl");
+        Environment.SetEnvironmentVariable(export, exportPath ?? $"{path}.jsonl");
         return new Restore(() =>
         {
             Environment.SetEnvironmentVariable(variable, null);

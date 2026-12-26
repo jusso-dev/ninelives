@@ -2126,6 +2126,7 @@ tbody tr.is-open {
 }
 
 .error-text {
+  flex-basis: 100%;
   margin: 0;
   color: var(--color-danger);
   font-size: var(--text-sm);

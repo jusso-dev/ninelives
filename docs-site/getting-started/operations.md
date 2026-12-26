@@ -182,7 +182,7 @@ docker compose run --rm -T --no-deps ninelives-api --restore - < /srv/backups/ni
   docker compose up -d --no-build
 ```
 
-NineLives refuses a damaged backup, one whose ledger was changed, and a restore while it is running. Nothing changes then. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server.
+NineLives refuses a damaged backup, one whose ledger was changed, and a restore while it is running. Nothing changes then, and `docker compose start ninelives-api` starts it again as it was. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server.
 
 What was there before stays in the volume, with the time in its name: the database as `ninelives.db.before-restore-…`, and the copy for log collectors as `audit.jsonl.before-restore-…`. Both have cases or notes in them, so [delete them](#files-that-stay-in-the-volume) when you are sure that you do not need them.
 

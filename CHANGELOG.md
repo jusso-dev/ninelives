@@ -100,7 +100,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Signing in with a second account in another tab** no longer lets the first tab act with it, while it still shows the first name. It says so and loads again.
 - **Three times as many requests a minute for people who are signed in,** because each open tab asks for new lists by itself. API keys and unknown callers keep `SECURITY_RATE_LIMIT_RPM`.
 - **A list that moves while you click** asks you to look again, and the keyboard stays on its case.
-- **A case says who has answered the reporter.** Choose **Note as Answered** below the drafted reply after you have sent it.
+- **A case says who has answered the reporter.** Choose **Mark as Answered** below the drafted reply after you have sent it.
 - **Several cases can be closed at once with one finding,** for example the newsletters of a morning. The form says which of them are malicious or have a reporter who waits for an answer. Cases of colleagues, and those that somebody has changed in the meantime, stay open. `POST /api/v1/cases/close` does the same for scripts.
 - **Several cases can be assigned at once.** Select them in the queue and name a colleague. A case that somebody has taken in the meantime stays with them. `POST /api/v1/cases/assign` does the same for playbooks.
 - **A case leads to its entries in the audit ledger, and its report lists them,** with number, time, person, action and the beginning of the hash. In the ledger, a change of a case says what it was, for example "Closed as true positive".

@@ -38,8 +38,10 @@
   const sourceLabel = (source) => SOURCE_LABELS[source] || source || "Entered by hand";
   // The server puts it in front of the subject. In a list, the subject is what differs, so the words are next to the ID.
   const REPORTED = "Reported email: ";
-  const titleOf = (title) => (title?.startsWith(REPORTED) ? title.slice(REPORTED.length) || title : title);
-  const originOf = (c) => (c.title?.startsWith(REPORTED) ? "Reported email" : sourceLabel(c.source));
+  // A person can write the same words into the title of a case, and those stay
+  const isReported = (title, source = "SampleUpload") => source === "SampleUpload" && Boolean(title?.startsWith(REPORTED));
+  const titleOf = (title, source) => (isReported(title, source) ? title.slice(REPORTED.length) || title : title);
+  const originOf = (c) => (isReported(c.title, c.source) ? "Reported email" : sourceLabel(c.source));
   const browserName = (profile) => (profile === "TorBrowser" ? "Tor Browser" : profile);
 
   /** What happened, for people. The ledger itself shows the exact name, which searches and rules in Sentinel use. */
@@ -1005,8 +1007,7 @@
   /** In the words and the place of the console, and not in a bubble of the browser that is gone after a moment. */
   document.addEventListener("invalid", (evt) => {
     const control = evt.target;
-    const field = control.closest(".field");
-    if (!field) return;
+    const field = control.closest(".field") || control.parentElement;
     evt.preventDefault();
     let error = field.querySelector(".error-text");
     if (!error) {
@@ -1014,9 +1015,10 @@
       field.appendChild(error);
       control.setAttribute("aria-invalid", "true");
       control.setAttribute("aria-describedby", [control.getAttribute("aria-describedby"), error.id].filter(Boolean).join(" "));
-      const settle = () => {
-        if (!control.validity.valid) return;
+      const settle = (evt) => {
+        if (evt?.type === "input" && !control.validity.valid) return;
         control.removeEventListener("input", settle);
+        control.form?.removeEventListener("reset", settle);
         control.removeAttribute("aria-invalid");
         const others = control.getAttribute("aria-describedby").split(" ").filter((id) => id !== error.id).join(" ");
         if (others) control.setAttribute("aria-describedby", others);
@@ -1024,9 +1026,12 @@
         error.remove();
       };
       control.addEventListener("input", settle);
+      control.form?.addEventListener("reset", settle);
     }
     const name = field.querySelector(".field-label")?.firstChild.textContent.trim().toLowerCase();
-    error.textContent = !control.validity.valueMissing ? control.validationMessage
+    const { rangeUnderflow, rangeOverflow, badInput, valueMissing } = control.validity;
+    error.textContent = rangeUnderflow || rangeOverflow || badInput ? `Enter a number from ${control.min} to ${control.max}.`
+      : !valueMissing ? control.validationMessage
       : control.type === "file" ? "Choose a file."
         : control.tagName === "SELECT" ? `Choose a ${name}.` : "Fill in this field.";
     if (control.form?.querySelector(":invalid:not(fieldset)") === control) control.focus();
@@ -2784,7 +2789,7 @@
     body.replaceChildren();
 
     el("caseDrawerMeta").replaceChildren(createFacts(caseData.caseId, originOf(caseData)));
-    setText("caseDrawerTitle", titleOf(caseData.title) || caseData.caseId);
+    setText("caseDrawerTitle", titleOf(caseData.title, caseData.source) || caseData.caseId);
     renderCaseDrawerVerdict(caseData);
     renderCaseDrawerTabs(caseData);
 
@@ -3008,7 +3013,7 @@
     wasCaseChanged = false;
     activeDrawerCase = { caseId };
     el("caseDrawerMeta").replaceChildren(createFacts(caseId, outline && originOf(outline)));
-    setText("caseDrawerTitle", titleOf(outline?.title) || caseId);
+    setText("caseDrawerTitle", titleOf(outline?.title, outline?.source) || caseId);
     renderCaseDrawerVerdict(outline);
     el("caseDrawerTabs")?.replaceChildren();
     el("caseDrawerBody")?.replaceChildren(createParagraph("Loading the case…"));
@@ -3063,8 +3068,9 @@
     ].filter((a) => a.allowed);
 
     const caseItems = cachedCases.map((c) => ({
-      label: titleOf(c.title),
+      label: titleOf(c.title, c.source),
       note: c.caseId,
+      words: c.title,
       sub: c.verdict,
       run: () => openCaseDrawer(c.caseId)
     }));
@@ -3077,7 +3083,7 @@
 
     const addGroup = (title, items, limit = Infinity, always = []) => {
       const matched = q
-        ? items.filter((it) => `${it.label} ${it.note || ""} ${it.sub || ""}`.toLowerCase().includes(q))
+        ? items.filter((it) => `${it.label} ${it.words || ""} ${it.note || ""} ${it.sub || ""}`.toLowerCase().includes(q))
         : items;
       const shown = [...matched.slice(0, limit), ...always];
       if (shown.length) groups.push({ title, items: shown });
@@ -3845,7 +3851,7 @@
     box.type = "checkbox";
     box.checked = selectedCases.has(c.caseId);
     box.dataset.selects = c.caseId;
-    box.setAttribute("aria-label", `Select ${titleOf(c.title)}`);
+    box.setAttribute("aria-label", `Select ${titleOf(c.title, c.source)}`);
     box.addEventListener("change", () => {
       if (box.checked) selectedCases.set(c.caseId, c);
       else selectedCases.delete(c.caseId);
@@ -3933,9 +3939,9 @@
 
   /** Each title once, because a wave of the same email has many cases with it. */
   function nameCases(cases) {
-    const titles = [...new Set(cases.map((c) => titleOf(c.title)))];
+    const titles = [...new Set(cases.map((c) => titleOf(c.title, c.source)))];
     const named = titles.slice(0, 3).map((title) => {
-      const count = cases.filter((c) => titleOf(c.title) === title).length;
+      const count = cases.filter((c) => titleOf(c.title, c.source) === title).length;
       return count > 1 ? `${title} (${count} cases)` : title;
     });
     return `${named.join(", ")}${titles.length > 3 ? ` and ${titles.length - 3} more` : ""}`;
@@ -4135,8 +4141,8 @@
       titleText.className = "row-link title-clamp";
       titleText.dataset.testid = "inspect-case-btn";
       titleText.dataset.caseId = c.caseId;
-      titleText.textContent = titleOf(c.title);
-      titleText.title = titleOf(c.title);
+      titleText.textContent = titleOf(c.title, c.source);
+      titleText.title = titleOf(c.title, c.source);
       titleText.addEventListener("click", (evt) => {
         evt.stopPropagation();
         openCaseDrawer(c.caseId);
@@ -4382,8 +4388,8 @@
     const text = document.createElement("span");
     text.className = "case-row-text";
     const title = document.createElement("strong");
-    title.textContent = titleOf(c.title);
-    title.title = titleOf(c.title);
+    title.textContent = titleOf(c.title, c.source);
+    title.title = titleOf(c.title, c.source);
     const facts = createFacts(`${c.severity || "Medium"} severity`, originOf(c), formatMinute(c.createdAtUtc), c.openReportCount && `${c.openReportCount} open reports`);
     facts.classList.add("cell-sub");
     text.append(title, facts);
@@ -5426,6 +5432,7 @@
     if (activeDrawerCase) closeCaseDrawer();
     scrollToSection("sampleCard");
     el("sampleFile").files = files;
+    el("sampleFile").dispatchEvent(new Event("input"));
     el("analyzeArtifactBtn").focus({ preventScroll: true });
     showToast(`${files[0].name} is chosen. Check File starts the check.`);
   });
@@ -5436,9 +5443,10 @@
   });
 
   // A field that is out of sight must not stop the form
-  el("launchNeko").addEventListener("change", (evt) => {
-    if (!evt.target.checked && !el("chamberTtl").validity.valid) el("chamberTtl").value = "15";
-  });
+  const settleChamberTime = () => {
+    if (!el("launchNeko").checked && !el("chamberTtl").validity.valid) el("chamberTtl").value = "15";
+  };
+  el("launchNeko").addEventListener("change", settleChamberTime);
 
   el("cyberbroHistoryBtn")?.addEventListener("click", () => openLivePreview("/history"));
 
@@ -5503,6 +5511,7 @@
         el("runPhishing").checked = false;
         el("runCyberbro").checked = cyberbroEnabled;
         el("launchNeko").checked = false;
+        settleChamberTime();
         el("caseForm").requestSubmit();
         NEW_CASE_FIELDS.forEach((id, i) => { el(id).value = begun[0][i]; });
         options.forEach((id, i) => { el(id).checked = begun[1][i]; });
@@ -5661,13 +5670,16 @@
       if (key.startsWith(draftPrefix())) window.sessionStorage.removeItem(key);
     }
     let providerUrl;
+    let problem = "";
     try {
       providerUrl = (await apiFetch("/api/v1/auth/logout", { method: "POST" }))?.identityProviderLogoutUrl;
-    } catch {
-      // Proceed to clear local UI state even if session already expired
+    } catch (err) {
+      // A session that has ended already is fine. One that could not be ended is something that a person has to know.
+      if (err.status !== 401) problem = err.message;
     } finally {
       applyUnauthenticatedView(false);
       await loadAuthStatus();
+      if (problem) setText("authError", problem);
       if (/^https?:\/\//i.test(providerUrl || "")) {
         el("providerSignOutLink").href = providerUrl;
         setVisible("providerSignOut", true);
@@ -5772,7 +5784,7 @@
       // The case also has the inspected links and the attachments' indicators
       const opened = await apiFetch(`/api/v1/cases/${encodeURIComponent(result.caseId)}`);
       renderCaseSummary("sampleSummaryCard", opened, result.email
-        ? `${titleOf(opened.title)}${(result.attachments || []).length ? ` with ${pluralise(result.attachments.length, "attachment")}` : ""}`
+        ? `${titleOf(opened.title, opened.source)}${(result.attachments || []).length ? ` with ${pluralise(result.attachments.length, "attachment")}` : ""}`
         : `${result.detectedFileType}, ${formatBytes(result.sizeBytes)}`);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("sampleOutputPanel", true);

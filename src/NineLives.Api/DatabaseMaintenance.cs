@@ -175,22 +175,31 @@ internal static class DatabaseMaintenance
             details["restoredNewestEntry"] = await DescribeNewestEntryAsync(ConnectionString(candidate));
             await CopyAsync(ConnectionString(candidate), live);
 
-            // The file for log collectors has entries that the ledger lacks now. With those that follow, its numbers would
-            // start again in the middle, which looks like a changed ledger.
-            var export = Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath;
-            if (!string.IsNullOrWhiteSpace(export) && File.Exists(export))
-            {
-                File.Move(export, $"{export}{asideSuffix}");
-                Console.Error.WriteLine($"{export} was kept as {export}{asideSuffix}, and a new one begins.");
-            }
-
-            // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
-            await RecordAsync("platform.restore", details, export);
+            // From here on the backup is in use, so each step has to happen whatever becomes of the others
             if (previous is null || !await KeepEndedSessionsAsync(live, previous))
             {
                 Console.Error.WriteLine($"{(previous is null ? "There was no database here before, so nobody knows which sessions were ended since the backup." : "The sessions that were ended since the backup could not be read.")} Whoever was signed out since then may still be signed in: set a new SECURITY_SESSION_ENCRYPTION_KEY_BASE64, after which everybody has to sign in again.");
             }
 
+            // The file for log collectors has entries that the ledger lacks now. With those that follow, its numbers would
+            // start again in the middle, which looks like a changed ledger.
+            var export = Configuration()["Storage:AuditLogExportPath"] ?? new StorageOptions().AuditLogExportPath;
+            if (!string.IsNullOrWhiteSpace(export) && File.Exists(export))
+            {
+                try
+                {
+                    File.Move(export, $"{export}{asideSuffix}");
+                    Console.Error.WriteLine($"{export} was kept as {export}{asideSuffix}, and a new one begins.");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine($"{export} could not be set aside: {ex.Message} It has entries that the ledger lacks now, and its numbers start again in the middle. Move it away before you start NineLives.");
+                    export = string.Empty;
+                }
+            }
+
+            // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
+            await RecordAsync("platform.restore", details, export);
             return Succeed($"Restored {name}. Start NineLives to use it.");
         }
         catch (Exception ex) when (ex is SqliteException or LedgerException or IOException or UnauthorizedAccessException)
@@ -286,6 +295,12 @@ internal static class DatabaseMaintenance
     /// <summary>A leftover -wal file would be applied to the next database of the same name.</summary>
     private static void DeleteDatabase(string path)
     {
+        // To delete a file in a folder that does not exist is an error, unlike to delete a file that does not exist
+        if (!Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path))))
+        {
+            return;
+        }
+
         foreach (var suffix in FileSuffixes)
         {
             File.Delete(path + suffix);

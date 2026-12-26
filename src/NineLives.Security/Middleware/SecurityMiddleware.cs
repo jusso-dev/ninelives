@@ -137,12 +137,20 @@ public sealed class SlidingWindowRateLimiterMiddleware
         var now = _timeProvider.GetUtcNow();
         var principal = context.GetPrincipal();
 
+        // A script with a wrong key must not make the reverse proxy believe that NineLives is down. Both answers are cheap.
+        if (principal is null && context.Request.Path.Value is "/healthz" or "/readyz")
+        {
+            await _next(context);
+            return;
+        }
+
         // Each open tab of the console asks for about 20 lists a minute by itself, and a case for about 8 more. An analyst with
         // two tabs who closed newsletters quickly was locked out in the middle of it.
         const int personFactor = 3;
         limit = principal is { AuthMethod: not "ApiKey" } ? limit * personFactor : limit;
         var partitionKey = principal is not null
             ? $"sub:{principal.Subject}"
+            : context.Items.ContainsKey(NineLivesAuthKeys.IsMonitoring) ? "monitoring"
             : $"ip:{NetworkOf(context.GetClientIp())}";
 
         SweepStaleBucketsIfNeeded(now);
