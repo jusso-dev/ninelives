@@ -21,8 +21,10 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 | Control | Element ID | Functionality |
 | :--- | :--- | :--- |
 | **Search** | `#caseFilter` | Searches every case by ID, title, source, Sentinel incident, person, indicator or the name of a file. Indicators can be pasted defanged, and an exact match comes first. When the other filters hide matches, for example a closed case, **Show … More Outside These Filters** finds them. |
-| **Status** | `#caseStatusFilter` | `Active` (open and in progress, the default), a single status, or all. **Closed as** counts, for example, the true positives for a report. **Changed in the last 12 hours** is for the handover: it shows the latest note of each case. |
-| **Assignee** | `#caseAssigneeFilter` | Anyone, assigned to you, or unassigned. |
+| **Status** | `#caseStatusFilter` | `Active` (open and in progress, the default), a single status, or all. **Closed as** counts, for example, the true positives for a report. **Changed in the last 12 hours** is for the handover: cases with a new note come first, with the note. |
+| **Assignee** | `#caseAssigneeFilter` | Anyone, assigned to you, unassigned, or one of your colleagues, with the number of their active cases. |
+| **Order** | `#caseSort` | The usual order depends on the status. **Oldest first** finds what has been lying around. |
+| **From**, **To** | `#caseFrom`, `#caseTo` | When the cases came in or, for the status **Closed**, when they were closed for the first time. In UTC, and the last day counts. |
 | **Verdict** | `#caseVerdictFilter`, `#caseFacetBar` | Filter by verdict. The pills show how many cases match the other filters. |
 | **Load More** | `#loadMoreCasesBtn` | Shows 50 more, up to 200. |
 | **Refresh** | `#refreshCasesBtn` | The queue also refreshes every 30 seconds while the tab is visible. A warning appears above it when that fails. |

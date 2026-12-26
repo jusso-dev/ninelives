@@ -111,6 +111,9 @@ public interface IAuditAndCaseStore
 
     Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default);
 
+    /// <summary>The active cases of each person, most first, and those that nobody has.</summary>
+    Task<IReadOnlyList<CaseWorkload>> GetWorkloadAsync(CancellationToken ct = default);
+
     /// <summary>
     /// Tries to write something, because a full disk leaves everything readable. The answer can be as old as
     /// <paramref name="maxAge"/>.

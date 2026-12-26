@@ -242,18 +242,29 @@
             <section class="deck deck-flush" aria-labelledby="attentionHeading">
               <header class="deck-title-bar">
                 <h3 id="attentionHeading">Unassigned <span class="count" id="unassignedCount"></span></h3>
-                <button class="btn btn-ghost btn-sm" type="button" data-leads-to="unassigned">Show All</button>
+                <span class="btn-group">
+                  <button class="btn btn-ghost btn-sm waiting-link hidden" type="button" id="waitingBtn" data-leads-to="waiting"></button>
+                  <button class="btn btn-ghost btn-sm" type="button" data-leads-to="unassigned">Show All</button>
+                </span>
               </header>
               <ul class="case-list" id="attentionList" data-testid="attention-list"></ul>
             </section>
           </div>
-          <section class="deck deck-flush" aria-labelledby="recentHeading">
-            <header class="deck-title-bar">
-              <h3 id="recentHeading">Latest activity</h3>
-              <button class="btn btn-ghost btn-sm" type="button" data-leads-to="audit">Show All</button>
-            </header>
-            <ul class="event-list" id="recentList" data-testid="recent-list"></ul>
-          </section>
+          <div class="overview-main">
+            <section class="deck deck-flush hidden" aria-labelledby="teamHeading" id="teamCard">
+              <header class="deck-title-bar">
+                <h3 id="teamHeading">Who has how many</h3>
+              </header>
+              <ul class="event-list" id="teamList" data-testid="team-list"></ul>
+            </section>
+            <section class="deck deck-flush" aria-labelledby="recentHeading">
+              <header class="deck-title-bar">
+                <h3 id="recentHeading">Latest activity</h3>
+                <button class="btn btn-ghost btn-sm" type="button" data-leads-to="audit">Show All</button>
+              </header>
+              <ul class="event-list" id="recentList" data-testid="recent-list"></ul>
+            </section>
+          </div>
         </div>
 
         <!-- LIVE THREAT INTEL WORKSPACE -->
@@ -526,6 +537,14 @@
                 <option value="me">Assigned to me</option>
                 <option value="none">Unassigned</option>
               </select>
+              <select id="caseSort" class="filter-select" aria-label="Order of the cases">
+                <option value="">Usual order</option>
+                <option value="created">Oldest first</option>
+                <option value="urgent">Most urgent first</option>
+                <option value="recent">Latest change first</option>
+              </select>
+              <label class="date-filter">From <input type="date" id="caseFrom" class="filter-input"></label>
+              <label class="date-filter">To <input type="date" id="caseTo" class="filter-input"></label>
               <select id="caseVerdictFilter" class="filter-select" hidden aria-label="Filter cases by verdict">
                 <option value="all">All verdicts</option>
                 <option value="Malicious">Malicious</option>
@@ -550,7 +569,7 @@
                   <th>Status</th>
                   <th>Assignee</th>
                   <th class="col-number">Indicators</th>
-                  <th>Created (UTC)</th>
+                  <th id="caseTimeHeading">Created (UTC)</th>
                 </tr>
               </thead>
               <tbody id="casesBody" data-testid="cases-body"></tbody>

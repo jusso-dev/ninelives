@@ -498,6 +498,41 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(("2.0", "1.0", "hana@corp.local", "FalsePositive", "1", "TruePositive"), (row["Hours until closed"], row["Hours until first look"], row["First closed by"], row["First classification"], row["Times reopened"], row["Classification"]));
     }
 
+    /// <summary>A lead shares out the work, and looks for what was forgotten.</summary>
+    [Fact]
+    public async Task Workload_SaysWhoHasHowManyAndWhatWaits()
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        async Task CaseAsync(string id, string? person, CaseStatus status, int hoursOld) => await Store.SaveCaseAsync(
+            NewCase(id, id, ThreatVerdict.Unknown, $"{id}.example.org", null) with { AssignedTo = person, Status = status, CreatedAtUtc = DateTimeOffset.UtcNow.AddHours(-hoursOld) });
+        await CaseAsync("a", "chloe@corp.local", CaseStatus.InProgress, 1);
+        await CaseAsync("b", "Chloe@corp.local", CaseStatus.Open, 50);
+        await CaseAsync("c", "ben@corp.local", CaseStatus.Closed, 90);
+        await CaseAsync("d", null, CaseStatus.Open, 30);
+        await CaseAsync("e", null, CaseStatus.Open, 2);
+        await CaseAsync("f", null, CaseStatus.Open, 1);
+
+        var workload = (await viewer.GetFromJsonAsync("/api/v1/cases/workload", NineLivesJsonContext.Default.IReadOnlyListCaseWorkload))!;
+
+        Assert.Equal([(null, 3, 3, 1), ("chloe@corp.local", 2, 1, 1)], workload.Select(w => (w.Person?.ToLowerInvariant(), w.Active, w.NotStarted, w.OverADay)));
+        Assert.InRange((DateTimeOffset.UtcNow - workload[1].OldestCreatedAtUtc).TotalHours, 49.9, 50.1);
+    }
+
+    /// <summary>The night has written two notes, and the morning has brought thirty reports.</summary>
+    [Fact]
+    public async Task Handover_ShowsTheNotesFirst()
+    {
+        var noted = await SeedAsync("noted");
+        await Store.UpdateCaseAsync(noted, c => c.WithActivity("night@corp.local", "Added a note", "Waiting for the answer of the bank"));
+        var old = await SeedAsync("old");
+        await Store.UpdateCaseAsync(old, c => c with { Activity = [new CaseActivity(DateTimeOffset.UtcNow.AddDays(-2), "a", "Added a note", "Long ago")] });
+        var fresh = await SeedAsync("fresh");
+
+        var handover = await Store.QueryCasesAsync(new CaseQuery { ChangedSince = DateTimeOffset.UtcNow.AddHours(-12) });
+
+        Assert.Equal([noted, fresh, old], handover.Cases.Select(c => c.CaseId));
+    }
+
     /// <summary>A playbook that assigns a case has not looked at it.</summary>
     [Fact]
     public async Task FirstLook_IsThatOfAPerson()

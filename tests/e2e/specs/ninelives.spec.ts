@@ -816,6 +816,21 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.keyboard.press('Escape');
     await expect(popover).not.toBeVisible();
 
+    // A lead sees who has how many cases, and opens those of one person, the oldest first
+    await page.request.patch(`/api/v1/cases/${await page.getByTestId('inspect-case-btn').first().getAttribute('data-case-id')}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { assignedTo: 'chloe@contoso.com' } });
+    await openWorkspace(page, 'overviewView');
+    await page.click('#refreshAllBtn');
+    await page.getByTestId('team-list').getByRole('button', { name: /chloe@contoso\.com.*1 active case/ }).click();
+    await expect(page).toHaveURL(/#casesCard\?assignee=chloe%40contoso\.com&sort=created$/);
+    await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
+    await expect(page.locator('#casesPageInfo')).toHaveText('Showing 1 of 1 case, oldest first.');
+
+    // A link with a name of the API works, and one that does not exist is not passed over in silence
+    await page.goto('/#casesCard?assignedTo=chloe%40contoso.com');
+    await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
+    await page.goto('/#casesCard?owner=chloe');
+    await expect(page.locator('#toastRegion')).toContainText('This link has a filter that does not exist, so it was left out: owner.');
+
     // Filter audit log by outcome and expand an audit row (Datadog / Elastic explorer)
     await openWorkspace(page, 'auditCard');
     await page.selectOption('#auditOutcomeFilter', 'Success');

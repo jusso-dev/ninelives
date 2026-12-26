@@ -197,9 +197,13 @@
 
   /** The filters of a workspace, by their name in the address, with what they are when nobody has set them. */
   const FILTERS = {
-    cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"] },
+    cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"],
+      sort: ["caseSort", ""], from: ["caseFrom", ""], to: ["caseTo", ""] },
     audit: { q: ["auditFilter", ""], outcome: ["auditOutcomeFilter", "all"], from: ["auditFrom", ""], to: ["auditTo", ""] }
   };
+
+  // Names of the API, which somebody can have put into a link
+  const OTHER_NAMES = { assignedTo: "assignee" };
 
   function addressOf(name) {
     if (name === "overview") return "/";
@@ -217,16 +221,22 @@
   function readAddress() {
     const [section, query] = window.location.hash.slice(1).split("?");
     const name = workspaceOf(section) || "overview";
-    const values = new URLSearchParams(query || "");
+    const values = new Map([...new URLSearchParams(query || "")].map(([key, value]) => [OTHER_NAMES[key] || key, value]));
     let isChanged = false;
+    const ignored = new Set(values.keys());
     for (const [key, [id, usual]] of Object.entries(FILTERS[name] || {})) {
       const control = el(id);
       const before = control.value;
-      control.value = values.get(key) ?? usual;
+      const wanted = values.get(key) ?? usual;
+      if (key === "assignee" && wanted.includes("@")) addAssignee(wanted);
+      control.value = wanted;
       // A select has no value when the address names one that does not exist
+      if (control.value === wanted) ignored.delete(key);
       if (control.value === "" && usual) control.value = usual;
       isChanged ||= control.value !== before;
     }
+    // Otherwise somebody would take all cases for those that the link was about
+    if (FILTERS[name] && ignored.size) showToast(`This link has a filter that does not exist, so it was left out: ${[...ignored].join(", ")}.`, "warn");
     return { name, isChanged };
   }
 
@@ -3006,7 +3016,7 @@
 
     // The next person at this computer can be somebody else
     for (const form of document.querySelectorAll("#socWorkspace form")) form.reset();
-    for (const inputId of ["caseFilter", "auditFilter", "auditFrom", "auditTo", "quickIntelInput", "rbacFilter"]) {
+    for (const inputId of ["caseFilter", "caseSort", "caseFrom", "caseTo", "auditFilter", "auditFrom", "auditTo", "quickIntelInput", "rbacFilter"]) {
       const input = el(inputId);
       if (input) input.value = "";
     }
@@ -3454,7 +3464,10 @@
     if (!tbody) return;
 
     syncVerdictFacetUi(el("caseVerdictFilter")?.value || "all");
-    const order = queueIsActive() ? "unassigned and highest risk first" : "latest change first";
+    const isClosed = el("caseStatusFilter").value.startsWith("Closed");
+    const isUrgent = (el("caseSort").value || (queueIsActive() ? "urgent" : "recent")) === "urgent";
+    const order = isUrgent ? "unassigned and highest risk first" : el("caseSort").value === "created" ? "oldest first" : el("caseStatusFilter").value === "changed" ? "those with a note first" : "latest change first";
+    setText("caseTimeHeading", isClosed ? "Closed (UTC)" : "Created (UTC)");
     const more = caseQueue.total > MAX_CASES_SHOWN && cachedCases.length >= MAX_CASES_SHOWN ? " Narrow the filters to see the rest." : "";
     setText("casesPageInfo", cachedCases.length
       ? `Showing ${cachedCases.length} of ${pluralise(caseQueue.total, "case")}, ${order}.${more}`
@@ -3479,7 +3492,7 @@
     }
 
     // Those without an owner come first, whatever their risk, so the order needs its reason next to it
-    const isGrouped = queueIsActive() && new Set(cachedCases.map((c) => Boolean(c.assignedTo))).size > 1;
+    const isGrouped = isUrgent && new Set(cachedCases.map((c) => Boolean(c.assignedTo))).size > 1;
     let group = null;
     for (const c of cachedCases) {
       if (isGrouped && group !== Boolean(c.assignedTo)) {
@@ -3515,6 +3528,7 @@
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(fromMatch(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile))}`));
       else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in a note"));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
+      else if (c.lastNote && isClosed) titleTd.appendChild(createCellNote(defangText(c.lastNote)));
 
       const severityTd = document.createElement("td");
       severityTd.textContent = c.severity || "Medium";
@@ -3544,9 +3558,12 @@
 
       const timeTd = document.createElement("td");
       timeTd.className = "col-time";
-      timeTd.title = c.createdAtUtc || "";
+      const time = isClosed ? c.closedAtUtc : c.createdAtUtc;
+      timeTd.title = time || "";
       // The heading says that it is UTC, and nobody works through a queue by the second
-      timeTd.textContent = formatUtcTimestamp(c.createdAtUtc).replace(/:\d\d UTC$/, "");
+      timeTd.textContent = formatUtcTimestamp(time).replace(/:\d\d UTC$/, "");
+      if (isClosed) timeTd.appendChild(createCellNote(`by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}`));
+      else if (c.status !== "Closed") timeTd.appendChild(createCellNote(ageOf(c.createdAtUtc)));
 
       for (const [cell, name] of [[titleTd, "title"], [severityTd, "severity"], [verdictTd, "verdict"], [riskTd, "risk"], [statusTd, "status"], [assigneeTd, "assignee"]]) {
         cell.classList.add(`queue-${name}`);
@@ -3560,7 +3577,8 @@
     return !el("caseFilter").value.trim() &&
       el("caseStatusFilter").value === "active" &&
       el("caseAssigneeFilter").value === "all" &&
-      el("caseVerdictFilter").value === "all";
+      el("caseVerdictFilter").value === "all" &&
+      !el("caseFrom").value && !el("caseTo").value;
   }
 
   const queueIsActive = () => ["active", "Open", "InProgress"].includes(el("caseStatusFilter").value);
@@ -3572,8 +3590,14 @@
       assignedTo: el("caseAssigneeFilter").value,
       verdict: el("caseVerdictFilter").value,
       q: el("caseFilter").value.trim(),
-      sort: queueIsActive() ? "urgent" : "recent"
+      sort: el("caseSort").value || (queueIsActive() ? "urgent" : "recent")
     });
+    const { from, before } = daysOf("caseFrom", "caseTo");
+
+    // Of closed cases, people want those that were closed in this time
+    const [fromName, beforeName] = status === "Closed" ? ["closedFrom", "closedBefore"] : ["createdAfter", "createdBefore"];
+    if (from) query.set(fromName, from);
+    if (before) query.set(beforeName, before);
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
     if (classification) query.set("classification", classification);
     if (status === "changed") query.set("changedWithinHours", "12");
@@ -3598,13 +3622,11 @@
       cachedCases = page.cases;
       caseQueue = page;
       noteListLoaded("cases");
-      if (caseFiltersAreDefault()) {
-        setText("navCasesCount", String(page.total));
-      }
       updateCaseFacetCounts();
+      loadWorkload();
       if (currentWorkspace === "overview") loadOverview();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
-      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value]);
+      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value]);
       if (content !== drawnCaseTable) {
         renderCasesTable();
         drawnCaseTable = content;
@@ -3621,12 +3643,71 @@
   // OVERVIEW
   // =========================================================================
 
+  /** Shows the queue with these filters, by their name in the address, and with none of the others. */
+  function openQueue(wanted) {
+    for (const [key, [id, usual]] of Object.entries(FILTERS.cases)) el(id).value = wanted[key] ?? usual;
+    scrollToSection("casesCard");
+    return applyCaseFilters();
+  }
+
   /** Where a list of the overview leads to. */
   function openList(name) {
     if (name === "audit") return scrollToSection("auditCard");
-    for (const [id, value] of [["caseFilter", ""], ["caseStatusFilter", "active"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", { unassigned: "none", mine: "me" }[name] || "all"]]) el(id).value = value;
-    scrollToSection("casesCard");
-    return applyCaseFilters();
+    return openQueue({ mine: { assignee: "me" }, waiting: { assignee: "none", sort: "created" } }[name] || { assignee: "none" });
+  }
+
+  function addAssignee(person, label = person) {
+    const select = el("caseAssigneeFilter");
+    const known = [...select.options].find((option) => option.value.toLowerCase() === person.toLowerCase());
+    if (known) known.textContent = label;
+    else select.add(new Option(label, person));
+    return known?.value || person;
+  }
+
+  /** Who has how many cases: in the menu, in the filter of the queue, and in the overview. */
+  async function loadWorkload() {
+    let workload;
+    try {
+      workload = await apiFetch("/api/v1/cases/workload");
+    } catch {
+      return false;
+    }
+
+    setText("navCasesCount", String(workload.reduce((sum, w) => sum + w.active, 0)));
+    const people = workload.filter((w) => w.person);
+    const counts = new Map(people.map((w) => [w.person.toLowerCase(), w.active]));
+    for (const { person, active } of people) addAssignee(person, `${person} (${active})`);
+    // Somebody whose last case was just closed is not in the answer any more
+    for (const option of el("caseAssigneeFilter").options) if (option.value.includes("@") && !counts.has(option.value.toLowerCase())) option.textContent = `${option.value} (0)`;
+
+    const waiting = workload.find((w) => !w.person)?.overADay || 0;
+    setText("waitingBtn", `${waiting} for more than a day`);
+    setVisible("waitingBtn", waiting > 0);
+    setVisible("teamCard", people.length > 0);
+    fillOverviewList("teamList", people.slice(0, 12), createTeamRow, "");
+    return true;
+  }
+
+  function createTeamRow({ person, active, notStarted, overADay, oldestCreatedAtUtc }) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "event-row team-row";
+    const who = Object.assign(document.createElement("span"), { textContent: person });
+    const facts = createFacts(`oldest ${ageOf(oldestCreatedAtUtc)}`, overADay && `${overADay} for more than a day`, notStarted && `${notStarted} not started`);
+    facts.classList.add("cell-sub");
+    who.appendChild(facts);
+    const count = Object.assign(document.createElement("strong"), { textContent: String(active) });
+    count.appendChild(Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: active === 1 ? " active case" : " active cases" }));
+    button.append(who, count);
+    button.addEventListener("click", () => openQueue({ assignee: addAssignee(person), sort: "created" }));
+    return button;
+  }
+
+  /** "3 days" says more than a date to somebody who looks for what was forgotten. */
+  function ageOf(timestamp) {
+    const hours = (Date.now() - new Date(timestamp)) / 3_600_000;
+    if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
+    return hours < 48 ? `${Math.round(hours)} h` : `${Math.floor(hours / 24)} days`;
   }
 
   /** "Omar Haddad <omar@contoso.com>" is one person, whose name is enough in a list. */
@@ -3731,7 +3812,7 @@
 
   /** Looks through every case, whatever the filters were set to. */
   function searchCases(text) {
-    for (const [id, value] of [["caseFilter", text], ["caseStatusFilter", "all"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", "all"]]) {
+    for (const [id, value] of [["caseFilter", text], ["caseStatusFilter", "all"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", "all"], ["caseSort", ""], ["caseFrom", ""], ["caseTo", ""]]) {
       const control = el(id);
       if (control) control.value = value;
     }
@@ -3890,18 +3971,23 @@
     }
   }
 
+  /** Two days of the calendar as the API wants them. People mean the whole of the last day. */
+  function daysOf(fromId, toId) {
+    const to = el(toId).value;
+    if (!to) return { from: el(fromId).value };
+    const next = new Date(`${to}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    return { from: el(fromId).value, before: next.toISOString().slice(0, 10) };
+  }
+
   function auditQuery() {
     const query = new URLSearchParams();
-    const [search, outcome, from, to] = ["auditFilter", "auditOutcomeFilter", "auditFrom", "auditTo"].map((id) => el(id).value.trim());
+    const [search, outcome] = ["auditFilter", "auditOutcomeFilter"].map((id) => el(id).value.trim());
+    const { from, before } = daysOf("auditFrom", "auditTo");
     if (search) query.set("q", search);
     if (outcome && outcome !== "all") query.set("outcome", outcome);
     if (from) query.set("from", from);
-    if (to) {
-      // People mean the whole of the last day
-      const next = new Date(`${to}T00:00:00Z`);
-      next.setUTCDate(next.getUTCDate() + 1);
-      query.set("before", next.toISOString().slice(0, 10));
-    }
+    if (before) query.set("before", before);
     return query;
   }
 
@@ -4477,7 +4563,7 @@
     window.clearTimeout(caseSearchTimer);
     caseSearchTimer = window.setTimeout(applyCaseFilters, 250);
   });
-  for (const id of ["caseVerdictFilter", "caseStatusFilter", "caseAssigneeFilter"]) {
+  for (const id of ["caseVerdictFilter", "caseStatusFilter", "caseAssigneeFilter", "caseSort", "caseFrom", "caseTo"]) {
     el(id)?.addEventListener("change", applyCaseFilters);
   }
   el("loadMoreCasesBtn")?.addEventListener("click", () => {

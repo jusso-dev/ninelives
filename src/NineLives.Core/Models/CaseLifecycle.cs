@@ -189,6 +189,12 @@ public sealed record CaseQueueResponse(
     public long MatchesElsewhere { get; init; }
 }
 
+/// <summary>Who has how many active cases, for whoever has to share them out.</summary>
+/// <param name="Person">Null for the cases that nobody has.</param>
+/// <param name="NotStarted">Those with the status Open, of all of them.</param>
+/// <param name="OverADay">Those that came in more than 24 hours ago.</param>
+public sealed record CaseWorkload(string? Person, int Active, int NotStarted, int OverADay, DateTimeOffset OldestCreatedAtUtc);
+
 /// <param name="Cases">Those with the same file first, then those that share the most.</param>
 /// <param name="Total">How many there are, also when only some of them are listed.</param>
 public sealed record RelatedCases(IReadOnlyList<RelatedCase> Cases, int Total);

@@ -889,6 +889,21 @@ body:has(.auth-shell:not(.hidden)) {
   gap: var(--space-xs);
 }
 
+.team-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.team-row .facts {
+  display: flex;
+}
+
+.waiting-link {
+  color: var(--color-warn);
+}
+
 .case-row .badge {
   justify-self: start;
 }

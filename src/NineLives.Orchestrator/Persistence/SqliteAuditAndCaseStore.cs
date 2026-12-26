@@ -773,6 +773,27 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
+    public async Task<IReadOnlyList<CaseWorkload>> GetWorkloadAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT json_extract(payload_json, '$.assignedTo') COLLATE NOCASE AS person, COUNT(*), SUM(json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Open)}'), SUM(created_at_utc < $yesterday), MIN(created_at_utc)
+            FROM cases WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')
+            GROUP BY person ORDER BY COUNT(*) DESC, person;
+            """;
+        cmd.Parameters.AddWithValue("$yesterday", DateTimeOffset.UtcNow.AddDays(-1).ToString("O", CultureInfo.InvariantCulture));
+        var people = new List<CaseWorkload>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            people.Add(new CaseWorkload(reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3), ReadTime(reader, 4)!.Value));
+        }
+
+        return people;
+    }
+
     public async Task<StoreStatistics> GetStatisticsAsync(CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -1487,6 +1508,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                   created_at_utc, case_id
                   """
                 : "updated_at_utc DESC, case_id";
+            if (query.ChangedSince is { } shift && !query.OldestFirst && !query.MostUrgentFirst)
+            {
+                // What the shift before has written for this one, and not the reports that came in this morning
+                order = $"EXISTS (SELECT 1 FROM json_each(payload_json, '$.activity') a WHERE json_extract(a.value, '$.comment') <> '' AND julianday(json_extract(a.value, '$.atUtc')) >= julianday({Bind(shift.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})) DESC, {order}";
+            }
+
             if (!string.IsNullOrWhiteSpace(query.Search) && !query.OldestFirst)
             {
                 // "files.example" is also a part of "other-files.example", which is another site

@@ -199,6 +199,9 @@ public static partial class NineLivesEndpoints
                 $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");
         });
 
+        app.MapGet("/api/v1/cases/workload", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult! : Results.Ok(await store.GetWorkloadAsync(ct)));
+
         // Who can be given a case. A name with a typing error belongs to nobody, and the case would be in no one's list.
         app.MapGet("/api/v1/cases/people", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesUpdate) ? errorResult! : Results.Ok(await store.GetPeopleAsync(ct)));
