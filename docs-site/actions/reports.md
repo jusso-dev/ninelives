@@ -17,7 +17,7 @@ All figures are about the cases that **came in** during the period, as they are 
 | **Received** | All cases, whatever they came from. **Previously** is the number in the period of the same length before it. |
 | **Confirmed threats** | Closed as a true positive. |
 | **No threat** | Closed as a benign or a false positive. |
-| **Median to first look** | The time until a person first did something with a case. Half of the cases were faster, and one that lay around over the holidays does not change it much. A playbook does not count, and neither does being assigned from the queue. |
+| **Median to first look** | The time until a person first assigned a case, changed it or wrote a note. Half of the cases were faster, and one that lay around over the holidays does not change it much. A playbook does not count, and neither does being assigned from the queue. |
 | **Median to closing** | The time until the first closing. Nights and weekends count. |
 
 A click on a bar, on **Received** or on **Still open** shows those cases in the queue.
@@ -26,11 +26,11 @@ A click on a bar, on **Received** or on **Still open** shows those cases in the 
 
 - **Automated verdict and decision** compares what NineLives said with what your team decided. Look at threats that had the verdict `Benign` or `Unknown` first, because nobody would have been warned about them.
 - **Rules with the most false alarms** lists the [rules](/actions/artifact-analysis) that matched in cases that were closed. A benign positive is not a mistake of a rule: what it found was there.
-- **Emails that several people reported** shows the campaigns.
+- **Emails that several people reported** shows the campaigns. A report whose sender is unverified does not count, because anybody can send one with any name and subject.
 - **Where the cases came from** separates Microsoft Sentinel, uploaded files and what was entered by hand.
 
 ## What is not in it
 
 The report does not compare the people who work on the cases, and it does not name those who reported an email.
 
-If old cases are deleted (`Storage__DeleteClosedCasesAfterDays`), a report about the time before that has only the ones that are left, and says so.
+If old cases are deleted (`Storage__DeleteClosedCasesAfterDays`), a report about the time before that has only the ones that are left, and says so. The comparison with the period before is left out then.

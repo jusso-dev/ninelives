@@ -363,7 +363,7 @@
     line.className = "facts";
     for (const fact of facts.filter(Boolean)) {
       const part = document.createElement("span");
-      part.textContent = fact;
+      part.append(fact);
       line.appendChild(part);
     }
     return line;
@@ -3047,6 +3047,11 @@
     reportRequest++;
     drawnReport = null;
     caseChanges = [];
+    selectedCases.clear();
+    for (const list of document.querySelectorAll("#overviewView [data-content]")) {
+      delete list.dataset.content;
+      list.replaceChildren();
+    }
     setVisible("changesCard", false);
     setVisible("navChangesCount", false);
     el("reportFigures").replaceChildren();
@@ -3548,6 +3553,13 @@
       else selectedCases.delete(c.caseId);
       refreshSelection();
     });
+    // Otherwise the way to the bar leads through every row that comes after
+    box.addEventListener("keydown", (evt) => {
+      if (evt.key !== "Enter" || !selectedCases.size) return;
+      evt.preventDefault();
+      el("selectionAssignee").focus();
+    });
+    box.setAttribute("aria-describedby", "selectionHint");
     td.appendChild(box);
     return td;
   }
@@ -3711,7 +3723,8 @@
       timeTd.title = time || "";
       // The heading says that it is UTC, and nobody works through a queue by the second
       const date = Object.assign(document.createElement("span"), { textContent: formatUtcTimestamp(time).replace(/:\d\d UTC$/, "") });
-      const note = createCellNote(isClosed ? `by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}` : c.status === "Closed" ? "" : ageOf(c.createdAtUtc));
+      const note = createCellNote(isClosed ? `by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}` : "");
+      if (!isClosed && c.status !== "Closed") note.appendChild(createAge(c.createdAtUtc));
       // A phone has room for one of them: the age while somebody has to act, then the date
       (isClosed || !note.textContent ? note : date).classList.add("wide-only");
       timeTd.append(date, note);
@@ -3776,6 +3789,7 @@
       updateCaseFacetCounts();
       loadWorkload();
       loadChanges();
+      refreshAges();
       if (currentWorkspace === "overview") loadOverview();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
       const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value]);
@@ -3854,7 +3868,7 @@
     button.type = "button";
     button.className = "event-row team-row";
     const who = Object.assign(document.createElement("span"), { textContent: person });
-    const facts = createFacts(`oldest ${ageOf(oldestCreatedAtUtc)}`, overADay && `${overADay} for more than a day`, notStarted && `${notStarted} not started`);
+    const facts = createFacts(createAge(oldestCreatedAtUtc, "oldest "), overADay && `${overADay} for more than a day`, notStarted && `${notStarted} not started`);
     facts.classList.add("cell-sub");
     who.appendChild(facts);
     const count = Object.assign(document.createElement("strong"), { textContent: String(active) });
@@ -3865,6 +3879,18 @@
   }
 
   /** "3 days" says more than a date to somebody who looks for what was forgotten. */
+  /** A list is only drawn again when it has changed, but the time goes on. */
+  function createAge(timestamp, before = "") {
+    const age = document.createElement("span");
+    [age.dataset.since, age.dataset.before] = [timestamp, before];
+    age.textContent = before + ageOf(timestamp);
+    return age;
+  }
+
+  function refreshAges() {
+    for (const age of document.querySelectorAll("[data-since]")) age.textContent = age.dataset.before + ageOf(age.dataset.since);
+  }
+
   function ageOf(timestamp) {
     const hours = (Date.now() - new Date(timestamp)) / 3_600_000;
     if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
@@ -3964,8 +3990,11 @@
   /** What colleagues have done in the cases of whoever is signed in, until they have opened the case. */
   async function loadChanges() {
     if (!hasPerm("cases:update")) return;
+    const reader = currentPrincipal;
     try {
-      caseChanges = await apiFetch("/api/v1/cases/changes");
+      const changes = await apiFetch("/api/v1/cases/changes");
+      if (reader !== currentPrincipal) return;
+      caseChanges = changes;
       renderChanges();
     } catch { /* The lists of cases say when nothing can be loaded */ }
   }
@@ -4089,6 +4118,12 @@
     setVisible("reportRange", el("reportPeriod").value === "own");
     if (!from || !to) return true;
     const request = ++reportRequest;
+    const maxDays = 366;
+    if (from > to || (Date.parse(to) - Date.parse(from)) / 86_400_000 >= maxDays) {
+      setText("reportNotice", from > to ? "The first day must not come after the last one." : `A period can have up to ${maxDays} days.`);
+      setVisible("reportNotice", true);
+      return true;
+    }
     const card = el("reportsCard");
     card.setAttribute("aria-busy", "true");
     try {
@@ -4117,7 +4152,8 @@
 
   function renderReport() {
     const { report, from, to } = drawnReport;
-    const { outcomes, before } = report;
+    const { outcomes } = report;
+    const before = report.before || { received: 0 };
     const days = report.days.length;
     setText("reportHeading", `Cases that came in from ${from} to ${to}`);
     const csv = new URLSearchParams({ status: "all", createdAfter: from, createdBefore: dayAfter(to) });

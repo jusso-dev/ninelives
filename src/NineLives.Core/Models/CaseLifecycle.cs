@@ -195,8 +195,45 @@ public sealed record CaseQueueResponse(
 /// <param name="OverADay">Those that came in more than 24 hours ago.</param>
 public sealed record CaseWorkload(string? Person, int Active, int NotStarted, int OverADay, DateTimeOffset OldestCreatedAtUtc);
 
-/// <summary>What somebody else has done last in a case of the person who asks.</summary>
-public sealed record CaseChange(string CaseId, string Title, string Actor, string Summary, DateTimeOffset AtUtc);
+/// <summary>What somebody else has done in a case that concerns the person who asks.</summary>
+public sealed record CaseChange(string CaseId, string Title, string Actor, string Summary, DateTimeOffset AtUtc)
+{
+    /// <summary>
+    /// The latest change that this person should know of, or null. In their own case, that is everything. Otherwise it is that
+    /// somebody has taken the case from them, or has decided again after they had closed it. Whatever happened before they
+    /// did something themselves is known to them.
+    /// </summary>
+    public static CaseChange? For(string person, string caseId, string title, string? assignedTo, IReadOnlyList<CaseActivity> activity)
+    {
+        const string closed = "Closed as ";
+        ArgumentNullException.ThrowIfNull(activity);
+        bool IsPerson(string? name) => string.Equals(name, person, StringComparison.OrdinalIgnoreCase);
+        bool GivesTo(CaseActivity entry) => entry.Summary.Equals($"Assigned to {person}", StringComparison.OrdinalIgnoreCase);
+        var (isTheirs, hasDecided, hadIt) = (IsPerson(assignedTo), false, false);
+        CaseActivity? news = null;
+        foreach (var entry in activity)
+        {
+            var isDecision = entry.Summary.StartsWith(closed, StringComparison.Ordinal);
+            if (IsPerson(entry.Actor))
+            {
+                news = null;
+                hasDecided |= isDecision;
+                hadIt |= GivesTo(entry);
+                continue;
+            }
+
+            var isLoss = hadIt && !GivesTo(entry) && (entry.Summary.StartsWith("Assigned to ", StringComparison.Ordinal) || entry.Summary == "Cleared the assignee");
+            if (isTheirs || isLoss || (hasDecided && (isDecision || entry.Summary == "Reopened the case")))
+            {
+                news = entry;
+            }
+
+            hadIt = (hadIt || GivesTo(entry)) && !isLoss;
+        }
+
+        return news is null ? null : new CaseChange(caseId, title, news.Actor, news.Summary, news.AtUtc);
+    }
+}
 
 /// <param name="Cases">Those with the same file first, then those with the same email, then those that share the most.</param>
 /// <param name="Total">How many there are, also when only some of them are listed.</param>

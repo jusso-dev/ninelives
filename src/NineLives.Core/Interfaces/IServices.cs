@@ -169,7 +169,7 @@ public interface IAuditAndCaseStore
     Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 
     /// <summary>
-    /// Cases that this person has or has worked on, and in which somebody else has done something since then, the newest first.
+    /// What others have done in the cases that this person has, has lost or has decided, the newest first.
     /// </summary>
     Task<IReadOnlyList<CaseChange>> GetChangesByOthersAsync(string person, DateTimeOffset sinceUtc, CancellationToken ct = default);
 

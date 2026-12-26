@@ -26,7 +26,10 @@ public static partial class NineLivesEndpoints
 
             var length = stop - start;
             var cases = await ReadAsync(start, stop);
-            var earlier = await ReadAsync(start - length, start);
+            var deletedAfter = storage.Value.DeleteClosedCasesAfterDays is > 0 and var days ? days : (int?)null;
+            var isEarlierComplete = deletedAfter is not { } limit || start - length >= DateTimeOffset.UtcNow.AddDays(-limit);
+            var earlier = isEarlierComplete ? await ReadAsync(start - length, start) : ([], 0L);
+
             if (cases.Total > cases.Cases.Count || earlier.Total > earlier.Cases.Count)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"More than {CaseQuery.MaxExport} cases came in during this period. Choose a shorter one."));
@@ -35,13 +38,13 @@ public static partial class NineLivesEndpoints
             var previous = PeriodReport.Of(earlier.Cases, start - length, start);
             return Results.Ok(PeriodReport.Of(cases.Cases, start, stop) with
             {
-                Before = new PeriodTotals(previous.Received, previous.Outcomes.TruePositive, previous.HoursToFirstLook, previous.HoursToClose),
-                CasesAreDeletedAfterDays = storage.Value.DeleteClosedCasesAfterDays is > 0 and var days ? days : null
+                Before = isEarlierComplete ? new PeriodTotals(previous.Received, previous.Outcomes.TruePositive, previous.HoursToFirstLook, previous.HoursToClose) : null,
+                CasesAreDeletedAfterDays = deletedAfter
             });
 
             async Task<(IReadOnlyList<CaseSummary> Cases, long Total)> ReadAsync(DateTimeOffset after, DateTimeOffset until)
             {
-                var found = await store.QueryCasesAsync(new CaseQuery { CreatedAfter = after, CreatedBefore = until, IsExport = true }, ct);
+                var found = await store.QueryCasesAsync(new CaseQuery { CreatedAfter = after.AddTicks(-1), CreatedBefore = until, IsExport = true }, ct);
                 return (found.Cases, found.Total);
             }
         });

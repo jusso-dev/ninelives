@@ -10,8 +10,8 @@ namespace NineLives.Core.Services;
 /// <param name="Received">All of them. The other counts add up to it.</param>
 /// <param name="HoursToFirstLook">The middle one of all times until a person first did something with a case.</param>
 /// <param name="HoursToClose">The middle one of all times until a case was closed for the first time.</param>
-/// <param name="Reporters">How many different people have reported an email.</param>
-/// <param name="Before">The same for a period of the same length that ends where this one begins.</param>
+/// <param name="Reporters">How many different people have reported an email. Reports whose sender is not certain do not count.</param>
+/// <param name="Before">The same for a period of the same length that ends where this one begins. Null when cases of that time may have been deleted.</param>
 /// <param name="CasesAreDeletedAfterDays">Closed cases from before that are missing. Null when none are deleted.</param>
 public sealed record PeriodReport(
     DateTimeOffset FromUtc, DateTimeOffset BeforeUtc, int Received, OutcomeCounts Outcomes, double? HoursToFirstLook, double? HoursToClose, int Reporters,
@@ -28,13 +28,15 @@ public sealed record PeriodReport(
         var firstDay = DateOnly.FromDateTime(fromUtc.UtcDateTime);
         var lastDay = DateOnly.FromDateTime(beforeUtc.UtcDateTime.AddTicks(-1));
 
-        // Many people report one email. A title that somebody has written by hand says nothing about others.
-        var emails = cases.Where(c => c.ReportedBy is not null).GroupBy(c => c.Title, StringComparer.Ordinal).Where(g => g.Skip(1).Any());
+        // Anybody can send a report with any name and subject, so only those from a proven sender count here
+        var reported = cases.Where(c => c.ReportedBy is not null && c.IsReporterConfirmed is not false).ToList();
+        static int People(IEnumerable<CaseSummary> reports) => reports.Select(c => c.ReportedBy).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var emails = reported.GroupBy(c => c.Title, StringComparer.Ordinal).Where(g => People(g) > 1);
         var rules = cases.Where(c => c.Rules is not null && c.Classification is not null).SelectMany(c => c.Rules!.Split(',').Select(rule => (rule, c))).ToLookup(r => r.rule, r => r.c);
         return new PeriodReport(
             fromUtc, beforeUtc, cases.Count, OutcomeCounts.Of(cases),
             Middle(cases.Select(c => c.FirstLookUtc - c.CreatedAtUtc)), Middle(cases.Select(c => c.FirstClosedAtUtc - c.CreatedAtUtc)),
-            cases.Select(c => c.ReportedBy).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            People(reported),
             [.. Enumerable.Range(0, lastDay.DayNumber - firstDay.DayNumber + 1).Select(firstDay.AddDays).Select(day => new PeriodDay(
                 day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), byDay[day].Count(), byDay[day].Count(c => c.Classification == CaseClassification.TruePositive)))],
             Rank(cases.GroupBy(c => c.Source)),

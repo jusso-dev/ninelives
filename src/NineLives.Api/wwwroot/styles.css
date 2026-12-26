@@ -1401,6 +1401,11 @@ input[type="file"]::file-selector-button:hover {
     width: 100%;
   }
 
+  .date-filter,
+  .toolbar-controls .date-filter input.filter-input {
+    min-width: 0;
+  }
+
   .wide-only {
     display: none;
   }

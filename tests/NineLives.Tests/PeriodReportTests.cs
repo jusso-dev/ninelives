@@ -70,7 +70,8 @@ public sealed class PeriodReportTests
     {
         CaseSummary[] cases =
         [
-            Case(1, title: "Plan", reporter: "Ana"), Case(1, title: "Plan", reporter: "Bo"), Case(1, title: "Plan", reporter: "ana"), Case(1, title: "Bill", reporter: "Ana"), Case(1, title: "By hand"), Case(1, title: "By hand")
+            Case(1, title: "Plan", reporter: "Ana"), Case(1, title: "Plan", reporter: "Bo"), Case(1, title: "Plan", reporter: "ana"), Case(1, title: "Bill", reporter: "Ana"), Case(1, title: "Bill", reporter: "Ana"), Case(1, title: "By hand"), Case(1, title: "By hand"),
+            Case(1, title: "Forged", reporter: "Cy") with { IsReporterConfirmed = false }, Case(1, title: "Forged", reporter: "Dee") with { IsReporterConfirmed = false }
         ];
 
         var report = PeriodReport.Of(cases, Start, Start.AddDays(1));

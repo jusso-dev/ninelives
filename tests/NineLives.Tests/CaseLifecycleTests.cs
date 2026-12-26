@@ -361,13 +361,37 @@ public sealed class CaseLifecycleTests : IDisposable
         await PatchAsync(ben, answered, new(AssignedTo: "ana@corp.local"));
         await PatchAsync(ana, answered, new(Comment: "Thank you"));
         await PatchAsync(ben, foreign, new(Comment: "Mine"));
+        await PatchAsync(ana, foreign, new(Comment: "Only a hint"));
+        await PatchAsync(ben, foreign, new(Comment: "Thanks"));
         await Store.UpdateCaseAsync(old, c => c with { AssignedTo = "ana@corp.local", Activity = [new CaseActivity(DateTimeOffset.UtcNow.AddDays(-15), "ben@corp.local", "Assigned to ana@corp.local")] });
         await PatchAsync(ben, given, new(AssignedTo: "ana@corp.local"));
 
         var changes = (await ana.GetFromJsonAsync("/api/v1/cases/changes", NineLivesJsonContext.Default.IReadOnlyListCaseChange))!;
 
         Assert.Equal([(given, "ben@corp.local", "Assigned to ana@corp.local"), (corrected, "ben@corp.local", "Closed as TruePositive")], changes.Select(c => (c.CaseId, c.Actor, c.Summary)));
-        Assert.DoesNotContain((await ben.GetFromJsonAsync("/api/v1/cases/changes", NineLivesJsonContext.Default.IReadOnlyListCaseChange))!, c => c.CaseId != answered);
+        Assert.Empty((await ben.GetFromJsonAsync("/api/v1/cases/changes", NineLivesJsonContext.Default.IReadOnlyListCaseChange))!);
+    }
+
+    /// <summary>One line for each entry of the history: who did what.</summary>
+    [Theory]
+    [InlineData("lead: Assigned to Ana", "ana", "Assigned to Ana")]
+    [InlineData("lead: Assigned to ana|ben: Assigned to ben|ben: Added a note|ben: Closed as TruePositive", "ben", "Assigned to ben")]
+    [InlineData("lead: Assigned to ana|lead: Cleared the assignee", null, "Cleared the assignee")]
+    [InlineData("lead: Assigned to ana|ben: Assigned to ben|ana: Added a note|ben: Added a note", "ben", null)]
+    [InlineData("ana: Assigned to ana|ana: Started the investigation|ben: Assigned to ben", "ben", "Assigned to ben")]
+    [InlineData("ana: Closed as FalsePositive|ben: Added a note", "ben", null)]
+    [InlineData("ana: Closed as FalsePositive|ben: Reopened the case", null, "Reopened the case")]
+    [InlineData("ana: Closed as FalsePositive|ben: Reopened the case|ben: Closed as TruePositive|ben: Added a note", "ben", "Closed as TruePositive")]
+    [InlineData("ana: Added a note|ben: Closed as TruePositive", "ben", null)]
+    [InlineData("ben: Added a note|ana: Added a note", "ana", null)]
+    [InlineData("ben: Added a note|soar: Blocked 1 of 1 indicators in Defender", "ana", "Blocked 1 of 1 indicators in Defender")]
+    [InlineData("", "ana", null)]
+    public void Change_IsWhatConcernsThePerson(string history, string? assignedTo, string? expected)
+    {
+        var at = DateTimeOffset.UtcNow;
+        CaseActivity[] activity = [.. history.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(e => e.Split(": ")).Select((e, i) => new CaseActivity(at.AddMinutes(i), e[0], e[1]))];
+
+        Assert.Equal(expected, CaseChange.For("ana", "CASE", "Title", assignedTo, activity)?.Summary);
     }
 
     /// <summary>People remember who had the case and one word of its title.</summary>

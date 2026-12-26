@@ -1800,15 +1800,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"""
-            SELECT c.case_id, json_extract(c.payload_json, '$.title'), json_extract(a.value, '$.actor'), json_extract(a.value, '$.summary'), json_extract(a.value, '$.atUtc')
-            FROM cases c JOIN json_each(c.payload_json, '$.activity') a ON a.key = (
-                SELECT max(o.key) FROM json_each(c.payload_json, '$.activity') o WHERE json_extract(o.value, '$.actor') <> $person COLLATE NOCASE)
-            WHERE c.updated_at_utc >= $since
-              AND julianday(json_extract(a.value, '$.atUtc')) >= julianday($since)
-              AND coalesce((SELECT max(m.key) FROM json_each(c.payload_json, '$.activity') m WHERE json_extract(m.value, '$.actor') = $person COLLATE NOCASE),
-                           iif(json_extract(c.payload_json, '$.assignedTo') = $person COLLATE NOCASE, -1, NULL)) < a.key
-            ORDER BY julianday(json_extract(a.value, '$.atUtc')) DESC, c.case_id LIMIT {maxCases};
+        cmd.CommandText = """
+            SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.assignedTo'), json_extract(payload_json, '$.activity')
+            FROM cases
+            WHERE updated_at_utc >= $since
+              AND (json_extract(payload_json, '$.assignedTo') = $person COLLATE NOCASE
+                   OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.activity') a
+                              WHERE json_extract(a.value, '$.actor') = $person COLLATE NOCASE OR json_extract(a.value, '$.summary') = 'Assigned to ' || $person COLLATE NOCASE));
             """;
         cmd.Parameters.AddWithValue("$person", person);
         cmd.Parameters.AddWithValue("$since", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
@@ -1816,10 +1814,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            changes.Add(new CaseChange(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), ReadTime(reader, 4)!.Value));
+            if (!reader.IsDBNull(3) && JsonSerializer.Deserialize(reader.GetString(3), NineLivesJsonContext.Default.IReadOnlyListCaseActivity) is { } activity &&
+                CaseChange.For(person, reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), activity) is { } change && change.AtUtc >= sinceUtc)
+            {
+                changes.Add(change);
+            }
         }
 
-        return changes;
+        return [.. changes.OrderByDescending(c => c.AtUtc).ThenBy(c => c.CaseId, StringComparer.Ordinal).Take(maxCases)];
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)
