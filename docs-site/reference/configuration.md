@@ -6,6 +6,16 @@ With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses 
 
 NineLives binds strongly typed configuration sections defined in `NineLivesOptions.cs` using standard ASP.NET Core double-underscore (`Section__Key`) environment variables or `appsettings.json`.
 
+In the Compose stack, `.env` has the settings that most need, under the names of [`.env.example`](https://github.com/jusso-dev/ninelives/blob/main/.env.example). Compose hands over only those, so a line such as `Kasm__PollIntervalMs=500` in `.env` does nothing. Put every other setting, and further entries of a list, into `docker-compose.override.yml`:
+
+```yaml
+services:
+  ninelives-api:
+    environment:
+      Kasm__PollIntervalMs: 500
+      Defender__ProtectedDomains__1: example.org
+```
+
 ## `Security` (`NineLivesSecurityOptions`)
 
 | Config Key (`Security__*`) | Default | Description |
