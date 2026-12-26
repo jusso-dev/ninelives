@@ -1,3 +1,5 @@
+using NineLives.Core.Models;
+
 namespace NineLives.Core.Configuration;
 
 public sealed class NineLivesSecurityOptions
@@ -276,6 +278,24 @@ public sealed class SentinelOptions
     public string DceEndpoint { get; set; } = string.Empty;
     public string AuditStreamName { get; set; } = "Custom-NineLivesAudit_CL";
     public string PublicPortalBaseUrl { get; set; } = "https://ninelives.local";
+}
+
+/// <summary>Messages to a channel of Microsoft Teams about cases that nobody has seen yet.</summary>
+public sealed class NotificationOptions
+{
+    public const string SectionName = "Notifications";
+
+    /// <summary>
+    /// The address that the app Workflows gives for "When a Teams webhook request is received". Whoever knows it can write to
+    /// the channel, so it is a secret. Empty for no messages.
+    /// </summary>
+    public string WebhookUrl { get; set; } = string.Empty;
+
+    /// <summary>From which verdict on. Suspicious includes Malicious.</summary>
+    public ThreatVerdict MinimumVerdict { get; set; } = ThreatVerdict.Malicious;
+
+    /// <summary>Null when it is not set or no address that NineLives would send something to.</summary>
+    public Uri? Address => Uri.TryCreate(WebhookUrl?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri : null;
 }
 
 /// <summary>

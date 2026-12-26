@@ -2,6 +2,8 @@ using System.Globalization;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Orchestrator.Connections;
+using NineLives.Orchestrator.Notifications;
+using NineLives.Security.Middleware;
 using NineLives.Security.Saml;
 
 namespace NineLives.Api.Endpoints;
@@ -25,6 +27,11 @@ public static partial class NineLivesEndpoints
         // Asks each service once, and only reads
         app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult! : Results.Ok(await checker.CheckAsync(ct)));
+
+        // Nothing else shows whether the messages arrive before one matters
+        app.MapPost("/api/v1/system/test-message", async (HttpContext http, CaseNotificationService notifications, CancellationToken ct) =>
+            RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult!
+            : Results.Ok(new ConnectionCheck(ConnectionMonitor.Teams, await notifications.SendTestAsync(AuditActor.From(principal!, http.GetClientIp()), ct))));
     }
 
     /// <summary>Those that the settings switch on, and the others as switched off.</summary>
@@ -37,7 +44,8 @@ public static partial class NineLivesEndpoints
             monitor.Get(ConnectionMonitor.Sentinel) with { IsEnabled = sentinel },
             monitor.Get(ConnectionMonitor.Defender) with { IsEnabled = defender },
             monitor.Get(kasm.Enabled ? ConnectionMonitor.Kasm : ConnectionMonitor.Docker) with { IsEnabled = kasm.Enabled ? !kasm.DryRunMode : !settings.Neko.DryRunMode },
-            monitor.Get(ConnectionMonitor.Cyberbro) with { IsEnabled = settings.Cyberbro.Enabled }
+            monitor.Get(ConnectionMonitor.Cyberbro) with { IsEnabled = settings.Cyberbro.Enabled },
+            monitor.Get(ConnectionMonitor.Teams) with { IsEnabled = settings.Notifications.Address is not null }
         ];
     }
 
@@ -60,6 +68,7 @@ public static partial class NineLivesEndpoints
             new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),
             new("Certificate of the identity provider", !saml.Enabled ? "Single sign-on is off" : IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is { } expiry ? $"Ends on {expiry.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "None that can be read"),
             new("Removing emails", defender is { Enabled: true, AllowEmailRemoval: true } ? "Allowed for administrators" : "Off"),
+            new("Messages to Teams", settings.Notifications.Address is null ? "Off" : $"{settings.Notifications.MinimumVerdict switch { ThreatVerdict.Malicious => "Malicious", ThreatVerdict.Suspicious => "Malicious and suspicious", _ => "All" }} cases from playbooks that nobody has, and reports with a message"),
             new("Chambers", $"{Count(ttl, "minute")}, at most {longest.ToString(CultureInfo.InvariantCulture)}, and {places.ToString(CultureInfo.InvariantCulture)} at once{(isSimulated ? ". Simulated, no browser is started" : string.Empty)}"),
             new("Quarantined chambers", hold > 0 ? $"Kept for {Count(hold, "hour")}" : "End when their own time is over"),
             new("Largest file", $"{(security.EffectiveMaxSampleSizeBytes / (1024.0 * 1024)).ToString("0.#", CultureInfo.InvariantCulture)} MB"),

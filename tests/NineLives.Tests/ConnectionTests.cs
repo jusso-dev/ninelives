@@ -210,7 +210,7 @@ public sealed class ConnectionTests
         var system = (await admin.GetFromJsonAsync("/api/v1/system", NineLivesJsonContext.Default.SystemStatusResponse))!;
 
         Assert.StartsWith("Entra ID OAuth2 token", Assert.Single((await checking.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.IReadOnlyListConnectionCheck))!).Problem);
-        Assert.Equal([("Microsoft Entra ID", true), ("Microsoft Sentinel", true), ("Microsoft Defender", false), ("Kasm", false), ("Cyberbro", false)], system.Connections.Select(c => (c.Name, c.IsEnabled)));
+        Assert.Equal([("Microsoft Entra ID", true), ("Microsoft Sentinel", true), ("Microsoft Defender", false), ("Kasm", false), ("Cyberbro", false), ("Microsoft Teams", false)], system.Connections.Select(c => (c.Name, c.IsEnabled)));
         Assert.Equal("No token, HTTP 401.", system.Connections[0].Problem);
         Assert.Contains(system.Warnings, w => w.StartsWith("Storage__Typo is not a setting", StringComparison.Ordinal));
         var settings = system.Settings.ToDictionary(s => s.Name, s => s.Value);

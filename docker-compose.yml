@@ -209,6 +209,10 @@ services:
       Defender__AllowEmailRemoval: ${DEFENDER_EMAIL_REMOVAL:-false}
       Defender__ProtectedDomains__0: ${DEFENDER_PROTECTED_DOMAIN:-}
 
+      # --- Messages to a channel of Microsoft Teams ---
+      Notifications__WebhookUrl: ${NOTIFICATIONS_WEBHOOK_URL:-}
+      Notifications__MinimumVerdict: ${NOTIFICATIONS_MINIMUM_VERDICT:-Malicious}
+
       # --- Storage & Tamper-Evident Audit Ledger ---
       Storage__SqliteConnectionString: Data Source=/data/ninelives.db;Cache=Shared
       Storage__AuditLogExportPath: ${STORAGE_AUDIT_LOG_EXPORT_PATH-/data/audit.jsonl}

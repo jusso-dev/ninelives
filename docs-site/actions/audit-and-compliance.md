@@ -118,6 +118,8 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Defender** | `defender.email.return` | `Success` / `Degraded` / `Failed` | Removed emails were put back, with every recipient and the reason. |
 | **Defender** | `defender.indicator.block` | `Success` / `Partial` / `Failed` | Indicators were blocked on managed devices. |
 | **Defender** | `defender.indicator.unblock` | `Success` / `Partial` / `Failed` | Blocks were removed before their time, with the reason. |
+| **Teams** | `notification.send` | `Success` / `Failed` | A message about a case went to the channel of Teams, with the number of cases that it was about. The resource is `queue` when it was about many different ones. An outage has one entry `Failed`. |
+| **Teams** | `notification.test` | `Success` / `Failed` | An administrator sent a test message. |
 | **Sentinel SOAR** | `sentinel.incident.ingest` | `Success` | An incident arrived and was triaged. |
 | **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | Invalid HMAC signature, replayed webhook (`TM-05`), or missing `sentinel:ingest`. |
 | **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |

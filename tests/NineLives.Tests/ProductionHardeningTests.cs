@@ -893,7 +893,8 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             (NineLivesSecurityOptions.SectionName, typeof(NineLivesSecurityOptions).GetProperties()), (Saml2Options.SectionName, typeof(Saml2Options).GetProperties()),
             (NekoOptions.SectionName, typeof(NekoOptions).GetProperties()), (KasmOptions.SectionName, typeof(KasmOptions).GetProperties()),
             (CyberbroOptions.SectionName, typeof(CyberbroOptions).GetProperties()), (SentinelOptions.SectionName, typeof(SentinelOptions).GetProperties()),
-            (DefenderOptions.SectionName, typeof(DefenderOptions).GetProperties()), (StorageOptions.SectionName, typeof(StorageOptions).GetProperties())
+            (DefenderOptions.SectionName, typeof(DefenderOptions).GetProperties()), (StorageOptions.SectionName, typeof(StorageOptions).GetProperties()),
+            (NotificationOptions.SectionName, typeof(NotificationOptions).GetProperties())
         ];
         Assert.Equal(options.Length, UnknownSettings.Names.Count);
         Assert.All(options, option =>

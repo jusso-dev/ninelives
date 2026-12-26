@@ -39,6 +39,7 @@ public static class UnknownSettings
             "ResourceGroupName", "WorkspaceName", "DcrImmutableId", "DceEndpoint", "AuditStreamName", "PublicPortalBaseUrl"
         ],
         [DefenderOptions.SectionName] = ["Enabled", "HuntLookbackDays", "IndicatorExpiryDays", "AllowEmailRemoval", "ProtectedDomains"],
+        [NotificationOptions.SectionName] = ["WebhookUrl", "MinimumVerdict"],
         [StorageOptions.SectionName] = ["SqliteConnectionString", "AuditLogExportPath", "RetentionDays", "DeleteClosedCasesAfterDays"]
     };
 

@@ -459,6 +459,19 @@ public sealed record CyberbroAnalysisReport(
     }
 }
 
+/// <summary>The names of playbooks and scripts in the ledger and in the history of a case.</summary>
+public static class Automation
+{
+    public const string ApiKeyDomain = "@automation.ninelives.local";
+    public const string SentinelWebhook = "sentinel-soar@azure.local";
+
+    public static bool IsName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return name.EndsWith(ApiKeyDomain, StringComparison.OrdinalIgnoreCase) || name.Equals(SentinelWebhook, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 /// <summary>Somebody got the access to a chamber.</summary>
 public sealed record ChamberOpening(string Person, DateTimeOffset AtUtc);
 
@@ -555,6 +568,9 @@ public sealed record InvestigationCase(
     /// <summary>When a person first assigned, changed or closed the case, or noted something. Null as long as only machines have.</summary>
     public DateTimeOffset? FirstLookUtc { get; init; }
 
+    /// <summary>When a message about it went to Teams, also when it was one message for several cases.</summary>
+    public DateTimeOffset? NotifiedAtUtc { get; init; }
+
     /// <summary>
     /// How the case was closed before somebody opened it again. The time that a report took, and who decided, must not
     /// change because a colleague corrects it weeks later.
@@ -585,9 +601,8 @@ public sealed record InvestigationCase(
     /// </summary>
     public DateTimeOffset? FindEarlierLook()
     {
-        const string automation = "@automation.ninelives.local";
         string[] work = ["Started the investigation", "Returned the case", "Reopened the case", "Closed as ", "Added a note", "Changed severity"];
-        return (Activity ?? []).FirstOrDefault(a => !a.Actor.EndsWith(automation, StringComparison.OrdinalIgnoreCase) &&
+        return (Activity ?? []).FirstOrDefault(a => !Automation.IsName(a.Actor) &&
             (work.Any(w => a.Summary.StartsWith(w, StringComparison.Ordinal)) || a.Summary.Equals($"Assigned to {a.Actor}", StringComparison.OrdinalIgnoreCase)))?.AtUtc;
     }
 

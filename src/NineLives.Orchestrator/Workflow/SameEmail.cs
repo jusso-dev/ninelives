@@ -18,6 +18,13 @@ public static class SameEmail
         return $"{Title}{(email.Subject.Length is 0 || email.Subject.Length + Title.Length > MaxTitleLength ? fileName : email.Subject)}";
     }
 
+    /// <summary>True for the title of a reported email. Many different incidents of Sentinel have the same title, but these name the email.</summary>
+    public static bool IsTitle(string title)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        return title.StartsWith(Title, StringComparison.Ordinal);
+    }
+
     public static bool IsAbout(InvestigationCase investigationCase) => OriginalOf(investigationCase)?.Email?.Fingerprint is not null;
 
     /// <summary>

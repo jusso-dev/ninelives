@@ -1075,6 +1075,12 @@ body:has(.auth-shell:not(.hidden)) {
   border-bottom: 1px solid var(--color-border);
 }
 
+/* Two buttons can need two lines on a phone */
+.deck-title-bar:has(.btn-group) {
+  flex-wrap: wrap;
+  padding-block: calc(var(--space-2xs) / 2);
+}
+
 .deck-title-bar h3,
 .deck-head h3 {
   margin: 0;

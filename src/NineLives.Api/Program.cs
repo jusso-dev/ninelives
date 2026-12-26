@@ -15,6 +15,7 @@ using NineLives.Orchestrator.Cyberbro;
 using NineLives.Orchestrator.Defender;
 using NineLives.Orchestrator.Kasm;
 using NineLives.Orchestrator.Neko;
+using NineLives.Orchestrator.Notifications;
 using NineLives.Orchestrator.Persistence;
 using NineLives.Orchestrator.Sentinel;
 using NineLives.Orchestrator.Workflow;
@@ -87,6 +88,8 @@ builder.Services.Configure<SentinelOptions>(
     builder.Configuration.GetSection(SentinelOptions.SectionName));
 builder.Services.Configure<DefenderOptions>(
     builder.Configuration.GetSection(DefenderOptions.SectionName));
+builder.Services.Configure<NotificationOptions>(
+    builder.Configuration.GetSection(NotificationOptions.SectionName));
 builder.Services.Configure<StorageOptions>(
     builder.Configuration.GetSection(StorageOptions.SectionName));
 
@@ -174,6 +177,14 @@ builder.Services.AddHttpClient("defender", client =>
     AllowAutoRedirect = false
 });
 
+builder.Services.AddHttpClient(CaseNotificationService.ClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("NineLives-SOAR/1.0");
+}).AddHttpMessageHandler(sp => new ConnectionMonitorHandler(sp.GetRequiredService<ConnectionMonitor>(), ConnectionMonitor.Teams) { IsEveryRefusalAFailure = true })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers(); // The address is a secret
+
 // Core analysis & cryptography services
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
@@ -212,6 +223,8 @@ builder.Services.AddSingleton<AzureTokenProvider>();
 builder.Services.AddSingleton<ConnectionMonitor>();
 builder.Services.AddSingleton<ConnectionChecker>();
 builder.Services.AddHostedService<ConnectionWatchService>();
+builder.Services.AddSingleton<CaseNotificationService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<CaseNotificationService>());
 builder.Services.AddSingleton<StartupWarnings>();
 builder.Services.AddSingleton<SettingsInForce>();
 builder.Services.AddSingleton<ISentinelSoarClient, SentinelSoarClient>();
@@ -284,7 +297,8 @@ static bool ConfigurationIsSafe(WebApplication app)
         app.Services.GetRequiredService<IOptions<Saml2Options>>().Value,
         app.Services.GetRequiredService<IOptions<KasmOptions>>().Value,
         app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value,
-        app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value);
+        app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value,
+        app.Services.GetRequiredService<IOptions<NotificationOptions>>().Value);
 
     string[] warnings = [.. findings.Warnings, .. UnknownSettings.Find(app.Configuration)];
     app.Services.GetRequiredService<StartupWarnings>().All = [.. warnings, .. app.Environment.IsProduction() ? [] : findings.Errors];

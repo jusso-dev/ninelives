@@ -103,7 +103,7 @@ Five of the engines need a key of their own, and find nothing without one. NineL
 
 All engines except `mde` ask a service outside your organisation, which then knows the indicator. `virustotal` and `threatfox` do so even without a key, so leave an engine out of `DefaultEngines` if its service must not see what you investigate. See [Defender XDR](/integrations/defender#_1-grant-permissions) for commands that grant the permissions.
 
-## `Sentinel` (`SentinelOptions`) & `Storage` (`StorageOptions`)
+## `Sentinel` (`SentinelOptions`), `Defender`, `Notifications` & `Storage` (`StorageOptions`)
 
 | Config Key | Default | Description |
 | :--- | :--- | :--- |
@@ -120,6 +120,8 @@ All engines except `mde` ask a service outside your organisation, which then kno
 | `Defender__IndicatorExpiryDays` | `30` | Days until a block expires (clamped `1–365`). |
 | `Defender__AllowEmailRemoval` | `false` | Lets a `PlatformAdmin` have [copies of an email removed](/integrations/defender#_5-remove-the-copies) from the mailboxes, and put back. |
 | `Defender__ProtectedDomains__0` *(list)* | `[]` | Your own domains. They and their subdomains are never blocked in Defender, published to Sentinel or exported as STIX, even when Defender is disabled. The analysis also uses them to tell your own file and Remote Desktop servers from those of an attacker, and to notice senders and sites that imitate your name, such as `contosso.com` or `contoso-login.com`. |
+| `Notifications__WebhookUrl` | `""` | Address of a workflow that writes [messages about dangerous cases](/integrations/teams) to a channel of Teams. It is a secret and must begin with `https`. Empty for no messages. |
+| `Notifications__MinimumVerdict` | `Malicious` | `Malicious`, or `Suspicious` for both. |
 | `Storage__SqliteConnectionString` | `Data Source=/data/ninelives.db;Cache=Shared` | SQLite WAL store for cases, chambers, and hash-chained audit ledger. |
 | `Storage__AuditLogExportPath` | `/data/audit.jsonl` | Optional local append-only JSONL copy of the ledger. Set it to an empty value to turn it off. |
 | `Storage__DeleteClosedCasesAfterDays` | `0` | Deletes a closed case, with its evidence and its chambers, this many days after its last change. `0` keeps every case. See [Deleting old cases](/getting-started/operations#deleting-old-cases). |

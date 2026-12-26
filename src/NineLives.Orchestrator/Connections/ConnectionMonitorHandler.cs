@@ -13,6 +13,9 @@ public sealed class ConnectionMonitorHandler(ConnectionMonitor monitor, string n
     /// </summary>
     internal TimeSpan Slow { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>For a service that is only ever given something, so that "not found" means that its address is wrong.</summary>
+    public bool IsEveryRefusalAFailure { get; init; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         // The client for Sentinel also gets the tokens, for Defender as well
@@ -48,6 +51,10 @@ public sealed class ConnectionMonitorHandler(ConnectionMonitor monitor, string n
         else if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.ProxyAuthenticationRequired or >= HttpStatusCode.InternalServerError)
         {
             monitor.Failed(connection, host, $"{host} answered HTTP {(int)response.StatusCode}{(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? ", so a permission or key is missing or wrong" : string.Empty)}.", isOutage: response.StatusCode >= HttpStatusCode.InternalServerError);
+        }
+        else if (IsEveryRefusalAFailure)
+        {
+            monitor.Failed(connection, host, $"{host} answered HTTP {(int)response.StatusCode}.", isOutage: false);
         }
         else if (response.StatusCode is not HttpStatusCode.TooManyRequests)
         {

@@ -47,7 +47,8 @@
     "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
     "defender.email.remove": "Removed emails of", "defender.email.return": "Put back emails of", "defender.indicator.block": "Blocked indicators of", "defender.indicator.unblock": "Unblocked indicators of",
     "sentinel.incident.ingest": "Received an incident for", "sentinel.ingest.rejected": "Refused an incident", "sentinel.writeback": "Wrote back to Sentinel for", "audit.export": "Exported the ledger",
-    "audit.chain.broken": "Found a changed ledger", "platform.startup": "NineLives started", "platform.backup": "Made a backup", "platform.restore": "Restored a backup"
+    "audit.chain.broken": "Found a changed ledger", "platform.startup": "NineLives started", "platform.backup": "Made a backup", "platform.restore": "Restored a backup",
+    "notification.send": "Told Teams about", "notification.test": "Sent a test message to Teams"
   };
 
   let currentPrincipal = null;
@@ -4879,6 +4880,7 @@
     setVisible("navSystemCount", count > 0);
 
     el("connectionsBody").replaceChildren(...system.connections.map(createConnectionRow));
+    setVisible("sendTestMessageBtn", system.connections.some((c) => c.name === "Microsoft Teams" && c.isEnabled));
     el("warningsList").replaceChildren(...system.warnings.map((warning) => Object.assign(document.createElement("li"), { textContent: warning })));
     setVisible("warningsDeck", system.warnings.length > 0);
     const facts = [
@@ -4930,6 +4932,17 @@
       else showToast(problems ? `${problems} of ${pluralise(checks.length, "connection")} ${problems === 1 ? "needs" : "need"} attention.` : `${checks.length === 1 ? "The connection works" : `All ${checks.length} connections work`}.`, problems ? "warn" : "ok");
     } catch (err) {
       showToast(`The connections could not be checked: ${err.message}`, "danger");
+    }
+  }
+
+  async function sendTestMessage() {
+    try {
+      const { problem } = await apiFetch("/api/v1/system/test-message", { method: "POST" });
+      await loadSystem();
+      // The workflow answers before it has written to the channel
+      showToast(problem ? `The message did not reach Teams. ${problem}` : "The workflow has taken the message. Check that it arrived in the channel.", problem ? "warn" : "ok");
+    } catch (err) {
+      showToast(`The message could not be sent: ${err.message}`, "danger");
     }
   }
 
@@ -5467,6 +5480,13 @@
     await checkConnections();
     button.disabled = false;
     button.textContent = "Check Connections";
+  });
+
+  el("sendTestMessageBtn").addEventListener("click", async (evt) => {
+    const button = evt.currentTarget;
+    button.disabled = true;
+    await sendTestMessage();
+    button.disabled = false;
   });
 
   // Incidents arrive from Sentinel at any time, so keep an open console current without reloading it.

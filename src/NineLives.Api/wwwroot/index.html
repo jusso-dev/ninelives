@@ -802,7 +802,10 @@
           <section class="deck deck-flush" aria-labelledby="connectionsHeading">
             <header class="deck-title-bar">
               <h3 id="connectionsHeading">Connections</h3>
-              <button class="btn btn-secondary btn-sm" id="checkConnectionsBtn" type="button">Check Connections</button>
+              <div class="btn-group">
+                <button class="btn btn-secondary btn-sm hidden" id="sendTestMessageBtn" type="button">Send Test Message</button>
+                <button class="btn btn-secondary btn-sm" id="checkConnectionsBtn" type="button">Check Connections</button>
+              </div>
             </header>
             <div class="table-wrap" tabindex="0" role="region" aria-label="Connections to other services">
               <table class="connections-table">

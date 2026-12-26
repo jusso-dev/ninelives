@@ -29,7 +29,8 @@ public static class StartupConfigurationValidator
         Saml2Options saml,
         KasmOptions kasm,
         SentinelOptions sentinel,
-        DefenderOptions defender)
+        DefenderOptions defender,
+        NotificationOptions? notifications = null)
     {
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -53,9 +54,21 @@ public static class StartupConfigurationValidator
             warnings.Add("Sentinel:TenantId, Sentinel:ClientId and Sentinel:ClientSecret are not all set, so Sentinel and Defender will refuse every request. Set them, or Sentinel:UseManagedIdentity.");
         }
 
-        if (sentinel.Enabled && HostOfTemplate(sentinel.PublicPortalBaseUrl) is { } host)
+        if (!string.IsNullOrWhiteSpace(notifications?.WebhookUrl))
         {
-            warnings.Add($"Sentinel:PublicPortalBaseUrl still names the host of the template, {host}, so the links in Sentinel comments lead nowhere. In Docker Compose, NINELIVES_DOMAIN is enough.");
+            if (notifications.Address is not { } address)
+            {
+                warnings.Add("Notifications:WebhookUrl is no https address, so no messages go to Teams.");
+            }
+            else if (address.Host.EndsWith(".webhook.office.com", StringComparison.OrdinalIgnoreCase) || address.Host.Equals("outlook.office.com", StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add("Notifications:WebhookUrl is the address of an Office 365 connector. Microsoft has switched these off, so make a workflow in Teams and use its address.");
+            }
+        }
+
+        if ((sentinel.Enabled || notifications?.Address is not null) && HostOfTemplate(sentinel.PublicPortalBaseUrl) is { } host)
+        {
+            warnings.Add($"Sentinel:PublicPortalBaseUrl still names the host of the template, {host}, so the links in Sentinel comments and in messages to Teams lead nowhere. In Docker Compose, NINELIVES_DOMAIN is enough.");
         }
 
         var destination = new[] { sentinel.DceEndpoint, sentinel.DcrImmutableId };

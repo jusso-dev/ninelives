@@ -48,6 +48,7 @@ Open these in your firewall:
 | In | 443 TCP and UDP | The console and the API, for your team, Sentinel's playbooks and Prometheus |
 | In | 80 TCP, from the internet | Only when Let's Encrypt makes the certificate |
 | Out | 443 to `login.microsoftonline.com`, `graph.microsoft.com`, `api.security.microsoft.com`, `management.azure.com` and `*.ingest.monitor.azure.com` | Sentinel and Defender, when you turn them on |
+| Out | 443 to the host in the address of your workflow | [Messages to Teams](/integrations/teams), when you want them |
 | Out | 443 to your Kasm server | Detonation. The browsers of your analysts need to reach it, too. |
 | Out | 80 and 443 to every website | Opening reported links, and the services that Cyberbro asks |
 | Out | 443 to `ghcr.io` and `docker.io` | Images |

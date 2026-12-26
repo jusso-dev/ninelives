@@ -349,7 +349,7 @@ public sealed class NineLivesAuthMiddleware
                     principal = new AuthenticatedPrincipal(
                         Subject: $"apikey:{matchedConfig.Name}",
                         DisplayName: matchedConfig.Name,
-                        Email: $"{matchedConfig.Name}@automation.ninelives.local",
+                        Email: $"{matchedConfig.Name}{Automation.ApiKeyDomain}",
                         Roles: roles,
                         AuthMethod: "ApiKey",
                         SessionId: $"ak-{matchedConfig.Name}",

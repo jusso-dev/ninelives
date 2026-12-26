@@ -226,7 +226,7 @@ public static partial class NineLivesEndpoints
             var effectivePrincipal = principal ?? new AuthenticatedPrincipal(
                 Subject: "sentinel-playbook",
                 DisplayName: "Microsoft Sentinel Playbook",
-                Email: "sentinel-soar@azure.local",
+                Email: Automation.SentinelWebhook,
                 Roles: [NineLivesRoles.SoarAutomation],
                 AuthMethod: "SentinelHMAC",
                 SessionId: $"hmac-{Guid.NewGuid():N}"[..16],

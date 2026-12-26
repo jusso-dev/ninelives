@@ -71,6 +71,10 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - A colleague who reports an email is no longer among the indicators of the case, once `DEFENDER_PROTECTED_DOMAIN` is set.
 - The comment in Sentinel names the sender, the subject and the sender checks of an email, and who reported it. Like the case, it says when somebody else can have written these checks, or have used the name of a colleague.
 
+### Messages to Teams
+
+- **NineLives can write to a channel of Microsoft Teams** when a playbook has brought in a dangerous case that nobody has yet, or when a colleague has written something with their report. A campaign is one message and not forty. It is off until you set `NOTIFICATIONS_WEBHOOK_URL` to the address of a [workflow](docs-site/integrations/teams.md). An administrator can send a test message from **System**.
+
 ### The console
 
 - **Dark colours for the night.** The console follows the system, and the account menu has a choice. What is printed stays light.

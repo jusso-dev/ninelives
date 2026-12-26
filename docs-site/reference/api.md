@@ -61,6 +61,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `POST /api/v1/sessions/end` | `admin:sessions` | `PlatformAdmin` | `200 OK`, `400`, `401`, `403` | Ends all sessions of `{ person }` at once, and answers `{ person, ended }`. The person can sign in again as long as the identity provider allows it. Logs `session.end`. |
 | `GET /api/v1/system` | `admin:system` | `PlatformAdmin` | `200 OK`, `401`, `403` | `{ version, startedAtUtc, connections, warnings, storage, settings }`. Each connection is `{ name, isEnabled, lastSuccessUtc, lastFailureUtc, problem }`, with a `problem` when the last request failed. `warnings` are those of the start. No secrets. |
 | `POST /api/v1/system/check` | `admin:system` | `PlatformAdmin` | `200 OK`, `401`, `403` | Tries each connection that is switched on, and answers `[{ name, problem }]` after up to 20 seconds. It only reads. |
+| `POST /api/v1/system/test-message` | `admin:system` | `PlatformAdmin` | `200 OK`, `401`, `403` | Sends a test to the [channel of Teams](/integrations/teams), and answers `{ name, problem }`. Without a `problem`, the workflow has taken the message. Logs `notification.test`. |
 
 ## Investigation Cases, Phishing, CTI & Static Artefacts
 

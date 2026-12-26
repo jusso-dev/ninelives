@@ -1,0 +1,119 @@
+using System.Globalization;
+using System.Text.Json;
+using NineLives.Core.Models;
+
+namespace NineLives.Core.Services;
+
+/// <summary>
+/// A message for a channel of Microsoft Teams, as the app Workflows takes it: an adaptive card. Whoever has sent an email has
+/// also written its subject. So such text goes into text runs, which show it as it is, and no link in it can be clicked.
+/// </summary>
+public static class TeamsCard
+{
+    private const int MaxLength = 300;
+
+    /// <param name="others">How many more cases there are about the same thing.</param>
+    public static byte[] ForCase(InvestigationCase investigationCase, int others, string portalUrl, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(investigationCase);
+        const int maxReasons = 3;
+        var c = investigationCase;
+        var lines = new List<(string? Label, string Text)> { (null, c.Title) };
+        if (c.Reporter is { } reporter)
+        {
+            lines.Add(("Reported by", $"{reporter.Name}{(reporter.IsConfirmed ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}{(others > 0 ? $" and {others.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}"));
+            lines.AddRange(reporter.Message is { } message ? [("They wrote", message)] : []);
+        }
+        else if (others > 0)
+        {
+            lines.Add(("The same", $"in {others.ToString(CultureInfo.InvariantCulture)} more cases"));
+        }
+
+        lines.AddRange(CaseExplainer.Explain(c, now).Reasons.Take(maxReasons).Select(r => ((string?)"Why", r.Text)));
+        return Write($"{(c.Verdict == ThreatVerdict.Unknown ? "Not judged yet" : $"{c.Verdict}, risk {c.RiskScore.ToString(CultureInfo.InvariantCulture)} of 100")}. Nobody has this case yet.", lines, "Open Case", $"{portalUrl.TrimEnd('/')}/cases/{c.CaseId}");
+    }
+
+    public static byte[] ForMany(int cases, string portalUrl) => Write(
+        $"{cases.ToString(CultureInfo.InvariantCulture)} more dangerous cases have come in, and nobody has them yet.", [], "Open Queue", $"{portalUrl.TrimEnd('/')}/#casesCard?assignee=none");
+
+    public static byte[] ForTest(string person, string portalUrl) => Write("This is a test. NineLives can write to this channel.", [("Sent by", person)], "Open NineLives", portalUrl);
+
+    private static byte[] Write(string headline, IReadOnlyList<(string? Label, string Text)> lines, string button, string address)
+    {
+        using var buffer = new MemoryStream();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("type", "message");
+            json.WriteStartArray("attachments");
+            json.WriteStartObject();
+            json.WriteString("contentType", "application/vnd.microsoft.card.adaptive");
+            json.WriteNull("contentUrl");
+            json.WriteStartObject("content");
+            json.WriteString("$schema", "http://adaptivecards.io/schemas/adaptive-card.json");
+            json.WriteString("type", "AdaptiveCard");
+            json.WriteString("version", "1.2");
+            json.WriteStartArray("body");
+            WriteLine(json, null, headline, isStrong: true);
+            foreach (var (label, text) in lines)
+            {
+                WriteLine(json, label, text, isStrong: false);
+            }
+
+            json.WriteEndArray();
+            json.WriteStartArray("actions");
+            json.WriteStartObject();
+            json.WriteString("type", "Action.OpenUrl");
+            json.WriteString("title", button);
+            json.WriteString("url", address);
+            json.WriteEndObject();
+            json.WriteEndArray();
+            json.WriteEndObject();
+            json.WriteEndObject();
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+
+        return buffer.ToArray();
+    }
+
+    private static void WriteLine(Utf8JsonWriter json, string? label, string text, bool isStrong)
+    {
+        json.WriteStartObject();
+        json.WriteString("type", "RichTextBlock");
+        json.WriteStartArray("inlines");
+        if (label is not null)
+        {
+            WriteRun(json, $"{label}: ", isStrong: false, isSubtle: true);
+        }
+
+        WriteRun(json, Harmless(text), isStrong, isSubtle: false);
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    private static void WriteRun(Utf8JsonWriter json, string text, bool isStrong, bool isSubtle)
+    {
+        json.WriteStartObject();
+        json.WriteString("type", "TextRun");
+        json.WriteString("text", text);
+        if (isStrong)
+        {
+            json.WriteString("weight", "Bolder");
+        }
+
+        if (isSubtle)
+        {
+            json.WriteBoolean("isSubtle", true);
+        }
+
+        json.WriteEndObject();
+    }
+
+    /// <summary>On one line, with no link that works. A text run knows no Markdown, but not every page of Microsoft agrees, so a link in it is broken as well.</summary>
+    private static string Harmless(string text)
+    {
+        var line = string.Join(' ', CaseExplainer.DefangText(CaseExplainer.WithoutInvisible(text)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace("](", "] (", StringComparison.Ordinal);
+        return line.Length <= MaxLength ? line : $"{line[..MaxLength]}…";
+    }
+}

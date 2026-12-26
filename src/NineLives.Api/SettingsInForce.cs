@@ -12,6 +12,7 @@ public sealed class SettingsInForce(
     IOptions<KasmOptions> kasm,
     IOptions<NekoOptions> neko,
     IOptions<CyberbroOptions> cyberbro,
+    IOptions<NotificationOptions> notifications,
     IOptions<StorageOptions> storage)
 {
     public NineLivesSecurityOptions Security => security.Value;
@@ -21,5 +22,6 @@ public sealed class SettingsInForce(
     public KasmOptions Kasm => kasm.Value;
     public NekoOptions Neko => neko.Value;
     public CyberbroOptions Cyberbro => cyberbro.Value;
+    public NotificationOptions Notifications => notifications.Value;
     public StorageOptions Storage => storage.Value;
 }

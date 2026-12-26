@@ -15,6 +15,7 @@ public sealed class ConnectionMonitor(TimeProvider clock)
     public const string Kasm = "Kasm";
     public const string Docker = "Docker";
     public const string Cyberbro = "Cyberbro";
+    public const string Teams = "Microsoft Teams";
 
     // An outage that nobody has met again since. A refusal stays, because it does not go away by itself.
     private static readonly TimeSpan OutageCounts = TimeSpan.FromHours(1);

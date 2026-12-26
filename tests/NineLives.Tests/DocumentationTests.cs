@@ -27,7 +27,7 @@ public sealed partial class DocumentationTests
         var settings = new[]
         {
             typeof(NineLivesSecurityOptions).GetProperties(), typeof(Saml2Options).GetProperties(), typeof(KasmOptions).GetProperties(), typeof(NekoOptions).GetProperties(),
-            typeof(CyberbroOptions).GetProperties(), typeof(SentinelOptions).GetProperties(), typeof(DefenderOptions).GetProperties(), typeof(StorageOptions).GetProperties()
+            typeof(CyberbroOptions).GetProperties(), typeof(SentinelOptions).GetProperties(), typeof(DefenderOptions).GetProperties(), typeof(StorageOptions).GetProperties(), typeof(NotificationOptions).GetProperties()
         }.SelectMany(properties => properties).Where(p => p.SetMethod is not null).Select(p => p.Name).ToList();
 
         Assert.InRange(settings.Count, 80, 200);
