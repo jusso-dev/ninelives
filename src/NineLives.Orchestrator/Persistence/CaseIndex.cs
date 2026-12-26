@@ -48,11 +48,13 @@ internal static class CaseIndex
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
         """;
 
-    // What people have written. It can be long, so it is not in the index of the values, where it would be a second time.
+    // What people have written: notes, conclusions, and messages with a report. A case that has several reports has the later
+    // messages in its activity only.
     private const string Notes = """
         INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT DISTINCT new.case_id, 7, '', lower(json_extract(a.value, '$.comment'))
-        FROM {source}json_each(new.payload_json, '$.activity') a WHERE json_extract(a.value, '$.comment') <> '';
+        SELECT DISTINCT new.case_id, 7, '', lower(coalesce(json_extract(a.value, '$.comment'), json_extract(a.value, '$.summary')))
+        FROM {source}json_each(new.payload_json, '$.activity') a
+        WHERE json_extract(a.value, '$.comment') <> '' OR instr(json_extract(a.value, '$.summary'), 'Reported by ') > 0;
 
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT new.case_id, 7, 'field ' || n.key, lower(n.value)

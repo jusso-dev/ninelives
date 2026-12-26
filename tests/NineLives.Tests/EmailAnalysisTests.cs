@@ -85,6 +85,17 @@ public sealed class EmailAnalysisTests
     public void Email_NamesWhoItWasSentTo(string header, string? expected) =>
         Assert.Equal(expected, Analyze("a.eml", $"From: a@garden-club.org\r\nMIME-Version: 1.0\r\nSubject: Plan\r\n{header}\r\n\r\nHello").Email!.Recipients);
 
+    /// <summary>A reply goes there, so half of an address or one in a remark would be a stranger.</summary>
+    [Theory]
+    [InlineData("R&D <r&d@contoso.com>", "r&d@contoso.com")]
+    [InlineData("Ana <ana@contoso.com> (evil@garden-club.org)", "ana@contoso.com")]
+    [InlineData("\"x@garden-club.org\" <ana@contoso.com.au>", "ana@contoso.com.au")]
+    [InlineData("ana@contoso.com", "ana@contoso.com")]
+    [InlineData("<mailto:o'brien@contoso.com>", "o'brien@contoso.com")]
+    [InlineData("Ana", null)]
+    public void SenderAddress_IsTheWholeOneInTheBrackets(string from, string? expected) =>
+        Assert.Equal(expected, Analyze("a.eml", $"From: {from}\r\nMIME-Version: 1.0\r\nSubject: Plan\r\n\r\nHello").Email!.SenderAddress);
+
     [Fact]
     public void ForwardedAsAttachment_TheOriginalIsWhatCounts()
     {

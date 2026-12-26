@@ -132,44 +132,102 @@ public sealed class CaseReportTests
     }
 
     [Fact]
-    public void Reply_OnlySaysThatAnEmailIsGoneWhenItIs()
+    public void Reply_OnlySaysWhatIsTrueForTheMailbox()
     {
         var copy = new EmailCopy("n", "ANA@contoso.com", "a@b.example", "Your plan", Created, "Inbox", ["message"], true, true) { RemovedAtUtc = Created };
+        var (other, returned, stopped) = (copy with { Recipient = "boss@contoso.com" }, copy with { ReturnedAtUtc = Created }, copy with { Recipient = "ana.maier@contoso.com", IsInMailbox = false, RemovedAtUtc = null });
         static string TextFor(CaseClassification outcome, params EmailCopy[] copies) => ReporterReply.For(Reported(outcome) with { EmailCopies = new EmailCopies(Created, "bo@contoso.com", 30, false, copies) }).Text;
 
-        Assert.Contains("We have removed it from your mailbox.", TextFor(CaseClassification.TruePositive, copy));
+        Assert.All([[copy], [copy, other with { RemovedAtUtc = null }]], (EmailCopy[] copies) => Assert.Contains("We have removed it from your mailbox.", TextFor(CaseClassification.TruePositive, copies)));
         Assert.All(
-            [copy with { RemovedAtUtc = null }, copy with { Recipient = "boss@contoso.com" }, copy with { IsRemovalUnconfirmed = true }, copy with { StillThereAtUtc = Created }, copy with { ReturnedAtUtc = Created }, copy with { IsCertain = false }],
-            other => Assert.Contains("and delete it.", TextFor(CaseClassification.TruePositive, other)));
-        Assert.Contains("and delete it.", TextFor(CaseClassification.TruePositive, copy, copy with { NetworkMessageId = "m", StillThereAtUtc = Created }));
-        Assert.Contains("because we had it removed", TextFor(CaseClassification.FalsePositive, copy, copy with { NetworkMessageId = "m", ReturnedAtUtc = Created }));
-        Assert.Contains("It is there again", TextFor(CaseClassification.FalsePositive, copy with { ReturnedAtUtc = Created }));
+            [
+                [copy with { RemovedAtUtc = null }], [other], [copy with { IsRemovalUnconfirmed = true }], [copy with { StillThereAtUtc = Created }], [returned], [copy with { IsCertain = false }],
+                [copy, copy with { NetworkMessageId = "m", RemovedAtUtc = null }], [copy, copy with { NetworkMessageId = "m", StillThereAtUtc = Created }]
+            ],
+            (EmailCopy[] copies) => Assert.Contains("and delete it.", TextFor(CaseClassification.TruePositive, copies)));
+
+        // "As usual" is wrong when it is gone, blocked, or on the list under another address
+        const string usual = "You can use it as usual.";
+        Assert.All([[copy], [copy, returned], [other], [stopped], [copy with { IsCertain = false }]], (EmailCopy[] copies) => Assert.DoesNotContain(usual, TextFor(CaseClassification.FalsePositive, copies)));
+        Assert.Contains($"have put it back. {usual}", TextFor(CaseClassification.FalsePositive, returned));
+        Assert.Contains(usual, TextFor(CaseClassification.BenignPositive, copy with { RemovedAtUtc = null }));
+        var blocked = Reported(CaseClassification.FalsePositive) with { DefenderBlocks = [new("garden-club.example", IocType.Domain, true, "1", "Block", Created.AddDays(30), "root@contoso.com", Created)] };
+        Assert.Contains("or something in it does not open, tell us.", ReporterReply.For(blocked).Text);
+        Assert.Contains(usual, ReporterReply.For(blocked with { DefenderBlocks = [blocked.DefenderBlocks[0] with { RemovedAtUtc = Created }] }).Text);
+    }
+
+    [Fact]
+    public void SecondReportInACase_CountsWhenItsSenderHasWrittenSomething()
+    {
+        var (silent, second, writes) = (new CaseReporter("Ana", true, null), new CaseReporter("Bo", true, null), new CaseReporter("Cy", false, "I have entered my password!"));
+
+        Assert.Equal([silent, silent, writes, writes, writes, null], new[] { (silent, null), (silent, second), (silent, writes), (writes, silent), (null, writes), (null, (CaseReporter?)null) }.Select(p => CaseReporter.Of(p.Item1, p.Item2)));
     }
 
     /// <summary>Whoever only claims to be a colleague can be the attacker, who would like to know what was found.</summary>
     [Fact]
-    public void Reply_HasNoAddressOfAnUnverifiedReporter()
+    public void Reply_NamesNoAddressThatIsNotCertain()
     {
         var reported = Reported(CaseClassification.TruePositive);
 
         Assert.Null(ReporterReply.For(reported with { Reporter = reported.Reporter! with { IsConfirmed = false } }).To);
+        Assert.Null(ReporterReply.For(reported with { Reporter = reported.Reporter with { Address = null } }).To);
         Assert.Null(ReporterReply.For(reported with { Reporter = null }).To);
-        Assert.Contains("Thank you for reporting this to us. We have", ReporterReply.For(reported with { ArtifactAnalyses = [] }).Text);
     }
 
-    private static InvestigationCase Reported(CaseClassification? outcome)
+    /// <summary>The title of a case and other emails in it are not for everybody.</summary>
+    [Fact]
+    public void Reply_NamesOnlyWhatItsReaderHasReported()
     {
-        static StaticArtifactAnalysisResult Email(string name, string subject, bool? isReport, string? containedIn) => new(
-            name, 10, "", "", "", "Email", 4, false, [], [], [], 0, ThreatVerdict.Unknown, Created, new EmailSummary("a@b.example", null, subject, "") { IsReport = isReport }, containedIn);
-        return NewCase() with
+        var reported = Reported(null);
+        var secret = Email("secret.eml", "Merger with Tailspin", null, null);
+
+        static string Thanks(InvestigationCase c) => ReporterReply.For(c).Text.Split("\n\n")[1].Split(". ")[0];
+        Assert.Equal("Thank you for reporting \u201CYour plan at hxxps://garden-club[.]example/a\u201D", Thanks(reported with { ArtifactAnalyses = [secret, .. reported.ArtifactAnalyses] }));
+        Assert.Equal("Thank you for reporting this to us", Thanks(reported with { ArtifactAnalyses = [] }));
+        Assert.Equal("Thank you for reporting this to us", Thanks(reported with { ArtifactAnalyses = [secret] }));
+        Assert.Equal("Thank you for reporting \u201CMerger with Tailspin\u201D", Thanks(reported with { Reporter = null, ArtifactAnalyses = [secret] }));
+        Assert.Equal("Thank you for reporting this to us", Thanks(reported with { Reporter = null, ArtifactAnalyses = [secret, Email("b.eml", "Other", null, null)] }));
+        Assert.Equal("Thank you for reporting \u201CPay gpj.exe\u201D", Thanks(reported with { Reporter = null, ArtifactAnalyses = [Email("b.eml", "Pay \u202Egpj.exe", null, null)] }));
+
+        // Two people reported different emails with a file of the same name, and the second one wrote something
+        var second = reported with
         {
-            Title = "internal title",
-            Reporter = new CaseReporter("\"boss@contoso.com\" <ana@contoso.com>", true, "internal"),
-            ArtifactAnalyses = [Email("report.eml", "FW: Is this real?", true, null), Email("other.eml", "Other", null, "x.eml"), Email("a.eml", "Your plan at https://garden-club.example/a", null, "report.eml")],
-            Activity = [new CaseActivity(Created, "bo@contoso.com", "Added a note", "internal")],
-            Resolution = outcome is { } classification ? new CaseResolution(classification, "internal", "bo@contoso.com", Created) : null
+            Reporter = new CaseReporter("Cy <cy@contoso.com>", true, "Help") { Address = "cy@contoso.com" },
+            ArtifactAnalyses = [.. reported.ArtifactAnalyses, Email("report.eml", "FW", true, null, "Cy <cy@contoso.com>"), Email("a.eml", "Second", null, "report.eml")]
         };
+        Assert.Equal("Thank you for reporting \u201CSecond\u201D", Thanks(second));
     }
+
+    /// <summary>What a colleague wrote to the team is in the message around the email, which is not evidence.</summary>
+    [Fact]
+    public void ReportForReadersOutside_LeavesOutWhatReportersWrote()
+    {
+        var c = Reported(CaseClassification.TruePositive);
+        var message = Email("report.eml", "FW", true, null, "Cy <cy@contoso.com>");
+        c = c with { Source = "Manual", ArtifactAnalyses = [.. c.ArtifactAnalyses, message with { Email = message.Email! with { Text = "I have entered my password Winter" } }, Email("b.eml", "Your plan at https://garden-club.example/a", null, "report.eml")] };
+
+        var (outside, inside) = (Write(c, withNotes: false), Write(c));
+
+        Assert.All([outside, inside], report => Assert.DoesNotContain("Winter", report));
+        Assert.Contains("<dt>Reported by</dt><dd>Cy &lt;cy@contoso.com&gt; (unverified sender)</dd>", outside);
+        Assert.Contains("<h1>Your plan at hxxps://garden-club[.]example/a</h1>", outside);
+        Assert.DoesNotContain("internal", outside);
+        Assert.Contains("<h1>internal title</h1>", inside);
+        Assert.Contains($"<h1>{c.CaseId}</h1>", Write(c with { Reporter = null, ArtifactAnalyses = [] }, withNotes: false));
+    }
+
+    private static StaticArtifactAnalysisResult Email(string name, string subject, bool? isReport, string? containedIn, string from = "\"boss@contoso.com\" <ana@contoso.com>") => new(
+        name, 10, "", "", "", "Email", 4, false, [], [], [], 0, ThreatVerdict.Unknown, Created, new EmailSummary(isReport is true ? from : "a@b.example", null, subject, "") { IsReport = isReport }, containedIn);
+
+    private static InvestigationCase Reported(CaseClassification? outcome) => NewCase() with
+    {
+        Title = "internal title",
+        Reporter = new CaseReporter("\"boss@contoso.com\" <ana@contoso.com>", true, "internal") { Address = "ana@contoso.com" },
+        ArtifactAnalyses = [Email("report.eml", "FW: Is this real?", true, null), Email("other.eml", "Other", null, "x.eml"), Email("a.eml", "Your plan at https://garden-club.example/a", null, "report.eml")],
+        Activity = [new CaseActivity(Created, "bo@contoso.com", "Added a note", "internal")],
+        Resolution = outcome is { } classification ? new CaseResolution(classification, "internal", "bo@contoso.com", Created) : null
+    };
 
     /// <summary>What only looks similar can be anything, and what was stopped before a mailbox needs nobody's attention.</summary>
     [Fact]

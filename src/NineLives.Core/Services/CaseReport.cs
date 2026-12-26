@@ -38,7 +38,7 @@ public static class CaseReport
 
             """);
         page.Append("<title>").Append(Text(investigationCase.CaseId)).Append(" – investigation report</title>\n<style>").Append(Style).Append("</style>\n</head>\n<body>\n<main>\n");
-        WriteHead(page, investigationCase);
+        WriteHead(page, investigationCase, withNotes);
         if (withNotes)
         {
             WriteConclusion(page, investigationCase);
@@ -60,9 +60,11 @@ public static class CaseReport
         return Encoding.UTF8.GetBytes(page.ToString());
     }
 
-    private static void WriteHead(StringBuilder page, InvestigationCase c)
+    private static void WriteHead(StringBuilder page, InvestigationCase c, bool withNotes)
     {
-        page.Append("<header>\n<p class=\"kind\">Investigation report</p>\n<h1>").Append(Text(c.Title)).Append("</h1>\n");
+        // Somebody has written the title of a case that was entered by hand, for colleagues
+        var title = withNotes || c.Source != "Manual" ? c.Title : ReportedEmails.SubjectOf(c) ?? c.CaseId;
+        page.Append("<header>\n<p class=\"kind\">Investigation report</p>\n<h1>").Append(Text(title)).Append("</h1>\n");
         var outcome = c.Resolution is { } resolution ? Describe(resolution.Classification) : "Not finished. This is an interim report.";
         page.Append("<p class=\"outcome\">").Append(Text(outcome)).Append("</p>\n");
         WriteFacts(page,
@@ -109,15 +111,11 @@ public static class CaseReport
     private static void WriteEmails(StringBuilder page, InvestigationCase c)
     {
         const int maxEmails = 5;
-        var emails = c.ArtifactAnalyses.Where(a => a.Email is not null).ToList();
-
-        // A report only brings the email that somebody has reported, so its sender is a detail of that one
-        var report = emails is [{ Email.IsReport: true } first, _, ..] ? first : null;
-        var shown = emails.Where(a => a != report).ToList();
-        foreach (var artifact in shown.Take(maxEmails))
+        var shown = ReportedEmails.In(c);
+        foreach (var (artifact, report) in shown.Take(maxEmails))
         {
             var email = artifact.Email!;
-            Heading(page, artifact == shown[0] ? "The email" : $"Another email, in {artifact.ContainedIn ?? "the case"}");
+            Heading(page, artifact == shown[0].Email ? "The email" : $"Another email, in {artifact.ContainedIn ?? "the case"}");
             WriteFacts(page,
             [
                 ("From", email.From.Length > 0 ? email.From : "An unnamed sender"),
@@ -125,7 +123,7 @@ public static class CaseReport
                 ("Replies go to", email.ReplyTo),
                 ("Subject", email.Subject),
                 ("Sender checks", $"{(email.Authentication.Length > 0 ? email.Authentication : "None recorded")}{(email.HasUnprovenChecks is true ? " (whoever attached the email can have written them)" : string.Empty)}"),
-                ("Reported by", report is null || artifact.ContainedIn != report.FileName ? null : $"{report.Email!.From}{(report.Email.IsFromColleague is true ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}")
+                ("Reported by", report is null ? null : $"{report.Email!.From}{(report.Email.IsFromColleague is true ? string.Empty : StaticArtifactAnalyzer.NotConfirmed)}")
             ]);
             if (!string.IsNullOrWhiteSpace(email.Text))
             {
@@ -362,7 +360,7 @@ public static class CaseReport
             return string.Empty;
         }
 
-        var text = string.Concat(value.Trim().Where(ch => ch == '\n' || !(char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B')));
+        var text = CaseExplainer.WithoutInvisible(value.Trim());
         return Encoder.Encode(CaseExplainer.DefangText(text.Length <= MaxText ? text : $"{text[..MaxText]}…")).Replace("&#xA;", "\n", StringComparison.Ordinal);
     }
 

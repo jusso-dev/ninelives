@@ -139,6 +139,9 @@ public sealed record CaseSummary(
     /// <summary>Who has reported the email, as the report says.</summary>
     public string? ReportedBy { get; init; }
 
+    /// <summary>False when anybody can have sent the report with that name. Null when nobody has reported it.</summary>
+    public bool? IsReporterConfirmed { get; init; }
+
     /// <summary>What they have written with it, shortened. Somebody can have entered a password.</summary>
     public string? ReporterMessage { get; init; }
 

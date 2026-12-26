@@ -579,7 +579,14 @@ public sealed record InvestigationCase(
 /// <param name="Name">What the report says about its sender.</param>
 /// <param name="IsConfirmed">True when the receiving server found that it comes from the organisation. Anyone can write a name.</param>
 /// <param name="Message">What they have written with it, for example that they have entered their password. Null when a program wrote all of it.</param>
-public sealed record CaseReporter(string Name, bool IsConfirmed, string? Message);
+public sealed record CaseReporter(string Name, bool IsConfirmed, string? Message)
+{
+    /// <summary>The address in the same line. Null in a case from an older version, and when it cannot be told apart from the name.</summary>
+    public string? Address { get; init; }
+
+    /// <summary>A case can have several reports. Whoever has written something first is the one who waits for an answer.</summary>
+    public static CaseReporter? Of(CaseReporter? known, CaseReporter? added) => known?.Message is null && added?.Message is not null ? added : known ?? added;
+}
 
 /// <summary>What Sentinel already has for a case, so a retry completes the write-back instead of repeating it.</summary>
 /// <param name="IndicatorsExpireAtUtc">When the first of the published indicators expires and all may be published again.</param>

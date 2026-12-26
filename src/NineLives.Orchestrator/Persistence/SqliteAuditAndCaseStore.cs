@@ -1291,7 +1291,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.triagedAtUtc'),
                        json_extract(payload_json, '$.reporter.name'),
                        substr(json_extract(payload_json, '$.reporter.message'), 1, {MaxNoteInQueue}),
-                       {isInNote}
+                       {isInNote},
+                       json_extract(payload_json, '$.reporter.isConfirmed')
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1326,7 +1327,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
                     ReportedBy = reader.IsDBNull(22) ? null : reader.GetString(22),
                     ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23),
-                    IsMatchedInNote = reader.GetBoolean(24) ? true : null
+                    IsMatchedInNote = reader.GetBoolean(24) ? true : null,
+                    IsReporterConfirmed = reader.IsDBNull(25) ? null : reader.GetBoolean(25)
                 });
             }
         }
@@ -1435,7 +1437,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 cases.Add(new RelatedCase(
                     id, reader.GetString(0), Enum.Parse<CaseStatus>(reader.GetString(1)), reader.IsDBNull(2) ? null : Enum.Parse<CaseClassification>(reader.GetString(2)),
                     Enum.Parse<ThreatVerdict>(reader.GetString(3)), DateTimeOffset.ParseExact(reader.GetString(4), "O", CultureInfo.InvariantCulture),
-                    [.. other.Files.Take(maxShared)], [.. other.Indicators.Take(maxShared)], other.Files.Count + other.Indicators.Count));
+                    [.. other.Files.Take(maxShared)], [.. other.Indicators.OrderBy(i => i.Contains("://", StringComparison.Ordinal) ? 0 : 1).Take(maxShared)], other.Files.Count + other.Indicators.Count));
             }
         }
 

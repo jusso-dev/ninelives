@@ -16,6 +16,7 @@
     FalsePositive: "False positive",
     Undetermined: "Undetermined"
   };
+  const classificationName = (classification) => CLASSIFICATION_LABELS[classification].replace(/ \(.*/, "").toLowerCase();
   const el = (id) => document.getElementById(id);
 
   /** The workspaces, by the section that the menu and links from Sentinel name. */
@@ -286,14 +287,29 @@
   // browser tab only, and signing out removes them.
   const draftPrefix = () => `ninelives-draft:${currentPrincipal?.email}:`;
 
+  /** A browser keeps about 5 MB for a site. A pasted log must not take the space of the notes, and half of it helps nobody. */
+  const MAX_DRAFT_LENGTH = 500_000;
+  let wasToldAboutDraft = false;
+
+  function storeDraft(key, text) {
+    try {
+      if (text && text.length <= MAX_DRAFT_LENGTH) {
+        window.sessionStorage.setItem(key, text);
+        return;
+      }
+    } catch {
+      // There is no space left, so an older version of the text must not stay either
+    }
+    window.sessionStorage.removeItem(key);
+    if (text && !wasToldAboutDraft) showToast("This text is too long to be kept. It is lost when you reload the page.", "warn");
+    wasToldAboutDraft ||= Boolean(text);
+  }
+
   function keepDraft(caseId, control) {
     const key = `${draftPrefix()}${caseId}:${control.name}`;
     const draft = window.sessionStorage.getItem(key);
     if (draft) control.value = draft;
-    control.addEventListener("input", () => {
-      if (control.value) window.sessionStorage.setItem(key, control.value);
-      else window.sessionStorage.removeItem(key);
-    });
+    control.addEventListener("input", () => storeDraft(key, control.value));
     return Boolean(draft);
   }
 
@@ -306,11 +322,7 @@
   const newCaseKey = (id) => `${draftPrefix()}new:${id}`;
 
   function keepNewCase() {
-    for (const id of NEW_CASE_FIELDS) {
-      const { value } = el(id);
-      if (value) window.sessionStorage.setItem(newCaseKey(id), value);
-      else window.sessionStorage.removeItem(newCaseKey(id));
-    }
+    for (const id of NEW_CASE_FIELDS) storeDraft(newCaseKey(id), el(id).value);
   }
 
   function restoreNewCase() {
@@ -462,15 +474,21 @@
     const card = el(containerId);
     card.dataset.caseId = caseId;
     const { cases } = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/related`).catch(() => ({ cases: [] }));
-    const confirmed = cases.find((other) => other.classification === "TruePositive");
-    const other = confirmed || cases.find((c) => c.sharedFiles.length);
+    // A hacked site has harmless pages too, so only the same file or link was confirmed
+    const isSame = (other) => other.sharedFiles.length || other.sharedIndicators.some((value) => /^https?:/i.test(value));
+    const confirmed = cases.filter((other) => other.classification === "TruePositive");
+    const other = confirmed.find(isSame) || cases.find((c) => c.sharedFiles.length) || confirmed[0];
+    const summary = card.querySelector(".verdict-meta");
 
     // The next result can be there already
-    if (!other || card.dataset.caseId !== caseId) return;
+    if (!other || !summary || card.dataset.caseId !== caseId) return;
+    const text = other.classification === "TruePositive"
+      ? (isSame(other) ? "Confirmed as a true positive before: " : "A confirmed case has the same site or address: ")
+      : `The same file is in another case${other.classification ? `, closed as ${classificationName(other.classification)}` : ""}: `;
     const notice = createParagraph("", "response-notice response-notice-warn seen-before");
     notice.dataset.testid = "seen-before";
-    notice.append(confirmed ? "Confirmed as a true positive before: " : "The same file is in another case: ", createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)));
-    card.querySelector(".verdict-meta").after(notice);
+    notice.append(text, createButton(other.title, "btn-link", () => openCaseDrawer(other.caseId)));
+    summary.after(notice);
   }
 
   function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [] }) {
@@ -647,9 +665,12 @@
   const INDICATOR_ORDER = ["Url", "Domain", "IpAddress", "Email", "Cve", "Sha256", "Sha1", "Md5"];
   let indicatorOrder = null;
 
-  /** Bad ones first, then by type. A check does not move a row, so the order stays until the case is opened again. */
+  /** Bad ones first, then by type. A check does not move a row: the order stays until the case is opened again. */
   function orderIndicators(caseData, iocs, checksOf) {
-    if (indicatorOrder?.caseId !== caseData.caseId || indicatorOrder.positions.length !== iocs.length) {
+    if (indicatorOrder?.caseId === caseData.caseId && indicatorOrder.positions.length <= iocs.length) {
+      // What a check has found since comes last
+      for (let i = indicatorOrder.positions.length; i < iocs.length; i++) indicatorOrder.positions.push(i);
+    } else {
       const verdicts = ["Malicious", "Suspicious"];
       const rank = (list, value) => (list.includes(value) ? list.indexOf(value) : list.length);
       const ranks = iocs.map((ioc) => [rank(verdicts, checksOf(ioc).verdict), rank(INDICATOR_ORDER, ioc.type)]);
@@ -1310,6 +1331,13 @@
     return text.length <= start + end + 1 ? text : `${text.slice(0, start)}…${text.slice(-end)}`;
   }
 
+  /** Of a long list of recipients, the part that somebody has searched for. */
+  function fromMatch(text) {
+    const typed = el("caseFilter").value.trim().toLowerCase();
+    const at = Math.max(text.toLowerCase().indexOf(typed), text.toLowerCase().indexOf(defang(typed)));
+    return at < 60 ? text : `…${text.slice(at)}`;
+  }
+
   const SEVERITY_ORDER = ["Critical", "High", "Medium", "Low"];
 
   /** What speaks against one file, strongest first. For a whole case, the server says it. */
@@ -1438,8 +1466,12 @@
     const message = document.createElement("textarea");
     message.rows = 11;
     message.value = text;
-    // Another outcome needs another reply
-    message.name = `reply-${caseData.resolution?.classification || "open"}`;
+    // What somebody has changed belongs to this reply. Another outcome needs another one.
+    message.name = `reply:${text}`;
+    const others = `${draftPrefix()}${caseData.caseId}:reply:`;
+    for (const key of Object.keys(window.sessionStorage)) {
+      if (key.startsWith(others) && key !== others + text) window.sessionStorage.removeItem(key);
+    }
     keepDraft(caseData.caseId, message);
     field.append(label, message);
 
@@ -1451,9 +1483,13 @@
     };
     address();
     message.addEventListener("input", address);
+    open.addEventListener("click", () => clearDrafts(caseData.caseId, message.name));
     const actions = document.createElement("div");
     actions.className = "btn-group";
-    actions.append(createButton("Copy Reply", "btn-secondary", () => copyToClipboard(message.value, "Reply")), open);
+    actions.append(createButton("Copy Reply", "btn-secondary", async () => {
+      await copyToClipboard(message.value, "Reply");
+      clearDrafts(caseData.caseId, message.name);
+    }), open);
     const warning = caseData.reporter && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${caseData.reporter.name}`, "response-notice response-notice-warn")] : [];
     return [...warning, field, actions];
   }
@@ -2492,7 +2528,7 @@
       el("caseDrawerVerdict")?.replaceChildren();
       return;
     }
-    const status = caseData.resolution ? `Closed as ${CLASSIFICATION_LABELS[caseData.resolution.classification].replace(/ \(.*/, "").toLowerCase()}` : STATUS_LABELS[caseData.status] || caseData.status;
+    const status = caseData.resolution ? `Closed as ${classificationName(caseData.resolution.classification)}` : STATUS_LABELS[caseData.status] || caseData.status;
     const facts = createFacts(`${caseData.severity || "Medium"} severity`, status, caseData.assignedTo || "Unassigned", caseData.createdAtUtc && `Created ${formatMinute(caseData.createdAtUtc)}`);
     facts.classList.add("drawer-facts");
     el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskScore(caseData.riskScore, caseData.verdict), facts);
@@ -3419,11 +3455,11 @@
         evt.stopPropagation();
         openCaseDrawer(c.caseId);
       });
-      const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}` : sourceLabel(c.source), c.openReportCount && `${c.openReportCount} open reports`);
+      const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : sourceLabel(c.source), c.openReportCount && `${c.openReportCount} open reports`);
       idText.classList.add("cell-sub", "queue-id");
       titleTd.append(titleText, idText);
       if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c));
-      if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
+      if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(fromMatch(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile))}`));
       else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in a note"));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
@@ -3543,6 +3579,8 @@
   /** "Omar Haddad <omar@contoso.com>" is one person, whose name is enough in a list. */
   const nameOf = (sender) => sender.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || sender;
 
+  const unverified = (c) => (c.isReporterConfirmed === false ? " (unverified sender)" : "");
+
   /** Somebody who has entered a password writes it here, and that cannot wait until someone opens the case. */
   function createReporterMessage(c) {
     const line = document.createElement("span");
@@ -3565,7 +3603,11 @@
     const facts = createFacts(`${c.severity || "Medium"} severity`, formatMinute(c.createdAtUtc), c.openReportCount && `${c.openReportCount} open reports`);
     facts.classList.add("cell-sub");
     text.append(title, facts);
-    if (c.reporterMessage) text.appendChild(createReporterMessage(c));
+    if (c.reporterMessage) {
+      const message = createReporterMessage(c);
+      message.append(unverified(c));
+      text.appendChild(message);
+    }
     button.append(text, renderVerdictBadge(c.verdict), renderRiskScore(c.riskScore, c.verdict));
     return button;
   }
@@ -4117,6 +4159,9 @@
   el("demoNextBtn")?.addEventListener("click", async () => {
     if (demoStage === 1) {
       if (hasPerm("cases:create")) {
+        // What somebody has begun to type is there again right after the tour has sent its own case
+        const options = ["runPhishing", "runCyberbro", "launchNeko"];
+        const begun = [NEW_CASE_FIELDS.map((id) => el(id).value), options.map((id) => el(id).checked)];
         el("caseTitle").value = "Demo: Suspected Credential Phishing Alert";
         el("targetUrl").value = "";
         el("rawInput").value = "Observed indicator hxxps://login-microsoft-verify[.]xyz/oauth?session=demo from 1.1.1.1 referencing CVE-2026-1337";
@@ -4124,6 +4169,8 @@
         el("runCyberbro").checked = true;
         el("launchNeko").checked = false;
         el("caseForm").requestSubmit();
+        NEW_CASE_FIELDS.forEach((id, i) => { el(id).value = begun[0][i]; });
+        options.forEach((id, i) => { el(id).checked = begun[1][i]; });
       } else if (hasPerm("enrich:cyberbro")) {
         el("quickIntelInput").value = "1.1.1.1";
         el("quickIntelForm").requestSubmit();

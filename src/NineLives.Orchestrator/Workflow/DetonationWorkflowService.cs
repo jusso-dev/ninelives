@@ -1251,7 +1251,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
         else if ((updatedCase = await _store.UpdateCaseAsync(
             targetCaseId,
-            c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]), Reporter = c.Reporter ?? reporter }, artifacts, inspections, cyberbroReport)
+            c => WithEvidence(c with { ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]), Reporter = CaseReporter.Of(c.Reporter, reporter) }, artifacts, inspections, cyberbroReport)
                 .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {StaticArtifactAnalyzer.Describe(reporter)}")}"),
             _ => entry,
             ct).ConfigureAwait(false)) is null)

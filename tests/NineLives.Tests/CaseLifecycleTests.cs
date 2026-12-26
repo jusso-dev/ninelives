@@ -366,6 +366,7 @@ public sealed class CaseLifecycleTests : IDisposable
         var recent = await Store.QueryCasesAsync(new CaseQuery());
 
         Assert.Equal([high, written, low, assigned], urgent.Cases.Select(c => c.CaseId));
+        Assert.Equal([null, true, null, null], urgent.Cases.Select(c => c.IsReporterConfirmed));
         Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 

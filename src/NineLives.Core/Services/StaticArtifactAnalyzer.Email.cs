@@ -441,18 +441,27 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>Who has reported it, or null when this is no report. Anyone can write to a mailbox, and with any name.</summary>
     public static CaseReporter? FindReporter(StaticArtifactAnalysisResult result)
     {
-        const int maxLength = 200;
         const int maxText = 500;
         if (FindReportedEmail(result) is null)
         {
             return null;
         }
 
-        var (from, text) = (result.Email!.From, WordsOfReporter(result.Email, FindReportedEmail(result)!.Email!));
+        var text = WordsOfReporter(result.Email!, FindReportedEmail(result)!.Email!);
         return new CaseReporter(
-            ArchiveInspector.Printable(from[..Math.Min(from.Length, maxLength)]),
-            result.Email.IsFromColleague is true,
-            text is not { Length: > 0 } ? null : text.Length > maxText ? $"{text[..maxText]}…" : text);
+            NameOfReporter(result.Email!),
+            result.Email!.IsFromColleague is true,
+            text is not { Length: > 0 } ? null : text.Length > maxText ? $"{text[..maxText]}…" : text)
+        {
+            Address = result.Email.SenderAddress
+        };
+    }
+
+    public static string NameOfReporter(EmailSummary report)
+    {
+        const int maxLength = 200;
+        ArgumentNullException.ThrowIfNull(report);
+        return ArchiveInspector.Printable(report.From[..Math.Min(report.From.Length, maxLength)]);
     }
 
     public static string Describe(CaseReporter reporter)
@@ -774,9 +783,13 @@ public sealed partial class StaticArtifactAnalyzer
     {
         var open = header.LastIndexOf('<');
         return open < 0
-            ? (string.Empty, EmailAddress().Match(header).Value)
-            : (header[..open].Trim(' ', '"'), EmailAddress().Match(header, open).Value);
+            ? (string.Empty, AddressInHeader().Match(header).Value)
+            : (header[..open].Trim(' ', '"'), AddressInHeader().Match(header, open).Value);
     }
+
+    /// <summary>Unlike in a text, everything up to the bracket belongs to it. Half of "r&amp;d@contoso.com" is somebody else.</summary>
+    [GeneratedRegex(@"[^\s<>""(),:;\[\]\\@]{1,128}@[\w.\-]{1,253}", RegexOptions.CultureInvariant)]
+    private static partial Regex AddressInHeader();
 
     /// <summary>RFC 5322 has angle brackets around it, and 998 is the length of a line.</summary>
     [GeneratedRegex(@"<[^<>\s]{1,996}>", RegexOptions.CultureInvariant)]

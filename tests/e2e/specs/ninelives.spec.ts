@@ -694,7 +694,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('overview')).toBeVisible();
     await expect(page.locator('#navItemCyberbro')).toBeVisible();
 
-    // Start the Guided Demo
+    // Start the Guided Demo. It leaves alone what somebody has begun to type.
+    await openWorkspace(page, 'analystFormsGrid');
+    await page.fill('#caseTitle', 'Half a report');
     await page.getByTestId('auth-pill').click();
     await page.getByTestId('start-demo-btn').click();
     await expect(page.getByTestId('demo-banner')).toBeVisible();
@@ -703,6 +705,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.getByTestId('demo-next-btn').click();
     await expect(page.locator('#triageSummaryCard')).toContainText('Case CASE-');
     await expect(page.getByTestId('cases-body')).toContainText('Demo: Suspected Credential Phishing Alert');
+    await expect(page.locator('#caseTitle')).toHaveValue('Half a report');
 
     // Step 2: Launch Live Threat Intel Preview inside the embedded iframe
     await page.getByTestId('demo-next-btn').click();
@@ -1347,7 +1350,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'casesCard');
 
     // What somebody writes with a report can be urgent, so it is not hidden in the case
-    await expect(rows.filter({ hasText: 'Reported by bo' })).toContainText('“I have entered my password!”');
+    await expect(rows.filter({ hasText: 'Reported by bo (unverified sender)' })).toContainText('“I have entered my password!”');
     await page.fill('#caseFilter', 'Ana <');
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Contains ana <ana@contoso[.]com>');
@@ -1375,6 +1378,16 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(reply).toContainText('The sender of the report is unverified, so the address is left out: bo <bo@contoso.com>');
     await reply.getByLabel('Text').fill('Hello Bo,\nthank you & good night');
     await expect(reply.getByRole('link', { name: 'Open in Email App' })).toHaveAttribute('href', 'mailto:?subject=Your%20report%3A%20Your%20new%20plan&body=Hello%20Bo%2C%0D%0Athank%20you%20%26%20good%20night');
+
+    // What somebody has changed is kept until they have copied it
+    await page.reload();
+    await reply.getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(reply.getByLabel('Text')).toHaveValue('Hello Bo,\nthank you & good night');
+    await reply.getByRole('button', { name: 'Copy Reply' }).click();
+    await expect(page.locator('.toast').filter({ hasText: /cop(y|ied)/i }).first()).toBeVisible();
+    await page.reload();
+    await reply.getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(reply.getByLabel('Text')).toHaveValue(/^Hello,/);
     const savingReport = page.waitForEvent('download');
     await page.getByTestId('export-report-without-notes-link').click();
     expect(readFileSync(await (await savingReport).path(), 'utf8')).not.toContain('reset the password');

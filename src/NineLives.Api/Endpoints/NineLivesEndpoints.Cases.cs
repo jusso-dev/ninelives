@@ -183,7 +183,7 @@ public static partial class NineLivesEndpoints
                 [
                     c.CaseId, c.Title, c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
                     c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
-                    c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote, c.ReportedBy, c.ReporterMessage
+                    c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote, c.IsReporterConfirmed is false ? $"{c.ReportedBy}{StaticArtifactAnalyzer.NotConfirmed}" : c.ReportedBy, c.ReporterMessage
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");

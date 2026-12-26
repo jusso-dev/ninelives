@@ -147,6 +147,10 @@ public static partial class CaseExplainer
     public static string Defang(string value) => (value.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? $"hxxp{value[4..]}" : value).Replace(".", "[.]", StringComparison.Ordinal);
 
     /// <summary>The same for every address in a longer text, which is otherwise left as it is. Many programs also know links without "https://".</summary>
+    /// <summary>Without what turns the direction of a text around or cannot be seen. Lines stay.</summary>
+    public static string WithoutInvisible(string text) =>
+        string.Concat(text.Where(ch => ch == '\n' || !(char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200E' or '\u200F')));
+
     public static string DefangText(string text) => Address().Replace(text, match => Defang(match.Value));
 
     [GeneratedRegex("""\b(?:https?|ftp)://[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?=/))[^\s<>"']*""", RegexOptions.IgnoreCase)]

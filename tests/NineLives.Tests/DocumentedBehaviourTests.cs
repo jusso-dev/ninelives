@@ -432,10 +432,10 @@ public sealed class DocumentedBehaviourTests
         Assert.All(queue, c => Assert.Equal(4, c.OpenReportCount));
 
         // The queue and the table for a spreadsheet show what somebody wrote with the report, without opening the case
-        Assert.Equal(new CaseReporter("Di <Di@contoso.example>", IsConfirmed: false, "I have entered my password!"), written.Reporter);
+        Assert.Equal(new CaseReporter("Di <Di@contoso.example>", IsConfirmed: false, "I have entered my password!") { Address = "Di@contoso.example" }, written.Reporter);
         Assert.Equal(("Di <Di@contoso.example>", "I have entered my password!"), queue.Where(c => c.CaseId == written.CaseId).Select(c => (c.ReportedBy, c.ReporterMessage)).Single());
         Assert.Null(queue.Single(c => c.CaseId == first.CaseId).ReporterMessage);
-        Assert.Contains(",Di <Di@contoso.example>,I have entered my password!", await analyst.GetStringAsync("/api/v1/cases/export.csv"), StringComparison.Ordinal);
+        Assert.Contains(",Di <Di@contoso.example> (unverified sender),I have entered my password!", await analyst.GetStringAsync("/api/v1/cases/export.csv"), StringComparison.Ordinal);
 
         // "What happened to the email that I reported?"
         async Task<IEnumerable<string>> FindAsync(string text) => (await factory.Services.GetRequiredService<IAuditAndCaseStore>().QueryCasesAsync(new CaseQuery { Search = text })).Cases.Select(c => c.CaseId);
