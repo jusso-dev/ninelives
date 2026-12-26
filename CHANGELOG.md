@@ -95,6 +95,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **A wave of one email no longer hides everything else on the overview.** It is one row, and a few more for colleagues who wait for an answer.
 - **A finding is not lost when a colleague closes the case first.** The case shows it, and you can add it as a note.
 - **Signing in with a second account in another tab** no longer lets the first tab act with it, while it still shows the first name. It says so and loads again.
+- **Three times as many requests a minute for people who are signed in,** because each open tab asks for new lists by itself. API keys and unknown callers keep `SECURITY_RATE_LIMIT_RPM`.
 - **A list that moves while you click** asks you to look again, and the keyboard stays on its case.
 - **A case says who has answered the reporter.** Choose **Note as Answered** below the drafted reply after you have sent it.
 - **Several cases can be closed at once with one finding,** for example the newsletters of a morning. The form says which of them are malicious or have a reporter who waits for an answer. Cases of colleagues, and those that somebody has changed in the meantime, stay open. `POST /api/v1/cases/close` does the same for scripts.

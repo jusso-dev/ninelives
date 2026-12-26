@@ -136,6 +136,11 @@ public sealed class SlidingWindowRateLimiterMiddleware
 
         var now = _timeProvider.GetUtcNow();
         var principal = context.GetPrincipal();
+
+        // Each open tab of the console asks for about 20 lists a minute by itself, and a case for about 8 more. An analyst with
+        // two tabs who closed newsletters quickly was locked out in the middle of it.
+        const int personFactor = 3;
+        limit = principal is { AuthMethod: not "ApiKey" } ? limit * personFactor : limit;
         var partitionKey = principal is not null
             ? $"sub:{principal.Subject}"
             : $"ip:{NetworkOf(context.GetClientIp())}";

@@ -89,7 +89,7 @@ public static partial class NineLivesEndpoints
             new("Chambers", $"{Count(ttl, "minute")}, at most {longest.ToString(CultureInfo.InvariantCulture)}, and {places.ToString(CultureInfo.InvariantCulture)} at once{(isSimulated ? ". Simulated, no browser is started" : string.Empty)}"),
             new("Quarantined chambers", hold > 0 ? $"Kept for {Count(hold, "hour")}" : "End when their own time is over"),
             new("Largest file", $"{(security.EffectiveMaxSampleSizeBytes / (1024.0 * 1024)).ToString("0.#", CultureInfo.InvariantCulture)} MB"),
-            new("Requests", security.RateLimitRequestsPerMinute > 0 ? $"At most {security.RateLimitRequestsPerMinute.ToString(CultureInfo.InvariantCulture)} a minute for each person or key" : "Not limited")
+            new("Requests", security.RateLimitRequestsPerMinute > 0 ? $"At most {security.RateLimitRequestsPerMinute.ToString(CultureInfo.InvariantCulture)} a minute for each API key, and three times as many for each person" : "Not limited")
         ];
     }
 }

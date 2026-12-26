@@ -31,7 +31,7 @@ services:
 | `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. In Compose, `TRUSTED_PROXY` in `.env` [adds the network of a gateway](/architecture/overview#behind-a-gateway-or-load-balancer), here and in Caddy. |
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |
-| `RateLimitRequestsPerMinute` | `120` | Requests per minute, for each signed-in user or API key, and for each address without one. |
+| `RateLimitRequestsPerMinute` | `120` | Requests per minute for each API key, and for each address without a sign-in. A person who is signed in has three times as many, because each open tab of the console asks for new lists by itself. |
 | `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. To raise it, also raise `max_size` in the Caddyfile to at least one and a half times this size, and give the container at least 60 times this size as memory. All other requests are limited to 8 MB, or 1 MB without credentials. |
 
 ## `Saml2` (`Saml2Options`)

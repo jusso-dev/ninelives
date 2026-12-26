@@ -462,6 +462,32 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
+    /// <summary>An analyst with two tabs must not be locked out by the console itself, but a script gets what is set.</summary>
+    [Fact]
+    public async Task RequestsPerMinute_AreThreeTimesAsManyForAPerson()
+    {
+        using var factory = new ApiFactory(("Security:RateLimitRequestsPerMinute", "4"));
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        using var script = factory.CreateClient();
+        script.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+
+        async Task<int> CountAsync(HttpClient client)
+        {
+            for (var count = 0; count < 50; count++)
+            {
+                using var response = await client.GetAsync("/api/v1/rbac/me");
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    return count;
+                }
+            }
+
+            return int.MaxValue;
+        }
+
+        Assert.Equal((12, 4), (await CountAsync(analyst), await CountAsync(script)));
+    }
+
     /// <summary>All tabs of a browser share one session. A page that still shows another name must not act with it.</summary>
     [Theory]
     [InlineData("socanalyst%40corp.local", HttpStatusCode.OK)]
