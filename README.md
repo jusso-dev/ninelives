@@ -79,6 +79,8 @@ There is no released version yet. `main` is tested on every change, and what cha
 | Kasm Workspaces | A real server with an earlier version, and a stand-in since |
 | Cyberbro | The real program, without keys for the services behind it |
 
+**How good the verdicts are** was measured for ordinary mail and files, and [not for real phishing](./docs-site/getting-started/overview.md#how-good-are-the-verdicts). Reports shows it for your own cases.
+
 **What it costs to run** is in the [quickstart](./docs-site/getting-started/quickstart.md#what-it-costs). NineLives itself is free, but Kasm's Community Edition is only for tests, non-profit organisations and non-commercial use.
 
 ## Quickstart
