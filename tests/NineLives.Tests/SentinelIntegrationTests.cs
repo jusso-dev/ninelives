@@ -429,6 +429,31 @@ public sealed class SentinelIntegrationTests
                 await store.SaveCaseAsync(MaliciousCase(new ExtractedIoc(IocType.Domain, "contoso.example", "")) with { CaseId = "CASE-4", ArtifactAnalyses = [file with { Email = new EmailSummary($"{new string('a', 900)} <pay@shop.example>", null, "", string.Empty) }] });
                 Assert.Equal("CASE-4", Assert.Single(await Find(store, "pay@shop.example")).CaseId);
                 Assert.Equal("Bo Übel <Bo@contoso.example>", Assert.Single(await Find(store, "übel")).MatchedIndicator);
+
+                // What people have written, also when it is in the case twice
+                var noted = MaliciousCase(new ExtractedIoc(IocType.Domain, "contoso.example", "")) with
+                {
+                    CaseId = "CASE-5",
+                    ArtifactAnalyses = [file with { Email = new EmailSummary("a@shop.example", null, "Plan", string.Empty) { Recipients = "ana@tailspin.example, cy@tailspin.example" } }],
+                    Reporter = new CaseReporter("Ana", true, "I have opened the Attachment")
+                };
+                await store.SaveCaseAsync(noted);
+                noted = noted.WithActivity("bo@contoso.com", "Added a note", "Called Ana.").WithActivity("bo@contoso.com", "Closed", "Password was RESET");
+                await store.SaveCaseAsync(noted with { Resolution = new CaseResolution(CaseClassification.TruePositive, "Password was RESET", "bo@contoso.com", DateTimeOffset.UtcNow) });
+                Assert.Equal((null, true), (Assert.Single(await Find(store, "called ana")).MatchedIndicator, (await Find(store, "password was reset"))[0].IsMatchedInNote));
+                Assert.True(Assert.Single(await Find(store, "the attachment")).IsMatchedInNote);
+                Assert.Equal(("ana@tailspin.example, cy@tailspin.example", null), (Assert.Single(await Find(store, "cy@tailspin")).MatchedIndicator, (await Find(store, "cy@tailspin"))[0].IsMatchedInNote));
+                await store.SaveCaseAsync(noted with { Activity = [], Reporter = null });
+                Assert.Empty(await Find(store, "password was reset"));
+                Assert.Single(await Find(store, "cy@tailspin"));
+            }
+
+            // A database from a version without notes in the table is filled again
+            Run("DROP TRIGGER case_values_noted; DELETE FROM case_values WHERE kind = 7; DROP TRIGGER case_values_added; CREATE TRIGGER case_values_added AFTER INSERT ON cases BEGIN DELETE FROM case_values WHERE 0; END;");
+            Run("UPDATE cases SET payload_json = json_set(payload_json, '$.activity', json('[{\"comment\":\"Waiting for legal\"}]')) WHERE case_id = 'CASE-5';");
+            using (var store = Open())
+            {
+                Assert.Equal("CASE-5", Assert.Single(await Find(store, "waiting for LEGAL")).CaseId);
             }
         }
         finally

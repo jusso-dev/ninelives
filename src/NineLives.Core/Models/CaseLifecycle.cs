@@ -142,11 +142,14 @@ public sealed record CaseSummary(
     /// <summary>What they have written with it, shortened. Somebody can have entered a password.</summary>
     public string? ReporterMessage { get; init; }
 
-    /// <summary>The indicator, or the sender of an email, that the search found, exactly or as a part of it.</summary>
+    /// <summary>The indicator, or the sender or recipients of an email, that the search found, exactly or as a part of it.</summary>
     public string? MatchedIndicator { get; init; }
 
     /// <summary>The name of a file in the case that the search found.</summary>
     public string? MatchedFile { get; init; }
+
+    /// <summary>True when the search found something that a person has written: a note, a conclusion, or a message with a report.</summary>
+    public bool? IsMatchedInNote { get; init; }
 }
 
 /// <param name="Cases">One page.</param>

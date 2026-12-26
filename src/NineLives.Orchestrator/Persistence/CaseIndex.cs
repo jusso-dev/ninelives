@@ -16,6 +16,8 @@ internal static class CaseIndex
     public const int IncidentNumber = 3;
     public const int Sender = 4;
     public const int Subject = 5;
+    public const int Recipients = 6;
+    public const int Note = 7;
 
     // Few enough that the changes stay small and nothing is sorted in a temporary file, for which containers have little room
     private const int CasesAtOnce = 200;
@@ -43,7 +45,18 @@ internal static class CaseIndex
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT DISTINCT new.case_id, 4 + e.key, lower(iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value)),
             iif(lower(e.value) = e.value AND length(e.value) <= 700, '', iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value))
-        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'))) e WHERE e.value <> '';
+        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
+        """;
+
+    // What people have written. It can be long, so it is not in the index of the values, where it would be a second time.
+    private const string Notes = """
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 7, '', lower(json_extract(a.value, '$.comment'))
+        FROM {source}json_each(new.payload_json, '$.activity') a WHERE json_extract(a.value, '$.comment') <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT new.case_id, 7, 'field ' || n.key, lower(n.value)
+        FROM {source}json_each(json_array(json_extract(new.payload_json, '$.resolution.comment'), json_extract(new.payload_json, '$.reporter.message'))) n WHERE n.value <> '';
         """;
 
     /// <summary>
@@ -68,12 +81,16 @@ internal static class CaseIndex
 
     private static readonly string[] Fields = ["extractedIocs", "artifactAnalyses", "title", "source", "createdBy", "assignedTo", "sentinelIncidentNumber"];
 
+    // Almost every change adds to the activity, and must not write all indicators again
+    private static readonly string[] FieldsWithNotes = ["activity", "resolution", "reporter"];
+
     /// <summary>Creates and fills the table when the database is from a version that did not have it.</summary>
     public static async Task EnsureCreatedAsync(SqliteConnection connection, ILogger logger, CancellationToken ct)
     {
         // The triggers come last, so without them the table is not complete, and other versions may have changed cases since.
         // Those of a version that put something else into the table do not count either.
-        var added = Rows.Replace("{source}", string.Empty, StringComparison.Ordinal);
+        var notes = Notes.Replace("{source}", string.Empty, StringComparison.Ordinal);
+        var added = $"{Rows.Replace("{source}", string.Empty, StringComparison.Ordinal)}\n{notes}";
         await using (var check = connection.CreateCommand())
         {
             check.CommandText = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'case_values_added' AND instr(sql, $added) > 0);";
@@ -88,6 +105,7 @@ internal static class CaseIndex
             BEGIN IMMEDIATE;
             DROP TRIGGER IF EXISTS case_values_added;
             DROP TRIGGER IF EXISTS case_values_changed;
+            DROP TRIGGER IF EXISTS case_values_noted;
             DROP TRIGGER IF EXISTS case_values_removed;
             DROP TABLE IF EXISTS case_values;
             CREATE TABLE case_values (
@@ -127,12 +145,15 @@ internal static class CaseIndex
 
         await RunAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA cache_size=-2000; PRAGMA synchronous=FULL;", ct).ConfigureAwait(false);
 
-        var changed = string.Join(" OR ", Fields.Select(f => $"json_extract(old.payload_json, '$.{f}') IS NOT json_extract(new.payload_json, '$.{f}')"));
+        static string IsChanged(string[] fields) => string.Join(" OR ", fields.Select(f => $"json_extract(old.payload_json, '$.{f}') IS NOT json_extract(new.payload_json, '$.{f}')"));
         await RunAsync(connection, $"""
             BEGIN IMMEDIATE;
             CREATE TRIGGER case_values_changed AFTER UPDATE ON cases
-            WHEN old.sentinel_incident_id IS NOT new.sentinel_incident_id OR {changed}
+            WHEN old.sentinel_incident_id IS NOT new.sentinel_incident_id OR {IsChanged(Fields)}
             BEGIN DELETE FROM case_values WHERE case_id = old.case_id; {added} END;
+            CREATE TRIGGER case_values_noted AFTER UPDATE ON cases
+            WHEN {IsChanged(FieldsWithNotes)}
+            BEGIN DELETE FROM case_values WHERE case_id = old.case_id AND kind = {Note}; {notes} END;
             CREATE TRIGGER case_values_removed AFTER DELETE ON cases BEGIN DELETE FROM case_values WHERE case_id = old.case_id; END;
             CREATE TRIGGER case_values_added AFTER INSERT ON cases BEGIN {added} END;
             COMMIT;
@@ -149,7 +170,7 @@ internal static class CaseIndex
             await using var transaction = connection.BeginTransaction(deferred: false);
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
-            cmd.CommandText = Rows.Replace("{source}", "(SELECT * FROM cases WHERE case_id BETWEEN $first AND $last) AS new, ", StringComparison.Ordinal);
+            cmd.CommandText = $"{Rows}\n{Notes}".Replace("{source}", "(SELECT * FROM cases WHERE case_id BETWEEN $first AND $last) AS new, ", StringComparison.Ordinal);
             cmd.Parameters.AddWithValue("$first", cases[0]);
             cmd.Parameters.AddWithValue("$last", cases[^1]);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

@@ -3345,6 +3345,7 @@
       titleTd.append(titleText, idText);
       if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c));
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile)}`));
+      else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in a note"));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
 
       const severityTd = document.createElement("td");

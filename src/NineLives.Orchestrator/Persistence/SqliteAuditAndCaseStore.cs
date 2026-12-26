@@ -1186,11 +1186,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        var (matchedIndicator, matchedFile) = ("NULL", "NULL");
+        var (matchedIndicator, matchedFile, isInNote) = ("NULL", "NULL", "0");
         var anywhere = 0;
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            // Matches the case's own fields, its indicators, emails and the names of its files, so "have we seen this before?" is one search
+            // Matches the case's own fields, its indicators, emails, notes and the names of its files, so "have we seen this before?" is one search
             const int maxWords = 20;
             var words = CaseIndex.WordsOf(query.Search.Trim()).Take(maxWords).ToList();
             var forms = words.SelectMany((word, w) => word.Select((form, i) => ($"$word{w}_{i}", form))).Append(("$typed", query.Search.Trim())).ToList();
@@ -1198,7 +1198,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await using var search = connection.CreateCommand();
             search.CommandText = $"""
                 SELECT DISTINCT case_id FROM case_values
-                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}, {CaseIndex.Sender}, {CaseIndex.Subject}) AND {Has("value")})
+                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}, {CaseIndex.Sender}, {CaseIndex.Subject}, {CaseIndex.Recipients}) AND {Has("value")})
+                   OR (kind = {CaseIndex.Note} AND {Has("shown")})
                    OR (kind = {CaseIndex.File} AND {Has("lower(shown)")})
                    OR (kind = {CaseIndex.IncidentNumber} AND value = $typed);
                 """;
@@ -1217,12 +1218,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"case_id IN (SELECT value FROM json_each({Bind(JsonSerializer.Serialize(found, OrchestratorJsonContext.Default.ListString))}))");
             matchedIndicator = $"""
                 (SELECT iif(shown = '', value, shown) FROM case_values v
-                 WHERE v.case_id = cases.case_id AND kind IN ({CaseIndex.Indicator}, {CaseIndex.Sender}) AND {Has("value")} ORDER BY kind, length(value) LIMIT 1)
+                 WHERE v.case_id = cases.case_id AND kind IN ({CaseIndex.Indicator}, {CaseIndex.Sender}, {CaseIndex.Recipients}) AND {Has("value")} ORDER BY kind, length(value) LIMIT 1)
                 """;
             matchedFile = $"""
                 (SELECT shown FROM case_values v
                  WHERE v.case_id = cases.case_id AND kind = {CaseIndex.File} AND {Has("lower(shown)")} ORDER BY length(shown) LIMIT 1)
                 """;
+            isInNote = $"EXISTS (SELECT 1 FROM case_values v WHERE v.case_id = cases.case_id AND kind = {CaseIndex.Note} AND {Has("shown")})";
         }
 
         var where = filters.Count > 0 ? $"WHERE {string.Join(" AND ", filters)}" : string.Empty;
@@ -1288,7 +1290,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.resolution.verdict'),
                        json_extract(payload_json, '$.triagedAtUtc'),
                        json_extract(payload_json, '$.reporter.name'),
-                       substr(json_extract(payload_json, '$.reporter.message'), 1, {MaxNoteInQueue})
+                       substr(json_extract(payload_json, '$.reporter.message'), 1, {MaxNoteInQueue}),
+                       {isInNote}
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1322,7 +1325,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20)),
                     TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
                     ReportedBy = reader.IsDBNull(22) ? null : reader.GetString(22),
-                    ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23)
+                    ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23),
+                    IsMatchedInNote = reader.GetBoolean(24) ? true : null
                 });
             }
         }
