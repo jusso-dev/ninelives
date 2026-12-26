@@ -172,6 +172,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 CREATE INDEX IF NOT EXISTS idx_cases_updated_at
                     ON cases (updated_at_utc DESC);
 
+                CREATE INDEX IF NOT EXISTS idx_cases_created_at
+                    ON cases (created_at_utc, case_id);
+
                 CREATE INDEX IF NOT EXISTS idx_cases_sentinel_incident
                     ON cases (sentinel_incident_id);
 
