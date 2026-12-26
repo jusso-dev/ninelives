@@ -543,6 +543,20 @@ public sealed record InvestigationCase(
     /// <summary>Where else in the organisation the emails of the case are. Null until somebody has searched.</summary>
     public EmailCopies? EmailCopies { get; init; }
 
+    /// <summary>When a person first assigned, changed or closed the case, or noted something. Null as long as only machines have.</summary>
+    public DateTimeOffset? FirstLookUtc { get; init; }
+
+    /// <summary>
+    /// How the case was closed before somebody opened it again. The time that a report took, and who decided, must not
+    /// change because a colleague corrects it weeks later.
+    /// </summary>
+    public CaseResolution? FirstResolution { get; init; }
+
+    public int? ReopenCount { get; init; }
+
+    /// <summary>True when a person has chosen the severity. Their judgement comes before the risk that was computed.</summary>
+    public bool? IsSeverityChosen { get; init; }
+
     /// <summary>MITRE ATT&amp;CK techniques derived from the evidence, so cases stored earlier gain them too.</summary>
     public IReadOnlyList<AttackTechnique> AttackTechniques => AttackTechniqueMapper.Map(PhishingInspections, ArtifactAnalyses);
 

@@ -368,6 +368,11 @@ public sealed class CaseLifecycleTests : IDisposable
 
         Assert.Equal([high, written, low, assigned], urgent.Cases.Select(c => c.CaseId));
         Assert.Equal([null, true, null, null], urgent.Cases.Select(c => c.IsReporterConfirmed));
+
+        // What a person has decided comes before what was computed, in both directions
+        await Store.UpdateCaseAsync(low, c => c with { Severity = "High", IsSeverityChosen = true });
+        await Store.UpdateCaseAsync(high, c => c with { Severity = "Low", IsSeverityChosen = true });
+        Assert.Equal([low, written, high, assigned], (await Store.QueryCasesAsync(new CaseQuery(MostUrgentFirst: true))).Cases.Select(c => c.CaseId));
         Assert.Equal([written, low, assigned, high], recent.Cases.Select(c => c.CaseId));
     }
 
@@ -462,6 +467,59 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/cases/export.csv?status=nonsense")).StatusCode);
         using var nobody = _factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await nobody.GetAsync("/api/v1/cases/export.csv")).StatusCode);
+    }
+
+    /// <summary>A colleague who corrects a decision weeks later must not make the month look slow, or hide who decided first.</summary>
+    [Fact]
+    public async Task CorrectedCase_KeepsItsFirstDecisionAndItsTimes()
+    {
+        using var hana = await SignInAsync("hana@corp.local", NineLivesRoles.SocAnalyst);
+        using var lead = await SignInAsync("lead@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Reported email");
+        var created = (await Store.QueryCasesAsync(new CaseQuery())).Cases.Single(c => c.CaseId == id).CreatedAtUtc;
+        await PatchAsync(hana, id, new(AssignedTo: "hana@corp.local"));
+        await PatchAsync(hana, id, new(Status: CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Newsletter"));
+
+        // Hana took two hours. The lead corrects it twice, once without opening it.
+        await Store.UpdateCaseAsync(id, c => c with { FirstLookUtc = created.AddHours(1), Resolution = c.Resolution! with { ClosedAtUtc = created.AddHours(2) } });
+        await PatchAsync(lead, id, new(Status: CaseStatus.Closed, Classification: CaseClassification.Undetermined, Comment: "Not sure"));
+        await PatchAsync(lead, id, new(Status: CaseStatus.InProgress));
+        await PatchAsync(lead, id, new(Status: CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "It was real"));
+
+        async Task<CaseSummary?> FindAsync(DateTimeOffset? from, DateTimeOffset? before) => (await Store.QueryCasesAsync(new CaseQuery { ClosedFrom = from, ClosedBefore = before })).Cases.SingleOrDefault(c => c.CaseId == id);
+        var summary = (await FindAsync(created, created.AddHours(3)))!;
+        Assert.Equal((CaseClassification.FalsePositive, "hana@corp.local", created.AddHours(2)), (summary.FirstClassification, summary.FirstClosedBy, summary.FirstClosedAtUtc));
+        Assert.Equal((CaseClassification.TruePositive, "lead@corp.local", 1, created.AddHours(1)), (summary.Classification, summary.ClosedBy, summary.ReopenCount, summary.FirstLookUtc));
+        Assert.Equal((null, null), (await FindAsync(created.AddHours(3), null), await FindAsync(null, created.AddHours(2))));
+
+        var table = (await lead.GetStringAsync($"/api/v1/cases/export.csv?status=all&closedFrom={Uri.EscapeDataString(created.ToString("O"))}")).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, table.Length);
+        var row = table[0].Split(',').Zip(table[1].Split(',')).ToDictionary(p => p.First, p => p.Second);
+        Assert.Equal(("2.0", "1.0", "hana@corp.local", "FalsePositive", "1", "TruePositive"), (row["Hours until closed"], row["Hours until first look"], row["First closed by"], row["First classification"], row["Times reopened"], row["Classification"]));
+    }
+
+    /// <summary>A playbook that assigns a case has not looked at it.</summary>
+    [Fact]
+    public async Task FirstLook_IsThatOfAPerson()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Security:ApiKeys:0:Name"] = "playbook",
+            ["Security:ApiKeys:0:Secret"] = new string('k', 40),
+            ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation
+        })));
+        using var playbook = factory.CreateClient();
+        playbook.DefaultRequestHeaders.Add("X-Api-Key", new string('k', 40));
+        using var analyst = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst, factory);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await store.SaveCaseAsync(NewCase("CASE-1", "Report", ThreatVerdict.Unknown, "x.example", null));
+
+        await PatchAsync(playbook, "CASE-1", new(AssignedTo: "ana@corp.local"));
+        var before = (await store.GetCaseAsync("CASE-1"))!.FirstLookUtc;
+        await PatchAsync(analyst, "CASE-1", new(Comment: "Looking"));
+
+        Assert.Null(before);
+        Assert.NotNull((await store.GetCaseAsync("CASE-1"))!.FirstLookUtc);
     }
 
     /// <summary>An auditor asks who did what in a month, and must not get less without being told.</summary>

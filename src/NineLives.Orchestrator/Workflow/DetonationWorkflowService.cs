@@ -504,64 +504,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         return await _store.UpdateCaseAsync(
             caseId,
-            current =>
-            {
-                changes.Clear();
-                var next = current;
-
-                if (request.ExpectedActivityCount is { } seen && current.Activity is { } activity && activity.Count > seen)
-                {
-                    var latest = activity[^1];
-                    throw new InvalidOperationException(
-                        $"{latest.Actor} changed this case while you had it open ({latest.Summary}). Check the case and try again.");
-                }
-
-                if (request.AssignedTo is not null)
-                {
-                    var assignee = string.IsNullOrWhiteSpace(request.AssignedTo) ? null : request.AssignedTo.Trim();
-                    if (!string.Equals(assignee, current.AssignedTo, StringComparison.OrdinalIgnoreCase))
-                    {
-                        changes["assignedTo"] = assignee ?? string.Empty;
-                        changes["previousAssignedTo"] = current.AssignedTo ?? string.Empty;
-                        next = (next with { AssignedTo = assignee })
-                            .WithActivity(actor, assignee is null ? "Cleared the assignee" : $"Assigned to {assignee}");
-                    }
-                }
-
-                if (severity is not null && severity != current.Severity)
-                {
-                    changes["severity"] = severity;
-                    changes["previousSeverity"] = current.Severity;
-                    next = (next with { Severity = severity })
-                        .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
-                }
-
-                if (request is { Status: CaseStatus.Closed, Classification: { } classification })
-                {
-                    changes["status"] = nameof(CaseStatus.Closed);
-                    changes["previousStatus"] = current.Status.ToString();
-                    changes["classification"] = classification.ToString();
-                    changes["verdict"] = current.Verdict.ToString();
-                    changes["riskScore"] = current.RiskScore.ToString(CultureInfo.InvariantCulture);
-                    return (next with
-                    {
-                        Status = CaseStatus.Closed,
-                        Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow) { Verdict = current.Verdict, RiskScore = current.RiskScore }
-                    }).WithActivity(actor, $"Closed as {classification}", comment);
-                }
-
-                if (request.Status is { } status && status != current.Status)
-                {
-                    changes["status"] = status.ToString();
-                    changes["previousStatus"] = current.Status.ToString();
-                    var summary = current.Status == CaseStatus.Closed ? "Reopened the case"
-                        : status == CaseStatus.InProgress ? "Started the investigation"
-                        : "Returned the case to the queue";
-                    return (next with { Status = status, Resolution = null }).WithActivity(actor, summary, comment);
-                }
-
-                return comment is null ? next : next.WithActivity(actor, "Added a note", comment);
-            },
+            current => Looked(current, Change(current)),
             updated =>
             {
                 if (changes.Count == 0 && comment is null)
@@ -577,6 +520,78 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 return new LedgerEntry(AuditActor.From(principal, sourceIp), "case.update", "InvestigationCase", caseId, "Success", changes);
             },
             ct).ConfigureAwait(false);
+
+        // A playbook that assigns a case has not looked at it
+        InvestigationCase Looked(InvestigationCase before, InvestigationCase after) =>
+            ReferenceEquals(before, after) || before.FirstLookUtc is not null || principal.AuthMethod == "ApiKey" ? after : after with { FirstLookUtc = DateTimeOffset.UtcNow };
+
+        InvestigationCase Change(InvestigationCase current)
+        {
+            changes.Clear();
+            var next = current;
+
+            if (request.ExpectedActivityCount is { } seen && current.Activity is { } activity && activity.Count > seen)
+            {
+                var latest = activity[^1];
+                throw new InvalidOperationException(
+                    $"{latest.Actor} changed this case while you had it open ({latest.Summary}). Check the case and try again.");
+            }
+
+            if (request.AssignedTo is not null)
+            {
+                var assignee = string.IsNullOrWhiteSpace(request.AssignedTo) ? null : request.AssignedTo.Trim();
+                if (!string.Equals(assignee, current.AssignedTo, StringComparison.OrdinalIgnoreCase))
+                {
+                    changes["assignedTo"] = assignee ?? string.Empty;
+                    changes["previousAssignedTo"] = current.AssignedTo ?? string.Empty;
+                    next = (next with { AssignedTo = assignee })
+                        .WithActivity(actor, assignee is null ? "Cleared the assignee" : $"Assigned to {assignee}");
+                }
+            }
+
+            if (severity is not null && severity != current.Severity)
+            {
+                changes["severity"] = severity;
+                changes["previousSeverity"] = current.Severity;
+                next = (next with { Severity = severity, IsSeverityChosen = true })
+                    .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
+            }
+
+            if (request is { Status: CaseStatus.Closed, Classification: { } classification })
+            {
+                changes["status"] = nameof(CaseStatus.Closed);
+                changes["previousStatus"] = current.Status.ToString();
+                changes["classification"] = classification.ToString();
+                changes["verdict"] = current.Verdict.ToString();
+                changes["riskScore"] = current.RiskScore.ToString(CultureInfo.InvariantCulture);
+                return (next with
+                {
+                    Status = CaseStatus.Closed,
+
+                    // Closing it a second time replaces the decision without opening the case
+                    FirstResolution = current.FirstResolution ?? current.Resolution,
+                    Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow) { Verdict = current.Verdict, RiskScore = current.RiskScore }
+                }).WithActivity(actor, $"Closed as {classification}", comment);
+            }
+
+            if (request.Status is { } status && status != current.Status)
+            {
+                changes["status"] = status.ToString();
+                changes["previousStatus"] = current.Status.ToString();
+                var summary = current.Status == CaseStatus.Closed ? "Reopened the case"
+                    : status == CaseStatus.InProgress ? "Started the investigation"
+                    : "Returned the case to the queue";
+                return (next with
+                {
+                    Status = status,
+                    Resolution = null,
+                    FirstResolution = current.FirstResolution ?? current.Resolution,
+                    ReopenCount = current.Status == CaseStatus.Closed ? (current.ReopenCount ?? 0) + 1 : current.ReopenCount
+                }).WithActivity(actor, summary, comment);
+            }
+
+            return comment is null ? next : next.WithActivity(actor, "Added a note", comment);
+        }
     }
 
     /// <summary>Returns the requested severity in its canonical spelling, or null when it is not being changed.</summary>

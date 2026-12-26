@@ -26,10 +26,10 @@ The **Investigation Cases** deck (`#casesCard`) and its 6-tab slide-over **Case 
 | **Verdict** | `#caseVerdictFilter`, `#caseFacetBar` | Filter by verdict. The pills show how many cases match the other filters. |
 | **Load More** | `#loadMoreCasesBtn` | Shows 50 more, up to 200. |
 | **Refresh** | `#refreshCasesBtn` | The queue also refreshes every 30 seconds while the tab is visible. A warning appears above it when that fails. |
-| **Download CSV** | `#exportCasesLink` | The cases that match the filters, up to 50,000, as a table for a spreadsheet: when each was created and closed, by whom, as what, and how many hours it took. For a monthly report, choose **All statuses** first. The ledger records who has downloaded one. |
+| **Download CSV** | `#exportCasesLink` | The cases that match the filters, up to 50,000, as a table for a spreadsheet: when each was created, first looked at and closed, by whom, as what, how many hours it took, and which rules matched. For a monthly report, see [which tables you need](/reference/api#reading-the-queue-with-a-script). The ledger records who has downloaded one. |
 | **Row Click / Inspect Button** | `[data-testid="inspect-case-btn"]` | Clicking anywhere on a case row—or clicking **Inspect**—opens the slide-over **Case Inspector Drawer** and fetches the latest full dossier via `GET /api/v1/cases/{caseId}`. |
 
-Active cases are ordered by unassigned, highest risk, a message from the reporter, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first.
+Active cases are ordered by unassigned, a severity that a person has chosen, highest risk, a message from the reporter, severity, then oldest, so an untouched case does not sink. The message counts before the severity, because somebody who writes “I have entered my password” is waiting for an answer. Closed cases show the latest change first.
 
 ### Table Columns Explained
 - **Case**: Case headline from manual intake, artefact filename, or Sentinel Incident title, with the unique case number and the origin (`Manual`, `SampleUpload` or `MicrosoftSentinel`) below it. A search also looks at the senders and subjects of emails, and at who reported them, and shows the indicator, sender or file that it found. On a phone, the number is shown only in the open case.

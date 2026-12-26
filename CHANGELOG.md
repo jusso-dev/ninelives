@@ -73,6 +73,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **A corrected case keeps its first decision and its times.** Before, somebody who opened a case again after three weeks made the whole month look slow, and the table named them as the one who had closed it. The CSV has the first look, the first closing and who did it, how often a case was opened again, and the rules that matched. `closedFrom` and `closedBefore` select what was closed in a month, also when it came in earlier.
+- **A severity that a person has chosen comes before the computed risk.** "High" for a colleague who has entered a password now puts the case at the top.
 - **Each entry of the menu is a workspace of its own,** instead of a place on one long page. The addresses in older Sentinel comments still work. "Back" closes a case, and a view with its filters can be sent to a colleague.
 - **The overview starts with your own cases,** then those that nobody has taken. Several reports of the same email are one row.
 - **A case names its assignee, severity and status at the top.** A score of an unknown case is a dash, because "0/100" read as safe.

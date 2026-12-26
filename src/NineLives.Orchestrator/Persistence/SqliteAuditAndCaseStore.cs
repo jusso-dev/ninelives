@@ -1394,6 +1394,18 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"created_at_utc < {Bind(createdBefore.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
         }
 
+        // The database compares times as texts, and these can have been written with more or fewer digits
+        const string firstClosed = "julianday(coalesce(json_extract(payload_json, '$.firstResolution.closedAtUtc'), json_extract(payload_json, '$.resolution.closedAtUtc')))";
+        if (query.ClosedFrom is { } closedFrom)
+        {
+            filters.Add($"{firstClosed} >= julianday({Bind(closedFrom.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})");
+        }
+
+        if (query.ClosedBefore is { } closedBefore)
+        {
+            filters.Add($"{firstClosed} < julianday({Bind(closedBefore.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))})");
+        }
+
         if (query.ChangedSince is { } changedSince)
         {
             filters.Add($"updated_at_utc >= {Bind(changedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
@@ -1468,7 +1480,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.MostUrgentFirst
                 ? """
-                  json_extract(payload_json, '$.assignedTo') IS NOT NULL, risk_score DESC, json_extract(payload_json, '$.reporter.message') IS NULL,
+                  json_extract(payload_json, '$.assignedTo') IS NOT NULL,
+                  iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, 1),
+                  risk_score DESC, json_extract(payload_json, '$.reporter.message') IS NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id
                   """
@@ -1506,7 +1520,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                        json_extract(payload_json, '$.reporter.name'),
                        substr(json_extract(payload_json, '$.reporter.message'), 1, {MaxNoteInQueue}),
                        {isInNote},
-                       json_extract(payload_json, '$.reporter.isConfirmed')
+                       json_extract(payload_json, '$.reporter.isConfirmed'),
+                       json_extract(payload_json, '$.firstLookUtc'),
+                       coalesce(json_extract(payload_json, '$.firstResolution.closedAtUtc'), json_extract(payload_json, '$.resolution.closedAtUtc')),
+                       coalesce(json_extract(payload_json, '$.firstResolution.closedBy'), json_extract(payload_json, '$.resolution.closedBy')),
+                       coalesce(json_extract(payload_json, '$.firstResolution.classification'), json_extract(payload_json, '$.resolution.classification')),
+                       json_extract(payload_json, '$.reopenCount'),
+                       json_extract(payload_json, '$.isSeverityChosen'),
+                       {(query.IsExport ? """
+                           (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
+                           """ : "NULL")}
                 FROM cases {where}
                 ORDER BY {order}
                 LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, 200))} OFFSET {Bind(Math.Max(query.Offset, 0))};
@@ -1542,7 +1565,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     ReportedBy = reader.IsDBNull(22) ? null : reader.GetString(22),
                     ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23),
                     IsMatchedInNote = reader.GetBoolean(24) ? true : null,
-                    IsReporterConfirmed = reader.IsDBNull(25) ? null : reader.GetBoolean(25)
+                    IsReporterConfirmed = reader.IsDBNull(25) ? null : reader.GetBoolean(25),
+                    FirstLookUtc = ReadTime(reader, 26),
+                    FirstClosedAtUtc = ReadTime(reader, 27),
+                    FirstClosedBy = reader.IsDBNull(28) ? null : reader.GetString(28),
+                    FirstClassification = reader.IsDBNull(29) ? null : Enum.Parse<CaseClassification>(reader.GetString(29)),
+                    ReopenCount = reader.IsDBNull(30) ? null : reader.GetInt32(30),
+                    IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
+                    Rules = reader.IsDBNull(32) ? null : reader.GetString(32)
                 });
             }
         }
@@ -1551,6 +1581,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
         return new CaseQueueResponse(cases, total, verdictCounts) { MatchesElsewhere = Math.Max(0, anywhere - total) };
     }
+
+    private static DateTimeOffset? ReadTime(SqliteDataReader reader, int column) =>
+        reader.IsDBNull(column) ? null : DateTimeOffset.Parse(reader.GetString(column), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
 
     /// <summary>Counts the open cases with the same title. The index has the state of each, so none of them has to be read.</summary>
     private static async Task<List<CaseSummary>> WithOpenReportsAsync(SqliteConnection connection, List<CaseSummary> cases, CancellationToken ct)

@@ -23,11 +23,12 @@ public static partial class NineLivesEndpoints
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
         AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
-        string? createdAfter, string? createdBefore)
+        string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore)
     {
         const int maxHours = 24 * 366;
         return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ||
-            !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created") ? null
+            !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) ||
+            !TryParseTime(closedFrom, out var firstClosed) || !TryParseTime(closedBefore, out var lastClosed) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created") ? null
             : new CaseQuery(
                 Statuses: statuses,
                 AssignedTo: string.Equals(assignedTo, "me", StringComparison.OrdinalIgnoreCase) ? principal.Email : assignedTo,
@@ -41,6 +42,8 @@ public static partial class NineLivesEndpoints
                 OldestFirst = string.Equals(sort, "created", StringComparison.OrdinalIgnoreCase),
                 CreatedAfter = after,
                 CreatedBefore = before,
+                ClosedFrom = firstClosed,
+                ClosedBefore = lastClosed,
                 ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, maxHours)) : null
             };
     }
@@ -115,6 +118,8 @@ public static partial class NineLivesEndpoints
             int? changedWithinHours,
             string? createdAfter,
             string? createdBefore,
+            string? closedFrom,
+            string? closedBefore,
             int? limit,
             int? offset,
             CancellationToken ct) =>
@@ -124,7 +129,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore) is { } query
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0 }, ct))
                 : UnknownFilter();
         });
@@ -143,6 +148,8 @@ public static partial class NineLivesEndpoints
             int? changedWithinHours,
             string? createdAfter,
             string? createdBefore,
+            string? closedFrom,
+            string? closedBefore,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -150,7 +157,7 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
-            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore) is not { } query)
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore) is not { } query)
             {
                 return UnknownFilter();
             }
@@ -172,18 +179,21 @@ public static partial class NineLivesEndpoints
                 outcome: "Success",
                 detailsJson: SerializeDetails("cases", found.Cases.Count.ToString(CultureInfo.InvariantCulture), "filters", http.Request.QueryString.Value ?? string.Empty),
                 ct: ct);
+            static string? Hours(DateTimeOffset from, DateTimeOffset? until) => (until - from)?.TotalHours.ToString("F1", CultureInfo.InvariantCulture);
             static string Time(DateTimeOffset? time) => time?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty;
             string?[] headings =
             [
                 "Case", "Title", "Source", "Sentinel incident", "Severity", "Status", "Verdict", "Risk score", "Classification", "Assigned to", "Created by",
-                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note", "Reported by", "Message of the reporter"
+                "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note", "Reported by", "Message of the reporter",
+                "First look (UTC)", "Hours until first look", "First closed (UTC)", "First closed by", "First classification", "Times reopened", "Rules"
             ];
             return Results.File(
                 CsvTable.Write(found.Cases.Select(c => (IReadOnlyList<string?>)
                 [
                     c.CaseId, c.Title, c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
                     c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
-                    c.ClosedAtUtc is { } closed ? (closed - c.CreatedAtUtc).TotalHours.ToString("F1", CultureInfo.InvariantCulture) : null, c.LastNote, c.IsReporterConfirmed is false ? $"{c.ReportedBy}{StaticArtifactAnalyzer.NotConfirmed}" : c.ReportedBy, c.ReporterMessage
+                    Hours(c.CreatedAtUtc, c.FirstClosedAtUtc), c.LastNote, c.IsReporterConfirmed is false ? $"{c.ReportedBy}{StaticArtifactAnalyzer.NotConfirmed}" : c.ReportedBy, c.ReporterMessage,
+                    Time(c.FirstLookUtc), Hours(c.CreatedAtUtc, c.FirstLookUtc), Time(c.FirstClosedAtUtc), c.FirstClosedBy, c.FirstClassification?.ToString(), c.ReopenCount?.ToString(CultureInfo.InvariantCulture), c.Rules
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");

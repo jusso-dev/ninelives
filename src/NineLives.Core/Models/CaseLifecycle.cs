@@ -62,7 +62,7 @@ public sealed record UpdateCaseRequest(
 
 /// <summary>Filters for the case queue. Null means any.</summary>
 /// <param name="MostUrgentFirst">
-/// Orders by unassigned, then risk, then whether the reporter waits for an answer, then severity, then age, so an untouched case does not sink below ones being worked.
+/// Orders by unassigned, then a severity that a person has chosen, then risk, then whether the reporter waits for an answer, then severity, then age, so an untouched case does not sink below ones being worked.
 /// Otherwise the most recently updated case comes first.
 /// </param>
 public sealed record CaseQuery(
@@ -93,6 +93,11 @@ public sealed record CaseQuery(
     public DateTimeOffset? CreatedAfter { get; init; }
 
     public DateTimeOffset? CreatedBefore { get; init; }
+
+    /// <summary>Closed for the first time at this moment or later. A case that was corrected afterwards does not count again.</summary>
+    public DateTimeOffset? ClosedFrom { get; init; }
+
+    public DateTimeOffset? ClosedBefore { get; init; }
 
     /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
     public bool IsExport { get; init; }
@@ -129,6 +134,23 @@ public sealed record CaseSummary(
 
     /// <summary>The verdict changes when somebody adds evidence to a closed case.</summary>
     public ThreatVerdict? VerdictWhenClosed { get; init; }
+
+    /// <summary>When a person first did something with the case.</summary>
+    public DateTimeOffset? FirstLookUtc { get; init; }
+
+    /// <summary>The first decision. It differs from the current one when somebody has opened the case again.</summary>
+    public DateTimeOffset? FirstClosedAtUtc { get; init; }
+
+    public string? FirstClosedBy { get; init; }
+
+    public CaseClassification? FirstClassification { get; init; }
+
+    public int? ReopenCount { get; init; }
+
+    public bool? IsSeverityChosen { get; init; }
+
+    /// <summary>The rules that matched in files and emails, only in an export.</summary>
+    public string? Rules { get; init; }
 
     /// <summary>How many open cases have the title of this reported email, when there are several.</summary>
     public int? OpenReportCount { get; init; }
