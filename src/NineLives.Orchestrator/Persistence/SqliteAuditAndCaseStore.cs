@@ -76,7 +76,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly SemaphoreSlim _exportLock = new(1, 1);
     private long? _exportedThrough;
     private bool _exportFileRead;
-    private long? _ledgerEndAtStart;
+
+    // Set before anybody can add an entry, and never changed
+    private long _ledgerEndAtStart;
 
     // Both guarded by _exportGate
     private readonly Lock _exportGate = new();
@@ -259,6 +261,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 await read.ExecuteScalarAsync(ct).ConfigureAwait(false);
             }
 
+            cmd.CommandText = "SELECT coalesce(max(sequence_id), 0) FROM audit_ledger;";
+            _ledgerEndAtStart = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
             _initialized = true;
         }
         finally
@@ -266,7 +270,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             _initLock.Release();
         }
 
-        await CompleteExportAfterRestartAsync(ct).ConfigureAwait(false);
+        await TryExportAsync(_ledgerEndAtStart, ct).ConfigureAwait(false);
     }
 
     public async Task<AuditEntry> AppendAuditAsync(
@@ -2227,25 +2231,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             EntryHash: reader.GetString(13));
     }
 
-    /// <summary>A process that is killed between the commit and the export leaves the file one entry short.</summary>
-    private async Task CompleteExportAfterRestartAsync(CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(_options.AuditLogExportPath))
-        {
-            return;
-        }
-
-        var newest = await GetAuditEntriesAsync(1, ct: ct).ConfigureAwait(false);
-        var ledgerEnd = newest.Count > 0 ? newest[0].SequenceId : 0;
-        lock (_exportGate)
-        {
-            // Somebody who did not wait for the start can have added an entry already
-            _ledgerEndAtStart ??= ledgerEnd;
-        }
-
-        await TryExportAsync(ledgerEnd, ct).ConfigureAwait(false);
-    }
-
     /// <summary>
     /// The file is a copy for log collectors, so nobody waits for it. To open it can take seconds where a virus scanner looks
     /// at each file that has changed. Entries that arrive meanwhile are written together.
@@ -2259,7 +2244,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
         lock (_exportGate)
         {
-            _ledgerEndAtStart ??= ledgerEnd - 1;
             _exportTarget = Math.Max(_exportTarget, ledgerEnd);
             if (_exporting.IsCompleted)
             {
@@ -2352,17 +2336,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 // must not receive the whole ledger again. The hash of an entry covers all entries before it, so when the last
                 // one in the file is the same as in the ledger, everything before it is, too. Otherwise the file belongs to
                 // another ledger, for example from before a restore, and only gets the entries from the start on.
-                var ledgerEndAtStart = _ledgerEndAtStart ?? ledgerEnd;
-                var isSameLedger = last is not null && last.SequenceId <= (_exportedThrough is null ? ledgerEndAtStart : ledgerEnd)
+                var isSameLedger = last is not null && last.SequenceId <= (_exportedThrough is null ? _ledgerEndAtStart : ledgerEnd)
                     && await GetAuditEntriesAsync(1, last.SequenceId - 1, ct).ConfigureAwait(false) is [var same] && same.SequenceId == last.SequenceId && same.EntryHash == last.EntryHash;
                 if (_exportedThrough is null && last is not null && !isSameLedger)
                 {
-                    MissingEntries = last.SequenceId > ledgerEndAtStart
-                        ? $"The file for log collectors ends with entry {last.SequenceId}, but the ledger had only {ledgerEndAtStart} when NineLives started. Somebody has removed the newest entries, or put an older database in its place."
+                    MissingEntries = last.SequenceId > _ledgerEndAtStart
+                        ? $"The file for log collectors ends with entry {last.SequenceId}, but the ledger had only {_ledgerEndAtStart} when NineLives started. Somebody has removed the newest entries, or put an older database in its place."
                         : $"Entry {last.SequenceId} is another one in the file for log collectors than in the ledger. Somebody has written the ledger anew, or put another database in its place.";
                 }
 
-                _exportedThrough = isSameLedger ? last!.SequenceId : _exportedThrough ?? ledgerEndAtStart;
+                _exportedThrough = isSameLedger ? last!.SequenceId : _exportedThrough ?? _ledgerEndAtStart;
                 isBehind = _exportedThrough < ledgerEnd - 1;
             }
 
