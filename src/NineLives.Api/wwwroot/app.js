@@ -2630,7 +2630,10 @@
     legend.className = "field-label";
     legend.textContent = `Indicators to block on every device managed by Defender (up to ${options.maxIndicators})`;
     fieldset.appendChild(legend);
-    for (const option of options.indicators) {
+    // Whoever has closed the case has said already which of them are bad
+    const named = new Set((caseData.resolution?.maliciousIndicators || []).map((value) => value.toLowerCase()));
+    const isNamed = (option) => named.has(option.value.toLowerCase());
+    for (const option of options.indicators.toSorted((a, b) => isNamed(b) - isNamed(a))) {
       const why = unavailable(option);
       const label = document.createElement("label");
       label.className = why ? "block-option is-unavailable" : "block-option";
@@ -2647,7 +2650,8 @@
       value.className = "ioc-value";
       value.textContent = option.defangedValue || option.value;
       text.appendChild(value);
-      const remark = why ? why.charAt(0).toUpperCase() + why.slice(1) : describeContacts(option, caseData.exposure);
+      const remark = why ? why.charAt(0).toUpperCase() + why.slice(1)
+        : [isNamed(option) && "Named as malicious", describeContacts(option, caseData.exposure)].filter(Boolean).join(". ");
       if (remark) {
         const note = document.createElement("span");
         note.className = "cell-sub";
