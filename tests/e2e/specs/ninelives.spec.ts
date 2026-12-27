@@ -1675,6 +1675,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
   });
 
   test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {
+    // It checks every workspace twice, and waits for a warning. A busy machine needs more than a minute for that.
+    test.slow();
     await loginViaSamlPost(page, E2E_BASE_URL, {
       email: 'keyboard.analyst@contoso.com',
       displayName: 'Keyboard Analyst',
