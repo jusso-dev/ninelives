@@ -4,9 +4,9 @@ NineLives connects a verdict to your own tenant: it finds who already met a case
 
 <ScreenshotFigure
   src="/screenshots/21-exposure-and-response.png"
-  alt="Exposure and Response tab listing devices and users that met the indicators, an active Defender block, and indicators that cannot be blocked"
+  alt="The Response tab with the devices and users that met the indicators, and the mailboxes that have the email"
   title="Response"
-  caption="Devices and users that met the indicators, active blocks with their expiry, and the reason any indicator cannot be blocked."
+  caption="Who had contact with the indicators, and who has the same email. Below that, you block indicators and see the blocks with their last day."
   :roles="['PlatformAdmin']"
 />
 

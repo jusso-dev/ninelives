@@ -9,9 +9,9 @@ Has anybody seen this address, domain, link or hash before? **Threat intelligenc
 
 <ScreenshotFigure
   src="/screenshots/14-live-threat-intel-preview.png"
-  alt="A lookup with its verdict and the full report below"
+  alt="A lookup with its verdict"
   title="Threat intelligence"
-  caption="The verdict first, and the full report of Cyberbro below it."
+  caption="The verdict first, with how many services found something and which did not answer. The full report of Cyberbro opens below it."
   :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
 />
 

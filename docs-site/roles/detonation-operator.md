@@ -10,9 +10,9 @@ For analysts who also look at suspicious pages as their visitors do, in a dispos
 
 <ScreenshotFigure
   src="/screenshots/11-role-detonation-operator.png"
-  alt="The detonation chambers of a DetonationOperator"
+  alt="The overview of a DetonationOperator"
   title="The console of a DetonationOperator"
-  caption="Start a browser, open it in a new tab, and burn it when you are done."
+  caption="The overview shows which chambers run and whose they are. Detonation chambers in the menu has all of them."
   :roles="['DetonationOperator']"
 />
 

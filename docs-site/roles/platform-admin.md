@@ -38,9 +38,9 @@ When something is wrong with a running browser, or it has to be kept as evidence
 
 <ScreenshotFigure
   src="/screenshots/19-rbac-governance-matrix.png"
-  alt="Access control with the people who are signed in and the groups that give a role"
+  alt="Access control with the people who are signed in, the keys, the groups and the roles"
   title="Access control"
-  caption="Who is signed in, which group gives which role, and what each role may do."
+  caption="Who is signed in, which keys let a script in, which group gives which role, and what each role may do."
   :roles="['PlatformAdmin']"
 />
 

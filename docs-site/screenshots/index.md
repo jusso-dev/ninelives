@@ -100,7 +100,7 @@ All pictures show the console with made-up cases. Click one to enlarge it.
     src="/screenshots/14-live-threat-intel-preview.png"
     alt="The threat intelligence workspace"
     title="Threat intelligence"
-    caption="Look up one indicator, or open the full analyser."
+    caption="Look up one indicator. The full report of Cyberbro opens below the verdict."
     :roles="['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']"
   />
 </div>
