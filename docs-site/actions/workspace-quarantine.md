@@ -12,14 +12,14 @@ A quarantine locks a running browser without destroying it. Use it when a chambe
   src="/screenshots/03-kasm-chambers-and-cases.png"
   alt="Detonation chambers with the controls for a quarantine"
   title="Quarantine one chamber, or all that run"
-  caption="Only a PlatformAdmin sees the field for the reason and the buttons."
+  caption="Only a PlatformAdmin sees these buttons. Both ask for a reason first."
   :roles="['PlatformAdmin']"
 />
 
 ## Lock it
 
-1. Open **Detonation chambers** and enter a reason. It is shown to everybody who sees the chamber, and is part of the ledger and of the history of the case.
-2. Choose **Quarantine** in the row of the chamber, or **Quarantine All Running**.
+1. Open **Detonation chambers** and choose **Quarantine** in the row of the chamber, or **Quarantine All Running…**.
+2. The question says whose chambers they are and how many. Enter a reason and confirm. Everybody who sees the chamber sees the reason, and it is part of the ledger and of the history of the case.
 
 From then on, nobody can open it:
 

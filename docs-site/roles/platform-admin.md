@@ -32,7 +32,7 @@ Give it through **Microsoft Entra ID Privileged Identity Management (PIM)**, for
   :roles="['PlatformAdmin']"
 />
 
-When something is wrong with a running browser, or it has to be kept as evidence, enter a reason and choose **Quarantine**, or **Quarantine All Running**. Nobody can open it from then on. Its time stands still, and it is kept for 24 hours. **Release** gives it back, and **Burn Life** ends it. [Workspace quarantine](/actions/workspace-quarantine) has the details, also for the API.
+When something is wrong with a running browser, or it has to be kept as evidence, choose **Quarantine**, or **Quarantine All Running…**, and enter a reason. Nobody can open it from then on. Its time stands still, and it is kept for 24 hours. **Release** gives it back, and **Burn Life** ends it. [Workspace quarantine](/actions/workspace-quarantine) has the details, also for the API.
 
 ## Who has access
 

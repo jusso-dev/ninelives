@@ -95,6 +95,11 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **A quarantine asks first,** says how many chambers it locks and whose they are, and needs a reason. Before, one click on **Quarantine All Running** locked everybody out, and the ledger had a reason that nobody had given.
+- **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off.
+- **Errors stand at their field,** and the keyboard goes on at the result, at the error or at the button that was pressed.
+- **The ledger says in words what happened,** with the exact name below for whoever writes a rule about it.
+- **A new case with a chamber leads to the chamber,** and says how long it runs.
 - **Dark colours for the night.** The console follows the system, and the account menu has a choice. What is printed stays light.
 - **A file can be dropped anywhere on the page to check it.** Before, the browser opened a file that somebody dropped next to the field, on the computer of the analyst.
 - **The list of chambers says who started each and for which case,** asks before somebody burns the chamber of a colleague or one that is quarantined, counts down every second, and can be read on a phone. A running chamber can get 15 more minutes (`POST /api/v1/chambers/{chamberId}/extend`), up to 8 hours in all, and whoever works in one is warned two minutes before it ends. The overview lists those that run now, for the handover.

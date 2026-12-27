@@ -100,7 +100,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             request = request with { TargetUrl = _iocExtractor.CompleteLink(request.TargetUrl) };
             if (!Uri.TryCreate(request.TargetUrl, UriKind.Absolute, out _))
             {
-                throw new ArgumentException("The target URL is no link. Enter it as in 'https://example.com/page', or leave the field empty.");
+                throw new ArgumentException("This is not a link. Enter it as in https://example.com/page, or leave the field empty.");
             }
         }
 

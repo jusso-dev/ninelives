@@ -228,6 +228,12 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     /// <summary>Fail-closed, and before anything else is asked.</summary>
     private async Task RefuseInternalTargetAsync(string caseId, string targetUrl, AuditActor actor, CancellationToken ct)
     {
+        // A typing error is no attempt to get into the network, so the ledger does not have to know
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out _))
+        {
+            throw new InvalidOperationException("This is not a link. Enter it as in https://example.com/page.");
+        }
+
         var target = await ssrfGuard.ValidateUrlAsync(targetUrl, ct).ConfigureAwait(false);
         if (target.HostNotFound)
         {
@@ -555,14 +561,15 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         }
 
         // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Administrator quarantined workspace for containment" : reason.Trim();
+        // Without a reason, none is recorded. An auditor would take one from the program for that of a person.
+        var given = reason?.Trim() ?? string.Empty;
         var isSimulated = IsSimulated(chamber);
         var held = chamber with
         {
             Status = ChamberStatus.Quarantined,
             QuarantinedAtUtc = chamber.QuarantinedAtUtc ?? DateTimeOffset.UtcNow,
             QuarantinedBy = chamber.QuarantinedBy ?? actor.Name,
-            QuarantineReason = chamber.QuarantineReason ?? effectiveReason,
+            QuarantineReason = chamber.QuarantineReason ?? (given.Length > 0 ? given : null),
             QuarantineWarning = isSimulated ? null : HoldFailedWarning
         };
         if (isNew && DateTimeOffset.UtcNow + QuarantineHold is var end && end > chamber.ExpiresAtUtc)
@@ -577,7 +584,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             await SaveAsync(held).ConfigureAwait(false);
             if (isNew)
             {
-                await AuditAsync(actor, "chamber.quarantine", held, "Success", new() { ["reason"] = effectiveReason, ["effect"] = $"Access is locked. {Product} is being asked to hold the session." }).ConfigureAwait(false);
+                await AuditAsync(actor, "chamber.quarantine", held, "Success", new() { ["reason"] = given, ["effect"] = $"Access is locked. {Product} is being asked to hold the session." }).ConfigureAwait(false);
             }
 
             isTerminated = terminateUpstreamSession && await TryEndAsync(held).ConfigureAwait(false);
@@ -610,13 +617,13 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
         await AuditAsync(actor, "chamber.quarantine", held, warning is null ? "Success" : "Degraded", new()
         {
-            ["reason"] = effectiveReason,
+            ["reason"] = given,
             ["terminateUpstreamSession"] = terminateUpstreamSession ? "true" : "false",
             ["upstreamTerminated"] = held.UpstreamTerminated ? "true" : "false",
             ["warning"] = warning ?? string.Empty,
             ["dryRun"] = isSimulated ? "true" : "false"
         }).ConfigureAwait(false);
-        logger.LogWarning("Quarantined {Product} detonation chamber {ChamberId} ({UpstreamId}) by {Actor}: {Reason}", Product, held.ChamberId, held.ContainerId, actor.Name, effectiveReason);
+        logger.LogWarning("Quarantined {Product} detonation chamber {ChamberId} ({UpstreamId}) by {Actor}: {Reason}", Product, held.ChamberId, held.ContainerId, actor.Name, given);
         return held;
     }
 
@@ -645,7 +652,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         }
 
         // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
-        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Administrator released workspace from quarantine" : reason.Trim();
+        var given = reason?.Trim() ?? string.Empty;
         var released = WithTimeLeft(IsSimulated(chamber) ? chamber : await ResumeAsync(chamber).ConfigureAwait(false)) with
         {
             Status = ChamberStatus.Running,
@@ -656,8 +663,8 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         };
         await store.SaveChamberAsync(released, CancellationToken.None).ConfigureAwait(false);
         await NoteAsync(released, actor, "Released", reason).ConfigureAwait(false);
-        await AuditAsync(actor, "chamber.quarantine.released", released, "Success", new() { ["reason"] = effectiveReason }).ConfigureAwait(false);
-        logger.LogInformation("Released {Product} detonation chamber {ChamberId} from quarantine by {Actor}: {Reason}", Product, released.ChamberId, actor.Name, effectiveReason);
+        await AuditAsync(actor, "chamber.quarantine.released", released, "Success", new() { ["reason"] = given }).ConfigureAwait(false);
+        logger.LogInformation("Released {Product} detonation chamber {ChamberId} from quarantine by {Actor}: {Reason}", Product, released.ChamberId, actor.Name, given);
         return released;
     }
 

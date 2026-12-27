@@ -88,7 +88,7 @@ public static partial class NineLivesEndpoints
             new("Messages to Teams", settings.Notifications.Address is null ? "Off" : $"{settings.Notifications.MinimumVerdict switch { ThreatVerdict.Malicious => "Malicious", ThreatVerdict.Suspicious => "Malicious and suspicious", _ => "All" }} cases from playbooks that nobody has, and reports with a message"),
             new("Chambers", $"{Count(ttl, "minute")}, at most {longest.ToString(CultureInfo.InvariantCulture)}, and {places.ToString(CultureInfo.InvariantCulture)} at once{(isSimulated ? ". Simulated, no browser is started" : string.Empty)}"),
             new("Quarantined chambers", hold > 0 ? $"Kept for {Count(hold, "hour")}" : "End when their own time is over"),
-            new("Largest file", $"{(security.EffectiveMaxSampleSizeBytes / (1024.0 * 1024)).ToString("0.#", CultureInfo.InvariantCulture)} MB"),
+            new("Largest file", $"{(security.EffectiveMaxSampleSizeBytes / (1024.0 * 1024)).ToString("0.#", CultureInfo.InvariantCulture)} MiB"),
             new("Requests", security.RateLimitRequestsPerMinute > 0 ? $"At most {security.RateLimitRequestsPerMinute.ToString(CultureInfo.InvariantCulture)} a minute for each API key, and three times as many for each person" : "Not limited")
         ];
     }

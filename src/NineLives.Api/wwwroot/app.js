@@ -58,6 +58,8 @@
     "notification.send": "Told Teams about", "notification.test": "Sent a test message to Teams"
   };
 
+  const RESOURCE_LABELS = { InvestigationCase: "Case", DetonationChamber: "Chamber", StaticArtifact: "File", SentinelIncident: "Incident", Url: "Link", ThreatIntel: "Threat intelligence", AuditLedger: "Ledger" };
+
   let currentPrincipal = null;
   let currentPermissions = new Set();
   let cachedChambers = [];
@@ -69,7 +71,8 @@
   let caseRequest = 0;
   let drawnCaseTable = "";
   let chamberRequest = 0;
-  let chamberToBurn = null;
+  /** What somebody was asked about a chamber: { id, kind: "burn" or "quarantine", reason }. */
+  let chamberQuestion = null;
   let chambersMovedAt = -Infinity;
   let casesMovedAt = -Infinity;
   let reportRequest = 0;
@@ -167,6 +170,12 @@
     window.setTimeout(() => {
       toast.remove();
     }, ["warn", "danger"].includes(variant) ? 12000 : 4000);
+  }
+
+  /** For somebody who cannot see that the page has changed. Everybody else sees it. */
+  function announce(message) {
+    setText("announcer", "");
+    window.setTimeout(() => setText("announcer", message), 50);
   }
 
   async function copyToClipboard(text, label = "Value") {
@@ -464,7 +473,7 @@
     setText("popoverAuthMethod", currentPrincipal.authMethod || "Session");
     setText("popoverSessionId", currentPrincipal.sessionId || "—");
     setText("popoverRoles", (currentPrincipal.roles || []).join(", ") || "None");
-    setText("popoverExpires", formatUtcTimestamp(currentPrincipal.expiresAtUtc));
+    setText("popoverExpires", formatMinute(currentPrincipal.expiresAtUtc).replace(" UTC", ""));
 
     const permContainer = el("popoverPermissions");
     if (permContainer) {
@@ -485,6 +494,7 @@
 
   function updateQuarantineControls() {
     el("quarantineAllBtn").disabled = !cachedChambers.some((c) => c.status === "Running");
+    if (currentPrincipal) renderQuarantineAll();
   }
 
   function openLivePreview(path) {
@@ -506,6 +516,11 @@
     card.classList.remove("hidden");
   }
 
+  /** Unless somebody has gone on to something else while the checks were running. */
+  function focusResult(containerId, submit) {
+    if ([document.body, submit].includes(document.activeElement)) el(containerId).querySelector(".btn")?.focus({ preventScroll: true });
+  }
+
   /** The outcome of an upload or a triage: the verdict, why, and the way to the case. */
   function renderCaseSummary(containerId, caseData, note) {
     renderSummaryCard(containerId, {
@@ -516,7 +531,8 @@
       caseId: caseData.caseId,
       extraText: note,
       reasons: caseData.explanation.reasons,
-      gaps: caseData.explanation.notChecked
+      gaps: caseData.explanation.notChecked,
+      chambers: caseData.chambers || []
     });
     showSeenBefore(containerId, caseData.caseId);
   }
@@ -564,7 +580,7 @@
     summary.after(notice);
   }
 
-  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [] }) {
+  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [], chambers = [] }) {
     const shownReasons = 3;
     const shownGaps = 2;
     const card = el(containerId);
@@ -605,6 +621,12 @@
 
     const actions = document.createElement("div");
     actions.className = "btn-group";
+    // The browser runs already, and its time as well
+    for (const ch of chambers.filter((c) => c.status === "Running")) {
+      const open = hasPerm("chambers:access") && buildChamberActions(ch).find((button) => button.dataset.testid === "open-chamber-btn");
+      if (open) actions.appendChild(open);
+      meta.appendChild(Object.assign(document.createElement("span"), { className: "muted", textContent: `Chamber runs until ${formatMinute(ch.expiresAtUtc).slice(11)}` }));
+    }
 
     if (caseId && hasPerm("cases:read")) {
       const inspectBtn = document.createElement("button");
@@ -920,7 +942,7 @@
         addCheck("inspectIoc", "Inspect", "Follow the link from the server and add the result to this case", "/api/v1/inspect/url", { url: ioc.value });
       }
       if (ioc.type === "Url" && hasPerm("chambers:launch")) {
-        const button = createButton("Open Isolated", "btn-secondary btn-xs", () => prepareChamber(caseData.caseId, ioc.defangedValue || ioc.value), "open-isolated-btn");
+        const button = createButton("Open in Chamber", "btn-secondary btn-xs", () => prepareChamber(caseData.caseId, ioc.defangedValue || ioc.value), "open-isolated-btn");
         button.classList.remove("btn-sm");
         button.title = "Open the link in a disposable browser";
         rowActions.appendChild(button);
@@ -976,7 +998,8 @@
       // What it says about the other reports of the same email is from before they were closed
       related = more ? null : related;
       if (more && activeDrawerCase === updated) showUpdatedCase(updated, focusId);
-      showToast(more?.message || message, more?.tone || "ok");
+      if (more) showToast(more.message, more.tone || "ok");
+      else announce(message);
       await loadCases();
     } catch (err) {
       if (!currentPrincipal) return;
@@ -1004,11 +1027,9 @@
     return field;
   }
 
-  /** In the words and the place of the console, and not in a bubble of the browser that is gone after a moment. */
-  document.addEventListener("invalid", (evt) => {
-    const control = evt.target;
+  /** Below the field that it is about, until somebody changes that. */
+  function showFieldError(control, text) {
     const field = control.closest(".field") || control.parentElement;
-    evt.preventDefault();
     let error = field.querySelector(".error-text");
     if (!error) {
       error = Object.assign(document.createElement("span"), { className: "error-text", id: `error-${++fieldErrors}` });
@@ -1019,6 +1040,7 @@
         if (evt?.type === "input" && !control.validity.valid) return;
         control.removeEventListener("input", settle);
         control.form?.removeEventListener("reset", settle);
+        delete control.clearError;
         control.removeAttribute("aria-invalid");
         const others = control.getAttribute("aria-describedby").split(" ").filter((id) => id !== error.id).join(" ");
         if (others) control.setAttribute("aria-describedby", others);
@@ -1027,13 +1049,26 @@
       };
       control.addEventListener("input", settle);
       control.form?.addEventListener("reset", settle);
+      control.clearError = settle;
     }
+    error.textContent = text;
+  }
+
+  function clearFieldErrors(form) {
+    for (const control of form.elements) control.clearError?.();
+  }
+
+  /** In the words and the place of the console, and not in a bubble of the browser that is gone after a moment. */
+  document.addEventListener("invalid", (evt) => {
+    const control = evt.target;
+    const field = control.closest(".field") || control.parentElement;
+    evt.preventDefault();
     const name = field.querySelector(".field-label")?.firstChild.textContent.trim().toLowerCase();
     const { rangeUnderflow, rangeOverflow, badInput, valueMissing } = control.validity;
-    error.textContent = rangeUnderflow || rangeOverflow || badInput ? `Enter a number from ${control.min} to ${control.max}.`
+    showFieldError(control, rangeUnderflow || rangeOverflow || badInput ? `Enter a number from ${control.min} to ${control.max}.`
       : !valueMissing ? control.validationMessage
-      : control.type === "file" ? "Choose a file."
-        : control.tagName === "SELECT" ? `Choose a ${name}.` : "Fill in this field.";
+        : control.type === "file" ? "Choose a file."
+          : control.tagName === "SELECT" ? `Choose a ${name}.` : "Fill in this field.");
     if (control.form?.querySelector(":invalid:not(fieldset)") === control) control.focus();
   }, true);
 
@@ -1099,7 +1134,7 @@
       const section = createDrawerSection("Resolution", "caseResolutionHeading");
       section.dataset.testid = "case-resolution";
       section.append(
-        createParagraph(`Closed as ${CLASSIFICATION_LABELS[classification].toLowerCase()}`, "response-notice"),
+        createParagraph(`Closed as ${CLASSIFICATION_LABELS[classification].toLowerCase()}`, "resolution"),
         createParagraph(comment, "activity-comment"),
         createParagraph(`${closedBy}, ${formatUtcTimestamp(closedAtUtc)}`, "cell-sub")
       );
@@ -1233,6 +1268,7 @@
         unknown.classList.remove("hidden");
         save.textContent = "Save Anyway";
         save.disabled = false;
+        assignee.focus();
         return;
       }
       await updateCase(caseData, changes(), { message: "Case updated.", focusId: "caseWorkHeading" });
@@ -1348,7 +1384,7 @@
     section.className = "block-options hidden";
     section.dataset.testid = "malicious-choice";
     let isLoaded = false;
-    const boxes = () => [...section.querySelectorAll("input:checked")].map((box) => box.value);
+    const boxes = () => [...section.querySelectorAll("input:checked")].flatMap((box) => box.value.split(" "));
     const refresh = async () => {
       section.classList.toggle("hidden", classification.value !== "TruePositive");
       if (classification.value !== "TruePositive" || isLoaded) return;
@@ -1364,22 +1400,38 @@
         return;
       }
       const order = (i) => INDICATOR_ORDER.indexOf(i.type) * 10 + (i.hasEvidence ? 0 : 1);
-      const choices = answer.indicators.filter((i) => !i.refusal).sort((a, b) => order(a) - order(b));
+      const files = (caseData.artifactAnalyses || []).map((file) => ({ file, hashes: [file.sha256, file.sha1, file.md5].filter(Boolean).map((hash) => hash.toLowerCase()) }));
+      const fileOf = (i) => (/^(?:Sha|Md5)/.test(i.type) ? files.find(({ hashes }) => hashes.includes(i.value.toLowerCase())) : null);
+      // Three hashes of a file are one thing to decide about. Nobody will see the file of an email again, because each copy differs.
+      const choices = [];
+      for (const indicator of answer.indicators.filter((i) => !i.refusal && !fileOf(i)?.file.email).sort((a, b) => order(a) - order(b))) {
+        const file = fileOf(indicator)?.file;
+        const same = file && choices.find((choice) => choice.file === file);
+        if (same) same.values.push(indicator.value);
+        else choices.push({ file, values: [indicator.value], type: file ? "File" : INDICATOR_LABELS[indicator.type] || indicator.type, name: file ? file.fileName : indicator.defangedValue || indicator.value, note: file ? indicator.value : "", hasEvidence: indicator.hasEvidence });
+      }
+      const refused = answer.indicators.filter((i) => i.refusal && !["Email", "Cve"].includes(i.type));
+      const never = refused.length ? [createParagraph(`Never published: ${refused.slice(0, 5).map((i) => `${i.defangedValue || i.value} (${i.refusal})`).join(", ")}${refused.length > 5 ? ` and ${refused.length - 5} more` : ""}.`, "cell-sub")] : [];
       if (!choices.length) {
-        section.replaceChildren(legend, createParagraph("This case has no indicator that can be published.", "cell-sub"));
+        section.replaceChildren(legend, createParagraph("This case has no indicator that can be published.", "cell-sub"), ...never);
         return;
       }
       const draft = JSON.parse(window.sessionStorage.getItem(key) || "null");
       const rows = choices.map((choice) => {
         const label = document.createElement("label");
         label.className = "block-option";
-        const box = Object.assign(document.createElement("input"), { type: "checkbox", value: choice.value, checked: draft ? draft.includes(choice.value) : choice.hasEvidence });
+        const box = Object.assign(document.createElement("input"), { type: "checkbox", value: choice.values.join(" "), checked: draft ? choice.values.some((value) => draft.includes(value)) : choice.hasEvidence });
         const text = document.createElement("span");
-        text.appendChild(Object.assign(document.createElement("span"), { className: "ioc-value", textContent: choice.defangedValue || choice.value }));
+        text.appendChild(Object.assign(document.createElement("span"), { className: choice.file ? "" : "ioc-value", textContent: choice.name }));
+        if (choice.note) text.appendChild(createCellNote(choice.note));
         if (choice.hasEvidence) text.appendChild(createCellNote("Found malicious by a check"));
-        label.append(box, Object.assign(document.createElement("span"), { className: "ioc-type", textContent: INDICATOR_LABELS[choice.type] || choice.type }), text);
+        label.append(box, Object.assign(document.createElement("span"), { className: "ioc-type", textContent: choice.type }), text);
         return label;
       });
+      const nothing = createParagraph("Nothing is ticked, so exports, Sentinel and the block list get nothing from this case.", "response-notice response-notice-warn");
+      nothing.setAttribute("role", "status");
+      const refreshNotice = () => nothing.classList.toggle("hidden", boxes().length > 0);
+      section.addEventListener("change", refreshNotice);
       // Nothing that is ticked may be out of sight
       const visible = Math.max(shown, rows.findLastIndex((row) => row.querySelector("input").checked) + 1);
       rows.slice(visible).forEach((row) => row.classList.add("hidden"));
@@ -1390,10 +1442,13 @@
       });
       section.replaceChildren(
         legend,
-        createParagraph("Exports, Sentinel and the block list get these. Leave out the genuine links that an email imitates.", "cell-sub"),
+        createParagraph("What you tick goes to exports, Sentinel and the block list. Leave out links to the real brand.", "cell-sub"),
         ...rows,
-        ...(rows.length > visible ? [more] : [])
+        ...(rows.length > visible ? [more] : []),
+        ...never,
+        nothing
       );
+      refreshNotice();
     };
     section.addEventListener("change", () => storeDraft(key, JSON.stringify(boxes())));
     classification.addEventListener("change", refresh);
@@ -1469,13 +1524,16 @@
       note.maxLength = 4000;
       note.required = true;
       note.setAttribute("aria-label", "Note");
+      const noteField = document.createElement("div");
+      noteField.className = "field";
+      noteField.append(note, createParagraph("It stays in the audit ledger for ever, also when the case is deleted.", "cell-sub"));
       keepDraft(caseData.caseId, note);
       const errorText = createErrorText();
       const bar = document.createElement("div");
       bar.className = "btn-group";
       const submit = createButton("Add Note", "btn-primary", null, "case-note-btn");
       bar.appendChild(submit);
-      form.append(note, errorText, bar);
+      form.append(noteField, errorText, bar);
       form.addEventListener("submit", async (evt) => {
         evt.preventDefault();
         submit.disabled = true;
@@ -3052,7 +3110,7 @@
       if (!inspections.length && !artifacts.length && !chambers.length) {
         const empty = document.createElement("p");
         empty.className = "muted";
-        empty.textContent = "No phishing inspections, artifact analyses, or detonation chambers are attached to this case yet.";
+        empty.textContent = "This case has no files, links or chambers yet.";
         body.appendChild(empty);
       }
     } else if (activeDrawerTab === "response") {
@@ -3275,7 +3333,7 @@
     selectedCases.clear();
     el("closeSelectionForm").reset();
     setVisible("closeSelectionForm", false);
-    chamberToBurn = null;
+    chamberQuestion = null;
     showEndingChamber(null);
     for (const list of document.querySelectorAll("#overviewView [data-content]")) {
       delete list.dataset.content;
@@ -3483,7 +3541,7 @@
     if (hasPerm("admin:rbac_read")) loaders.push(loadRbacMatrix());
     if (hasPerm("admin:system")) loaders.push(loadSystem());
     const isCurrent = !(await Promise.all(loaders)).includes(false);
-    if (announce) showToast(isCurrent ? "Workspace synchronised." : "Some parts of the workspace could not be refreshed.", isCurrent ? "info" : "danger");
+    if (announce) showToast(isCurrent ? "Everything is up to date." : "Some parts could not be refreshed.", isCurrent ? "info" : "danger");
   }
 
   async function loadAuthStatus() {
@@ -3579,7 +3637,7 @@
           method: "POST",
           ...(body ? { body: JSON.stringify(body()) } : {})
         });
-        chamberToBurn = null;
+        chamberQuestion = null;
         showToast(...done(result));
         await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
       } catch (err) {
@@ -3595,9 +3653,9 @@
       const settled = 800;
       if (evt.detail > 0 && performance.now() - chambersMovedAt < settled) return showToast("The list has just moved. Check the row, then click again.", "warn");
       if (!ask) return run();
-      chamberToBurn = ch.chamberId;
+      chamberQuestion = { id: ch.chamberId, kind: action, reason: "" };
       renderChambersTable();
-      el("chambersBody").querySelector("[data-confirm] .btn-secondary")?.focus();
+      el("chambersBody").querySelector("[data-confirm] input, [data-confirm] .btn-secondary")?.focus();
     });
     button.run = run;
     return button;
@@ -3630,9 +3688,10 @@
       buttons.push(chamberButton(ch, {
         action: "quarantine", label: "Quarantine", busy: "Quarantining…", style: "btn-warn", testId: "quarantine-chamber-btn",
         body: () => ({
-          reason: (el("quarantineReasonInput")?.value || "").trim() || null,
+          reason: chamberQuestion?.reason.trim() || null,
           terminateUpstreamSession: false
         }),
+        ask: true,
         done: (held) => [`${ch.chamberId} is quarantined. ${held.quarantineWarning || "Nobody can open it now."}`, held.quarantineWarning ? "danger" : "warn"],
         failed: "The chamber was not quarantined"
       }));
@@ -3665,13 +3724,13 @@
     td.colSpan = 4;
     const facts = [
       isMine(ch) ? "Burn this chamber?" : `Burn this chamber? ${ch.createdBy} started it.`,
-      ch.status === "Quarantined" && `${ch.quarantinedBy || "An administrator"} wants to keep it: \u201C${ch.quarantineReason?.replace(/\.$/, "")}\u201D.`,
+      ch.status === "Quarantined" && `${ch.quarantinedBy || "An administrator"} wants to keep it${ch.quarantineReason ? `: \u201C${ch.quarantineReason.replace(/\.$/, "")}\u201D` : ""}.`,
       "Everything in the browser will be lost."
     ];
     const actions = document.createElement("div");
     actions.className = "btn-group";
     const cancel = createButton("Cancel", "btn-secondary", () => {
-      chamberToBurn = null;
+      chamberQuestion = null;
       renderChambersTable();
       el("chambersBody").querySelector(`[data-chamber="${ch.chamberId}"] [data-testid="burn-chamber-btn"]`)?.focus();
     });
@@ -3682,6 +3741,78 @@
     actions.append(confirm, cancel);
     td.append(question, actions);
     return tr;
+  }
+
+  /** Whoever works in a chamber is locked out at once, so whoever does that says why. */
+  function createQuarantineForm(question, action, reason, { onInput, onConfirm, onCancel }) {
+    const form = document.createElement("form");
+    form.className = "quarantine-form";
+    form.dataset.testid = "quarantine-form";
+    const text = createParagraph(question, "");
+    text.id = "quarantineQuestion";
+    const input = Object.assign(document.createElement("input"), { type: "text", name: "reason", required: true, maxLength: 500, autocomplete: "off", value: reason });
+    input.dataset.testid = "quarantine-reason-input";
+    input.setAttribute("aria-describedby", text.id);
+    input.addEventListener("input", () => onInput(input.value));
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    const confirm = createButton(action, "btn-warn", null, "quarantine-confirm-btn");
+    actions.append(confirm, createButton("Cancel", "btn-secondary", onCancel));
+    form.append(text, createField("Reason", input), actions);
+    form.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      onConfirm(confirm);
+    });
+    return form;
+  }
+
+  function createQuarantineQuestion(ch, quarantineButton) {
+    const tr = document.createElement("tr");
+    tr.dataset.confirm = ch.chamberId;
+    const td = tr.insertCell();
+    td.colSpan = 4;
+    td.appendChild(createQuarantineForm(
+      `Quarantine this chamber? ${isMine(ch) ? "" : `${ch.createdBy} started it. `}Nobody can open it until an administrator releases it.`,
+      "Quarantine", chamberQuestion.reason, {
+        onInput: (value) => { chamberQuestion.reason = value; },
+        onConfirm: quarantineButton.run,
+        onCancel: () => {
+          chamberQuestion = null;
+          renderChambersTable();
+          el("chambersBody").querySelector(`[data-chamber="${ch.chamberId}"] [data-testid="quarantine-chamber-btn"]`)?.focus();
+        }
+      }));
+    return tr;
+  }
+
+  let isAskingForAll = false;
+
+  /** Drawn again when the list changes, because the question names how many there are. What somebody has typed stays. */
+  function renderQuarantineAll() {
+    const wrap = el("quarantineAllWrap");
+    const running = cachedChambers.filter((c) => c.status === "Running");
+    isAskingForAll = isAskingForAll && running.length > 0;
+    wrap.classList.toggle("hidden", !isAskingForAll);
+    el("quarantineAllBtn").setAttribute("aria-expanded", String(isAskingForAll));
+    if (!isAskingForAll) return wrap.replaceChildren();
+    const others = running.filter((c) => !isMine(c)).length;
+    const question = `Quarantine ${pluralise(running.length, "chamber")}? ${others ? `${others === running.length ? (others === 1 ? "It belongs to a colleague" : "They belong to colleagues") : others === 1 ? "One of them belongs to a colleague" : `${others} of them belong to colleagues`}. ` : ""}Nobody can open ${running.length === 1 ? "it" : "them"} until an administrator releases ${running.length === 1 ? "it" : "them"}.`;
+    const old = wrap.querySelector("form");
+    if (old?.dataset.question === question) return undefined;
+    const hadFocus = old?.contains(document.activeElement);
+    const form = createQuarantineForm(question, `Quarantine ${pluralise(running.length, "Chamber")}`, old?.reason.value || "", {
+      onInput: () => {},
+      onConfirm: (button) => quarantineAll(button, form.reason.value.trim()),
+      onCancel: () => {
+        isAskingForAll = false;
+        renderQuarantineAll();
+        el("quarantineAllBtn").focus();
+      }
+    });
+    form.dataset.question = question;
+    wrap.replaceChildren(form);
+    if (hadFocus) form.reason.focus();
+    return undefined;
   }
 
   function describeLife(ch) {
@@ -3776,13 +3907,13 @@
         actionTd.appendChild(group);
       } else {
         actionTd.className = "muted";
-        actionTd.textContent = { Provisioning: "Starting…", Running: "Read-only", Quarantined: "Quarantined (Admin Hold)", Terminating: "Ending the session…" }[ch.status] || "";
+        actionTd.textContent = { Provisioning: "Starting…", Running: "Read-only", Terminating: "Ending the session…" }[ch.status] || "";
       }
 
       tr.append(idTd, targetTd, statusTd, actionTd);
       tbody.appendChild(tr);
-      const burnButton = actions.find((button) => button.dataset.testid === "burn-chamber-btn");
-      if (chamberToBurn === ch.chamberId && burnButton) tbody.appendChild(createBurnQuestion(ch, burnButton));
+      const asked = chamberQuestion?.id === ch.chamberId && actions.find((button) => button.dataset.testid === `${chamberQuestion.kind}-chamber-btn`);
+      if (asked) tbody.appendChild(chamberQuestion.kind === "burn" ? createBurnQuestion(ch, asked) : createQuarantineQuestion(ch, asked));
     }
     refreshCountdowns();
 
@@ -3790,7 +3921,7 @@
     if (hovered && Math.abs((rowOf(hovered)?.getBoundingClientRect().top ?? Infinity) - hoveredAt) > 2) chambersMovedAt = performance.now();
     if (focused && !document.activeElement?.closest?.("#chambersBody")) {
       const row = (confirm && tbody.querySelector(`[data-confirm="${confirm}"]`)) || rowOf(focusedRow);
-      const same = [...row?.querySelectorAll("button") || []].find((button) => (focused.dataset.testid ? button.dataset.testid === focused.dataset.testid : button.textContent === focused.textContent));
+      const same = [...row?.querySelectorAll("button, input") || []].find((button) => (focused.dataset.testid ? button.dataset.testid === focused.dataset.testid : button.textContent === focused.textContent));
       (same || row?.querySelector(".btn-group button, button") || el("workspaceTitle")).focus({ preventScroll: true });
     }
   }
@@ -4041,6 +4172,7 @@
       elsewhere.length && `${elsewhere.length === 1 ? "One of them is" : `${elsewhere.length} of them are`} not in this list: ${nameCases(elsewhere)}`,
       colleagues && `${pluralise(colleagues, "case")} ${colleagues === 1 ? "belongs" : "belong"} to colleagues and ${colleagues === 1 ? "stays" : "stay"} open.`,
       isHarmless && bad.length && `NineLives calls ${bad.length === 1 ? "one of them" : `${bad.length} of them`} malicious or suspicious: ${nameCases(bad)}`,
+      el("closeSelectionOutcome").value === "TruePositive" && "Only indicators that a check found malicious are published. To name others, close a case by itself.",
       waiting.length && `${waiting.length === 1 ? "One reporter has" : `${waiting.length} reporters have`} written something and ${waiting.length === 1 ? "waits" : "wait"} for an answer. ${words.join(" ")}${waiting.length > words.length ? ` And ${waiting.length - words.length} more.` : ""}`
     ].filter(Boolean);
     // Said again only when it says something else
@@ -4262,7 +4394,7 @@
       else assigneeTd.appendChild(Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: assignee }));
 
       const iocTd = document.createElement("td");
-      iocTd.className = "col-number";
+      iocTd.className = "col-number queue-indicators";
       iocTd.textContent = String(c.indicatorCount);
 
       const timeTd = document.createElement("td");
@@ -4686,7 +4818,8 @@
       return true;
     } catch (err) {
       if (!currentPrincipal || request !== reportRequest) return true;
-      setText("reportNotice", err.status === 400 ? err.message : `The report could not be loaded. ${err.message}`);
+      setText("reportNotice", err.status === 400 ? err.message : `The report could not be loaded. ${err.message} `);
+      if (err.status !== 400) el("reportNotice").appendChild(createButton("Try Again", "btn-secondary", loadReport));
       setVisible("reportNotice", true);
       card.classList.toggle("is-empty", !drawnReport);
       return false;
@@ -4956,10 +5089,11 @@
       };
       const actorTd = twoLines(entry.actor, entry.actorRole);
 
-      const actionTd = twoLines(entry.action, entry.action === "case.update" ? describeChange(entry).text : "");
-      actionTd.firstChild.classList.add("mono");
+      // In words, and the exact name for whoever writes a rule about it
+      const actionTd = twoLines(entry.action === "case.update" ? describeChange(entry).text || ACTION_LABELS[entry.action] : ACTION_LABELS[entry.action] || entry.action, entry.action);
+      actionTd.lastChild.classList.add("mono");
 
-      const resTd = twoLines(entry.resourceId, entry.resourceType);
+      const resTd = twoLines(entry.resourceId, RESOURCE_LABELS[entry.resourceType] || entry.resourceType);
       resTd.className = "col-resource";
 
       const outcomeTd = document.createElement("td");
@@ -5054,14 +5188,14 @@
             `All ${cachedChainHealth.totalEntries} entries are intact, checked ${formatUtcTimestamp(cachedChainHealth.verifiedAtUtc)}. Open a row to see its details.`
           );
           if (announceResult) {
-            showToast(`Audit chain verified (${cachedChainHealth.totalEntries} entries intact).`, "ok");
+            announce(`All ${cachedChainHealth.totalEntries} entries are intact.`);
           }
         } else {
           chainPill.textContent = "Audit ledger: changed by something else";
           chainPill.className = "topbar-meta status-danger";
-          setText("auditHealthNote", cachedChainHealth?.failureReason || "Audit chain integrity failure detected.");
+          setText("auditHealthNote", cachedChainHealth?.failureReason || "Something else than NineLives has changed the ledger.");
           if (announceResult) {
-            showToast("Audit chain integrity check failed!", "danger");
+            showToast("The ledger was changed by something else. Its page says where.", "danger");
           }
         }
       }
@@ -5071,7 +5205,7 @@
       return true;
     } catch (err) {
       if (announceResult) {
-        showToast(`Audit verification failed: ${err.message}`, "danger");
+        showToast(`The ledger could not be checked: ${err.message}`, "danger");
       }
 
       if (currentPrincipal && request === auditRequest) {
@@ -5242,6 +5376,7 @@
         tr.remove();
         showToast(ended ? `${person} is signed out.` : `${person} was not signed in any more.`, "ok");
         await Promise.all([loadSessions(), loadAudit()]);
+        el("sessionsHeading").focus({ preventScroll: true });
       } catch (err) {
         showToast(`The sessions were not ended: ${err.message}`, "danger");
       }
@@ -5410,7 +5545,9 @@
       // One layer at a time
       if (isOpen("cmdModal")) closeCommandPalette();
       else closeCaseDrawer();
+      const wasInMenu = el("accountPopover").contains(document.activeElement);
       closeAccountPopover();
+      if (wasInMenu) el("authPill").focus();
       return;
     }
 
@@ -5543,10 +5680,12 @@
 
   el("cancelStandaloneChamberBtn")?.addEventListener("click", () => {
     showChamberForm(false);
+    el("toggleLaunchChamberBtn").focus();
   });
 
   el("standaloneChamberForm")?.addEventListener("submit", async (evt) => {
     evt.preventDefault();
+    clearFieldErrors(evt.target);
     const btn = el("standaloneLaunchBtn");
     const caseId = (el("standaloneCaseId")?.value || "").trim() || WITHOUT_CASE;
     const targetUrl = (el("standaloneTargetUrl")?.value || "").trim() || null;
@@ -5561,9 +5700,16 @@
       });
       showToast(`${created.chamberId} is ready (${browserName(created.browserProfile)}).`, "ok");
       showChamberForm(false);
+      el("toggleLaunchChamberBtn").focus({ preventScroll: true });
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
-      showToast(`The chamber was not started: ${err.message}`, "danger");
+      const field = el(err.status === 404 ? "standaloneCaseId" : "standaloneTargetUrl");
+      if ([400, 404].includes(err.status) && field.value) {
+        showFieldError(field, err.message);
+        field.focus();
+      } else {
+        showToast(`The chamber was not started: ${err.message}`, "danger");
+      }
     } finally {
       if (btn) [btn.disabled, btn.textContent] = [false, "Launch"];
     }
@@ -5655,7 +5801,7 @@
   });
 
   el("copySampleJsonBtn")?.addEventListener("click", () => {
-    copyToClipboard(el("sampleOutput")?.textContent || "", "Artifact JSON");
+    copyToClipboard(el("sampleOutput")?.textContent || "", "File JSON");
   });
 
   let caseSearchTimer = 0;
@@ -5740,7 +5886,7 @@
       });
       await loadAuthStatus();
     } catch (err) {
-      setText("authError", `Login failed: ${err.message}`);
+      setText("authError", `Sign-in failed: ${err.message}`);
     } finally {
       btn.disabled = false;
     }
@@ -5785,7 +5931,13 @@
     const out = el("triageOutput");
     const submitBtn = el("runTriageBtn");
     setVisible("triageOutputPanel", false);
-    renderCardMessage("triageSummaryCard", "Running triage...");
+    clearFieldErrors(evt.target);
+    if (!el("targetUrl").value.trim() && !el("rawInput").value.trim()) {
+      showFieldError(el("rawInput"), "Enter a link or a text.");
+      el("rawInput").focus();
+      return;
+    }
+    renderCardMessage("triageSummaryCard", "The checks are running…");
     if (submitBtn) submitBtn.disabled = true;
     const sent = NEW_CASE_FIELDS.map((id) => el(id).value);
 
@@ -5815,13 +5967,20 @@
 
       const notStarted = result.detonationError;
       renderCaseSummary("triageSummaryCard", result, notStarted ? `The case is stored, but its chamber was not launched: ${notStarted}` : `Case ${result.caseId}`);
-      if (notStarted) showToast(`The chamber was not launched: ${notStarted}`, "danger");
+      focusResult("triageSummaryCard", submitBtn);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("triageOutputPanel", true);
       await Promise.all([loadCases(), loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
-      renderCardMessage("triageSummaryCard", `Triage failed: ${err.message}`, true);
-      showToast(`Triage failed: ${err.message}`, "danger");
+      if (err.status === 400 && /link/i.test(err.message) && el("targetUrl").value) {
+        setVisible("triageSummaryCard", false);
+        showFieldError(el("targetUrl"), err.message);
+        el("targetUrl").focus();
+      } else {
+        renderCardMessage("triageSummaryCard", `The case was not created: ${err.message}`, true);
+        submitBtn.disabled = false;
+        submitBtn.focus();
+      }
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
@@ -5836,7 +5995,7 @@
 
     const file = fileInput.files[0];
     if (file.size > MAX_SAMPLE_BYTES) {
-      showToast("Artifact exceeds the 25 MiB analysis size limit.", "danger");
+      showToast("The file is larger than 25 MiB.", "danger");
       return;
     }
 
@@ -5867,28 +6026,44 @@
       renderCaseSummary("sampleSummaryCard", opened, result.email
         ? `${titleOf(opened.title, opened.source)}${(result.attachments || []).length ? ` with ${pluralise(result.attachments.length, "attachment")}` : ""}`
         : `${result.detectedFileType}, ${formatBytes(result.sizeBytes)}`);
+      focusResult("sampleSummaryCard", submitBtn);
       out.textContent = JSON.stringify(result, null, 2);
       setVisible("sampleOutputPanel", true);
       await Promise.all([loadCases(), loadAudit()]);
     } catch (err) {
-      renderCardMessage("sampleSummaryCard", `Analysis failed: ${err.message}`, true);
-      showToast(`Artifact analysis failed: ${err.message}`, "danger");
+      renderCardMessage("sampleSummaryCard", `The file was not checked: ${err.message}`, true);
+      submitBtn.disabled = false;
+      submitBtn.focus();
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
   });
 
-  el("quarantineAllBtn")?.addEventListener("click", async () => {
+  el("quarantineAllBtn").addEventListener("click", async (evt) => {
     if (!hasPerm("chambers:quarantine")) return;
-    const btn = el("quarantineAllBtn");
-    const reason = (el("quarantineReasonInput")?.value || "").trim() || "Bulk administrator quarantine from SOC Console";
-    if (btn) btn.disabled = true;
+    if (isAskingForAll) {
+      isAskingForAll = false;
+      return renderQuarantineAll();
+    }
+    // Others may have launched chambers since the last refresh, and the question names how many there are
+    evt.currentTarget.setAttribute("aria-busy", "true");
+    await loadChambers();
+    el("quarantineAllBtn").removeAttribute("aria-busy");
+    if (!cachedChambers.some((c) => c.status === "Running")) return showToast("No chamber is running any more.", "info");
+    isAskingForAll = true;
+    renderQuarantineAll();
+    return el("quarantineAllWrap").querySelector("input").focus();
+  });
+
+  async function quarantineAll(button, reason) {
+    if (button.getAttribute("aria-disabled") === "true") return;
+    button.setAttribute("aria-disabled", "true");
     try {
-      // Others may have launched chambers since the last refresh. Without a new list, the known ones are better than none.
+      // Without a new list, the known ones are better than none
       const isCurrent = await loadChambers();
       const running = cachedChambers.filter((c) => c.status === "Running");
       if (!running.length) {
-        showToast("No workspace is running any more.", "info");
+        showToast("No chamber is running any more.", "info");
         return;
       }
 
@@ -5904,17 +6079,19 @@
       const held = results.filter((r) => r.status === "fulfilled");
       const failed = running.filter((_, i) => results[i].status === "rejected").map((ch) => ch.chamberId);
       const warned = held.filter((r) => r.value.quarantineWarning).length;
-      let message = `Quarantined ${held.length} of ${running.length} active workspace${running.length === 1 ? "" : "s"}.`;
+      let message = `Quarantined ${held.length} of ${pluralise(running.length, "running chamber")}.`;
       if (failed.length) message += ` Not quarantined: ${failed.join(", ")}.`;
       if (warned) message += ` ${warned} may still be running, see the table.`;
       if (!isCurrent) message += " The list could not be refreshed, so there may be others.";
       showToast(message, failed.length || warned || !isCurrent ? "danger" : "warn");
+      isAskingForAll = false;
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
+      el("workspaceTitle").focus({ preventScroll: true });
     } finally {
-      if (btn) btn.disabled = false;
+      button.removeAttribute("aria-disabled");
       updateQuarantineControls();
     }
-  });
+  }
 
   el("verifyAuditBtn")?.addEventListener("click", () => loadAudit(true));
   el("checkConnectionsBtn").addEventListener("click", async (evt) => {

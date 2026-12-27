@@ -484,22 +484,12 @@
                 <button class="btn btn-secondary btn-sm" type="button" data-quick-launch-profile="TorBrowser" title="A blank Tor Browser for 15 minutes, for onion sites and to hide your location">Launch Tor Browser</button>
               </div>
             </div>
-            <div class="admin-containment-bar hidden" id="adminQuarantineBar" data-testid="admin-quarantine-bar" role="region" aria-label="Administrator workspace quarantine controls">
-                <div class="containment-controls">
-                <input
-                  type="text"
-                  id="quarantineReasonInput"
-                  data-testid="quarantine-reason-input"
-                  class="filter-input containment-reason-input"
-                  placeholder="Reason for the quarantine"
-                  aria-label="Quarantine reason">
-                <button class="btn btn-warn btn-sm" id="quarantineAllBtn" data-testid="quarantine-all-btn" type="button">
-                  Quarantine All Running
-                </button>
-              </div>
+            <div class="toolbar-controls hidden" id="adminQuarantineBar" data-testid="admin-quarantine-bar">
+              <button class="btn btn-warn btn-sm" id="quarantineAllBtn" data-testid="quarantine-all-btn" type="button" aria-expanded="false" aria-controls="quarantineAllWrap">Quarantine All Running…</button>
             </div>
           </div>
 
+          <div class="inline-form-drawer hidden" id="quarantineAllWrap"></div>
           <div class="inline-form-drawer hidden" id="standaloneChamberFormWrap">
             <form id="standaloneChamberForm" class="inline-form-grid">
               <label class="field">
@@ -611,7 +601,7 @@
                   <th class="col-number">Risk</th>
                   <th>Status</th>
                   <th>Assignee</th>
-                  <th class="col-number">Indicators</th>
+                  <th class="col-number queue-indicators">Indicators</th>
                   <th id="caseTimeHeading">Created (UTC)</th>
                 </tr>
               </thead>
@@ -729,8 +719,10 @@
                 <option value="Degraded">Degraded</option>
                 <option value="Failed">Failed</option>
               </select>
-              <label class="date-filter">From <input type="date" id="auditFrom" class="filter-input"></label>
-              <label class="date-filter">To <input type="date" id="auditTo" class="filter-input"></label>
+              <span class="date-range">
+                <label class="date-filter">From <input type="date" id="auditFrom" class="filter-input"></label>
+                <label class="date-filter">To <input type="date" id="auditTo" class="filter-input"></label>
+              </span>
             </div>
             <div class="toolbar-controls">
               <button class="btn btn-secondary btn-sm" id="verifyAuditBtn" data-testid="verify-audit-btn" type="button">Verify Ledger</button>
@@ -768,7 +760,7 @@
         <div class="view view-stack hidden" data-view="access" id="rbacCard" data-testid="rbac-card">
           <section class="deck deck-flush" aria-labelledby="sessionsHeading">
             <header class="deck-title-bar">
-              <h3 id="sessionsHeading">Signed in</h3>
+              <h3 id="sessionsHeading" tabindex="-1">Signed in</h3>
             </header>
             <div class="table-wrap" tabindex="0" role="region" aria-label="People who are signed in">
               <table class="sessions-table">
@@ -934,6 +926,7 @@
 
   <!-- ACCESSIBLE TOAST NOTIFICATIONS -->
   <div class="drop-hint hidden" id="dropHint" aria-hidden="true">Drop the file to check it</div>
+  <p class="visually-hidden" id="announcer" role="status"></p>
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
 
   <script src="/app.js" defer></script>

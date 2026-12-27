@@ -55,17 +55,18 @@ All colours are tokens in `styles.css`, in OKLCH.
 
 ## Type and space
 
-- System fonts, because the content policy allows no foreign server: `--font-sans`, and `--font-mono` for IDs, hashes, addresses and code only.
+- System fonts, because the content policy allows no foreign server: `--font-sans`, and `--font-mono` for hashes, addresses, exact names and code only. The number of a case is in the normal font, because people read it aloud.
 - Six sizes: 12, 13, 14, 16, 20 and 24 px (`--text-xs` to `--text-2xl`). Nothing is smaller than 12 px.
 - Space in steps of 4 px (`--space-*`). The content of every panel starts 16 px from its edge.
-- Panels are flat, with one line around them and a radius of 4 px. A box never contains another box. Only what lies on top of the page has a larger radius and a shadow: the sign-in card, the account menu and the search.
+- Panels are flat, with one line around them and a radius of 4 px. A box never contains another box, except for a notice, and a form or a question that opens where it belongs. What lies on top of the page has a shadow: a case, a short message, the account menu, the search and the tip of a chart.
 - Numbers and times have digits of the same width, and numbers are aligned to the right.
 
 ## Behaviour
 
 - One filled button for each task: one next to the title of a workspace, and one in each form. The last step of something that nobody can take back is filled in red.
-- A short message at the lower right says what the page does not show. When the result is on the page, there is no message.
-- Whoever acts on others gives a reason, sees what will happen, and confirms on a panel of its own. That button is never focused by itself.
+- A short message at the lower right says what the page does not show. When the result is on the page, there is no message, and only a screen reader hears it.
+- Whoever acts on others gives a reason, sees what will happen and whom it concerns, and confirms in a place of its own. That button is never focused by itself.
+- After an action, the keyboard is where one goes on: at the result, at the field with the error, or at the button that was pressed.
 - A row that opens something has a blue title, so that it can be recognised without a mouse.
 - Long lists show the beginning and a button for the rest.
 - Selecting never moves anything: no other weight, no other size.

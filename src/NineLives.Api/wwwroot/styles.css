@@ -958,6 +958,10 @@ body:has(.auth-shell:not(.hidden)) {
   background-color: var(--color-accent-soft);
 }
 
+.event-row > :first-child {
+  color: var(--color-accent-hover);
+}
+
 .case-row:focus-visible,
 .event-row:focus-visible {
   outline: 2px solid var(--color-focus);
@@ -1071,8 +1075,8 @@ body:has(.auth-shell:not(.hidden)) {
   margin-right: calc(-1 * var(--space-2xs));
 }
 
-/* Two buttons can need two lines on a phone */
-.deck-title-bar:has(.btn-group) {
+/* Two buttons, or a filter, can need two lines on a phone */
+.deck-title-bar:has(.btn-group, .filter-input) {
   flex-wrap: wrap;
   padding-block: calc(var(--space-2xs) / 2);
 }
@@ -1548,7 +1552,8 @@ select.filter-select {
   font-size: var(--text-sm);
 }
 
-.chamber-options {
+.form-action-row.chamber-options {
+  align-items: flex-start;
   padding-left: 1.6rem;
 }
 
@@ -1671,9 +1676,8 @@ form:not(:has(#launchNeko:checked)) .chamber-options {
 }
 
 .btn-warn:hover:not(:disabled) {
-  background-color: var(--color-warn);
-  border-color: var(--color-warn);
-  color: var(--color-accent-ink);
+  background-color: var(--color-warn-soft);
+  border-color: var(--color-warn-border);
 }
 
 .btn-danger {
@@ -1701,24 +1705,16 @@ form:not(:has(#launchNeko:checked)) .chamber-options {
 /* ==========================================================================
    PLATFORM ADMIN WORKSPACE QUARANTINE BAR
    ========================================================================== */
-.admin-containment-bar {
+.quarantine-form {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-2xs) var(--space-xs);
+  flex-direction: column;
+  gap: var(--space-xs);
+  max-width: 34rem;
+  text-align: left;
 }
 
-.containment-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2xs);
-}
-
-input.containment-reason-input {
-  width: 17rem;
+.quarantine-form > p {
+  margin: 0;
 }
 
 .quarantine-note {
@@ -1760,13 +1756,15 @@ input.containment-reason-input {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) 6rem auto;
   gap: var(--space-xs);
-  align-items: end;
+  align-items: start;
 }
 
 .inline-form-actions {
   display: flex;
   gap: var(--space-2xs);
   align-items: center;
+  /* As far down as the fields, which have a label above them */
+  padding-top: 1.55rem;
 }
 
 /* ==========================================================================
@@ -1778,7 +1776,13 @@ input.containment-reason-input {
   overflow-x: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background-color: var(--color-surface);
+  /* A shadow at the edge while more columns are out of view */
+  background:
+    linear-gradient(to right, var(--color-surface) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-surface) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--color-scroll-hint), transparent) left / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--color-scroll-hint), transparent) right / 0.75rem 100% no-repeat scroll,
+    var(--color-surface);
 }
 
 table {
@@ -1966,7 +1970,7 @@ tbody tr.is-open {
   font-weight: 400;
 }
 
-.chambers-table [data-confirm] p {
+.chambers-table [data-confirm] > td > p {
   margin: 0 0 var(--space-xs);
 }
 
@@ -1975,12 +1979,16 @@ tbody tr.is-open {
     text-align: right;
   }
 
-  .chambers-table [data-confirm] .btn-group {
+  .chambers-table [data-confirm] > td > .btn-group {
     justify-content: flex-end;
+  }
+
+  .chambers-table [data-confirm] .quarantine-form {
+    margin-left: auto;
   }
 }
 
-@media (max-width: 40rem) {
+@media (max-width: 56rem), (min-width: 64.01rem) and (max-width: 76rem) {
   .chambers-table thead {
     position: absolute;
     clip-path: inset(50%);
@@ -2631,6 +2639,20 @@ tbody tr.is-open {
 
 .queue-table .queue-title {
   width: 42%;
+  min-width: 15rem;
+}
+
+/* A word that can break anywhere lets its column shrink to one letter */
+.queue-table :is(.title-clamp, .cell-note, .cell-sub, .reporter-message) {
+  overflow-wrap: break-word;
+}
+
+/* Both are in what the row opens */
+@media (max-width: 84rem) {
+  .queue-table :is(th, td).queue-indicators,
+  .audit-table :is(th, td):nth-child(7) {
+    display: none;
+  }
 }
 
 .queue-table .queue-status {
@@ -2781,7 +2803,7 @@ tbody tr.is-open {
   gap: var(--space-xs);
 }
 
-.block-options > .cell-sub {
+.drawer-section .block-options > p.cell-sub {
   margin: var(--space-3xs) 0 var(--space-2xs);
 }
 
@@ -2805,20 +2827,9 @@ tbody tr.is-open {
   align-items: center;
   gap: var(--space-2xs);
   min-height: 2.25rem;
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--color-border);
-  border-bottom-width: 0;
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--color-border);
   cursor: pointer;
-}
-
-.block-option:first-of-type {
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-}
-
-.block-option:last-of-type,
-.block-option:has(+ .hidden) {
-  border-bottom-width: 1px;
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
 }
 
 .block-option:hover {
@@ -2961,6 +2972,11 @@ tbody tr.is-open {
   border-bottom: 0;
 }
 
+.resolution {
+  margin: 0;
+  font-weight: 600;
+}
+
 .activity-note {
   margin: 0 0 0.2rem;
   font-size: var(--text-md);
@@ -3024,6 +3040,10 @@ tbody tr.is-open {
     grid-column: 1 / -1;
   }
 
+}
+
+/* The table of the queue needs about 900 px, and the rail takes 240 of them. Below that, each case is a card. */
+@media (max-width: 56rem), (min-width: 64.01rem) and (max-width: 76rem) {
   /* Hidden visually but still read out. The fixed size keeps its columns from widening the page. */
   .queue-table thead {
     display: block;
@@ -3105,8 +3125,11 @@ tbody tr.is-open {
 
   .queue-table tr.is-clickable :is(.queue-severity, .queue-time) {
     justify-self: end;
+    text-align: right;
   }
+}
 
+@media (max-width: 40rem) {
   .sightings-table thead {
     position: absolute;
     clip-path: inset(50%);
@@ -3343,8 +3366,8 @@ tbody tr.is-open {
   }
 }
 
-/* What happened comes first on a phone. The hash is in the details of the entry. */
-@media (max-width: 40rem) {
+/* What happened comes first on a phone or tablet. The hash is in the details of the entry. */
+@media (max-width: 56rem), (min-width: 64.01rem) and (max-width: 76rem) {
   .audit-table thead {
     position: absolute;
     clip-path: inset(50%);
@@ -3462,6 +3485,10 @@ tbody tr.is-open {
   .meta-grid,
   .inline-form-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inline-form-actions {
+    padding-top: 0;
   }
 
   input.filter-input,
@@ -3696,8 +3723,19 @@ tbody tr.is-open {
 }
 
 .report-tables td:first-child {
-  min-width: 5.5rem;
-  overflow-wrap: anywhere;
+  min-width: 6rem;
+  overflow-wrap: break-word;
+}
+
+.report-tables th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+@media (max-width: 89.99rem) {
+  .report-tables {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 40rem) {

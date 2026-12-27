@@ -993,8 +993,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(row.getByTestId('quarantine-chamber-btn')).toBeVisible();
 
     // Quarantine the workspace via the UI button
+    await expect(async () => {
+      await row.getByTestId('quarantine-chamber-btn').click();
+      await expect(page.getByTestId('quarantine-reason-input')).toBeFocused({ timeout: 500 });
+    }).toPass();
+    await expect(page.getByTestId('quarantine-form')).toContainText('op.quarantine@contoso.com started it. Nobody can open it until an administrator releases it.');
+    await page.getByTestId('quarantine-confirm-btn').click();
+    await expect(page.getByTestId('quarantine-form')).toContainText('Fill in this field.');
     await page.getByTestId('quarantine-reason-input').fill('Suspected data exfiltration during detonation');
-    await row.getByTestId('quarantine-chamber-btn').click();
+    await page.getByTestId('quarantine-confirm-btn').click();
     await expect(row).toContainText('Quarantined');
     await expect(row).toContainText('Suspected data exfiltration during detonation');
     await expect(row.getByTestId('release-chamber-btn')).toBeVisible();
@@ -1174,7 +1181,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const health = page.waitForResponse('**/healthz');
     await page.locator('#refreshAllBtn').evaluate((button: HTMLButtonElement) => button.click());
     await (await health).finished();
-    await expect(page.locator('#toastRegion')).toContainText('Workspace synchronised.');
+    await expect(page.locator('#toastRegion')).toContainText('Everything is up to date.');
     await copies.getByTestId('email-copies-btn').click();
     await expect(copies.getByRole('checkbox', { includeHidden: true })).toHaveCount(12);
 
@@ -1771,7 +1778,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     // Nobody with that address has signed in, so it could be a typing error
     await expect(page.getByTestId('unknown-assignee')).toContainText('Nobody called night.shift@contoso.com has signed in');
     await page.getByRole('button', { name: 'Save Anyway' }).click();
-    await expect(page.locator('#toastRegion')).toContainText('Case updated.');
+    await expect(page.locator('#announcer')).toHaveText('Case updated.');
     await page.getByTestId('drawer-tab-indicators').click();
 
     const link = drawer.getByTestId('ioc-row').filter({ hasText: 'hxxp://127' });
@@ -1805,7 +1812,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'chambersCard');
     await page.click('#refreshAllBtn');
     await expect(page.locator('#chambersNotice')).toContainText('The chambers could not be refreshed (Back in a minute). What you see is from 20');
-    await expect(page.locator('#toastRegion')).toContainText('Some parts of the workspace could not be refreshed.');
+    await expect(page.locator('#toastRegion')).toContainText('Some parts could not be refreshed.');
     await openWorkspace(page, 'casesCard');
     await expect(page.locator('#casesNotice')).toContainText('The queue could not be refreshed');
 
@@ -1837,7 +1844,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await openWorkspace(page, 'chambersCard');
     await page.click('#refreshAllBtn');
     await expect(page.locator('#chambersNotice')).toBeHidden();
-    await expect(page.locator('#toastRegion')).toContainText('Workspace synchronised.');
+    await expect(page.locator('#toastRegion')).toContainText('Everything is up to date.');
 
     // Someone else launches chambers, of which the page only knows the first
     const launch = async () => {
@@ -1853,6 +1860,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#quarantineAllBtn')).toBeEnabled();
     chambers.push(await launch());
     await page.click('#quarantineAllBtn');
+    await expect(page.getByTestId('quarantine-form')).toContainText(/^Quarantine \d+ chambers\?/);
+    await page.getByTestId('quarantine-reason-input').fill('A browser attacks others');
+    await page.getByTestId('quarantine-confirm-btn').click();
     for (const chamber of chambers) {
       const row = page.getByTestId('chambers-body').locator('tr', { hasText: chamber });
       await expect(row).toContainText('Quarantined');

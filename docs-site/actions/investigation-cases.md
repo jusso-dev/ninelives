@@ -72,7 +72,7 @@ Anybody can copy a link, a file, a sender or a subject from a harmless email int
 | **Copy** | Copies it in this form | |
 | **Inspect** | Follows a link from the server, and adds what it found to the case | `inspect:url`, `cases:update` |
 | **Enrich** | Asks threat intelligence. The answers stay with the case and count towards its verdict. | `enrich:cyberbro`, `cases:update` |
-| **Open Isolated** | Opens a link in a [disposable browser](/actions/detonation-chambers). Below the link you see who has opened it already. | `chambers:launch` |
+| **Open in Chamber** | Opens a link in a [disposable browser](/actions/detonation-chambers). Below the link you see who has opened it already. | `chambers:launch` |
 
 **Evidence** has every file, email, link and chamber with its own verdict: the reasons first, then the details such as the type and the hash of a file, the sender checks of an email, or where a link ends.
 
