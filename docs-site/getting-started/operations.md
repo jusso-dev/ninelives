@@ -95,7 +95,7 @@ scrape_configs:
       - targets: ["soar.example.com"]
 ```
 
-An API key with `audit:read` works too, but it can also read every case and the whole ledger.
+An API key with `audit:read` works too, but it can also read every case and the whole ledger. The metrics are numbers, and the names of the API keys that bring cases in. So give a key a name that a colleague of the monitoring may know.
 
 | Metric | Alert when | Meaning |
 | :--- | :--- | :--- |
