@@ -217,8 +217,12 @@ start_caddy
 [ "$(address_in_ledger)" != '"sourceIp":"198.51.100.7"' ] || fail "anybody can choose the address that the ledger has"
 pass "the ledger has the address of the client behind a trusted proxy, and nobody else can choose one"
 
+# A missing header and a missing answer are different faults, so the second one says so
 header() { # path name
-  curl -s -D - -o /dev/null -H "Host: localhost" "http://localhost:$PORT$1" | tr -d '\r' | grep -i "^$2:" || true
+  local answer
+  answer="$(curl -sS -D - -o /dev/null -H "Host: localhost" "http://localhost:$PORT$1" | tr -d '\r')" || true
+  [[ "$answer" == HTTP/*\ 200* ]] || echo "Caddy answered $1 with '$(head -1 <<<"$answer")' instead of 200" >&2
+  grep -i "^$2:" <<<"$answer" || true
 }
 CSP="$(header / Content-Security-Policy)"
 [ "$(wc -l <<<"$CSP")" -eq 1 ] || fail "duplicate CSP headers behind Caddy: $CSP"
