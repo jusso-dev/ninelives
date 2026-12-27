@@ -24,6 +24,7 @@ An existing database is read as it is. Going back to the version before was test
 - **`GET /api/v1/audit` refuses `afterSequenceId` together with a filter.** Before, it left the filter out and returned the whole ledger.
 - **The API refuses numbers that are out of range,** such as `limit=500` where 200 is the most. Before, a script got 200 and believed that it had everything. `changedWithinHours=0` selected every case.
 - **The image is 72 MB instead of 199.** It had the debug symbols of the program in it. The program can no longer change its own files either, also where the file system is not read-only.
+- **NineLives starts on Arm,** such as AWS Graviton or a newer Mac. The image of Cyberbro only exists for x86-64, and `docker compose up` stopped at its download. [What it needs there](docs-site/getting-started/quickstart.md#what-you-need).
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
 - **`Security__AllowedCorsOrigins` is gone.** It never had an effect. NineLives only answers its own console and API clients.
 - **`Cyberbro__DefaultEngines` and `Security__TrustedProxyCidrs` replace the defaults.** Before, your entries were added to them, so a service that you left out still got your indicators. If you set either, name everything that you need.

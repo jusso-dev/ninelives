@@ -37,6 +37,7 @@ Once running:
 | | |
 | :--- | :--- |
 | **Server** | Linux with Docker and Compose, 4 CPU cores and 8 GB of memory. The containers may use up to 5 GB together, and building the image needs some, too. A small reported email takes about 15 KB with its entries in the ledger, so the database stays small. Plan 20 GB of disk for images, logs and the database, plus your backups. |
+| **Processor** | x86-64, or Arm. Cyberbro, which asks the threat intelligence services, only exists for x86-64. On Arm, Docker Desktop emulates it. On a server, `docker run --privileged --rm tonistiigi/binfmt --install amd64` adds that. Without it, everything but the lookups works, and the log of `cyberbro` says `exec format error`. |
 | **Browsers for detonation** | A Kasm server on a host of its own, with *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host). Everything else works without it. A company needs a [paid licence](#what-it-costs). |
 | **Name** | A DNS name such as `soar.example.com` for the server, and a certificate for it. |
 | **In Microsoft Entra ID** | Somebody who may create an enterprise application. For Sentinel and Defender, also somebody who may give consent for the tenant. |

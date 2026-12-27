@@ -245,6 +245,8 @@ services:
   # ensures it can ONLY be reached by `ninelives-api` after RBAC/SAML enforcement.
   cyberbro:
     image: ghcr.io/stanfrbd/cyberbro:latest@sha256:3a96b7e8bfdffb787d596a29eb6092b9a30eb2f88aaf7069903a16830a723c22
+    # The image only exists for this kind of processor. Without the line, nothing starts on an Arm server or a newer Mac.
+    platform: linux/amd64
     container_name: ninelives-cyberbro
     <<: *default-limits
     restart: unless-stopped
