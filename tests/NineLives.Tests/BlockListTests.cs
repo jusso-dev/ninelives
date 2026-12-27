@@ -5,8 +5,11 @@ using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Core.Services;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -229,5 +232,42 @@ public sealed class BlockListTests
                 ["Security:ApiKeys:1:Permissions:0"] = "artifacts:analyze"
             }));
         }
+    }
+
+    /// <summary>What goes to Sentinel and into exports when nobody has named the malicious indicators. A harmless part of a malicious case stays out.</summary>
+    [Fact]
+    public void Evidence_IsWhatACheckHasFoundBad()
+    {
+        var created = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+        PhishingInspectionResult Link(string url, ThreatVerdict verdict, string? leadsTo = null) => new(url, leadsTo, [], [], null, null, null, null, false, 200, [], 0, verdict, created);
+        StaticArtifactAnalysisResult Sample(char hash, ThreatVerdict verdict, EmailSummary? email = null) =>
+            new($"{hash}.bin", 1, new string(hash, 64), new string(hash, 40), new string(hash, 32), "File", 1, false, [], [], [], 0, verdict, created, email);
+        CyberbroEngineResult Answer(string indicator, ThreatVerdict verdict) => new("virustotal", indicator, "completed", verdict, "");
+        var investigationCase = new InvestigationCase(
+            "CASE-1", "t", "Manual", null, null, null, null, null, "High", CaseStatus.Open, "ana@contoso.com", created, created, 90, ThreatVerdict.Malicious, "",
+            [
+                .. new[]
+                {
+                    "https://bad.garden.invalid/a", "https://sends-on.garden2.invalid/b", "https://sends-home.garden3.invalid/c", "https://odd.garden4.invalid/d", "https://fine.garden5.invalid/e", "https://own.contoso.com/f"
+                }.SelectMany(url => new ExtractedIoc[] { new(IocType.Url, url, ""), new(IocType.Domain, new Uri(url).Host, "") }),
+                .. "abc".SelectMany(c => new ExtractedIoc[] { new(IocType.Sha256, new string(c, 64), ""), new(IocType.Sha1, new string(c, 40), ""), new(IocType.Md5, new string(c, 32), "") }),
+                new(IocType.IpAddress, "93.184.216.34", ""), new(IocType.IpAddress, "93.184.216.35", ""), new(IocType.IpAddress, "93.184.216.36", "")
+            ],
+            [
+                Link("https://bad.garden.invalid/a", ThreatVerdict.Malicious), Link("https://sends-on.garden2.invalid/b", ThreatVerdict.Malicious, "https://www.example.org/"),
+                Link("https://sends-home.garden3.invalid/c", ThreatVerdict.Malicious, "https://SENDS-HOME.garden3.invalid/login"), Link("https://odd.garden4.invalid/d", ThreatVerdict.Suspicious),
+                Link("https://fine.garden5.invalid/e", ThreatVerdict.Benign), Link("https://own.contoso.com/f", ThreatVerdict.Malicious)
+            ],
+            [Sample('a', ThreatVerdict.Malicious), Sample('b', ThreatVerdict.Benign), Sample('c', ThreatVerdict.Malicious, new EmailSummary("a@example.org", null, "s", ""))],
+            new CyberbroAnalysisReport("id", true, [], [Answer("93.184.216.34", ThreatVerdict.Malicious), Answer("93.184.216.35", ThreatVerdict.Suspicious), Answer("93.184.216.36", ThreatVerdict.Unknown)], 1, 1, created),
+            []);
+        var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions { ProtectedDomains = ["contoso.com"] }), Options.Create(new SentinelOptions()));
+
+        Assert.Equal(
+            [
+                "https://bad.garden.invalid/a", "bad.garden.invalid", "https://sends-on.garden2.invalid/b", "https://sends-home.garden3.invalid/c", "sends-home.garden3.invalid", "https://odd.garden4.invalid/d",
+                new string('a', 64), new string('a', 40), new string('a', 32), "93.184.216.34"
+            ],
+            policy.SelectByEvidence(investigationCase).Select(i => i.Value));
     }
 }
