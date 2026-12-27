@@ -651,6 +651,53 @@ public sealed class EmailAnalysisTests
         Assert.Equal(isInternal, analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Findings[0].Contains("sent inside the organisation", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The checks were passed by a stranger, and the email also names a colleague. Mail programs show the first or the last of
+    /// them, so none of these is harmless, and the colleague is never the one who counts as confirmed.
+    /// </summary>
+    [Theory]
+    [InlineData("From: Garden <a@garden.example.org>\r\n", ThreatVerdict.Benign)]
+    [InlineData("From: Garden <a@garden.example.org>\r\nFrom: a@garden.example.org\r\n", ThreatVerdict.Benign)]
+    [InlineData("From: \"Garden, Club\" (one, two) <a@garden.example.org>\r\n", ThreatVerdict.Benign)]
+    [InlineData("Sender: ana@contoso.com\r\nFrom: Garden <a@garden.example.org>\r\n", ThreatVerdict.Benign)]
+    [InlineData("From: Garden <a@garden.example.org>\r\nFrom: Ana <ana@contoso.com>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: Ana <ana@contoso.com>\r\nFrom: Garden <a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("from: Garden <a@garden.example.org>\r\nFROM: Ana <ana@contoso.com>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From : Ana <ana@contoso.com>\r\nFrom: Garden <a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: Garden <a@garden.example.org>\r\nFrom\t: Ana <ana@contoso.com>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: Ana\r\n <ana@contoso.com>\r\nFrom: a@garden.example.org\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: ana@contoso.com, a@garden.example.org\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: a@garden.example.org, Ana <ana@contoso.com>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: <ana@contoso.com><a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: ana@contoso.com\0<a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: a@garden.example.org, b@garden.example.org\r\n", ThreatVerdict.Unknown)]
+    [InlineData("From: <@ana@contoso.com,@x.example:a@garden.example.org>\r\n", ThreatVerdict.Unknown)]
+    [InlineData("From: Ana <ana@contoso.com>\r\n", ThreatVerdict.Unknown)]
+    [InlineData("From:\r\nFrom: Ana <ana@contoso.com>\r\n", ThreatVerdict.Unknown)]
+    [InlineData("X-A: b\r\n", ThreatVerdict.Unknown)]
+    public void EmailWithSeveralSenders_IsNotHarmless(string senders, ThreatVerdict verdict)
+    {
+        const string checks = "Authentication-Results: mx.contoso.com; spf=pass smtp.mailfrom=garden.example.org; dkim=pass header.d=garden.example.org; dmarc=pass (p=NONE) header.from=garden.example.org\r\n";
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]);
+
+        var result = analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes($"{checks}{senders}To: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello Tom, please have a look at the plan for Tuesday.\r\n"));
+
+        Assert.Equal((verdict, "Plan"), (result.Verdict, result.Email?.Subject));
+    }
+
+    [Fact]
+    public void Draft_NeedsNoSender() =>
+        Assert.Equal(ThreatVerdict.Benign, Read("To: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\n\r\nHello").Verdict);
+
+    /// <summary>The domain that a server has checked can be written with other letters than the one that people see.</summary>
+    [Fact]
+    public void SenderWithAnUmlaut_IsTheOneThatWasChecked()
+    {
+        const string email = "Authentication-Results: mx.contoso.com; dmarc=pass header.from=xn--grten-gra.example.org\r\nFrom: a@g\u00E4rten.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+
+        Assert.Equal(ThreatVerdict.Benign, new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Verdict);
+    }
+
     /// <summary>The sending server chooses the name with which it greets, and other servers than Exchange leave the header as the sender wrote it.</summary>
     [Theory]
     [InlineData("a", false)]

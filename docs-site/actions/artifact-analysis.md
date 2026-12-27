@@ -79,7 +79,7 @@ Not noticed at all: pictures that an email loads from a server, and codes that a
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 
-Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. In it, a check counts as passed only where the server has written that, and not inside of an address that it repeats. Messages sent inside your organisation have no such header, and neither do messages that a user copied into a new one. Exchange marks its internal messages, and the finding then says that it did.
+Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. In it, a check counts as passed only where the server has written that, and not inside of an address that it repeats, and only for the domain that it names. An email with two senders is never confirmed, because mail programs differ in which one they show. Messages sent inside your organisation have no such header, and neither do messages that a user copied into a new one. Exchange marks its internal messages, and the finding then says that it did.
 
 ::: warning Does your mail server write this header?
 Exchange Online, Google and most gateways do, and they take out what a sender has put there in their name. If yours does neither, a sender can write the header, and NineLives believes it. To find out, open the source of an email that came from outside: the topmost `Authentication-Results` must be the work of your own server.

@@ -361,6 +361,20 @@ internal static partial class EmailParser
         return isRead || partStart >= 0;
     }
 
+    /// <summary>Old programs put a space in front of the colon, and mail programs still read that. In a text, it is a sentence.</summary>
+    private static bool IsWellKnown(ReadOnlySpan<char> line)
+    {
+        foreach (var name in (ReadOnlySpan<string>)["Content-", "MIME-Version", "From", "Received", "Return-Path", "Subject", "Date"])
+        {
+            if (line.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static List<(string Name, string Value)> ReadHeaders(string raw, int start, int end, out int bodyStart)
     {
         var headers = new List<(string Name, string Value)>();
@@ -385,7 +399,7 @@ internal static partial class EmailParser
                     headers[^1] = (headers[^1].Name, headers[^1].Value + " " + line.Trim().ToString());
                 }
             }
-            else if (colon > 0 && (!line[..colon].Contains(' ') || (!line[..colon].TrimEnd(" \t").Contains(' ') && (line.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) || line.StartsWith("MIME-Version", StringComparison.OrdinalIgnoreCase)))))
+            else if (colon > 0 && !line[..colon].TrimEnd(" \t").ContainsAny(' ', '\t') && (line[colon - 1] is not (' ' or '\t') || headers.Count > 0 || IsWellKnown(line)))
             {
                 if (headers.Count < MaxHeaders)
                 {

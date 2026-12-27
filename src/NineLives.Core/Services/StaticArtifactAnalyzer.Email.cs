@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using NineLives.Core.Models;
@@ -10,6 +11,7 @@ public sealed partial class StaticArtifactAnalyzer
     private const string EmailType = "Email Message";
     private const string OutlookEmailType = "Outlook Email Message";
     private const int MaxAttachments = 50;
+    private const int MaxSenders = 10;
     private const int MaxNesting = 3;
     private const int TypeProbeLength = 8192;
 
@@ -36,7 +38,12 @@ public sealed partial class StaticArtifactAnalyzer
         var steps = new Steps(_onError);
         var html = steps.Run(() => HtmlReader.Read(email.Html), HtmlReader.Read(string.Empty));
         var links = html.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }).ToList();
-        var sender = ReadAddress(email.Header("From"));
+        var shownSenders = email.Headers.Where(h => h.Name.Equals("From", StringComparison.OrdinalIgnoreCase)).SelectMany(h => SendersIn(h.Value))
+            .DistinctBy(s => s.Address, StringComparer.OrdinalIgnoreCase).Take(MaxSenders).ToList();
+
+        // Mail programs differ in whom they show when there are several. So the stranger counts, and the others are what it calls itself.
+        (string Name, string Address) sender = shownSenders.OrderBy(s => WellKnownDomains.IsWithin(DomainOf(s.Address), budget.OwnDomains)).FirstOrDefault((string.Empty, string.Empty));
+        sender = shownSenders.Count > 1 ? (string.Join(' ', shownSenders.Where(s => s.Address != sender.Address).Select(s => s.Address).Append(sender.Name)), sender.Address) : sender;
         var replyTo = ReadAddress(email.Header("Reply-To"));
 
         // Only the topmost result was written by the receiving server. The sender may have added others below it. The server also
@@ -72,8 +79,11 @@ public sealed partial class StaticArtifactAnalyzer
         // and other servers leave it as the sender wrote it. The first line about the way of the email is the receiving server's.
         var isInternal = isTrusted && email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && ServerOfExchange().IsMatch(ReceivingServer().Match(WithoutRemarks(email.Header("Received"))).Value) &&
             !authentication.Contains("fail", StringComparison.Ordinal) && !authentication.Contains("pass", StringComparison.Ordinal);
-        var isConfirmed = isInternal || (isTrusted && !authentication.Contains("dmarc=fail", StringComparison.Ordinal) &&
-            (authentication.Contains("dmarc=pass", StringComparison.Ordinal) || authentication.Contains("dmarc=bestguesspass", StringComparison.Ordinal) || IsSignedBy(checksOfServer, DomainOf(sender.Address))));
+
+        // The server says whom it has checked, and that can be another one than the one who is shown
+        var isAboutSender = sender.Address.Length == 0 || !CheckedSender().Matches(checksOfServer).Any(m => OrganisationOf(m.Groups["domain"].Value) != OrganisationOf(DomainOf(sender.Address)));
+        var isConfirmed = shownSenders.Count < 2 && isAboutSender && (isInternal || (isTrusted && !authentication.Contains("dmarc=fail", StringComparison.Ordinal) &&
+            (authentication.Contains("dmarc=pass", StringComparison.Ordinal) || authentication.Contains("dmarc=bestguesspass", StringComparison.Ordinal) || IsSignedBy(checksOfServer, DomainOf(sender.Address)))));
         var isFromUs = isConfirmed && (WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) || (isInternal && budget.OwnDomains.Count == 0));
 
         // An email that comes back, or that a partner attaches, says of itself that it is from here. That is no proof, and no fraud either.
@@ -175,6 +185,20 @@ public sealed partial class StaticArtifactAnalyzer
         {
             // Someone who reports an email this way passes every check
             findings.Add($"The email is a forward. The checks are about {(sender.Address.Length > 0 ? ArchiveInspector.Printable(sender.Address) : "whoever sent it on")}, not about the original sender{(original.Length > 0 ? $" '{original}'" : string.Empty)}, so a forged one {AnalysisGap.Marker}. Ask for the original as an attachment.");
+        }
+
+        // A draft or an appointment has no sender yet
+        if (string.IsNullOrWhiteSpace(email.Header("From")) && (email.Header("Received").Length > 0 || checks.Length > 0))
+        {
+            findings.Add($"The email does not say who has sent it, as every ordinary one does, so a forged one {AnalysisGap.Marker}.");
+        }
+        else if (shownSenders.Count > 1)
+        {
+            findings.Add($"The email names {shownSenders.Count} senders ('{string.Join("', '", shownSenders.Select(s => ArchiveInspector.Printable(s.Address)))}'), and mail programs differ in which one they show, so a false name {AnalysisGap.Marker}.");
+        }
+        else if (isTrusted && !isAboutSender)
+        {
+            findings.Add($"Your mail server has checked another sender than '{ArchiveInspector.Printable(sender.Address)}', who is shown, so a false name {AnalysisGap.Marker}.");
         }
 
         if (email.IsContradictory)
@@ -831,6 +855,45 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     /// <summary>Splits <c>"Name" &lt;address&gt;</c>.</summary>
+    /// <summary>A server writes a domain with other letters in the notation of the internet.</summary>
+    private static string OrganisationOf(string domain)
+    {
+        try
+        {
+            return PhishingInspector.GetRegistrableDomain(new IdnMapping().GetAscii(domain.Trim('.')));
+        }
+        catch (ArgumentException)
+        {
+            return domain;
+        }
+    }
+
+    /// <summary>One or more senders, separated by commas, which can also be in names, remarks and brackets.</summary>
+    private static List<(string Name, string Address)> SendersIn(string header)
+    {
+        var senders = new List<(string Name, string Address)>();
+        for (int i = 0, start = 0; i <= header.Length; i++)
+        {
+            if (i < header.Length && header[i] is '(' or '"' or '<')
+            {
+                i = EndOfRemark(header, i);
+            }
+
+            if (i >= header.Length || header[i] == ',')
+            {
+                if (ReadAddress(header[Math.Min(start, header.Length)..Math.Min(i, header.Length)]) is { Address.Length: > 0 } sender)
+                {
+                    senders.Add(sender);
+                }
+
+                start = i + 1;
+            }
+        }
+
+        // Something that is not closed can hide all of it
+        return senders.Count > 0 || ReadAddress(header) is not { Address.Length: > 0 } only ? senders : [only];
+    }
+
     private static (string Name, string Address) ReadAddress(string header)
     {
         var open = header.LastIndexOf('<');
@@ -869,6 +932,10 @@ public sealed partial class StaticArtifactAnalyzer
 
     [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AuthenticationResult();
+
+    /// <summary>The domain in "From" that DMARC was about.</summary>
+    [GeneratedRegex(@"(?:^|;)\s*dmarc=(?:pass|bestguesspass)\b[^;]{0,300}?\sheader\.from=(?<domain>[\w.\-]{1,253})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CheckedSender();
 
     [GeneratedRegex(@"(?:^|;)\s*(?<result>(?:spf|dkim|dmarc|compauth)=[a-z]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ResultOfCheck();
