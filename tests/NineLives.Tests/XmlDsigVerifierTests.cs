@@ -105,6 +105,28 @@ public sealed class XmlDsigVerifierTests
         Assert.False(XmlDsigVerifier.VerifyElementSignature(target, [Trusted]).IsValid);
     }
 
+    /// <summary>A provider may say that comments in the signature count. Then nobody can add or remove one.</summary>
+    [Theory]
+    [InlineData(ExclusiveXmlCanonicalizer.ExcC14NWithCommentsAlgorithm, false)]
+    [InlineData(ExclusiveXmlCanonicalizer.ExcC14NAlgorithm, true)]
+    public void CommentInTheSignature_CountsWhenTheProviderSaysSo(string algorithm, bool isValidWithoutIt)
+    {
+        var (_, target) = Signed(Trusted);
+        var signature = target.Element(Ds + "Signature")!;
+        var signedInfo = signature.Element(Ds + "SignedInfo")!;
+        signedInfo.Element(Ds + "CanonicalizationMethod")!.SetAttributeValue("Algorithm", algorithm);
+        signedInfo.AddFirst(new XComment("of the provider"));
+        using (var key = Trusted.GetRSAPrivateKey()!)
+        {
+            var signed = ExclusiveXmlCanonicalizer.Canonicalize(signedInfo, null, excludedElement: null, withComments: algorithm.EndsWith("#WithComments", StringComparison.Ordinal));
+            signature.Element(Ds + "SignatureValue")!.Value = Convert.ToBase64String(key.SignData(signed, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
+        Assert.True(XmlDsigVerifier.VerifyElementSignature(target, [Trusted]).IsValid);
+        signedInfo.Nodes().OfType<XComment>().Single().Remove();
+        Assert.Equal(isValidWithoutIt, XmlDsigVerifier.VerifyElementSignature(target, [Trusted]).IsValid);
+    }
+
     /// <summary>Some providers write the Base64 text in lines.</summary>
     [Fact]
     public void LineBreaksInTheSignature_AreAllowed()
