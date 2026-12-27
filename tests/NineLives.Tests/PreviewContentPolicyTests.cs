@@ -47,6 +47,17 @@ public sealed class PreviewContentPolicyTests
         Assert.Contains("<script nonce=\"", await page.Content.ReadAsStringAsync());
         Assert.Equal(PreviewContentPolicy.Default, Assert.Single(asset.Headers.GetValues("Content-Security-Policy")));
         Assert.Equal("let a = '<script >';", await asset.Content.ReadAsStringAsync());
+
+        // The preview is a frame in the console. With the policy of the console, a page stays empty there.
+        foreach (var path in new[] { "/cyberbro", "/results/1", "/graph/1", "/export/1", "/history", "/stats", "/about" })
+        {
+            using var framed = await client.GetAsync(path);
+            Assert.Equal((path, HttpStatusCode.OK, "SAMEORIGIN"), (path, framed.StatusCode, Assert.Single(framed.Headers.GetValues("X-Frame-Options"))));
+            Assert.Contains("'nonce-", Assert.Single(framed.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+        }
+
+        using var console = await client.GetAsync("/");
+        Assert.Equal("DENY", Assert.Single(console.Headers.GetValues("X-Frame-Options")));
     }
 
     private sealed class PreviewFactory : WebApplicationFactory<Program>
