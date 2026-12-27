@@ -72,7 +72,7 @@ There is no released version yet. `main` is tested on every change, and what cha
 
 | Part | Tested with |
 | :--- | :--- |
-| The console, the API, the ledger, backups and upgrades | Automated tests, real browsers, and the containers as they are shipped |
+| The console, the API, the ledger, backups and upgrades | Automated tests, Chromium, Firefox and WebKit (the engine of Safari), and the containers as they are shipped |
 | Sign-in | A test identity provider, and not with a real Entra ID tenant |
 | Sentinel and its playbooks | Stand-ins for Azure. The queries were checked with Microsoft's own parser. |
 | Defender, also the search in mailboxes and removing emails | Stand-ins that answer as Microsoft's documentation says |
@@ -133,6 +133,8 @@ npm ci
 npx playwright install chromium
 npm run typecheck
 npx playwright test
+# Also with firefox, or with webkit, the engine of Safari:
+# npx playwright install firefox && NINELIVES_E2E_BROWSER=firefox npx playwright test
 
 cd ../..
 

@@ -937,12 +937,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(details).toHaveAttribute('aria-expanded', 'true');
     // What one person has done, and not what others have done with them
     await page.fill('#auditFilter', '');
-    await page.getByRole('button', { name: 'Only This Actor' }).click();
+    // Safari does not put the focus on a button that somebody clicks, so this is about the keyboard
+    await page.getByRole('button', { name: 'Only This Actor' }).press('Enter');
     const everybody = page.getByRole('button', { name: 'show everybody again' });
     await expect(everybody).toBeFocused();
     expect(page.url()).toContain('actor=');
     await page.reload();
-    await everybody.click();
+    await everybody.press('Enter');
     await expect(page.locator('#auditFilter')).toBeFocused();
     expect(page.url()).not.toContain('actor=');
     await page.fill('#auditFilter', 'PLATFORM.startup');
@@ -1757,7 +1758,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // Light colours on a dark system: its empty boxes would be dark, as if somebody had ticked them
     await page.emulateMedia({ colorScheme: 'dark' });
-    const scheme = () => page.evaluate(() => getComputedStyle(document.querySelector('input[type="checkbox"]')!).colorScheme);
+    const scheme = () => page.evaluate(() => getComputedStyle([...document.querySelectorAll('input')].find((input) => input.checkVisibility()) ?? document.body).colorScheme);
     await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
     expect(await scheme()).toBe('light');
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
@@ -1853,7 +1854,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     const link = drawer.getByTestId('ioc-row').filter({ hasText: 'hxxp://127' });
     const inspect = link.getByRole('button', { name: 'Inspect' });
-    await inspect.click();
+    await inspect.press('Enter');
     await expect(link).toContainText('Link: ');
     await expect(inspect).toBeFocused();
     await expect(drawer.getByTestId('ioc-row').filter({ hasText: 'CVE-2026-1337' }).getByRole('button')).toHaveText(['Copy']);

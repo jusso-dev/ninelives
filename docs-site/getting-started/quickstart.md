@@ -257,6 +257,8 @@ npm ci
 npx playwright install chromium
 npm run typecheck
 npx playwright test
+# Also with firefox, or with webkit, the engine of Safari:
+# npx playwright install firefox && NINELIVES_E2E_BROWSER=firefox npx playwright test
 
 # 3. Compile single-file .NET 11 Native AOT binary locally
 cd ../..

@@ -40,6 +40,11 @@ const serverCommand = apiBinary
   ? `dotnet exec "${process.env.NINELIVES_API_DLL}" ${appArgs}`
   : `dotnet run --no-launch-profile${configFlag}${noBuildFlag} -- ${appArgs}`;
 
+// NINELIVES_E2E_BROWSER=firefox, or webkit for the engine of Safari
+const DEVICES = { chromium: 'Desktop Chrome', firefox: 'Desktop Firefox', webkit: 'Desktop Safari' };
+const browser = (process.env.NINELIVES_E2E_BROWSER || 'chromium') as keyof typeof DEVICES;
+if (!DEVICES[browser]) throw new Error(`NINELIVES_E2E_BROWSER must be one of ${Object.keys(DEVICES).join(', ')}.`);
+
 export default defineConfig({
   testDir: './specs',
   fullyParallel: false,
@@ -62,14 +67,7 @@ export default defineConfig({
     actionTimeout: 15_000,
     navigationTimeout: 20_000
   },
-  projects: [
-    {
-      name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome']
-      }
-    }
-  ],
+  projects: [{ name: browser, use: { ...devices[DEVICES[browser]] } }],
   webServer: {
     command: serverCommand,
     cwd: apiBinary ? path.dirname(path.resolve(apiBinary)) : apiProjectDir,
