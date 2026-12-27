@@ -84,6 +84,10 @@ public sealed class CaseReportTests
         });
         var open = Write(NewCase());
 
+        // A report from next month must not say that somebody is still protected
+        var ended = Write(NewCase() with { DefenderBlocks = [new("garden-club.example", IocType.Domain, true, "1", "Block", Created.AddHours(5), "root@contoso.com", Created)] });
+        Assert.Contains("garden-club[.]example was blocked in Microsoft Defender from 2026-12-01 08:00 until 2026-12-01 13:00, by root@contoso.com.", ended, StringComparison.Ordinal);
+
         Assert.All(
             [
                 "True positive: the threat was real.", "Two people reset their password.", "The automated verdict was Unknown at that time, with a risk of 0.",

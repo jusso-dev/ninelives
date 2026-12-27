@@ -50,7 +50,7 @@ public static class CaseReport
         WriteExplanation(page, investigationCase.Verdict, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
         WriteCopies(page, investigationCase.EmailCopies);
-        WriteMeasures(page, investigationCase, withNotes);
+        WriteMeasures(page, investigationCase, withNotes, origin.Entry.TimestampUtc);
         WriteEvidence(page, investigationCase);
         if (withNotes)
         {
@@ -205,13 +205,13 @@ public static class CaseReport
         }
     }
 
-    private static void WriteMeasures(StringBuilder page, InvestigationCase c, bool withNotes)
+    private static void WriteMeasures(StringBuilder page, InvestigationCase c, bool withNotes, DateTimeOffset now)
     {
         var measures = new List<string>();
         measures.AddRange((c.DefenderBlocks ?? []).Select(b =>
             !b.Succeeded ? $"{CaseExplainer.Defang(b.Value)} could not be blocked in Microsoft Defender."
             : b.RemovedAtUtc is { } removed ? $"{CaseExplainer.Defang(b.Value)} was blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} to {Time(removed)}."
-            : $"{CaseExplainer.Defang(b.Value)} is blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}, by {b.RequestedBy}."));
+            : $"{CaseExplainer.Defang(b.Value)} {(b.IsActive(now) ? "is" : "was")} blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}, by {b.RequestedBy}."));
         if (c.EmailCopies?.Copies.Where(e => e.IsRemoved).ToList() is { Count: > 0 } removedEmails)
         {
             measures.Add($"Defender was asked to take {removedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(removedEmails.Count == 1 ? "email" : "emails")} out of the mailboxes, last on {Time(removedEmails.Max(e => e.RemovedAtUtc!.Value))}. {(removedEmails.Count == 1 ? "It" : "They")} can be restored.");
