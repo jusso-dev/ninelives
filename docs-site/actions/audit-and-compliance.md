@@ -132,6 +132,8 @@ Some actions can be caused by anyone who reaches the server: `saml.authn_request
 
 A change of a case and its entry are stored together, so a crash cannot leave one without the other. For everything that happens elsewhere, such as a block in Defender or a session in Kasm, the entry follows when the answer has arrived.
 
+**Nobody has to agree when an administrator deletes a case, restores a backup or lifts a block.** The ledger says who did it and why, but somebody has to read it. [Query 7 for Sentinel](/integrations/sentinel-soar#_6-kql-analytics-hunting-pack-deploy-sentinel-kql-ninelives-hunting-kql) reports it, and also a start with a new API key. Send its alerts to people who are not administrators of NineLives.
+
 **Reading leaves no entry,** except for the exports above and for opening a chamber. Everybody with a role can read all cases and the whole ledger. The access log of the reverse proxy has the address of every request, but not who made it.
 
 **The ledger is never shortened,** also not when old cases are deleted. It then still has their notes and closing comments, the names of files, links and people. Say so in your records of personal data.

@@ -174,6 +174,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Deleting cases
 
+- **Sentinel can report what one administrator did alone:** deleted cases, restored backups, lifted blocks, emails that were put back, and a start with a new API key or group. It is query 7 in `deploy/sentinel/kql`.
 - **An administrator can delete a single case,** for example with a confidential file that somebody uploaded by mistake. The ledger keeps that it existed, who deleted it, and why.
 - **Closed cases can be deleted some time after their last change,** with `STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`. It is off, so nothing is deleted when you upgrade. See the [runbook](docs-site/getting-started/operations.md#deleting-old-cases). `STORAGE_RETENTION_DAYS` never had an effect and still has none; remove it from your `.env`.
 

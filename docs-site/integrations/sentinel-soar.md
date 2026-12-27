@@ -273,7 +273,7 @@ A case publishes at most 50 indicators. Writing a case back again adds a comment
 
 ## 6. KQL Analytics & Hunting Pack (`deploy/sentinel/kql/ninelives-hunting.kql`)
 
-The file has six topics with eight queries, because number 5 has three. Copy each query into a scheduled analytics rule or a hunting query of its own. Nothing alerts you before you have done that:
+The file has seven topics with ten queries, because number 5 has three and number 7 has two. Copy each query into a scheduled analytics rule or a hunting query of its own. Nothing alerts you before you have done that:
 
 | # | Rule / Hunting Query | Severity | Detection Focus |
 | :---: | :--- | :---: | :--- |
@@ -283,3 +283,4 @@ The file has six topics with eight queries, because number 5 has three. Copy eac
 | **4** | **High-Risk / Malicious Detonations & Burn Audit Trail** | Hunting | Correlates malicious cases with their `chamber.launch` and `chamber.burn` events. |
 | **5** | **Active Detonation Chamber Abuse & Orphan Detection** | Medium | Flags more than five launches by one person in 15 minutes, chambers that were not burned within 65 minutes and got neither more time nor a quarantine, and launches that Kasm did not answer. |
 | **6** | **NineLives STIX TI Correlation vs Live DNS Telemetry** | Hunting | Joins indicators published by NineLives (`ThreatIntelIndicators`) against DNS logs. |
+| **7** | **What an Administrator Does Not Do Every Day** | Medium | Reports deleted cases, restored backups, lifted blocks and emails that were put back, each with who and why, and a start of NineLives that lets others in than before, such as a new API key or group. For the second query, set **Lookup data from the last** to 14 days. |

@@ -204,3 +204,38 @@ DnsEvents
     Confidence,
     Description
 | sort by TimeGenerated desc;
+
+// -----------------------------------------------------------------------------
+// 7. ANALYTICS RULE: What an Administrator Does Not Do Every Day
+// Severity: Medium | MITRE ATT&CK: T1070 (Indicator Removal), T1098 (Account Manipulation)
+// One administrator can do each of these alone, and NineLives asks nobody else.
+// Send these alerts to people who are not administrators of NineLives.
+// -----------------------------------------------------------------------------
+// 7a. A case was deleted, a backup replaced the database, a block was lifted, or removed emails were put back:
+NineLivesAudit_CL
+| where TimeGenerated > ago(1h)
+| where Action in ("case.delete", "platform.restore", "defender.indicator.unblock", "defender.email.return") and Outcome != "Failed"
+// Old closed cases that NineLives deletes by itself, because you have set a limit
+| where ResourceId != "closed-cases"
+| summarize arg_min(TimeGenerated, *) by SequenceId, EntryHash
+| project TimeGenerated, Action, Actor, ActorRole, SourceIp, ResourceId, Outcome, Reason = tostring(parse_json(DetailsJson).reason), DetailsJson, SequenceId
+| sort by SequenceId asc;
+
+// 7b. NineLives has started and lets others in than before, for example with a new API key, or deletes closed cases earlier.
+// For this, set "Lookup data from the last" of the rule to 14 days. A start after a longer time has nothing to be compared with.
+NineLivesAudit_CL
+| where TimeGenerated > ago(14d)
+| where Action == "platform.startup"
+| summarize arg_min(TimeGenerated, *) by SequenceId, EntryHash
+| extend Details = parse_json(DetailsJson)
+| extend Settings = strcat(
+    "Groups: ", Details.groupsWithRole,
+    " | Without a role: ", Details.withoutARole,
+    " | API keys: ", Details.apiKeys,
+    " | Closed cases are deleted after days: ", Details.closedCasesAreDeletedAfterDays,
+    " | Sign-in without password: ", Details.signInWithoutPassword)
+| sort by SequenceId asc
+| extend SettingsBefore = prev(Settings)
+| where isnotempty(SettingsBefore) and Settings != SettingsBefore
+| where TimeGenerated > ago(1h)
+| project TimeGenerated, SettingsBefore, Settings, SequenceId;
