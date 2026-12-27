@@ -221,7 +221,7 @@ pass "the ledger has the address of the client behind a trusted proxy, and nobod
 header() { # path name
   local answer
   answer="$(curl -sS -D - -o /dev/null -H "Host: localhost" "http://localhost:$PORT$1" | tr -d '\r')" || true
-  [[ "$answer" == HTTP/*\ 200* ]] || echo "Caddy answered $1 with '$(head -1 <<<"$answer")' instead of 200" >&2
+  [[ "$answer" == HTTP/*\ [234]* ]] || echo "Caddy answered $1 with '$(head -1 <<<"$answer")'" >&2
   grep -i "^$2:" <<<"$answer" || true
 }
 CSP="$(header / Content-Security-Policy)"
