@@ -362,17 +362,17 @@ internal static partial class EmailParser
     }
 
     /// <summary>Old programs put a space in front of the colon, and mail programs still read that. In a text, it is a sentence.</summary>
-    private static bool IsWellKnown(ReadOnlySpan<char> line)
+    private static bool IsWellKnown(ReadOnlySpan<char> name)
     {
-        foreach (var name in (ReadOnlySpan<string>)["Content-", "MIME-Version", "From", "Received", "Return-Path", "Subject", "Date"])
+        foreach (var known in (ReadOnlySpan<string>)["MIME-Version", "From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date"])
         {
-            if (line.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            if (name.Equals(known, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
         }
 
-        return false;
+        return name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase);
     }
 
     private static List<(string Name, string Value)> ReadHeaders(string raw, int start, int end, out int bodyStart)
@@ -394,16 +394,18 @@ internal static partial class EmailParser
             var colon = line.IndexOf(':');
             if (line[0] is ' ' or '\t')
             {
-                if (headers.Count > 0 && headers[^1].Value.Length + line.Length < MaxHeaderLength)
+                if (headers.Count > 0 && MaxHeaderLength - headers[^1].Value.Length is > 1 and var room)
                 {
-                    headers[^1] = (headers[^1].Name, headers[^1].Value + " " + line.Trim().ToString());
+                    var more = line.Trim();
+                    headers[^1] = (headers[^1].Name, $"{headers[^1].Value} {more[..Math.Min(more.Length, room - 1)]}");
                 }
             }
-            else if (colon > 0 && !line[..colon].TrimEnd(" \t").ContainsAny(' ', '\t') && (line[colon - 1] is not (' ' or '\t') || headers.Count > 0 || IsWellKnown(line)))
+            else if (colon > 0 && line[..colon].TrimEnd(" \t") is var name && !name.ContainsAny(' ', '\t') && (name.Length == colon || headers.Count > 0 || IsWellKnown(name)))
             {
                 if (headers.Count < MaxHeaders)
                 {
-                    headers.Add((line[..colon].TrimEnd(" \t").ToString(), line[(colon + 1)..Math.Min(line.Length, MaxHeaderLength)].Trim().ToString()));
+                    // What a server marks is without a space. Otherwise it is something that the sender has written, and nothing else reads it.
+                    headers.Add(((IsWellKnown(name) ? name : line[..colon]).ToString(), line[(colon + 1)..Math.Min(line.Length, MaxHeaderLength)].Trim().ToString()));
                 }
             }
             else if (position > start || !line.StartsWith("From "))

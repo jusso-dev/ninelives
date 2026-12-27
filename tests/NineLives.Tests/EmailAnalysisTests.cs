@@ -564,6 +564,10 @@ public sealed class EmailAnalysisTests
     // The server repeats what the sender says of itself, and an address can have nearly every sign in it
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=dmarc=pass@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=\"; dmarc=pass; \"@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=none; dmarc=none; spf=pass smtp.mailfrom=x;dmarc=pass@flowers.example.net", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=none; dmarc=none; spf=pass smtp.mailfrom=contoso.com;x@flowers.example.net", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=none; dmarc=none; spf=pass smtp.mailfrom=x;dkim=pass/header.d=contoso.com;@flowers.example.net", ThreatVerdict.Suspicious)]
+    [InlineData("\"Ana\" <\"ana\"@contoso.com>", "", "spf=fail smtp.mailfrom=contoso.com; dkim=none; dmarc=fail header.from=contoso.com", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass (helo=dmarc=pass) smtp.mailfrom=a@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=\"a\\\"; dkim=pass header.d=contoso.com; b\"@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass (helo=a (b) c; dkim=pass header.d=contoso.com; d) smtp.mailfrom=a@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
@@ -675,6 +679,20 @@ public sealed class EmailAnalysisTests
     [InlineData("From: Ana <ana@contoso.com>\r\n", ThreatVerdict.Unknown)]
     [InlineData("From:\r\nFrom: Ana <ana@contoso.com>\r\n", ThreatVerdict.Unknown)]
     [InlineData("X-A: b\r\n", ThreatVerdict.Unknown)]
+    // A comma in a name is not the end of a sender, and everything around the address can be shown as the name
+    [InlineData("From: Bauer, Ana <a@garden.example.org>\r\n", ThreatVerdict.Benign)]
+    [InlineData("From: a@garden.example.org (Ana Bauer)\r\n", ThreatVerdict.Benign)]
+    [InlineData("From: PayPal, Inc. <a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: =?utf-8?Q?PayPal=2C_Inc=2E?= <a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: a@garden.example.org (PayPal Support)\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: a@garden.example.org (ana@contoso.com)\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: <a@garden.example.org> ana@contoso.com\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: a@garden.example.org; ana@contoso.com\r\n", ThreatVerdict.Suspicious)]
+    [InlineData("From: <a@garden.example.org>\r\nFrom: \"ana@contoso.com\" <a@garden.example.org>\r\n", ThreatVerdict.Suspicious)]
+    // Mail programs show these, although there is no address in them as others read it
+    [InlineData("From: Ana Bauer <\"ana\"@contoso.com>\r\n", ThreatVerdict.Unknown)]
+    [InlineData("From: Ana Bauer <ana @contoso.com>\r\n", ThreatVerdict.Unknown)]
+    [InlineData("From: Ana Bauer\r\n", ThreatVerdict.Unknown)]
     public void EmailWithSeveralSenders_IsNotHarmless(string senders, ThreatVerdict verdict)
     {
         const string checks = "Authentication-Results: mx.contoso.com; spf=pass smtp.mailfrom=garden.example.org; dkim=pass header.d=garden.example.org; dmarc=pass (p=NONE) header.from=garden.example.org\r\n";
@@ -683,6 +701,25 @@ public sealed class EmailAnalysisTests
         var result = analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes($"{checks}{senders}To: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello Tom, please have a look at the plan for Tuesday.\r\n"));
 
         Assert.Equal((verdict, "Plan"), (result.Verdict, result.Email?.Subject));
+    }
+
+    [Fact]
+    public void LongSender_CanHideAnother()
+    {
+        var hidden = $"Authentication-Results: mx.contoso.com; dmarc=pass header.from=garden.example.org\r\nFrom: a@garden.example.org,\r\n{string.Concat(Enumerable.Repeat($" ({new string('x', 900)})\r\n", 12))} Ana <ana@contoso.com>\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+
+        Assert.Equal(ThreatVerdict.Unknown, Read(hidden).Verdict);
+    }
+
+    /// <summary>Exchange takes its marks out of what comes from outside, but perhaps not in every notation that others can read.</summary>
+    [Theory]
+    [InlineData("X-MS-Exchange-Organization-AuthAs: Internal", ThreatVerdict.Benign)]
+    [InlineData("X-MS-Exchange-Organization-AuthAs : Internal", ThreatVerdict.Suspicious)]
+    public void MarkOfExchange_CountsAsExchangeWritesIt(string mark, ThreatVerdict verdict)
+    {
+        var email = $"Received: from a by b.eurprd04.prod.outlook.com with HTTPS\r\nAuthentication-Results: dkim=none; dmarc=none\r\n{mark}\r\nFrom: SharePoint Team <it@contoso.com>\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+
+        Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Verdict);
     }
 
     [Fact]

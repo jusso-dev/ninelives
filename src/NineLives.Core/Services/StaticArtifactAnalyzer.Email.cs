@@ -39,7 +39,7 @@ public sealed partial class StaticArtifactAnalyzer
         var html = steps.Run(() => HtmlReader.Read(email.Html), HtmlReader.Read(string.Empty));
         var links = html.Links.Select(link => link with { Target = LinkWrappers.Unwrap(link.Target) }).ToList();
         var shownSenders = email.Headers.Where(h => h.Name.Equals("From", StringComparison.OrdinalIgnoreCase)).SelectMany(h => SendersIn(h.Value))
-            .DistinctBy(s => s.Address, StringComparer.OrdinalIgnoreCase).Take(MaxSenders).ToList();
+            .GroupBy(s => s.Address, StringComparer.OrdinalIgnoreCase).Select(g => (Name: string.Join(' ', g.Select(s => s.Name).Distinct(StringComparer.Ordinal)), Address: g.Key)).Take(MaxSenders).ToList();
 
         // Mail programs differ in whom they show when there are several. So the stranger counts, and the others are what it calls itself.
         (string Name, string Address) sender = shownSenders.OrderBy(s => WellKnownDomains.IsWithin(DomainOf(s.Address), budget.OwnDomains)).FirstOrDefault((string.Empty, string.Empty));
@@ -188,9 +188,14 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         // A draft or an appointment has no sender yet
-        if (string.IsNullOrWhiteSpace(email.Header("From")) && (email.Header("Received").Length > 0 || checks.Length > 0))
+        const int maxSender = 2000;
+        if (sender.Address.Length == 0 && !isInternal && (email.Header("Received").Length > 0 || checks.Length > 0))
         {
-            findings.Add($"The email does not say who has sent it, as every ordinary one does, so a forged one {AnalysisGap.Marker}.");
+            findings.Add($"The email does not have the address of its sender, as every ordinary one does, so a forged one {AnalysisGap.Marker}.");
+        }
+        else if (email.Headers.Any(h => h.Name.Equals("From", StringComparison.OrdinalIgnoreCase) && h.Value.Length > maxSender))
+        {
+            findings.Add($"The line with the sender is much longer than in any ordinary email, so another name in it {AnalysisGap.Marker}.");
         }
         else if (shownSenders.Count > 1)
         {
@@ -531,7 +536,7 @@ public sealed partial class StaticArtifactAnalyzer
             .Any(signer => PhishingInspector.GetRegistrableDomain(signer) == PhishingInspector.GetRegistrableDomain(domain) && (WellKnownDomains.IsWithin(signer, [domain]) || WellKnownDomains.IsWithin(domain, [signer])));
 
     /// <summary>The first name of the signer counts, and what follows can be anything that the signer has written.</summary>
-    [GeneratedRegex(@"(?:^|;)\s*(?:dkim=pass\b(?:(?!header\.)[^;]){0,300}\bheader\.[di]=|spf=pass\b(?:(?!smtp\.)[^;]){0,300}\bsmtp\.mailfrom=)(?<identity>[^;\s]{1,500})(?=[;\s]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|;)\s*(?:dkim=pass\b(?!\S{0,400}@)(?:(?!header\.)[^;]){0,300}\bheader\.[di]=|spf=pass\b(?:(?!smtp\.)[^;]){0,300}\bsmtp\.mailfrom=)(?<identity>[^;\s]{1,500})(?=\s|$|;(?!\S{0,400}@))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SigningDomain();
 
     /// <summary>Only what comes from outside is checked. For the rest, Exchange writes that there was nothing to check.</summary>
@@ -666,17 +671,23 @@ public sealed partial class StaticArtifactAnalyzer
         bool isConfirmed, bool isFromUs, List<string> unclear)
     {
         var domain = DomainOf(sender.Address);
+        var results = authentication.Split(' ');
+        var isForged = results.Contains("dmarc=fail") || results.Contains("compauth=fail");
+        if (isForged)
+        {
+            yield return new YaraRuleMatch(
+                "NL-MAIL-001", "Email_Sender_Forged", "High",
+                "The sender's domain failed authentication.", [.. new[] { domain }.Where(d => d.Length > 0), .. results.Where(r => r.EndsWith("=fail", StringComparison.Ordinal))]);
+        }
+
         if (domain.Length == 0)
         {
             yield break;
         }
 
-        var results = authentication.Split(' ');
-        if (results.Contains("dmarc=fail") || results.Contains("compauth=fail"))
+        if (isForged)
         {
-            yield return new YaraRuleMatch(
-                "NL-MAIL-001", "Email_Sender_Forged", "High",
-                "The sender's domain failed authentication.", [domain, .. results.Where(r => r.EndsWith("=fail", StringComparison.Ordinal))]);
+            // Said already
         }
         else if (!results.Contains("dkim=pass") && !results.Contains("dmarc=pass") && (results.Contains("spf=fail") || results.Contains("spf=softfail")))
         {
@@ -879,13 +890,10 @@ public sealed partial class StaticArtifactAnalyzer
                 i = EndOfRemark(header, i);
             }
 
-            if (i >= header.Length || header[i] == ',')
+            // A part without an address is the beginning of a name, such as "PayPal, Inc."
+            if ((i >= header.Length || header[i] == ',') && ReadAddress(header[Math.Min(start, header.Length)..Math.Min(i, header.Length)]) is { Address.Length: > 0 } sender)
             {
-                if (ReadAddress(header[Math.Min(start, header.Length)..Math.Min(i, header.Length)]) is { Address.Length: > 0 } sender)
-                {
-                    senders.Add(sender);
-                }
-
+                senders.Add(sender);
                 start = i + 1;
             }
         }
@@ -897,13 +905,15 @@ public sealed partial class StaticArtifactAnalyzer
     private static (string Name, string Address) ReadAddress(string header)
     {
         var open = header.LastIndexOf('<');
-        return open < 0
-            ? (string.Empty, AddressInHeader().Match(header).Value)
-            : (header[..open].Trim(' ', '"'), AddressInHeader().Match(header, open).Value);
+        var address = open < 0 ? AddressInHeader().Match(header) : AddressInHeader().Match(header, open);
+        var end = open < 0 ? address.Index + address.Length : header.IndexOf('>', open) + 1;
+
+        // Mail programs also show a remark, and what stands behind the address
+        return ($"{header[..(open < 0 ? address.Index : open)].Trim(' ', '"')} {(end > 0 ? header[end..] : string.Empty)}".Trim(), address.Value);
     }
 
     /// <summary>Unlike in a text, everything up to the bracket belongs to it. Half of "r&amp;d@contoso.com" is somebody else.</summary>
-    [GeneratedRegex(@"[^\s<>""(),:;\[\]\\@]{1,128}@[\w.\-]{1,253}", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![^\s<>""(),:;\[\]\\@])[^\s<>""(),:;\[\]\\@]{1,128}@[\w.\-]{1,253}", RegexOptions.CultureInvariant)]
     private static partial Regex AddressInHeader();
 
     /// <summary>RFC 5322 has angle brackets around it, and 998 is the length of a line.</summary>
@@ -934,10 +944,10 @@ public sealed partial class StaticArtifactAnalyzer
     private static partial Regex AuthenticationResult();
 
     /// <summary>The domain in "From" that DMARC was about.</summary>
-    [GeneratedRegex(@"(?:^|;)\s*dmarc=(?:pass|bestguesspass)\b[^;]{0,300}?\sheader\.from=(?<domain>[\w.\-]{1,253})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|;)\s*dmarc=(?:pass|bestguesspass)\b[^;]{0,300}?\sheader\.from=(?:[^\s;@]{1,128}@)?(?<domain>[\w.\-]{1,253})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CheckedSender();
 
-    [GeneratedRegex(@"(?:^|;)\s*(?<result>(?:spf|dkim|dmarc|compauth)=[a-z]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|;)\s*(?<result>(?:spf|dkim|dmarc|compauth)=[a-z]+)(?!\S{0,400}@)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ResultOfCheck();
 
     [GeneratedRegex(@"(?:sender IP is |client-ip=|\bCIP:)(?<ip>[0-9a-f.:]{3,45})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
