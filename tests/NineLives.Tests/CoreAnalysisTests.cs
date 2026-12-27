@@ -236,7 +236,7 @@ public sealed class CoreAnalysisTests
             new[]
             {
                 "0.1.2.3", "10.219.3.4", "100.64.0.1", "127.0.0.1", "169.254.169.254", "168.63.129.16", "172.31.0.1", "192.168.1.1", "224.0.0.1", "255.255.255.255",
-                "::1", "::", "fd00::1", "fe80::1", "fec0::1", "ff02::1", "2001::1", "2002:a00:1::", "64:ff9b:1::1",
+                "192.88.99.1", "198.51.100.1", "203.0.113.1", "::1", "::", "::127.0.0.1", "::10.0.0.1", "3fff:fff::1", "2001:1ff::1", "fd00::1", "fe80::1", "fec0::1", "ff02::1", "2001::1", "2002:a00:1::", "64:ff9b:1::1",
                 "64:ff9b::10.0.0.5", "64:ff9b::100.127.0.1", "64:ff9b::127.0.0.1", "64:ff9b::169.254.169.254", "64:ff9b::172.31.0.1", "64:ff9b::192.168.1.1", "64:ff9b::168.63.129.16"
             }.Select(IPAddress.Parse),
             address =>
@@ -245,6 +245,27 @@ public sealed class CoreAnalysisTests
                 Assert.True(blocked.Any(network => network.Contains(address)), $"The proxy allows {address}");
             });
         Assert.DoesNotContain(blocked, network => network.Contains(IPAddress.Parse("64:ff9b::8.8.8.8")) || network.Contains(IPAddress.Parse("2606:4700::1111")));
+
+        // Mistakes are at the edges: the last address of each network, and the ones before and after it
+        var edges = blocked.SelectMany(network =>
+        {
+            var size = network.BaseAddress.GetAddressBytes().Length;
+            var first = new System.Numerics.BigInteger(network.BaseAddress.GetAddressBytes(), isUnsigned: true, isBigEndian: true);
+            var end = first + (System.Numerics.BigInteger.One << ((size * 8) - network.PrefixLength));
+            return new[] { first - 1, first, end - 1, end }.Where(n => n >= 0 && n < System.Numerics.BigInteger.One << (size * 8)).Select(n =>
+            {
+                var bytes = n.ToByteArray(isUnsigned: true, isBigEndian: true);
+                return new IPAddress([.. new byte[size - bytes.Length], .. bytes]);
+            });
+        }).Distinct().ToList();
+        Assert.True(edges.Count > 60);
+        Assert.Contains(IPAddress.Parse("172.32.0.0"), edges);
+        // The guard also refuses the parts of IPv6 that nobody has been given, so no network leads there
+        static bool IsUnassigned(IPAddress address) => address.GetAddressBytes() is { Length: 16 } bytes && (bytes[0] & 0xE0) != 0x20;
+        Assert.Equal(
+            edges.Where(address => guard.IsBlockedIpAddress(address) && !IsUnassigned(address)),
+            edges.Where(address => blocked.Any(network => network.Contains(address)) && !IsUnassigned(address)));
+        Assert.All(edges.Where(address => blocked.Any(network => network.Contains(address))), address => Assert.True(guard.IsBlockedIpAddress(address), $"The guard allows {address}"));
     }
 
     [Theory]
