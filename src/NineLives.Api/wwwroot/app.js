@@ -162,7 +162,6 @@
 
     const toast = document.createElement("div");
     toast.className = `toast toast-${variant}`;
-    toast.setAttribute("role", "status");
     toast.textContent = message;
     region.appendChild(toast);
 
@@ -201,6 +200,12 @@
   }
 
   let fieldErrors = 0;
+
+  /** Browsers call an empty field wrong before anybody has written into it, and screen readers say so. */
+  function makeRequired(control) {
+    control.required = true;
+    control.setAttribute("aria-invalid", "false");
+  }
   const CASE_TABS = ["overview", "activity", "indicators", "evidence", "response", "raw"];
   let currentWorkspace = "overview";
 
@@ -287,6 +292,15 @@
     if (name !== currentWorkspace && !activeDrawerCase) window.history.pushState(null, "", addressOf(name));
     showWorkspace(name);
     if (sectionId !== WORKSPACES[name].section) el(sectionId).scrollIntoView({ block: "nearest" });
+    keepPlace();
+  }
+
+  /** What led here can be gone with the workspace before. A screen reader then says the name of the new one. */
+  function keepPlace() {
+    window.setTimeout(() => {
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || !focused.checkVisibility()) el("workspaceTitle").focus({ preventScroll: true });
+    }, 0);
   }
 
   /** The address decides what is open, also after "Back" and for a link that somebody has sent. */
@@ -303,6 +317,7 @@
     if (isChanged && name === "cases") applyCaseFilters();
     if (isChanged && name === "audit") loadAudit();
     if (isChanged && name === "reports") loadReport();
+    keepPlace();
   }
 
   /** "Failed to fetch" is what a browser says, and it tells nobody what to do. */
@@ -908,6 +923,7 @@
 
       const val = document.createElement("span");
       val.className = "ioc-value";
+      val.id = `iocValue-${index}`;
       val.textContent = ioc.defangedValue || ioc.value;
       const text = document.createElement("div");
       text.appendChild(val);
@@ -951,6 +967,8 @@
         addCheck("enrichIoc", "Enrich", "Ask the threat intelligence engines and add the answers to this case", "/api/v1/enrich/cyberbro", { rawText: ioc.value });
       }
 
+      // Otherwise all of them are just called "Copy"
+      for (const button of rowActions.querySelectorAll("button")) button.setAttribute("aria-describedby", val.id);
       row.append(left, rowActions);
       list.appendChild(row);
     }
@@ -1035,13 +1053,20 @@
       error = Object.assign(document.createElement("span"), { className: "error-text", id: `error-${++fieldErrors}` });
       field.appendChild(error);
       control.setAttribute("aria-invalid", "true");
+      // The error is inside the label, and must not become a part of the name
+      const name = field.matches("label") && field.querySelector(".field-label");
+      if (name) {
+        name.id ||= `${error.id}-name`;
+        control.setAttribute("aria-labelledby", name.id);
+      }
       control.setAttribute("aria-describedby", [control.getAttribute("aria-describedby"), error.id].filter(Boolean).join(" "));
       const settle = (evt) => {
         if (evt?.type === "input" && !control.validity.valid) return;
         control.removeEventListener("input", settle);
         control.form?.removeEventListener("reset", settle);
         delete control.clearError;
-        control.removeAttribute("aria-invalid");
+        control.setAttribute("aria-invalid", "false");
+        control.removeAttribute("aria-labelledby");
         const others = control.getAttribute("aria-describedby").split(" ").filter((id) => id !== error.id).join(" ");
         if (others) control.setAttribute("aria-describedby", others);
         else control.removeAttribute("aria-describedby");
@@ -1287,12 +1312,12 @@
       [["", "Choose a classification"], ...Object.entries(CLASSIFICATION_LABELS)],
       ""
     );
-    classification.required = true;
+    makeRequired(classification);
     const comment = document.createElement("textarea");
     comment.name = "finding";
     comment.rows = 3;
     comment.maxLength = 4000;
-    comment.required = true;
+    makeRequired(comment);
 
     const harmlessNote = createParagraph(
       `NineLives will not publish or export this case's indicators.${(caseData.sentinelSync?.publishedIndicators || []).length ? " Write the case back to Sentinel afterwards to withdraw those that it has already received." : ""}`,
@@ -1526,11 +1551,14 @@
       note.name = "note";
       note.rows = 3;
       note.maxLength = 4000;
-      note.required = true;
+      makeRequired(note);
       note.setAttribute("aria-label", "Note");
       const noteField = document.createElement("div");
       noteField.className = "field";
-      noteField.append(note, createParagraph("It stays in the audit ledger for ever, also when the case is deleted.", "cell-sub"));
+      const forEver = createParagraph("It stays in the audit ledger for ever, also when the case is deleted.", "cell-sub");
+      forEver.id = "noteForEver";
+      note.setAttribute("aria-describedby", forEver.id);
+      noteField.append(note, forEver);
       keepDraft(caseData.caseId, note);
       const errorText = createErrorText();
       const bar = document.createElement("div");
@@ -2588,7 +2616,7 @@
       reason.type = "text";
       reason.name = `${testId}-reason`;
       reason.maxLength = 500;
-      reason.required = true;
+      makeRequired(reason);
       reason.autocomplete = "off";
       const errorText = createErrorText();
       const bar = document.createElement("div");
@@ -3590,8 +3618,9 @@
   // KASM-INSPIRED DETONATION CHAMBERS & LIVE TTL DISPLAY
   // =========================================================================
   async function quickLaunchBrowserProfile(profileName, triggerBtn = null) {
-    if (!hasPerm("chambers:launch")) return;
-    if (triggerBtn) triggerBtn.disabled = true;
+    if (!hasPerm("chambers:launch") || triggerBtn?.getAttribute("aria-disabled") === "true") return;
+    // A disabled button loses the keyboard focus
+    triggerBtn?.setAttribute("aria-disabled", "true");
     const prevText = triggerBtn ? triggerBtn.textContent : "";
     if (triggerBtn) triggerBtn.textContent = "Provisioning...";
     try {
@@ -3612,7 +3641,7 @@
     } finally {
       if (triggerBtn) {
         triggerBtn.textContent = prevText;
-        triggerBtn.disabled = false;
+        triggerBtn.removeAttribute("aria-disabled");
       }
     }
   }
@@ -3631,6 +3660,7 @@
     button.type = "button";
     button.dataset.testid = testId;
     button.textContent = label;
+    button.setAttribute("aria-describedby", `chamber-${ch.chamberId}`);
     // A disabled button loses the keyboard focus, and the list that is drawn next could not give it back
     const run = async () => {
       if (button.getAttribute("aria-disabled") === "true") return;
@@ -3866,7 +3896,7 @@
       const idTd = document.createElement("td");
       const others = (ch.openedBy || []).map((o) => o.person).filter((person) => person.toLowerCase() !== ch.createdBy.toLowerCase());
       idTd.append(
-        Object.assign(document.createElement("span"), { className: "mono", textContent: ch.chamberId }),
+        Object.assign(document.createElement("span"), { className: "mono", id: `chamber-${ch.chamberId}`, textContent: ch.chamberId }),
         createCellNote(browserName(ch.browserProfile)),
         createCellNote(`Started by ${ch.createdBy}`)
       );
@@ -3953,6 +3983,7 @@
     const notice = el("endingNotice");
     if (!ch) {
       if (notice.classList.contains("hidden")) return;
+      if (notice.contains(document.activeElement)) el("workspaceTitle").focus({ preventScroll: true });
       notice.classList.add("hidden");
       delete notice.dataset.chamber;
       setText("endingText", "");
@@ -3965,6 +3996,8 @@
     if (notice.dataset.chamber !== ch.chamberId + ch.expiresAtUtc) {
       notice.dataset.chamber = ch.chamberId + ch.expiresAtUtc;
       setText("endingText", text);
+      // Behind an open case, nothing is read out
+      if (DIALOGS.some(([id]) => isOpen(id))) announce(text);
       const more = el("endingMoreBtn");
       setVisible("endingMoreBtn", hasPerm("chambers:launch"));
       more.onclick = () => buildChamberActions(ch).find((button) => button.dataset.testid === "extend-chamber-btn")?.run();
@@ -4060,7 +4093,7 @@
   }
 
   /** One of the boxes in front of the cases. A closed case has nobody who works on it. */
-  function createCaseSelector(c) {
+  function createCaseSelector(c, hint) {
     const td = document.createElement("td");
     td.className = "col-select";
     // Whoever misses the box by a millimetre does not want to open the case
@@ -4082,7 +4115,8 @@
       evt.preventDefault();
       el(el("closeSelectionForm").classList.contains("hidden") ? "selectionAssignee" : "closeSelectionOutcome").focus();
     });
-    box.setAttribute("aria-describedby", "selectionHint");
+    // The same email is in the queue several times when several people have reported it
+    box.setAttribute("aria-describedby", `facts-${c.caseId}${hint ? " selectionHint" : ""}`);
     td.appendChild(box);
     return td;
   }
@@ -4354,8 +4388,9 @@
       }, true);
       tr.addEventListener("click", () => openCaseDrawer(c.caseId));
 
-      if (canSelect) tr.appendChild(createCaseSelector(c));
-      const titleTd = document.createElement("td");
+      if (canSelect) tr.appendChild(createCaseSelector(c, c === cachedCases.find((other) => other.status !== "Closed")));
+      const titleTd = document.createElement("th");
+      titleTd.scope = "row";
       const titleText = document.createElement("button");
       titleText.type = "button";
       titleText.className = "row-link title-clamp";
@@ -4369,8 +4404,10 @@
       });
       const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : originOf(c), c.openReportCount && `${c.openReportCount} open reports`);
       idText.classList.add("cell-sub", "queue-id");
+      idText.id = `facts-${c.caseId}`;
+      titleText.setAttribute("aria-describedby", c.reporterMessage ? `${idText.id} said-${c.caseId}` : idText.id);
       titleTd.append(titleText, idText);
-      if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c));
+      if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c)).id = `said-${c.caseId}`;
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(fromMatch(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile))}`));
       else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in a note"));
       if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
@@ -4742,7 +4779,16 @@
   function applyCaseFilters() {
     if (currentWorkspace === "cases") rememberFilters();
     casePageSize = CASE_PAGE_SIZE;
-    return loadCases();
+    return sayResult("casesPageInfo", loadCases, () => cachedCases.length, "No cases match these filters.");
+  }
+
+  /** The line below a list is only read out when it changes. After a filter, silence could mean anything. */
+  async function sayResult(infoId, load, count, nothing) {
+    const before = el(infoId).textContent;
+    const isLoaded = await load();
+    const now = el(infoId).textContent;
+    if (isLoaded && (!count() || now === before)) announce(count() ? now : nothing);
+    return isLoaded;
   }
 
   /** Looks through every case, whatever the filters were set to. */
@@ -5111,7 +5157,8 @@
         const hashBtn = document.createElement("button");
         hashBtn.type = "button";
         hashBtn.className = "hash-btn";
-        hashBtn.title = `Click to copy full SHA-256 hash: ${entry.entryHash}`;
+        hashBtn.title = "Copy the whole hash";
+        hashBtn.setAttribute("aria-label", `Copy the hash of entry ${entry.sequenceId}`);
         hashBtn.textContent = `${entry.entryHash.slice(0, 10)}...`;
         hashBtn.addEventListener("click", (evt) => {
           evt.stopPropagation();
@@ -5881,7 +5928,7 @@
   const applyAuditFilters = () => {
     if (currentWorkspace === "audit") rememberFilters();
     auditPageSize = AUDIT_PAGE_SIZE;
-    return loadAudit();
+    return sayResult("auditPageInfo", loadAudit, () => cachedAuditEntries.length, "No matching audit entries.");
   };
   let auditSearchTimer = 0;
   el("auditFilter")?.addEventListener("input", () => {

@@ -100,6 +100,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 - **A quarantine asks first,** says how many chambers it locks and whose they are, and needs a reason. Before, one click on **Quarantine All Running** locked everybody out, and the ledger had a reason that nobody had given.
 - **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off. The table of permissions fits on a small laptop.
+- **Somebody tried out NineLives with the keyboard and what a screen reader says.** All of the daily work was possible, and ten things are better now: the warning about a chamber that ends is read out over an open case, buttons say which chamber or indicator they are about, a jump to another page says where it led, and a filter says what it found, also when that is nothing.
 - **Errors stand at their field,** and the keyboard goes on at the result, at the error or at the button that was pressed.
 - **The ledger says in words what happened,** with the exact name below for whoever writes a rule about it.
 - **A new case with a chamber leads to the chamber,** and says how long it runs.

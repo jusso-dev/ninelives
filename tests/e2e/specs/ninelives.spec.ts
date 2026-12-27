@@ -1716,6 +1716,30 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const inspect = page.getByTestId('cases-body').locator('tr', { hasText: title }).getByTestId('inspect-case-btn');
     await expect(inspect).toBeVisible();
 
+    // Several people report the same email, so the title alone does not tell the cases apart
+    await expect(inspect).toHaveAccessibleDescription(/^CASE-\S+ Entered by hand/);
+    await expect(page.getByRole('rowheader', { name: title })).toBeVisible();
+
+    // A filter says what it has found, also when that is nothing or as much as before
+    const announcer = page.locator('#announcer');
+    await page.fill('#caseFilter', 'no such case at all');
+    await expect(announcer).toHaveText('No cases match these filters.');
+    await page.fill('#caseFilter', title);
+    await expect(page.locator('#casesPageInfo')).toContainText('Showing 1 of 1 case');
+    await page.fill('#caseFilter', title.toLowerCase());
+    await expect(announcer).toContainText('Showing 1 of 1 case');
+    await page.fill('#caseFilter', '');
+    await expect(inspect).toBeVisible();
+
+    // A jump to another workspace says where it has led
+    for (const [word, name] of [['system', 'System'], ['cases', 'Cases']]) {
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.keyboard.type(word);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#workspaceTitle')).toHaveText(name);
+      await expect(page.locator('#workspaceTitle')).toBeFocused();
+    }
+
     // The keyboard moves into the open case, stays there, and returns to the same case afterwards
     const drawer = page.getByTestId('case-detail-drawer');
     const focusIsInDrawer = () => page.evaluate(() => document.getElementById('caseDetailDrawer')!.contains(document.activeElement));
@@ -1771,6 +1795,29 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.keyboard.press('Enter');
     await expect(inspect).toBeVisible();
     await expect(page.locator('#caseFilter')).toBeFocused();
+
+    // A browser of their own is about to end while they read a case. The warning is behind it, where nothing is read out.
+    const launched = await page.evaluate(async () => (await fetch('/api/v1/chambers/launch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'NineLives' },
+      body: JSON.stringify({ caseId: 'CASE-ADHOC', targetUrl: null, browserProfile: 'Chromium', ttlMinutes: 15 })
+    })).json());
+    await page.route('**/api/v1/chambers?limit=*', async (route) => {
+      const response = await route.fetch();
+      const chambers = await response.json();
+      for (const chamber of chambers) if (chamber.chamberId === launched.chamberId) chamber.expiresAtUtc = new Date(Date.now() + 90_000).toISOString();
+      await route.fulfill({ response, json: chambers });
+    });
+    await inspect.click();
+    await expect(drawer).toBeVisible();
+    await expect(announcer).toContainText(`${launched.chamberId} ends at`, { timeout: 45_000 });
+    await page.keyboard.press('Escape');
+
+    // The name of each button is the same in every row
+    await openWorkspace(page, 'chambersCard');
+    const burn = page.locator(`[data-chamber="${launched.chamberId}"]`).getByTestId('burn-chamber-btn');
+    await expect(burn).toHaveAccessibleDescription(launched.chamberId);
+    await burn.click();
+    await expect(page.locator('#toastRegion')).toContainText(`${launched.chamberId} is burned.`);
   });
 
   test('Journey 17 — Checking One Indicator Keeps the Analyst in the Case and the Result With the Case', async ({ page }) => {

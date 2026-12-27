@@ -314,7 +314,7 @@
               data-testid="quick-intel-input"
               placeholder="IP address, domain, URL or hash"
               aria-label="Quick observable input"
-              required>
+              required aria-invalid="false">
             <button class="btn btn-primary" type="submit" id="quickIntelSubmitBtn">Look Up</button>
           </form>
 
@@ -358,7 +358,7 @@
             <form id="sampleForm" class="stack">
               <label class="field">
                 <span class="field-label">File <span class="label-optional">(up to 25 MiB)</span></span>
-                <input type="file" id="sampleFile" required>
+                <input type="file" id="sampleFile" required aria-invalid="false">
               </label>
 
               <label class="field">
@@ -402,7 +402,7 @@
             <form id="caseForm" class="stack">
               <label class="field">
                 <span class="field-label">Case title</span>
-                <input type="text" id="caseTitle" placeholder="Sign-in page in a text message" required>
+                <input type="text" id="caseTitle" placeholder="Sign-in page in a text message" required aria-invalid="false">
               </label>
 
               <label class="field">
@@ -612,7 +612,7 @@
           <form class="selection-bar hidden" id="selectionBar" data-testid="selection-bar" aria-label="Selected cases">
             <strong id="selectionCount" role="status"></strong>
             <label class="selection-field" for="selectionAssignee">Assign to</label>
-            <input type="text" id="selectionAssignee" class="filter-input" list="knownPeople" maxlength="254" autocomplete="off" required>
+            <input type="text" id="selectionAssignee" class="filter-input" list="knownPeople" maxlength="254" autocomplete="off" required aria-invalid="false">
             <button class="btn btn-primary btn-sm" id="assignSelectedBtn" type="submit">Assign</button>
             <button class="btn btn-secondary btn-sm" id="closeSelectionBtn" type="button">Close Cases…</button>
             <button class="btn btn-secondary btn-sm" id="clearSelectionBtn" type="button">Clear Selection</button>
@@ -621,10 +621,10 @@
           <form class="selection-bar selection-close hidden" id="closeSelectionForm" data-testid="close-selection" aria-labelledby="closeSelectionHeading">
             <strong id="closeSelectionHeading"></strong>
             <label class="field"><span class="field-label">Classification</span>
-              <select id="closeSelectionOutcome" required></select>
+              <select id="closeSelectionOutcome" required aria-invalid="false"></select>
             </label>
             <label class="field"><span class="field-label">Finding (added to each case)</span>
-              <textarea id="closeSelectionFinding" rows="2" maxlength="3800" required></textarea>
+              <textarea id="closeSelectionFinding" rows="2" maxlength="3800" required aria-invalid="false"></textarea>
             </label>
             <div class="response-notice response-notice-warn hidden" id="closeSelectionNotes" role="status"><ul></ul></div>
             <div class="btn-group">
