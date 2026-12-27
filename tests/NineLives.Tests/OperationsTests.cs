@@ -1066,6 +1066,26 @@ public sealed class OperationsTests : IDisposable
         Assert.NotNull(store.MissingEntries);
     }
 
+    /// <summary>
+    /// Only so is an entry still there after a power failure when somebody has been told that it was saved. SQLite keeps this
+    /// setting for each connection, and most of them rely on what the library was built with.
+    /// </summary>
+    [Fact]
+    public async Task EveryConnection_WaitsForTheDisk()
+    {
+        using var store = OpenStore(Database("disk"));
+        await store.InitializeAsync();
+        await using var connection = new SqliteConnection(ConnectionString(Database("disk")));
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        const long full = 2;
+
+        command.CommandText = "PRAGMA journal_mode;";
+        Assert.Equal("wal", await command.ExecuteScalarAsync());
+        command.CommandText = "PRAGMA synchronous;";
+        Assert.Equal(full, await command.ExecuteScalarAsync());
+    }
+
     /// <summary>Whoever computes a new chain has a ledger without a mistake. The last line of the file still has the old hash.</summary>
     [Fact]
     public async Task LedgerThatWasWrittenAnew_IsNoticedAtTheNextStart()
