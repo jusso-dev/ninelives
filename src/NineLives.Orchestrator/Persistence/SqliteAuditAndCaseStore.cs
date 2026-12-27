@@ -495,6 +495,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             parameters.Add(new SqliteParameter("$outcome", query.Outcome.Trim()));
         }
 
+        if (!string.IsNullOrWhiteSpace(query.Actor))
+        {
+            filters.Add("actor = $actor COLLATE NOCASE");
+            parameters.Add(new SqliteParameter("$actor", query.Actor.Trim()));
+        }
+
         if (query.From is { } from)
         {
             filters.Add("timestamp_utc >= $from");

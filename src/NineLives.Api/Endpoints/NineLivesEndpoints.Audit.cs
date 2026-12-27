@@ -42,6 +42,7 @@ public static partial class NineLivesEndpoints
             int? limit,
             long? afterSequenceId,
             string? q,
+            string? actor,
             string? outcome,
             string? from,
             string? before,
@@ -57,9 +58,9 @@ public static partial class NineLivesEndpoints
                 return UnknownTime();
             }
 
-            if (afterSequenceId is not null && (first ?? end) is not null)
+            if (afterSequenceId is not null && ((first ?? end) is not null || !string.IsNullOrWhiteSpace(q + actor + outcome)))
             {
-                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "'afterSequenceId' reads the whole ledger page by page, so it cannot be used with 'from' or 'before'."));
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "'afterSequenceId' reads the whole ledger page by page, so it cannot be used with a filter."));
             }
 
             if (RefuseUnlessInRange("limit", limit, 1, 1000) is { } refusal)
@@ -71,7 +72,7 @@ public static partial class NineLivesEndpoints
             // Reading the ledger page by page, oldest first, or the newest that match
             var (entries, matching) = afterSequenceId is not null
                 ? (await store.GetAuditEntriesAsync(count, afterSequenceId, ct), 0)
-                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count, first, end) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
+                : await store.SearchAuditAsync(new AuditQuery(q, outcome, count, first, end, Actor: actor) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
 
             // Everything is read again only every 15 minutes, but nobody should see an altered entry that is called valid
             var health = entries.Any(e => !hashChain.IsUnchanged(e))
@@ -95,7 +96,7 @@ public static partial class NineLivesEndpoints
         });
 
         // For an auditor or a manager: who did what in this month
-        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, IIocExtractor iocExtractor, string? q, string? outcome, string? from, string? before, CancellationToken ct) =>
+        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, IIocExtractor iocExtractor, string? q, string? actor, string? outcome, string? from, string? before, CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AuditExport))
             {
@@ -107,7 +108,7 @@ public static partial class NineLivesEndpoints
                 return UnknownTime();
             }
 
-            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, From: first, Before: end, IsExport: true) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
+            var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, From: first, Before: end, IsExport: true, Actor: actor) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
             if (matching > entries.Count)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{matching} entries match, and a table can have {AuditQuery.MaxExport}. Choose a shorter time."));

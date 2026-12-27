@@ -21,6 +21,7 @@ An existing database is read as it is. Going back to the version before was test
 - **Remove `CADDY_ACME_EMAIL=security@example.com` from `.env`,** or put in a real address. Let's Encrypt gives no certificate to one at `example.com`, which was the default. No address is needed. The [quickstart](docs-site/getting-started/quickstart.md#a-certificate-of-your-own) also says how to use a certificate of your own.
 - **If you used the firewall commands from the architecture page, replace them.** They left the direct way out of a chamber open. Restoring a protected backup and running the Sentinel playbooks need a step that the documentation left out, too.
 - **The API refuses fields and parameters that it does not know,** with `400` and their name. Before, a misspelt one was ignored: a filter selected every case, and a protection did nothing. Check your own clients. Those in `deploy/sentinel` send only what exists. The error code for too many requests is `RateLimitExceeded` now, like all others, and every error has a `correlationId`. The [reference](docs-site/reference/api.md) lists the codes.
+- **`GET /api/v1/audit` refuses `afterSequenceId` together with a filter.** Before, it left the filter out and returned the whole ledger.
 - **The API refuses numbers that are out of range,** such as `limit=500` where 200 is the most. Before, a script got 200 and believed that it had everything. `changedWithinHours=0` selected every case.
 - **The image is 72 MB instead of 199.** It had the debug symbols of the program in it. The program can no longer change its own files either, also where the file system is not read-only.
 - **The containers have limits.** NineLives gets 2 GB of memory (`NINELIVES_MEMORY_LIMIT`), the others 1 GB each.
@@ -98,7 +99,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 ### The console
 
 - **A quarantine asks first,** says how many chambers it locks and whose they are, and needs a reason. Before, one click on **Quarantine All Running** locked everybody out, and the ledger had a reason that nobody had given.
-- **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off.
+- **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off. The table of permissions fits on a small laptop.
 - **Errors stand at their field,** and the keyboard goes on at the result, at the error or at the button that was pressed.
 - **The ledger says in words what happened,** with the exact name below for whoever writes a rule about it.
 - **A new case with a chamber leads to the chamber,** and says how long it runs.
@@ -139,6 +140,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Access control is a table** with a row for each permission and a column for each role.
 - **"System" shows where cases come from,** and warns when a playbook that usually brings some has brought nothing for three days. A switched-off Logic App looked like a quiet week. There is a [metric](docs-site/getting-started/operations.md#monitoring) for it, too.
 - **"System" shows whether everything works.** An expired client secret, a missing permission or an unreachable server was only in the log. Administrators see what each service answered last, can test the connections, and see the warnings from the start and the settings in force. There is a metric, `ninelives_connection_failing`, too.
+- **The ledger shows what one person or key has done:** **Only This Actor** in an entry, `actor=` in the API and in the table. A search for a name also finds what others have done with it.
 - **The ledger can be searched by date,** and the matching entries downloaded as a table, for example for an auditor. A date in the search field found only entries that had it in their details, which looked like all of them.
 - **New logo, larger text and fewer words.** Some buttons have new names: *Check File* was *Analyse Artefact*, *Create Case* was *Run Triage*, *Verify Ledger* was *Verify Chain*, and **Sign Out** is behind your address at the top right.
 

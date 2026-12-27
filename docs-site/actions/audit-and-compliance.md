@@ -19,6 +19,7 @@ The ledger says who did what, when and from where: every sign-in, every change o
 ## Find an entry
 
 - **Search** looks through every entry, not only the ones shown: for a person, a role, an address, an action, the number of a case or a chamber, or a link. A link can be entered as `hxxps://a[.]example`.
+- **What has this person done?** Open one of their entries and choose **Only This Actor**. A search for their name also finds what others have done with it, such as a case that was assigned to them. This works for API keys, too.
 - Filter by **outcome** and by date. Days are in UTC, and the last one counts.
 - Choose a row to see its details, the address it came from and its hashes. A click on the short hash copies the whole one.
 - A case leads to its entries with **Show in Audit Ledger** under **Activity**.

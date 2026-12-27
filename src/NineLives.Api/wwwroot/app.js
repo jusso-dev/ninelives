@@ -239,7 +239,7 @@
     cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"],
       sort: ["caseSort", ""], from: ["caseFrom", ""], to: ["caseTo", ""] },
     reports: { period: ["reportPeriod", "30"], from: ["reportFrom", ""], to: ["reportTo", ""] },
-    audit: { q: ["auditFilter", ""], outcome: ["auditOutcomeFilter", "all"], from: ["auditFrom", ""], to: ["auditTo", ""] }
+    audit: { q: ["auditFilter", ""], actor: ["auditActor", ""], outcome: ["auditOutcomeFilter", "all"], from: ["auditFrom", ""], to: ["auditTo", ""] }
   };
 
   // Names of the API, which somebody can have put into a link
@@ -5131,8 +5131,17 @@
 
         const grid = document.createElement("div");
         grid.className = "audit-detail-grid";
+        const actorCell = createAuditDetailCell("Actor", entry.actor);
+        if (el("auditActor").value.toLowerCase() !== entry.actor.toLowerCase()) {
+          const onlyBtn = document.createElement("button");
+          onlyBtn.type = "button";
+          onlyBtn.className = "hash-btn entry-btn";
+          onlyBtn.textContent = "Only This Actor";
+          onlyBtn.addEventListener("click", () => showActor(entry.actor));
+          actorCell.appendChild(onlyBtn);
+        }
         grid.append(
-          createAuditDetailCell("Actor", entry.actor),
+          actorCell,
           createAuditDetailCell("Resource", `${entry.resourceType}:${entry.resourceId}`),
           createAuditDetailCell("Signed in with", entry.authMethod),
           createAuditDetailCell("Source IP", entry.sourceIp),
@@ -5159,17 +5168,35 @@
 
   function auditQuery() {
     const query = new URLSearchParams();
-    const [search, outcome] = ["auditFilter", "auditOutcomeFilter"].map((id) => el(id).value.trim());
+    const [search, actor, outcome] = ["auditFilter", "auditActor", "auditOutcomeFilter"].map((id) => el(id).value.trim());
     const { from, before } = daysOf("auditFrom", "auditTo");
     if (search) query.set("q", search);
+    if (actor) query.set("actor", actor);
     if (outcome && outcome !== "all") query.set("outcome", outcome);
     if (from) query.set("from", from);
     if (before) query.set("before", before);
     return query;
   }
 
+  /** What one person, key or service has done. The search also finds what only mentions them. */
+  async function showActor(actor) {
+    el("auditActor").value = actor;
+    rememberFilters();
+    auditPageSize = AUDIT_PAGE_SIZE;
+    await loadAudit();
+    el(actor ? "everyActorBtn" : "auditFilter").focus({ preventScroll: true });
+  }
+
+  function renderActorFilter() {
+    const [actor, button] = [el("auditActor").value, el("everyActorBtn")];
+    button.classList.toggle("hidden", !actor);
+    button.textContent = `Only ${actor} ×`;
+    button.setAttribute("aria-label", `Only ${actor}: show everybody again`);
+  }
+
   async function loadAudit(announceResult = false) {
     const request = ++auditRequest;
+    renderActorFilter();
     try {
       // The button promises a check of every entry. A routine refresh only checks what was added since the last one.
       if (announceResult) await apiFetch("/api/v1/audit/verify");
@@ -5862,6 +5889,7 @@
     auditSearchTimer = window.setTimeout(applyAuditFilters, 250);
   });
   for (const id of ["auditOutcomeFilter", "auditFrom", "auditTo"]) el(id).addEventListener("change", applyAuditFilters);
+  el("everyActorBtn").addEventListener("click", () => showActor(""));
   el("loadMoreAuditBtn")?.addEventListener("click", () => {
     auditPageSize = Math.min(auditPageSize * 2, MAX_AUDIT_SHOWN);
     return loadAudit();

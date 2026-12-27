@@ -946,7 +946,10 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Single((await client.GetStringAsync($"/api/v1/audit/export.csv?from={tomorrow}")).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("\"totalMatching\":0", await client.GetStringAsync($"/api/v1/audit?from={tomorrow}"));
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/audit?from=31.12.2026")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/audit?afterSequenceId=0&from={today}")).StatusCode);
+        foreach (var filter in new[] { $"from={today}", "q=x", "actor=x", "outcome=Success" })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/audit?afterSequenceId=0&{filter}")).StatusCode);
+        }
 
         // An auditor needs no role that can change something. The name of the file leads to its entry, and names are readable.
         await Store.AppendAuditAsync(new LedgerEntry(AuditActor.System("test"), "test.name", "Case", "CASE-2", "Success", new() { ["name"] = "J\u00FCrgen <M\u00FCller>" }));
@@ -955,6 +958,25 @@ public sealed class CaseLifecycleTests : IDisposable
         var number = (await Store.GetAuditEntriesAsync(1))[0].SequenceId;
         Assert.EndsWith($"-entry-{number}.csv", file.Content.Headers.ContentDisposition!.FileName!.Trim('"'), StringComparison.Ordinal);
         Assert.Contains("J\u00FCrgen <M\u00FCller>", await file.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A search for a name also finds what others have done with it, and people whose name is part of another.</summary>
+    [Fact]
+    public async Task Ledger_ShowsWhatOnePersonHasDone()
+    {
+        using var client = await SignInAsync("lead@corp.local", NineLivesRoles.SocAnalyst);
+        async Task Add(string actor, string details) => await Store.AppendAuditAsync(actor, "SocAnalyst", "SAML2", "203.0.113.7", "test.entry", "Case", "CASE-1", "Success", details);
+        await Add("Ana@corp.local", "{}");
+        await Add("juliana@corp.local", "{}");
+        await Add("bob@corp.local", /*lang=json*/ "{\"assignedTo\":\"ana@corp.local\"}");
+
+        using var found = JsonDocument.Parse(await client.GetStringAsync("/api/v1/audit?actor=ana@corp.local"));
+        var table = await client.GetStringAsync("/api/v1/audit/export.csv?actor=ana@corp.local&q=test.entry");
+
+        Assert.Equal(["Ana@corp.local"], found.RootElement.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("actor").GetString()!));
+        Assert.Equal(1, found.RootElement.GetProperty("totalMatching").GetInt64());
+        Assert.Equal(2, table.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Contains("\"totalMatching\":0", await client.GetStringAsync("/api/v1/audit?actor=corp.local"), StringComparison.Ordinal);
     }
 
     /// <summary>Only what is closed, and nothing without an entry in the ledger. The content must be gone from the file, too.</summary>

@@ -696,6 +696,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `SOC Workbench must not horizontally overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
     }
+
+    // The ledger fits its frame, too, with long names and an open entry. At the edges of the card layout, the outcome was cut off.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const auditBody = page.getByTestId('audit-body');
+    await auditBody.locator('tr').first().click();
+    await expect(auditBody).toContainText('Previous hash');
+    await auditBody.locator('.cell-main').evaluateAll((cells) => cells.forEach((cell) => { cell.textContent = 'a-very-long-name-of-somebody@a-very-long-name-of-a-company.example'; }));
+    for (const width of [320, 390, 768, 976, 980, 1023, 1025, 1248, 1252, 1280, 1366, 1440, 1536, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const hidden = await page.locator('#auditCard .table-wrap').evaluate((frame) => frame.scrollWidth - frame.clientWidth);
+      expect(hidden, `The ledger must fit its frame at ${width}px`).toBeLessThanOrEqual(1);
+    }
   });
 
   test('Journey 9 — Interactive Guided Demo & RBAC-Gated Live Threat Intel Preview', async ({
@@ -923,6 +935,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.getByTestId('audit-body')).toContainText('Is native aot');
     await expect(details).toBeFocused();
     await expect(details).toHaveAttribute('aria-expanded', 'true');
+    // What one person has done, and not what others have done with them
+    await page.fill('#auditFilter', '');
+    await page.getByRole('button', { name: 'Only This Actor' }).click();
+    const everybody = page.getByRole('button', { name: 'show everybody again' });
+    await expect(everybody).toBeFocused();
+    expect(page.url()).toContain('actor=');
+    await page.reload();
+    await everybody.click();
+    await expect(page.locator('#auditFilter')).toBeFocused();
+    expect(page.url()).not.toContain('actor=');
+    await page.fill('#auditFilter', 'PLATFORM.startup');
     // Who did what on a day, for an auditor
     const today = new Date().toISOString().slice(0, 10);
     await page.fill('#auditTo', '2026-01-31');

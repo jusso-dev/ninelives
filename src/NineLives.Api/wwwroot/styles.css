@@ -1123,7 +1123,11 @@ body:has(.auth-shell:not(.hidden)) {
 /* On a phone, who and what they may do matters, and the button must not be out of sight */
 @media (max-width: 40rem) {
   .sessions-table thead {
+    display: block;
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 
@@ -1183,6 +1187,19 @@ body:has(.auth-shell:not(.hidden)) {
 @media (max-width: 40rem) {
   .settings-table th {
     width: 45%;
+  }
+
+  .settings-table :is(th, td),
+  #keysBody td {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* All five roles fit next to each other on a small laptop */
+@media (max-width: 84rem) {
+  .matrix-table :is(th, td) {
+    padding-inline: var(--space-2xs);
+    font-size: var(--text-xs);
   }
 }
 
@@ -1928,6 +1945,11 @@ tbody tr.is-open {
   font-family: var(--font-mono);
 }
 
+/* Three long names must not push the outcome out of view. The whole text is in what the row opens. */
+.audit-table .cell-main {
+  max-width: min(15rem, 13.5vw);
+}
+
 /* Sentinel / Defender XDR Risk Score Meter */
 .risk-score {
   text-align: right;
@@ -1988,9 +2010,13 @@ tbody tr.is-open {
   }
 }
 
-@media (max-width: 56rem), (min-width: 64.01rem) and (max-width: 76rem) {
+@media (max-width: 61rem), (min-width: 64.01rem) and (max-width: 78rem) {
   .chambers-table thead {
+    display: block;
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 
@@ -2648,9 +2674,14 @@ tbody tr.is-open {
 }
 
 /* Both are in what the row opens */
-@media (max-width: 84rem) {
-  .queue-table :is(th, td).queue-indicators,
+@media (max-width: 89.99rem) {
   .audit-table :is(th, td):nth-child(7) {
+    display: none;
+  }
+}
+
+@media (max-width: 84rem) {
+  .queue-table :is(th, td).queue-indicators {
     display: none;
   }
 }
@@ -3043,7 +3074,7 @@ tbody tr.is-open {
 }
 
 /* The table of the queue needs about 900 px, and the rail takes 240 of them. Below that, each case is a card. */
-@media (max-width: 56rem), (min-width: 64.01rem) and (max-width: 76rem) {
+@media (max-width: 61rem), (min-width: 64.01rem) and (max-width: 78rem) {
   /* Hidden visually but still read out. The fixed size keeps its columns from widening the page. */
   .queue-table thead {
     display: block;
@@ -3131,7 +3162,11 @@ tbody tr.is-open {
 
 @media (max-width: 40rem) {
   .sightings-table thead {
+    display: block;
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 
@@ -3367,10 +3402,18 @@ tbody tr.is-open {
 }
 
 /* What happened comes first on a phone or tablet. The hash is in the details of the entry. */
-@media (max-width: 56rem), (min-width: 64.01rem) and (max-width: 76rem) {
+@media (max-width: 61rem), (min-width: 64.01rem) and (max-width: 78rem) {
   .audit-table thead {
+    display: block;
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
+  }
+
+  .audit-table .cell-main {
+    max-width: 100%;
   }
 
   .audit-table tbody tr {

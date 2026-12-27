@@ -190,7 +190,8 @@ public sealed record AuditQueryResponse(
 /// <param name="Before">The first moment that no longer counts.</param>
 /// <param name="IsExport">All matches at once, up to <see cref="MaxExport"/>.</param>
 /// <param name="CaseId">Only what is about this case, including its chambers and files, and not what merely mentions it.</param>
-public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100, DateTimeOffset? From = null, DateTimeOffset? Before = null, bool IsExport = false, string? CaseId = null)
+/// <param name="Actor">Only what this person, key or service has done, and not what merely mentions them.</param>
+public sealed record AuditQuery(string? Search = null, string? Outcome = null, int Limit = 100, DateTimeOffset? From = null, DateTimeOffset? Before = null, bool IsExport = false, string? CaseId = null, string? Actor = null)
 {
     /// <summary>The same text with links as they were seen. The console shows them so that nobody can click on them.</summary>
     public string? RefangedSearch { get; init; }
