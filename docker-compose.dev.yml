@@ -57,6 +57,8 @@ services:
   # Local SAML 2.0 Identity Provider for zero-friction SSO testing
   saml-idp:
     image: kristophjunge/test-saml-idp:latest
+    # The only kind of processor that it exists for. Docker emulates it on others.
+    platform: linux/amd64
     container_name: ninelives-saml-idp
     restart: unless-stopped
     ports:
