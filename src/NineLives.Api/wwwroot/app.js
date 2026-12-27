@@ -1095,7 +1095,7 @@
   function buildCaseWorkSections(caseData) {
     const sections = [];
     if (caseData.resolution) {
-      const { classification, comment, closedBy, closedAtUtc, verdict, riskScore } = caseData.resolution;
+      const { classification, comment, closedBy, closedAtUtc, verdict, riskScore, maliciousIndicators: named } = caseData.resolution;
       const section = createDrawerSection("Resolution", "caseResolutionHeading");
       section.dataset.testid = "case-resolution";
       section.append(
@@ -1103,6 +1103,14 @@
         createParagraph(comment, "activity-comment"),
         createParagraph(`${closedBy}, ${formatUtcTimestamp(closedAtUtc)}`, "cell-sub")
       );
+      if (named) {
+        const heading = Object.assign(document.createElement("h4"), { className: "drawer-subheading", textContent: "Malicious" });
+        const list = document.createElement("ul");
+        list.className = "finding-list";
+        list.dataset.testid = "named-indicators";
+        list.append(...named.map((value) => Object.assign(document.createElement("li"), { className: "mono", textContent: defang(value) })));
+        section.append(...(named.length ? [heading, list] : [createParagraph("None of the indicators was named as malicious.", "cell-sub")]));
+      }
       if (verdict && (verdict !== caseData.verdict || riskScore !== caseData.riskScore)) {
         section.append(createParagraph(`The verdict was ${verdict} then, with a risk of ${riskScore}. Evidence has been added since.`, "response-notice response-notice-warn"));
       }
@@ -1147,7 +1155,7 @@
     }
     const host = document.createElement("div");
     const showCloseForm = () => host.replaceChildren(buildCloseForm(caseData, () => {
-      clearDrafts(caseData.caseId, "classification", "finding");
+      clearDrafts(caseData.caseId, "classification", "finding", "malicious");
       host.replaceChildren(bar);
       openClose.focus();
     }));
@@ -1286,6 +1294,7 @@
     refreshNote();
 
     const same = buildSameEmailChoice(caseData);
+    const bad = buildMaliciousChoice(caseData, classification);
     const errorText = createErrorText();
     const bar = document.createElement("div");
     bar.className = "btn-group";
@@ -1298,6 +1307,7 @@
       blockNote,
       emailNote,
       createField("What did you find?", comment),
+      bad.section,
       same.section,
       errorText,
       bar
@@ -1305,7 +1315,8 @@
     form.addEventListener("submit", async (evt) => {
       evt.preventDefault();
       submit.disabled = true;
-      const change = { status: "Closed", classification: classification.value, comment: comment.value };
+      const named = bad.chosen();
+      const change = { status: "Closed", classification: classification.value, comment: comment.value, ...(named && { maliciousIndicators: named }) };
       const others = same.chosen();
       const removes = unblock.checked && !blockNote.classList.contains("hidden");
       const returns = putBack.checked && !emailNote.classList.contains("hidden");
@@ -1313,7 +1324,7 @@
         message: "Case closed.",
         focusId: "caseResolutionHeading",
         errorNode: errorText,
-        drafts: ["classification", "finding"],
+        drafts: ["classification", "finding", "malicious"],
         andThen: !others.length && !removes && !returns ? null : async () => {
           const results = [others.length ? await closeTogether(caseData.caseId, others, change) : { message: "Case closed." }];
           if (removes) results.push(await removeBlocks(caseData.caseId, blocks, change.comment));
@@ -1324,6 +1335,71 @@
       submit.disabled = false;
     });
     return form;
+  }
+
+  /**
+   * Which indicators other systems hear of. An email that imitates a brand has its genuine links as well, and only a person can
+   * tell them apart when nothing answered the checks.
+   */
+  function buildMaliciousChoice(caseData, classification) {
+    const shown = 8;
+    const key = `${draftPrefix()}${caseData.caseId}:malicious`;
+    const section = document.createElement("fieldset");
+    section.className = "block-options hidden";
+    section.dataset.testid = "malicious-choice";
+    let isLoaded = false;
+    const boxes = () => [...section.querySelectorAll("input:checked")].map((box) => box.value);
+    const refresh = async () => {
+      section.classList.toggle("hidden", classification.value !== "TruePositive");
+      if (classification.value !== "TruePositive" || isLoaded) return;
+      isLoaded = true;
+      const legend = Object.assign(document.createElement("legend"), { className: "field-label", textContent: "Which of these are malicious?" });
+      section.replaceChildren(legend, createParagraph("Loading the indicators…", "cell-sub"));
+      let answer;
+      try {
+        answer = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/indicators`);
+      } catch {
+        isLoaded = false;
+        section.replaceChildren(legend, createParagraph("The indicators could not be loaded. Those with evidence of their own are published.", "cell-sub"));
+        return;
+      }
+      const order = (i) => INDICATOR_ORDER.indexOf(i.type) * 10 + (i.hasEvidence ? 0 : 1);
+      const choices = answer.indicators.filter((i) => !i.refusal).sort((a, b) => order(a) - order(b));
+      if (!choices.length) {
+        section.replaceChildren(legend, createParagraph("This case has no indicator that can be published.", "cell-sub"));
+        return;
+      }
+      const draft = JSON.parse(window.sessionStorage.getItem(key) || "null");
+      const rows = choices.map((choice) => {
+        const label = document.createElement("label");
+        label.className = "block-option";
+        const box = Object.assign(document.createElement("input"), { type: "checkbox", value: choice.value, checked: draft ? draft.includes(choice.value) : choice.hasEvidence });
+        const text = document.createElement("span");
+        text.appendChild(Object.assign(document.createElement("span"), { className: "ioc-value", textContent: choice.defangedValue || choice.value }));
+        if (choice.hasEvidence) text.appendChild(createCellNote("Found malicious by a check"));
+        label.append(box, Object.assign(document.createElement("span"), { className: "ioc-type", textContent: INDICATOR_LABELS[choice.type] || choice.type }), text);
+        return label;
+      });
+      // Nothing that is ticked may be out of sight
+      const visible = Math.max(shown, rows.findLastIndex((row) => row.querySelector("input").checked) + 1);
+      rows.slice(visible).forEach((row) => row.classList.add("hidden"));
+      const more = createButton(`Show All ${rows.length} Indicators`, "btn-secondary", () => {
+        rows.forEach((row) => row.classList.remove("hidden"));
+        more.remove();
+        rows[visible]?.querySelector("input").focus();
+      });
+      section.replaceChildren(
+        legend,
+        createParagraph("Exports, Sentinel and the block list get these. Leave out the genuine links that an email imitates.", "cell-sub"),
+        ...rows,
+        ...(rows.length > visible ? [more] : [])
+      );
+    };
+    section.addEventListener("change", () => storeDraft(key, JSON.stringify(boxes())));
+    classification.addEventListener("change", refresh);
+    refresh();
+    // Without the list, nobody has decided anything, and the evidence counts
+    return { section, chosen: () => (classification.value === "TruePositive" && section.querySelector("input") ? boxes() : null) };
   }
 
   /** In a campaign, many people report the same email. Each report is a case, and one finding can be enough for all of them. */

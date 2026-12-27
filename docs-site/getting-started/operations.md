@@ -263,7 +263,7 @@ set -euo pipefail
 umask 077
 cd /opt/ninelives
 az login --identity --only-show-errors > /dev/null
-for name in SECURITY_SESSION_ENCRYPTION_KEY_BASE64 SECURITY_METRICS_TOKEN SOAR_API_KEY_SECRET KASM_API_KEY KASM_API_KEY_SECRET; do
+for name in SECURITY_SESSION_ENCRYPTION_KEY_BASE64 SECURITY_METRICS_TOKEN SECURITY_BLOCK_LIST_TOKEN SOAR_API_KEY_SECRET KASM_API_KEY KASM_API_KEY_SECRET; do
   value="$(az keyvault secret show --vault-name kv-soc --name "${name//_/-}" --query value --output tsv)"
   printf '%s=%s\n' "$name" "$value"
 done > /run/ninelives.env
@@ -284,6 +284,7 @@ COMPOSE_ENV_FILES=.env,/run/ninelives.env docker compose up -d
 | `SENTINEL_CLIENT_SECRET` | **It expires,** after a year if you followed the guide. Then nothing reaches Sentinel, and Defender is neither searched nor told to block. Create the next one with `az ad app credential reset --id <appId> --append --years 1`, which keeps the old one valid until you delete it. A managed identity has no secret. |
 | `SENTINEL_WEBHOOK_HMAC_SECRET` | Change it in the clients that sign their requests at the same time. |
 | `SECURITY_METRICS_TOKEN` | Change it in Prometheus at the same time. |
+| `SECURITY_BLOCK_LIST_TOKEN` | Change it in the firewall at the same time. Most firewalls keep the last list until then. |
 | `CYBERBRO_…` | Replaces the keys of the engines. Checks that are running are lost. |
 | SAML signing certificate | See [certificate rotation](/integrations/saml-entra-id). |
 

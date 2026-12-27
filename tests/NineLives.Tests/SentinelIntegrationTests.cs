@@ -91,6 +91,36 @@ public sealed class SentinelIntegrationTests
         Assert.Equal(2, sentinel.Indicators.Count);
     }
 
+    /// <summary>The checks have found one of them malicious, and the analyst says that it was the other one.</summary>
+    [Fact]
+    public async Task WriteBackOfAConfirmedCase_PublishesWhatTheAnalystHasNamedAndWithdrawsTheRest()
+    {
+        var sentinel = new FakeSentinel();
+        await using var factory = new ApiFactory(sentinel);
+        var (store, workflow) = Services(factory);
+        var found = MaliciousCase(new ExtractedIoc(IocType.Domain, "evil.example", ""));
+        await store.SaveCaseAsync(found with { ExtractedIocs = [.. found.ExtractedIocs, new(IocType.Domain, "quiet.example", "")] });
+        await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+        var before = sentinel.Indicators.ToList();
+
+        await store.UpdateCaseAsync("CASE-1", c => c with
+        {
+            Status = CaseStatus.Closed,
+            Verdict = ThreatVerdict.Unknown,
+            RiskScore = 10,
+            Resolution = new CaseResolution(CaseClassification.TruePositive, "Phishing", "ana@corp.local", DateTimeOffset.UtcNow) { MaliciousIndicators = ["quiet.example"] }
+        });
+        var result = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+        var again = await workflow.WriteBackCaseAsync("CASE-1", Playbook, "203.0.113.9");
+
+        Assert.Equal(["[domain-name:value = 'evil.example']"], before);
+        Assert.Equal(["[domain-name:value = 'evil.example']", "[domain-name:value = 'quiet.example']"], sentinel.Indicators);
+        Assert.Contains("Withdrew 1 indicator(s), because an analyst found it harmless.", result!.Message);
+        Assert.Equal(["name-1"], sentinel.Withdrawn);
+        Assert.Equal((0, 0), (again!.ThreatIndicatorsPushed, again.WithdrawnIndicators!.Count));
+        Assert.Equal(["[domain-name:value = 'quiet.example']"], (await store.GetCaseAsync("CASE-1"))!.SentinelSync!.PublishedIndicators);
+    }
+
     [Fact]
     public async Task WriteBack_PublishesOnlyIndicatorsWithTheirOwnEvidence()
     {

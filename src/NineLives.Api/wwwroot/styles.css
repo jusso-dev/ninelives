@@ -2781,6 +2781,18 @@ tbody tr.is-open {
   gap: var(--space-xs);
 }
 
+.block-options > .cell-sub {
+  margin: var(--space-3xs) 0 var(--space-2xs);
+}
+
+.block-options > .btn {
+  margin-top: var(--space-2xs);
+}
+
+.block-options > legend {
+  padding: 0;
+}
+
 .block-options {
   margin: 0;
   padding: 0;
@@ -2803,7 +2815,8 @@ tbody tr.is-open {
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 
-.block-option:last-of-type {
+.block-option:last-of-type,
+.block-option:has(+ .hidden) {
   border-bottom-width: 1px;
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
 }

@@ -166,6 +166,19 @@ public sealed record ChamberAccessTokenResponse(
     string? CleanAccessUrl = null,
     string? RoomPassword = null);
 
+/// <summary>An indicator of a case, and whether other systems hear of it as malicious.</summary>
+/// <param name="HasEvidence">A check has found it malicious itself, and not only the email or incident that it is in.</param>
+/// <param name="IsPublished">Whether it is in exports, in Sentinel after the next write-back, and on the block list once the case is confirmed.</param>
+/// <param name="Refusal">Why it is never published, for example because it belongs to your organisation.</param>
+public sealed record JudgedIndicator(IocType Type, string Value, string DefangedValue, bool HasEvidence, bool IsPublished, string? Refusal);
+
+public sealed record JudgedIndicators(IReadOnlyList<JudgedIndicator> Indicators, int MaxMalicious);
+
+public sealed record BlockListEntry(IocType Type, string Value, string CaseId, DateTimeOffset ConfirmedAtUtc);
+
+/// <summary>What people have confirmed as malicious, the newest first and each once.</summary>
+public sealed record BlockList(IReadOnlyList<BlockListEntry> Indicators, int Days);
+
 public sealed record AuditQueryResponse(
     IReadOnlyList<AuditEntry> Entries,
     int TotalReturned,

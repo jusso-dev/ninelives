@@ -1,0 +1,167 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>What an analyst has confirmed as malicious, and who hears of it.</summary>
+public sealed class BlockListTests
+{
+    private const string ApiKey = "block-list-tests-0123456789abcdef";
+    private const string Token = "only-for-the-firewall-0123456789abcdef";
+    private const string Lure = "https://login-help.garden-club.org/verify?id=1";
+    private const string Genuine = "https://www.garden-shop.org/help";
+
+    /// <summary>No check answered here, so only the person who closed the case knows which of the links is the bad one.</summary>
+    [Fact]
+    public async Task IndicatorsThatAnAnalystNames_AreExportedAndOnTheListUntilTheDecisionChanges()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory);
+        var id = await CreateAsync(analyst, $"The mail names {Lure} and {Genuine} and comes from 9.9.9.9 or 45.83.64.1");
+        var offered = (await analyst.GetFromJsonAsync($"/api/v1/cases/{id}/indicators", NineLivesJsonContext.Default.JudgedIndicators))!;
+        Assert.DoesNotContain("indicator--", await analyst.GetStringAsync($"/api/v1/cases/{id}/export/stix"), StringComparison.Ordinal);
+
+        using var closed = await CloseAsync(analyst, id, CaseClassification.TruePositive, [Lure.Replace("https", "hxxps", StringComparison.Ordinal).Replace(".", "[.]", StringComparison.Ordinal), "45.83.64.1"]);
+        var after = (await closed.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+        var stix = await analyst.GetStringAsync($"/api/v1/cases/{id}/export/stix");
+        var report = await analyst.GetStringAsync($"/api/v1/cases/{id}/export/report");
+        var list = (await analyst.GetFromJsonAsync("/api/v1/block-list", NineLivesJsonContext.Default.BlockList))!;
+
+        Assert.Equal(("public DNS resolver", false), offered.Indicators.Where(i => i.Value == "9.9.9.9").Select(i => (i.Refusal, i.IsPublished)).Single());
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        Assert.Equal([Lure, "45.83.64.1"], after.Resolution!.MaliciousIndicators);
+        Assert.Contains(after.Activity!, a => a.Summary.StartsWith("Named 2 indicators as malicious: hxxps://login-help[.]garden-club[.]org/verify?id=1, 45[.]83[.]64[.]1", StringComparison.Ordinal));
+        Assert.Contains(Lure, stix, StringComparison.Ordinal);
+        Assert.Contains("Named as malicious by an analyst", stix, StringComparison.Ordinal);
+        Assert.DoesNotContain("garden-shop", stix, StringComparison.Ordinal);
+        Assert.Contains("Named as malicious: hxxps://login-help", report, StringComparison.Ordinal);
+        Assert.Equal([(IocType.Url, Lure, id), (IocType.IpAddress, "45.83.64.1", id)], list.Indicators.OrderBy(i => i.Type).Select(i => (i.Type, i.Value, i.CaseId)));
+
+        using var harmless = await CloseAsync(analyst, id, CaseClassification.FalsePositive, null);
+        Assert.Equal(HttpStatusCode.OK, harmless.StatusCode);
+        Assert.Empty((await analyst.GetFromJsonAsync("/api/v1/block-list", NineLivesJsonContext.Default.BlockList))!.Indicators);
+        Assert.DoesNotContain("indicator--", await analyst.GetStringAsync($"/api/v1/cases/{id}/export/stix"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(CaseClassification.TruePositive, "https://elsewhere.garden-club.org/", "is not an indicator of this case")]
+    [InlineData(CaseClassification.TruePositive, "9.9.9.9", "is never published: public DNS resolver")]
+    [InlineData(CaseClassification.TruePositive, " ", "up to 50 indicators")]
+    [InlineData(CaseClassification.FalsePositive, Lure, "only when it is closed as a TruePositive")]
+    public async Task NameThatCannotBePublished_IsRefusedAndTheCaseStaysOpen(CaseClassification classification, string indicator, string message)
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory);
+        var id = await CreateAsync(analyst, $"{Lure} from 9.9.9.9");
+
+        using var refused = await CloseAsync(analyst, id, classification, [indicator]);
+        var error = await refused.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse);
+        var stored = await analyst.GetFromJsonAsync($"/api/v1/cases/{id}", NineLivesJsonContext.Default.InvestigationCase);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains(message, error!.Message, StringComparison.Ordinal);
+        Assert.Equal(CaseStatus.Open, stored!.Status);
+    }
+
+    /// <summary>A firewall knows lines of text and passwords, and must not get into anything else with its own.</summary>
+    [Fact]
+    public async Task Firewall_ReadsTheListWithATokenThatOpensNothingElse()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory);
+        using var closed = await CloseAsync(analyst, await CreateAsync(analyst, $"{Lure} from 45.83.64.1"), CaseClassification.TruePositive, [Lure, "45.83.64.1"]);
+        closed.EnsureSuccessStatusCode();
+        async Task<(HttpStatusCode Status, string Body, string Challenge)> GetAsync(string path, AuthenticationHeaderValue? with)
+        {
+            using var firewall = factory.CreateClient();
+            firewall.DefaultRequestHeaders.Authorization = with;
+            using var answer = await firewall.GetAsync(path);
+            return (answer.StatusCode, await answer.Content.ReadAsStringAsync(), answer.Headers.WwwAuthenticate.ToString());
+        }
+
+        static AuthenticationHeaderValue Basic(string pair) => new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(pair)));
+        const string addresses = "/api/v1/block-list?type=ip&format=text";
+
+        Assert.Equal((HttpStatusCode.OK, "45.83.64.1\n", string.Empty), await GetAsync(addresses, new("Bearer", Token)));
+        Assert.Equal((HttpStatusCode.OK, "45.83.64.1\n", string.Empty), await GetAsync(addresses, Basic($"firewall:{Token}")));
+        Assert.Equal("login-help.garden-club.org/verify?id=1\n", (await GetAsync("/api/v1/block-list?type=url&format=text&scheme=false&days=1", new("Bearer", Token))).Body);
+        Assert.Equal(string.Empty, (await GetAsync("/api/v1/block-list?type=domain&format=text", new("Bearer", Token))).Body);
+        foreach (var wrong in new[] { null, new AuthenticationHeaderValue("Bearer", Token[..^1]), Basic($"firewall:{Token}x"), Basic("no colon"), new("Basic", "%%%") })
+        {
+            var (status, _, challenge) = await GetAsync(addresses, wrong);
+            Assert.Equal((HttpStatusCode.Unauthorized, "Basic realm=\"NineLives block list\""), (status, challenge));
+        }
+
+        foreach (var other in new[] { "/api/v1/cases/queue", "/api/v1/audit", "/metrics", "/api/v1/system" })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await GetAsync(other, new("Bearer", Token))).Status);
+        }
+
+        foreach (var mistake in new[] { "type=email", "format=text", "format=xml&type=ip", "days=0" })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync($"/api/v1/block-list?{mistake}", new("Bearer", Token))).Status);
+        }
+    }
+
+    /// <summary>With a stolen key, somebody could otherwise have any site blocked for everybody.</summary>
+    [Fact]
+    public async Task DecisionOfAScript_IsNotOnTheList()
+    {
+        using var factory = new ApiFactory();
+        using var script = factory.CreateClient();
+        script.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var id = await CreateAsync(script, Lure);
+
+        using var closed = await CloseAsync(script, id, CaseClassification.TruePositive, [Lure]);
+        var list = await script.GetFromJsonAsync("/api/v1/block-list", NineLivesJsonContext.Default.BlockList);
+
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        Assert.Contains("Named as malicious by a script", await script.GetStringAsync($"/api/v1/cases/{id}/export/stix"), StringComparison.Ordinal);
+        Assert.Empty(list!.Indicators);
+    }
+
+    private static async Task<HttpClient> SignInAsync(ApiFactory factory)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/dev-login", new DevLoginRequest("ana@contoso.example", null, [NineLivesRoles.SocAnalyst]), NineLivesJsonContext.Default.DevLoginRequest);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
+        return client;
+    }
+
+    private static async Task<string> CreateAsync(HttpClient client, string text)
+    {
+        using var created = await client.PostAsJsonAsync("/api/v1/cases", new CreateCaseRequest("A lure", text, null, null, RunCyberbro: false, RunPhishingInspection: false), NineLivesJsonContext.Default.CreateCaseRequest);
+        return (await created.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.CaseId;
+    }
+
+    private static Task<HttpResponseMessage> CloseAsync(HttpClient client, string id, CaseClassification classification, IReadOnlyList<string>? malicious) =>
+        client.PatchAsJsonAsync($"/api/v1/cases/{id}", new UpdateCaseRequest(CaseStatus.Closed, Classification: classification, Comment: "Looked at") { MaliciousIndicators = malicious }, NineLivesJsonContext.Default.UpdateCaseRequest);
+
+    private sealed class ApiFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:EnableDevBootstrapAuth"] = "true",
+                ["Security:BlockListToken"] = Token,
+                ["Security:ApiKeys:0:Name"] = "soar",
+                ["Security:ApiKeys:0:Secret"] = ApiKey,
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation
+            }));
+        }
+    }
+}

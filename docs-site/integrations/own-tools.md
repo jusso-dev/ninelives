@@ -1,0 +1,113 @@
+# Connect your own tools
+
+NineLives has [playbooks for Microsoft Sentinel](/integrations/sentinel-soar). Everything else can use the [API](/reference/api): a mail gateway, a ticket system, a firewall, another SIEM. The examples need only `curl` and `jq`.
+
+## First, a key for each tool
+
+Give each tool [a key of its own](/getting-started/operations#a-second-api-key). The ledger then names it, **System** says when it last brought a case, and you can take it away without stopping the others.
+
+| The tool | Role |
+| :--- | :--- |
+| reads: a dashboard, a SIEM, a ticket system that only copies | [`SocViewer`](/roles/soc-viewer) |
+| sends reports or alerts, or changes cases | [`SoarAutomation`](/roles/soar-automation) |
+| only fetches the block list | No key. It has [a token of its own](#a-list-for-the-firewall). |
+
+A key with `SocViewer` can read every case and the whole ledger. Keep it like the password of an administrator.
+
+```bash
+export NINELIVES=https://soar.example.com
+export NINELIVES_API_KEY=...   # from a file that only the tool can read
+```
+
+## An alert becomes a case
+
+```bash
+curl -fsS -X POST "$NINELIVES/api/v1/cases" \
+  -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: application/json" \
+  -d "$(jq -n --arg title "$TITLE" --arg text "$TEXT" --arg id "$ALERT_ID" \
+        '{title: $title[0:500], rawInput: $text, externalId: $id, severity: "High"}')" |
+  jq '{caseId, verdict, existing, notChecked: .explanation.notChecked}'
+```
+
+`externalId` is what your tool calls the alert. [With the same one, you get the same case](/reference/api#one-case-for-each-alert), so repeat a request as often as you like. The answer comes after the checks, which can take a minute or two when a site or a service is slow.
+
+## A mail gateway sends reported emails
+
+Send the email as it is, with its headers. NineLives finds the report of a colleague and the email inside it by itself.
+
+```bash
+curl -fsS -X POST "$NINELIVES/api/v1/artifacts/analyze?externalId=$(jq -rn --arg id "$MESSAGE_ID" '$id | @uri')" \
+  -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: message/rfc822" --data-binary @report.eml |
+  jq '{caseId, caseVerdict, reasons: [.explanation.reasons[].text], notChecked: .explanation.notChecked}'
+```
+
+`Unknown` is not an all-clear. It means that something could not be checked, and `notChecked` says what.
+
+## A ticket system follows the cases
+
+Ask every few minutes for what has changed, and remember the time of the last one:
+
+```bash
+since=$(cat last-change 2>/dev/null || date -u +%Y-%m-%dT00:00:00Z)
+page=$(curl -fsS -H "X-Api-Key: $NINELIVES_API_KEY" "$NINELIVES/api/v1/cases/queue?status=all&sort=changed&changedAfter=$since&limit=200")
+jq -c '.cases[] | {caseId, title, status, assignedTo, severity, classification, externalId}' <<<"$page"
+jq -r --arg since "$since" '.cases[-1].updatedAtUtc // $since' <<<"$page" > last-change
+```
+
+With 200 cases in the answer, ask again at once.
+
+To write back, read the case, and send how long its history was. When somebody has changed the case in between, you get `409` and nothing is overwritten:
+
+```bash
+case=$(curl -fsS -H "X-Api-Key: $NINELIVES_API_KEY" "$NINELIVES/api/v1/cases/$CASE_ID")
+curl -fsS -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
+  -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: application/json" \
+  -d "$(jq -n --argjson seen "$(jq '.activity | length' <<<"$case")" --arg text "Ticket INC-7 is solved." \
+        '{comment: $text, assignedTo: "ana@contoso.com", expectedActivityCount: $seen}')" | jq '{caseId, assignedTo}'
+```
+
+Your own change comes back in the next round as well. Compare before you write, or the two systems answer each other for ever.
+
+## A list for the firewall
+
+When analysts close a case as a true positive, they say [which of its indicators are malicious](/actions/investigation-cases#work-on-it). NineLives offers these as a list that a firewall or a proxy fetches by itself. An indicator stays on it for 30 days after the decision, and is gone as soon as somebody opens the case again or finds it harmless. Your own domains, shared platforms and internal addresses never get onto it, and neither does anything from a case that a script has closed.
+
+1. Set a token in `.env` and run `docker compose up -d`. It opens the list and nothing else.
+
+```bash
+SECURITY_BLOCK_LIST_TOKEN=<openssl rand -hex 32>
+```
+
+2. Give the firewall one address for each type. It signs in with any name and the token as the password, or with `Authorization: Bearer`.
+
+| List | Address |
+| :--- | :--- |
+| IP addresses | `/api/v1/block-list?type=ip&format=text` |
+| Domains | `/api/v1/block-list?type=domain&format=text` |
+| Links | `/api/v1/block-list?type=url&format=text` |
+| Links without `https://` | `/api/v1/block-list?type=url&format=text&scheme=false` |
+
+```bash
+curl -fsS -u "firewall:$SECURITY_BLOCK_LIST_TOKEN" "$NINELIVES/api/v1/block-list?type=url&format=text&scheme=false"
+```
+
+Palo Alto Networks calls this an external dynamic list, and Fortinet an external threat feed. Look up there how a line has to look, and how many lines your model takes. `days=7` makes the list shorter.
+
+An empty list is an empty answer with `200`. **Let the firewall keep its last list when it gets anything else,** and tell you about it.
+
+::: warning One wrong click blocks a site for everybody
+Whoever may close cases decides what is on the list. Start with a rule that only logs, and look at what it would have blocked. For the devices of your colleagues, [Microsoft Defender](/integrations/defender) asks for a reason and a second confirmation.
+:::
+
+## The ledger goes into another SIEM
+
+See [Read the ledger into another SIEM](/actions/audit-and-compliance#read-the-ledger-into-another-siem). To be told when a source is silent, [watch the metrics](/getting-started/operations#monitoring).
+
+## When a request fails
+
+| Answer | What the tool should do |
+| :--- | :--- |
+| No answer, `502`, `503` with `Retry-After`, `429` | Wait and repeat, for `429` and `503` after the seconds in `Retry-After`. With an `externalId`, that makes no second case. |
+| `409` | Read the case again and decide anew. |
+| `400`, `404`, `413`, `415` | Do not repeat. `message` says what is wrong, for a person. |
+| `401`, `403`, `503` without `Retry-After` | Do not repeat. Tell whoever runs NineLives. |

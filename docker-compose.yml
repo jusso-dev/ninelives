@@ -117,6 +117,7 @@ services:
       Security__RequireHttpsCookies: ${SECURITY_REQUIRE_HTTPS_COOKIES:-true}
       Security__RequireAuthForMetrics: "true"
       Security__MetricsToken: ${SECURITY_METRICS_TOKEN:-}
+      Security__BlockListToken: ${SECURITY_BLOCK_LIST_TOKEN:-}
       # Whom to believe about the address of a client: this host, Caddy, and a proxy in front of Caddy
       Security__TrustedProxyCidrs__0: 127.0.0.1/32
       Security__TrustedProxyCidrs__1: "::1/128"

@@ -1348,12 +1348,18 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(closeForm).toBeVisible();
     await closeForm.getByLabel('Classification').selectOption('TruePositive');
     await closeForm.getByLabel('What did you find?').fill('Credential phishing, two users reset.');
+    // Nothing has answered the checks, so only the analyst knows which link is the bad one
+    const bad = closeForm.getByTestId('malicious-choice').getByRole('checkbox', { name: /supplier-invoice/ }).first();
+    await expect(bad).not.toBeChecked();
+    await bad.check();
     await drawer.getByTestId('drawer-tab-indicators').click();
     await drawer.getByTestId('drawer-tab-overview').click();
     await expect(closeForm.getByLabel('Classification')).toHaveValue('TruePositive');
     await expect(closeForm.getByLabel('What did you find?')).toHaveValue('Credential phishing, two users reset.');
+    await expect(bad).toBeChecked();
     await closeForm.getByTestId('case-close-confirm-btn').click();
     await expect(drawer.getByTestId('case-resolution')).toContainText('Credential phishing, two users reset.');
+    await expect(drawer.getByTestId('named-indicators')).toHaveText('hxxps://supplier-invoice[.]sbs/pay');
     await expect(page.locator('#caseResolutionHeading')).toBeFocused();
 
     // Closed cases leave the active queue and stay findable

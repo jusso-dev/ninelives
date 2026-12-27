@@ -23,6 +23,7 @@ public static class StixBundleBuilder
         var created = Timestamp(investigationCase.CreatedAtUtc);
         var modified = Timestamp(investigationCase.UpdatedAtUtc);
         var references = new List<string>();
+        var isNamed = investigationCase.Resolution is { Classification: CaseClassification.TruePositive, MaliciousIndicators: not null };
 
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
@@ -45,11 +46,11 @@ public static class StixBundleBuilder
                     references.Add(id);
                     StartObject(json, "indicator", id, created, modified);
                     json.WriteString("name", $"{ioc.Type}: {ioc.DefangedValue}");
-                    json.WriteString("description", $"Observed in NineLives case {investigationCase.CaseId}. Verdict {investigationCase.Verdict}.");
+                    json.WriteString("description", isNamed ? $"Named as malicious by {(investigationCase.Resolution!.IsByAPerson ? "an analyst" : "a script")} in NineLives case {investigationCase.CaseId}." : $"Observed in NineLives case {investigationCase.CaseId}. Verdict {investigationCase.Verdict}.");
                     json.WriteString("pattern", pattern);
                     json.WriteString("pattern_type", "stix");
                     json.WriteString("valid_from", created);
-                    json.WriteNumber("confidence", Math.Clamp(investigationCase.RiskScore, 0, 100));
+                    json.WriteNumber("confidence", isNamed && investigationCase.Resolution!.IsByAPerson ? SentinelSoarClient.ConfirmedByAPerson : Math.Clamp(investigationCase.RiskScore, 0, 100));
                     WriteStrings(json, "indicator_types", ["malicious-activity"]);
                     json.WriteEndObject();
                 }

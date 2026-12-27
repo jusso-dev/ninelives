@@ -40,6 +40,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private readonly INekoChamberOrchestrator _nekoOrchestrator;
     private readonly ISentinelSoarClient _sentinelClient;
     private readonly IDefenderClient _defenderClient;
+    private readonly IIndicatorPolicy _indicatorPolicy;
     private readonly IAuditAndCaseStore _store;
     private readonly NineLivesSecurityOptions _securityOptions;
     private readonly TimeSpan _triageTimeLimit;
@@ -53,6 +54,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         INekoChamberOrchestrator nekoOrchestrator,
         ISentinelSoarClient sentinelClient,
         IDefenderClient defenderClient,
+        IIndicatorPolicy indicatorPolicy,
         IAuditAndCaseStore store,
         IOptions<NineLivesSecurityOptions> securityOptions,
         IOptions<SentinelOptions> sentinelOptions,
@@ -65,6 +67,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         _nekoOrchestrator = nekoOrchestrator;
         _sentinelClient = sentinelClient;
         _defenderClient = defenderClient;
+        _indicatorPolicy = indicatorPolicy;
         _store = store;
         _securityOptions = securityOptions.Value;
         _triageTimeLimit = TimeSpan.FromSeconds(Math.Clamp(sentinelOptions.Value.TriageTimeoutSeconds, 1, 600));
@@ -667,13 +670,25 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 changes["classification"] = classification.ToString();
                 changes["verdict"] = current.Verdict.ToString();
                 changes["riskScore"] = current.RiskScore.ToString(CultureInfo.InvariantCulture);
+                var named = ResolveNamedIndicators(current, request.MaliciousIndicators);
+                if (named is { Count: > 0 })
+                {
+                    changes["maliciousIndicators"] = string.Join(' ', named.Select(i => i.Value));
+                    next = next.WithActivity(actor, $"Named {(named.Count == 1 ? "1 indicator" : $"{named.Count} indicators")} as malicious: {string.Join(", ", named.Select(i => i.DefangedValue))}");
+                }
+
                 return (next with
                 {
                     Status = CaseStatus.Closed,
 
                     // Closing it a second time replaces the decision without opening the case
                     FirstResolution = current.FirstResolution ?? current.Resolution,
-                    Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow) { Verdict = current.Verdict, RiskScore = current.RiskScore }
+                    Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow)
+                    {
+                        Verdict = current.Verdict,
+                        RiskScore = current.RiskScore,
+                        MaliciousIndicators = named?.Select(i => i.Value).ToList()
+                    }
                 }).WithActivity(actor, $"Closed as {classification}", comment);
             }
 
@@ -695,6 +710,21 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
             return comment is null ? next : next.WithActivity(actor, "Added a note", comment);
         }
+    }
+
+    /// <summary>A name that is not in the case would never be published, and nobody would notice.</summary>
+    private List<ExtractedIoc>? ResolveNamedIndicators(InvestigationCase investigationCase, IReadOnlyList<string>? named)
+    {
+        if (named is null)
+        {
+            return null;
+        }
+
+        var known = investigationCase.ExtractedIocs.DistinctBy(i => i.Value, IndicatorComparer.Instance).ToDictionary(i => i.Value, IndicatorComparer.Instance);
+        return named.Select(n => _iocExtractor.Refang(n.Trim())).Distinct(IndicatorComparer.Instance).Select(value =>
+            !known.TryGetValue(value, out var ioc) ? throw new ArgumentException($"'{CaseExplainer.Defang(value)}' is not an indicator of this case.")
+            : _indicatorPolicy.GetRefusal(ioc) is { } refusal ? throw new ArgumentException($"'{ioc.DefangedValue}' is never published: {refusal}.")
+            : ioc).ToList();
     }
 
     /// <summary>Returns the requested severity in its canonical spelling, or null when it is not being changed.</summary>
@@ -723,6 +753,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         if (request.Status != CaseStatus.Closed && request.Classification is not null)
         {
             throw new ArgumentException("A classification can only be set when closing a case.");
+        }
+
+        if (request.MaliciousIndicators is { } named && (request.Classification != CaseClassification.TruePositive || named.Count > IndicatorPolicy.MaxPublishedPerCase || named.Any(string.IsNullOrWhiteSpace)))
+        {
+            throw new ArgumentException($"'maliciousIndicators' has up to {IndicatorPolicy.MaxPublishedPerCase} indicators of the case, and only when it is closed as a TruePositive.");
         }
 
         if (request.AssignedTo is { } assignee && (assignee.Trim().Length > 254 || assignee.Any(char.IsControl)))

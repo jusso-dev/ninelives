@@ -16,7 +16,7 @@ public sealed class IndicatorPolicy(
     IOptions<SentinelOptions> sentinelOptions) : IIndicatorPolicy
 {
     // An attacker controls how many links an email contains, but not how many alerts that may cause.
-    private const int MaxPublishedPerCase = 50;
+    public const int MaxPublishedPerCase = 50;
 
     // Acting on a public resolver would affect name resolution for whole sites.
     private static readonly string[] PublicResolvers =
@@ -68,17 +68,26 @@ public sealed class IndicatorPolicy(
 
     public IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase)
     {
-        if (!investigationCase.AssertsMaliciousActivity)
+        if (investigationCase.Resolution is { Classification: CaseClassification.TruePositive, MaliciousIndicators: { } named })
         {
-            return [];
+            // Whoever has looked at the case knows more than the checks, in both directions. What is never published stays so.
+            var values = named.ToHashSet(IndicatorComparer.Instance);
+            return investigationCase.ExtractedIocs.Where(ioc => values.Contains(ioc.Value) && GetRefusal(ioc) is null).Take(MaxPublishedPerCase).ToList();
         }
 
+        return investigationCase.AssertsMaliciousActivity ? SelectByEvidence(investigationCase) : [];
+    }
+
+    public IReadOnlyList<ExtractedIoc> SelectByEvidence(InvestigationCase investigationCase)
+    {
         static bool IsBad(ThreatVerdict verdict) => verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious;
         static string? HostOf(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.SafeHost() : null;
 
         var evidence = new HashSet<string>(IndicatorComparer.Instance);
         evidence.UnionWith(investigationCase.PhishingInspections.Where(i => IsBad(i.Verdict)).Select(i => i.OriginalUrl));
-        evidence.UnionWith(investigationCase.ArtifactAnalyses.Where(a => IsBad(a.Verdict)).SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }));
+
+        // Nobody will see the same email file again, because each copy has its own headers
+        evidence.UnionWith(investigationCase.ArtifactAnalyses.Where(a => IsBad(a.Verdict) && a.Email is null).SelectMany(a => new[] { a.Sha256, a.Sha1, a.Md5 }));
         evidence.UnionWith(investigationCase.CyberbroReport?.EngineResults
             .Where(e => e.Verdict == ThreatVerdict.Malicious).Select(e => e.Indicator) ?? []);
 

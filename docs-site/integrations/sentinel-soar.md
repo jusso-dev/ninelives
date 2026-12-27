@@ -248,14 +248,16 @@ Logic Apps retries a call that times out. NineLives stores the case before it ru
 
 ### Which indicators are published
 
-A `Malicious` case, or a `Suspicious` one with a risk score of 60 or more, publishes indicators to Sentinel threat intelligence for 30 days. A phishing email also contains genuine links of the brand it imitates, so each indicator needs its own evidence:
+**When an analyst has closed the case as a true positive and named the malicious indicators, exactly these are published,** with a confidence of 95. When a script has named them, the confidence is the risk score of the case. What was published before and is not among them is deleted with the next write-back.
+
+Otherwise the checks decide. A `Malicious` case, or a `Suspicious` one with a risk score of 60 or more, publishes indicators to Sentinel threat intelligence for 30 days. A phishing email also contains genuine links of the brand it imitates, so each indicator needs its own evidence:
 
 | Indicator | Published when |
 | :--- | :--- |
 | URL | Its inspection was malicious or suspicious, or a Cyberbro engine calls it malicious |
 | Domain | It hosts a URL whose inspection was malicious and did not redirect to another site, or a Cyberbro engine calls it malicious |
 | IP address | A Cyberbro engine calls it malicious |
-| File hash | It belongs to a sample analysed as malicious or suspicious, or a Cyberbro engine calls it malicious |
+| File hash | It belongs to a file analysed as malicious or suspicious, or a Cyberbro engine calls it malicious. The hash of an email itself does not count, because each copy is different. |
 
 These are never published, whatever the evidence:
 

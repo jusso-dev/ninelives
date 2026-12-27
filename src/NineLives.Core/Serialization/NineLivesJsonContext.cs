@@ -60,6 +60,8 @@ namespace NineLives.Core.Serialization;
 [JsonSerializable(typeof(DefenderUnblockRequest))]
 [JsonSerializable(typeof(DefenderEmailRequest))]
 [JsonSerializable(typeof(DefenderBlockOptionsResponse))]
+[JsonSerializable(typeof(JudgedIndicators))]
+[JsonSerializable(typeof(BlockList))]
 [JsonSerializable(typeof(InspectUrlRequest))]
 [JsonSerializable(typeof(EnrichIocsRequest))]
 [JsonSerializable(typeof(AnalyzeSampleRequest))]

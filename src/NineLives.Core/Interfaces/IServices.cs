@@ -34,6 +34,9 @@ public interface IIndicatorPolicy
     /// </summary>
     IReadOnlyList<ExtractedIoc> SelectPublishable(InvestigationCase investigationCase);
 
+    /// <summary>Those that a check has found malicious themselves, whatever anybody has decided. A person starts with these.</summary>
+    IReadOnlyList<ExtractedIoc> SelectByEvidence(InvestigationCase investigationCase);
+
     /// <summary>True for the sites of the organisation and for the portal, which everybody there uses.</summary>
     bool IsProtectedHost(string host);
 }

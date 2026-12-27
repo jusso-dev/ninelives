@@ -34,6 +34,16 @@ public sealed record CaseResolution(
     public ThreatVerdict? Verdict { get; init; }
 
     public int? RiskScore { get; init; }
+
+    /// <summary>
+    /// The indicators that a person has named as malicious, when they closed the case as a true positive. These and no others
+    /// are published then. Null when nobody has said, and the evidence decides.
+    /// </summary>
+    public IReadOnlyList<string>? MaliciousIndicators { get; init; }
+
+    /// <summary>A script can close cases as well, but what it says is not the judgement of a person.</summary>
+    [JsonIgnore]
+    public bool IsByAPerson => !Automation.IsName(ClosedBy);
 }
 
 /// <summary>One entry in a case's timeline: a note, or a change with an optional explanation.</summary>
@@ -71,6 +81,12 @@ public sealed record UpdateCaseRequest(
 {
     /// <summary>True after somebody has answered whoever reported the email, and false to take that back.</summary>
     public bool? IsReporterAnswered { get; init; }
+
+    /// <summary>
+    /// Only when closing as a true positive: which indicators of the case are malicious. An empty list means none. Without it,
+    /// those with evidence of their own count.
+    /// </summary>
+    public IReadOnlyList<string>? MaliciousIndicators { get; init; }
 }
 
 /// <summary>Filters for the case queue. Null means any.</summary>

@@ -21,6 +21,8 @@ public static class NineLivesAuthKeys
     public const string Principal = "NineLives.AuthenticatedPrincipal";
     public const string ClientIp = "NineLives.ClientIp";
     public const string IsMonitoring = "NineLives.IsMonitoring";
+    public const string IsBlockListReader = "NineLives.IsBlockListReader";
+    public const string BlockListPath = "/api/v1/block-list";
     public const string ApiKeyHeaderName = "X-Api-Key";
 
     /// <summary>For whom a page was drawn, escaped like a part of an address.</summary>
@@ -151,6 +153,7 @@ public sealed class SlidingWindowRateLimiterMiddleware
         var partitionKey = principal is not null
             ? $"sub:{principal.Subject}"
             : context.Items.ContainsKey(NineLivesAuthKeys.IsMonitoring) ? "monitoring"
+            : context.Items.ContainsKey(NineLivesAuthKeys.IsBlockListReader) ? "block-list"
             : $"ip:{NetworkOf(context.GetClientIp())}";
 
         SweepStaleBucketsIfNeeded(now);
@@ -307,6 +310,12 @@ public sealed class NineLivesAuthMiddleware
         var opts = _options.Value;
         var clientIp = ResolveClientIp(context, opts.TrustedProxyCidrs);
         context.Items[NineLivesAuthKeys.ClientIp] = clientIp;
+        if (context.Request.Path == NineLivesAuthKeys.BlockListPath && IsBlockListToken(context.Request, opts.BlockListToken))
+        {
+            context.Items[NineLivesAuthKeys.IsBlockListReader] = true;
+            return _next(context);
+        }
+
         if (context.Request.Path == "/metrics" && IsMetricsToken(context.Request, opts.MetricsToken))
         {
             // It belongs to no person and gives no role, so it cannot do anything else
@@ -399,9 +408,26 @@ public sealed class NineLivesAuthMiddleware
     private static bool IsMetricsToken(HttpRequest request, string? expected)
     {
         var header = request.Headers.Authorization.ToString();
-        return !string.IsNullOrWhiteSpace(expected) && header.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
-            CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(header[BearerPrefix.Length..].Trim())), SHA256.HashData(Encoding.UTF8.GetBytes(expected.Trim())));
+        return header.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) && IsSecret(header[BearerPrefix.Length..].Trim(), expected);
     }
+
+    private static bool IsBlockListToken(HttpRequest request, string? expected)
+    {
+        const string basicPrefix = "Basic ";
+        var header = request.Headers.Authorization.ToString();
+        if (!header.StartsWith(basicPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return IsMetricsToken(request, expected);
+        }
+
+        var encoded = header[basicPrefix.Length..].Trim();
+        var decoded = new byte[encoded.Length];
+        return Convert.TryFromBase64String(encoded, decoded, out var length) && Encoding.UTF8.GetString(decoded, 0, length) is var pair && pair.IndexOf(':') is >= 0 and var colon &&
+            IsSecret(pair[(colon + 1)..], expected);
+    }
+
+    private static bool IsSecret(string given, string? expected) => !string.IsNullOrWhiteSpace(expected) &&
+        CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)), SHA256.HashData(Encoding.UTF8.GetBytes(expected.Trim())));
 
     private AuthenticatedPrincipal? ValidateActiveSession(string token)
     {

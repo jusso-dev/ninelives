@@ -105,6 +105,11 @@ public static class CaseReport
 
         Heading(page, "Conclusion of the analyst");
         page.Append("<p class=\"text\">").Append(Text(resolution.Comment)).Append("</p>\n");
+        if (resolution.MaliciousIndicators is { } named)
+        {
+            Paragraph(page, named.Count == 0 ? "None of the indicators was named as malicious." : $"Named as malicious: {string.Join(", ", named.Select(CaseExplainer.Defang))}.");
+        }
+
         if (resolution.Verdict is { } then && (then != c.Verdict || resolution.RiskScore != c.RiskScore))
         {
             Paragraph(page, $"The automated verdict was {then} at that time, with a risk of {resolution.RiskScore}. Evidence has been added since.");

@@ -28,6 +28,7 @@ services:
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
 | `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
 | `MetricsToken` | `""` | Opens `/metrics` and nothing else, as `Authorization: Bearer <token>`. An API key with `audit:read` works too, but it can also read every case. |
+| `BlockListToken` | `""` | Opens [`/api/v1/block-list`](/integrations/own-tools#a-list-for-the-firewall) and nothing else, as `Authorization: Bearer <token>`, or as the password of basic authentication with any name. |
 | `TrustedProxyCidrs` | `["127.0.0.1/32", "::1/128", "10.219.1.0/28"]` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP` (`TM-07`). A list of your own replaces this one. In Compose, `TRUSTED_PROXY` in `.env` [adds the network of a gateway](/architecture/overview#behind-a-gateway-or-load-balancer), here and in Caddy. |
 | `EnableDevBootstrapAuth` | `false` | Enables `/api/v1/auth/dev-login` and the Dev Bootstrap UI panel. **MUST be `false` in production.** |
 | `ApiKeys` | `[]` | Array of scoped automation API keys: `{ Name, Secret, Roles: ["SoarAutomation"] }`. |

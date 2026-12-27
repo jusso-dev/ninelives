@@ -34,6 +34,12 @@ public sealed class NineLivesSecurityOptions
 
     /// <summary>Opens <c>/metrics</c> and nothing else, unlike an API key, which can read every case. Empty means that there is none.</summary>
     public string MetricsToken { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Opens the block list and nothing else, for a firewall that fetches it: as a bearer token, or as the password of basic
+    /// authentication with any name, because many firewalls know nothing else.
+    /// </summary>
+    public string BlockListToken { get; set; } = string.Empty;
     public List<string> TrustedProxyCidrs { get; set; } = ["127.0.0.1/32", "::1/128", "10.219.1.0/28"];
 
     /// <summary>

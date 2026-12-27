@@ -67,6 +67,14 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **The Neko backend works.** Its proxy in front of Docker stopped at once, because it could not write its configuration, nobody was told the password that the browser asks for, and the link to look at was never opened. Now a chamber opens the link, and whoever opens the chamber is signed in. If you use another proxy than the Caddy of the Compose stack, it must separate chambers from the console, see TM-34 in the [threat model](docs/THREAT_MODEL.md).
 - A slow Kasm holds up only the launch that waits for it. Chambers that were started before you changed between Kasm and Neko can still be burned.
 
+### What becomes of a confirmed case
+
+- **Whoever closes a case as a true positive says which of its indicators are malicious.** Exports, Sentinel and the block list get exactly these. Before, only what a check had found bad was published, so a phishing page that was gone when NineLives looked was never heard of again.
+- **A [block list for firewalls and proxies](docs-site/integrations/own-tools.md#a-list-for-the-firewall)** has what people have confirmed in the last 30 days, as plain text with a token of its own (`SECURITY_BLOCK_LIST_TOKEN`). An indicator is gone from it as soon as the decision changes.
+- **What an analyst has not named is withdrawn from Sentinel** with the next write-back.
+- **The hash of a reported email is no longer published.** Each copy has another one, so it matched nothing.
+- **A new page, [Connect your own tools](docs-site/integrations/own-tools.md),** has tested recipes for alerts, mail gateways, ticket systems, firewalls and other SIEMs.
+
 ### Microsoft Sentinel and Outlook
 
 - **An alert without a link starts no browser.** The playbook for malware alerts opened an empty one, and the comment in Sentinel called it a detonation. The case says now that only the hash of the file is known, and the answer has the reason in `detonationError`.

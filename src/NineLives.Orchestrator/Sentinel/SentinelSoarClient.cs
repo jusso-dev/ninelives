@@ -17,6 +17,9 @@ namespace NineLives.Orchestrator.Sentinel;
 
 public sealed class SentinelSoarClient : ISentinelSoarClient
 {
+    /// <summary>The confidence of an indicator that a person has named, on the scale of STIX. No machine gets to it.</summary>
+    internal const int ConfirmedByAPerson = 95;
+
     private const string ArmResource = "https://management.azure.com/";
     private const string MonitorResource = "https://monitor.azure.com/";
     private const string SentinelApiVersion = "2024-03-01";
@@ -125,18 +128,20 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
 
             // 2. Push STIX 2.1 Threat Intelligence Indicators for Malicious or high-confidence Suspicious cases
             var alreadyPublished = investigationCase.SentinelSync?.CurrentIndicators(DateTimeOffset.UtcNow) ?? [];
-            var shouldPushTi = investigationCase.AssertsMaliciousActivity &&
-                               (investigationCase.Verdict == ThreatVerdict.Malicious || investigationCase.RiskScore >= 60);
+            var isNamed = investigationCase.Resolution is { Classification: CaseClassification.TruePositive, MaliciousIndicators: not null };
+            var publishable = _indicatorPolicy.SelectPublishable(investigationCase);
+            var shouldPushTi = isNamed || (investigationCase.AssertsMaliciousActivity &&
+                               (investigationCase.Verdict == ThreatVerdict.Malicious || investigationCase.RiskScore >= 60));
 
             if (shouldPushTi && investigationCase.ExtractedIocs.Count > 0)
             {
                 var tiEndpoint = $"{baseWorkspaceUrl}/threatIntelligence/main/createIndicator?api-version={SentinelApiVersion}";
                 var now = DateTimeOffset.UtcNow;
                 var validUntil = now + SentinelSyncState.IndicatorLifetime;
-                var confidence = Math.Clamp(investigationCase.RiskScore, 0, 100);
+                var confidence = isNamed && investigationCase.Resolution!.IsByAPerson ? ConfirmedByAPerson : Math.Clamp(investigationCase.RiskScore, 0, 100);
                 var threatTypes = BuildThreatTypes(investigationCase);
 
-                foreach (var ioc in _indicatorPolicy.SelectPublishable(investigationCase))
+                foreach (var ioc in publishable)
                 {
                     // The API creates a new indicator on each call, so a repeated write-back would duplicate them.
                     if (BuildStixPattern(ioc) is not { } stixPattern || alreadyPublished.Contains(stixPattern))
@@ -151,8 +156,9 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                         {
                             DisplayName = $"NineLives {ioc.Type}: {ioc.DefangedValue}",
                             Description =
-                                $"Automated SOAR indicator from NineLives case {investigationCase.CaseId} " +
-                                $"(Verdict: {investigationCase.Verdict}, RiskScore: {investigationCase.RiskScore}/100).",
+                                isNamed ? $"Named as malicious by {(investigationCase.Resolution!.IsByAPerson ? "an analyst" : "a script")} in NineLives case {investigationCase.CaseId}."
+                                    : $"Automated SOAR indicator from NineLives case {investigationCase.CaseId} " +
+                                      $"(Verdict: {investigationCase.Verdict}, RiskScore: {investigationCase.RiskScore}/100).",
                             Pattern = stixPattern,
                             PatternType = PatternTypeOf(stixPattern),
                             PatternVersion = "2.1",
@@ -208,12 +214,14 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             // 3. A mistake must not go on raising alerts until the indicators expire
             var unnamed = 0;
             var known = investigationCase.SentinelSync?.IndicatorNames ?? new Dictionary<string, string>();
-            if (investigationCase.IsFoundHarmless)
+            var wanted = isNamed ? publishable.Select(BuildStixPattern).OfType<string>().ToHashSet(StringComparer.Ordinal) : [];
+            var isDecided = isNamed || investigationCase.IsFoundHarmless;
+            if (isDecided)
             {
-                unnamed = alreadyPublished.Except(known.Values).Count();
+                unnamed = alreadyPublished.Except(known.Values).Except(wanted).Count();
             }
 
-            foreach (var name in investigationCase.IsFoundHarmless ? known.Keys : [])
+            foreach (var name in isDecided ? known.Where(k => !wanted.Contains(k.Value)).Select(k => k.Key) : [])
             {
                 using var request = new HttpRequestMessage(HttpMethod.Delete, $"{baseWorkspaceUrl}/threatIntelligence/main/indicators/{Uri.EscapeDataString(name)}?api-version={SentinelApiVersion}");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
@@ -237,7 +245,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
                 : $"Failed to post Sentinel incident comment; pushed {published.Count} STIX 2.1 indicator(s).";
             if (withdrawn.Count > 0)
             {
-                message += $" Withdrew {withdrawn.Count} indicator(s), because the case was found harmless.";
+                message += $" Withdrew {withdrawn.Count} indicator(s), because an analyst found {(withdrawn.Count == 1 ? "it" : "them")} harmless.";
             }
 
             if (unnamed > 0)

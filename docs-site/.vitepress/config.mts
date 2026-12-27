@@ -44,7 +44,8 @@ export default defineConfig({
           { text: 'Entra ID', link: '/integrations/saml-entra-id' },
           { text: 'Microsoft Sentinel', link: '/integrations/sentinel-soar' },
           { text: 'Microsoft Defender', link: '/integrations/defender' },
-          { text: 'Microsoft Teams', link: '/integrations/teams' }
+          { text: 'Microsoft Teams', link: '/integrations/teams' },
+          { text: 'Your own tools', link: '/integrations/own-tools' }
         ]
       },
       {
@@ -111,7 +112,8 @@ export default defineConfig({
           { text: 'Entra ID', link: '/integrations/saml-entra-id' },
           { text: 'Microsoft Sentinel', link: '/integrations/sentinel-soar' },
           { text: 'Microsoft Defender', link: '/integrations/defender' },
-          { text: 'Microsoft Teams', link: '/integrations/teams' }
+          { text: 'Microsoft Teams', link: '/integrations/teams' },
+          { text: 'Your own tools', link: '/integrations/own-tools' }
         ]
       },
       {

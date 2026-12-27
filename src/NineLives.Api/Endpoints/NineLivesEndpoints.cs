@@ -31,6 +31,7 @@ public static partial class NineLivesEndpoints
         MapSamlAndAuth(app);
         MapRbacEndpoints(app);
         MapCasesAndAnalysis(app);
+        MapBlockList(app);
         MapDetonationChambers(app);
         MapDefender(app);
         MapSentinelSoar(app);
