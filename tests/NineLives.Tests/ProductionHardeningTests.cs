@@ -780,6 +780,57 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.DoesNotContain(findings.Errors, e => e.Contains("REPLACE_WITH") || e.Contains("MDEy"));
     }
 
+    /// <summary>Each by itself, so that none of them can get lost behind another.</summary>
+    [Fact]
+    public void EachUnsafeSetting_IsNamedAtTheStart()
+    {
+        static ConfigurationFindings Only(Action<NineLivesSecurityOptions, Saml2Options, KasmOptions, SentinelOptions, NotificationOptions> change)
+        {
+            var (security, saml, kasm, sentinel, notifications) = (ProductionSecurity(), ProductionSaml(), ProductionKasm(), new SentinelOptions(), new NotificationOptions());
+            change(security, saml, kasm, sentinel, notifications);
+            return StartupConfigurationValidator.Validate(security, saml, kasm, sentinel, new DefenderOptions { ProtectedDomains = ["contoso.com"] }, notifications);
+        }
+
+        static void StopsTheStart(string reason, Action<NineLivesSecurityOptions, Saml2Options, KasmOptions, SentinelOptions, NotificationOptions> change)
+        {
+            Assert.Contains(reason, Assert.Single(Only(change).Errors), StringComparison.Ordinal);
+            Assert.Empty(Only(change).Warnings);
+        }
+
+        static void Warns(string reason, Action<NineLivesSecurityOptions, Saml2Options, KasmOptions, SentinelOptions, NotificationOptions> change)
+        {
+            Assert.Contains(reason, Assert.Single(Only(change).Warnings), StringComparison.Ordinal);
+            Assert.Empty(Only(change).Errors);
+        }
+
+        const string developmentKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+        const string template = "REPLACE_WITH_SOMETHING_RANDOM";
+        StopsTheStart("SessionEncryptionKeyBase64 is not set", (s, _, _, _, _) => s.SessionEncryptionKeyBase64 = " ");
+        StopsTheStart("anyone can forge sessions", (s, _, _, _, _) => s.SessionEncryptionKeyBase64 = developmentKey);
+        StopsTheStart("anyone can forge sessions", (s, _, _, _, _) => s.SessionEncryptionKeyBase64 = developmentKey.Insert(9, "\n "));
+        StopsTheStart("anyone can forge sessions", (s, _, _, _, _) => s.SessionEncryptionKeyBase64 = template);
+        StopsTheStart("lets anyone sign in as PlatformAdmin", (s, _, _, _, _) => s.EnableDevBootstrapAuth = true);
+        StopsTheStart("Security:MetricsToken still holds the published", (s, _, _, _, _) => s.MetricsToken = template);
+        StopsTheStart("Security:BlockListToken still holds the published", (s, _, _, _, _) => s.BlockListToken = template);
+        StopsTheStart("Security:ApiKeys 'soar' still holds the published", (s, _, _, _, _) => s.ApiKeys[0].Secret = template);
+        StopsTheStart("Sentinel:WebhookHmacSecret still holds the published", (_, _, _, s, _) => s.WebhookHmacSecret = template);
+
+        Warns("cookies can be sent over plain HTTP", (s, _, _, _, _) => (s.RequireHttpsCookies, s.SessionCookieName) = (false, "session"));
+        Warns("Security:BlockListToken is shorter than 24", (s, _, _, _, _) => s.BlockListToken = new string('x', 23));
+        Assert.Empty(Only((s, _, _, _, _) => s.BlockListToken = new string('x', 24)).Warnings);
+        Warns("can be replayed indefinitely", (_, _, _, s, _) => (s.WebhookHmacSecret, s.RequireWebhookTimestamp) = (new string('x', 40), false));
+        Warns("chambers cannot be launched", (_, _, k, _, _) => k.ApiKey = "");
+        Warns("chambers cannot be launched", (_, _, k, _, _) => k.ApiKeySecret = template);
+        Warns("so nobody can sign in to the console", (_, s, _, _, _) => s.Enabled = false);
+        Warns("the assertion issuer is not checked", (_, s, _, _, _) => s.IdpEntityId = "");
+        Warns("SAML sign-in will be rejected", (_, s, _, _, _) => s.IdpSigningCertificatesPem = [template]);
+        Warns("not tied to a request made by this service", (_, s, _, _, _) => s.AllowIdpInitiated = true);
+        Warns("an account that someone else chose", (_, s, _, _, _) => s.RequireSameBrowser = false);
+        Warns("is no https address", (_, _, _, s, n) => (s.PublicPortalBaseUrl, n.WebhookUrl) = ("https://soar.contoso.com", "http://flow.contoso.com/x"));
+        Warns("Office 365 connector", (_, _, _, s, n) => (s.PublicPortalBaseUrl, n.WebhookUrl) = ("https://soar.contoso.com", "https://contoso.webhook.office.com/x"));
+        Warns("messages to Teams lead nowhere", (_, _, _, s, n) => (s.PublicPortalBaseUrl, n.WebhookUrl) = ("https://soar.example.com", "https://flow.contoso.com/x"));
+    }
+
     [Fact]
     public void StartupValidation_WarnsWhenEveryIdentityProviderUserBecomesAdmin()
     {
