@@ -280,6 +280,7 @@ public sealed class CoreAnalysisTests
     [InlineData("2606:4700:4700::1111")]
     [InlineData("2a00:1450:4001:82b::200e")]
     [InlineData("64:ff9b::808:808")] // NAT64 around 8.8.8.8
+    [InlineData("::ffff:8.8.8.8")]
     [InlineData("8.8.8.8")]
     public void SsrfGuard_IsBlockedIpAddress_AllowsPublicRoutableIps(string ip)
     {
@@ -314,6 +315,39 @@ public sealed class CoreAnalysisTests
 
         Assert.False(result.IsAllowed);
         Assert.False(string.IsNullOrWhiteSpace(result.Reason));
+    }
+
+    /// <summary>These names have a meaning inside of a network, whatever address the name server gives for them at this moment.</summary>
+    [Theory]
+    [InlineData("http://metadata.google.internal/", "'metadata.google.internal' is blocked")]
+    [InlineData("http://METADATA.Internal./", "'metadata.internal' is blocked")]
+    [InlineData("http://nas.home.arpa/", "'nas.home.arpa' is blocked")]
+    [InlineData("http://printer.local/", "'printer.local' is blocked")]
+    [InlineData("http://a.localhost/", "'a.localhost' is blocked")]
+    [InlineData("http://server.localdomain/", "'server.localdomain' is blocked")]
+    [InlineData("http://docker-proxy/", "Single-label internal hostname 'docker-proxy'")]
+    [InlineData("http://internal.example.net/", null)]
+    [InlineData("http://mylocal/", "Single-label")]
+    [InlineData("http://notlocal.example.net/", null)]
+    [InlineData("http://two-addresses.example.net/", "resolved to blocked IP address '10.0.0.5'")]
+    [InlineData("http://nobody.example.net/", "does not resolve to an address")]
+    [InlineData("ftp://internal.example.net/", "Disallowed URL scheme 'ftp'")]
+    [InlineData("internal.example.net", "Invalid absolute URL")]
+    [InlineData(" ", "must not be empty")]
+    [InlineData("http://./", "")]
+    public async Task SsrfGuard_KnowsNamesThatOnlyMeanSomethingInside(string url, string? reason)
+    {
+        var guard = new SsrfGuard((host, _) => Task.FromResult<IPAddress[]>(host switch
+        {
+            "two-addresses.example.net" => [IPAddress.Parse("8.8.8.8"), IPAddress.Parse("10.0.0.5")],
+            "nobody.example.net" => [],
+            _ => [IPAddress.Parse("8.8.8.8")]
+        }));
+
+        var result = await guard.ValidateUrlAsync(url);
+
+        Assert.Equal((reason is null, reason is null), (result.IsAllowed, result.Reason is null));
+        Assert.Contains(reason ?? string.Empty, result.Reason ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Theory]
