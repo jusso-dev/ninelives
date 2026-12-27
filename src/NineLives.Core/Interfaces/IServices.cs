@@ -131,8 +131,8 @@ public interface IAuditAndCaseStore
     Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default);
 
     /// <summary>
-    /// Why the newest entries of the ledger seem to be missing, or null. The file for log collectors had more than the ledger
-    /// when NineLives started, which no check of the chain can notice.
+    /// Why the newest entries of the ledger seem to be missing, or the whole ledger seems to be another one, or null. The file
+    /// for log collectors did not fit when NineLives started, which no check of the chain can notice.
     /// </summary>
     string? MissingEntries { get; }
 

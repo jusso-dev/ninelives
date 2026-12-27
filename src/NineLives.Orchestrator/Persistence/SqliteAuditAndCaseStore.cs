@@ -72,7 +72,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private SqliteConnection? _keeperConnection;
     private volatile bool _initialized;
 
-    // The last entry the JSONL export holds, valid once the file has been read. Only one export runs at a time.
+    // The last entry the JSONL export holds, valid once the file has been read. Guarded by _exportLock.
+    private readonly SemaphoreSlim _exportLock = new(1, 1);
     private long? _exportedThrough;
     private bool _exportFileRead;
     private long? _ledgerEndAtStart;
@@ -2234,10 +2235,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             return;
         }
 
-        // Nobody can have added an entry yet, because this belongs to the start
         var newest = await GetAuditEntriesAsync(1, ct: ct).ConfigureAwait(false);
-        _ledgerEndAtStart = newest.Count > 0 ? newest[0].SequenceId : 0;
-        await TryExportAsync(_ledgerEndAtStart.Value, ct).ConfigureAwait(false);
+        var ledgerEnd = newest.Count > 0 ? newest[0].SequenceId : 0;
+        lock (_exportGate)
+        {
+            // Somebody who did not wait for the start can have added an entry already
+            _ledgerEndAtStart ??= ledgerEnd;
+        }
+
+        await TryExportAsync(ledgerEnd, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -2326,6 +2332,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             return;
         }
 
+        await _exportLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             var fullPath = Path.GetFullPath(exportPath);
@@ -2339,19 +2346,23 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             var isBehind = false;
             if (!_exportFileRead)
             {
-                (var lastInFile, endsMidLine) = ReadExportTail(fullPath);
+                (var last, endsMidLine) = ReadExportTail(fullPath);
 
                 // Without a file there is nothing to complete: it was rotated away, and a collector that has read it
-                // must not receive the whole ledger again. A file that is ahead was written before a restore. At the first
-                // look, only the entries from before the start can be in it.
+                // must not receive the whole ledger again. The hash of an entry covers all entries before it, so when the last
+                // one in the file is the same as in the ledger, everything before it is, too. Otherwise the file belongs to
+                // another ledger, for example from before a restore, and only gets the entries from the start on.
                 var ledgerEndAtStart = _ledgerEndAtStart ?? ledgerEnd;
-                if (_exportedThrough is null && lastInFile > ledgerEndAtStart)
+                var isSameLedger = last is not null && last.SequenceId <= (_exportedThrough is null ? ledgerEndAtStart : ledgerEnd)
+                    && await GetAuditEntriesAsync(1, last.SequenceId - 1, ct).ConfigureAwait(false) is [var same] && same.SequenceId == last.SequenceId && same.EntryHash == last.EntryHash;
+                if (_exportedThrough is null && last is not null && !isSameLedger)
                 {
-                    MissingEntries = $"The file for log collectors ends with entry {lastInFile}, but the ledger had only {ledgerEndAtStart} when NineLives started. Somebody has removed the newest entries, or put an older database in its place.";
+                    MissingEntries = last.SequenceId > ledgerEndAtStart
+                        ? $"The file for log collectors ends with entry {last.SequenceId}, but the ledger had only {ledgerEndAtStart} when NineLives started. Somebody has removed the newest entries, or put an older database in its place."
+                        : $"Entry {last.SequenceId} is another one in the file for log collectors than in the ledger. Somebody has written the ledger anew, or put another database in its place.";
                 }
 
-                var canBeInFile = _exportedThrough is null ? ledgerEndAtStart : ledgerEnd;
-                _exportedThrough = lastInFile <= canBeInFile ? lastInFile : _exportedThrough ?? ledgerEndAtStart;
+                _exportedThrough = isSameLedger ? last!.SequenceId : _exportedThrough ?? ledgerEndAtStart;
                 isBehind = _exportedThrough < ledgerEnd - 1;
             }
 
@@ -2412,10 +2423,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 exportPath,
                 ledgerEnd);
         }
+        finally
+        {
+            _exportLock.Release();
+        }
     }
 
     /// <summary>Finds the last entry in the export, and whether the file ends in the middle of a line.</summary>
-    private static (long? LastSequenceId, bool EndsMidLine) ReadExportTail(string path)
+    private static (AuditEntry? Last, bool EndsMidLine) ReadExportTail(string path)
     {
         if (new FileInfo(path) is not { Exists: true, Length: > 0 })
         {
@@ -2439,9 +2454,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             while (!rest.IsEmpty)
             {
                 var lineStart = rest.LastIndexOf((byte)'\n') + 1;
-                if (TryReadSequenceId(rest[lineStart..], out var sequenceId))
+                if (ReadEntry(rest[lineStart..]) is { } entry)
                 {
-                    return (sequenceId, endsMidLine);
+                    return (entry, endsMidLine);
                 }
 
                 rest = rest[..Math.Max(0, lineStart - 1)];
@@ -2454,20 +2469,18 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
-    private static bool TryReadSequenceId(ReadOnlySpan<byte> line, out long sequenceId)
+    private static AuditEntry? ReadEntry(ReadOnlySpan<byte> line)
     {
-        sequenceId = 0;
         try
         {
             var start = line.StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
-            sequenceId = JsonSerializer.Deserialize(line[start..], NineLivesJsonContext.Default.AuditEntry)?.SequenceId ?? 0;
+            return JsonSerializer.Deserialize(line[start..], NineLivesJsonContext.Default.AuditEntry) is { SequenceId: > 0 } entry ? entry : null;
         }
         catch (JsonException)
         {
             // Half a line, or something that is not an entry
+            return null;
         }
-
-        return sequenceId > 0;
     }
 
     /// <summary>SQLite needs memory that all its users share, which a drive of another computer does not have. The database gets damaged there sooner or later.</summary>
@@ -2513,6 +2526,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         _keeperConnection?.Dispose();
         _initLock.Dispose();
         _auditWriteLock.Dispose();
+        _exportLock.Dispose();
         _verificationLock.Dispose();
         _caseUpdateLock.Dispose();
     }
@@ -2527,6 +2541,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
         _initLock.Dispose();
         _auditWriteLock.Dispose();
+        _exportLock.Dispose();
         _verificationLock.Dispose();
         _caseUpdateLock.Dispose();
     }

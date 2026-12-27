@@ -36,8 +36,9 @@ Every entry has a number, the hash of the entry before it, and a hash of its own
 - NineLives checks new entries every five minutes and all of them every 15 minutes, also when nobody looks. What it finds goes into the log and into the ledger as `audit.chain.broken`, and `/readyz` answers `503`.
 - A ledger that is replaced while NineLives runs is reported until the next start, also when the new one has a valid chain.
 - **To remove the newest entries breaks no chain,** because the others still fit together. NineLives notices it at the next start when `audit.jsonl` next to the database has more entries than the ledger, and then writes `audit.chain.broken` into it. Somebody who shortens that file as well is only noticed by the copy in Sentinel.
+- **To write the whole ledger anew breaks no chain either.** At the start, NineLives compares the hash of the last entry in `audit.jsonl` with the ledger. It covers all entries before it, so one difference anywhere is enough. This helps when somebody could only change the database, and not when they could change that file as well.
 - Triggers in the database that could keep entries out of the ledger are reported as well.
-- In Sentinel, the rule for a broken chain compares each entry that arrives with the one before it. So it notices a ledger that was rewritten or replaced, which NineLives cannot notice after a restart.
+- In Sentinel, the rule for a broken chain compares each entry that arrives with the one before it. So it also notices a ledger that was rewritten or replaced together with `audit.jsonl`.
 
 ::: warning Somebody who can write to the database can compute a new chain
 The hashes need no secret, so the chain alone does not prove that the ledger is the original one. An administrator of the host can stop NineLives, replace the ledger, and compute every hash again. **Only a copy that they cannot change shows it:** [send the ledger to Sentinel](#continuous-shipping-to-microsoft-sentinel), or write down the number and the hash of the newest entry regularly. For the same reason, the chain does not cover the cases, only what the ledger says about them.

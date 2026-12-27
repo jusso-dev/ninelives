@@ -1035,8 +1035,10 @@ public sealed class OperationsTests : IDisposable
     }
 
     /// <summary>The first look at the file came late, and by then the ledger had more entries than the file.</summary>
-    [Fact]
-    public async Task AuditExport_OfARestoredDatabaseCouldNotBeReadAtTheStart_StillGetsEveryNewEntry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuditExport_OfARestoredDatabaseCouldNotBeOpenedAtTheStart_StillGetsEveryNewEntry(bool isReadable)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -1050,7 +1052,7 @@ public sealed class OperationsTests : IDisposable
         }
 
         var mode = File.GetUnixFileMode(export);
-        File.SetUnixFileMode(export, UnixFileMode.None);
+        File.SetUnixFileMode(export, isReadable ? UnixFileMode.UserRead : UnixFileMode.None);
         using var store = OpenStore(Database("older"), export);
         await store.InitializeAsync();
         await AppendAsync(store, 4);
@@ -1062,6 +1064,54 @@ public sealed class OperationsTests : IDisposable
 
         Assert.Equal([1, 2, 3, 1, 2, 3, 4, 5], ExportedSequence(export));
         Assert.NotNull(store.MissingEntries);
+    }
+
+    /// <summary>Whoever computes a new chain has a ledger without a mistake. The last line of the file still has the old hash.</summary>
+    [Fact]
+    public async Task LedgerThatWasWrittenAnew_IsNoticedAtTheNextStart()
+    {
+        var export = Path.Combine(_directory.FullName, "audit.jsonl");
+        using (var real = OpenStore(Database("real"), export))
+        {
+            await AppendAsync(real, 3);
+        }
+
+        using (var forged = OpenStore(Database("forged")))
+        {
+            await AppendAsync(forged, 5, "{\"note\":\"nothing happened\"}");
+        }
+
+        using (var store = OpenStore(Database("forged"), export))
+        {
+            await store.InitializeAsync();
+            Assert.True((await store.VerifyAuditChainAsync()).IsValid);
+            Assert.StartsWith("Entry 3 is another one", store.MissingEntries, StringComparison.Ordinal);
+            await AppendAsync(store, 1);
+        }
+
+        Assert.Equal([1, 2, 3, 6], ExportedSequence(export));
+
+        // The entry about it is in both by then
+        using (var store = OpenStore(Database("forged"), export))
+        {
+            await store.InitializeAsync();
+            Assert.Null(store.MissingEntries);
+        }
+    }
+
+    [Fact]
+    public async Task AuditExport_OfManyWhoDoNotWaitForTheStart_IsStillInOrder()
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            var export = Path.Combine(_directory.FullName, $"many-{round}.jsonl");
+            using (var store = OpenStore(Database($"many-{round}"), export))
+            {
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => AppendAsync(store, 2))));
+            }
+
+            Assert.Equal(Enumerable.Range(1, 16).Select(i => (long?)i), ExportedSequence(export));
+        }
     }
 
     [Fact]

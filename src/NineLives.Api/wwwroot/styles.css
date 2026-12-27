@@ -1816,7 +1816,7 @@ td {
   vertical-align: middle;
 }
 
-tbody tr:last-child td {
+tbody tr:last-child :is(td, .queue-title) {
   border-bottom: none;
 }
 
@@ -1856,7 +1856,14 @@ th {
   font-variant-numeric: tabular-nums;
 }
 
-#chambersBody [data-chamber] > td:first-child {
+@media (min-width: 78.01rem) {
+  #chambersBody [data-chamber] > td:first-child {
+    min-width: 15.5rem;
+  }
+}
+
+/* The number of a chamber is one word, but not the person who has started it */
+#chambersBody [data-chamber] > td:first-child > .mono {
   white-space: nowrap;
 }
 

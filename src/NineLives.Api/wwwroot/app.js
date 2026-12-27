@@ -295,11 +295,11 @@
     keepPlace();
   }
 
-  /** What led here can be gone with the workspace before. A screen reader then says the name of the new one. */
-  function keepPlace() {
+  /** What somebody has chosen can be gone afterwards. Whoever is somewhere else by then stays there. */
+  function keepPlace(fallbackId = "workspaceTitle") {
     window.setTimeout(() => {
       const focused = document.activeElement;
-      if (!focused || focused === document.body || !focused.checkVisibility()) el("workspaceTitle").focus({ preventScroll: true });
+      if (!focused || focused === document.body || !focused.checkVisibility()) el(fallbackId).focus({ preventScroll: true });
     }, 0);
   }
 
@@ -4783,9 +4783,13 @@
   }
 
   /** The line below a list is only read out when it changes. After a filter, silence could mean anything. */
+  const latestQuestion = {};
   async function sayResult(infoId, load, count, nothing) {
+    const question = latestQuestion[infoId] = {};
     const before = el(infoId).textContent;
     const isLoaded = await load();
+    // The next letter has asked again in the meantime
+    if (latestQuestion[infoId] !== question) return isLoaded;
     const now = el(infoId).textContent;
     if (isLoaded && (!count() || now === before)) announce(count() ? now : nothing);
     return isLoaded;
@@ -5231,7 +5235,7 @@
     rememberFilters();
     auditPageSize = AUDIT_PAGE_SIZE;
     await loadAudit();
-    el(actor ? "everyActorBtn" : "auditFilter").focus({ preventScroll: true });
+    keepPlace(actor ? "everyActorBtn" : "auditFilter");
   }
 
   function renderActorFilter() {

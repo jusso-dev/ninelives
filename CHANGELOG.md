@@ -99,7 +99,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 ### The console
 
 - **A quarantine asks first,** says how many chambers it locks and whose they are, and needs a reason. Before, one click on **Quarantine All Running** locked everybody out, and the ledger had a reason that nobody had given.
-- **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off. The table of permissions fits on a small laptop.
+- **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off. The table of permissions fits on a small laptop, and long names do not push anything out of view.
 - **Somebody tried out NineLives with the keyboard and what a screen reader says.** All of the daily work was possible, and ten things are better now: the warning about a chamber that ends is read out over an open case, buttons say which chamber or indicator they are about, a jump to another page says where it led, and a filter says what it found, also when that is nothing.
 - **Errors stand at their field,** and the keyboard goes on at the result, at the error or at the button that was pressed.
 - **The ledger says in words what happened,** with the exact name below for whoever writes a rule about it.
@@ -160,6 +160,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **An entry has all roles that a person had,** and not only the first one. What somebody did with administrator rights could look like the work of an analyst.
 - **A restore says which deleted cases are back,** because a person may have asked for the deletion, and whether the ledger of the backup fits the one that it replaces.
 - **Removed newest entries are noticed at the next start,** when `audit.jsonl` has more than the ledger. The documentation said that the chain shows this, which it cannot.
+- **A ledger that was written anew is noticed at the next start,** although its chain is valid, because the last entry in `audit.jsonl` has another hash.
 - **Each start records what is in force:** the version and commit, groups with their roles, API keys with their limits, and when cases are deleted.
 - **`SocViewer` can export the ledger.** It could read all of it before, without leaving an entry. Auditors do not need a role any more that can change cases.
 - **The table (CSV) has readable names** instead of `M\u00FCller`, and its file name leads to its entry in the ledger.

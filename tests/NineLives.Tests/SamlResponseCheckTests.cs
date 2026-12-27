@@ -80,7 +80,7 @@ public sealed class SamlResponseCheckTests
         ),
         ["no signature"] = ("are both unsigned", r => r.Assertion.Element(XmlDsigVerifier.DsNamespace + "Signature")!.Remove()),
         ["another name"] = ("digest verification failed", r => r.Assertion.Descendants(Saml + "NameID").Single().Value = "admin@contoso.example"),
-        ["a comment in the name"] = ("digest verification failed", r => r.Assertion.Descendants(Saml + "NameID").Single().ReplaceNodes("ana@contoso.example", new XElement("b"), ".evil.example")),
+        ["an element in the name"] = ("digest verification failed", r => r.Assertion.Descendants(Saml + "NameID").Single().ReplaceNodes("ana@contoso.example", new XElement("b"), ".evil.example")),
         ["signed by somebody else"] = ("failed against all pinned trusted IdP certificates", r => XmlDsigVerifier.SignElement(r.Assertion, Other)),
         ["an envelope for another address"] = ("Destination does not match", r => r.Root.SetAttributeValue("Destination", "https://another.example/saml/acs")),
         ["an envelope of another provider"] = ("Response Issuer 'https://other.example/' does not match", r => r.Root.Element(Saml + "Issuer")!.Value = "https://other.example/"),
@@ -181,6 +181,25 @@ public sealed class SamlResponseCheckTests
         late.Confirmation.SetAttributeValue("NotOnOrAfter", Time(20));
         XmlDsigVerifier.SignElement(late.Assertion, Trusted);
         AssertRefused(provider.ValidateSamlResponse(late.Encode()), "referenced by InResponseTo has expired");
+    }
+
+    /// <summary>
+    /// A comment is not covered by the signature. Other programs read a name only up to there, so that somebody who has the
+    /// account of the whole name could sign in as the person in front of the comment.
+    /// </summary>
+    [Fact]
+    public void CommentInTheName_DoesNotMakeItShorter()
+    {
+        var provider = Create();
+        var response = new Response(provider.CreateAuthnRequest().RequestId);
+        var name = response.Assertion.Descendants(Saml + "NameID").Single();
+        name.Value = "admin@contoso.example.guest.example";
+        XmlDsigVerifier.SignElement(response.Assertion, Trusted);
+        name.ReplaceNodes("admin@contoso.example", new XComment("x"), ".guest.example");
+
+        var result = provider.ValidateSamlResponse(response.Encode());
+
+        Assert.Equal((true, "admin@contoso.example.guest.example", "admin@contoso.example.guest.example"), (result.IsValid, result.NameId, result.Email));
     }
 
     [Fact]
