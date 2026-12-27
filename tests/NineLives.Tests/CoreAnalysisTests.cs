@@ -509,6 +509,50 @@ public sealed class CoreAnalysisTests
         var skippedResult = chain.VerifyChain([e1, e3]);
         Assert.False(skippedResult.IsValid);
         Assert.Equal(3, skippedResult.FirstBrokenSequenceId);
+
+        // Somebody who knows how a hash is made leaves only one trace each. Here an entry was taken out, and the next one fitted in.
+        void BreaksAt(long sequenceId, string reason, params AuditEntry[] entries)
+        {
+            var result = chain.VerifyChain(entries);
+            Assert.Equal((false, sequenceId), (result.IsValid, result.FirstBrokenSequenceId));
+            Assert.StartsWith(reason, result.FailureReason, StringComparison.Ordinal);
+        }
+
+        BreaksAt(3, "Sequence continuity broken: expected 2, found 3", e1, BuildEntry(3, e1.EntryHash, "{\"step\":3}"));
+        BreaksAt(1, "Sequence continuity broken: expected 2, found 1", e1, BuildEntry(1, e1.EntryHash, "{}"));
+        BreaksAt(2, "Sequence continuity broken: expected 1, found 2", BuildEntry(2, chain.GenesisHash, "{}"));
+
+        // An entry was changed with its own hash, so that only the next one still knows the old one
+        var forged = BuildEntry(2, e1.EntryHash, "{\"step\":\"nothing\"}");
+        BreaksAt(3, "PreviousHash continuity mismatch", e1, forged, e3);
+        BreaksAt(1, "PreviousHash continuity mismatch", BuildEntry(1, new string('f', 64), "{}"));
+        BreaksAt(2, "EntryHash integrity failure", e1, e2 with { Actor = "somebody.else@corp.local" });
+
+        // From a known position on
+        Assert.True(chain.VerifyChain([e3], new AuditChainPosition(2, e2.EntryHash)).IsValid);
+        Assert.False(chain.VerifyChain([e3], new AuditChainPosition(2, forged.EntryHash)).IsValid);
+        Assert.False(chain.VerifyChain([e3], new AuditChainPosition(1, e2.EntryHash)).IsValid);
+    }
+
+    /// <summary>Every field is part of the hash, and no two entries can have the same text by moving a letter over the border of a field.</summary>
+    [Fact]
+    public void EveryFieldOfAnEntry_IsPartOfItsHash()
+    {
+        var chain = new AuditHashChain();
+        var entry = new AuditEntry(1, "aud_1", new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero), "ana", "SocAnalyst", "SAML2", "203.0.113.7", "case.update", "Case", "CASE-1", "Success", "{}", chain.GenesisHash, "");
+        string HashOf(AuditEntry e) => chain.ComputeEntryHash(e.SequenceId, e.EntryId, e.TimestampUtc, e.Actor, e.ActorRole, e.AuthMethod, e.SourceIp, e.Action, e.ResourceType, e.ResourceId, e.Outcome, e.DetailsJson, e.PreviousHash);
+        entry = entry with { EntryHash = HashOf(entry) };
+        AuditEntry[] changed =
+        [
+            entry with { SequenceId = 2 }, entry with { EntryId = "aud_2" }, entry with { TimestampUtc = entry.TimestampUtc.AddTicks(1) }, entry with { Actor = "bob" }, entry with { ActorRole = "PlatformAdmin" },
+            entry with { AuthMethod = "ApiKey" }, entry with { SourceIp = "203.0.113.8" }, entry with { Action = "case.delete" }, entry with { ResourceType = "Chamber" }, entry with { ResourceId = "CASE-2" },
+            entry with { Outcome = "Denied" }, entry with { DetailsJson = "{ }" }, entry with { PreviousHash = new string('1', 64) }, entry with { EntryHash = "" }, entry with { EntryHash = entry.EntryHash[..63] },
+            entry with { Actor = "ana|SocAnalyst", ActorRole = "" }, entry with { Actor = "an", ActorRole = "a|SocAnalyst" }, entry with { Actor = "ana\\", ActorRole = "|SocAnalyst" }
+        ];
+
+        Assert.True(chain.IsUnchanged(entry));
+        Assert.True(chain.IsUnchanged(entry with { TimestampUtc = entry.TimestampUtc.ToOffset(TimeSpan.FromHours(11)) }));
+        Assert.All(changed, e => Assert.False(chain.IsUnchanged(e), e.ToString()));
     }
 
     [Fact]
