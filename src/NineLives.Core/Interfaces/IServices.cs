@@ -146,7 +146,8 @@ public interface IAuditAndCaseStore
     Task<InvestigationCase> CreateCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default);
 
     /// <summary>The case that this sender has created with its own name for it, if there is one.</summary>
-    Task<InvestigationCase?> FindByExternalIdAsync(string createdBy, string externalId, CancellationToken ct = default);
+    /// <param name="fileSha256">For an upload, the file. Whoever sends an email chooses its Message-ID, and must not get the verdict of another one with it.</param>
+    Task<InvestigationCase?> FindByExternalIdAsync(string createdBy, string externalId, string? fileSha256, CancellationToken ct = default);
     Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default);
 
     /// <summary>All cases that can have an active block of the indicator in Defender. Their blocks have to be looked at, because the case of letters is ignored here.</summary>
@@ -434,8 +435,8 @@ public interface IDetonationWorkflowService
     /// <summary>Checks and analyses an uploaded file. Nothing is stored, and the result does not hold the content.</summary>
     Task<AnalyzedSample> AnalyzeSampleAsync(AnalyzeSampleRequest request, CancellationToken ct = default);
 
-    /// <summary>What an earlier upload of this sender with the same external ID has led to, or null. Nothing is checked again.</summary>
-    Task<StaticArtifactAnalysisResult?> FindEarlierUploadAsync(string? externalId, string? caseId, AuthenticatedPrincipal principal, CancellationToken ct = default);
+    /// <summary>What an earlier upload of the same file by this sender with the same external ID has led to, or null. Nothing is checked again.</summary>
+    Task<StaticArtifactAnalysisResult?> FindEarlierUploadAsync(AnalyzeSampleRequest request, AuthenticatedPrincipal principal, CancellationToken ct = default);
 
     /// <summary>Looks up what the analysis found and adds it to the requested case, or to a new one.</summary>
     Task<StaticArtifactAnalysisResult> RecordSampleAsync(

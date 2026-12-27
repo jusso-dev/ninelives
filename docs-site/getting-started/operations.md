@@ -192,7 +192,7 @@ What was there before stays in the volume, with the time in its name: the databa
 
 Sessions that were ended since the backup stay ended. When NineLives cannot know them, because the replaced database is damaged or there was none, it says so. Then set a new `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`, after which everybody has to sign in again.
 
-**Cases that were deleted after the backup are back.** The command names them. When a person had asked for the deletion, delete them again. It also says when the ledger of the backup is not the beginning of the one that it replaces, which means that somebody has changed one of them.
+**Cases that were deleted after the backup are back.** The command names them. When a person had asked for the deletion, delete them again. It also says when the ledger of the backup is not the beginning of the one that it replaces, and whether an earlier restore can explain that. If not, somebody has changed one of them.
 
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
 

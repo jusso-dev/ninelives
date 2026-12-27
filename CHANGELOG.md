@@ -72,6 +72,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 - **Whoever closes a case as a true positive says which of its indicators are malicious.** Exports, Sentinel and the block list get exactly these. Before, only what a check had found bad was published, so a phishing page that was gone when NineLives looked was never heard of again.
 - **A [block list for firewalls and proxies](docs-site/integrations/own-tools.md#a-list-for-the-firewall)** has what people have confirmed in the last 30 days, as plain text with a token of its own (`SECURITY_BLOCK_LIST_TOKEN`). An indicator is gone from it as soon as the decision changes.
 - **What an analyst has not named is withdrawn from Sentinel** with the next write-back.
+- **A script cannot change the decision of a person any more:** to close such a case again or to reopen it is refused with `409`. Adding a file to a case with an API key needs `cases:update`.
 - **The hash of a reported email is no longer published.** Each copy has another one, so it matched nothing.
 - **A new page, [Connect your own tools](docs-site/integrations/own-tools.md),** has tested recipes for alerts, mail gateways, ticket systems, firewalls and other SIEMs.
 
@@ -181,7 +182,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 ### API
 
 - **An API key can be limited to single permissions,** such as only `artifacts:analyze` for a mail gateway. Whoever steals it can then read no case.
-- **A tool can name its cases with `externalId`,** and a repeated request gets the case that is there instead of a second one, also days later. The playbook for reported emails uses it, so an email whose answer was lost is one case. Deploy the playbook again after the update of NineLives, and not before it.
+- **A tool can name its cases with `externalId`,** and a repeated request gets the case that is there instead of a second one, also days later. For files, the file has to be the same, too. The playbook for reported emails uses it, so an email whose answer was lost is one case. Deploy the playbook again after the update of NineLives, and not before it.
 - **A script can read what has changed,** with `sort=changed` and `changedAfter` in `/cases/queue`, and misses nothing while people go on working. The [documented script](docs-site/reference/api.md#reading-the-queue-with-a-script) for new cases no longer skips one when a case is deleted.
 - **The answer to an upload has the `explanation` of the case:** the reasons in plain words, and what nobody has checked.
 - **The ledger says why an incident was refused:** a wrong secret, a wrong clock or a repeated request. A `401` tells an unknown key from a missing one.

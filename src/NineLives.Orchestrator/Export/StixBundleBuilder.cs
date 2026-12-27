@@ -23,7 +23,7 @@ public static class StixBundleBuilder
         var created = Timestamp(investigationCase.CreatedAtUtc);
         var modified = Timestamp(investigationCase.UpdatedAtUtc);
         var references = new List<string>();
-        var isNamed = investigationCase.Resolution is { Classification: CaseClassification.TruePositive, MaliciousIndicators: not null };
+        var isNamed = investigationCase.Resolution is { HasNamedIndicators: true };
 
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))

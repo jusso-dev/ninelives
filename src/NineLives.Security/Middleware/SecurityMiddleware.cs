@@ -141,7 +141,8 @@ public sealed class SlidingWindowRateLimiterMiddleware
         var principal = context.GetPrincipal();
 
         // A script with a wrong key must not make the reverse proxy believe that NineLives is down. Both answers are cheap.
-        if (principal is null && context.Request.Path.Value is "/healthz" or "/readyz")
+        // With a key it counts, or somebody could try keys here for ever.
+        if (principal is null && context.Request.Path.Value is "/healthz" or "/readyz" && !context.Request.Headers.ContainsKey(NineLivesAuthKeys.ApiKeyHeaderName) && !context.Request.Headers.ContainsKey("Authorization"))
         {
             await _next(context);
             return;

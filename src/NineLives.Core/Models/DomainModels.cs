@@ -597,7 +597,10 @@ public sealed record InvestigationCase(
 
     public int? ReopenCount { get; init; }
 
-    /// <summary>How the system that has sent the case names it. Unique for each sender.</summary>
+    /// <summary>The source of a case that began with a file or an email.</summary>
+    public const string UploadSource = "SampleUpload";
+
+    /// <summary>How the system that has sent the case names it. Unique for each sender, and for files together with the file.</summary>
     public string? ExternalId { get; init; }
 
     /// <summary>True when a request with the same <see cref="ExternalId"/> had created the case before. Only in the answer to it.</summary>
@@ -648,6 +651,17 @@ public sealed record InvestigationCase(
     {
         Chambers = Chambers.Select(c => c.WithoutAccessUrl()).ToList(),
         Explanation = CaseExplainer.Explain(this, DateTimeOffset.UtcNow)
+    };
+
+    /// <summary>
+    /// For somebody who may send or change a case, but not read any: what became of it, and nothing that others have added.
+    /// </summary>
+    public InvestigationCase OnlyOutcome() => new(
+        CaseId, Title, Source, null, null, null, null, null, Severity, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc, RiskScore, Verdict, string.Empty, [], [], [], null, [],
+        TriagedAtUtc: TriagedAtUtc)
+    {
+        ExternalId = ExternalId,
+        Existing = Existing
     };
 
     /// <summary>Adds a chamber, or replaces the earlier copy of the same chamber.</summary>

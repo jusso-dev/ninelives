@@ -720,6 +720,46 @@ public sealed class OperationsTests : IDisposable
         Assert.DoesNotContain("differs", entry.DetailsJson, StringComparison.Ordinal);
     }
 
+    /// <summary>After a restore, numbers are used twice. A deletion with a low number must not be overlooked, and nobody has changed anything.</summary>
+    [Fact]
+    public async Task SecondRestore_StillNamesDeletedCasesAndDoesNotSpeakOfAChange()
+    {
+        var (live, early, late) = (Database("twice"), Database("twice-early"), Database("twice-late"));
+        var said = new StringWriter();
+        var before = Console.Error;
+        using (UseLiveDatabase(live))
+        {
+            using (var store = OpenStore(live))
+            {
+                await store.SaveCaseAsync(NewCase("CASE-ERASED") with { Status = CaseStatus.Closed });
+                await AppendAsync(store, 2);
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(early));
+                await AppendAsync(store, 10);
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(late));
+            }
+
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(early));
+            using (var store = OpenStore(live))
+            {
+                Assert.True(await store.DeleteCaseAsync("CASE-ERASED", "Erasure request", new AuditActor("ana@corp.local", "PlatformAdmin", "SAML2", "203.0.113.7")));
+            }
+
+            Console.SetError(said);
+            try
+            {
+                Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(late));
+            }
+            finally
+            {
+                Console.SetError(before);
+            }
+        }
+
+        Assert.Contains("is back now: CASE-ERASED", said.ToString(), StringComparison.Ordinal);
+        Assert.Contains("One of them has a restore in this part", said.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("was changed", said.ToString(), StringComparison.Ordinal);
+    }
+
     /// <summary>The newest entries are the easiest to remove: the chain of the others stays valid. Only the file next to it knows better.</summary>
     [Fact]
     public async Task NewestEntriesThatWereRemoved_AreNoticedAtTheNextStart()

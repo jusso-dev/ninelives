@@ -36,10 +36,17 @@ public sealed record CaseResolution(
     public int? RiskScore { get; init; }
 
     /// <summary>
-    /// The indicators that a person has named as malicious, when they closed the case as a true positive. These and no others
-    /// are published then. Null when nobody has said, and the evidence decides.
+    /// The indicators that are published for a true positive, and no others: those that somebody has named when they closed the
+    /// case, or those that the checks had found by then. Evidence that comes later must not get in under their decision.
+    /// Null for cases that were closed before this was recorded, and for every other classification.
     /// </summary>
     public IReadOnlyList<string>? MaliciousIndicators { get; init; }
+
+    /// <summary>True when nobody has named the indicators, so that they are what the checks had found.</summary>
+    public bool? AreIndicatorsFromChecks { get; init; }
+
+    [JsonIgnore]
+    public bool HasNamedIndicators => Classification == CaseClassification.TruePositive && MaliciousIndicators is not null && AreIndicatorsFromChecks is not true;
 
     /// <summary>A script can close cases as well, but what it says is not the judgement of a person.</summary>
     [JsonIgnore]

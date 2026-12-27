@@ -48,7 +48,7 @@ public sealed class IndicatorPolicy(
                 // A specific page on a shared platform is precise enough to act on; its root is not.
                 return IsProtectedHost(uri.SafeHost()) ? ownDomain
                     : IsInternal(uri.SafeHost()) ? internalName
-                    : WellKnownDomains.IsUsedByMany(uri.SafeHost()) && uri.AbsolutePath.Length <= 1 ? sharedPlatform
+                    : WellKnownDomains.IsUsedByMany(uri.SafeHost()) && uri.AbsolutePath.Trim('/', '*').Length == 0 ? sharedPlatform
                     : null;
 
             case IocType.Email:

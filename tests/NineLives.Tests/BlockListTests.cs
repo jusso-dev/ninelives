@@ -111,6 +111,68 @@ public sealed class BlockListTests
         }
     }
 
+    /// <summary>Evidence that somebody adds later was not in front of the person who has decided.</summary>
+    [Fact]
+    public async Task EvidenceThatComesAfterTheDecision_IsNotOnTheList()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory);
+        using var script = factory.CreateClient();
+        script.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var id = await CreateAsync(analyst, Lure);
+        using var closed = await CloseAsync(analyst, id, CaseClassification.TruePositive, null);
+        var before = (await closed.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.Resolution!;
+
+        var harmful = "From: \"PayPal\" <a@example.com>\r\nReply-To: b@garden-club.invalid\r\nSubject: Limited\r\nAuthentication-Results: mx.example.com; spf=fail smtp.mailfrom=paypal.com; dmarc=fail header.from=paypal.com\r\nContent-Type: text/html\r\n\r\n<a href=\"https://paypal-login.garden-club.org/a\">https://www.paypal.com/</a>";
+        using var added = await script.PostAsync($"/api/v1/artifacts/analyze?caseId={id}&runPhishingInspection=false", new ByteArrayContent(Encoding.UTF8.GetBytes(harmful)) { Headers = { ContentType = new("message/rfc822") } });
+        using var limited = factory.CreateClient();
+        limited.DefaultRequestHeaders.Add("X-Api-Key", $"{ApiKey}-2");
+        using var refused = await limited.PostAsync($"/api/v1/artifacts/analyze?caseId={id}", new ByteArrayContent(Encoding.UTF8.GetBytes(harmful)) { Headers = { ContentType = new("message/rfc822") } });
+
+        Assert.Equal((0, true), (before.MaliciousIndicators!.Count, before.AreIndicatorsFromChecks));
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Empty((await analyst.GetFromJsonAsync("/api/v1/block-list", NineLivesJsonContext.Default.BlockList))!.Indicators);
+    }
+
+    /// <summary>A key could otherwise take any site off the list without anybody noticing.</summary>
+    [Fact]
+    public async Task DecisionOfAPerson_IsNotChangedByAScript()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory);
+        using var script = factory.CreateClient();
+        script.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var id = await CreateAsync(analyst, Lure);
+        using var closed = await CloseAsync(analyst, id, CaseClassification.TruePositive, [Lure]);
+
+        using var again = await CloseAsync(script, id, CaseClassification.TruePositive, null);
+        using var reopened = await script.PatchAsJsonAsync($"/api/v1/cases/{id}", new UpdateCaseRequest(CaseStatus.InProgress), NineLivesJsonContext.Default.UpdateCaseRequest);
+        using var noted = await script.PatchAsJsonAsync($"/api/v1/cases/{id}", new UpdateCaseRequest(Comment: "The ticket is closed"), NineLivesJsonContext.Default.UpdateCaseRequest);
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict, HttpStatusCode.Conflict, HttpStatusCode.OK], new[] { closed, again, reopened, noted }.Select(r => r.StatusCode));
+        Assert.Contains("a script cannot change the decision of a person", (await again.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Message, StringComparison.Ordinal);
+        Assert.Equal(Lure, Assert.Single((await analyst.GetFromJsonAsync("/api/v1/block-list", NineLivesJsonContext.Default.BlockList))!.Indicators).Value);
+    }
+
+    /// <summary>What a proxy never sees cannot match, and has the address of the victim. A star means "anything" to a firewall.</summary>
+    [Fact]
+    public async Task Links_AreListedAsAFirewallSeesThem()
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory);
+        string[] links = ["https://a.garden-club.org/x#ana@contoso.com", "https://bank.example.org@b.garden-club.org/login", "https://c.garden-club.org", "https://d.garden-club.org/*"];
+        var id = await CreateAsync(analyst, string.Join('\n', links));
+        var stored = (await analyst.GetFromJsonAsync($"/api/v1/cases/{id}", NineLivesJsonContext.Default.InvestigationCase))!.ExtractedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value).ToList();
+        using var closed = await CloseAsync(analyst, id, CaseClassification.TruePositive, stored);
+
+        var list = await analyst.GetStringAsync("/api/v1/block-list?type=url&format=text&scheme=false");
+
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        Assert.Equal(4, stored.Count);
+        Assert.Equal(["a.garden-club.org/x", "b.garden-club.org/login", "c.garden-club.org/"], list.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order());
+    }
+
     /// <summary>With a stolen key, somebody could otherwise have any site blocked for everybody.</summary>
     [Fact]
     public async Task DecisionOfAScript_IsNotOnTheList()
@@ -160,7 +222,11 @@ public sealed class BlockListTests
                 ["Security:BlockListToken"] = Token,
                 ["Security:ApiKeys:0:Name"] = "soar",
                 ["Security:ApiKeys:0:Secret"] = ApiKey,
-                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.SoarAutomation,
+                ["Security:ApiKeys:1:Name"] = "gateway",
+                ["Security:ApiKeys:1:Secret"] = $"{ApiKey}-2",
+                ["Security:ApiKeys:1:Roles:0"] = NineLivesRoles.SoarAutomation,
+                ["Security:ApiKeys:1:Permissions:0"] = "artifacts:analyze"
             }));
         }
     }

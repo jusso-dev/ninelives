@@ -61,14 +61,17 @@ public static partial class NineLivesEndpoints
             {
                 // Read again, because somebody can have opened the case in the meantime. With a stolen API key, somebody could close
                 // a case about any site, and a firewall would block it for everybody. So only decisions of people count.
-                if (entries.Count >= MaxBlockList || await store.GetCaseAsync(summary.CaseId, ct) is not { Resolution: { Classification: CaseClassification.TruePositive, IsByAPerson: true } resolution } found)
+                if (entries.Count >= MaxBlockList || await store.GetCaseAsync(summary.CaseId, ct) is not { Resolution: { Classification: CaseClassification.TruePositive, IsByAPerson: true, MaliciousIndicators: not null } resolution } found)
                 {
                     continue;
                 }
 
                 foreach (var ioc in policy.SelectPublishable(found).Where(i => wanted is null || i.Type == wanted))
                 {
-                    entries.TryAdd(ioc.Value, new BlockListEntry(ioc.Type, ioc.Value, found.CaseId, resolution.ClosedAtUtc));
+                    if ((ioc.Type == IocType.Url ? AsRequested(ioc.Value) : ioc.Value) is { } value)
+                    {
+                        entries.TryAdd(value, new BlockListEntry(ioc.Type, value, found.CaseId, resolution.ClosedAtUtc));
+                    }
                 }
             }
 
@@ -77,6 +80,28 @@ public static partial class NineLivesEndpoints
             return !isText ? Results.Ok(new BlockList(list, days ?? usual))
                 : Results.Text(string.Concat(list.Select(e => $"{(scheme is false ? WithoutScheme(e.Value) : e.Value)}\n")), "text/plain; charset=utf-8");
         });
+    }
+
+    /// <summary>
+    /// The link as a proxy or firewall sees it: without a user name, and without what follows a "#", which no browser sends and
+    /// which often has the address of the victim. Null for one with a character that a firewall takes for "anything".
+    /// </summary>
+    private static string? AsRequested(string link)
+    {
+        var scheme = link.IndexOf("://", StringComparison.Ordinal);
+        if (scheme <= 0 || link.AsSpan().IndexOfAny('*', '^') >= 0)
+        {
+            return null;
+        }
+
+        var start = scheme + 3;
+        link = link.IndexOf('#') is >= 0 and var fragment ? link[..fragment] : link;
+        var end = link.AsSpan(start).IndexOfAny('/', '?', '\\') is >= 0 and var length ? start + length : link.Length;
+        var user = link.LastIndexOf('@', end - 1, end - start);
+        link = user >= 0 ? string.Concat(link.AsSpan(0, start), link.AsSpan(user + 1)) : link;
+
+        // Without the slash, some firewalls also match names that only begin like this one
+        return link.AsSpan(start).IndexOfAny('/', '?') < 0 ? $"{link}/" : link;
     }
 
     private static string WithoutScheme(string link) => link.IndexOf("://", StringComparison.Ordinal) is > 0 and var at ? link[(at + 3)..] : link;

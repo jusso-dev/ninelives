@@ -378,7 +378,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var updated = await workflow.UpdateCaseAsync(caseId, request, principal!, http.GetClientIp(), ct);
-                return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(AnswerFor(updated, principal!));
             }
             catch (ArgumentException ex)
             {
@@ -487,7 +487,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
-                return created.Existing is true ? Results.Ok(created.ForAnswer()) : Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
+                return created.Existing is true ? Results.Ok(AnswerFor(created, principal!)) : Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
             }
             catch (ArgumentException ex)
             {
@@ -594,13 +594,20 @@ public static partial class NineLivesEndpoints
             {
                 var (sample, earlier) = await ReadAndAnalyzeSampleAsync(http, principal!, workflow, json.Value, ct);
                 RequestBodyLimitMiddleware.Release(http); // Lookups can take a minute and no longer need the content
+                var mayRead = principal!.HasPermission(NineLivesPermissions.CasesRead);
                 if (earlier is not null)
                 {
-                    return Results.Ok(earlier);
+                    return Results.Ok(mayRead ? earlier : earlier with { Explanation = null });
                 }
 
-                var result = await workflow.RecordSampleAsync(sample!, principal!, http.GetClientIp(), ct);
-                return Results.Ok(result);
+                // This adds evidence to the work of somebody else, like a link that is inspected for a case
+                if (!string.IsNullOrWhiteSpace(sample!.CaseId) && RequirePermission(http, out _, out var notAllowed, NineLivesPermissions.CasesUpdate))
+                {
+                    return notAllowed!;
+                }
+
+                var result = await workflow.RecordSampleAsync(sample, principal!, http.GetClientIp(), ct);
+                return Results.Ok(mayRead || string.IsNullOrWhiteSpace(sample.CaseId) ? result : result with { Explanation = null });
             }
             catch (SampleTooLargeException ex)
             {
@@ -620,6 +627,9 @@ public static partial class NineLivesEndpoints
             }
         }).WithMetadata(new KnownParameters("fileName", "caseId", "externalId", "runCyberbroHashLookup", "runPhishingInspection"));
     }
+
+    private static InvestigationCase AnswerFor(InvestigationCase investigationCase, AuthenticatedPrincipal principal) =>
+        principal.HasPermission(NineLivesPermissions.CasesRead) ? investigationCase.ForAnswer() : investigationCase.OnlyOutcome();
 
     private const int MaxSameEmail = 200;
 
@@ -709,7 +719,7 @@ public static partial class NineLivesEndpoints
         CancellationToken ct)
     {
         async Task<(AnalyzedSample?, StaticArtifactAnalysisResult?)> AnalyzeOnceAsync(AnalyzeSampleRequest request) =>
-            await workflow.FindEarlierUploadAsync(request.ExternalId, request.CaseId, principal, ct) is { } earlier ? (null, earlier) : (await workflow.AnalyzeSampleAsync(request, ct), null);
+            await workflow.FindEarlierUploadAsync(request, principal, ct) is { } earlier ? (null, earlier) : (await workflow.AnalyzeSampleAsync(request, ct), null);
 
         // Logic Apps can send an email on with the type with which it has received it, whatever the playbook says
         if (MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var type) &&

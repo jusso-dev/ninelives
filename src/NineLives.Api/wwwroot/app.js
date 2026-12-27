@@ -1130,7 +1130,7 @@
   function buildCaseWorkSections(caseData) {
     const sections = [];
     if (caseData.resolution) {
-      const { classification, comment, closedBy, closedAtUtc, verdict, riskScore, maliciousIndicators: named } = caseData.resolution;
+      const { classification, comment, closedBy, closedAtUtc, verdict, riskScore, maliciousIndicators: named, areIndicatorsFromChecks: byChecks } = caseData.resolution;
       const section = createDrawerSection("Resolution", "caseResolutionHeading");
       section.dataset.testid = "case-resolution";
       section.append(
@@ -1139,12 +1139,12 @@
         createParagraph(`${closedBy}, ${formatUtcTimestamp(closedAtUtc)}`, "cell-sub")
       );
       if (named) {
-        const heading = Object.assign(document.createElement("h4"), { className: "drawer-subheading", textContent: "Malicious" });
+        const heading = Object.assign(document.createElement("h4"), { className: "drawer-subheading", textContent: byChecks ? "Malicious, as the checks have found" : "Malicious" });
         const list = document.createElement("ul");
         list.className = "finding-list";
         list.dataset.testid = "named-indicators";
         list.append(...named.map((value) => Object.assign(document.createElement("li"), { className: "mono", textContent: defang(value) })));
-        section.append(...(named.length ? [heading, list] : [createParagraph("None of the indicators was named as malicious.", "cell-sub")]));
+        section.append(...(named.length ? [heading, list] : [createParagraph(byChecks ? "The checks have found no malicious indicator, and nobody has named one." : "None of the indicators was named as malicious.", "cell-sub")]));
       }
       if (verdict && (verdict !== caseData.verdict || riskScore !== caseData.riskScore)) {
         section.append(createParagraph(`The verdict was ${verdict} then, with a risk of ${riskScore}. Evidence has been added since.`, "response-notice response-notice-warn"));
@@ -1330,11 +1330,12 @@
     refreshNote();
 
     const same = buildSameEmailChoice(caseData);
-    const bad = buildMaliciousChoice(caseData, classification);
+    const submit = createButton("Close Case", "btn-primary", null, "case-close-confirm-btn");
+    // Whoever closes it before the question is there would not know that there was one
+    const bad = buildMaliciousChoice(caseData, classification, (isBusy) => { submit.disabled = isBusy; });
     const errorText = createErrorText();
     const bar = document.createElement("div");
     bar.className = "btn-group";
-    const submit = createButton("Close Case", "btn-primary", null, "case-close-confirm-btn");
     bar.append(submit, createButton("Cancel", "btn-secondary", cancel));
     form.append(
       buildEarlierOutcomes(caseData),
@@ -1377,7 +1378,7 @@
    * Which indicators other systems hear of. An email that imitates a brand has its genuine links as well, and only a person can
    * tell them apart when nothing answered the checks.
    */
-  function buildMaliciousChoice(caseData, classification) {
+  function buildMaliciousChoice(caseData, classification, onBusy) {
     const shown = 8;
     const key = `${draftPrefix()}${caseData.caseId}:malicious`;
     const section = document.createElement("fieldset");
@@ -1392,12 +1393,15 @@
       const legend = Object.assign(document.createElement("legend"), { className: "field-label", textContent: "Which of these are malicious?" });
       section.replaceChildren(legend, createParagraph("Loading the indicators…", "cell-sub"));
       let answer;
+      onBusy(true);
       try {
         answer = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/indicators`);
       } catch {
         isLoaded = false;
-        section.replaceChildren(legend, createParagraph("The indicators could not be loaded. Those with evidence of their own are published.", "cell-sub"));
+        section.replaceChildren(legend, createParagraph("The indicators could not be loaded. Those that a check found malicious are published.", "cell-sub"));
         return;
+      } finally {
+        onBusy(false);
       }
       const order = (i) => INDICATOR_ORDER.indexOf(i.type) * 10 + (i.hasEvidence ? 0 : 1);
       const files = (caseData.artifactAnalyses || []).map((file) => ({ file, hashes: [file.sha256, file.sha1, file.md5].filter(Boolean).map((hash) => hash.toLowerCase()) }));
@@ -3637,7 +3641,8 @@
           method: "POST",
           ...(body ? { body: JSON.stringify(body()) } : {})
         });
-        chamberQuestion = null;
+        // Somebody can already be typing a reason for another one
+        if (chamberQuestion?.id === ch.chamberId) chamberQuestion = null;
         showToast(...done(result));
         await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
       } catch (err) {
@@ -3749,7 +3754,7 @@
     form.className = "quarantine-form";
     form.dataset.testid = "quarantine-form";
     const text = createParagraph(question, "");
-    text.id = "quarantineQuestion";
+    text.id = `quarantineQuestion${++fieldErrors}`;
     const input = Object.assign(document.createElement("input"), { type: "text", name: "reason", required: true, maxLength: 500, autocomplete: "off", value: reason });
     input.dataset.testid = "quarantine-reason-input";
     input.setAttribute("aria-describedby", text.id);
@@ -3761,7 +3766,9 @@
     form.append(text, createField("Reason", input), actions);
     form.addEventListener("submit", (evt) => {
       evt.preventDefault();
-      onConfirm(confirm);
+      if (input.value.trim()) return onConfirm(confirm);
+      showFieldError(input, "Fill in this field.");
+      return input.focus();
     });
     return form;
   }
@@ -3802,7 +3809,7 @@
     const hadFocus = old?.contains(document.activeElement);
     const form = createQuarantineForm(question, `Quarantine ${pluralise(running.length, "Chamber")}`, old?.reason.value || "", {
       onInput: () => {},
-      onConfirm: (button) => quarantineAll(button, form.reason.value.trim()),
+      onConfirm: (button) => quarantineAll(button, form.reason.value.trim(), running.map((ch) => ch.chamberId)),
       onCancel: () => {
         isAskingForAll = false;
         renderQuarantineAll();
@@ -5324,7 +5331,7 @@
     body.replaceChildren();
     for (const key of keys) {
       const tr = body.insertRow();
-      for (const text of [key.name, key.roles.join(", ") || "–", key.limitedTo.join(", ") || "Nothing", key.lastUsedUtc ? formatMinute(key.lastUsedUtc).replace(" UTC", "") : "Not since the last start"]) {
+      for (const text of [key.name, key.roles.join(", ") || "–", key.limitedTo.join(", ") || "Not limited", key.lastUsedUtc ? formatMinute(key.lastUsedUtc).replace(" UTC", "") : "Not since the last start"]) {
         tr.insertCell().textContent = text;
       }
     }
@@ -6080,15 +6087,16 @@
     return el("quarantineAllWrap").querySelector("input").focus();
   });
 
-  async function quarantineAll(button, reason) {
+  /** Those that the question was about. Whoever has started another one since then is asked about first. */
+  async function quarantineAll(button, reason, asked) {
     if (button.getAttribute("aria-disabled") === "true") return;
     button.setAttribute("aria-disabled", "true");
     try {
       // Without a new list, the known ones are better than none
       const isCurrent = await loadChambers();
-      const running = cachedChambers.filter((c) => c.status === "Running");
+      const running = cachedChambers.filter((c) => c.status === "Running" && asked.includes(c.chamberId));
       if (!running.length) {
-        showToast("No chamber is running any more.", "info");
+        showToast("None of these chambers is running any more.", "info");
         return;
       }
 
@@ -6108,10 +6116,13 @@
       if (failed.length) message += ` Not quarantined: ${failed.join(", ")}.`;
       if (warned) message += ` ${warned} may still be running, see the table.`;
       if (!isCurrent) message += " The list could not be refreshed, so there may be others.";
-      showToast(message, failed.length || warned || !isCurrent ? "danger" : "warn");
-      isAskingForAll = false;
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
-      el("workspaceTitle").focus({ preventScroll: true });
+      const later = cachedChambers.filter((c) => c.status === "Running" && !asked.includes(c.chamberId)).length;
+      if (later) message += ` ${later === 1 ? "Another one was" : `${later} others were`} started in the meantime.`;
+      showToast(message, failed.length || warned || !isCurrent ? "danger" : "warn");
+      isAskingForAll = later > 0;
+      renderQuarantineAll();
+      (later ? el("quarantineAllWrap").querySelector("input") : el("workspaceTitle")).focus({ preventScroll: true });
     } finally {
       button.removeAttribute("aria-disabled");
       updateQuarantineControls();

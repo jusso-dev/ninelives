@@ -68,11 +68,13 @@ curl -fsS -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
         '{comment: $text, assignedTo: "ana@contoso.com", expectedActivityCount: $seen}')" | jq '{caseId, assignedTo}'
 ```
 
+A case that a person has closed stays as they have closed it: a script gets `409` when it tries to close it again or to reopen it, and can add a note.
+
 Your own change comes back in the next round as well. Compare before you write, or the two systems answer each other for ever.
 
 ## A list for the firewall
 
-When analysts close a case as a true positive, they say [which of its indicators are malicious](/actions/investigation-cases#work-on-it). NineLives offers these as a list that a firewall or a proxy fetches by itself. An indicator stays on it for 30 days after the decision, and is gone as soon as somebody opens the case again or finds it harmless. Your own domains, shared platforms and internal addresses never get onto it, and neither does anything from a case that a script has closed.
+When analysts close a case as a true positive, they say [which of its indicators are malicious](/actions/investigation-cases#work-on-it). NineLives offers these as a list that a firewall or a proxy fetches by itself. An indicator stays on it for 30 days after the decision, and is gone as soon as somebody opens the case again or finds it harmless. Your own domains, the names of shared platforms and internal addresses never get onto it, and neither does anything from a case that a script has closed, or that was closed before version 1.1. A single page on a shared platform can, such as a form.
 
 1. Set a token in `.env` and run `docker compose up -d`. It opens the list and nothing else.
 
@@ -93,7 +95,7 @@ SECURITY_BLOCK_LIST_TOKEN=<openssl rand -hex 32>
 curl -fsS -u "firewall:$SECURITY_BLOCK_LIST_TOKEN" "$NINELIVES/api/v1/block-list?type=url&format=text&scheme=false"
 ```
 
-Palo Alto Networks calls this an external dynamic list, and Fortinet an external threat feed. Look up there how a line has to look, and how many lines your model takes. `days=7` makes the list shorter.
+Palo Alto Networks calls this an external dynamic list, and Fortinet an external threat feed. Look up there how a line has to look, and how many lines your model takes. Links are listed as a proxy sees them: without a user name, and without what follows a `#`. One that contains `*` or `^` is left out, because firewalls take these for "anything". `days=7` makes the list shorter.
 
 An empty list is an empty answer with `200`. **Let the firewall keep its last list when it gets anything else,** and tell you about it.
 

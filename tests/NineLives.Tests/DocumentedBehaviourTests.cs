@@ -426,7 +426,8 @@ public sealed class DocumentedBehaviourTests
     {
         using var factory = new ApiFactory(
             ("Security:ApiKeys:1:Name", "gateway"), ("Security:ApiKeys:1:Secret", $"{ApiKey}-2"), ("Security:ApiKeys:1:Roles:0", NineLivesRoles.SoarAutomation),
-            ("Security:ApiKeys:1:Permissions:0", "artifacts:analyze"), ("Security:ApiKeys:1:Permissions:1", "admin:system"))
+            ("Security:ApiKeys:1:Permissions:0", "artifacts:analyze"), ("Security:ApiKeys:1:Permissions:1", "admin:system"),
+            ("Security:ApiKeys:2:Name", "alerts"), ("Security:ApiKeys:2:Secret", $"{ApiKey}-3"), ("Security:ApiKeys:2:Permissions:0", "cases:create"))
         { Inspector = new CalmInspector() };
         using var gateway = factory.CreateClient();
         gateway.DefaultRequestHeaders.Add("X-Api-Key", $"{ApiKey}-2");
@@ -440,6 +441,19 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(["artifacts:analyze"], me!.Permissions);
         Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
         Assert.StartsWith("This API key is limited to artifacts:analyze, admin:system. Required permission: 'cases:read'", (await read.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Message, StringComparison.Ordinal);
+        // A repeated request leads to the case, but not to what others have written into it
+        using var sender = factory.CreateClient();
+        sender.DefaultRequestHeaders.Add("X-Api-Key", $"{ApiKey}-3");
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var alert = new CreateCaseRequest("Alert", "The text of the alert", null, null, RunCyberbro: false) { ExternalId = "7" };
+        var created = await CreateAsync(sender, alert);
+        using var noted = await analyst.PatchAsJsonAsync($"/api/v1/cases/{created.CaseId}", new UpdateCaseRequest(Comment: "Something internal"), NineLivesJsonContext.Default.UpdateCaseRequest);
+        using var repeated = await sender.PostAsJsonAsync("/api/v1/cases", alert, NineLivesJsonContext.Default.CreateCaseRequest);
+        var answer = await repeated.Content.ReadAsStringAsync();
+        Assert.Contains(created.CaseId, answer, StringComparison.Ordinal);
+        Assert.Contains("\"existing\":true", answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("internal", answer, StringComparison.Ordinal);
+
         foreach (var path in new[] { "cases/queue", "audit", "system", "block-list", "chambers" })
         {
             using var refused = await gateway.GetAsync($"/api/v1/{path}");
@@ -467,10 +481,15 @@ public sealed class DocumentedBehaviourTests
         var again = await UploadAsync(email);
         using var toACase = await gateway.PostAsync($"/api/v1/artifacts/analyze?externalId=2&caseId={first.CaseId}", new ByteArrayContent("a"u8.ToArray()) { Headers = { ContentType = new("message/rfc822") } });
 
+        // Whoever sends an email chooses its Message-ID. Another one with the same must not get the verdict of the first.
+        var other = await UploadAsync(email.Replace("Hello", "Something else", StringComparison.Ordinal));
+
+        Assert.Null(other.Existing);
+        Assert.NotEqual(first.CaseId, other.CaseId);
         Assert.Equal((null, true, first.CaseId, first.Sha256), (first.Existing, again.Existing, again.CaseId, again.Sha256));
         Assert.Equal((first.Verdict, first.RiskScore, first.CaseVerdict), (again.Verdict, again.RiskScore, again.CaseVerdict));
         Assert.Equal(first.Explanation!.NotChecked, again.Explanation!.NotChecked);
-        Assert.Equal(1, (await gateway.GetFromJsonAsync("/api/v1/cases/queue?status=all", NineLivesJsonContext.Default.CaseQueueResponse))!.Total);
+        Assert.Equal(2, (await gateway.GetFromJsonAsync("/api/v1/cases/queue?status=all", NineLivesJsonContext.Default.CaseQueueResponse))!.Total);
         Assert.Equal(HttpStatusCode.BadRequest, toACase.StatusCode);
     }
 
@@ -700,7 +719,11 @@ public sealed class DocumentedBehaviourTests
         using var request = new HttpRequestMessage(HttpMethod.Get, "/metrics") { Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) } };
         using var metrics = await unknown.SendAsync(request);
 
+        using var guess = new HttpRequestMessage(HttpMethod.Get, "/healthz") { Headers = { { "X-Api-Key", "a-guess" } } };
+        using var guessed = await unknown.SendAsync(guess);
+
         Assert.Equal(HttpStatusCode.TooManyRequests, answers[^1]);
+        Assert.Equal(HttpStatusCode.TooManyRequests, guessed.StatusCode);
         Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK], new[] { healthy.StatusCode, ready.StatusCode, metrics.StatusCode });
     }
 

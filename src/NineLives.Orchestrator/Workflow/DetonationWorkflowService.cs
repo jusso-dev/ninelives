@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -20,7 +21,6 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private const int MaxCommentLength = 4000;
 
     // The verdict of such a case is about the file. All others are about their links, whatever is added to them.
-    private const string UploadSource = "SampleUpload";
     private const string NothingToOpen = "The incident has no link to open, and NineLives does not run files.";
     private static readonly string[] Severities = ["High", "Medium", "Low", "Informational"];
 
@@ -90,7 +90,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         var severity = ParseSeverity(request.Severity);
         var externalId = ParseExternalId(request.ExternalId);
-        if (externalId is not null && await _store.FindByExternalIdAsync(ResolveActor(principal), externalId, ct).ConfigureAwait(false) is { } earlier)
+        if (externalId is not null && await _store.FindByExternalIdAsync(ResolveActor(principal), externalId, fileSha256: null, ct).ConfigureAwait(false) is { } earlier)
         {
             return earlier with { Existing = true };
         }
@@ -208,33 +208,39 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             : throw new ArgumentException($"The externalId must have at most {maxLength} characters, on one line.");
     }
 
-    public async Task<StaticArtifactAnalysisResult?> FindEarlierUploadAsync(string? externalId, string? caseId, AuthenticatedPrincipal principal, CancellationToken ct = default)
+    public async Task<StaticArtifactAnalysisResult?> FindEarlierUploadAsync(AnalyzeSampleRequest request, AuthenticatedPrincipal principal, CancellationToken ct = default)
     {
-        if (ParseExternalId(externalId) is not { } name)
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(principal);
+        if (ParseExternalId(request.ExternalId) is not { } name)
         {
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(caseId))
+        if (!string.IsNullOrWhiteSpace(request.CaseId))
         {
             throw new ArgumentException("The externalId names a new case, so it cannot be used together with a caseId.");
         }
 
-        return await _store.FindByExternalIdAsync(ResolveActor(principal), name, ct).ConfigureAwait(false) is { } earlier ? DescribeEarlierUpload(earlier) : null;
+        if (request.Content is not { Length: > 0 } content)
+        {
+            return null;
+        }
+
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
+        return await _store.FindByExternalIdAsync(ResolveActor(principal), name, sha256, ct).ConfigureAwait(false) is { } earlier ? DescribeEarlierUpload(earlier, sha256) : null;
     }
 
-    private static StaticArtifactAnalysisResult DescribeEarlierUpload(InvestigationCase earlier) => earlier.ArtifactAnalyses is [var file, ..]
-        ? file with
-        {
-            CaseId = earlier.CaseId,
-            Verdict = earlier.Verdict,
-            RiskScore = earlier.RiskScore,
-            CaseVerdict = earlier.Verdict,
-            CaseRiskScore = earlier.RiskScore,
-            Explanation = CaseExplainer.Explain(earlier, DateTimeOffset.UtcNow),
-            Existing = true
-        }
-        : throw new ArgumentException($"The externalId belongs to {earlier.CaseId}, which was created without a file.");
+    private static StaticArtifactAnalysisResult DescribeEarlierUpload(InvestigationCase earlier, string sha256) => earlier.ArtifactAnalyses.First(a => a.Sha256 == sha256) with
+    {
+        CaseId = earlier.CaseId,
+        Verdict = earlier.Verdict,
+        RiskScore = earlier.RiskScore,
+        CaseVerdict = earlier.Verdict,
+        CaseRiskScore = earlier.RiskScore,
+        Explanation = CaseExplainer.Explain(earlier, DateTimeOffset.UtcNow),
+        Existing = true
+    };
 
     /// <summary>Whoever opens the case later has to see that nobody has looked at the page.</summary>
     private async Task<(InvestigationCase? Case, string Reason)> NoteFailedLaunchAsync(string caseId, string actor, Exception failure)
@@ -625,6 +631,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             changes.Clear();
             var next = current;
 
+            if (principal.AuthMethod == "ApiKey" && request.Status is not null && current.Resolution is { IsByAPerson: true })
+            {
+                throw new InvalidOperationException($"{current.Resolution.ClosedBy} has closed this case, and a script cannot change the decision of a person. Add a note instead.");
+            }
+
             if (listed is not null && (current.Status == CaseStatus.Closed || !string.Equals(listed.AssignedTo ?? string.Empty, current.AssignedTo ?? string.Empty, StringComparison.OrdinalIgnoreCase)))
             {
                 throw new InvalidOperationException("Somebody has taken or closed this case in the meantime.");
@@ -671,6 +682,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 changes["verdict"] = current.Verdict.ToString();
                 changes["riskScore"] = current.RiskScore.ToString(CultureInfo.InvariantCulture);
                 var named = ResolveNamedIndicators(current, request.MaliciousIndicators);
+                var published = classification != CaseClassification.TruePositive ? null : named ?? _indicatorPolicy.SelectByEvidence(current);
                 if (named is { Count: > 0 })
                 {
                     changes["maliciousIndicators"] = string.Join(' ', named.Select(i => i.Value));
@@ -687,7 +699,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     {
                         Verdict = current.Verdict,
                         RiskScore = current.RiskScore,
-                        MaliciousIndicators = named?.Select(i => i.Value).ToList()
+                        MaliciousIndicators = published?.Select(i => i.Value).ToList(),
+                        AreIndicatorsFromChecks = published is not null && named is null ? true : null
                     }
                 }).WithActivity(actor, $"Closed as {classification}", comment);
             }
@@ -721,7 +734,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
 
         var known = investigationCase.ExtractedIocs.DistinctBy(i => i.Value, IndicatorComparer.Instance).ToDictionary(i => i.Value, IndicatorComparer.Instance);
-        return named.Select(n => _iocExtractor.Refang(n.Trim())).Distinct(IndicatorComparer.Instance).Select(value =>
+
+        // First as it is: a stored link can have a defanged one inside of it, and to refang that would make another link
+        return named.Select(n => known.ContainsKey(n.Trim()) ? n.Trim() : _iocExtractor.Refang(n.Trim())).Distinct(IndicatorComparer.Instance).Select(value =>
             !known.TryGetValue(value, out var ioc) ? throw new ArgumentException($"'{CaseExplainer.Defang(value)}' is not an indicator of this case.")
             : _indicatorPolicy.GetRefusal(ioc) is { } refusal ? throw new ArgumentException($"'{ioc.DefangedValue}' is never published: {refusal}.")
             : ioc).ToList();
@@ -1219,7 +1234,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             PhishingInspections = allInspections,
             CyberbroReport = report,
             RiskScore = riskScore,
-            Verdict = verdict == ThreatVerdict.Benign && (investigationCase.Source != UploadSource || allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks)) && LeadsToUnseenSite(iocs, allInspections)
+            Verdict = verdict == ThreatVerdict.Benign && (investigationCase.Source != InvestigationCase.UploadSource || allArtifacts.Any(StaticArtifactAnalyzer.IsAboutItsLinks)) && LeadsToUnseenSite(iocs, allInspections)
                 ? ThreatVerdict.Unknown
                 : verdict
         };
@@ -1362,7 +1377,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         var sampleCase = WithEvidence(new InvestigationCase(
             CaseId: GenerateCaseId(now),
             Title: (original ?? analysisResult).Email is { } email ? SameEmail.TitleOf(email, safeFileName) : $"Suspicious file: {safeFileName}",
-            Source: UploadSource,
+            Source: InvestigationCase.UploadSource,
             SentinelIncidentId: null,
             SentinelIncidentNumber: null,
             SentinelSubscriptionId: null,
@@ -1417,7 +1432,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             updatedCase = await _store.CreateCaseAsync(sampleCase with { Severity = NormalizeSeverity(null, sampleCase.Verdict), ExternalId = sample.ExternalId, TriagedAtUtc = now }, entry, ct).ConfigureAwait(false);
             if (updatedCase.CaseId != sampleCase.CaseId)
             {
-                return DescribeEarlierUpload(updatedCase);
+                return DescribeEarlierUpload(updatedCase, analysisResult.Sha256);
             }
         }
         else if ((updatedCase = await _store.UpdateCaseAsync(

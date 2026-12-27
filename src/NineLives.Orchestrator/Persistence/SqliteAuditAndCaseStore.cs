@@ -239,6 +239,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
+            await LoadNewestTimeAsync(connection, ct).ConfigureAwait(false);
             await CleanFreeSpaceAsync(connection, ct).ConfigureAwait(false);
             if (_keeperConnection is null)
             {
@@ -1358,7 +1359,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await AppendAuditAsync(async (connection, transaction) =>
         {
             // Here and not only before the checks: the same alert can arrive twice within a second
-            if (investigationCase.ExternalId is { } externalId && await FindByExternalIdAsync(connection, transaction, investigationCase.CreatedBy, externalId, CancellationToken.None).ConfigureAwait(false) is { } earlier)
+            if (investigationCase.ExternalId is { } externalId && await FindByExternalIdAsync(connection, transaction, investigationCase.CreatedBy, externalId, investigationCase.Source == InvestigationCase.UploadSource ? investigationCase.ArtifactAnalyses[0].Sha256 : null, CancellationToken.None).ConfigureAwait(false) is { } earlier)
             {
                 investigationCase = earlier;
                 return null;
@@ -1377,27 +1378,46 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return investigationCase;
     }
 
-    public async Task<InvestigationCase?> FindByExternalIdAsync(string createdBy, string externalId, CancellationToken ct = default)
+    public async Task<InvestigationCase?> FindByExternalIdAsync(string createdBy, string externalId, string? fileSha256, CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        return await FindByExternalIdAsync(connection, null, createdBy, externalId, ct).ConfigureAwait(false);
+        return await FindByExternalIdAsync(connection, null, createdBy, externalId, fileSha256, ct).ConfigureAwait(false);
     }
 
-    private static async Task<InvestigationCase?> FindByExternalIdAsync(SqliteConnection connection, SqliteTransaction? transaction, string createdBy, string externalId, CancellationToken ct)
+    private static async Task<InvestigationCase?> FindByExternalIdAsync(SqliteConnection connection, SqliteTransaction? transaction, string createdBy, string externalId, string? fileSha256, CancellationToken ct)
     {
         await using var select = connection.CreateCommand();
         select.Transaction = transaction;
         select.CommandText = """
             SELECT payload_json FROM cases
             WHERE json_extract(payload_json, '$.externalId') IS NOT NULL AND json_extract(payload_json, '$.externalId') = $external_id AND json_extract(payload_json, '$.createdBy') = $created_by
-            LIMIT 1;
+              AND iif($sha256 IS NULL, json_extract(payload_json, '$.source') <> $upload, EXISTS (SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a WHERE json_extract(a.value, '$.sha256') = $sha256))
+            ORDER BY created_at_utc LIMIT 1;
             """;
         select.Parameters.AddWithValue("$external_id", externalId);
         select.Parameters.AddWithValue("$created_by", createdBy);
+        select.Parameters.AddWithValue("$sha256", (object?)fileSha256 ?? DBNull.Value);
+        select.Parameters.AddWithValue("$upload", InvestigationCase.UploadSource);
         return await select.ExecuteScalarAsync(ct).ConfigureAwait(false) is string payloadJson
             ? JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase)
             : null;
+    }
+
+    /// <summary>
+    /// When the clock was set back a little while NineLives was stopped, new changes still get later times than the ones that a
+    /// script has read already. With one that was wrong by more, the times would stay wrong for as long, so that is left alone.
+    /// </summary>
+    private async Task LoadNewestTimeAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        var tolerance = TimeSpan.FromHours(1);
+        await using var select = connection.CreateCommand();
+        select.CommandText = "SELECT max(updated_at_utc) FROM cases;";
+        if (await select.ExecuteScalarAsync(ct).ConfigureAwait(false) is string text &&
+            DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var newest) && newest < DateTimeOffset.UtcNow + tolerance)
+        {
+            _newestCase = newest;
+        }
     }
 
     /// <summary>

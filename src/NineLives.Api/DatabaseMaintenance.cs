@@ -237,11 +237,16 @@ internal static class DatabaseMaintenance
             if (await command.ExecuteScalarAsync() is long first)
             {
                 details["differsFromTheReplacedLedgerAt"] = first.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                Console.Error.WriteLine($"The ledger of the backup is not the beginning of the one that it replaces: they differ from entry {first} on, so one of them was changed. Keep both files as evidence.");
+                command.CommandText = "SELECT EXISTS (SELECT 1 FROM main.audit_ledger WHERE action = 'platform.restore' AND sequence_id >= $first) OR EXISTS (SELECT 1 FROM previous.audit_ledger WHERE action = 'platform.restore' AND sequence_id >= $first);";
+                command.Parameters.AddWithValue("$first", first);
+                Console.Error.WriteLine($"The ledger of the backup is not the beginning of the one that it replaces: they differ from entry {first} on. {(await command.ExecuteScalarAsync() is 1L
+                    ? "One of them has a restore in this part (platform.restore), which explains it if you know of that restore."
+                    : "No restore explains that, so one of them was changed. Keep both files as evidence.")}");
             }
 
-            // What the backup has and somebody has deleted later. The entry for the automatic deletion has many cases in one.
-            command.CommandText = "SELECT resource_id, details_json FROM previous.audit_ledger WHERE action = 'case.delete' AND sequence_id > (SELECT coalesce(max(sequence_id), 0) FROM main.audit_ledger) ORDER BY sequence_id;";
+            // What the backup has and somebody has deleted later. After an earlier restore, numbers were used twice, so only the
+            // hash says whether the ledger of the backup knows of a deletion. The automatic one has many cases in one entry.
+            command.CommandText = "SELECT resource_id, details_json FROM previous.audit_ledger WHERE action = 'case.delete' AND entry_hash NOT IN (SELECT entry_hash FROM main.audit_ledger) ORDER BY sequence_id;";
             var entries = new List<(string Resource, string Details)>();
             await using (var reader = await command.ExecuteReaderAsync())
             {
