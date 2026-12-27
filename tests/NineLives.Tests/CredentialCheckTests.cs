@@ -192,6 +192,25 @@ public sealed class CredentialCheckTests
         Assert.False(NineLivesAuthMiddleware.IsTrustedProxy(IPAddress.Parse(address), null));
     }
 
+    /// <summary>A server that listens for both kinds of addresses gets the old ones in the notation of the new ones.</summary>
+    [Theory]
+    [InlineData("::ffff:203.0.113.7", null, "203.0.113.7")]
+    [InlineData("::ffff:203.0.113.7", "198.51.100.1", "203.0.113.7")]
+    [InlineData("::ffff:10.1.2.3", "::ffff:198.51.100.1", "198.51.100.1")]
+    [InlineData("10.1.2.3", "not an address", "10.1.2.3")]
+    [InlineData("10.1.2.3", "", "10.1.2.3")]
+    public void AddressInTheLedger_HasOneNotation(string peer, string? forwardedFor, string expected)
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        if (forwardedFor is not null)
+        {
+            context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        }
+
+        Assert.Equal(expected, NineLivesAuthMiddleware.ResolveClientIp(context, ["10.1.2.0/24"]));
+    }
+
     private static void AssertProblem(string? expected, string? actual)
     {
         if (expected is null)
