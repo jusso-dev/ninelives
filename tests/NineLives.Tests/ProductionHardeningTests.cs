@@ -718,6 +718,60 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Equal(allowed ? 200 : 403, context.Response.StatusCode);
     }
 
+    /// <summary>
+    /// What a page of somebody else can make the browser of an analyst do. A link may lead to a chamber or to Cyberbro, because
+    /// people see that. A hidden picture, a frame or an export may not, because it leaves an entry in their name.
+    /// </summary>
+    [Theory]
+    [InlineData("GET", "/api/v1/audit/export.csv", "cross-site", "navigate", "document", false)]
+    [InlineData("GET", "/api/v1/audit/export.csv", "same-site", "navigate", "document", false)]
+    [InlineData("GET", "/api/v1/audit/export.csv", "same-origin", "navigate", "document", true)]
+    [InlineData("GET", "/api/v1/audit/export.csv", "none", "navigate", "document", true)]
+    [InlineData("GET", "/api/v1/audit/export.csv", null, null, null, true)]
+    [InlineData("HEAD", "/api/v1/audit/export.csv", "cross-site", "no-cors", "image", false)]
+    [InlineData("GET", "/API/v1/chambers", "Cross-Site", "navigate", "document", false)]
+    [InlineData("GET", "/api/v1/chambers/chm-1/authorize", "cross-site", "navigate", "document", true)]
+    [InlineData("GET", "/api/v1/chambers/chm-1/authorize", "cross-site", "navigate", "iframe", false)]
+    [InlineData("GET", "/api/v1/chambers/chm-1/authorize", "cross-site", "no-cors", "image", false)]
+    [InlineData("GET", "/api/v1/cases/x/authorize", "cross-site", "navigate", "document", false)]
+    [InlineData("GET", "/cyberbro", "cross-site", "navigate", "document", true)]
+    [InlineData("GET", "/cyberbro", "cross-site", "navigate", "iframe", false)]
+    [InlineData("GET", "/cases/CASE-1", "cross-site", "navigate", "document", true)]
+    [InlineData("POST", "/api/v1/cases", "cross-site", "cors", "empty", false)]
+    [InlineData("POST", "/api/v1/cases", "same-site", "cors", "empty", false)]
+    [InlineData("POST", "/api/v1/cases", "same-origin", "cors", "empty", true)]
+    [InlineData("DELETE", "/api/v1/cases", null, null, null, false)]
+    [InlineData("POST", "/saml/acs", "cross-site", "navigate", "document", true)]
+    public async Task AnotherSite_CanOnlyLeadPeopleSomewhere(string method, string path, string? site, string? mode, string? destination, bool allowed)
+    {
+        async Task<bool> PassesAsync(string? cookie)
+        {
+            var passed = false;
+            var middleware = new CsrfOriginValidationMiddleware(
+                _ => { passed = true; return Task.CompletedTask; },
+                Options.Create(new NineLivesSecurityOptions { SessionCookieName = "session" }),
+                NullLogger<CsrfOriginValidationMiddleware>.Instance);
+            var context = new DefaultHttpContext { Response = { Body = new MemoryStream() } };
+            (context.Request.Method, context.Request.Path, context.Request.Host) = (method, path, new HostString("soar.contoso.example"));
+            foreach (var (name, value) in new[] { ("Cookie", cookie), ("Sec-Fetch-Site", site), ("Sec-Fetch-Mode", mode), ("Sec-Fetch-Dest", destination) })
+            {
+                if (value is not null)
+                {
+                    context.Request.Headers[name] = value;
+                }
+            }
+
+            await middleware.InvokeAsync(context);
+            Assert.Equal(passed ? 200 : 403, context.Response.StatusCode);
+            return passed;
+        }
+
+        Assert.Equal(allowed, await PassesAsync("session=x"));
+
+        // Without a session there is nothing to misuse, and the answer is that somebody has to sign in
+        Assert.True(await PassesAsync(cookie: null));
+    }
+
     [Theory]
     [InlineData("168.63.129.16")] // Azure WireServer
     [InlineData("192.88.99.1")]
