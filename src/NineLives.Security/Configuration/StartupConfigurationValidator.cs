@@ -129,6 +129,9 @@ public static class StartupConfigurationValidator
             if (!string.IsNullOrWhiteSpace(apiKey.Secret))
             {
                 warnings.AddRange(apiKey.Roles.Where(r => !IsRole(r)).Select(r => $"Security:ApiKeys '{apiKey.Name}' has the role '{r}', which does not exist, so the key cannot do what that role should allow. The roles are {string.Join(", ", NineLivesRoles.All)}."));
+                var allowed = NineLivesRbacPolicy.ResolvePermissions(apiKey.RolesInForce);
+                warnings.AddRange(apiKey.Permissions.Where(p => !allowed.Contains(p.Trim(), StringComparer.OrdinalIgnoreCase))
+                    .Select(p => $"Security:ApiKeys '{apiKey.Name}' is limited to '{p}', which {(NineLivesPermissions.All.Contains(p.Trim(), StringComparer.OrdinalIgnoreCase) ? $"its role {string.Join(", ", apiKey.RolesInForce)} does not have" : "does not exist")}, so the key cannot do that."));
             }
         }
     }

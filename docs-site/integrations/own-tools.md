@@ -6,13 +6,15 @@ NineLives has [playbooks for Microsoft Sentinel](/integrations/sentinel-soar). E
 
 Give each tool [a key of its own](/getting-started/operations#a-second-api-key). The ledger then names it, **System** says when it last brought a case, and you can take it away without stopping the others.
 
-| The tool | Role |
-| :--- | :--- |
-| reads: a dashboard, a SIEM, a ticket system that only copies | [`SocViewer`](/roles/soc-viewer) |
-| sends reports or alerts, or changes cases | [`SoarAutomation`](/roles/soar-automation) |
-| only fetches the block list | No key. It has [a token of its own](#a-list-for-the-firewall). |
+| The tool | Role | Limited to these permissions |
+| :--- | :--- | :--- |
+| sends reported emails | [`SoarAutomation`](/roles/soar-automation) | `artifacts:analyze` |
+| sends alerts | `SoarAutomation` | `cases:create` |
+| keeps a ticket system in step | `SoarAutomation` | `cases:read`, `cases:update` |
+| reads the ledger, such as a SIEM | [`SocViewer`](/roles/soc-viewer) | `audit:read` |
+| fetches the block list | No key. It has [a token of its own](#a-list-for-the-firewall). | |
 
-A key with `SocViewer` can read every case and the whole ledger. Keep it like the password of an administrator.
+A key with `cases:read` or `audit:read` can read every case or the whole ledger. Keep it like the password of an administrator.
 
 ```bash
 export NINELIVES=https://soar.example.com

@@ -67,6 +67,9 @@ public sealed class ScopedApiKeyConfig
     public string Secret { get; set; } = string.Empty;
     public List<string> Roles { get; set; } = [];
 
+    /// <summary>When there are any, the key can do these and nothing else that its role allows, such as only <c>artifacts:analyze</c>.</summary>
+    public List<string> Permissions { get; set; } = [];
+
     /// <summary>A key without a role is one for a playbook.</summary>
     public IReadOnlyList<string> RolesInForce => Roles is { Count: > 0 } ? Roles : [NineLivesRoles.SoarAutomation];
 }

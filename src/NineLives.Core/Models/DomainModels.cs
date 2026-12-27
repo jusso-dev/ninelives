@@ -1047,6 +1047,13 @@ public sealed record AuthenticatedPrincipal(
 
     public string? NameIdFormat { get; init; }
 
+    /// <summary>What an API key is limited to. It can only take away from what the roles allow. Null for everybody else.</summary>
+    public IReadOnlyList<string>? OnlyPermissions { get; init; }
+
+    /// <summary>What they may do, sorted.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> Permissions => [.. NineLivesRbacPolicy.ResolvePermissions(Roles).Where(HasPermission)];
+
     public bool HasRole(params string[] allowedRoles)
     {
         if (Roles.Contains(NineLivesRoles.PlatformAdmin, StringComparer.OrdinalIgnoreCase))
@@ -1067,7 +1074,7 @@ public sealed record AuthenticatedPrincipal(
 
     public bool HasPermission(string permission)
     {
-        if (string.IsNullOrWhiteSpace(permission))
+        if (string.IsNullOrWhiteSpace(permission) || OnlyPermissions?.Contains(permission, StringComparer.OrdinalIgnoreCase) == false)
         {
             return false;
         }

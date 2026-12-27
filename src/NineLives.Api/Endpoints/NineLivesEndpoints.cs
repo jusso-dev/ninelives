@@ -208,7 +208,7 @@ public static partial class NineLivesEndpoints
                 DisplayName: principal.DisplayName,
                 AuthMethod: principal.AuthMethod,
                 Roles: principal.Roles,
-                Permissions: NineLivesRbacPolicy.ResolvePermissions(principal.Roles));
+                Permissions: principal.Permissions);
 
             return Results.Ok(response);
         });
@@ -302,7 +302,9 @@ public static partial class NineLivesEndpoints
         if (!principal.HasPermission(requiredPermission))
         {
             AuditRefusal(http, "auth.permission.denied", principal.AuthMethod, requiredPermission, $"The role does not have this permission: {http.Request.Method} {Redactor.Sanitize(http.Request.Path.Value)}");
-            errorResult = Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."));
+            errorResult = Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", principal.OnlyPermissions is { } only
+                ? $"This API key is limited to {string.Join(", ", only)}. Required permission: '{requiredPermission}'."
+                : $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."));
             return true;
         }
 

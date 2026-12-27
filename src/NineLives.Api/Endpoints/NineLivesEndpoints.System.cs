@@ -40,7 +40,7 @@ public static partial class NineLivesEndpoints
         const string webhook = "Signed webhook";
         string[] creating = [NineLivesPermissions.CasesCreate, NineLivesPermissions.ArtifactsAnalyze, NineLivesPermissions.SentinelIngest];
         var names = settings.Security.ApiKeys
-            .Where(k => !string.IsNullOrWhiteSpace(k.Name) && !string.IsNullOrWhiteSpace(k.Secret) && k.RolesInForce.SelectMany(NineLivesRbacPolicy.GetRolePermissions).Intersect(creating).Any())
+            .Where(k => !string.IsNullOrWhiteSpace(k.Name) && !string.IsNullOrWhiteSpace(k.Secret) && k.RolesInForce.SelectMany(NineLivesRbacPolicy.GetRolePermissions).Intersect(creating).Any(p => k.Permissions.Count == 0 || k.Permissions.Contains(p, StringComparer.OrdinalIgnoreCase)))
             .Select(k => $"{k.Name}{Automation.ApiKeyDomain}").Distinct(StringComparer.Ordinal).ToList();
         if (!string.IsNullOrWhiteSpace(settings.Sentinel.WebhookHmacSecret))
         {

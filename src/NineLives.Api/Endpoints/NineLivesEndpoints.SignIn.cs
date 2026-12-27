@@ -61,7 +61,7 @@ public static partial class NineLivesEndpoints
                 Authenticated: true,
                 Principal: principal with { IdpSessionIndex = null, NameIdFormat = null },
                 DevBootstrapEnabled: secOpts.EnableDevBootstrapAuth,
-                Permissions: NineLivesRbacPolicy.ResolvePermissions(principal.Roles)));
+                Permissions: principal.Permissions));
         });
 
         app.MapPost("/api/v1/auth/dev-login", async (

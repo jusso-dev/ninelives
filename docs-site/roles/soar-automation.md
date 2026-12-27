@@ -33,14 +33,15 @@ The playbooks use this. Give each of them a key of its own, so that the ledger t
       {
         "Name": "sentinel-soar-playbook",
         "Secret": "<at least 24 random characters>",
-        "Roles": ["SoarAutomation"]
+        "Roles": ["SoarAutomation"],
+        "Permissions": ["sentinel:ingest"]
       }
     ]
   }
 }
 ```
 
-Send it as the header `X-Api-Key`. In the ledger and in the history of a case, the playbook is `sentinel-soar-playbook@automation.ninelives.local`.
+`Permissions` takes away from the role everything that it does not name. Leave it out, and the key can do all that the role allows. Send the key as the header `X-Api-Key`. In the ledger and in the history of a case, the playbook is `sentinel-soar-playbook@automation.ninelives.local`.
 
 ## Or sign a request
 

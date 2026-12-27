@@ -862,6 +862,12 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             Assert.Equal(HttpStatusCode.Unauthorized, await GetAsync(path, bearer));
         }
 
+        var limited = ProductionSecurity();
+        limited.ApiKeys = [new() { Name = "gateway", Secret = "0123456789abcdef0123456789abcdef", Permissions = ["artifacts:analyze", "artifact:analyse", "admin:system"] }];
+        Assert.Equal(
+            ["Security:ApiKeys 'gateway' is limited to 'artifact:analyse', which does not exist, so the key cannot do that.", "Security:ApiKeys 'gateway' is limited to 'admin:system', which its role SoarAutomation does not have, so the key cannot do that."],
+            StartupConfigurationValidator.Validate(limited, ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings);
+
         var security = ProductionSecurity();
         security.MetricsToken = "short";
         Assert.Contains("Security:MetricsToken is shorter", Assert.Single(StartupConfigurationValidator.Validate(security, ProductionSaml(), ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings));
@@ -887,6 +893,9 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             ["Security__ApiKeys__0__Roles has no effect, because it is a list. Write Security__ApiKeys__0__Roles__0 instead.", "Security__ApiKeys__1 has no effect. Write Security__ApiKeys__1__Name, Security__ApiKeys__1__Secret and Security__ApiKeys__1__Roles__0 instead."],
             Find("Security:ApiKeys:0:Roles", "Security:ApiKeys:1"));
 
+        // Without its limit, the key could do everything that its role allows
+        Assert.Equal(["Security__ApiKeys__0__Permissions has no effect, because it is a list. Write Security__ApiKeys__0__Permissions__0 instead."], Find("Security:ApiKeys:0:Permissions"));
+
         // Settings of other programs, whose names are close to ours
         Assert.Empty(Find("Store:Enabled2", "Karma:x", "Nexo:x", "Ask:x", "Kafka:Brokers", "Azure:KeyVault"));
         Assert.Empty(Find("Security:ApiKeys:0:Name", "Security:ApiKeys:0:Roles:0", "defender:protecteddomains:0", "Saml2:GroupToRoleMap:1111", "Logging:LogLevel:Default", "PATH", "Kestrel:Endpoints:Http"));
@@ -908,7 +917,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
             Assert.Equal(settings.Select(p => p.Name).Order(), UnknownSettings.Names[option.Section].Order());
             Assert.All(settings, p => Assert.Equal(p.PropertyType != typeof(string) && p.PropertyType.IsAssignableTo(typeof(System.Collections.IEnumerable)), UnknownSettings.Lists.Contains(p.Name)));
         });
-        Assert.Equal(typeof(ScopedApiKeyConfig).GetProperties().Where(p => p.CanWrite).Select(p => p.Name).Order(), ["Name", "Roles", "Secret"]);
+        Assert.Equal(typeof(ScopedApiKeyConfig).GetProperties().Where(p => p.CanWrite).Select(p => p.Name).Order(), ["Name", "Permissions", "Roles", "Secret"]);
     }
 
     /// <summary>Values that the template once had, and halves of a pair, fail much later and somewhere else.</summary>

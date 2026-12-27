@@ -45,7 +45,7 @@ public static class UnknownSettings
 
     public static readonly IReadOnlyCollection<string> Lists = ["TrustedProxyCidrs", "ApiKeys", "IdpSigningCertificatesPem", "RoleAttributeNames", "GroupToRoleMap", "DefaultEngines", "ProtectedDomains"];
 
-    private static readonly string[] NamesOfApiKey = ["Name", "Secret", "Roles"];
+    private static readonly string[] NamesOfApiKey = ["Name", "Secret", "Roles", "Permissions"];
 
     /// <summary>One sentence for each, without the value. The names are written as an environment variable has them.</summary>
     public static IEnumerable<string> Find(IConfiguration configuration)
@@ -78,11 +78,16 @@ public static class UnknownSettings
                 {
                     foreach (var key in setting.GetChildren())
                     {
-                        // Without a role of its own, a key gets that of the playbooks, which may do much more
-                        if (!string.IsNullOrEmpty(key.Value) || (!string.IsNullOrEmpty(key["Roles"]) && !key.GetSection("Roles").GetChildren().Any()))
+                        var path = $"{section.Key}__{setting.Key}__{key.Key}";
+                        if (!string.IsNullOrEmpty(key.Value))
                         {
-                            var path = $"{section.Key}__{setting.Key}__{key.Key}";
-                            yield return string.IsNullOrEmpty(key.Value) ? $"{path}__Roles has no effect, because it is a list. Write {path}__Roles__0 instead." : $"{path} has no effect. Write {path}__Name, {path}__Secret and {path}__Roles__0 instead.";
+                            yield return $"{path} has no effect. Write {path}__Name, {path}__Secret and {path}__Roles__0 instead.";
+                        }
+
+                        // Without a role of its own, a key gets that of the playbooks, and without a limit all of that. Both may be much more.
+                        foreach (var list in new[] { "Roles", "Permissions" }.Where(l => !string.IsNullOrEmpty(key[l]) && !key.GetSection(l).GetChildren().Any()))
+                        {
+                            yield return $"{path}__{list} has no effect, because it is a list. Write {path}__{list}__0 instead.";
                         }
                     }
 

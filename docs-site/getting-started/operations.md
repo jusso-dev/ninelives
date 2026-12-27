@@ -301,11 +301,12 @@ services:
       Security__ApiKeys__1__Name: mail-gateway
       Security__ApiKeys__1__Secret: ${MAIL_GATEWAY_KEY:?}   # in .env, from: openssl rand -hex 32
       Security__ApiKeys__1__Roles__0: SoarAutomation
+      Security__ApiKeys__1__Permissions__0: artifacts:analyze   # this and nothing else that the role allows
 ```
 
 **To change a key without an interruption,** add the new one with the same name and the next number. Both work then. Change the tool, look in the ledger whether anything is refused as `auth.api_key.rejected`, and take the old one out.
 
-Take the role that is just enough: a tool that only reads, such as a SIEM or a dashboard, needs [`SocViewer`](/roles/soc-viewer).
+**Give a key only what its tool needs.** A tool that only reads, such as a SIEM or a dashboard, needs [`SocViewer`](/roles/soc-viewer). `Permissions` takes away from the role everything that it does not name: a mail gateway with only `artifacts:analyze` can send emails and gets the answer, but whoever steals its key can read no case. Without `Permissions`, the key has all [permissions of its role](/roles/). **System** warns about a name that does not exist.
 
 ## The disk is full
 

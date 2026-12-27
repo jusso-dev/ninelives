@@ -390,6 +390,33 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(2, ledger.TotalMatching);
     }
 
+    /// <summary>Whoever steals the key of a mail gateway must not get to read every case with it.</summary>
+    [Fact]
+    public async Task KeyThatIsLimited_CanDoThatAndNothingElse()
+    {
+        using var factory = new ApiFactory(
+            ("Security:ApiKeys:1:Name", "gateway"), ("Security:ApiKeys:1:Secret", $"{ApiKey}-2"), ("Security:ApiKeys:1:Roles:0", NineLivesRoles.SoarAutomation),
+            ("Security:ApiKeys:1:Permissions:0", "artifacts:analyze"), ("Security:ApiKeys:1:Permissions:1", "admin:system"))
+        { Inspector = new CalmInspector() };
+        using var gateway = factory.CreateClient();
+        gateway.DefaultRequestHeaders.Add("X-Api-Key", $"{ApiKey}-2");
+
+        using var upload = await gateway.PostAsync("/api/v1/artifacts/analyze?fileName=a.txt", new ByteArrayContent("Hello"u8.ToArray()) { Headers = { ContentType = new("application/octet-stream") } });
+        var stored = (await upload.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!;
+        var me = await gateway.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse);
+        using var read = await gateway.GetAsync($"/api/v1/cases/{stored.CaseId}");
+
+        Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+        Assert.Equal(["artifacts:analyze"], me!.Permissions);
+        Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
+        Assert.StartsWith("This API key is limited to artifacts:analyze, admin:system. Required permission: 'cases:read'", (await read.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!.Message, StringComparison.Ordinal);
+        foreach (var path in new[] { "cases/queue", "audit", "system", "block-list", "chambers" })
+        {
+            using var refused = await gateway.GetAsync($"/api/v1/{path}");
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+    }
+
     /// <summary>The playbook marks an email as read after the upload. When that fails, the email comes again in the next run.</summary>
     [Fact]
     public async Task UploadWithTheSameExternalId_IsNotAnalysedAgain()

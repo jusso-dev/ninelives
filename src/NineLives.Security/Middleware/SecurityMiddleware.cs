@@ -377,7 +377,10 @@ public sealed class NineLivesAuthMiddleware
                         AuthMethod: "ApiKey",
                         SessionId: $"ak-{matchedConfig.Name}",
                         IssuedAtUtc: now,
-                        ExpiresAtUtc: now.AddMinutes(5));
+                        ExpiresAtUtc: now.AddMinutes(5))
+                    {
+                        OnlyPermissions = matchedConfig.Permissions is { Count: > 0 } only ? [.. only.Select(p => p.Trim())] : null
+                    };
 
                     SecurityLogMessages.ApiKeyAuthenticated(_logger, Redactor.Sanitize(matchedConfig.Name), clientIp);
                 }
