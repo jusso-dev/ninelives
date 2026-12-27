@@ -216,4 +216,33 @@ public sealed class SharedPlatformTests
         Assert.Equal(0, PageInspector.Inspect($"<title>Sign in to your account</title>Microsoft {Password}", new Uri($"https://{host}/a/")).Score);
         Assert.Equal(0, PageInspector.Inspect($"<form action='https://{host}/a'>{Password}</form>", new Uri("https://garden.example/")).Score);
     }
+
+    /// <summary>Nothing of this may reach Sentinel, Defender or the firewall, whoever has called it malicious.</summary>
+    [Theory]
+    [InlineData(IocType.IpAddress, "10.0.0.5", "private or reserved address")]
+    [InlineData(IocType.IpAddress, "::ffff:192.168.1.1", "private or reserved address")]
+    [InlineData(IocType.IpAddress, "not an address", "private or reserved address")]
+    [InlineData(IocType.IpAddress, "8.8.8.8", "public DNS resolver")]
+    [InlineData(IocType.IpAddress, "93.184.216.34", null)]
+    [InlineData(IocType.Domain, "fileserver", "private or reserved address")]
+    [InlineData(IocType.Domain, "nas.local", "private or reserved address")]
+    [InlineData(IocType.Domain, "github.com", "shared platform your organisation depends on")]
+    [InlineData(IocType.Domain, "SOAR.Contoso.com", "belongs to your organisation")]
+    [InlineData(IocType.Domain, "soar.portal.example", "belongs to your organisation")]
+    [InlineData(IocType.Domain, "notcontoso.com", null)]
+    [InlineData(IocType.Url, "https://github.com/", "shared platform your organisation depends on")]
+    [InlineData(IocType.Url, "https://github.com/*", "shared platform your organisation depends on")]
+    [InlineData(IocType.Url, "https://github.com/somebody/file.zip", null)]
+    [InlineData(IocType.Url, "http://10.0.0.5/x", "private or reserved address")]
+    [InlineData(IocType.Url, "https://www.contoso.com@93.184.216.34/x", null)]
+    [InlineData(IocType.Url, "no link", "not an observable indicator")]
+    [InlineData(IocType.Email, "ana@example.org", "may be a recipient rather than the sender")]
+    [InlineData(IocType.Cve, "CVE-2026-1234", "not an observable indicator")]
+    [InlineData(IocType.Sha256, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", null)]
+    public void WhatIsNeverPublished_SaysWhy(IocType type, string value, string? reason)
+    {
+        var policy = new IndicatorPolicy(new SsrfGuard(), Options.Create(new DefenderOptions { ProtectedDomains = ["contoso.com"] }), Options.Create(new SentinelOptions { PublicPortalBaseUrl = "https://soar.portal.example" }));
+
+        Assert.Equal(reason, policy.GetRefusal(new ExtractedIoc(type, value, value)));
+    }
 }
