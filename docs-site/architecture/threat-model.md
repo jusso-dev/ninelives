@@ -21,6 +21,7 @@ The project's own reviews have found 38 problems so far, listed as `TM-01` to `T
 | They | What stops it | What remains |
 | :--- | :--- | :--- |
 | **send an email that attacks NineLives itself** | Files are read, never run. Every step has a limit on time, size and memory. The program has no shell and no rights on its server. | A flaw in the reading of files that nobody has found yet |
+| **look like a colleague or a known company** | What your mail server has found out about the sender counts, and not what the email says of itself. | A mail server that [writes no result](/actions/artifact-analysis), or a domain without DMARC, SPF and DKIM |
 | **write text that acts in the console, a report, Sentinel or Teams** | Text is always shown as text. The console runs only its own scripts. Links are broken wherever others read them. | |
 | **have NineLives open an address inside your network** | Names are looked up first and private addresses refused, again after each redirect. | Addresses that are public, but only answer your server |
 | **take over a browser in a chamber** | It is on another server, has no data of yours, and is destroyed after minutes. | It reaches [whatever the server of Kasm reaches](/getting-started/operations#what-a-browser-session-can-reach), until you close that. |
@@ -40,7 +41,8 @@ The project's own reviews have found 38 problems so far, listed as `TM-01` to `T
 - [ ] **Network of Kasm:** closed to your own networks, and you have tried it from a chamber.
 - [ ] **Certificate of Kasm:** `KASM_BASE_URL` begins with `https`. System warns otherwise.
 - [ ] **Copy of the ledger:** `NineLivesAudit_CL` receives entries, and query 3 of the [hunting pack](/integrations/sentinel-soar) is an analytics rule.
-- [ ] **Your domains** are in `DEFENDER_PROTECTED_DOMAIN`.
+- [ ] **Your domains** are in `DEFENDER_PROTECTED_DOMAIN`, and have DMARC.
+- [ ] **Your mail server** writes the topmost [`Authentication-Results`](/actions/artifact-analysis) into emails from outside.
 - [ ] **A gateway in front** is in [`TRUSTED_PROXY`](/architecture/overview#behind-a-gateway-or-load-balancer).
 - [ ] **Backup:** you have restored one.
 - [ ] **Secrets** are only in `.env` on the server, or in your vault, and you know how to [change each of them](/getting-started/operations).

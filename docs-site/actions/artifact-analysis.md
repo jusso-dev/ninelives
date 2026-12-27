@@ -79,7 +79,11 @@ Not noticed at all: pictures that an email loads from a server, and codes that a
 
 Two high results together add another **+15**. Each has an innocent explanation, such as a mailing list or a click counter, but both at once do not. An email is rated at least as high as its worst attachment.
 
-Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. Messages sent inside your organisation have no such header, and neither do messages that a user copied into a new one. Exchange marks its internal messages, and the finding then says that it did.
+Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. In it, a check counts as passed only where the server has written that, and not inside of an address that it repeats. Messages sent inside your organisation have no such header, and neither do messages that a user copied into a new one. Exchange marks its internal messages, and the finding then says that it did.
+
+::: warning Does your mail server write this header?
+Exchange Online, Google and most gateways do, and they take out what a sender has put there in their name. If yours does neither, a sender can write the header, and NineLives believes it. To find out, open the source of an email that came from outside: the topmost `Authentication-Results` must be the work of your own server.
+:::
 
 The rules about commands (such as `NL-YARA-001` for PowerShell) only count in the text of an email or an invitation (`.ics`) that asks its reader to run something, for example “press Win+R and paste”. Newsletters and code reviews name the same commands, and nothing in the text of an email runs by itself. A command that is ready to use, alone in its line or with something to work on, leaves the email **Unknown** when no request was recognised, because the request can be in a picture or in another language. So does a request to open the Windows Run box or a terminal and paste something. An invitation with an alarm that starts a program, or with a command in a link, is **Suspicious**. In attachments, these rules always count.
 
