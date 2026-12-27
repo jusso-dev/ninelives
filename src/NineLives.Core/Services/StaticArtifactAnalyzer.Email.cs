@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using NineLives.Core.Models;
 
@@ -38,9 +39,14 @@ public sealed partial class StaticArtifactAnalyzer
         var sender = ReadAddress(email.Header("From"));
         var replyTo = ReadAddress(email.Header("Reply-To"));
 
-        // Only the topmost result was written by the receiving server. The sender may have added others below it.
-        var authentication = string.Join(' ', AuthenticationResult().Matches(email.Header("Authentication-Results"))
-            .Select(m => m.Value.ToLowerInvariant()).Distinct(StringComparer.Ordinal));
+        // Only the topmost result was written by the receiving server. The sender may have added others below it. The server also
+        // repeats what the sender says of itself, and "dmarc=pass@evil.example" is an address. So a result counts where one
+        // begins, but one that failed counts everywhere.
+        var checks = email.Header("Authentication-Results");
+        var checksOfServer = WithoutRemarks(checks);
+        var authentication = string.Join(' ', ResultOfCheck().Matches(checksOfServer).Select(m => m.Groups["result"].Value)
+            .Concat(AuthenticationResult().Matches(checks).Select(m => m.Value).Where(r => r.EndsWith("fail", StringComparison.OrdinalIgnoreCase)))
+            .Select(r => r.ToLowerInvariant()).Distinct(StringComparer.Ordinal));
 
         // Outlook can show a text that behaves like a document, with fields and objects in it
         var rich = email.RichText ?? OfficeContents.None;
@@ -64,10 +70,10 @@ public sealed partial class StaticArtifactAnalyzer
 
         // Exchange does not sign what stays in the organisation. It takes this header out of everything that comes from outside,
         // and other servers leave it as the sender wrote it. The first line about the way of the email is the receiving server's.
-        var isInternal = isTrusted && email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && ServerOfExchange().IsMatch(ReceivingServer().Match(RemarksOfServer().Replace(email.Header("Received"), " ")).Value) &&
+        var isInternal = isTrusted && email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && ServerOfExchange().IsMatch(ReceivingServer().Match(WithoutRemarks(email.Header("Received"))).Value) &&
             !authentication.Contains("fail", StringComparison.Ordinal) && !authentication.Contains("pass", StringComparison.Ordinal);
         var isConfirmed = isInternal || (isTrusted && !authentication.Contains("dmarc=fail", StringComparison.Ordinal) &&
-            (authentication.Contains("dmarc=pass", StringComparison.Ordinal) || authentication.Contains("dmarc=bestguesspass", StringComparison.Ordinal) || IsSignedBy(email.Header("Authentication-Results"), DomainOf(sender.Address))));
+            (authentication.Contains("dmarc=pass", StringComparison.Ordinal) || authentication.Contains("dmarc=bestguesspass", StringComparison.Ordinal) || IsSignedBy(checksOfServer, DomainOf(sender.Address))));
         var isFromUs = isConfirmed && (WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) || (isInternal && budget.OwnDomains.Count == 0));
 
         // An email that comes back, or that a partner attaches, says of itself that it is from here. That is no proof, and no fraud either.
@@ -497,7 +503,7 @@ public sealed partial class StaticArtifactAnalyzer
 
     /// <summary>Many domains sign their emails and have no rule for those that are not signed. DMARC would accept the same.</summary>
     private static bool IsSignedBy(string results, string domain) =>
-        domain.Length > 0 && SigningDomain().Matches(RemarksOfServer().Replace(results, " ")).Select(m => DomainOf(m.Groups["identity"].Value))
+        domain.Length > 0 && SigningDomain().Matches(results).Select(m => DomainOf(m.Groups["identity"].Value))
             .Any(signer => PhishingInspector.GetRegistrableDomain(signer) == PhishingInspector.GetRegistrableDomain(domain) && (WellKnownDomains.IsWithin(signer, [domain]) || WellKnownDomains.IsWithin(domain, [signer])));
 
     /// <summary>The first name of the signer counts, and what follows can be anything that the signer has written.</summary>
@@ -556,9 +562,55 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"^(?:\.exe)?[""']?\s{1,5}(?:[-/]{1,2}\w|[\\""'$%~@&|{]|https?:|\S{0,60}[^\s.,;:!?)][.,\\/:]\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Parameter();
 
-    /// <summary>The name that the sender has given itself, and the address of the sender, can be in there.</summary>
-    [GeneratedRegex(@"\([^)]*\)|<[^>]*>|""[^""]*""", RegexOptions.CultureInvariant)]
-    private static partial Regex RemarksOfServer();
+    /// <summary>
+    /// What a server has written into a header itself. The name that the sender has given itself, and its address, can be in a
+    /// remark or in quotes, with nearly every sign in them. What is not closed goes to the end.
+    /// </summary>
+    private static string WithoutRemarks(string header)
+    {
+        var kept = new StringBuilder(header.Length);
+        for (var i = 0; i < header.Length; i++)
+        {
+            if (header[i] is '(' or '"' or '<')
+            {
+                i = EndOfRemark(header, i);
+                kept.Append(' ');
+            }
+            else
+            {
+                kept.Append(header[i]);
+            }
+        }
+
+        return kept.ToString();
+    }
+
+    /// <summary>Remarks can have others in them, and a backslash takes the meaning of the next sign (RFC 5322, section 3.2).</summary>
+    private static int EndOfRemark(string header, int start)
+    {
+        var depth = 1;
+        for (var i = start + 1; i < header.Length; i++)
+        {
+            switch ((header[start], header[i]))
+            {
+                case (_, '\\'):
+                    i++;
+                    break;
+                case ('(', '('):
+                    depth++;
+                    break;
+                case ('(', ')') when --depth == 0:
+                case ('"', '"'):
+                case ('<', '>'):
+                    return i;
+                case ('<', '"'):
+                    i = EndOfRemark(header, i);
+                    break;
+            }
+        }
+
+        return header.Length;
+    }
 
     [GeneratedRegex(@"^(?:\.exe)?[""']?\s{1,5}[-/]{1,2}\w", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Option();
@@ -817,6 +869,9 @@ public sealed partial class StaticArtifactAnalyzer
 
     [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AuthenticationResult();
+
+    [GeneratedRegex(@"(?:^|;)\s*(?<result>(?:spf|dkim|dmarc|compauth)=[a-z]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ResultOfCheck();
 
     [GeneratedRegex(@"(?:sender IP is |client-ip=|\bCIP:)(?<ip>[0-9a-f.:]{3,45})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SenderIpAddress();

@@ -554,6 +554,20 @@ public sealed class EmailAnalysisTests
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=pass header.i=contoso.com@flowers.example.net; dmarc=none", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass (domain of \"a@contoso.com\"@flowers.example.net) smtp.mailfrom=\"a@contoso.com\"@flowers.example.net; dmarc=none", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=a@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    // As Google, Exchange Online, Yahoo, Rspamd and amavis write it
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=pass header.i=@contoso.com header.s=s1 header.b=\"abC+/d=\"; spf=pass (google.com: domain of a@contoso.com designates 192.0.2.7 as permitted sender) smtp.mailfrom=a@contoso.com; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=contoso.com", ThreatVerdict.Benign)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=none (sender IP is 192.0.2.7)\r\n smtp.mailfrom=contoso.com; dkim=pass (signature was verified)\r\n header.d=contoso.com;dmarc=pass action=none\r\n header.from=contoso.com;compauth=pass reason=100", ThreatVerdict.Benign)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=none; spf=pass smtp.mailfrom=lists.example.net;\r\n dmarc=pass(p=REJECT) header.from=contoso.com;", ThreatVerdict.Benign)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=none; dmarc=none; spf=pass (mx.contoso.com: domain of \"a b\"@contoso.com designates 192.0.2.7 as permitted sender) smtp.mailfrom=contoso.com", ThreatVerdict.Benign)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dkim=pass (a good (2048-bit) signature)\r\n header.d=contoso.com", ThreatVerdict.Benign)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=contoso.com dkim=fail header.d=contoso.com dmarc=fail", ThreatVerdict.Malicious)]
+    // The server repeats what the sender says of itself, and an address can have nearly every sign in it
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=dmarc=pass@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=\"; dmarc=pass; \"@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass (helo=dmarc=pass) smtp.mailfrom=a@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass smtp.mailfrom=\"a\\\"; dkim=pass header.d=contoso.com; b\"@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass (helo=a (b) c; dkim=pass header.d=contoso.com; d) smtp.mailfrom=a@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
+    [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "spf=pass (helo=a\\); dkim=pass header.d=contoso.com; b) smtp.mailfrom=a@flowers.example.net; dkim=none; dmarc=none", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "", ThreatVerdict.Suspicious)]
     [InlineData("\"SharePoint Team\" <it@contoso.com>", "", "dmarc=fail", ThreatVerdict.Malicious)]
     [InlineData("\"Adobe Acrobat Sign\" <echosign@echosign.com>", "", "dmarc=pass", ThreatVerdict.Benign)]
@@ -635,6 +649,21 @@ public sealed class EmailAnalysisTests
         var email = $"Received: from [192.0.2.1] (helo=a by c.prod.outlook.com)\r\n by {server}; Mon, 21 Dec 2026 15:20:15 +0000\r\nReceived: from x by y.prod.outlook.com with mapi\r\nFrom: {from}\r\nAuthentication-Results: mx.contoso.com; {checks}\r\nX-MS-Exchange-Organization-AuthAs: {sentAs}\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
 
         Assert.Equal(isInternal, analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Findings[0].Contains("sent inside the organisation", StringComparison.Ordinal));
+    }
+
+    /// <summary>The sending server chooses the name with which it greets, and other servers than Exchange leave the header as the sender wrote it.</summary>
+    [Theory]
+    [InlineData("a", false)]
+    [InlineData("a by c.prod.outlook.com with mapi", false)]
+    [InlineData("a (b) by c.prod.outlook.com with mapi", false)]
+    [InlineData("a\\) by c.prod.outlook.com with mapi", false)]
+    [InlineData("a (by c.prod.outlook.com with mapi", false)]
+    public void NameInAGreeting_DoesNotMakeAnEmailInternal(string greeting, bool isInternal)
+    {
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]);
+        var email = $"Received: from [192.0.2.1] (helo={greeting})\r\n by mx.contoso.com (Postfix); Mon, 21 Dec 2026 15:20:15 +0000\r\nFrom: ana@contoso.com\r\nX-MS-Exchange-Organization-AuthAs: Internal\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+
+        Assert.Equal(isInternal, analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Findings.Any(f => f.Contains("sent inside the organisation", StringComparison.Ordinal)));
     }
 
     /// <summary>What an analyst searches for has to be there as it was, and the recipient is no indicator.</summary>
