@@ -18,7 +18,7 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - **Run one instance.** Sessions in progress, replay protection and the SQLite database belong to one process. Two instances on one database are not supported. For a standby, [restore a backup on a second host](#on-another-host).
 - Detonation runs on the Kasm host, so size that host for the browsers and this one for the API and Cyberbro.
 - The database holds cases, chambers and the ledger. Nothing is deleted unless you [ask for it](#deleting-old-cases).
-- `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger. After a crash or a full disk, NineLives adds the entries the file lacks. You can rotate the file by moving it away: a new one starts with the next entry.
+- `/data/audit.jsonl` is a second copy of the ledger for log collectors, and it grows with the ledger. Set `STORAGE_AUDIT_LOG_EXPORT_PATH=` to turn it off when Sentinel receives the ledger. NineLives writes it in the background, usually within a second, so that a slow disk or a virus scanner holds up nobody. After a crash or a full disk, it adds the entries the file lacks. You can rotate the file by moving it away: a new one starts with the next entry.
 - Container logs are limited to 250 MB per service. Squid's own logs in the `squid_logs` volume rotate at 50 MB and stay below about 1 GB.
 - Every container has a memory and process limit, so that one of them cannot take down the host. NineLives gets 2 GB. Large uploads wait for their turn so that they stay within it. Raise `NINELIVES_MEMORY_LIMIT` in `.env` when analysts wait too long.
 - `cyberbro_data` holds the history of threat intelligence lookups, which Cyberbro never deletes. It contains indicators only. To delete them: `docker compose rm -sf cyberbro && docker volume rm ninelives_cyberbro_data && docker compose up -d`.
@@ -333,7 +333,7 @@ Set the alert for `ninelives_storage_free_bytes`, so that this does not happen.
    ```
 
 2. `GET /api/v1/audit/verify` returns `firstBrokenSequenceId` and the reason.
-3. Compare the entries around it with `audit.jsonl` in this copy, and with `NineLivesAudit_CL` in Sentinel. Both got each entry when NineLives wrote it. Whoever changed the database could change the file as well, but not Sentinel.
+3. Compare the entries around it with `audit.jsonl` in this copy, and with `NineLivesAudit_CL` in Sentinel. Both got each entry shortly after NineLives had written it. Whoever changed the database could change the file as well, but not Sentinel.
 4. Find out who had access to the host or the volume. NineLives itself only appends.
 5. **Save what came in since the last good backup,** because restoring removes it: download the queue as CSV with the date of the backup as **From**, and **Export Report** for each case that matters.
 6. Restore the last backup from before the change, and create the cases that are still open again.

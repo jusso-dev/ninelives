@@ -72,9 +72,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private SqliteConnection? _keeperConnection;
     private volatile bool _initialized;
 
-    // The last entry the JSONL export holds, valid once the file has been read. Guarded by _auditWriteLock.
+    // The last entry the JSONL export holds, valid once the file has been read. Only one export runs at a time.
     private long? _exportedThrough;
     private bool _exportFileRead;
+    private long? _ledgerEndAtStart;
+
+    // Both guarded by _exportGate
+    private readonly Lock _exportGate = new();
+    private long _exportTarget;
+    private Task _exporting = Task.CompletedTask;
 
     public SqliteAuditAndCaseStore(
         IOptions<StorageOptions> options,
@@ -448,7 +454,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 previousHash,
                 entryHash);
 
-            await TryExportAsync(entry.SequenceId, entry, ct).ConfigureAwait(false);
+            RequestExport(entry.SequenceId);
 
             return entry;
         }
@@ -2222,15 +2228,81 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             return;
         }
 
-        await _auditWriteLock.WaitAsync(ct).ConfigureAwait(false);
+        // Nobody can have added an entry yet, because this belongs to the start
+        var newest = await GetAuditEntriesAsync(1, ct: ct).ConfigureAwait(false);
+        _ledgerEndAtStart = newest.Count > 0 ? newest[0].SequenceId : 0;
+        await TryExportAsync(_ledgerEndAtStart.Value, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The file is a copy for log collectors, so nobody waits for it. To open it can take seconds where a virus scanner looks
+    /// at each file that has changed. Entries that arrive meanwhile are written together.
+    /// </summary>
+    private void RequestExport(long ledgerEnd)
+    {
+        if (string.IsNullOrWhiteSpace(_options.AuditLogExportPath))
+        {
+            return;
+        }
+
+        lock (_exportGate)
+        {
+            _ledgerEndAtStart ??= ledgerEnd - 1;
+            _exportTarget = Math.Max(_exportTarget, ledgerEnd);
+            if (_exporting.IsCompleted)
+            {
+                _exporting = Task.Run(ExportRequestedAsync);
+            }
+        }
+    }
+
+    private async Task ExportRequestedAsync()
+    {
+        while (true)
+        {
+            long target;
+            lock (_exportGate)
+            {
+                target = _exportTarget;
+            }
+
+            try
+            {
+                await TryExportAsync(target, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "The audit export stopped. The SQLite ledger is complete, and the next entry tries again.");
+            }
+
+            lock (_exportGate)
+            {
+                // Whoever has added another entry since then has seen that this still runs
+                if (_exportTarget == target)
+                {
+                    _exporting = Task.CompletedTask;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// <summary>Returns when the file has every entry that was added before, or when that takes too long. The next start completes it then.</summary>
+    public async Task FlushExportAsync()
+    {
+        Task running;
+        lock (_exportGate)
+        {
+            running = _exporting;
+        }
+
         try
         {
-            var newest = await GetAuditEntriesAsync(1, ct: ct).ConfigureAwait(false);
-            await TryExportAsync(newest.Count > 0 ? newest[0].SequenceId : 0, added: null, ct).ConfigureAwait(false);
+            await running.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         }
-        finally
+        catch (TimeoutException)
         {
-            _auditWriteLock.Release();
+            _logger.LogWarning("The audit export {ExportPath} is not complete yet. The next start completes it.", _options.AuditLogExportPath);
         }
     }
 
@@ -2240,7 +2312,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     /// Writes the entries the export lacks, up to <paramref name="ledgerEnd"/>. Entries that could not be written
     /// earlier, for example because the disk was full, follow as soon as writing works again.
     /// </summary>
-    private async Task TryExportAsync(long ledgerEnd, AuditEntry? added, CancellationToken ct)
+    private async Task TryExportAsync(long ledgerEnd, CancellationToken ct)
     {
         var exportPath = _options.AuditLogExportPath;
         if (string.IsNullOrWhiteSpace(exportPath))
@@ -2258,19 +2330,23 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             var endsMidLine = false;
+            var isBehind = false;
             if (!_exportFileRead)
             {
                 (var lastInFile, endsMidLine) = ReadExportTail(fullPath);
 
                 // Without a file there is nothing to complete: it was rotated away, and a collector that has read it
-                // must not receive the whole ledger again. A file that is ahead was written before a restore.
-                var alreadyInLedger = added is null ? ledgerEnd : ledgerEnd - 1;
-                if (lastInFile > alreadyInLedger && _exportedThrough is null)
+                // must not receive the whole ledger again. A file that is ahead was written before a restore. At the first
+                // look, only the entries from before the start can be in it.
+                var ledgerEndAtStart = _ledgerEndAtStart ?? ledgerEnd;
+                if (_exportedThrough is null && lastInFile > ledgerEndAtStart)
                 {
-                    MissingEntries = $"The file for log collectors ends with entry {lastInFile}, but the ledger had only {alreadyInLedger} when NineLives started. Somebody has removed the newest entries, or put an older database in its place.";
+                    MissingEntries = $"The file for log collectors ends with entry {lastInFile}, but the ledger had only {ledgerEndAtStart} when NineLives started. Somebody has removed the newest entries, or put an older database in its place.";
                 }
 
-                _exportedThrough = lastInFile <= alreadyInLedger ? lastInFile : _exportedThrough ?? alreadyInLedger;
+                var canBeInFile = _exportedThrough is null ? ledgerEndAtStart : ledgerEnd;
+                _exportedThrough = lastInFile <= canBeInFile ? lastInFile : _exportedThrough ?? ledgerEndAtStart;
+                isBehind = _exportedThrough < ledgerEnd - 1;
             }
 
             var exportedThrough = _exportedThrough ?? ledgerEnd;
@@ -2289,7 +2365,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     file.WriteByte((byte)'\n');
                 }
 
-                if (exportedThrough < ledgerEnd - 1)
+                if (isBehind)
                 {
                     _logger.LogWarning(
                         "The audit export {ExportPath} ends at entry {ExportedThrough}. Adding the entries up to {LedgerEnd}.",
@@ -2300,9 +2376,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
                 while (exportedThrough < ledgerEnd)
                 {
-                    var batch = added is not null && exportedThrough == ledgerEnd - 1
-                        ? [added]
-                        : await GetAuditEntriesAsync(ExportBatchSize, exportedThrough, ct).ConfigureAwait(false);
+                    var batch = await GetAuditEntriesAsync(ExportBatchSize, exportedThrough, ct).ConfigureAwait(false);
                     if (batch.Count == 0)
                     {
                         break;
@@ -2429,6 +2503,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public void Dispose()
     {
+        FlushExportAsync().GetAwaiter().GetResult();
         _keeperConnection?.Dispose();
         _initLock.Dispose();
         _auditWriteLock.Dispose();
@@ -2438,6 +2513,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public async ValueTask DisposeAsync()
     {
+        await FlushExportAsync().ConfigureAwait(false);
         if (_keeperConnection is not null)
         {
             await _keeperConnection.DisposeAsync().ConfigureAwait(false);

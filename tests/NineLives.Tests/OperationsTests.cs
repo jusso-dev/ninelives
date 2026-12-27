@@ -1006,8 +1006,10 @@ public sealed class OperationsTests : IDisposable
         using (var store = OpenStore(database, export))
         {
             await AppendAsync(store, 3);
+            await store.FlushExportAsync();
             File.Move(export, export + ".1");
             await AppendAsync(store, 1);
+            await store.FlushExportAsync();
             Assert.Equal([4], ExportedSequence(export));
         }
 
@@ -1017,6 +1019,7 @@ public sealed class OperationsTests : IDisposable
             await store.InitializeAsync();
             Assert.False(File.Exists(export));
             await AppendAsync(store, 1);
+            await store.FlushExportAsync();
             Assert.Equal([5], ExportedSequence(export));
         }
 
@@ -1024,9 +1027,91 @@ public sealed class OperationsTests : IDisposable
         using (var store = OpenStore(Database("restored"), export))
         {
             await AppendAsync(store, 1);
+            await store.FlushExportAsync();
+            Assert.NotNull(store.MissingEntries);
         }
 
         Assert.Equal([5, 1], ExportedSequence(export));
+    }
+
+    /// <summary>The first look at the file came late, and by then the ledger had more entries than the file.</summary>
+    [Fact]
+    public async Task AuditExport_OfARestoredDatabaseCouldNotBeReadAtTheStart_StillGetsEveryNewEntry()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Has no such permissions
+        }
+
+        var export = Path.Combine(_directory.FullName, "audit.jsonl");
+        using (var before = OpenStore(Database("before"), export))
+        {
+            await AppendAsync(before, 3);
+        }
+
+        var mode = File.GetUnixFileMode(export);
+        File.SetUnixFileMode(export, UnixFileMode.None);
+        using var store = OpenStore(Database("older"), export);
+        await store.InitializeAsync();
+        await AppendAsync(store, 4);
+        await store.FlushExportAsync();
+
+        File.SetUnixFileMode(export, mode);
+        await AppendAsync(store, 1);
+        await store.FlushExportAsync();
+
+        Assert.Equal([1, 2, 3, 1, 2, 3, 4, 5], ExportedSequence(export));
+        Assert.NotNull(store.MissingEntries);
+    }
+
+    [Fact]
+    public async Task AuditExport_OfAStoreThatWasNotInitialised_ReportsNothingMissing()
+    {
+        var export = Path.Combine(_directory.FullName, "audit.jsonl");
+        var database = Database("continued");
+        using (var store = OpenStore(database, export))
+        {
+            await AppendAsync(store, 3);
+        }
+
+        using (var store = OpenStore(database, export))
+        {
+            await AppendAsync(store, 2);
+            await store.FlushExportAsync();
+            Assert.Null(store.MissingEntries);
+        }
+
+        Assert.Equal([1, 2, 3, 4, 5], ExportedSequence(export));
+    }
+
+    /// <summary>A virus scanner that looks at the file each time it is opened held up every change of a case, once for 13 seconds.</summary>
+    [Fact]
+    public async Task AuditExport_CannotBeOpenedForAWhile_HoldsUpNobody()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Has no file that lets whoever opens it wait
+        }
+
+        var export = Path.Combine(_directory.FullName, "slow.jsonl");
+        using (var make = System.Diagnostics.Process.Start("mkfifo", export))
+        {
+            await make.WaitForExitAsync();
+        }
+
+        using var store = OpenStore(Database("slow"), export);
+        await AppendAsync(store, 20).WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True((await store.VerifyAuditChainAsync()).IsValid);
+
+        // The writer goes on as soon as somebody reads
+        await using var file = new FileStream(export, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        await store.FlushExportAsync();
+        using var reader = new StreamReader(file);
+        for (var i = 1; i <= 20; i++)
+        {
+            var line = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(i, JsonDocument.Parse(line!).RootElement.GetProperty("sequenceId").GetInt64());
+        }
     }
 
     [Fact]
@@ -1035,14 +1120,17 @@ public sealed class OperationsTests : IDisposable
         var export = Path.Combine(_directory.FullName, "audit.jsonl");
         using var store = OpenStore(Database("blocked"), export);
         await AppendAsync(store, 2);
+        await store.FlushExportAsync();
 
         File.Move(export, export + ".kept");
         Directory.CreateDirectory(export);
         await AppendAsync(store, 2);
+        await store.FlushExportAsync();
 
         Directory.Delete(export);
         File.Move(export + ".kept", export);
         await AppendAsync(store, 1);
+        await store.FlushExportAsync();
 
         Assert.Equal([1, 2, 3, 4, 5], ExportedSequence(export));
     }
