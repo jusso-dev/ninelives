@@ -390,6 +390,36 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal(2, ledger.TotalMatching);
     }
 
+    /// <summary>With only the first role, what an administrator does looks like the work of an analyst.</summary>
+    [Fact]
+    public async Task Ledger_HasEveryRoleOfAPersonAndWhatIsInForce()
+    {
+        using var factory = new ApiFactory(("Saml2:GroupToRoleMap:11111111-1111-1111-1111-111111111111", NineLivesRoles.SocAnalyst), ("Security:MetricsToken", "a-token-only-for-the-tests-0123456789abcdef"));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var signIn = await client.PostAsJsonAsync("/api/v1/auth/dev-login", new DevLoginRequest("max@contoso.example", null, [NineLivesRoles.SocAnalyst, NineLivesRoles.PlatformAdmin]), NineLivesJsonContext.Default.DevLoginRequest);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await signIn.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString))!["token"]);
+        using var script = factory.CreateClient();
+        script.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        var id = (await CreateAsync(script, new CreateCaseRequest("Oops", "text", null, null, RunCyberbro: false, RunPhishingInspection: false))).CaseId;
+
+        using var deleted = await client.PostAsJsonAsync($"/api/v1/cases/{id}/delete", new DeleteCaseRequest("Uploaded by mistake"), NineLivesJsonContext.Default.DeleteCaseRequest);
+        var keys = (await client.GetFromJsonAsync("/api/v1/rbac/keys", NineLivesJsonContext.Default.IReadOnlyListAccessKey))!;
+        var ledger = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var deletion = (await ledger.SearchAuditAsync(new AuditQuery("case.delete"))).Entries.Single();
+        var start = (await ledger.SearchAuditAsync(new AuditQuery("platform.startup"))).Entries.Single();
+        using var refused = await script.GetAsync("/api/v1/rbac/keys");
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal("SocAnalyst, PlatformAdmin", deletion.ActorRole);
+        Assert.Contains("\"source\":\"Manual\",\"status\":\"Open\"", deletion.DetailsJson, StringComparison.Ordinal);
+        Assert.Equal("System", start.ActorRole);
+        Assert.Contains("\"groupsWithRole\":\"11111111-1111-1111-1111-111111111111 = SocAnalyst\"", start.DetailsJson, StringComparison.Ordinal);
+        Assert.Contains("\"apiKeys\":\"soar (SoarAutomation)\"", start.DetailsJson, StringComparison.Ordinal);
+        Assert.Equal([("soar", true), ("Metrics token", false)], keys.Select(k => (k.Name, k.LastUsedUtc is not null)));
+        Assert.Equal(["/metrics"], keys[1].LimitedTo);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+    }
+
     /// <summary>Whoever steals the key of a mail gateway must not get to read every case with it.</summary>
     [Fact]
     public async Task KeyThatIsLimited_CanDoThatAndNothingElse()

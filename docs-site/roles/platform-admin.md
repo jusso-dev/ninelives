@@ -67,7 +67,15 @@ NineLives asks Entra ID at sign-in only. A session keeps its roles until it ends
 2. In **Access control**, choose **End Sessions** next to the person. All of their browsers are signed out at once. The ledger records it as `session.end`.
 3. Give their open cases to somebody else, and [burn their chambers](/actions/detonation-chambers). A chamber that is open in a browser goes on until its time is over.
 
-An API key belongs to nobody. If the person knew one, [replace it](/getting-started/operations#rotating-secrets).
+An API key belongs to nobody. If the person knew one, [replace it](/getting-started/operations#rotating-secrets). **Keys and tokens** in **Access control** lists them all, with their roles, their limits, and when each was used last.
+
+## Who had access on a certain day?
+
+Who gets a role is decided in Entra ID and in the settings of the server, so NineLives knows only a part of it:
+
+- **Now:** **Access control** has who is signed in, all keys, which group has which role, and what each role may do.
+- **On a day in the past:** search the ledger for `saml.acs.authenticated`. Each entry has the person and all roles at that moment. The entry `platform.startup` before that day has the groups and keys that were in force.
+- **Who has put somebody into a group:** the audit logs of Entra ID.
 
 ## Send the audit ledger to Sentinel now
 

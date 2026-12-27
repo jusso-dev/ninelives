@@ -947,8 +947,14 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Contains("\"totalMatching\":0", await client.GetStringAsync($"/api/v1/audit?from={tomorrow}"));
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/audit?from=31.12.2026")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/audit?afterSequenceId=0&from={today}")).StatusCode);
+
+        // An auditor needs no role that can change something. The name of the file leads to its entry, and names are readable.
+        await Store.AppendAuditAsync(new LedgerEntry(AuditActor.System("test"), "test.name", "Case", "CASE-2", "Success", new() { ["name"] = "J\u00FCrgen <M\u00FCller>" }));
         using var viewer = await SignInAsync("viewer@corp.local", NineLivesRoles.SocViewer);
-        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/audit/export.csv")).StatusCode);
+        using var file = await viewer.GetAsync("/api/v1/audit/export.csv?q=test.name");
+        var number = (await Store.GetAuditEntriesAsync(1))[0].SequenceId;
+        Assert.EndsWith($"-entry-{number}.csv", file.Content.Headers.ContentDisposition!.FileName!.Trim('"'), StringComparison.Ordinal);
+        Assert.Contains("J\u00FCrgen <M\u00FCller>", await file.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     /// <summary>Only what is closed, and nothing without an entry in the ledger. The content must be gone from the file, too.</summary>

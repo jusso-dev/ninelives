@@ -10,7 +10,7 @@ Five roles decide who may do what. They combine **22 granular permissions**. The
 
 | Role | App role in Entra ID | Suggested group | Permissions | For |
 | :--- | :--- | :--- | :---: | :--- |
-| **[SocViewer](/roles/soc-viewer)** | `NineLives.SocViewer` | `SG-NineLives-SocViewer` | **3** | Managers and auditors, who read cases, chambers and the audit ledger. |
+| **[SocViewer](/roles/soc-viewer)** | `NineLives.SocViewer` | `SG-NineLives-SocViewer` | **4** | Managers and auditors, who read cases, chambers and the audit ledger. |
 | **[SocAnalyst](/roles/soc-analyst)** | `NineLives.SocAnalyst` | `SG-NineLives-SocAnalyst` | **11** | Analysts, who check emails, files and links, and decide cases. |
 | **[DetonationOperator](/roles/detonation-operator)** | `NineLives.DetonationOperator` | `SG-NineLives-DetonationOperator` | **14** | Analysts who also open links in disposable browsers. |
 | **[SoarAutomation](/roles/soar-automation)** | `NineLives.SoarAutomation` | *API key* | **13** | Playbooks and scripts. It can start a browser, but not look into one. |

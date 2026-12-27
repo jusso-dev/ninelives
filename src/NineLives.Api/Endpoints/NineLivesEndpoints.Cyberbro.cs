@@ -70,7 +70,7 @@ public static partial class NineLivesEndpoints
         {
             await store.AppendAuditAsync(
                 actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
+                actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
                 sourceIp: http.GetClientIp(),
                 action: "cyberbro.live_ui.open",

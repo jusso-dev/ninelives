@@ -1,5 +1,10 @@
-# Git & IDE
-.git/
+# Git & IDE. The commit is in these three, and nothing else is.
+.git/*
+!.git/HEAD
+!.git/packed-refs
+!.git/refs
+.git/refs/*
+!.git/refs/heads
 .github/
 .gitignore
 .vs/

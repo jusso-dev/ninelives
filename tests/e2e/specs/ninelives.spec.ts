@@ -193,7 +193,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // Write / triage / export / admin UI surfaces MUST be hidden
     for (const item of ['#navItemTriage', '#navItemCyberbro', '#navItemRbac']) await expect(page.locator(item)).toBeHidden();
-    for (const id of ['triage-card', 'sample-card', 'export-cef-btn', 'rbac-card']) await expect(page.getByTestId(id)).toHaveClass(/\bhidden\b/);
+    for (const id of ['triage-card', 'sample-card', 'rbac-card']) await expect(page.getByTestId(id)).toHaveClass(/\bhidden\b/);
 
     // An address of a workspace that the role does not have leads to the overview
     await page.goto('/#rbacCard');
@@ -228,7 +228,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const exportCefResp = await page.request.get('/api/v1/audit/export/cef', {
       headers: { 'X-Requested-With': 'NineLives' }
     });
-    expect(exportCefResp.status(), 'SocViewer GET /api/v1/audit/export/cef must return 403').toBe(403);
+    expect(exportCefResp.status(), 'SocViewer, which auditors have, can export the ledger').toBe(200);
 
     const rbacMatrixResp = await page.request.get('/api/v1/rbac/matrix', {
       headers: { 'X-Requested-With': 'NineLives' }

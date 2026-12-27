@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
@@ -10,6 +12,26 @@ namespace NineLives.Api.Endpoints;
 /// <summary>The audit ledger and its exports.</summary>
 public static partial class NineLivesEndpoints
 {
+    /// <summary>The ledger stores "M\u00FCller", which nobody finds in a spreadsheet.</summary>
+    private static string WithPlainLetters(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            using var text = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(text, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                document.WriteTo(writer);
+            }
+
+            return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length);
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
+
     private static void MapAuditEndpoints(WebApplication app)
     {
         app.MapGet("/api/v1/audit", async (
@@ -91,7 +113,7 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{matching} entries match, and a table can have {AuditQuery.MaxExport}. Choose a shorter time."));
             }
 
-            await store.AppendAuditAsync(new LedgerEntry(
+            var exported = await store.AppendAuditAsync(new LedgerEntry(
                 AuditActor.From(principal!, http.GetClientIp()), "audit.export", "AuditLedger", "csv", "Success",
                 new() { ["entries"] = entries.Count.ToString(CultureInfo.InvariantCulture), ["filters"] = http.Request.QueryString.Value ?? string.Empty }));
             string?[] headings = ["Entry", "Time (UTC)", "Actor", "Role", "Signed in with", "Address", "Action", "Kind", "Resource", "Outcome", "Details", "Hash"];
@@ -99,10 +121,10 @@ public static partial class NineLivesEndpoints
                 CsvTable.Write(entries.Select(e => (IReadOnlyList<string?>)
                 [
                     e.SequenceId.ToString(CultureInfo.InvariantCulture), e.TimestampUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), e.Actor, e.ActorRole, e.AuthMethod, e.SourceIp,
-                    e.Action, e.ResourceType, e.ResourceId, e.Outcome, e.DetailsJson, e.EntryHash
+                    e.Action, e.ResourceType, e.ResourceId, e.Outcome, WithPlainLetters(e.DetailsJson), e.EntryHash
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
-                $"ninelives-ledger-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");
+                $"ninelives-ledger-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}-entry-{exported.SequenceId}.csv");
         });
 
         app.MapGet("/api/v1/audit/export/cef", async (
@@ -142,7 +164,7 @@ public static partial class NineLivesEndpoints
             {
                 await store.AppendAuditAsync(
                     actor: principal!.Email,
-                    actorRole: principal.PrimaryRole,
+                    actorRole: principal.RoleNames,
                     authMethod: principal.AuthMethod,
                     sourceIp: http.GetClientIp(),
                     action: exportAction,
@@ -195,7 +217,7 @@ public static partial class NineLivesEndpoints
         // Its own entry is the last one in the file, which shows where the file was meant to end
         var end = await store.AppendAuditAsync(
             actor: principal.Email,
-            actorRole: principal.PrimaryRole,
+            actorRole: principal.RoleNames,
             authMethod: principal.AuthMethod,
             sourceIp: http.GetClientIp(),
             action: "audit.export",

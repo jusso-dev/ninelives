@@ -2,6 +2,7 @@ using System.Text.Json;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Security.Auth;
 using NineLives.Security.Middleware;
 
 namespace NineLives.Api.Endpoints;
@@ -176,6 +177,7 @@ public static partial class NineLivesEndpoints
         app.MapPost("/api/v1/sentinel/incidents/ingest", async (
             HttpContext http,
             ISentinelHmacValidator hmacValidator,
+            KeyUse keyUse,
             IDetonationWorkflowService workflow,
             IAuditAndCaseStore store,
             CancellationToken ct) =>
@@ -199,7 +201,7 @@ public static partial class NineLivesEndpoints
 
                 if (principal is not null)
                 {
-                    return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{NineLivesPermissions.SentinelIngest}'."));
+                    return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient permissions for role '{principal.RoleNames}'. Required permission: '{NineLivesPermissions.SentinelIngest}'."));
                 }
 
                 return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", "A valid signature or an API key with the role SoarAutomation is required. The audit ledger has the reason."));
@@ -218,6 +220,11 @@ public static partial class NineLivesEndpoints
             if (payload is null || string.IsNullOrWhiteSpace(payload.IncidentId) || string.IsNullOrWhiteSpace(payload.Title))
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "IncidentId and Title are required."));
+            }
+
+            if (principal is null)
+            {
+                keyUse.Note(KeyUse.Webhook);
             }
 
             // Triage takes a minute and no longer needs the body

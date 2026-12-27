@@ -111,7 +111,7 @@ public static partial class NineLivesEndpoints
 
             await store.AppendAuditAsync(
                 actor: principal.Email,
-                actorRole: principal.PrimaryRole,
+                actorRole: principal.RoleNames,
                 authMethod: "DevBootstrap",
                 sourceIp: http.GetClientIp(),
                 action: "auth.dev_login",
@@ -126,7 +126,7 @@ public static partial class NineLivesEndpoints
                 ["token"] = token,
                 ["sessionId"] = principal.SessionId,
                 ["subject"] = principal.Subject,
-                ["role"] = principal.PrimaryRole
+                ["role"] = principal.RoleNames
             });
         });
 
@@ -147,7 +147,7 @@ public static partial class NineLivesEndpoints
                 {
                     await store.AppendAuditAsync(
                         actor: principal.Email,
-                        actorRole: principal.PrimaryRole,
+                        actorRole: principal.RoleNames,
                         authMethod: principal.AuthMethod,
                         sourceIp: http.GetClientIp(),
                         action: "auth.logout",
@@ -371,7 +371,7 @@ public static partial class NineLivesEndpoints
 
         await store.AppendAuditAsync(
             actor: principal.Email,
-            actorRole: principal.PrimaryRole,
+            actorRole: principal.RoleNames,
             authMethod: "SAML2",
             sourceIp: http.GetClientIp(),
             action: "saml.acs.authenticated",
@@ -449,7 +449,7 @@ public static partial class NineLivesEndpoints
         {
             await store.AppendAuditAsync(
                 actor: principal.Email,
-                actorRole: principal.PrimaryRole,
+                actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
                 sourceIp: http.GetClientIp(),
                 action: "saml.slo.completed",

@@ -235,6 +235,32 @@ public static partial class NineLivesEndpoints
             return Results.Ok(response);
         });
 
+        // People are not the only ones who get in, and nobody signs in or leaves with a key
+        app.MapGet("/api/v1/rbac/keys", (HttpContext http, SettingsInForce settings, KeyUse use) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead))
+            {
+                return errorResult!;
+            }
+
+            var keys = settings.Security.ApiKeys.Where(k => !string.IsNullOrWhiteSpace(k.Secret))
+                .Select(k => new AccessKey(k.Name, k.RolesInForce, k.Permissions, use.LastOf(k.Name))).ToList();
+            foreach (var (name, secret, address) in new[]
+            {
+                (KeyUse.Metrics, settings.Security.MetricsToken, "/metrics"),
+                (KeyUse.BlockList, settings.Security.BlockListToken, NineLivesAuthKeys.BlockListPath),
+                (KeyUse.Webhook, settings.Sentinel.WebhookHmacSecret, "/api/v1/sentinel/incidents/ingest")
+            })
+            {
+                if (!string.IsNullOrWhiteSpace(secret))
+                {
+                    keys.Add(new AccessKey(name, [], [address], use.LastOf(name)));
+                }
+            }
+
+            return Results.Ok<IReadOnlyList<AccessKey>>(keys);
+        });
+
         app.MapGet("/api/v1/sessions", async (HttpContext http, ISessionRevocationStore sessions, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead) ? errorResult! : Results.Ok(await sessions.GetSessionsAsync(ct)));
 
@@ -304,7 +330,7 @@ public static partial class NineLivesEndpoints
             AuditRefusal(http, "auth.permission.denied", principal.AuthMethod, requiredPermission, $"The role does not have this permission: {http.Request.Method} {Redactor.Sanitize(http.Request.Path.Value)}");
             errorResult = Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", principal.OnlyPermissions is { } only
                 ? $"This API key is limited to {string.Join(", ", only)}. Required permission: '{requiredPermission}'."
-                : $"Insufficient permissions for role '{principal.PrimaryRole}'. Required permission: '{requiredPermission}'."));
+                : $"Insufficient permissions for role '{principal.RoleNames}'. Required permission: '{requiredPermission}'."));
             return true;
         }
 
@@ -366,7 +392,7 @@ public static partial class NineLivesEndpoints
 
         await store.AppendAuditAsync(
             actor: principal?.Email ?? "anonymous",
-            actorRole: principal?.PrimaryRole ?? "None",
+            actorRole: principal?.RoleNames ?? "None",
             authMethod: principal?.AuthMethod ?? authMethod,
             sourceIp: http.GetClientIp(),
             action: action,

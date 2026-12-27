@@ -21,14 +21,22 @@ RUN dotnet restore src/NineLives.Api/NineLives.Api.csproj
 # Copy full source tree and compile Native AOT binary
 COPY src/ src/
 
+# Every build between two releases has the same version, so the program also knows its commit. Only the names of branches and
+# their commits get in here (.dockerignore), and without them the commit is left out.
 # The symbols are three times as large as the program. Its log names methods without them.
-RUN dotnet publish src/NineLives.Api/NineLives.Api.csproj \
+RUN --mount=type=bind,source=.,target=/context \
+  head="$(cat /context/.git/HEAD 2>/dev/null || true)"; ref="${head#ref: }"; commit="$head"; \
+  if [ "$ref" != "$head" ]; then \
+    commit="$(cat "/context/.git/$ref" 2>/dev/null || awk -v ref="$ref" '$2 == ref { print $1 }' /context/.git/packed-refs 2>/dev/null || true)"; \
+  fi; \
+  dotnet publish src/NineLives.Api/NineLives.Api.csproj \
     -c Release \
     -o /app/publish \
     /p:PublishAot=true \
     /p:InvariantGlobalization=true \
     /p:StripSymbols=true \
     /p:Version="$VERSION" \
+    /p:SourceRevisionId="$commit" \
   && find /app/publish \( -name '*.dbg' -o -name '*.pdb' \) -delete
 
 # Pre-create writable /data mount point owned by the chiseled non-root APP_UID (1654)

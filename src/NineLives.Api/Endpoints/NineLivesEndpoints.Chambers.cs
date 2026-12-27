@@ -131,7 +131,7 @@ public static partial class NineLivesEndpoints
             {
                 await store.AppendAuditAsync(
                     actor: principal!.Email,
-                    actorRole: principal.PrimaryRole,
+                    actorRole: principal.RoleNames,
                     authMethod: principal.AuthMethod,
                     sourceIp: http.GetClientIp(),
                     action: "chamber.access_token.denied",
@@ -167,7 +167,7 @@ public static partial class NineLivesEndpoints
 
             await store.AppendAuditAsync(
                 actor: principal.Email,
-                actorRole: principal.PrimaryRole,
+                actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
                 sourceIp: http.GetClientIp(),
                 action: "chamber.access_token.issued",
@@ -427,9 +427,9 @@ public static partial class NineLivesEndpoints
 
             await AuditOpenEndpointAsync(
                 http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
-                $"Insufficient role '{principal.PrimaryRole}' for detonation chamber access.");
+                $"Insufficient role '{principal.RoleNames}' for detonation chamber access.");
 
-            return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient role '{principal.PrimaryRole}'. DetonationOperator or PlatformAdmin required."));
+            return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", $"Insufficient role '{principal.RoleNames}'. DetonationOperator or PlatformAdmin required."));
         }
 
         await AuditOpenEndpointAsync(

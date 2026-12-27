@@ -13,6 +13,7 @@ using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using NineLives.Security.Logging;
+using NineLives.Security.Auth;
 
 namespace NineLives.Security.Middleware;
 
@@ -288,6 +289,7 @@ public sealed class NineLivesAuthMiddleware
     private readonly ILogger<NineLivesAuthMiddleware> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly ISessionRevocationStore? _revocations;
+    private readonly KeyUse? _keyUse;
 
     public NineLivesAuthMiddleware(
         RequestDelegate next,
@@ -295,8 +297,10 @@ public sealed class NineLivesAuthMiddleware
         IOptions<NineLivesSecurityOptions> options,
         ILogger<NineLivesAuthMiddleware> logger,
         TimeProvider? timeProvider = null,
-        ISessionRevocationStore? revocations = null)
+        ISessionRevocationStore? revocations = null,
+        KeyUse? keyUse = null)
     {
+        _keyUse = keyUse;
         _next = next ?? throw new ArgumentNullException(nameof(next));
         _sessionTokenService = sessionTokenService ?? throw new ArgumentNullException(nameof(sessionTokenService));
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -313,6 +317,7 @@ public sealed class NineLivesAuthMiddleware
         if (context.Request.Path == NineLivesAuthKeys.BlockListPath && IsBlockListToken(context.Request, opts.BlockListToken))
         {
             context.Items[NineLivesAuthKeys.IsBlockListReader] = true;
+            _keyUse?.Note(KeyUse.BlockList);
             return _next(context);
         }
 
@@ -320,6 +325,7 @@ public sealed class NineLivesAuthMiddleware
         {
             // It belongs to no person and gives no role, so it cannot do anything else
             context.Items[NineLivesAuthKeys.IsMonitoring] = true;
+            _keyUse?.Note(KeyUse.Metrics);
             return _next(context);
         }
 
@@ -368,6 +374,7 @@ public sealed class NineLivesAuthMiddleware
                 {
                     var now = _timeProvider.GetUtcNow();
                     var roles = matchedConfig.RolesInForce.ToArray();
+                    _keyUse?.Note(matchedConfig.Name);
 
                     principal = new AuthenticatedPrincipal(
                         Subject: $"apikey:{matchedConfig.Name}",

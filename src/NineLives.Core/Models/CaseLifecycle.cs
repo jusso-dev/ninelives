@@ -388,7 +388,7 @@ public sealed record AuditActor(string Name, string Role, string AuthMethod, str
 
     public static AuditActor From(AuthenticatedPrincipal principal, string? sourceIp) => new(
         string.IsNullOrWhiteSpace(principal.Email) ? principal.Subject : principal.Email,
-        principal.PrimaryRole,
+        principal.RoleNames,
         principal.AuthMethod,
         string.IsNullOrWhiteSpace(sourceIp) ? "unknown" : sourceIp.Trim());
 }

@@ -189,7 +189,7 @@ public static partial class NineLivesEndpoints
 
             await store.AppendAuditAsync(
                 actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
+                actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
                 sourceIp: http.GetClientIp(),
                 action: "case.export",
@@ -426,7 +426,7 @@ public static partial class NineLivesEndpoints
 
             await store.AppendAuditAsync(
                 actor: principal!.Email,
-                actorRole: principal.PrimaryRole,
+                actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
                 sourceIp: http.GetClientIp(),
                 action: "case.export.stix",

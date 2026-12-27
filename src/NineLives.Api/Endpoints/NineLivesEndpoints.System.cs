@@ -21,7 +21,7 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Ok(new SystemStatusResponse(
-                BuildInfo.Version, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
+                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
         });
 
         // Asks each service once, and only reads

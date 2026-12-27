@@ -192,6 +192,8 @@ What was there before stays in the volume, with the time in its name: the databa
 
 Sessions that were ended since the backup stay ended. When NineLives cannot know them, because the replaced database is damaged or there was none, it says so. Then set a new `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`, after which everybody has to sign in again.
 
+**Cases that were deleted after the backup are back.** The command names them. When a person had asked for the deletion, delete them again. It also says when the ledger of the backup is not the beginning of the one that it replaces, which means that somebody has changed one of them.
+
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
 
 ### On another host
@@ -229,13 +231,13 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 
 - The case, its evidence, its notes and its chambers are gone at once. Earlier versions of it can be in the free space of the database file until NineLives starts again. Restart it when that matters: `docker compose restart ninelives-api`. This rewrites the database, which can take minutes for a large one.
 - It is refused as long as a chamber runs, a block in Defender is active, or emails that were removed from mailboxes can still be put back, because nobody could undo these without the case.
-- The ledger, `audit.jsonl`, Sentinel and your backups keep what they have: the title, the names of files, links, notes and closing comments.
+- The ledger, `audit.jsonl`, Sentinel and your backups keep what they have: the names of files, links, notes and closing comments, and the title of a case that was entered by hand or came from Sentinel. The subject of an uploaded email is not in the ledger.
 - Whole copies of the case can be in [files that stay in the volume](#files-that-stay-in-the-volume), such as `ninelives.db.before-restore-…` or a backup that somebody has left there. Delete them, too.
 
 ## Upgrade
 
 ::: tip No release yet?
-As long as the list of [releases](https://github.com/jusso-dev/ninelives/releases) is empty, build from source: note the commit that you run (`git rev-parse HEAD`), take a backup, then `git pull` and `docker compose up -d --build`. To go back, check out the commit that you noted, run `docker compose build`, and [restore the backup](#restore).
+As long as the list of [releases](https://github.com/jusso-dev/ninelives/releases) is empty, build from source: note the commit that you run (**System** in the console shows it), take a backup, then `git pull` and `docker compose up -d --build`. To go back, check out the commit that you noted, run `docker compose build`, and [restore the backup](#restore).
 :::
 
 These steps use a published release, for example `1.1.0`.

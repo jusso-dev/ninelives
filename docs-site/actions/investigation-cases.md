@@ -84,7 +84,7 @@ Anybody can copy a link, a file, a sender or a subject from a harmless email int
   :roles="['All Authenticated']"
 />
 
-**Response** says which devices and users had contact with it, and lets a `PlatformAdmin` block indicators, remove emails or delete the case. See [Microsoft Defender](/integrations/defender).
+**Response** says which devices and users had contact with it, and lets a `PlatformAdmin` block indicators and remove emails. See [Microsoft Defender](/integrations/defender).
 
 ## Work on it
 

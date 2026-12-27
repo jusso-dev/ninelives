@@ -176,6 +176,11 @@ internal static class DatabaseMaintenance
             await CopyAsync(ConnectionString(candidate), live);
 
             // From here on the backup is in use, so each step has to happen whatever becomes of the others
+            if (previous is not null)
+            {
+                await CompareAsync(live, previous, details);
+            }
+
             if (previous is null || !await KeepEndedSessionsAsync(live, previous))
             {
                 Console.Error.WriteLine($"{(previous is null ? "There was no database here before, so nobody knows which sessions were ended since the backup." : "The sessions that were ended since the backup could not be read.")} Whoever was signed out since then may still be signed in: set a new SECURITY_SESSION_ENCRYPTION_KEY_BASE64, after which everybody has to sign in again.");
@@ -210,6 +215,66 @@ internal static class DatabaseMaintenance
         {
             // It has every case
             DeleteDatabase(candidate);
+        }
+    }
+
+    /// <summary>
+    /// Says what the backup brings back. A case that was deleted because a person has asked for it must not come back unnoticed,
+    /// and two ledgers that differ where both have entries cannot both be the original.
+    /// </summary>
+    private static async Task CompareAsync(string live, string previous, Dictionary<string, string> details)
+    {
+        try
+        {
+            await using var connection = new SqliteConnection(live);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "ATTACH DATABASE $previous AS previous;";
+            command.Parameters.AddWithValue("$previous", previous);
+            await command.ExecuteNonQueryAsync();
+
+            command.CommandText = "SELECT min(new.sequence_id) FROM main.audit_ledger new JOIN previous.audit_ledger old ON old.sequence_id = new.sequence_id WHERE old.entry_hash <> new.entry_hash;";
+            if (await command.ExecuteScalarAsync() is long first)
+            {
+                details["differsFromTheReplacedLedgerAt"] = first.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Console.Error.WriteLine($"The ledger of the backup is not the beginning of the one that it replaces: they differ from entry {first} on, so one of them was changed. Keep both files as evidence.");
+            }
+
+            // What the backup has and somebody has deleted later. The entry for the automatic deletion has many cases in one.
+            command.CommandText = "SELECT resource_id, details_json FROM previous.audit_ledger WHERE action = 'case.delete' AND sequence_id > (SELECT coalesce(max(sequence_id), 0) FROM main.audit_ledger) ORDER BY sequence_id;";
+            var entries = new List<(string Resource, string Details)>();
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    entries.Add((reader.GetString(0), reader.GetString(1)));
+                }
+            }
+
+            command.CommandText = "SELECT case_id FROM main.cases;";
+            var back = new List<string>();
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    var id = reader.GetString(0);
+                    if (entries.Any(e => e.Resource == id || e.Details.Contains(id, StringComparison.Ordinal)))
+                    {
+                        back.Add(id);
+                    }
+                }
+            }
+
+            if (back.Count > 0)
+            {
+                details["deletedCasesThatAreBack"] = string.Join(", ", back);
+                Console.Error.WriteLine($"{(back.Count == 1 ? "A case was" : $"{back.Count} cases were")} deleted after this backup and {(back.Count == 1 ? "is" : "are")} back now: {string.Join(", ", back)}. Delete {(back.Count == 1 ? "it" : "them")} again if a person has asked for that. The ledger entry platform.restore has the list.");
+            }
+        }
+        catch (SqliteException)
+        {
+            // A damaged database is a common reason to restore
+            Console.Error.WriteLine("The previous database cannot be read, so nobody can say which cases were deleted since the backup and are back now.");
         }
     }
 

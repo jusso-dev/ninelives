@@ -12,8 +12,8 @@ NineLives maps Microsoft Entra ID **App Roles**, **Security Group Object GUIDs**
 
 | NineLives Role | Entra ID App Role Value | Granted Permissions | Recommended Entra ID Security Group |
 | :--- | :--- | :--- | :--- |
-| [`SocViewer`](/roles/soc-viewer) | `NineLives.SocViewer` | `cases:read`, `chambers:read`, `audit:read` | `SG-NineLives-SocViewer` |
-| [`SocAnalyst`](/roles/soc-analyst) | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `audit:export`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
+| [`SocViewer`](/roles/soc-viewer) | `NineLives.SocViewer` | `cases:read`, `chambers:read`, `audit:read`, `audit:export` | `SG-NineLives-SocViewer` |
+| [`SocAnalyst`](/roles/soc-analyst) | `NineLives.SocAnalyst` | `SocViewer` + `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `sentinel:writeback` | `SG-NineLives-SocAnalyst` |
 | [`DetonationOperator`](/roles/detonation-operator) | `NineLives.DetonationOperator` | `SocAnalyst` + `chambers:launch`, `chambers:access`, `chambers:burn` | `SG-NineLives-DetonationOperator` |
 | [`SoarAutomation`](/roles/soar-automation) | `NineLives.SoarAutomation` | `cases:read`, `cases:create`, `cases:update`, `inspect:url`, `enrich:cyberbro`, `artifacts:analyze`, `defender:hunt`, `chambers:read/launch/burn`, `audit:read`, `sentinel:ingest/writeback` | *(HMAC + Scoped API Key / Workload App Role)* |
 | [`PlatformAdmin`](/roles/platform-admin) | `NineLives.PlatformAdmin` | All 22 permissions (including `defender:block`, `chambers:quarantine`, `admin:audit_ship`, `admin:rbac_read`, `sentinel:ingest`) | `SG-NineLives-PlatformAdmin` |

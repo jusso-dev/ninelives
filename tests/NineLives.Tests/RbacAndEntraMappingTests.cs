@@ -57,13 +57,15 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         }
 
         var viewer = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SocViewer);
-        Assert.Equal(3, viewer.Count);
+        Assert.Equal(4, viewer.Count);
         Assert.Contains(NineLivesPermissions.CasesRead, viewer);
         Assert.Contains(NineLivesPermissions.ChambersRead, viewer);
         Assert.Contains(NineLivesPermissions.AuditRead, viewer);
         Assert.DoesNotContain(NineLivesPermissions.CasesCreate, viewer);
         Assert.DoesNotContain(NineLivesPermissions.CasesUpdate, viewer);
-        Assert.DoesNotContain(NineLivesPermissions.AuditExport, viewer);
+
+        // Whoever can read the whole ledger can also save it, and only the export leaves an entry
+        Assert.Contains(NineLivesPermissions.AuditExport, viewer);
 
         var analyst = NineLivesRbacPolicy.GetRolePermissions(NineLivesRoles.SocAnalyst);
         Assert.Equal(11, analyst.Count);
@@ -458,8 +460,8 @@ public sealed class RbacAndEntraMappingTests : IClassFixture<RbacAndEntraMapping
         Assert.Equal(HttpStatusCode.OK, (await operatorClient.PostAsJsonAsync($"/api/v1/chambers/{liveChamberId}/burn", burnReq, NineLivesJsonContext.Default.BurnChamberRequest)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await soarClient.PostAsJsonAsync($"/api/v1/chambers/{soarChamber!.ChamberId}/burn", burnReq, NineLivesJsonContext.Default.BurnChamberRequest)).StatusCode);
 
-        // 7. GET /api/v1/audit/export/cef: SocViewer & SoarAutomation -> 403; SocAnalyst, DetonationOperator, PlatformAdmin -> 200
-        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.GetAsync("/api/v1/audit/export/cef")).StatusCode);
+        // 7. GET /api/v1/audit/export/cef: SoarAutomation -> 403; SocViewer, SocAnalyst, DetonationOperator, PlatformAdmin -> 200
+        Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync("/api/v1/audit/export/cef")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await soarClient.GetAsync("/api/v1/audit/export/cef")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await analystClient.GetAsync("/api/v1/audit/export/cef")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await operatorClient.GetAsync("/api/v1/audit/export/cef")).StatusCode);

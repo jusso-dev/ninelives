@@ -5280,7 +5280,7 @@
 
   async function loadRbacMatrix() {
     if (!hasPerm("admin:rbac_read")) return true;
-    const isCurrent = await loadSessions();
+    const isCurrent = !(await Promise.all([loadSessions(), loadKeys()])).includes(false);
     try {
       cachedRbacMatrix = await apiFetch("/api/v1/rbac/matrix");
       const groups = Object.entries(cachedRbacMatrix.groupToRoleMap || {});
@@ -5312,6 +5312,31 @@
   }
 
   /** One row for each person, who can be signed in with several browsers. */
+  /** People are not the only ones who get in. */
+  async function loadKeys() {
+    let keys;
+    try {
+      keys = await apiFetch("/api/v1/rbac/keys");
+    } catch {
+      return false;
+    }
+    const body = el("keysBody");
+    body.replaceChildren();
+    for (const key of keys) {
+      const tr = body.insertRow();
+      for (const text of [key.name, key.roles.join(", ") || "–", key.limitedTo.join(", ") || "Nothing", key.lastUsedUtc ? formatMinute(key.lastUsedUtc).replace(" UTC", "") : "Not since the last start"]) {
+        tr.insertCell().textContent = text;
+      }
+    }
+    if (!keys.length) {
+      const td = body.insertRow().insertCell();
+      td.colSpan = 4;
+      td.className = "muted";
+      td.textContent = "No key is set, so only people get in.";
+    }
+    return true;
+  }
+
   async function loadSessions() {
     const body = el("sessionsBody");
     // A question that somebody is about to answer stays
@@ -5417,7 +5442,7 @@
     el("warningsList").replaceChildren(...system.warnings.map((warning) => Object.assign(document.createElement("li"), { textContent: warning })));
     setVisible("warningsDeck", system.warnings.length > 0);
     const facts = [
-      ["Version", system.version], ["Running since", formatMinute(system.startedAtUtc)],
+      ["Version", system.commit ? `${system.version}, commit ${system.commit}` : system.version], ["Running since", formatMinute(system.startedAtUtc)],
       ...(typeof freeBytes === "number" ? [["Disk", `${formatBytes(freeBytes)} free, the database has ${formatBytes(databaseBytes)}`]] : []),
       ...system.settings.map((setting) => [setting.name, setting.value])
     ];

@@ -294,12 +294,18 @@ public sealed record EndSessionsResult(string Person, int Ended);
 /// <param name="Settings">The settings in force that people ask about, in words and without secrets.</param>
 public sealed record SystemStatusResponse(
     string Version,
+    string Commit,
     DateTimeOffset StartedAtUtc,
     IReadOnlyList<ConnectionState> Connections,
     IReadOnlyList<string> Warnings,
     StorageHealth Storage,
     IReadOnlyList<SystemSetting> Settings,
     IReadOnlyList<CaseSource> Sources);
+
+/// <summary>Something other than a person that can get in. No secrets.</summary>
+/// <param name="LimitedTo">The only permissions that it has of its roles, or the only address that it opens. Empty when nothing limits it.</param>
+/// <param name="LastUsedUtc">Since NineLives has started. Null when nobody has used it since then.</param>
+public sealed record AccessKey(string Name, IReadOnlyList<string> Roles, IReadOnlyList<string> LimitedTo, DateTimeOffset? LastUsedUtc);
 
 /// <summary>A playbook or script that brings cases in. When one stops, everything else only looks quiet.</summary>
 /// <param name="Kind">What it brings, as in <see cref="InvestigationCase.Source"/>, because one key can serve several playbooks. Null when it has never brought anything.</param>

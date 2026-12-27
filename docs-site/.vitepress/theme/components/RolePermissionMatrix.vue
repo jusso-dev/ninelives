@@ -113,9 +113,9 @@ const rows: PermissionRow[] = [
   {
     permission: 'audit:export',
     category: 'Audit',
-    description: 'Export hash-chained operational audit entries in ArcSight / Microsoft Sentinel CEF v0 format.',
-    endpoints: 'GET /api/v1/audit/export/cef',
-    roles: ['SocAnalyst', 'DetonationOperator', 'PlatformAdmin']
+    description: 'Save the audit ledger as a table (CSV) or for another system (CEF). Leaves an entry in the ledger.',
+    endpoints: 'GET /api/v1/audit/export.csv, /export/cef',
+    roles: ['SocViewer', 'SocAnalyst', 'DetonationOperator', 'PlatformAdmin']
   },
   {
     permission: 'defender:hunt',

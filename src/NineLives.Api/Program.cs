@@ -203,6 +203,7 @@ builder.Services.AddSingleton<IAuditHashChain, AuditHashChain>();
 builder.Services.AddSingleton<ISaml2ServiceProvider, Saml2ServiceProvider>();
 builder.Services.AddSingleton<ISessionTokenService, SessionTokenService>();
 builder.Services.AddSingleton(_ => new AuditFloodGuard());
+builder.Services.AddSingleton(services => new KeyUse(services.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<ISentinelHmacValidator, SentinelHmacValidator>();
 
 // Orchestrator, persistence & SOAR services (Kasm Workspaces CE primary backend; legacy Docker/Neko optional)
@@ -251,16 +252,7 @@ var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
 try
 {
     await store.InitializeAsync();
-    await store.AppendAuditAsync(
-        actor: "system",
-        actorRole: "PlatformAdmin",
-        authMethod: "Startup",
-        sourceIp: "127.0.0.1",
-        action: "platform.startup",
-        resourceType: "Service",
-        resourceId: "ninelives-api",
-        outcome: "Success",
-        detailsJson: $"{{\"isNativeAot\":{NineLivesEndpoints.IsNativeAot.ToString().ToLowerInvariant()},\"runtime\":\"{Environment.Version}\"}}");
+    await store.AppendAuditAsync(new LedgerEntry(new AuditActor("system", "System", "Startup", "127.0.0.1"), "platform.startup", "Service", "ninelives-api", "Success", app.Services.GetRequiredService<SettingsInForce>().DescribeForLedger()));
 }
 catch (Microsoft.Data.Sqlite.SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)
 {

@@ -152,6 +152,13 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Ledger
 
+- **An entry has all roles that a person had,** and not only the first one. What somebody did with administrator rights could look like the work of an analyst.
+- **A restore says which deleted cases are back,** because a person may have asked for the deletion, and whether the ledger of the backup fits the one that it replaces.
+- **Removed newest entries are noticed at the next start,** when `audit.jsonl` has more than the ledger. The documentation said that the chain shows this, which it cannot.
+- **Each start records what is in force:** the version and commit, groups with their roles, API keys with their limits, and when cases are deleted.
+- **`SocViewer` can export the ledger.** It could read all of it before, without leaving an entry. Auditors do not need a role any more that can change cases.
+- **The table (CSV) has readable names** instead of `M\u00FCller`, and its file name leads to its entry in the ledger.
+- **No reason is recorded that nobody has given,** for example when a quarantine is released.
 - **A change of a case and its entry are stored together.** Before, a crash between the two could lose the entry.
 - **Entries say more:** the address that a chamber opened, what was looked up in threat intelligence, the values before a change, and the verdict at the time of closing. The case shows that verdict too when evidence was added later, and so does the table for reports. A case from Sentinel has its own `case.create` when it arrives. `sentinel.incident.ingest` follows when it is triaged, with `autoDetonationRequested` instead of `autoDetonationLaunched`.
 - **A chamber that did not start is in the case and in the ledger,** also when all were busy.
@@ -201,6 +208,8 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### Sign-in and sign-out
 
+- **Access control lists the keys and tokens** that can get in, with their roles, their limits, and when each was used last.
+- **System shows the commit** that NineLives was built from.
 - **An administrator can end the sessions of a person.** Before, somebody who had left stayed signed in for up to 8 hours, and the only remedy signed out everybody. **Access control** lists who is signed in with which role. `SECURITY_ADMIN_SESSION_TTL_MINUTES` makes the sessions of administrators shorter.
 - **The ledger names who was refused for want of a role,** with the groups that came along, so that an administrator can map one. It also says when Entra ID has left out the groups because there are more than 150. The [guide](docs-site/integrations/saml-entra-id.md#when-somebody-cannot-sign-in) lists the usual reasons and what to do.
 - **A sign-out at the identity provider now ends the NineLives session.** Register `https://<your-domain>/saml/slo` as its logout URL. Before, browsers did not send the cookie with that request, so nothing happened.

@@ -1152,6 +1152,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         return null;
                     }
 
+                    var deleted = await ReadCaseAsync(connection, transaction, caseId, CancellationToken.None).ConfigureAwait(false);
+
                     // Zeros over the content instead of only forgetting where it is
                     command.CommandText = "PRAGMA secure_delete=ON; DELETE FROM cases WHERE case_id = $case_id; DELETE FROM chambers WHERE case_id = $case_id RETURNING chamber_id;";
                     var chambers = new List<string>();
@@ -1171,7 +1173,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         while (await reader.NextResultAsync(CancellationToken.None).ConfigureAwait(false));
                     }
 
-                    return EntryText.From(new LedgerEntry(actor, "case.delete", "InvestigationCase", caseId, "Success", new() { ["reason"] = reason, ["chambers"] = string.Join(", ", chambers) }));
+                    return EntryText.From(new LedgerEntry(actor, "case.delete", "InvestigationCase", caseId, "Success", new()
+                    {
+                        ["reason"] = reason,
+                        ["chambers"] = string.Join(", ", chambers),
+                        ["source"] = deleted?.Source ?? string.Empty,
+                        ["status"] = deleted?.Resolution is { } resolution ? $"Closed as {resolution.Classification}" : deleted?.Status.ToString() ?? string.Empty,
+                        ["createdAtUtc"] = deleted?.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty
+                    }));
                 }).ConfigureAwait(false) is not null;
             if (obstacle is not null)
             {
@@ -2205,6 +2214,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
+    public string? MissingEntries { get; private set; }
+
     /// <summary>
     /// Writes the entries the export lacks, up to <paramref name="ledgerEnd"/>. Entries that could not be written
     /// earlier, for example because the disk was full, follow as soon as writing works again.
@@ -2234,6 +2245,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 // Without a file there is nothing to complete: it was rotated away, and a collector that has read it
                 // must not receive the whole ledger again. A file that is ahead was written before a restore.
                 var alreadyInLedger = added is null ? ledgerEnd : ledgerEnd - 1;
+                if (lastInFile > alreadyInLedger && _exportedThrough is null)
+                {
+                    MissingEntries = $"The file for log collectors ends with entry {lastInFile}, but the ledger had only {alreadyInLedger} when NineLives started. Somebody has removed the newest entries, or put an older database in its place.";
+                }
+
                 _exportedThrough = lastInFile <= alreadyInLedger ? lastInFile : _exportedThrough ?? alreadyInLedger;
             }
 

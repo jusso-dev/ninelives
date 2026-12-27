@@ -684,6 +684,72 @@ public sealed class OperationsTests : IDisposable
         Assert.True(restored.IsSessionRevoked("leaver"));
     }
 
+    /// <summary>A person has asked for the deletion, and a restore for quite another reason must not undo it unnoticed.</summary>
+    [Fact]
+    public async Task Restore_SaysWhichDeletedCasesAreBackAndWhetherTheLedgersFit()
+    {
+        var (live, backup) = (Database("erased"), Database("erased-backup"));
+        var said = new StringWriter();
+        var before = Console.Error;
+        using (UseLiveDatabase(live))
+        {
+            using (var store = OpenStore(live))
+            {
+                await store.SaveCaseAsync(NewCase("CASE-ERASED") with { Status = CaseStatus.Closed });
+                await store.SaveCaseAsync(NewCase("CASE-KEPT"));
+                await AppendAsync(store, 2);
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+                Assert.True(await store.DeleteCaseAsync("CASE-ERASED", "Erasure request", new AuditActor("ana@corp.local", "PlatformAdmin", "SAML2", "203.0.113.7")));
+            }
+
+            Console.SetError(said);
+            try
+            {
+                Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+            }
+            finally
+            {
+                Console.SetError(before);
+            }
+        }
+
+        using var restored = OpenStore(live);
+        var entry = (await restored.GetAuditEntriesAsync(1))[0];
+        Assert.Contains("A case was deleted after this backup and is back now: CASE-ERASED.", said.ToString(), StringComparison.Ordinal);
+        Assert.Contains("\"deletedCasesThatAreBack\":\"CASE-ERASED\"", entry.DetailsJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("differs", entry.DetailsJson, StringComparison.Ordinal);
+    }
+
+    /// <summary>The newest entries are the easiest to remove: the chain of the others stays valid. Only the file next to it knows better.</summary>
+    [Fact]
+    public async Task NewestEntriesThatWereRemoved_AreNoticedAtTheNextStart()
+    {
+        var live = Database("shortened");
+        var export = $"{live}.jsonl";
+        using (var store = new SqliteAuditAndCaseStore(Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(live), AuditLogExportPath = export }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance))
+        {
+            await AppendAsync(store, 8);
+        }
+
+        await using (var tool = new SqliteConnection(ConnectionString(live)))
+        {
+            await tool.OpenAsync();
+            await using var remove = tool.CreateCommand();
+            remove.CommandText = "DELETE FROM audit_ledger WHERE sequence_id > 5; UPDATE sqlite_sequence SET seq = 5 WHERE name = 'audit_ledger';";
+            await remove.ExecuteNonQueryAsync();
+        }
+
+        using var started = new SqliteAuditAndCaseStore(Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(live), AuditLogExportPath = export }), new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance);
+        await started.InitializeAsync();
+        await AppendAsync(started, 1);
+        var watch = new LedgerWatchService(started, TimeProvider.System, NullLogger<LedgerWatchService>.Instance);
+        await watch.CheckAsync(CancellationToken.None);
+        await watch.CheckAsync(CancellationToken.None);
+
+        var found = (await started.SearchAuditAsync(new AuditQuery("audit.chain.broken"))).Entries.Single();
+        Assert.Contains("ends with entry 8, but the ledger had only 5", found.DetailsJson, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Restore_IntoAFolderThatDoesNotExist_SaysSo()
     {

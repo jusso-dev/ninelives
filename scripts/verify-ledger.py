@@ -42,6 +42,8 @@ def read_cef(line):
 def read(path):
     with open(path, encoding="utf-8", newline="\n") as file:
         text = file.read()
+    if text.lstrip("\ufeff").startswith("Entry,"):
+        sys.exit("A table (CSV) is for reading and cannot be checked. Use audit.jsonl, 'Export CEF' or GET /api/v1/audit?afterSequenceId=0.")
     if text.startswith("CEF:"):
         return [read_cef(line.rstrip("\r")) for line in text.split("\n") if line.strip()]
     lines = [line for line in text.split("\n") if line.strip()]
@@ -63,7 +65,7 @@ def find_problem(entries, known=None):
             return f"Entry {number} was changed after it had been written."
         previous = entry
     if known and not any((entry["sequenceId"], entry["entryHash"]) == known for entry in entries):
-        return f"Entry {known[0]} is missing or has another hash than the one you know, so this is not the same ledger."
+        return f"Entry {known[0]} is missing or has another hash than the one you know. Either a backup was restored, then the ledger has an entry platform.restore, or this is not the same ledger."
     return None if entries else "There are no entries."
 
 

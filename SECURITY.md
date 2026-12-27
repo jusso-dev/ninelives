@@ -31,8 +31,15 @@ The project reviews itself. 38 problems were found and handled so far, and the [
 | **Repeated webhooks** | Accepts each signature once and for five minutes | After a restart, one can be repeated until its five minutes are over |
 | **A broken container** | Ships no shell and no tools, as a user without rights, with a read-only file system and no capabilities | |
 
-**What is in the ledger:** every sign-in, change, export and chamber, and refused attempts. What anybody can repeat without end is recorded in part: the first 20 of a kind in an hour, then number 100, 1,000 and so on. Reading a case leaves no entry.
+**What is in the ledger:** every sign-in, change and chamber, every report, table, STIX and CEF export, and refused attempts. What anybody can repeat without end is recorded in part: the first 20 of a kind in an hour, then number 100, 1,000 and so on. Reading a case leaves no entry, also not as JSON.
 
 **The older Neko backend** (`KASM_ENABLED=false`) is weaker. NineLives has to create containers for it, which is as good as root on its server, and the chambers run there. See the [architecture](./docs-site/architecture/overview.md#neko-chambers).
 
 **Kasm without TLS:** NineLives accepts an address that begins with `http://`, and warns about it. The API key of Kasm is then sent without encryption.
+
+## Where the parts come from
+
+- **The image** is built from this repository by GitHub Actions, on a tag. `gh attestation verify oci://ghcr.io/jusso-dev/ninelives:VERSION --repo jusso-dev/ninelives` proves that. There is no release yet: until then you build it yourself, and **System** in the console shows the commit.
+- **The list of parts (SBOM)** is attached to each published image: `docker buildx imagetools inspect ghcr.io/jusso-dev/ninelives:VERSION --format '{{ json .SBOM.SPDX }}'`.
+- **Known vulnerabilities** in the packages are looked for every week ([workflow](./.github/workflows/security-audit.yml)), and Dependabot proposes updates. The actions and the images of the other services are pinned to a commit or digest. The base images of NineLives follow their tag, so that each build has the newest fixes.
+- **The program** has no shell and cannot change itself. `scripts/smoke-container.sh` checks that for each image.

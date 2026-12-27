@@ -23,17 +23,18 @@ The ledger says who did what, when and from where: every sign-in, every change o
 - Choose a row to see its details, the address it came from and its hashes. A click on the short hash copies the whole one.
 - A case leads to its entries with **Show in Audit Ledger** under **Activity**.
 
-**Download CSV** saves the entries that match the filters as a table, and **Export CEF** the whole ledger for another system. Both need `audit:export`.
+**Download CSV** saves the entries that match the filters as a table. The name of the file ends with the number of the entry that the download has left in the ledger, and there are the filters and who has saved it. A table is for reading. To prove that nothing was changed, use **Export CEF** or `audit.jsonl`, which `scripts/verify-ledger.py` can check. Every role for people can do both.
 
 **Verify Ledger** checks every entry at once. The line above the table says when that was done last.
 
 ## What the chain proves, and what it does not
 
-Every entry has a number, the hash of the entry before it, and a hash of its own over all of its fields. Whoever changes, removes or inserts an entry with a database tool breaks the chain:
+Every entry has a number, the hash of the entry before it, and a hash of its own over all of its fields. Whoever changes, removes or inserts an entry in the middle with a database tool breaks the chain:
 
 - **Verify Ledger** and `GET /api/v1/audit/verify` report it at once, with the number of the first broken entry and the reason. The console shows it in the bar at the top.
 - NineLives checks new entries every five minutes and all of them every 15 minutes, also when nobody looks. What it finds goes into the log and into the ledger as `audit.chain.broken`, and `/readyz` answers `503`.
 - A ledger that is replaced while NineLives runs is reported until the next start, also when the new one has a valid chain.
+- **To remove the newest entries breaks no chain,** because the others still fit together. NineLives notices it at the next start when `audit.jsonl` next to the database has more entries than the ledger, and then writes `audit.chain.broken` into it. Somebody who shortens that file as well is only noticed by the copy in Sentinel.
 - Triggers in the database that could keep entries out of the ledger are reported as well.
 - In Sentinel, the rule for a broken chain compares each entry that arrives with the one before it. So it notices a ledger that was rewritten or replaced, which NineLives cannot notice after a restart.
 
@@ -76,11 +77,13 @@ The numbers give the order of the entries. The times come from the clock of the 
 
 ## Every action in the ledger
 
+The role in an entry has all roles that the person had at that moment, for example `SocAnalyst, PlatformAdmin`.
+
 | Category | Audit Action Name | Outcomes | Trigger |
 | :--- | :--- | :--- | :--- |
-| **Platform** | `platform.startup` | `Success` | NineLives has started. |
+| **Platform** | `platform.startup` | `Success` | NineLives has started. The details have what is in force from then on: the version and commit, which group has which role, the API keys with their roles and limits, and after how many days closed cases are deleted. Settings are changed outside NineLives, so compare the entries of two starts to see what has changed. |
 | **Platform** | `platform.backup` | `Success` | Somebody made a backup, which contains all cases, with the number and hash of its newest entry. |
-| **Platform** | `platform.restore` | `Success` | A backup replaced the database. The newest entries of both are named, so that everybody sees how many are missing. The replaced one was kept as a file. |
+| **Platform** | `platform.restore` | `Success` | A backup replaced the database. The newest entries of both are named, so that everybody sees how many are missing. The replaced one was kept as a file. `deletedCasesThatAreBack` names cases that were deleted after the backup, and `differsFromTheReplacedLedgerAt` the first entry where the two ledgers do not agree. |
 | **Auth / SAML** | `saml.authn_request.issued` | `Success` | `GET /saml/login` issued an SP-initiated `AuthnRequest`. |
 | **Auth / SAML** | `saml.acs.authenticated` | `Success` | `POST /saml/acs` verified XMLDSig and issued session cookie. The details have the SHA-256 hash of the assertion's ID, because some providers use the ID to end the session. |
 | **Auth / SAML** | `saml.acs.rejected` | `Denied` | Invalid XMLDSig, replay, XSW attempt, or fail-closed unmapped user. |
@@ -97,7 +100,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 | **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), up to 10 for each case. For links that arrive in an email or a Sentinel incident, only attacks count: a link to your own intranet is no entry. |
 | **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, how many, and with which filters. |
-| **Cases & Triage** | `case.delete` | `Success` | An administrator deleted a case, with the reason. Or old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
+| **Cases & Triage** | `case.delete` | `Success` | An administrator deleted a case, with the reason, where it came from, and whether it was closed. Not what it was about. Or old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | Indicators were looked up with `POST /api/v1/enrich/cyberbro`. The first 50 are named, because services outside know them now. The lookup of a new case is part of `case.create`. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
@@ -147,7 +150,7 @@ while :; do
 done
 ```
 
-Reading the ledger adds no entry to it. The CEF export needs `audit:export`, which only roles have that can also change cases.
+Reading the ledger in this way adds no entry to it. An export as CSV or CEF does.
 
 ## Continuous Shipping to Microsoft Sentinel
 

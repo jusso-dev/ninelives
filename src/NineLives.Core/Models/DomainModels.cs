@@ -77,6 +77,8 @@ public static class NineLivesRbacPolicy
 {
     private static readonly IReadOnlyList<string> SocViewerPermissions =
     [
+        // Whoever can read the whole ledger can also save it, and only the export says so in the ledger
+        NineLivesPermissions.AuditExport,
         NineLivesPermissions.AuditRead,
         NineLivesPermissions.CasesRead,
         NineLivesPermissions.ChambersRead
@@ -1094,5 +1096,7 @@ public sealed record AuthenticatedPrincipal(
         return false;
     }
 
-    public string PrimaryRole => Roles.Count > 0 ? Roles[0] : NineLivesRoles.SocViewer;
+    /// <summary>All of them, for the ledger. With only the first one, what an administrator does could look like the work of an analyst.</summary>
+    [JsonIgnore]
+    public string RoleNames => Roles.Count > 0 ? string.Join(", ", Roles.Distinct(StringComparer.OrdinalIgnoreCase)) : NineLivesRoles.SocViewer;
 }
