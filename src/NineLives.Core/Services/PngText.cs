@@ -79,13 +79,21 @@ internal sealed record PngText(string Text, byte[] Rest, bool IsComplete)
             }
         }
 
+        var left = Math.Max(0, MaxText - text.Length);
         if (!isPacked)
         {
-            text.Append((kind == 'i' ? Encoding.UTF8 : Encoding.Latin1).GetString(content)).Append('\n');
-            return true;
+            text.Append((kind == 'i' ? Encoding.UTF8 : Encoding.Latin1).GetString(content[..Math.Min(content.Length, left)])).Append('\n');
+            return content.Length <= left;
         }
 
-        var (unpacked, isWhole) = Unpack(new ZLibStream(new MemoryStream(content.ToArray(), writable: false), CompressionMode.Decompress), MaxText - text.Length);
+        var packed = content.ToArray();
+        var (unpacked, isWhole) = Unpack(new ZLibStream(new MemoryStream(packed, writable: false), CompressionMode.Decompress), left);
+        if (unpacked.Length == 0 && !isWhole)
+        {
+            // draw.io leaves out the first and the last bytes
+            (unpacked, isWhole) = Unpack(new DeflateStream(new MemoryStream(packed, writable: false), CompressionMode.Decompress), left);
+        }
+
         text.Append((kind == 'i' ? Encoding.UTF8 : Encoding.Latin1).GetString(unpacked)).Append('\n');
         return isWhole;
     }

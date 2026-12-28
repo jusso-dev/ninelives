@@ -141,8 +141,8 @@ public sealed partial class IocExtractor : IIocExtractor
             return [];
         }
 
-        // In an attribute of a page, the sign that ends an address is written like this
-        var refanged = QuotationMark().Replace(Refang(rawText), "\"");
+        // In an attribute of a page or in XML, the sign that ends an address is written with a name, and so is one in its query
+        var refanged = QuotationMark().Replace(Refang(rawText).Replace("&amp;", "&", StringComparison.Ordinal), "\"");
         if (isMessage)
         {
             // "www." is a sign of a link for every program, and a path behind the name for some of them
@@ -239,7 +239,7 @@ public sealed partial class IocExtractor : IIocExtractor
 
             // In JSON and in scripts, the quotation mark behind an address has such a sign in front of it
             var behind = match.Index + match.Length;
-            cleaned = cleaned.EndsWith('\\') && behind < refanged.Length && refanged[behind] is '"' or '\'' ? cleaned.TrimEnd('\\') : cleaned;
+            cleaned = cleaned.EndsWith('\\') && behind < refanged.Length && refanged[behind] is '"' or '\'' ? TrimTrailingUrlPunctuation(cleaned.TrimEnd('\\')) : cleaned;
             if (cleaned.Contains('\\', StringComparison.Ordinal))
             {
                 // Queries and patterns write a dot like this. Anything else is a sign of the text around the address, such as "\n".

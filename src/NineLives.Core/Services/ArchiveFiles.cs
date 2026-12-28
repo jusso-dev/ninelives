@@ -451,6 +451,8 @@ internal static class ArchiveFiles
             return false;
         }
 
+        const int maxProbe = 1024;
+
         // Word takes in pages, web archives and other documents as well, and a list says what they are, not their name
         return Path.GetExtension(entry.Name).ToLowerInvariant() switch
         {
@@ -458,7 +460,7 @@ internal static class ArchiveFiles
             ".rdf" => OfficeText.IsMarkup(start) && !IsPage(entry),
             ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" => !IsText(start),
             // Power BI keeps its report as a text without a name for its kind
-            "" => entry.Name == "mimetype" || !(IsText(start) || IsWideText(start)),
+            "" => entry.Name == "mimetype" || !(IsText(start) || StaticArtifactAnalyzer.ReadUtf16(ReadStart(entry, maxProbe) ?? []) is not null),
             // No program opens these on their own
             ".dat" => list.Packed.Contains(entry.FullName),
             _ => false
@@ -527,19 +529,6 @@ internal static class ArchiveFiles
 
     /// <summary>Pictures, fonts and settings of printers are never text, not even their first bytes.</summary>
     private static bool IsText(ReadOnlySpan<byte> start) => !start.IsEmpty && !start.ContainsAnyExcept(TextBytes);
-
-    private static bool IsWideText(ReadOnlySpan<byte> start)
-    {
-        for (var i = 0; i + 1 < start.Length; i += 2)
-        {
-            if (start[i + 1] != 0 || !TextBytes.Contains(start[i]))
-            {
-                return false;
-            }
-        }
-
-        return start.Length > 1;
-    }
 
     private static readonly SearchValues<byte> TextBytes = SearchValues.Create([(byte)'\t', (byte)'\r', (byte)'\n', 0xEF, 0xBB, 0xBF, .. Enumerable.Range(0x20, 0x5F).Select(b => (byte)b)]);
 

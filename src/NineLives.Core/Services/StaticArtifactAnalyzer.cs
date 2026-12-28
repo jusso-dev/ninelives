@@ -659,7 +659,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         var ordered = results
             // Settings and pictures of a document are not worth a line of their own
-            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.QrCodes is not null || (r.DetectedFileType == "Plain Text" && r.CarvedIocs.Any(ioc => ioc.Type == IocType.Url)) || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
+            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.QrCodes is not null || (type is ArchiveFiles.OfficeDocument or OfficeXmlType && r.DetectedFileType == "Plain Text" && r.CarvedIocs.Any(ioc => ioc.Type == IocType.Url)) || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
             .OrderByDescending(r => r.RiskScore)
             .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
             .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")
