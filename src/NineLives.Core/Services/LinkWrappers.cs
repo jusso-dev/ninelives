@@ -79,6 +79,16 @@ internal static partial class LinkWrappers
             return Query(uri, "u") is { } value ? FromBase64(value) : null;
         }
 
+        if (host == "protect2.fireeye.com")
+        {
+            // Trellix. The address goes to the end, with signs of its own that are not encoded, or with "*" instead of "%".
+            return TrellixEnd().Match(url) is not { Success: true } last ? null
+                : last.Groups[1].Value is var target && EncodedWithStars().IsMatch(target) ? Uri.UnescapeDataString(target.Replace('*', '%'))
+                : target.Contains("://", StringComparison.Ordinal) ? target : Uri.UnescapeDataString(target);
+        }
+
+        // Check Point is left out. An encrypted part stands behind the address that its links show, and may be what counts, so
+        // somebody could show a harmless one.
         if (host == "secure-web.cisco.com")
         {
             return CiscoEnd().Match(url) is { Success: true } end ? Uri.UnescapeDataString(end.Groups[1].Value) : null;
@@ -154,6 +164,12 @@ internal static partial class LinkWrappers
 
     [GeneratedRegex(@"^(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?$", RegexOptions.CultureInvariant)]
     private static partial Regex GoogleHost();
+
+    [GeneratedRegex(@"[?&]u=(https?.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TrellixEnd();
+
+    [GeneratedRegex(@"^https?\*3A", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedWithStars();
 
     [GeneratedRegex(@"/(https?%3A%2F%2F[^/?#]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CiscoEnd();

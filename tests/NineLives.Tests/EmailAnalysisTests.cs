@@ -284,6 +284,10 @@ public sealed class EmailAnalysisTests
     [InlineData("https://urldefense.com/v3/__https://evil.sbs/**Ab**A__;w6TDvA!!AbC!x$", "https://evil.sbs/äbü")]
     [InlineData("https://urldefense.com/v3/__https://evil.sbs/a*b*c__;Iw!!AbC!x$", "https://evil.sbs/a*b*c")]
     [InlineData("https://urldefense.com/v3/__https://evil.sbs/a*b__;!!AbC!x$", "https://evil.sbs/a*b")]
+    [InlineData("https://protect2.fireeye.com/url?k=df35d163-2d4a&u=http://evil.sbs/a?b=1&c=%2Fd", "http://evil.sbs/a?b=1&c=%2Fd")]
+    [InlineData("https://protect2.fireeye.com/v1/url?k=df35d163-2d4a&q=1&e=cf62&u=https%3A%2F%2Fevil.sbs%2Fa%3Fb%3D1", "https://evil.sbs/a?b=1")]
+    [InlineData("https://protect2.fireeye.com/v1/url?k=df35d163&q=1&e=cf62&u=https*3A*2F*2Flinkprotect.cudasvc.com*2Furl*3Fa*3Dhttps*253a*252f*252fevil.sbs*252flogin*26c*3DE", "https://evil.sbs/login")]
+    [InlineData("https://protect.checkpoint.com/v2/___https://garden.example.org/a___.YXAz", "https://protect.checkpoint.com/v2/___https://garden.example.org/a___.YXAz")]
     [InlineData("https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fevil.sbs%2flogin&c=E,1", "https://evil.sbs/login")]
     [InlineData("https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Furldefense.com%2Fv3%2F__https%3A%2F%2Fevil.sbs%2Flogin__%3B!!x&data=1", "https://evil.sbs/login")]
     // What was encoded is held to the same rules as text, so no markup comes out of it
