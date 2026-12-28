@@ -83,6 +83,10 @@ public sealed partial class StaticArtifactAnalyzer
         var isInternal = isTrusted && email.Header("X-MS-Exchange-Organization-AuthAs").Trim().Equals("Internal", StringComparison.OrdinalIgnoreCase) && ServerOfExchange().IsMatch(ReceivingServer().Match(WithoutRemarks(email.Header("Received"))).Value) &&
             !authentication.Contains("fail", StringComparison.Ordinal) && !authentication.Contains("pass", StringComparison.Ordinal);
 
+        // A gateway that changes an email breaks its signature. Exchange then takes the word of the gateway, when an administrator
+        // has told it to, and writes that behind the failed checks.
+        var isVouchedFor = isTrusted && authentication.Contains("compauth=pass", StringComparison.Ordinal) && !authentication.Contains("compauth=fail", StringComparison.Ordinal) && AcceptedSeal().IsMatch(checks);
+
         // The server says whom it has checked, and that can be another one than the one who is shown
         var isAboutSender = sender.Address.Length == 0 || !CheckedSender().Matches(checksOfServer).Any(m => OrganisationOf(m.Groups["domain"].Value) != OrganisationOf(DomainOf(sender.Address)));
         var isConfirmed = shownSenders.Count < 2 && isAboutSender && (isInternal || (isTrusted && !authentication.Contains("dmarc=fail", StringComparison.Ordinal) &&
@@ -102,7 +106,7 @@ public sealed partial class StaticArtifactAnalyzer
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             // Nothing in the text of an email runs. Colleagues and newsletters write about commands, and only some senders want them to be run.
             .UnionBy(named.Where(m => isRequest || !IsAboutCommands(m.RuleId)), m => m.RuleId)
-            .Concat(steps.Run(() => CheckSender(sender, replies, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, ours, isConfirmed || saysItIsConfirmed, isFromUs || saysItIsFromUs, unclear).ToList(), []))
+            .Concat(steps.Run(() => CheckSender(sender, replies, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, ours, isConfirmed || saysItIsConfirmed, isFromUs || saysItIsFromUs, isVouchedFor, unclear).ToList(), []))
             .Concat(steps.Run(() => CheckLinks(links, ours, isConfirmed || saysItIsConfirmed ? DomainOf(sender.Address) : null, unclear).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
@@ -684,11 +688,11 @@ public sealed partial class StaticArtifactAnalyzer
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
         (string Name, string Address) sender, List<string> replies, string authentication, IReadOnlyList<Brand> brands, IReadOnlyCollection<string> ownDomains, IReadOnlyCollection<string> ours,
-        bool isConfirmed, bool isFromUs, List<string> unclear)
+        bool isConfirmed, bool isFromUs, bool isVouchedFor, List<string> unclear)
     {
         var domain = DomainOf(sender.Address);
         var results = authentication.Split(' ');
-        var isForged = results.Contains("dmarc=fail") || results.Contains("compauth=fail");
+        var isForged = !isVouchedFor && (results.Contains("dmarc=fail") || results.Contains("compauth=fail"));
         if (isForged)
         {
             yield return new YaraRuleMatch(
@@ -701,7 +705,11 @@ public sealed partial class StaticArtifactAnalyzer
             yield break;
         }
 
-        if (isForged)
+        if (isVouchedFor)
+        {
+            unclear.Add($"The checks of the sender '{ArchiveInspector.Printable(sender.Address)}' failed. Exchange accepted that, because a server that it trusts has changed the email and says that it was real. NineLives cannot check that, so a forged one {AnalysisGap.Marker}.");
+        }
+        else if (isForged)
         {
             // Said already
         }
@@ -956,6 +964,10 @@ public sealed partial class StaticArtifactAnalyzer
     /// <summary>In some 15 languages. A ticket also has a code, but only somebody else is to scan it.</summary>
     [GeneratedRegex(@"\b(?:scan(?:ning|nen|ne[zr]?|n)?|escane(?:e|a|ar|ie|ando)|scansion(?:a|are|ando)|digitali[sz]e|skann?(?:a|er|aa|ować|uj)|zeskanuj|naskenujte|отсканируйте|сканируйте|taratın|tarayın)\b[^.\n]{0,60}(?:\bQR|\bcod|\bkod|\bkód|\bкод|\bphone|\bsmartphone|\bmobile|\bcamera|\bhandy|\btelefon|\btéléphone|\bteléfono)|\b(?:use|open|via|verwenden|nutzen|utilisez|usa|using|with)\b[^.\n]{0,30}\bQR\b|\bQR[ -]?code\b[^.\n]{0,30}\b(?:below|attached|above|with your|unten|ci-dessous)\b|(?:扫描|扫一扫|掃描|スキャン|読み取)[^。\n]{0,30}(?:码|碼|コード|QR)|(?:QR|二维码|二維碼)[^。\n]{0,30}(?:扫|掃|スキャン|読み取)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScanRequest();
+
+    /// <summary>Exchange writes it at the end, where nothing that the sender chooses can stand. 130 is a trusted ARC seal.</summary>
+    [GeneratedRegex(@"(?:^|;)\s*compauth=pass\s{1,10}\(?reason=130\)?[\s;]{0,10}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AcceptedSeal();
 
     [GeneratedRegex(@"\b(?:spf|dkim|dmarc|compauth)=[a-z]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AuthenticationResult();

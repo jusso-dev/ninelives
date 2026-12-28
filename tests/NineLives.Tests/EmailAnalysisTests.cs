@@ -820,6 +820,32 @@ public sealed class EmailAnalysisTests
         Assert.Equal(verdict, Read(email).Verdict);
     }
 
+    /// <summary>
+    /// Behind a gateway that changes emails, the checks of every sender fail. Exchange says when it trusts the gateway, and
+    /// calling all of them forged would bury the real ones.
+    /// </summary>
+    [Theory]
+    [InlineData("compauth=pass reason=130", ThreatVerdict.Unknown, false)]
+    [InlineData("compauth=pass (reason=130)", ThreatVerdict.Unknown, false)]
+    [InlineData("compauth=pass reason=130;", ThreatVerdict.Unknown, false)]
+    [InlineData("compauth=pass reason=100", ThreatVerdict.Suspicious, true)]
+    [InlineData("compauth=pass reason=1301", ThreatVerdict.Suspicious, true)]
+    [InlineData("compauth=fail reason=130", ThreatVerdict.Suspicious, true)]
+    [InlineData("compauth=fail reason=001; compauth=pass reason=130", ThreatVerdict.Suspicious, true)]
+    // The sender chooses these, or can have added the second header
+    [InlineData("compauth=fail reason=000 smtp.mailfrom=\"a;compauth=pass reason=130\"@garden.example.org", ThreatVerdict.Suspicious, true)]
+    [InlineData("compauth=none reason=451 (a; compauth=pass reason=130)", ThreatVerdict.Suspicious, true)]
+    [InlineData("compauth=fail reason=000\r\nAuthentication-Results: spf=fail; compauth=pass reason=130", ThreatVerdict.Suspicious, true)]
+    public void SenderForWhomATrustedGatewayVouches_IsNotCalledForged(string composite, ThreatVerdict verdict, bool isForged)
+    {
+        var email = $"Authentication-Results: spf=fail (sender IP is 192.0.2.7) smtp.mailfrom=garden.example.org; dkim=fail (body hash did not verify) header.d=garden.example.org;dmarc=fail action=none header.from=garden.example.org;{composite}\r\nFrom: Ana <ana@garden.example.org>\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello Tom, please have a look at the plan for Tuesday.\r\n";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal((verdict, isForged), (result.Verdict, result.MatchedRules.Any(r => r.RuleId == "NL-MAIL-001")));
+        Assert.Contains("dmarc=fail", result.Email!.Authentication, StringComparison.Ordinal);
+    }
+
     /// <summary>The domain that a server has checked can be written with other letters than the one that people see.</summary>
     [Fact]
     public void SenderWithAnUmlaut_IsTheOneThatWasChecked()

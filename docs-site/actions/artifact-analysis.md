@@ -87,6 +87,10 @@ An email from outside with an address of your own organisation in **From** is **
 Exchange Online, Google and most gateways do, and they take out what a sender has put there in their name. If yours does neither, a sender can write the header, and NineLives believes it. To find out, open the source of an email that came from outside: the topmost `Authentication-Results` must be the work of your own server.
 :::
 
+::: warning Does another gateway stand in front of Exchange Online?
+Then Exchange checks the address of that gateway, and nearly every email from outside looks forged, in NineLives as in Defender. Turn on [enhanced filtering for the connector](https://learn.microsoft.com/en-us/exchange/mail-flow-best-practices/use-connectors-to-configure-mail-flow/enhanced-filtering-for-connectors), so that Exchange looks behind the gateway. A gateway that also changes emails, such as their links, breaks their signatures. If it seals them, name it as a [trusted ARC sealer](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-arc-configure). Exchange then writes `compauth=pass reason=130`, and NineLives does not call the sender forged. Such an email is **Unknown** at best, because the original checks are not in it.
+:::
+
 The rules about commands (such as `NL-YARA-001` for PowerShell) only count in the text of an email or an invitation (`.ics`) that asks its reader to run something, for example “press Win+R and paste”. Newsletters and code reviews name the same commands, and nothing in the text of an email runs by itself. A command that is ready to use, alone in its line or with something to work on, leaves the email **Unknown** when no request was recognised, because the request can be in a picture or in another language. So does a request to open the Windows Run box or a terminal and paste something. An invitation with an alarm that starts a program, or with a command in a link, is **Suspicious**. In attachments, these rules always count.
 
 ## What `StaticArtifactAnalyzer` Computes
