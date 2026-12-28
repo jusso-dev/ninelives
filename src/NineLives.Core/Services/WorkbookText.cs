@@ -365,29 +365,41 @@ internal sealed class WorkbookText
         var floor = at;
         while (FindAddress(at, end) is var found and >= 0 && _text.Length <= MaxText)
         {
-            // An address begins in a text, and the text begins at most at the address
+            // A formula and a list of values have a mark and a short length in front of a text. Letters can look like that as
+            // well, so the long length of all other texts counts for more, when there is one.
             var next = -1;
-            for (var start = found; start >= floor && next < 0; start--)
+            var marked = -1;
+            for (var start = found; start >= floor; start -= 2)
             {
-                if (start - 4 >= floor && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(start - 4)) is var length && length <= (end - start) / 2 && start + (length * 2) > found && ((found - start) & 1) == 0)
+                if (start - 4 >= floor && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(start - 4)) is var length && length <= (end - start) / 2 && start + (length * 2) > found)
                 {
                     next = start + ((int)length * 2);
-                    var text = Encoding.Unicode.GetString(_workbook, start, next - start);
-                    _text.Append(text).Append('\n');
-                    _formulas.Append(text).Append('\n');
+                    _text.Append(Encoding.Unicode.GetString(_workbook, start, next - start)).Append('\n');
+                    break;
                 }
-                else if (start - 3 >= floor && _workbook[start - 3] is step or listed && ((found - start) & 1) == 0 &&
-                    BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(start - 2)) is var count && count <= (end - start) / 2 && start + (count * 2) > found)
+
+                if (marked < 0 && start - 3 >= floor && _workbook[start - 3] is step or listed && BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(start - 2)) is var count && count <= (end - start) / 2 && start + (count * 2) > found)
                 {
-                    next = start + (count * 2);
-                    if (_workbook[start - 3] == step)
-                    {
-                        next = Math.Max(next, ReadFormula(start - 3, Math.Min(end, start + maxFormula)));
-                    }
-                    else
-                    {
-                        Write([Encoding.Unicode.GetString(_workbook, start, next - start)]);
-                    }
+                    marked = start;
+                }
+
+                if (start - 2 < floor || (BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(start - 2)) is < ' ' and not ('\t' or '\r' or '\n')))
+                {
+                    // No text has such a sign in it
+                    break;
+                }
+            }
+
+            if (next < 0 && marked >= 0)
+            {
+                next = marked + (BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(marked - 2)) * 2);
+                if (_workbook[marked - 3] == step)
+                {
+                    next = Math.Max(next, ReadFormula(marked - 3, Math.Min(end, marked + maxFormula)));
+                }
+                else
+                {
+                    Write([Encoding.Unicode.GetString(_workbook, marked, next - marked)]);
                 }
             }
 
@@ -405,7 +417,7 @@ internal sealed class WorkbookText
         }
     }
 
-    /// <summary>The next "http", "www." or "\\" in wide characters, or -1.</summary>
+    /// <summary>The next "http" or "www." in wide characters, or -1.</summary>
     private int FindAddress(int at, int end)
     {
         for (; at + 8 <= end; at++)
@@ -414,7 +426,6 @@ internal sealed class WorkbookText
             {
                 (byte)'h' or (byte)'H' => Has('h', 't', 't', 'p'),
                 (byte)'w' or (byte)'W' => Has('w', 'w', 'w', '.'),
-                (byte)'\\' => _workbook[at + 1] == 0 && _workbook[at + 2] == '\\' && _workbook[at + 3] == 0,
                 _ => false
             };
             if (isAddress)
@@ -493,8 +504,8 @@ internal sealed class WorkbookText
             {
                 for (var i = 0; i < values.Count; i++)
                 {
-                    // A text behind it goes on with it, when the function is one that puts texts together
-                    var goesOn = isNamed && ((i + 1 < values.Count && values[i + 1] is [{ } behind, ..] && !behind.Contains("://", StringComparison.Ordinal)) || !EndsAsSite(values[i]));
+                    // What is behind it can go on with it, when the function is one that puts texts together
+                    var goesOn = isNamed && i + 1 < values.Count && !(values[i + 1] is [{ } behind, ..] && behind.Contains("://", StringComparison.Ordinal));
                     Write(goesOn ? [.. values[i], null] : values[i]);
                 }
             }
@@ -612,10 +623,6 @@ internal sealed class WorkbookText
         HidesSite |= SpreadsheetFormula.Write(pieces, _text);
         _formulas.Append(_text, start, _text.Length - start);
     }
-
-    /// <summary>"https://sign-in.example" can be all of it, and "https://sign-" cannot.</summary>
-    private static bool EndsAsSite(List<string?> value) =>
-        value is [.., { Length: > 0 } last] && char.IsLetterOrDigit(last[^1]) && last.AsSpan(Math.Max(0, last.LastIndexOf('/'))).Contains('.');
 
     /// <summary>For functions whose number of arguments is not in the file, because it is always the same.</summary>
     private static int ArgumentsOf(int function) => function switch

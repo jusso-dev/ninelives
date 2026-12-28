@@ -10,6 +10,15 @@ internal sealed record PartList(IReadOnlySet<string> Packed, IReadOnlySet<string
 {
     private const long MaxBytes = 16 * 1024 * 1024;
 
+    private const string Excel = "application/vnd.ms-excel.";
+
+    /// <summary>Other types that begin like these are whole workbooks in another document, or toolbars of old versions.</summary>
+    private static readonly HashSet<string> PackedTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sheet.binary.macroEnabled.main", "worksheet", "chartsheet", "dialogsheet", "macrosheet", "intlmacrosheet", "sharedStrings", "comments", "externalLink",
+        "connections", "queryTable", "table", "tableSingleCells", "pivotTable", "pivotCacheDefinition", "pivotCacheRecords", "styles"
+    };
+
     private static readonly PartList Empty = new(new HashSet<string>(), new HashSet<string>());
 
     private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, CheckCharacters = false };
@@ -51,7 +60,7 @@ internal sealed record PartList(IReadOnlySet<string> Packed, IReadOnlySet<string
             [.. archive.Entries.Select(e => e.FullName).Where(name => (byName.GetValueOrDefault(name.TrimStart('/')) ?? byExtension.GetValueOrDefault(Path.GetExtension(name))) is { } type && isMeant(type))];
 
         return new PartList(
-            Of(type => type.StartsWith("application/vnd.ms-excel.", StringComparison.OrdinalIgnoreCase) && !type.Contains("+xml", StringComparison.OrdinalIgnoreCase)),
+            Of(type => type.StartsWith(Excel, StringComparison.OrdinalIgnoreCase) && PackedTypes.Contains(type.Split(';')[0].TrimEnd()[Excel.Length..])),
             Of(type => (type.StartsWith("text/", StringComparison.OrdinalIgnoreCase) && !type.StartsWith("text/xml", StringComparison.OrdinalIgnoreCase)) || type.StartsWith("message/", StringComparison.OrdinalIgnoreCase) ||
                 type.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) || type.Contains("html", StringComparison.OrdinalIgnoreCase) || type.Contains("rtf", StringComparison.OrdinalIgnoreCase)));
     }

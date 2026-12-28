@@ -139,8 +139,8 @@ internal static partial class ArchiveInspector
 
     /// <summary>LibreOffice goes by other lists than the one of the parts, so in such a workbook, every binary part is looked at.</summary>
     private static bool IsPackedPart(ZipArchiveEntry entry, byte[]? start, IReadOnlySet<string> packed) =>
-        start is not (null or [0xD0, 0xCF, ..]) && !OfficeText.IsMarkup(start) &&
-            (packed.Contains(entry.FullName) || WorkbookText.IsPacked(start) || (packed.Count > 0 && entry.Name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)));
+        start is not (null or [0xD0, 0xCF, ..]) &&
+            (packed.Contains(entry.FullName) || WorkbookText.IsPacked(start) || (packed.Count > 0 && !OfficeText.IsMarkup(start) && entry.Name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Packages of other programs also have a folder for scripts.</summary>
     private static bool IsOpenDocument(ZipArchive archive)

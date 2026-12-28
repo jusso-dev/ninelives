@@ -221,6 +221,9 @@ public sealed class WorkbookTextTests
         Assert.All(behind, r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
         Assert.Equal(ThreatVerdict.Unknown, AnalyzePacked(sheet, front, PackedRecord(1000, new byte[17_000_000]), link).Verdict);
 
+        // The value of the cell can go on with the name of the site
+        Assert.Equal(ThreatVerdict.Unknown, AnalyzePacked(sheet, PackedRecord(129), PackedFormula([0x23, 1, 0, 0, 0], PackedText("https://login.example.com"), cell, Call(255, 3), Call(Hyperlink, 1))).Verdict);
+
         Assert.All([hidden, damaged, table, newer, share, cutOff], r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
         Assert.All([hidden, table, newer], r => Assert.DoesNotContain(r.CarvedIocs, i => i.Type == IocType.Url));
         Assert.Contains(cutOff.CarvedIocs, i => i.Value == Link);
@@ -236,7 +239,7 @@ public sealed class WorkbookTextTests
         byte[] name = [0x23, 1, 0, 0, 0];
         byte[] cell = [0x44, 0, 0, 0, 0, 0, 0];
 
-        Assert.All([[name, PackedText(site), Call(255, 2)], [name, cell, PackedText(site), cell, PackedText($"{site}.example"), Call(255, 5)]], (byte[][] steps) =>
+        Assert.All([[name, PackedText(site), Call(255, 2)], [name, cell, PackedText(site), PackedText($"{site}.example"), Call(255, 4)]], (byte[][] steps) =>
         {
             var result = AnalyzePacked("xl/worksheets/sheet1.bin", PackedRecord(129), PackedFormula(steps));
             Assert.Contains(result.CarvedIocs, i => i.Value == site);
@@ -275,6 +278,55 @@ public sealed class WorkbookTextTests
         var page = Encoding.ASCII.GetBytes("<html><title>PayPal login</title><form action='https://collect.sign-in.example.net/p'><input type=password></form></html>");
 
         Assert.NotEmpty(AnalyzeParts((name, PackedRecord(129, page))).Attachments ?? []);
+    }
+
+    /// <summary>Excel notes where it has saved a file, and that is no link.</summary>
+    [Fact]
+    public void PlaceWhereAWorkbookWasSaved_IsNoLink() =>
+        Assert.Equal(ThreatVerdict.Benign, AnalyzeParts(("xl/workbook.bin", [.. PackedRecord(131), .. PackedRecord(2071, Wide(@"\\files.corp.example\finance\2026\"))])).Verdict);
+
+    /// <summary>Another document can have a whole workbook in it, and a very old one its toolbars.</summary>
+    [Theory]
+    [InlineData("ppt/embeddings/a.xlsb", "application/vnd.ms-excel.sheet.binary.macroEnabled.12", true)]
+    [InlineData("ppt/embeddings/a.xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12", true)]
+    [InlineData("xl/attachedToolbars.bin", "application/vnd.ms-excel.attachedToolbars", false)]
+    public void OtherPartsOfExcel_AreNoDamagedSheets(string name, string type, bool isWorkbook)
+    {
+        using var inner = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(inner, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var part = zip.CreateEntry("[Content_Types].xml").Open();
+            part.Write("<Types/>"u8);
+        }
+
+        byte[] content = isWorkbook ? inner.ToArray() : [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        var result = AnalyzeParts(Encoding.UTF8.GetBytes($"<Types><Override PartName='/{name}' ContentType='{type}'/></Types>"), (name, content));
+
+        Assert.DoesNotContain(result.Findings, f => f.Contains("damaged", StringComparison.Ordinal));
+    }
+
+    /// <summary>The number of a letter has the same bytes as the mark in front of a text in a formula.</summary>
+    [Theory]
+    [InlineData("Zobacz stron\u0119 ")]
+    [InlineData("\u1780\u17B6 ")]
+    [InlineData("T\u0131kla ")]
+    public void LinkBehindOtherLetters_IsWhole(string front)
+    {
+        const string link = "https://sign-in.example/account/verify/2026?user=tom&step=two";
+
+        var result = AnalyzePacked("xl/worksheets/sheet1.bin", PackedRecord(129), PackedRecord(494, new byte[16], Wide("rId1"), Wide(""), Wide(front + link), Wide("Rapor")));
+
+        Assert.Equal([link], result.CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value));
+    }
+
+    /// <summary>The bytes of a harmless record can spell the beginning of a page.</summary>
+    [Fact]
+    public void SheetThatBeginsLikeAPage_IsRead()
+    {
+        byte[] record = [.. "<html>"u8];
+        byte[] front = [record[0], record[1], .. record[2..], .. new byte[record[1] - 4]];
+
+        Assert.Contains(AnalyzePacked("xl/worksheets/sheet1.bin", front, PackedRecord(129), PackedRecord(6, new byte[8], Wide(Link))).CarvedIocs, i => i.Value == Link);
     }
 
     /// <summary>What a printer needs is in a part of the same kind, which is not damaged because of that.</summary>
