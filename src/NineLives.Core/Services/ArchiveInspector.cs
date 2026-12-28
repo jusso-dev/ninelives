@@ -38,10 +38,11 @@ internal static partial class ArchiveInspector
             foreach (var archive in ArchiveFiles.OpenZips(content))
             {
                 var isDocument = OfficeText.IsDocument(archive);
+                bool? isOpenDocument = null;
                 foreach (var entry in archive.Entries.Take(entriesLeft))
                 {
                     listing.Append(Entry(entry.FullName));
-                    if (isDocument && ScriptOfLibreOffice().IsMatch(entry.FullName))
+                    if (isDocument && ScriptOfLibreOffice().IsMatch(entry.FullName) && (isOpenDocument ??= IsOpenDocument(archive)))
                     {
                         listing.Append(LegacyOffice.Macros).Append('\n');
                     }
@@ -79,6 +80,7 @@ internal static partial class ArchiveInspector
 
         var list = listing.ToString();
         gap ??= list.Contains(OfficeText.Control, StringComparison.Ordinal) ? $"The document contains a control (ActiveX) that starts with it, so what it does {AnalysisGap.Marker}." : null;
+        gap ??= OfficeText.GapOf(list);
         return new ArchiveContents(list, targets.ToString(), text.ToString(), script.ToString(), gap);
     }
 
@@ -100,6 +102,18 @@ internal static partial class ArchiveInspector
             // What the other parts say still counts
             return (0, false);
         }
+    }
+
+    /// <summary>Packages of other programs also have a folder for scripts.</summary>
+    private static bool IsOpenDocument(ZipArchive archive)
+    {
+        if (archive.Entries.FirstOrDefault(e => e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase)) is not { IsEncrypted: false } content)
+        {
+            return false;
+        }
+
+        using var part = new LimitedStream(content.Open(), MaxDocumentBytes);
+        return OfficeText.ReadRoot(part).Namespace == OfficeText.OpenDocument;
     }
 
     /// <summary>A macro in Python or another language, or one in Basic that a password protects. Others are read.</summary>

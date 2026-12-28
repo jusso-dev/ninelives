@@ -74,6 +74,19 @@ public sealed class OpenDocumentTests
         Assert.Equal(["NL-YARA-014"], Rules(Flat(Body(link))));
     }
 
+    /// <summary>LibreOffice passes over whatever else is between the lines, and has an older way to name a macro.</summary>
+    [Theory]
+    [InlineData("<text:p></text:p>", "")]
+    [InlineData("", "<z:scripts xmlns:z='urn:z'></z:scripts>")]
+    [InlineData("<text:p></text:p>", "<z:scripts xmlns:z='urn:z'></z:scripts>")]
+    public void MacroBetweenOtherElements_IsReported(string inCode, string inScripts)
+    {
+        const string old = "<office:event-listeners><script:event-listener script:language=\"ooo:starbasic\" script:event-name=\"dom:load\" script:macro-name=\"Standard.Module1.Main\"/></office:event-listeners>";
+
+        Assert.Equal(["NL-YARA-003", "NL-YARA-014"], Rules(Flat($"<office:scripts>{FlatModule(Code + inCode)}{inScripts}{old}</office:scripts>{Body("Hello")}")));
+        Assert.Equal(["NL-YARA-014"], Rules(Packed(Body($"<draw:a>{old}</draw:a>"))));
+    }
+
     /// <summary>What a macro does is found in its code, which is a text in the file.</summary>
     [Fact]
     public void CodeOfAMacro_IsRead()
@@ -87,6 +100,16 @@ public sealed class OpenDocumentTests
         });
     }
 
+    /// <summary>LibreOffice puts the pieces together again.</summary>
+    [Fact]
+    public void CodeInPieces_IsReadAsOne()
+    {
+        var result = Flat($"<office:scripts>{FlatModule("Shell(\"powershell -e<!-- a -->nc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA\")\nu = \"https://late-pay<![CDATA[load.sbs/x\"]]>")}</office:scripts>{Body("Hello")}");
+
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-YARA-001");
+        Assert.Equal("https://late-payload.sbs/x", Assert.Single(result.CarvedIocs, i => i.Type == IocType.Url).Value);
+    }
+
     [Theory]
     [InlineData("<text:dde-connection-decl office:dde-application=\"cmd\" office:dde-topic=\"/c calc\" office:automatic-update=\"true\"/>")]
     [InlineData("<table:dde-link><office:dde-source office:dde-application=\"cmd\" office:dde-topic=\"/c calc\" office:automatic-update=\"true\"/></table:dde-link>")]
@@ -98,6 +121,11 @@ public sealed class OpenDocumentTests
         // Any prefix can stand for the namespace
         Assert.Equal(["NL-YARA-020"], Rules(Packed($"<a xmlns:o=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\">{link.Replace("office:", "o:", StringComparison.Ordinal)}</a>")));
     }
+
+    /// <summary>This is how LibreOffice writes cells that come from another document.</summary>
+    [Fact]
+    public void CellsOfAnotherDocument_AreNoProgram() =>
+        Assert.Empty(Rules(Packed("<table:dde-link><office:dde-source office:dde-application=\"soffice\" office:dde-topic=\"/home/ana/plan.ods\" office:dde-item=\"A1\"/></table:dde-link>")));
 
     [Fact]
     public void FileInAFlatDocument_IsAnalysed()
@@ -121,5 +149,32 @@ public sealed class OpenDocumentTests
             Assert.Equal("https://garden.example.org/a?b=1&c=2", Assert.Single(result.CarvedIocs, i => i.Type == IocType.Url).Value);
             Assert.DoesNotContain(result.CarvedIocs, i => i.Type is IocType.IpAddress or IocType.Sha1);
         });
+    }
+
+    [Fact]
+    public void TextOfAFlatDocument_HasItsIndicators()
+    {
+        var found = Flat(Body("Blocked: 8.8.4.4, late-<text:span>payload.sbs</text:span> and d41d8cd98f00b204e9800998ecf8427e")).CarvedIocs;
+
+        Assert.Equal(["8.8.4.4", "d41d8cd98f00b204e9800998ecf8427e", "late-payload.sbs"], found.Select(i => i.Value).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Packages of other programs have a list of their parts and a folder with this name as well.</summary>
+    [Theory]
+    [InlineData("[Content_Types].xml", "<Types/>")]
+    [InlineData("content.xml", "<content/>")]
+    public void ScriptsOfAPackage_AreNoMacros(string part, string content)
+    {
+        using var file = new MemoryStream();
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, text) in new[] { (part, content), ("Scripts/readme.txt", "Hello") })
+            {
+                using var entry = zip.CreateEntry(name).Open();
+                entry.Write(Encoding.UTF8.GetBytes(text));
+            }
+        }
+
+        Assert.Empty(Rules(Analyze("a.nupkg", file.ToArray())));
     }
 }

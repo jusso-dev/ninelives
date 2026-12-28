@@ -107,18 +107,46 @@ internal static class OfficeXml
 
         budget.Take(text.Length);
 
-        // LibreOffice writes its version into the file, which looks like an IP address and a hash
-        var replaces = ReadRoot(xml.Text).Namespace == OfficeText.OpenDocument;
+        // Whatever is not an address with "https://" is only found in the text itself
+        var isOpenDocument = ReadRoot(xml.Text).Namespace == OfficeText.OpenDocument;
         return OfficeContents.None with
         {
-            Text = replaces ? $"{targets}\n{text}" : null,
-            Texts = replaces ? [] : [Encoding.UTF8.GetBytes($"{targets}\n{text}")],
+            Text = isOpenDocument ? $"{targets}\n{text}\n{ReadText(xml.Text)}" : null,
+            Texts = isOpenDocument ? [] : [Encoding.UTF8.GetBytes($"{targets}\n{text}")],
             Script = script.ToString(),
             Listing = listing.ToString(),
             Files = files,
             HoldsPage = holdsPage,
-            Gap = isComplete ? null : $"Parts of the document are damaged or beyond the limit of {XmlText.MaxLength >> 20} MB, so something in it {AnalysisGap.Marker}."
+            Gap = isComplete ? OfficeText.GapOf(listing.ToString()) : $"Parts of the document are damaged or beyond the limit of {XmlText.MaxLength >> 20} MB, so something in it {AnalysisGap.Marker}."
         };
+    }
+
+    /// <summary>
+    /// What a reader sees. LibreOffice also writes its version into the file, which looks like an IP address and a hash.
+    /// </summary>
+    private static string ReadText(string xml)
+    {
+        var text = new StringBuilder();
+        var skipped = -1;
+        XmlText.ForEach(xml, reader =>
+        {
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                skipped = skipped < 0 && !reader.IsEmptyElement && reader.LocalName is "generator" or "binary-data" or "source-code" ? reader.Depth : skipped;
+            }
+            else if (reader.NodeType == XmlNodeType.EndElement)
+            {
+                skipped = reader.Depth == skipped ? -1 : skipped;
+                text.Append(reader.LocalName is "span" or "a" ? string.Empty : "\n");
+            }
+            else if (skipped < 0 && reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace)
+            {
+                text.Append(reader.Value);
+            }
+
+            return false;
+        });
+        return text.ToString();
     }
 
     /// <summary>True for the wrapper that Office puts around a macro project outside its binary formats.</summary>

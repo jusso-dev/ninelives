@@ -627,6 +627,18 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Contains(Analyze("a.ods", Zip(("content.xml", body))).CarvedIocs, i => i.Type == IocType.Url && i.Value == "https://sign-in.example.net/odf");
     }
 
+    [Theory]
+    [InlineData("HYPERLINK(&quot;https://sign-&quot;&amp;A1,&quot;Open&quot;)", ThreatVerdict.Unknown)]
+    [InlineData("HYPERLINK(&quot;https://garden.example.org/item/&quot;&amp;A1,&quot;Open&quot;)", ThreatVerdict.Benign)]
+    public void FormulaThatTakesTheSiteFromACell_IsNoAllClear(string formula, ThreatVerdict verdict)
+    {
+        var sheet = Encoding.UTF8.GetBytes($"<worksheet><c><f>{formula}</f><v>Open</v></c></worksheet>");
+        var result = Analyze("a.xlsx", Office(("xl/worksheets/sheet1.xml", sheet)));
+
+        Assert.Equal(verdict, result.Verdict);
+        Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains("sign-", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void DocumentThatIsTooLong_SaysSoAndKeepsWhatWasFound()
     {

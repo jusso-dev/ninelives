@@ -16,7 +16,7 @@ internal static partial class OfficeText
 
     /// <summary>The rules need one line of a kind. A document can have millions of them.</summary>
     public const int MaxListing = 1024 * 1024;
-    private const int MaxScript = 2_000_000;
+    private const int MaxScript = 1_000_000;
 
     /// <summary>In front of something that is loaded from outside the organisation, which a rule looks for.</summary>
     public const string External = "external ";
@@ -32,6 +32,9 @@ internal static partial class OfficeText
 
     /// <summary>The line for an ActiveX control. Its settings are in a form that only the control itself understands.</summary>
     public const string Control = "object class: control ";
+
+    /// <summary>A formula opens an address, and the name of the site is in another cell.</summary>
+    public const string UnknownSite = "formula with an unknown site\n";
 
     /// <summary>The namespace of the first element of a document of LibreOffice, and of what all kinds of them have in common.</summary>
     public const string OpenDocument = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
@@ -110,7 +113,21 @@ internal static partial class OfficeText
         var paragraph = new StringBuilder();
         var element = string.Empty;
         var isComplete = true;
-        var isInScripts = false;
+        var scripts = -1;
+        StringBuilder? code = null;
+        var module = -1;
+        void AddMacro()
+        {
+            if (code is not null && !string.IsNullOrWhiteSpace(code.ToString()))
+            {
+                listing.Append(LegacyOffice.Macros).Append('\n');
+                script.Append(code, 0, Math.Min(code.Length, Math.Max(0, MaxScript - script.Length))).Append('\n');
+                isComplete &= script.Length <= MaxScript;
+            }
+
+            code = null;
+        }
+
         try
         {
             while (reader.Read())
@@ -138,6 +155,10 @@ internal static partial class OfficeText
                                 field.Append("DDE ").Append(reader.GetAttribute("ddeService")).Append(' ').Append(reader.GetAttribute("ddeTopic"));
                                 AddField(field, listing, text);
                                 break;
+                            case "dde-source" or "dde-connection-decl" when IsOpenDocument(reader) && string.Equals(reader.GetAttribute("dde-application", OpenDocument), "soffice", StringComparison.OrdinalIgnoreCase):
+                                // Cells from another document, which LibreOffice writes like this
+                                AddTarget("externalLinkPath", reader.GetAttribute("dde-topic", OpenDocument) ?? string.Empty, listing, budget);
+                                break;
                             case "dde-source" or "dde-connection-decl" when IsOpenDocument(reader):
                                 field.Append("DDE ").Append(reader.GetAttribute("dde-application", OpenDocument)).Append(' ').Append(reader.GetAttribute("dde-topic", OpenDocument));
                                 AddField(field, listing, text);
@@ -148,15 +169,18 @@ internal static partial class OfficeText
                             case "ocx":
                                 listing.Append(Control).Append(ArchiveInspector.Printable(reader.GetAttribute("classid", reader.NamespaceURI) ?? string.Empty)).Append('\n');
                                 break;
-                            case "scripts" when IsOpenDocument(reader):
-                                isInScripts = !reader.IsEmptyElement;
+                            case "scripts" when scripts < 0 && !reader.IsEmptyElement && IsOpenDocument(reader):
+                                scripts = reader.Depth;
                                 break;
-                            case "event-listener" when isInScripts && IsOpenDocument(reader):
+                            case "event-listener" when scripts >= 0 && IsOpenDocument(reader):
                                 // Those of the document itself run when it is opened, shown or closed. Others need a click.
                                 listing.Append(AutomaticMacro).Append(ArchiveInspector.Printable(reader.GetAttribute("event-name", reader.NamespaceURI) ?? string.Empty)).Append('\n');
                                 break;
-                            case "module" or "source-code" when IsOpenOffice(reader):
-                                AddText(paragraph, text);
+                            case "event-listener" when IsOpenDocument(reader) && reader.GetAttribute("macro-name", reader.NamespaceURI) is { Length: > 0 }:
+                                listing.Append(LegacyOffice.Macros).Append('\n');
+                                break;
+                            case "module" or "source-code" when code is null && !reader.IsEmptyElement && IsOpenOffice(reader):
+                                (code, module) = (new StringBuilder(), reader.Depth);
                                 break;
                             case "Relationship":
                                 AddRelationship(reader, listing, targets, budget);
@@ -175,6 +199,11 @@ internal static partial class OfficeText
                         AddTarget("addIn", addIn.Groups[1].Value, listing, budget);
                         break;
 
+                    case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace when code is not null:
+                        // Elements and comments in the code are passed over
+                        code.Append(reader.Value);
+                        break;
+
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
                         (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
 
@@ -183,19 +212,16 @@ internal static partial class OfficeText
                         break;
 
                     case XmlNodeType.EndElement:
-                        isInScripts &= reader.LocalName != "scripts";
-                        if (reader.LocalName is "module" or "source-code" && IsOpenOffice(reader) && !string.IsNullOrWhiteSpace(paragraph.ToString()))
+                        scripts = reader.Depth == scripts ? -1 : scripts;
+                        if (code is not null && reader.Depth == module)
                         {
-                            listing.Append(LegacyOffice.Macros).Append('\n');
-                            script.Append(paragraph, 0, Math.Min(paragraph.Length, Math.Max(0, MaxScript - script.Length))).Append('\n');
-                            isComplete &= script.Length <= MaxScript;
+                            AddMacro();
                         }
 
                         if (reader.LocalName == "f")
                         {
-                            var formula = Joined(paragraph.ToString());
-                            paragraph.Clear().Append(formula);
-                            AddFormula(formula, listing);
+                            ReadFormula(paragraph.ToString(), listing, text);
+                            paragraph.Clear();
                         }
 
                         if (reader.LocalName is "p" or "si" or "c" or "tr" or "f")
@@ -214,6 +240,7 @@ internal static partial class OfficeText
             isComplete = false;
         }
 
+        AddMacro();
         AddField(field, listing, text);
         AddText(paragraph, text);
         return isComplete;
@@ -251,6 +278,10 @@ internal static partial class OfficeText
         }
     }
 
+    /// <summary>What the listing says was not read, or null.</summary>
+    public static string? GapOf(string listing) => !listing.Contains(UnknownSite, StringComparison.Ordinal) ? null
+        : $"A formula in the document opens an address and takes the name of the site from somewhere else, so where it leads {AnalysisGap.Marker}.";
+
     private static bool IsOpenDocument(XmlReader reader) => reader.NamespaceURI.StartsWith("urn:oasis:names:tc:opendocument:", StringComparison.Ordinal);
 
     private static bool IsOpenOffice(XmlReader reader) => reader.NamespaceURI.StartsWith("http://openoffice.org/", StringComparison.Ordinal);
@@ -274,9 +305,7 @@ internal static partial class OfficeText
             }
             else if (reader.LocalName.Equals("formula", StringComparison.OrdinalIgnoreCase))
             {
-                var formula = Joined(reader.Value);
-                AddFormula(formula, listing);
-                AddText(new StringBuilder(formula), text);
+                ReadFormula(reader.Value, listing, text);
             }
             else if (element is not ("Relationship" or "absPath" or "attachedTemplate" or "sourceFileName") && listing.Length <= MaxListing && NetworkShare.IsShare(reader.Value))
             {
@@ -292,20 +321,18 @@ internal static partial class OfficeText
         reader.MoveToElement();
     }
 
-    /// <summary>
-    /// Excel opens "https://sign-in." &amp; "example.net/a" as one address, which nobody finds who looks for addresses in the file.
-    /// </summary>
-    private static string Joined(string formula) => !formula.Contains('"', StringComparison.Ordinal) ? formula
-        : JoinedPieces().Replace(JoiningFunction().Replace(formula, call => PieceEnd().Replace(call.Groups["pieces"].Value, string.Empty)), string.Empty);
+    private static void ReadFormula(string formula, StringBuilder listing, StringBuilder text)
+    {
+        var (joined, hidesSite) = SpreadsheetFormula.Read(formula);
+        AddFormula(formula, listing);
+        if (joined != formula)
+        {
+            AddFormula(joined, listing);
+        }
 
-    [GeneratedRegex(@"""\s{0,20}&\s{0,20}""", RegexOptions.CultureInvariant)]
-    private static partial Regex JoinedPieces();
-
-    [GeneratedRegex(@"\bCONCAT(?:ENATE)?\(\s{0,20}(?<pieces>""[^""]{0,2000}""(?:\s{0,20}[,;]\s{0,20}""[^""]{0,2000}""){1,100})\s{0,20}\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex JoiningFunction();
-
-    [GeneratedRegex(@"""\s{0,20}[,;]\s{0,20}""", RegexOptions.CultureInvariant)]
-    private static partial Regex PieceEnd();
+        listing.Append(hidesSite && listing.Length <= MaxListing ? UnknownSite : string.Empty);
+        AddText(new StringBuilder(joined), text);
+    }
 
     /// <summary>
     /// Lists a formula that gets its value from another program, which Excel starts when it is not running, or from a file on

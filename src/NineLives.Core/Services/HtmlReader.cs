@@ -340,9 +340,7 @@ internal static partial class HtmlReader
         const double largeHeight = 600;
         var style = tag["style"] ?? string.Empty;
         string[] names = [.. (tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(20).Select(name => $".{name}"), $"#{tag["id"]}", "iframe"];
-        var rules = string.Join(';', styles.Split('}').Select(rule => (Text: rule, Start: rule.LastIndexOf('{')))
-            // In front of the last bracket can also be the one of a rule for some screens, "@media print { iframe {"
-            .Where(rule => rule.Start >= 0 && FrameSelector().Matches(rule.Text[..rule.Start]).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule.Text[(rule.Start + 1)..]));
+        var rules = string.Join(';', RulesOf(styles).Where(rule => FrameSelector().Matches(rule.Selector).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule.Declarations));
 
         // "width: 1px; min-width: 100%" is how pages make a frame fill the screen of an iPhone
         List<string> Sizes(string name) =>
@@ -354,6 +352,62 @@ internal static partial class HtmlReader
         return HiddenStyle().IsMatch(style) || tag["hidden"] is not null || IsTiny(width) || IsTiny(height) ? null
             : new HtmlFrame(target, tag.Name == "frame" || (width.Exists(size => IsFull(size) || Pixels(size) >= largeWidth) && height.Exists(size => IsFull(size) || Pixels(size) >= largeHeight)));
     }
+
+    /// <summary>The rules on their own, also those in other rules. Without those for printers.</summary>
+    private static List<(string Selector, string Declarations)> RulesOf(string styles)
+    {
+        const int maxDepth = 50;
+        var rules = new List<(string, string)>();
+        var open = new Stack<(string Selector, StringBuilder Declarations, bool IsSeen)>();
+        var text = StyleComment().Replace(styles, string.Empty);
+        void Close()
+        {
+            var (selector, declarations, isSeen) = open.Pop();
+            if (isSeen)
+            {
+                rules.Add((selector, declarations.ToString()));
+            }
+        }
+
+        for (var at = 0; at < text.Length;)
+        {
+            var end = text.AsSpan(at).IndexOfAny('{', '}', ';') is var length and >= 0 ? at + length : text.Length;
+            var piece = text[at..end];
+            if (end < text.Length && text[end] == '{')
+            {
+                if (open.Count >= maxDepth)
+                {
+                    break;
+                }
+
+                open.Push((piece, new StringBuilder(), (open.Count == 0 || open.Peek().IsSeen) && !ForPrinters().IsMatch(piece)));
+            }
+            else if (open.Count > 0)
+            {
+                open.Peek().Declarations.Append(piece).Append(';');
+                if (end < text.Length && text[end] == '}')
+                {
+                    Close();
+                }
+            }
+
+            at = end + 1;
+        }
+
+        // A browser closes what is still open
+        while (open.Count > 0)
+        {
+            Close();
+        }
+
+        return rules;
+    }
+
+    [GeneratedRegex(@"/\*.*?(?:\*/|\z)", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex StyleComment();
+
+    [GeneratedRegex(@"^\s*@media\s+(?:only\s+)?print\b[^,]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ForPrinters();
 
     [GeneratedRegex(@"(?<![\w\-])(?:min-)?(?<name>width|height)\s{0,20}:\s{0,20}(?<size>[\d.]{1,20}\s{0,5}(?:%|[a-z]{0,4}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleSize();
