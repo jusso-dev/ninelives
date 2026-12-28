@@ -780,6 +780,24 @@ public sealed partial class StaticArtifactAnalyzer
         }
     }
 
+    /// <summary>
+    /// What a person takes the text of a link for, who sees neither that its letters are wide ones nor that one of them is
+    /// Cyrillic. A site can have such letters in its name, so they are only read as others where that gives a well-known one.
+    /// </summary>
+    private static string AsRead(string text)
+    {
+        if (Ascii.IsValid(text))
+        {
+            return text;
+        }
+
+        var plain = ReadableText.Of(text);
+        return !Ascii.IsValid(plain) && BrandImpersonation.ReadLetters(plain) is var similar && SiteInText().Match(similar) is { Success: true } site && WellKnownDomains.Contains(site.Value) ? similar : plain;
+    }
+
+    [GeneratedRegex(@"\b(?:[a-z0-9\-]{1,63}\.){1,10}[a-z]{2,24}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SiteInText();
+
     /// <param name="confirmedSender">The domain of the sender, when the receiving server found that the message is from there.</param>
     /// <param name="unclear">Gets what cannot be found out about a link.</param>
     private IEnumerable<YaraRuleMatch> CheckLinks(IReadOnlyList<HtmlLink> links, IReadOnlyCollection<string> ownDomains, string? confirmedSender, List<string> unclear)
@@ -790,7 +808,7 @@ public sealed partial class StaticArtifactAnalyzer
         var namesKnownSite = false;
         foreach (var link in links)
         {
-            foreach (var text in link.FullText is null || link.FullText == link.Text ? [link.Text] : new[] { link.Text, link.FullText })
+            foreach (var text in (link.FullText is null || link.FullText == link.Text ? [link.Text] : new[] { link.Text, link.FullText }).Select(AsRead))
             {
                 // A single word that is an address, or a full address between a few others. "Read more at contoso.com" is not
                 // a promise about where the link goes.

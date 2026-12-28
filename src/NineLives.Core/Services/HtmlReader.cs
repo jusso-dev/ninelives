@@ -304,7 +304,7 @@ internal static partial class HtmlReader
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>
-        string.Join(' ', string.Concat(text.Where(ch => char.GetUnicodeCategory(ch) != UnicodeCategory.Format).Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        string.Join(' ', string.Concat(ReadableText.InOrder(text).Where(ch => char.GetUnicodeCategory(ch) != UnicodeCategory.Format).Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Also decodes the names that HTML 5 added for characters of an address, which .NET does not know.</summary>
     private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(UnfinishedNumber().Replace(value, "$0;")

@@ -91,6 +91,24 @@ public sealed class DeceptiveLinkTests
         Assert.Contains(result.Findings, f => f.Contains("Mimecast") && AnalysisGap.IsIn(f));
     }
 
+    /// <summary>What counts is what a person reads, and not which letters it is made of.</summary>
+    [Theory]
+    [InlineData("\uFF57\uFF57\uFF57.\uFF50\uFF41\uFF59\uFF50\uFF41\uFF4C.\uFF43\uFF4F\uFF4D", "High")]
+    [InlineData("https://\U0001D5C9\U0001D5BA\U0001D5D2\U0001D5C9\U0001D5BA\U0001D5C5.com/", "High")]
+    [InlineData("\u202Emoc.lapyap.www//:sptth\u202C", "High")]
+    [InlineData("https://www.p\u0430ypal.com/", "High")]
+    // The name of this site has such a letter, and the link leads there
+    [InlineData("https://m\u00FCnchen.example/", null)]
+    public void AddressThatLooksLikeAnother_IsReadAsAPersonDoes(string text, string? severity)
+    {
+        var target = severity is null ? "https://xn--mnchen-3ya.example/a" : "https://login.evil-shop.example/a";
+        var email = $"From: Ann <ann@garden.example>\r\nTo: bo@contoso.com\r\nSubject: Garden\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\nHello Bo <a href=\"{target}\">{text}</a>";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(severity, result.MatchedRules.SingleOrDefault(r => r.RuleId == "NL-MAIL-003")?.Severity);
+    }
+
     /// <summary>A code in an email is judged by the site that it opens, and behind these can be any.</summary>
     [Theory]
     [InlineData("protect-eu.mimecast.com", true)]
