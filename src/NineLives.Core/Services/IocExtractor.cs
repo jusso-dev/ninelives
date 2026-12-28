@@ -492,7 +492,8 @@ public sealed partial class IocExtractor : IIocExtractor
     /// Brackets only belong to an address in pairs. A bar can separate it from the next one, which can also follow without
     /// anything between them. As a part of the address, the next one is behind a slash or a sign of a query.
     /// </summary>
-    [GeneratedRegex(@"https?://(?:[^\s<>""'`()\]\},;|h]|h(?!ttps?://)|(?<=[^A-Za-z0-9.])h|\([^\s<>""'`()]{0,200}\)|\(|\|(?!https?:))+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Proofpoint lists the signs that it has replaced behind a semicolon, where other links end
+    [GeneratedRegex(@"https?://urldefense\.(?:com|us|proofpoint\.com)/v3/__[^\s<>""'`]{1,2000}?__;[\w=\-]{0,1000}![\w!$~*\-]{0,500}|https?://(?:[^\s<>""'`()\]\},;|h]|h(?!ttps?://)|(?<=[^A-Za-z0-9.])h|\([^\s<>""'`()]{0,200}\)|\(|\|(?!https?:))+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UrlRegex();
 
     /// <summary>Behind a backslash, these stand for something else in JSON, in scripts and in invitations.</summary>

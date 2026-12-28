@@ -55,7 +55,7 @@ public static partial class WellKnownDomains
         "microsoft365.com", "sharepointonline.com", "live.net", "office365.us", "msftconnecttest.com", "msftncsi.com", "googletagmanager.com", "google-analytics.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "mzstatic.com", "gravatar.com", "typekit.net", "fontawesome.com", "jquery.com", "bootstrapcdn.com", "unpkg.com", "akamaized.net", "edgekey.net", "edgesuite.net", "fbcdn.net", "twimg.com", "licdn.com", "ytimg.com", "ggpht.com", "gvt1.com",
         "sendgrid.com", "mailchimp.com", "mandrillapp.com", "mailchimpapp.net", "hubspot.com", "constantcontact.com", "rs6.net", "mimecast.com",
-        "proofpoint.com", "urldefense.com", "stripe.com", "godaddy.com", "cisco.com", "zoom.com", "teamviewer.com", "oracle.com", "sap.com", "ibm.com", "vmware.com", "intuit.com",
+        "proofpoint.com", "urldefense.com", "urldefense.us", "stripe.com", "godaddy.com", "cisco.com", "zoom.com", "teamviewer.com", "oracle.com", "sap.com", "ibm.com", "vmware.com", "intuit.com",
         "xero.com", "mozilla.org", "mozilla.com", "firefox.com", "ubuntu.com", "debian.org", "python.org", "spotify.com", "ebay.com", "ebay.co.uk", "ebay.de", "booking.com", "airbnb.com", "uber.com", "ups.com", "visa.com", "mastercard.com",
         "www.gov.uk", "hmrc.gov.uk", "tax.service.gov.uk", "www.nhs.uk", "nhs.net", "my.gov.au", "ato.gov.au", "servicesaustralia.gov.au", "asic.gov.au", "abr.gov.au", "irs.gov", "usa.gov", "login.gov", "elster.de",
         "commbank.com.au", "westpac.com.au", "anz.com", "anz.com.au", "nab.com.au", "hsbc.com", "hsbc.co.uk", "barclays.co.uk", "lloydsbank.co.uk", "natwest.com", "sparkasse.de", "deutsche-bank.de", "commerzbank.de", "bankofamerica.com",

@@ -276,6 +276,13 @@ public sealed class EmailAnalysisTests
     [InlineData("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.sbs%2Flogin%3Fa%3D1&data=05%7C02&reserved=0", "https://evil.sbs/login?a=1")]
     [InlineData("https://urldefense.proofpoint.com/v2/url?u=https-3A__evil.sbs_log-2Din&d=DwMF&c=x", "https://evil.sbs/log-in")]
     [InlineData("https://urldefense.com/v3/__https://evil.sbs/login__;!!AbC!x$", "https://evil.sbs/login")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/a*tom@contoso.com__;Iw!!AbC!x$", "https://evil.sbs/a#tom@contoso.com")]
+    [InlineData("https://urldefense.us/v3/__https://evil.sbs/a?q=b*c&d=*2Fe__;KyU!!AbC!x$", "https://evil.sbs/a?q=b+c&d=%2Fe")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/**B*b__;JSUlIw!!AbC!x$", "https://evil.sbs/%%%#b")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/*b*__;w6TDvA!!AbC!x$", "https://evil.sbs/äbü")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/**Ab**A__;w6TDvA!!AbC!x$", "https://evil.sbs/äbü")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/a*b*c__;Iw!!AbC!x$", "https://evil.sbs/a*b*c")]
+    [InlineData("https://urldefense.com/v3/__https://evil.sbs/a*b__;!!AbC!x$", "https://evil.sbs/a*b")]
     [InlineData("https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fevil.sbs%2flogin&c=E,1", "https://evil.sbs/login")]
     [InlineData("https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Furldefense.com%2Fv3%2F__https%3A%2F%2Fevil.sbs%2Flogin__%3B!!x&data=1", "https://evil.sbs/login")]
     // What was encoded is held to the same rules as text, so no markup comes out of it
@@ -283,6 +290,17 @@ public sealed class EmailAnalysisTests
     [InlineData("https://eur01.safelinks.protection.outlook.com/?url=javascript%3Aalert(1", "https://eur01.safelinks.protection.outlook.com/?url=javascript%3Aalert(1")]
     public void LinkRewrittenByMailSecurity_IsUnwrapped(string link, string expected) =>
         Assert.Equal(expected, new IocExtractor().Extract($"See {link} now").First(i => i.Type == IocType.Url).Value);
+
+    /// <summary>The victim's address behind a "#" is how many phishing pages know whom they are asking.</summary>
+    [Theory]
+    [InlineData("text/plain", "See https://urldefense.com/v3/__https://evil.sbs/a*tom@contoso.com__;Iw!!AbC!x$, then https://garden.example.org/b.")]
+    [InlineData("text/html", "<a href=\"https://urldefense.com/v3/__https://evil.sbs/a*tom@contoso.com__;Iw!!AbC!x$\">See</a> <a href=\"https://garden.example.org/b\">then</a>")]
+    public void LinkOfProofpointInAnEmail_KeepsWhatItReplaced(string type, string body)
+    {
+        var urls = Analyze("a.eml", $"From: a@garden.example.org\nSubject: Hi\nTo: tom@contoso.com\nContent-Type: {type}\n\n{body}").CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value).Order(StringComparer.Ordinal);
+
+        Assert.Equal(["https://evil.sbs/a#tom@contoso.com", "https://garden.example.org/b"], urls);
+    }
 
     [Theory]
     [InlineData("<a href='https://evil.sbs/a'>x</a>", "https://evil.sbs/a")]

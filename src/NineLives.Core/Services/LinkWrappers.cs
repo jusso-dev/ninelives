@@ -84,19 +84,50 @@ internal static partial class LinkWrappers
             return CiscoEnd().Match(url) is { Success: true } end ? Uri.UnescapeDataString(end.Groups[1].Value) : null;
         }
 
-        if (!WellKnownDomains.IsWithin(host, ["urldefense.proofpoint.com", "urldefense.com"]))
+        if (!WellKnownDomains.IsWithin(host, ["urldefense.proofpoint.com", "urldefense.com", "urldefense.us"]))
         {
             return null;
         }
 
         if (uri.AbsolutePath.StartsWith("/v3/", StringComparison.Ordinal))
         {
-            return ProofpointV3().Match(url) is { Success: true } match ? match.Groups["url"].Value : null;
+            return ProofpointV3().Match(url) is { Success: true } match ? WithReplacedSigns(match.Groups["url"].Value, match.Groups["signs"].Value) : null;
         }
 
         // Version 2 writes "%3A" as "-3A" and "/" as "_"
         return Query(uri, "u") is { } encoded ? WebUtility.UrlDecode(encoded.Replace('-', '%').Replace('_', '/')) : null;
     }
+
+    /// <summary>
+    /// Version 3 writes "*" for a sign such as "#", "%" or "+", and "**" with a letter for several in a row: A for two, B for
+    /// three. The signs are at the end. Without them, the address leads somewhere else, and often the victim's is behind a "#".
+    /// </summary>
+    private static string WithReplacedSigns(string url, string encodedSigns)
+    {
+        if (!url.Contains('*', StringComparison.Ordinal) || encodedSigns.Length == 0 || FromBase64(encodedSigns) is not { } signs)
+        {
+            return url;
+        }
+
+        // Some versions count characters and others bytes. The right way of counting needs all of them.
+        var written = Uri.UnescapeDataString(url);
+        var needed = ReplacedSigns().Matches(written).Sum(m => LengthOf(m.Value));
+        var bytes = Encoding.UTF8.GetBytes(signs);
+        if (needed != signs.Length && needed != bytes.Length)
+        {
+            return url;
+        }
+
+        var at = 0;
+        return ReplacedSigns().Replace(written, m =>
+        {
+            var (start, length) = (at, LengthOf(m.Value));
+            at += length;
+            return needed == signs.Length ? signs.Substring(start, length) : Encoding.UTF8.GetString(bytes, start, length);
+        });
+    }
+
+    private static int LengthOf(string replaced) => replaced.Length == 1 ? 1 : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".IndexOf(replaced[2], StringComparison.Ordinal) + 2;
 
     private static string? FromBase64(string value)
     {
@@ -125,6 +156,9 @@ internal static partial class LinkWrappers
     [GeneratedRegex(@"/(https?%3A%2F%2F[^/?#]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CiscoEnd();
 
-    [GeneratedRegex(@"/v3/__(?<url>https?:/{1,2}.+?)(?:__;?|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\*\*[\w-]|\*", RegexOptions.ECMAScript)]
+    private static partial Regex ReplacedSigns();
+
+    [GeneratedRegex(@"/v3/__(?<url>https?:/{1,2}.+?)(?:__;(?<signs>[\w\-=]{0,4000})|__|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProofpointV3();
 }
