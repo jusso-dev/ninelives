@@ -703,6 +703,20 @@ public sealed class EmailAnalysisTests
         Assert.Equal((verdict, "Plan"), (result.Verdict, result.Email?.Subject));
     }
 
+    /// <summary>An analyst who only sees the first would look for an email that its reader never saw.</summary>
+    [Theory]
+    [InlineData("From: a@garden.example.org\r\nFrom: Ana <ana@contoso.com>\r\n", "a@garden.example.org, Ana <ana@contoso.com>")]
+    [InlineData("From:\r\nFrom: Ana <ana@contoso.com>\r\n", "Ana <ana@contoso.com>")]
+    [InlineData("From: Ana <ana@contoso.com>\r\nfrom: Ana <ana@contoso.com>\r\n", "Ana <ana@contoso.com>")]
+    [InlineData("From: ana@contoso.com, a@garden.example.org\r\n", "ana@contoso.com, a@garden.example.org")]
+    [InlineData("X-A: b\r\n", "")]
+    public void Summary_NamesEverySender(string senders, string expected)
+    {
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes($"{senders}To: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello"));
+
+        Assert.Equal(expected, result.Email?.From);
+    }
+
     [Fact]
     public void LongSender_CanHideAnother()
     {

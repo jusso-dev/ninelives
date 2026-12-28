@@ -367,7 +367,7 @@ public sealed partial class StaticArtifactAnalyzer
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
-            new EmailSummary(email.Header("From"), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication)
+            new EmailSummary(SendersAsWritten(email), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication)
             {
                 Text = BeginningOf(asSeen),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
@@ -385,6 +385,11 @@ public sealed partial class StaticArtifactAnalyzer
             QrCodes = codesInPage.Count > 0 ? codesInPage : null
         };
     }
+
+    /// <summary>All of them, because the reader may have seen another one than the first.</summary>
+    private static string SendersAsWritten(ParsedEmail email) => string.Join(", ", email.Headers
+        .Where(h => h.Name.Equals("From", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(h.Value))
+        .Select(h => h.Value).Distinct(StringComparer.Ordinal).Take(MaxSenders));
 
     private static string? RecipientsOf(ParsedEmail email)
     {
