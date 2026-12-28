@@ -7,7 +7,8 @@ NineLives supports three streamlined ways to run: **Local Development with Built
 Run the full control plane locally alongside a pre-configured `kristophjunge/test-saml-idp` identity provider and local dev bootstrap authentication:
 
 ```bash
-git clone https://github.com/jusso-dev/ninelives.git
+# Needs the Entire CLI (https://docs.entire.com) and an account: entire login
+entire repo clone et/jusso-dev/ninelives
 cd ninelives
 
 # Copy environment template (never commit .env!)

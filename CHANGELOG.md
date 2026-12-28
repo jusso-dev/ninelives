@@ -8,6 +8,7 @@ An existing database is read as it is. Going back to the version before was test
 
 ### Before you upgrade
 
+- **The source has moved to Entire.** If you update with `git pull`, run `entire login`, and then `git remote set-url origin entire://aws-ap-southeast-2.entire.io/et/jusso-dev/ninelives` in your copy. It needs the [Entire CLI](https://docs.entire.com) and an account. The repository on GitHub gets no more changes.
 - **Read the pages on [architecture](docs-site/architecture/overview.md) and [threats](docs-site/architecture/threat-model.md) again.** They promised more than NineLives does with Kasm: Squid does not see the links that NineLives opens, and nothing limits what a Kasm session can reach until you close your network to its server.
 - **Behind a gateway or load balancer, set `TRUSTED_PROXY`** to its network. The ledger had its address for everybody.
 - **Look at your licence of Kasm.** Its Community Edition is for tests, non-profit organisations and non-commercial use. Earlier versions of this documentation recommended it for daily work without saying so. See [what it costs](docs-site/getting-started/quickstart.md#what-it-costs).

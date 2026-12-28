@@ -84,12 +84,17 @@ There is no released version yet. `main` is tested on every change, and what cha
 
 **What it costs to run** is in the [quickstart](./docs-site/getting-started/quickstart.md#what-it-costs). NineLives itself is free, but Kasm's Community Edition is only for tests, non-profit organisations and non-commercial use.
 
+## Where the code is
+
+The source is at [Entire](https://entire.com/et/jusso-dev/ninelives) since 28 December 2026. Everybody who is signed in there can read it. The [repository on GitHub](https://github.com/jusso-dev/ninelives) has the state of that day and gets no more changes. The documentation on the web and the advisories for [security reports](./SECURITY.md) are still there.
+
 ## Quickstart
 
 ### Option 1: Docker Compose (Local Development + Built-In SAML 2.0 Test IdP)
 
 ```bash
-git clone https://github.com/jusso-dev/ninelives.git
+# Needs the Entire CLI (https://docs.entire.com) and an account: entire login
+entire repo clone et/jusso-dev/ninelives
 cd ninelives
 
 # Copy environment template (never commit .env!)

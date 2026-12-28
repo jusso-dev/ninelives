@@ -135,7 +135,7 @@ export default defineConfig({
       }
     ],
 
-    socialLinks: [{ icon: 'github', link: 'https://github.com/jusso-dev/ninelives' }],
+    socialLinks: [{ icon: 'git', link: 'https://entire.com/et/jusso-dev/ninelives', ariaLabel: 'Source code' }],
 
     search: {
       provider: 'local',
@@ -147,11 +147,6 @@ export default defineConfig({
     outline: {
       level: [2, 3],
       label: 'On this page'
-    },
-
-    editLink: {
-      pattern: 'https://github.com/jusso-dev/ninelives/edit/main/docs-site/:path',
-      text: 'Edit this page on GitHub'
     },
 
     footer: {
