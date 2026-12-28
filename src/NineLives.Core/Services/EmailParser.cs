@@ -29,6 +29,18 @@ internal sealed record ParsedEmail(
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
+
+    /// <summary>Every line with this name. There should be one, and mail programs differ in which of several they show.</summary>
+    public string All(string name, string separator = ", ") => string.Join(separator, Lines(name));
+
+    /// <summary>The subject, or all of them.</summary>
+    public string Subject => All("Subject", " / ");
+
+    public IEnumerable<string> Lines(string name)
+    {
+        const int most = 10;
+        return Headers.Where(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(h.Value)).Select(h => h.Value).Distinct(StringComparer.Ordinal).Take(most);
+    }
 }
 
 /// <summary>

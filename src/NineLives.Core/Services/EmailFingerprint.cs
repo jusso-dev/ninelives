@@ -25,7 +25,7 @@ internal static partial class EmailFingerprint
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(ReadOnlySpan<byte> bytes) => hash.AppendData(SHA256.HashData(bytes));
         void AddText(string text) => Add(Encoding.UTF8.GetBytes(Blanks().Replace(names?.Replace(text, "\u00A4") ?? text, " ")));
-        foreach (var text in (string[])[email.Header("Subject"), shown, email.PlainText])
+        foreach (var text in (string[])[email.Subject, shown, email.PlainText])
         {
             AddText(Address().Replace(text, m => PlaceOf(m.Value)));
         }

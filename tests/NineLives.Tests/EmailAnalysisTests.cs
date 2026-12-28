@@ -754,6 +754,23 @@ public sealed class EmailAnalysisTests
         Assert.Equal(isExcused, result.MatchedRules.All(r => r.RuleId != "NL-MAIL-002"));
     }
 
+    /// <summary>Mail programs differ in which subject they show, so a harmless one must not hide another.</summary>
+    [Theory]
+    [InlineData("Subject: Plan\r\nSubject: Your PayPal account is suspended, see https://pay.example.net/a\r\n", "Plan / Your PayPal account is suspended, see https://pay.example.net/a", false)]
+    [InlineData("Subject:\r\nSubject: See https://pay.example.net/a\r\n", "See https://pay.example.net/a", true)]
+    [InlineData("Subject: See https://pay.example.net/a\r\nSubject: See https://pay.example.net/a\r\n", "See https://pay.example.net/a", true)]
+    public void EverySubject_IsRead(string subjects, string expected, bool isBenign)
+    {
+        var email = $"Authentication-Results: mx.contoso.com; dmarc=pass header.from=garden.example.org\r\nFrom: a@garden.example.org\r\nTo: tom@contoso.com\r\nTo: eve@contoso.com\r\n{subjects}\r\nHello";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal((expected, "tom@contoso.com, eve@contoso.com"), (result.Email?.Subject, result.Email?.Recipients));
+        Assert.Contains(result.CarvedIocs, i => i.Value == "https://pay.example.net/a");
+        Assert.DoesNotContain(result.CarvedIocs, i => i.Value == "eve@contoso.com");
+        Assert.Equal(isBenign, result.Verdict == ThreatVerdict.Benign);
+    }
+
     [Fact]
     public void LongSender_CanHideAnother()
     {

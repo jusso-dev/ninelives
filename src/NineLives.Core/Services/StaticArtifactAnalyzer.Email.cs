@@ -64,7 +64,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         // Anyone can write a recipient into an email, so a file on a server of theirs is only something that was not read
         // All of them have to be in one organisation, so an additional one does not help
-        var recipients = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}").Select(m => PhishingInspector.GetRegistrableDomain(DomainOf(m.Value))).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAttachments).ToList();
+        var recipients = EmailAddress().Matches($"{email.All("To")}\n{email.All("Cc")}").Select(m => PhishingInspector.GetRegistrableDomain(DomainOf(m.Value))).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAttachments).ToList();
         recipients = recipients.Count == 1 ? recipients : [];
         string[] ours = [.. budget.OwnDomains, .. recipients];
 
@@ -93,7 +93,7 @@ public sealed partial class StaticArtifactAnalyzer
         var saysItIsConfirmed = !isTrusted && (authentication.Contains("pass", StringComparison.Ordinal) || email.Header("X-MS-Exchange-Organization-AuthAs").Length > 0) && !authentication.Contains("fail", StringComparison.Ordinal);
         var saysItIsFromUs = !isTrusted && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !authentication.Contains("fail", StringComparison.Ordinal);
         const int maxWords = 2_000_000;
-        var words = steps.Run(() => string.Join('\n', ((string[])[email.Header("Subject"), html.Text, email.PlainText]).Select(text => ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, maxWords)])))), string.Empty);
+        var words = steps.Run(() => string.Join('\n', ((string[])[email.Subject, html.Text, email.PlainText]).Select(text => ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, maxWords)])))), string.Empty);
         var commands = words.Replace("^", string.Empty, StringComparison.Ordinal).Replace("`", string.Empty, StringComparison.Ordinal);
         var isRequest = steps.Run(() => RunRequest().IsMatch(words), true);
 
@@ -116,7 +116,7 @@ public sealed partial class StaticArtifactAnalyzer
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
         var asSeen = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen), string.Empty) : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
         var mayShowCode = hasPicture || email.Attachments.Count > 0 || email.Html.Contains("<svg", StringComparison.OrdinalIgnoreCase);
-        var asksToScan = mayShowCode ? ScanRequest().Match(ReadableText.Of($"{email.Header("Subject")}\n{shown}")) : Match.Empty;
+        var asksToScan = mayShowCode ? ScanRequest().Match(ReadableText.Of($"{email.Subject}\n{shown}")) : Match.Empty;
         if (asksToScan.Success)
         {
             matches.Add(new YaraRuleMatch(
@@ -124,13 +124,13 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
-        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs).ToList(), []));
+        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs).ToList(), []));
         if (saysItIsFromUs)
         {
             unclear.Add($"The attached email names a sender in your organisation. Whoever attached it can have written that, so a forged one {AnalysisGap.Marker}.");
         }
 
-        var findings = new List<string> { $"Email from {SendersAsWritten(email)}, subject \"{email.Header("Subject")}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
+        var findings = new List<string> { $"Email from {email.All("From")}, subject \"{email.Subject}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
         findings.AddRange(matches.Select(Describe));
         if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)
         {
@@ -183,7 +183,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"A link opens a file on a server that seems to belong to the recipient ('{ArchiveInspector.Printable(ownShare)}'), so what that is {AnalysisGap.Marker}.");
         }
 
-        var originalSender = steps.Run(() => FindOriginalSender(email.Header("Subject"), asSeen) ?? FindOriginalSender(email.Header("Subject"), shown[..Math.Min(shown.Length, MaxSeen)]), null);
+        var originalSender = steps.Run(() => FindOriginalSender(email.Subject, asSeen) ?? FindOriginalSender(email.Subject, shown[..Math.Min(shown.Length, MaxSeen)]), null);
         if (originalSender is { Sender: var original })
         {
             // Someone who reports an email this way passes every check
@@ -209,6 +209,11 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"Your mail server has checked another sender than '{ArchiveInspector.Printable(sender.Address)}', who is shown, so a false name {AnalysisGap.Marker}.");
         }
 
+        if (email.Lines("Subject").Skip(1).Any())
+        {
+            findings.Add($"The email has more than one subject, and mail programs differ in which one they show, so what its recipient sees {AnalysisGap.Marker}.");
+        }
+
         if (email.IsContradictory)
         {
             findings.Add($"The email describes one of its parts in two ways, and every mail program picks another one, so what its recipient sees {AnalysisGap.Marker}.");
@@ -219,7 +224,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add(richGap);
         }
 
-        budget.Passwords = [.. budget.Passwords.Concat(steps.Run(() => ArchivePasswords.FindIn($"{email.Header("Subject")}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}"), [])).Distinct(StringComparer.Ordinal)];
+        budget.Passwords = [.. budget.Passwords.Concat(steps.Run(() => ArchivePasswords.FindIn($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}"), [])).Distinct(StringComparer.Ordinal)];
         var attachments = new List<StaticArtifactAnalysisResult>();
         var riskOfAttachments = 0;
         var analysed = 0;
@@ -336,7 +341,7 @@ public sealed partial class StaticArtifactAnalyzer
         var origin = string.Join('\n', isForged ? string.Empty : $"{sender.Address}\n{ReadAddress(email.Header("Return-Path")).Address}", string.Join('\n', replies),
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
-        var addressees = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}\n{email.Header("Delivered-To")}").Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var addressees = EmailAddress().Matches($"{email.All("To")}\n{email.All("Cc")}\n{email.All("Delivered-To")}").Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // An email to many people can name its own sender as the recipient
         string[] senders = [.. ((string[])[sender.Address, .. replies]).Where(a => a.Length > 0 && !WellKnownDomains.IsWithin(DomainOf(a), budget.OwnDomains))];
@@ -355,7 +360,7 @@ public sealed partial class StaticArtifactAnalyzer
             _ => false
         };
         var iocs = IndicatorLimits.Merge([
-            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Header("Subject")).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Concat(codesInPage.SelectMany(LinksOf)).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)) && !IsOfRecipient(ioc)).ToList(), []),
+            steps.Run(() => _iocExtractor.Extract($"{string.Join('\n', AddressInSubject().Matches(email.Subject).Select(m => m.Value))}\n{WrappedAddress().Replace(email.PlainText, m => LineEnd().Replace(m.Value, string.Empty))}\n{html.Text}\n{rich.Text}\n{hiddenPages.Text}\n{string.Join('\n', links.Select(l => l.Target).Concat(codesInPage.SelectMany(LinksOf)).Distinct(StringComparer.Ordinal))}\n{origin}", isMessage: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)) && !IsOfRecipient(ioc)).ToList(), []),
             .. attachments.Select(a => a.CarvedIocs)]);
 
         if (html.HasMoreLinks || IndicatorLimits.IsReached(iocs) || iocs.Count > budget.IndicatorsLeft)
@@ -370,7 +375,7 @@ public sealed partial class StaticArtifactAnalyzer
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
-            new EmailSummary(SendersAsWritten(email), replies.Count > 0 ? string.Join(", ", replies) : null, email.Header("Subject"), authentication)
+            new EmailSummary(email.All("From"), replies.Count > 0 ? string.Join(", ", replies) : null, email.Subject, authentication)
             {
                 Text = BeginningOf(asSeen),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
@@ -380,7 +385,7 @@ public sealed partial class StaticArtifactAnalyzer
                 MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,
                 SenderAddress = sender.Address.Length > 0 ? sender.Address : null,
                 Recipients = steps.Run(() => RecipientsOf(email), null),
-                Forwarded = originalSender is null ? null : new ForwardedEmail(EmailAddress().Match(originalSender.Value.Sender) is { Success: true } writer ? writer.Value : null, originalSender.Value.Subject is { Length: > 0 } quoted ? quoted : ForwardedSubject().Replace(email.Header("Subject"), string.Empty).Trim()),
+                Forwarded = originalSender is null ? null : new ForwardedEmail(EmailAddress().Match(originalSender.Value.Sender) is { Success: true } writer ? writer.Value : null, originalSender.Value.Subject is { Length: > 0 } quoted ? quoted : ForwardedSubject().Replace(email.Subject, string.Empty).Trim()),
             },
             Attachments: attachments,
             Reasons: reasons.Count > 0 ? reasons : null)
@@ -389,16 +394,11 @@ public sealed partial class StaticArtifactAnalyzer
         };
     }
 
-    /// <summary>All of them, because the reader may have seen another one than the first.</summary>
-    private static string SendersAsWritten(ParsedEmail email) => string.Join(", ", email.Headers
-        .Where(h => h.Name.Equals("From", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(h.Value))
-        .Select(h => h.Value).Distinct(StringComparer.Ordinal).Take(MaxSenders));
-
     private static string? RecipientsOf(ParsedEmail email)
     {
         const int most = 10;
         const int maxText = 200;
-        string[] fields = [.. ((string[])[email.Header("To"), email.Header("Cc")]).Select(f => f.Trim()).Where(f => f.Length > 0)];
+        string[] fields = [.. ((string[])[email.All("To"), email.All("Cc")]).Select(f => f.Trim()).Where(f => f.Length > 0)];
         var addresses = fields.SelectMany(f => EmailAddress().Matches(f)).Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (addresses.Count > 0)
         {
@@ -544,7 +544,7 @@ public sealed partial class StaticArtifactAnalyzer
 
     /// <summary>True for the message with which Outlook and other tools send an email to the security team, apart from the email itself.</summary>
     private static bool IsShapedLikeReport(ParsedEmail email, string sender, string text) =>
-        !SystemMailbox().IsMatch(sender) && !email.Header("Content-Type").Contains("multipart/report", StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(text) || SubjectOfReport().IsMatch(email.Header("Subject")));
+        !SystemMailbox().IsMatch(sender) && !email.Header("Content-Type").Contains("multipart/report", StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(text) || SubjectOfReport().IsMatch(email.Subject));
 
     /// <summary>Many domains sign their emails and have no rule for those that are not signed. DMARC would accept the same.</summary>
     private static bool IsSignedBy(string results, string domain) =>
