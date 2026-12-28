@@ -56,7 +56,8 @@ internal static partial class PdfText
     {
         private readonly StringBuilder _text = new();
         private readonly StringBuilder _comments = new();
-        private readonly PdfShownText _shown = new();
+        private readonly PdfShownText _shown = new(() => budget.IsOutOfTime);
+        private readonly List<(int Start, int End)> _packed = [];
         private int? _streamNumber;
         private readonly StringBuilder _scripts = new();
         private readonly List<(int Start, string Dictionary, (int, int)? Source, int? Number)> _media = [];
@@ -147,14 +148,25 @@ internal static partial class PdfText
 
         public PdfContents Result()
         {
-            var objects = _text.ToString();
+            // Objects from a stream are not a part of the object that the stream belongs to
+            var all = _text.ToString();
+            var objects = new StringBuilder(all.Length);
+            var from = 0;
+            foreach (var (start, end) in _packed)
+            {
+                objects.Append(all, from, start - from).Append('\n');
+                from = end;
+            }
+
+            objects.Append(all, from, all.Length - from);
             var text = _text.Append(_comments).ToString();
-            var shown = _shown.Read(objects);
+            var shown = _shown.Read(objects.ToString(), all);
             budget.Take(text.Length + _scripts.Length + shown.Length);
             return new PdfContents(text, _scripts.ToString(),
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !(_hasFont && (_hasText || _isUnreadable)) ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
+                : _shown.IsMostlyUnknown && _codes.Count == 0 ? $"The PDF does not say which letters its text consists of, so what somebody reads in it {AnalysisGap.Marker}."
                 : !_shown.IsComplete ? $"The PDF has more text than is searched, so a request in it {AnalysisGap.Marker}."
                 : StaticArtifactAnalyzer.DescribeProblems(budget.PictureProblems, "in the PDF").FirstOrDefault(), _codes)
             { Shown = shown };
@@ -471,7 +483,9 @@ internal static partial class PdfText
 
             if (isObjectStream)
             {
+                var before = _text.Length;
                 AppendObjects(decoded, isInFile: false);
+                _packed.Add((before, _text.Length));
                 _shown.AddObjects(decoded, dictionary);
             }
             else if (Encoding.Latin1.GetString(decoded) is var script && !script.Contains("begincmap", StringComparison.Ordinal) && LooksLikeText(decoded) &&

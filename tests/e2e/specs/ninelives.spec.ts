@@ -1774,8 +1774,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       expect(new Set([highlight, onHighlight]).size).toBe(2);
       await expect.poll(() => style('.drawer-tab.is-active', 'background-color')).toBe(highlight);
       await expect.poll(() => style('.rail-link.is-active', 'background-color')).toBe(highlight);
-      await expect.poll(() => style('.chart-key.is-threat', 'background-color')).toBe(text);
-      await expect.poll(() => style('.chart-key:not(.is-threat)', 'background-color')).not.toBe(text);
+      // The chart is in another workspace, and a browser need not look at what nobody sees
+      const keyColor = (className: string) => page.evaluate((name) => {
+        const key = document.body.appendChild(Object.assign(document.createElement('span'), { className: name }));
+        const value = getComputedStyle(key).backgroundColor;
+        key.remove();
+        return value;
+      }, className);
+      expect(await keyColor('chart-key is-threat')).toBe(text);
+      expect(await keyColor('chart-key')).not.toBe(text);
 
       await drawer.getByTestId('drawer-tab-raw').focus();
       await page.keyboard.press('ArrowLeft');

@@ -323,6 +323,27 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code), new HiddenText(string.Empty, true));
         var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
+        var shownLinks = Extract(pdf.Shown).Where(ioc => ioc.Type == IocType.Url && !ioc.Value.Contains(PdfShownText.Unknown, StringComparison.Ordinal)).Select(ioc => ioc.Value).ToHashSet(StringComparer.Ordinal);
+
+        // On a page of a PDF, a link can be in pieces, and the first one looks like a link as well
+        var halfLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool IsHalf(ExtractedIoc ioc)
+        {
+            if (shownLinks.Count == 0 || ioc.Type is not (IocType.Url or IocType.Domain))
+            {
+                return false;
+            }
+
+            var isHalf = ioc.Type == IocType.Domain ? halfLinks.Contains(ioc.Value) && !shownLinks.Any(link => HostOf(new ExtractedIoc(IocType.Url, link, link)).Equals(ioc.Value, StringComparison.OrdinalIgnoreCase))
+                : !shownLinks.Contains(ioc.Value) && shownLinks.Any(link => link.StartsWith(ioc.Value, StringComparison.Ordinal)) && !pdf.Text.Contains($"\n{ioc.Value}\n", StringComparison.Ordinal);
+            if (isHalf && ioc.Type == IocType.Url)
+            {
+                halfLinks.Add(HostOf(ioc));
+            }
+
+            return isHalf;
+        }
+
         var carvedIocs = Extract(string.Join('\n', codes.SelectMany(LinksOf)))
             .Concat(Extract(readable ?? carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
@@ -332,12 +353,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Concat(Extract($"{archive.ExternalTargets}\n{links}"))
             .Concat(Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
-            .Concat(Extract(string.Join('\n', Extract(pdf.Shown).Where(ioc => ioc.Type == IocType.Url && !ioc.Value.Contains(PdfShownText.Unknown, StringComparison.Ordinal)).Select(ioc => ioc.Value))))
+            .Concat(Extract(string.Join('\n', shownLinks)))
             .Concat(Extract(pdf.Text).Concat(Extract(script, isProgramCode: true))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(Extract(plainCode.Text, isProgramCode: true))
             .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
+            .Where(ioc => !IsHalf(ioc))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
         var hasMoreIndicators = IndicatorLimits.IsReached(carvedIocs) || carvedIocs.Count > budget.IndicatorsLeft;

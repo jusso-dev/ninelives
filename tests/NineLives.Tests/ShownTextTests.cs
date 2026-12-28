@@ -160,6 +160,94 @@ public sealed class ShownTextTests
     public void CallInANoteOnAPage_IsFound() =>
         Assert.True(NamesCall(Analyze("a.pdf", Pdf("BT /F1 12 Tf 50 700 Td (Invoice) Tj ET", $"9 0 obj << /Type /Annot /Subtype /FreeText /Contents ({(Charge + " " + Call).Replace("(", "\\(", StringComparison.Ordinal).Replace(")", "\\)", StringComparison.Ordinal)}) >> endobj"))));
 
+    /// <summary>Word has a piece of its own for each hyphen, and on a turned page, the lines go another way.</summary>
+    [Theory]
+    [InlineData("BT /F1 12 Tf 1 0 0 1 50 700 Tm [(https://sign)] TJ ET BT 1 0 0 1 108 700 Tm [(-)] TJ ET BT 1 0 0 1 112 700 Tm [(in.example/a)] TJ ET BT 1 0 0 1 50 680 Tm (now) Tj ET")]
+    [InlineData("BT /F1 12 Tf 0 1 -1 0 100 50 Tm (https://sign-in.example/a) Tj 0 1 -1 0 114 50 Tm (now) Tj ET")]
+    [InlineData("q 1 0 0 1 50 700 cm BT /F1 12 Tf (https://sign-in.example/a) Tj ET Q q 1 0 0 1 50 680 cm BT /F1 12 Tf (now) Tj ET Q")]
+    [InlineData("q .75 0 0 .75 0 800 cm 1 0 0 -1 0 0 cm BT /F1 16 Tf 1 0 0 -1 50 100 Tm (https://sign-in.example/a) Tj 1 0 0 -1 50 120 Tm (now) Tj ET Q")]
+    [InlineData("BI /W 1 /H 1 ID (( \u0001EI( EI BT /F1 12 Tf 50 700 Td (https://sign-in.example/a) Tj ET BT 50 600 Td (\\)) Tj ET")]
+    public void PiecesOfALine_AreFoundByTheirPlace(string page) =>
+        Assert.Equal([Link], Analyze("a.pdf", Pdf(page)).CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value));
+
+    /// <summary>A link of its own can be the beginning of one on the page.</summary>
+    [Fact]
+    public void ShorterLinkOfItsOwn_IsKept()
+    {
+        var file = Pdf("BT /F1 12 Tf 50 700 Td [(https://sign-in.exam) (ple/a)] TJ ET", "9 0 obj << /Type /Annot /Subtype /Link /A << /S /URI /URI (https://sign-in.example/) >> >> endobj");
+
+        Assert.Equal(["https://sign-in.example/", Link], Analyze("a.pdf", file).CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value).Order(StringComparer.Ordinal));
+
+        // Nor does the beginning of a name become a site of its own
+        var inPieces = Analyze("a.pdf", Pdf("BT /F1 12 Tf 50 700 Td [(https://late.co) (llect-payload.sbs/a)] TJ ET")).CarvedIocs;
+        Assert.Equal(["https://late.collect-payload.sbs/a"], inPieces.Where(i => i.Type == IocType.Url).Select(i => i.Value));
+        Assert.Equal(["late.collect-payload.sbs"], inPieces.Where(i => i.Type == IocType.Domain).Select(i => i.Value));
+    }
+
+    /// <summary>A font without a table has the letters of Windows, or says their names.</summary>
+    [Theory]
+    [InlineData("didn\\222t", "")]
+    [InlineData("d\\201dn\\202t", "/Encoding << /Type /Encoding /Differences [129 /i /quoteright 36 /dollar] >>")]
+    public void LettersWithoutATable_AreRead(string did, string encoding)
+    {
+        var page = $"BT /F2 12 Tf 50 700 Td ({Charge}) Tj 0 -14 Td (If you {did} authorize this, call +1 \\(808\\) 555-0142 to cancel the payment.) Tj ET";
+
+        Assert.True(NamesCall(Analyze("a.pdf", Pdf(page, $"6 0 obj << /Type /Font /Subtype /TrueType {encoding} >> endobj"))));
+    }
+
+    [Fact]
+    public void LettersThatNobodyCanTell_LeaveAGap()
+    {
+        var result = Analyze("a.pdf", Pdf($"BT /F2 12 Tf 50 700 Td <{string.Concat(Enumerable.Range(1, 200).Select(i => i.ToString("X4", null)))}> Tj ET", "6 0 obj << /Type /Font /Subtype /Type0 >> endobj"));
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, f => f.Contains("does not say which letters", StringComparison.Ordinal));
+    }
+
+    /// <summary>The first page has its fonts from the group that it is in, and all of it is packed into one stream.</summary>
+    [Fact]
+    public void PackedPages_HaveTheirOwnFonts()
+    {
+        const string letters = "htps:/ign-.examl";
+        var codes = string.Concat(Link.Select(c => (letters.IndexOf(c, StringComparison.Ordinal) + 1).ToString("X2", null)));
+        string[] objects = ["<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>", "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>", "<< /Type /Pages /Kids [3 0 R 8 0 R] /Count 2 /Resources << /Font << /F1 6 0 R >> >> >>", "<< /Type /Font /ToUnicode 9 0 R >>", "<< /Type /Font >>"];
+        int[] numbers = [3, 8, 2, 6, 7];
+        var places = objects.Select((_, i) => objects.Take(i).Sum(o => o.Length + 1)).ToList();
+        var index = string.Join(' ', numbers.Zip(places, (n, p) => $"{n} {p}")) + " ";
+        static string Stream(int number, string dictionary, string content) => $"{number} 0 obj << {dictionary} /Length {content.Length} >>\nstream\n{content}\nendstream endobj\n";
+        var table = $"begincmap 1 begincodespacerange <00> <FF> endcodespacerange {letters.Length} beginbfchar {string.Concat(letters.Select((c, i) => $"<{i + 1:X2}> <{(int)c:X4}>\n"))} endbfchar";
+        var file = $"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n{Stream(10, $"/Type /ObjStm /N 5 /First {index.Length}", index + string.Join(' ', objects))}{Stream(4, "", $"BT /F1 12 Tf 50 700 Td <{codes}> Tj ET")}{Stream(5, "", "BT /F1 12 Tf 50 700 Td (Hello) Tj ET")}{Stream(9, "", table)}trailer << /Root 1 0 R >>\n%%EOF";
+
+        Assert.Equal([Link, "Hello"], PdfText.Read(Encoding.Latin1.GetBytes(file), new AnalysisBudget()).Shown.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>The same lists again and again, for many fonts and pages.</summary>
+    [Fact]
+    public void ListsThatAreUsedAgainAndAgain_HaveAnEnd()
+    {
+        var elapsed = TimeLimit.Start();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var shown = new PdfShownText();
+        shown.Add(Encoding.Latin1.GetBytes(string.Concat(Enumerable.Range(0, 4_000).Select(i => $"BT /F{i} 1 Tf (a) Tj "))), 4, "/Resources 5 0 R");
+        var fonts = string.Concat(Enumerable.Range(0, 4_000).Select(i => $"/F{i} {100 + (i % 2_000)} 0 R "));
+        var objects = new StringBuilder($"5 0 obj << /Font << {fonts} >> >> endobj 6 0 obj << /W [{string.Concat(Enumerable.Repeat("0 65534 1 ", 20_000))}] >> endobj 7 0 obj [{string.Concat(Enumerable.Repeat("4 0 R ", 10_000))}] endobj ");
+        for (var i = 0; i < 2_000; i++)
+        {
+            objects.Append(System.Globalization.CultureInfo.InvariantCulture, $"{100 + i} 0 obj << /Type /Font /Subtype /Type0 /DescendantFonts [6 0 R] >> endobj ");
+        }
+
+        for (var i = 0; i < 20_000; i++)
+        {
+            objects.Append(System.Globalization.CultureInfo.InvariantCulture, $"{10_000 + i} 0 obj << /Type /Page /Parent {10_000 + i} 0 R /Contents 7 0 R >> endobj ");
+        }
+
+        shown.Read(objects.ToString(), string.Empty);
+
+        Assert.False(shown.IsComplete);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 4_000_000_000);
+        TimeLimit.Check(elapsed, seconds: 10);
+    }
+
     /// <summary>A few thousand bytes can stand for gigabytes.</summary>
     [Fact]
     public void TableThatMakesALotOfAFewBytes_IsLimited()
@@ -170,7 +258,7 @@ public sealed class ShownTextTests
         shown.Add(Encoding.Latin1.GetBytes($"begincmap beginbfchar {new string('[', 4_000_000)} endbfchar"), 8, string.Empty);
         shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf <{string.Concat(Enumerable.Repeat("41", 2_000_000))}> Tj /F2 1 Tf (a) Tj ET"), 4, "/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >>");
 
-        var text = shown.Read("5 0 obj << /ToUnicode 7 0 R >> endobj 6 0 obj << /ToUnicode 8 0 R >> endobj");
+        var text = shown.Read("5 0 obj << /ToUnicode 7 0 R >> endobj 6 0 obj << /ToUnicode 8 0 R >> endobj", string.Empty);
 
         Assert.InRange(text.Length, 1, 3_000_000);
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 700_000_000);
@@ -201,7 +289,7 @@ public sealed class ShownTextTests
             shown.Add(Encoding.Latin1.GetBytes($"begincmap {Some()}"), 7, string.Empty);
             shown.AddObjects(Encoding.Latin1.GetBytes($"6 0 9 {random.Next(30)} {Some()}"), $"/First {random.Next(40)}");
             shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {Some()}"), 4, "/Resources << /Font << /F1 6 0 R >> >>");
-            shown.Read($"6 0 obj /ToUnicode 7 0 R /F1 6 0 R {Some()}");
+            shown.Read($"6 0 obj /ToUnicode 7 0 R /F1 6 0 R {Some()}", Some());
         }
 
         TimeLimit.Check(elapsed, seconds: 15);
@@ -221,7 +309,7 @@ public sealed class ShownTextTests
 
             shown.Add(Encoding.Latin1.GetBytes($"begincmap {string.Concat(Enumerable.Repeat("beginbfchar <41> ", 200_000))}"), 501, string.Empty);
             shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {string.Concat(Enumerable.Repeat(piece, 2_000_000 / piece.Length))}"), 1_000, "/Resources << /Font << /F1 501 0 R >> >>");
-            shown.Read(string.Concat(Enumerable.Range(0, 5_000).Select(i => $"{i} 0 obj /F1 {i} 0 R /ToUnicode {i % 500} 0 R ")));
+            shown.Read(string.Concat(Enumerable.Range(0, 5_000).Select(i => $"{i} 0 obj /F1 {i} 0 R /ToUnicode {i % 500} 0 R ")), string.Empty);
         }
 
         TimeLimit.Check(elapsed, seconds: 25);
