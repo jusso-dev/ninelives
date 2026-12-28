@@ -87,11 +87,34 @@ public sealed class CoreAnalysisTests
     }
 
     /// <summary>Every tool and every analyst has another way to make an address harmless.</summary>
+    /// <summary>What is behind an address does not belong to it, whatever is in front. It can be a password.</summary>
+    [Theory]
+    [InlineData("[url=https://forum.example/page]click here[/url]", "https://forum.example/page")]
+    [InlineData("Endpoint=https://storage.example/;AccountKey=abc123==;Suffix=x", "https://storage.example/")]
+    [InlineData("[Open](https://a.example/go?u=https://b.example/x)[More](https://c.example/)", "https://a.example/go?u=https://b.example/x https://b.example/x https://c.example/")]
+    [InlineData("{\"a\":\"url=https://a.example/x\\nNext line\"}", "https://a.example/x")]
+    [InlineData("{\"a\":\"<a href=\\\"https://a.example/?u=https://b.example/x\\\">\"}", "https://a.example/?u=https://b.example/x https://b.example/x")]
+    [InlineData("u=https://a.example/x,https://b.example/y", "https://a.example/x https://b.example/y")]
+    public void AddressBehindAnEqualsSign_EndsWhereItEnds(string text, string links) =>
+        Assert.Equal(links.Split(' '), new IocExtractor().Extract(text).Where(i => i.Type == IocType.Url).Select(i => i.Value));
+
+    [Fact]
+    public void ManyClosingBrackets_AreReadQuickly()
+    {
+        var text = string.Concat(Enumerable.Repeat($"=https://a.example/{new string(')', 1_980)}\n", 2_500));
+
+        var elapsed = TimeLimit.Start();
+        new IocExtractor().Extract(text);
+        TimeLimit.Check(elapsed, seconds: 5);
+    }
+
     /// <summary>In XML and in pages, a sign of the query is written with a name or a number.</summary>
     [Theory]
     [InlineData("https://sign-in.example/a?b=1&amp;c=2")]
     [InlineData("https://sign-in.example/a?b=1&AMP;c=2")]
     [InlineData("https://sign-in.example/a?b=1&#38;c=2")]
+    [InlineData("https://sign-in.example/a?b=1&#038;c=2")]
+    [InlineData("https://sign-in.example/a?b=1&#x0026;c=2")]
     [InlineData("https://sign-in.example/a?b=1&amp;amp;c=2")]
     [InlineData("https://sign-in.example/a?b=1&c=2")]
     public void QueryOfALink_IsWhole(string text) =>

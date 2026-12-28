@@ -131,6 +131,8 @@ public sealed class WorkbookTextTests
 
     private static byte[] PackedFormula(params byte[][] steps) => PackedRecord(8, [new byte[8], Wide("Open"), new byte[2], Four(steps.Sum(s => s.Length)), .. steps, new byte[4]]);
 
+    private static byte[] Listed(string text) => [1, .. Two(text.Length), .. Encoding.Unicode.GetBytes(text)];
+
     private static byte[] PackedSteps => [.. Four(PackedText(Link).Length + 4), .. PackedText(Link), .. Call(Hyperlink, 1), .. new byte[4]];
 
     private static StaticArtifactAnalysisResult AnalyzePacked(string name, params byte[][] records) => AnalyzeParts((name, [.. records.SelectMany(r => r)]));
@@ -167,6 +169,7 @@ public sealed class WorkbookTextTests
         { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(427, new byte[16], PackedSteps)] },
         { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(426, new byte[17], PackedSteps)] },
         { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(8, new byte[8], Wide("Open"), new byte[2], Four(15), [0x60], new byte[14], Four(100), Four(1), Four(1), [1], Two(Link.Length), Encoding.Unicode.GetBytes(Link))] },
+        { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(8, new byte[8], Wide("Open"), new byte[2], Four(15), [0x60], new byte[14], Four(1_000), Four(8), Four(1), Listed("Open the plan of the garden here"), Listed(Link), [.. Enumerable.Repeat(Listed(new string('x', 60)), 6).SelectMany(l => l)])] },
         { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(463, new byte[42], PackedText("https://sign-"), PackedText("in.example/a"), Join)] },
         { "xl/worksheets/sheet1.bin", [PackedRecord(37, [1, 2, 3]), PackedRecord(38), PackedRecord(129), PackedRecord(6, new byte[8], Wide(Link))] },
         { "xl/sharedStrings.bin", [PackedRecord(159, new byte[8]), PackedRecord(19, [2], Wide(Link), Wide(new string('x', 7_000)), new byte[8])] },
@@ -220,6 +223,9 @@ public sealed class WorkbookTextTests
         Assert.All(behind, r => Assert.Contains(r.CarvedIocs, i => i.Value == Link));
         Assert.All(behind, r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
         Assert.Equal(ThreatVerdict.Unknown, AnalyzePacked(sheet, front, PackedRecord(1000, new byte[17_000_000]), link).Verdict);
+
+        // Most newer functions put nothing together, so the address is named all the same
+        Assert.Contains(AnalyzePacked(sheet, PackedRecord(129), PackedFormula([0x23, 1, 0, 0, 0], cell, PackedText("https://portal.example"), PackedText("none"), Call(255, 4))).CarvedIocs, i => i.Value == "https://portal.example");
 
         // The value of the cell can go on with the name of the site
         Assert.Equal(ThreatVerdict.Unknown, AnalyzePacked(sheet, PackedRecord(129), PackedFormula([0x23, 1, 0, 0, 0], PackedText("https://login.example.com"), cell, Call(255, 3), Call(Hyperlink, 1))).Verdict);

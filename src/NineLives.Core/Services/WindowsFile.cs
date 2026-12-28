@@ -23,7 +23,7 @@ internal static partial class WindowsFile
     private const int MaxListed = 20;
 
     /// <summary>Of a longer cell, only the beginning is looked at.</summary>
-    private const int MaxCell = 4000;
+    private const int MaxCell = 20_000;
     private const int MaxShown = 300;
 
     // SharePoint and Power BI write such files themselves when someone exports a list or a report
@@ -294,8 +294,8 @@ internal static partial class WindowsFile
     private static partial Regex WebAddress();
 
     /// <summary>Functions that send or get something. No one needs them in a list that is exchanged as text.</summary>
-    /// <summary>With a function or a text. Notes often begin with one of these signs as well.</summary>
-    [GeneratedRegex(@"^\s{0,20}""?[=+\-@][=+\-@\s(]{0,20}(?:[A-Z_][\w.]{0,60}\(|"")", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>With an equals sign, or with a function, a text or a cell behind another one. Notes often begin with one of these signs.</summary>
+    [GeneratedRegex(@"^\s{0,20}""?(?:=(?![=\s])|[+\-@][=+\-@\s(]{0,20}(?:[A-Z_][\w.]{0,60}\(|""|\$?[A-Z]{1,3}\$?\d{1,7}\s{0,5}&|\d{1,20}\s{0,5}&))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BeginsAsFormula();
 
     [GeneratedRegex(@"\b(?:DDE|WEBSERVICE|IMAGE|IMPORT(?:XML|DATA|HTML|FEED|RANGE))\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -336,6 +336,6 @@ internal static partial class WindowsFile
     /// The rest of a line behind the beginning of a formula, because it depends on the computer which sign ends the cell.
     /// In quotes, a cell can have several lines. Tables of a web page have an element around it.
     /// </summary>
-    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""[=+\-@](?:[^""]|""""){1,4000}|(?<=^|[,;\t]|<t[dh][^<>\n]{0,500}>)[ ]{0,20}""?[=+\-@][^\n<]{1,4000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"(?<=^|[,;\t])[ ]{0,20}""[=+\-@](?:[^""]|""""){1,20000}|(?<=^|[,;\t]|<t[dh][^<>\n]{0,500}>)[ ]{0,20}""?[=+\-@][^\n<]{1,20000}", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex CalculatedCell();
 }

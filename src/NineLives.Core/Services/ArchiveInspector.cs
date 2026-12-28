@@ -52,7 +52,7 @@ internal static partial class ArchiveInspector
                     {
                         listing.Append("archive entry is encrypted\n");
                     }
-                    else if (isDocument && ArchiveFiles.ReadStart(entry) is var start && (OfficeText.IsDocumentPart(entry.FullName, start ?? []) || IsPackedPart(entry, start, packed)))
+                    else if (isDocument && ArchiveFiles.ReadStart(entry) is not { Length: 0 } and var start && (OfficeText.IsDocumentPart(entry.FullName, start ?? []) || IsPackedPart(entry, start, packed)))
                     {
                         if (bytesLeft <= 0 || budget.IsOutOfTime)
                         {

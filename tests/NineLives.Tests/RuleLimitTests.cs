@@ -21,7 +21,7 @@ public sealed class RuleLimitTests
     private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor(), ownDomains: ["contoso.com"]);
 
     private static PageEvidence Page(string body, string address = "https://start.garden-shop.example/plan") =>
-        PageInspector.Inspect($"<html><head><title>Plan</title></head><body>{body.Replace("LONG", Long, StringComparison.Ordinal)}</body></html>", new Uri(address));
+        PageInspector.Inspect($"<html><head><title>Plan</title></head><body>{body.Replace("LONG", Long, StringComparison.Ordinal).Replace("DEEP", string.Concat(Enumerable.Repeat("a{", 60)) + new string('}', 60), StringComparison.Ordinal)}</body></html>", new Uri(address));
 
     /// <summary>In a page with a text of its own, only a frame that covers it is what a visitor sees.</summary>
     [Theory]
@@ -31,6 +31,8 @@ public sealed class RuleLimitTests
     [InlineData("LONG<style>@media screen { iframe { width: 100%; height: 100vh } }</style><iframe src='OTHER'></iframe>", true)]
     [InlineData("LONG<style>iframe { width: 100%; height: 100vh; &:hover { color: red } }</style><iframe src='OTHER'></iframe>", true)]
     [InlineData("LONG<style>.a { iframe { width: 100%; /* } */ height: 100vh</style><iframe src='OTHER'></iframe>", true)]
+    [InlineData("LONG<style>a::before{content:\"/*\"} b::before{content:'}'} iframe{width:100%;height:100vh}</style><iframe src='OTHER'></iframe>", true)]
+    [InlineData("LONG<style>DEEP iframe{width:100%;height:100vh}</style><iframe src='OTHER'></iframe>", true)]
     [InlineData("LONG<style>@media print { iframe { width: 100%; height: 100vh } }</style><iframe src='OTHER'></iframe>", false)]
     [InlineData("LONG<style>iframe { color: red } .other { width: 100%; height: 100vh }</style><iframe src='OTHER'></iframe>", false)]
     [InlineData("LONG<iframe src='OTHER' width='100%' height=300></iframe>", false)]

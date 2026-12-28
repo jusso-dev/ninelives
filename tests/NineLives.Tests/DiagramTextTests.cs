@@ -78,6 +78,10 @@ public sealed class DiagramTextTests
         { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{WebUtility.HtmlEncode(Diagram(Page(Model)))}\"><!-- <mxfile> --><rect/></svg>") },
         { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{WebUtility.HtmlEncode(Diagram(Page(Model))).Replace("mxfile", "&#109;xfile", StringComparison.Ordinal)}\"><rect/></svg>") },
         { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{Uri.EscapeDataString(Diagram(Page(Model))).Replace("mxfile", "%6Dxfile", StringComparison.Ordinal)}\"><rect/></svg>") },
+        { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page(Model.Replace("https:", "&#104;ttps&#x3a;", StringComparison.Ordinal)))) },
+        { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page($"\uFEFF\n {Model}"))) },
+        { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page($"{new string(' ', 5_000)}{Model}"))) },
+        { "a.drawio", Encoding.UTF8.GetBytes($"<mxfile><note><![CDATA[<!--]]></note><diagram>{Page(Model)}</diagram><!-- --></mxfile>") },
         { "a.xml", Encoding.UTF8.GetBytes($"<mxlibrary>[{{\"xml\":\"{Page(Model)}\",\"w\":9}}]</mxlibrary>") }
     };
 
@@ -93,6 +97,17 @@ public sealed class DiagramTextTests
     [InlineData("Inside <mxfile> is <diagram>[compressed-content]</diagram>, or '<diagram>'+encodeURIComponent(data)+'</diagram>'")]
     [InlineData("A <mxfile has one <diagram for each page, and that's all. AnIdentifierOfSixteen")]
     public void OrdinaryText_IsNotDamaged(string text) => Assert.Equal(ThreatVerdict.Benign, Analyze("a.drawio", Encoding.UTF8.GetBytes(text)).Verdict);
+
+    /// <summary>Words and numbers unpack to something now and then, and that is no diagram.</summary>
+    [Fact]
+    public void PageWithTheWordDiagramAndManyWords_IsOrdinary()
+    {
+        var random = new Random(1);
+        string Word(int length) => string.Concat(Enumerable.Range(0, length).Select(_ => (char)('a' + random.Next(26))));
+        var cells = string.Concat(Enumerable.Range(0, 20_000).Select(_ => $"<td>{string.Join(' ', Enumerable.Range(0, 9).Select(_ => Word(8)))}</td>"));
+
+        Assert.Null(DiagramText.Read($"<h1>Diagram</h1><table>{cells}</table>"));
+    }
 
     [Fact]
     public void NoteInAPicture_EndsWhereItEnds()
@@ -114,12 +129,11 @@ public sealed class DiagramTextTests
     public void WhatIsDamagedOrTooLong_LeavesAGap()
     {
         var elapsed = TimeLimit.Start();
-        var bomb = Page($"<a>{new string('a', 30_000_000)}</a>");
+        var bomb = Page($"<mxGraphModel>{new string('a', 30_000_000)}</mxGraphModel>");
         StaticArtifactAnalysisResult[] results =
         [
             Analyze("a.drawio", Encoding.UTF8.GetBytes(Diagram(Page(Model)[..60]))),
             Analyze("a.drawio", Encoding.UTF8.GetBytes(Diagram(bomb))),
-            Analyze("a.drawio", Encoding.UTF8.GetBytes($"<mxfile>{string.Concat(Enumerable.Range(0, 20_000).Select(i => $"<diagram>{Convert.ToBase64String(Guid.NewGuid().ToByteArray())}</diagram>"))}</mxfile>")),
             Analyze("a.png", Png(Chunk("tEXt", "Comment\0"u8.ToArray(), new byte[5_000_000]))),
             Analyze("a.png", Png(Chunk("zTXt", "Comment\0\0"u8.ToArray(), Pack(new byte[30_000_000]))))
         ];

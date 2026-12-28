@@ -226,6 +226,21 @@ public sealed class OpenDocumentTests
         TimeLimit.Check(elapsed, seconds: 1);
     }
 
+    [Fact]
+    public void LineBreakAndTabInAFlatDocument_EndAnIndicator()
+    {
+        var found = Flat(Body("8.8.4.4<text:tab/>5 days, late-payload.sbs<text:line-break/>Phone, ana@other-payload.sbs<text:s/>Bo")).CarvedIocs.Select(i => i.Value).ToList();
+
+        Assert.Contains("8.8.4.4", found);
+        Assert.Contains("late-payload.sbs", found);
+        Assert.Contains("ana@other-payload.sbs", found);
+    }
+
+    /// <summary>OpenOffice writes an empty file for its key combinations.</summary>
+    [Fact]
+    public void EmptyPart_IsNoDamage() =>
+        Assert.Equal(ThreatVerdict.Benign, Packed(Body("Hello"), ("Configurations2/accelerator/current.xml", "")).Verdict);
+
     /// <summary>Packages of other programs have a list of their parts and a folder with this name as well.</summary>
     [Theory]
     [InlineData("[Content_Types].xml", "<Types/>")]

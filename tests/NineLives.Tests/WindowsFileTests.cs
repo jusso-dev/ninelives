@@ -16,6 +16,9 @@ public sealed class WindowsFileTests
     {
         for (var length = 3_940; length < 4_010; length += 7)
         {
+            var formula = $"name,link\nAna,\"=HYPERLINK(\"\"https://sign-in\"\"&\"\".example/a\"\",\"\"Open{new string(' ', length)}\"\")\"\n";
+            Assert.Equal("https://sign-in.example/a", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.csv", Encoding.UTF8.GetBytes(formula)).CarvedIocs, i => i.Type == IocType.Url).Value);
+
             var text = $"name,note\n+61 400,\"Rose & Son {new string('x', length)} https://garden.example/item/account\"\n";
             Assert.Equal("https://garden.example/item/account", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.csv", Encoding.UTF8.GetBytes(text)).CarvedIocs, i => i.Type == IocType.Url).Value);
         }
@@ -26,6 +29,9 @@ public sealed class WindowsFileTests
     [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&\".example/a\",\"Open\")\nE\n")]
     [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&\".example/a\";;\"Open\")\nE\n")]
     [InlineData("a.csv", "name,link\nAna,\"=HYPERLINK(\"\"https://sign-in\"\"&\"\".example/a\"\",\"\"Open\"\")\"\n")]
+    [InlineData("a.csv", "name,link\nAna,\"=A9&HYPERLINK(\"\"https://sign-in\"\"&\"\".example/a\"\")\"\n")]
+    [InlineData("a.csv", "name,link\nAna,\"+A9&HYPERLINK(\"\"https://sign-in\"\"&\"\".example/a\"\")\"\n")]
+    [InlineData("a.csv", "name,link\nAna,\"=HYPERLINK(\"\"https://sign-in\"\"&\"\".example/a\"\",\"\"Open                                                                       \"\")\"\n")]
     public void FormulaInATable_IsPutTogether(string name, string content) =>
         Assert.Equal("https://sign-in.example/a", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, Encoding.UTF8.GetBytes(content)).CarvedIocs, i => i.Type == IocType.Url).Value);
 

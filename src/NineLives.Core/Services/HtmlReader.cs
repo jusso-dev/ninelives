@@ -359,7 +359,8 @@ internal static partial class HtmlReader
         const int maxDepth = 50;
         var rules = new List<(string, string)>();
         var open = new Stack<(string Selector, StringBuilder Declarations, bool IsSeen)>();
-        var text = StyleComment().Replace(styles, string.Empty);
+        var text = StyleComment().Replace(styles, " ");
+        var tooDeep = 0;
         void Close()
         {
             var (selector, declarations, isSeen) = open.Pop();
@@ -377,10 +378,15 @@ internal static partial class HtmlReader
             {
                 if (open.Count >= maxDepth)
                 {
-                    break;
+                    (tooDeep, at) = (tooDeep + 1, end + 1);
+                    continue;
                 }
 
                 open.Push((piece, new StringBuilder(), (open.Count == 0 || open.Peek().IsSeen) && !ForPrinters().IsMatch(piece)));
+            }
+            else if (tooDeep > 0)
+            {
+                tooDeep -= end < text.Length && text[end] == '}' ? 1 : 0;
             }
             else if (open.Count > 0)
             {
@@ -403,7 +409,8 @@ internal static partial class HtmlReader
         return rules;
     }
 
-    [GeneratedRegex(@"/\*.*?(?:\*/|\z)", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    /// <summary>Also texts, in which the signs of a comment and brackets mean nothing.</summary>
+    [GeneratedRegex(@"/\*.*?(?:\*/|\z)|""(?>[^""\\\n]+|\\.)*""|'(?>[^'\\\n]+|\\.)*'", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex StyleComment();
 
     [GeneratedRegex(@"^\s*@media\s+(?:only\s+)?print\b[^,]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

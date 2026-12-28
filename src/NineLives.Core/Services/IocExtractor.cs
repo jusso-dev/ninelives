@@ -210,6 +210,25 @@ public sealed partial class IocExtractor : IIocExtractor
             return true;
         }
 
+        // An address can pass its visitor on to another one, whose signs are not always encoded. A text can be nothing but such
+        // addresses, so there is an end to it.
+        void AddPassedOn(string url)
+        {
+            const int most = 2;
+            const int behindScheme = 8;
+            var at = Math.Min(url.Length, behindScheme);
+            for (var count = 0; count < most && url.IndexOf("http", at, StringComparison.OrdinalIgnoreCase) is var next and >= 0;)
+            {
+                at = next + 1;
+                if (url[next - 1] is '&' or '=' && url.AsSpan(next + 4).StartsWith("://") | url.AsSpan(next + 4).StartsWith("s://", StringComparison.OrdinalIgnoreCase))
+                {
+                    var end = url.IndexOf('&', next) is var sign and >= 0 ? sign : url.Length;
+                    AddUrl(TrimTrailingUrlPunctuation(url[next..end]), MaxLayers - 1);
+                    (at, count) = (end, count + 1);
+                }
+            }
+        }
+
         // 1. CVEs
         foreach (var match in Each(CveRegex(), refanged))
         {
@@ -254,7 +273,9 @@ public sealed partial class IocExtractor : IIocExtractor
                 cleaned = TrimTrailingUrlPunctuation(UrlRegex().Match(original).Value);
             }
 
-            return AddUrl(cleaned) ? new string(' ', match.Length) : match.Value;
+            var isAddress = AddUrl(cleaned);
+            AddPassedOn(cleaned);
+            return isAddress ? new string(' ', match.Length) : match.Value;
         });
 
         foreach (var match in Each(OtherProtocolRegex(), refanged))
@@ -271,19 +292,6 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // Addresses that are a part of another one, to which it redirects its visitors
-        // A text can be nothing but addresses that lead to each other
-        const int maxPassedOn = 2;
-        var (behind, count) = (0, 0);
-        foreach (var match in Each(PassedOnAddress(), refanged))
-        {
-            count = refanged.AsSpan(behind, match.Index - behind).IndexOfAny(" \t\r\n<>\"'`") < 0 && behind > 0 ? count + 1 : 1;
-            behind = match.Index + match.Length;
-            if (count <= maxPassedOn)
-            {
-                AddUrl(TrimTrailingUrlPunctuation(match.Value), MaxLayers - 1);
-            }
-        }
-
         foreach (var match in Each(EncodedUrlRegex(), refanged))
         {
             var plain = match.Value;
@@ -382,19 +390,20 @@ public sealed partial class IocExtractor : IIocExtractor
 
     private static string TrimTrailingUrlPunctuation(string candidate)
     {
-        var value = candidate;
-        while (value.Length > 0 && TrailingUrlTrimChars.Contains(value[^1]))
+        var length = candidate.Length;
+        var unbalanced = candidate.Count(c => c == ')') - candidate.Count(c => c == '(');
+        while (length > 0 && TrailingUrlTrimChars.Contains(candidate[length - 1]))
         {
             // Preserve balanced closing parentheses inside URLs (e.g., Wikipedia links)
-            if (value[^1] == ')' && value.Count(c => c == '(') >= value.Count(c => c == ')'))
+            if (candidate[length - 1] == ')' && unbalanced-- <= 0)
             {
                 break;
             }
 
-            value = value[..^1];
+            length--;
         }
 
-        return value;
+        return candidate[..length];
     }
 
     /// <param name="isAddress">True for the host of an address, which can neither be the name of a file nor two words of a text.</param>
@@ -483,12 +492,8 @@ public sealed partial class IocExtractor : IIocExtractor
     private static partial Regex DefangedDomainRegex();
 
     /// <summary>Also when it was written like this twice.</summary>
-    [GeneratedRegex(@"&(?:(?:amp|#38|#x26);)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"&(?:(?:amp|#0{0,8}38|#x0{0,8}26);)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Ampersand();
-
-    /// <summary>An address that another one passes its visitor on to, without the signs of an address being encoded.</summary>
-    [GeneratedRegex(@"(?<=[&=])https?://[^\s<>""'`&]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PassedOnAddress();
 
     [GeneratedRegex(@"&(?:quot|apos|lt|gt|#34|#39|#x22|#x27);", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex QuotationMark();

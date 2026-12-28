@@ -132,6 +132,7 @@ internal static class OfficeXml
         {
             if (reader.NodeType == XmlNodeType.Element)
             {
+                text.Append(reader.LocalName is "line-break" or "tab" or "s" ? "\n" : string.Empty);
                 skipped = skipped < 0 && !reader.IsEmptyElement && reader.LocalName is "generator" or "binary-data" or "source-code" ? reader.Depth : skipped;
             }
             else if (reader.NodeType == XmlNodeType.EndElement)

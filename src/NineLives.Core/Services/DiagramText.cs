@@ -16,7 +16,9 @@ namespace NineLives.Core.Services;
 internal static class DiagramText
 {
     private const int MaxText = 4 * 1024 * 1024;
-    private const int MaxTries = 10_000;
+
+    /// <summary>The smallest diagram with a link in it is longer when it is compressed.</summary>
+    private const int MinData = 48;
 
     private static readonly SearchValues<char> Digits = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
 
@@ -25,7 +27,6 @@ internal static class DiagramText
     {
         var result = new StringBuilder();
         var isComplete = true;
-        var tries = 0;
         var tried = new HashSet<string>(StringComparer.Ordinal);
         void Add(string found)
         {
@@ -41,27 +42,32 @@ internal static class DiagramText
                 return;
             }
 
-            file = WithoutRemarks(file);
+            // The marks of a comment can also be a text, and then what is between them is none
+            if (WithoutRemarks(file) is var plainer && plainer.Length != file.Length)
+            {
+                TryAll(plainer);
+            }
+
+            TryAll(file);
+        }
+
+        void TryAll(string file)
+        {
             for (var at = 0; at < file.Length;)
             {
                 var length = file.AsSpan(at).IndexOfAny("<>\"'") is var next and >= 0 ? next : file.Length - at;
                 var piece = file.AsSpan(at, length);
                 at += length + 1;
-                if (piece.Length < 16 || WithoutBlanks(piece) is not { Length: >= 16 } data || !tried.Add(data))
+                if (piece.Length < MinData || WithoutBlanks(piece) is not { Length: >= MinData } data || !tried.Add(data))
                 {
                     continue;
-                }
-
-                if (++tries > MaxTries)
-                {
-                    isComplete = false;
-                    return;
                 }
 
                 if (Unpack(data, MaxText - result.Length) is { } page)
                 {
                     isComplete &= page.IsWhole;
-                    Add(page.Text);
+                    // An address can have the numbers of its letters in it
+                    Add(WebUtility.HtmlDecode(page.Text));
                 }
             }
         }
@@ -89,7 +95,7 @@ internal static class DiagramText
     /// <summary>Null for anything that does not begin like a diagram when it is unpacked.</summary>
     private static (string Text, bool IsWhole)? Unpack(string data, int limit)
     {
-        const int probe = 32;
+        const int probe = 1024;
         var bytes = new byte[data.Length];
         if (!Convert.TryFromBase64String(data, bytes, out var length) && !Convert.TryFromBase64String(data.TrimEnd('=')[..(data.TrimEnd('=').Length / 4 * 4)], bytes, out length))
         {
@@ -109,8 +115,13 @@ internal static class DiagramText
         return (model, isWhole && model.AsSpan().TrimEnd().EndsWith(">"));
     }
 
-    private static bool IsBeginning(string text) =>
-        text.AsSpan().TrimStart() is var start && (start.StartsWith("%3C", StringComparison.OrdinalIgnoreCase) || (start.Length > 1 && start[0] == '<' && (char.IsAsciiLetter(start[1]) || start[1] is '?' or '!')));
+    /// <summary>One or two signs are not enough, because ordinary words unpack to those now and then.</summary>
+    private static bool IsBeginning(string text)
+    {
+        var start = Uri.UnescapeDataString(text).AsSpan().TrimStart("\uFEFF \t\r\n");
+        return start.StartsWith("<mx", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<!--") ||
+            start.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase) || (start.Length < 3 && text.Length >= 1000);
+    }
 
     /// <summary>Null when there is something else in it than the digits of Base64 and blanks, which a browser passes over.</summary>
     private static string? WithoutBlanks(ReadOnlySpan<char> piece)

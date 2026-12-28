@@ -247,7 +247,9 @@ internal static partial class RtfDocument
                 }
                 else if (ended.LinkStart >= 0 && links.Count < MaxLinks)
                 {
-                    links.Add(new HtmlLink(ended.LinkTarget, text.ToString(ended.LinkStart, Math.Min(MaxLinkText, text.Length - ended.LinkStart)).Trim()));
+                    // An empty group behind it can have taken a sign away again
+                    var from = Math.Min(ended.LinkStart, text.Length);
+                    links.Add(new HtmlLink(ended.LinkTarget, text.ToString(from, Math.Min(MaxLinkText, text.Length - from)).Trim()));
                 }
                 else if (ended.LinkStart >= 0)
                 {

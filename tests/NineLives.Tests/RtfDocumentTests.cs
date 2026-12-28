@@ -12,6 +12,15 @@ public sealed class RtfDocumentTests
 
     private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
 
+    /// <summary>An empty group must not cost the findings in the rest of the file.</summary>
+    [Fact]
+    public void EmptyGroupsAroundTheTextOfALink_CostNothing()
+    {
+        const string rtf = @"{\rtf1\ansi{\field{\*\fldinst DDEAUTO cmd ""/c calc""}{\fldrslt a}}{\field{\*\fldinst HYPERLINK ""https://garden.example/a""}{\footnote\fldrslt}}}";
+
+        Assert.Contains(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.rtf", System.Text.Encoding.ASCII.GetBytes(rtf)).MatchedRules, r => r.RuleId == "NL-YARA-020");
+    }
+
     /// <summary>What the author of a document writes into its properties does not go on in its text.</summary>
     [Theory]
     [InlineData(@"{\*\userprops{\propname Portal}\proptype30{\staticval https://sign-in.example/a}}Open")]

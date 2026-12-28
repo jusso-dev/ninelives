@@ -313,7 +313,7 @@ internal sealed class WorkbookText
                 return false;
             }
 
-            FindTexts(at, Math.Min(end, at + 4 + (int)lists));
+            FindTexts(at, Math.Min(end, at + 4 + (int)lists), isList: true);
             at += 4 + (int)lists;
         }
 
@@ -350,14 +350,15 @@ internal sealed class WorkbookText
         ReadFormula(at, behind);
 
         // Lists of values that the formula has in it, such as {"a","b"}
-        FindTexts(behind, end);
+        FindTexts(behind, end, isList: true);
     }
 
     /// <summary>
     /// Other records have texts in different places. An address is easy to find, and in front of the text that it belongs to is
     /// the length of that, so the search goes back to there.
     /// </summary>
-    private void FindTexts(int at, int end)
+    /// <param name="isList">True for the values of a formula, whose texts only have the short length.</param>
+    private void FindTexts(int at, int end, bool isList = false)
     {
         const int step = 0x17;
         const int listed = 0x01;
@@ -371,7 +372,7 @@ internal sealed class WorkbookText
             var marked = -1;
             for (var start = found; start >= floor; start -= 2)
             {
-                if (start - 4 >= floor && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(start - 4)) is var length && length <= (end - start) / 2 && start + (length * 2) > found)
+                if (!isList && start - 4 >= floor && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(start - 4)) is var length && length <= (end - start) / 2 && start + (length * 2) > found)
                 {
                     next = start + ((int)length * 2);
                     _text.Append(Encoding.Unicode.GetString(_workbook, start, next - start)).Append('\n');
@@ -506,6 +507,12 @@ internal sealed class WorkbookText
                 {
                     // What is behind it can go on with it, when the function is one that puts texts together
                     var goesOn = isNamed && i + 1 < values.Count && !(values[i + 1] is [{ } behind, ..] && behind.Contains("://", StringComparison.Ordinal));
+                    if (goesOn && values[i] is [{ } site] && EndsAsSite(site))
+                    {
+                        // Most of these functions do not put anything together, so this can be all of it
+                        Write([site]);
+                    }
+
                     Write(goesOn ? [.. values[i], null] : values[i]);
                 }
             }
@@ -623,6 +630,9 @@ internal sealed class WorkbookText
         HidesSite |= SpreadsheetFormula.Write(pieces, _text);
         _formulas.Append(_text, start, _text.Length - start);
     }
+
+    private static bool EndsAsSite(string text) =>
+        text.Length > 0 && char.IsLetterOrDigit(text[^1]) && text.AsSpan(text.LastIndexOf('/') + 1).Contains('.');
 
     /// <summary>For functions whose number of arguments is not in the file, because it is always the same.</summary>
     private static int ArgumentsOf(int function) => function switch
