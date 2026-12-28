@@ -21,6 +21,12 @@ internal sealed record OfficeContents(
     /// <summary>What an analyst wants to know about it, although it says nothing about the risk.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 
+    /// <summary>The texts of an old workbook, which the file itself only has with other signs behind them.</summary>
+    public string CellText { get; init; } = string.Empty;
+
+    /// <summary>Lines of readable characters in the file for which <see cref="CellText"/> has the right ones.</summary>
+    public IReadOnlySet<string> Misread { get; init; } = new HashSet<string>();
+
     /// <summary>There are elements of a web page in it, which a browser shows and runs.</summary>
     public bool HoldsPage { get; init; }
 
@@ -72,6 +78,9 @@ internal static partial class LegacyOffice
         var listing = new StringBuilder();
         var texts = new List<byte[]>();
         var files = new List<(string, Func<Stream>?)>();
+        var cells = new StringBuilder();
+        var misread = new HashSet<string>(StringComparer.Ordinal);
+        var isWorkbookComplete = true;
         var isLocked = false;
         var hasOpened = false;
         var unlockedWith = (string?)null;
@@ -99,6 +108,15 @@ internal static partial class LegacyOffice
                         (var isEncrypted, decrypted) = ReadWorkbook(content, listing, budget, out password);
                         isLocked |= isEncrypted && decrypted is null;
                         budget.NeedsPassword |= isEncrypted && decrypted is null;
+                        if ((isEncrypted ? decrypted : content) is { } workbook)
+                        {
+                            var read = WorkbookText.Read(workbook, Records(workbook));
+                            cells.Append(read.Text);
+                            misread.UnionWith(read.Misread);
+                            isWorkbookComplete &= read.IsComplete;
+                            listing.Append(read.HidesSite ? OfficeText.UnknownSite : string.Empty);
+                        }
+
                         break;
                     case "_VBA_PROJECT":
                         isUnderstood = true;
@@ -187,13 +205,15 @@ internal static partial class LegacyOffice
 
         Visit(root, 0);
         var gap = isLocked ? $"The document is protected with a password, so its content {AnalysisGap.Marker}."
-            : script.Length >= MaxScript || work <= 0 || textLength > MaxText || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
+            : script.Length >= MaxScript || work <= 0 || !isWorkbookComplete || textLength > MaxText || budget.BytesLeft < 0 ? $"The document is too long to be read completely, so something in it {AnalysisGap.Marker}."
             : !isUnderstood ? $"The type of the document is not known, so what it contains {AnalysisGap.Marker}."
             : isIncomplete ? $"Parts of the document are damaged, so something in it {AnalysisGap.Marker}."
             : hasUnknownObject ? $"An object in the document is of a kind that is not known, so what it does {AnalysisGap.Marker}."
-            : null;
+            : OfficeText.GapOf(listing.ToString());
         return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap)
         {
+            CellText = cells.ToString(),
+            Misread = misread,
             Notes = unlockedWith is null ? [] : [ArchivePasswords.Describe("document", [unlockedWith], budget)]
         };
     }

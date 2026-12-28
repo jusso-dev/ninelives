@@ -141,8 +141,13 @@ internal ref struct SpreadsheetFormula
         return text.ToString();
     }
 
-    private void Write(List<string?> pieces)
+    private void Write(List<string?> pieces) => HidesSite |= Write(pieces, _result);
+
+    /// <summary>Writes down each text that is known completely, on a line of its own.</summary>
+    /// <returns>Whether the name of a site goes on with something that is not known.</returns>
+    public static bool Write(List<string?> pieces, StringBuilder result)
     {
+        var hidesSite = false;
         for (var i = 0; i < pieces.Count; i++)
         {
             var text = new StringBuilder();
@@ -154,8 +159,10 @@ internal ref struct SpreadsheetFormula
             // "https://sign-" is no address, and would only look like one
             var written = text.ToString();
             var isUnfinished = i < pieces.Count && written.IndexOf("://", StringComparison.Ordinal) is var scheme and >= 0 && written.AsSpan(scheme + 3).IndexOfAny('/', '?', '#') < 0;
-            HidesSite |= isUnfinished;
-            _result.Append(written.Length > 0 && !isUnfinished ? $"\n{written}\n" : string.Empty);
+            hidesSite |= isUnfinished;
+            result.Append(written.Length > 0 && !isUnfinished ? $"\n{written}\n" : string.Empty);
         }
+
+        return hidesSite;
     }
 }

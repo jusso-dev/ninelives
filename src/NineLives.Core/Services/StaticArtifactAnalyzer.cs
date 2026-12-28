@@ -239,6 +239,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             carvedText = $"{carvedText}\n{archivedPage}";
         }
 
+        if (office.Misread.Count > 0)
+        {
+            carvedText = $"{string.Join('\n', carvedText.Split('\n').Where(line => !office.Misread.Contains(line)))}\n{office.CellText}";
+        }
+
         var pageText = archivedPage ?? (detectedType is HtmlType or SvgType || office.HoldsPage ? DecodeText(content).Replace("\0", string.Empty, StringComparison.Ordinal) : carvedText);
         var areEntitiesReplaced = true;
         if (detectedType is HtmlType or SvgType or OfficeXmlType && extension is not (".html" or ".htm" or ".shtml" or ".hta") && PlainXmlPart().IsMatch(pageText))
