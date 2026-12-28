@@ -249,6 +249,7 @@ internal static class ArchiveFiles
                 foreach (var zip in OpenZips(archive))
                 {
                     var isDocument = OfficeText.IsDocument(zip);
+                    var list = isDocument ? PartList.Read(zip) : null;
                     var parts = 0;
                     var password = ArchivePasswords.FindFor(zip, budget);
                     if (password is not null)
@@ -266,7 +267,7 @@ internal static class ArchiveFiles
                         }
 
                         // The parts of a document are read as a whole elsewhere. Anything else in it is a file of its own.
-                        if (entry.IsEncrypted || !isDocument || !IsDocumentPart(entry))
+                        if (entry.IsEncrypted || list is null || !IsDocumentPart(entry, list))
                         {
                             // A folder has no content, whatever its name ends with
                             yield return (entry.Name.Length > 0 ? entry.Name : entry.FullName.Trim('/', '\\'), !entry.IsEncrypted ? entry.Open : password is null ? null : () => entry.Open(password));
@@ -443,9 +444,9 @@ internal static class ArchiveFiles
     /// Text parts are read elsewhere. Pictures, fonts and settings say nothing, but only if they are what their name
     /// says: an embedded object works from any folder and with any name.
     /// </summary>
-    private static bool IsDocumentPart(ZipArchiveEntry entry)
+    private static bool IsDocumentPart(ZipArchiveEntry entry, PartList list)
     {
-        if (ReadStart(entry) is not { } start || StartsLikeAFile(start))
+        if (list.Foreign.Contains(entry.FullName) || ReadStart(entry) is not { } start || StartsLikeAFile(start))
         {
             return false;
         }
@@ -458,7 +459,7 @@ internal static class ArchiveFiles
             ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" => !IsText(start),
             "" => entry.Name == "mimetype" || !IsText(start),
             // No program opens these on their own
-            ".dat" => WorkbookText.IsPacked(start),
+            ".dat" => list.Packed.Contains(entry.FullName),
             _ => false
         };
     }

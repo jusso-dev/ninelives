@@ -27,11 +27,12 @@ internal sealed class WorkbookText
     private readonly StringBuilder _formulas = new();
     private readonly byte[] _workbook;
     private readonly byte[] _rest;
-    private int _workLeft = 20_000_000;
+    private readonly AnalysisBudget _budget;
     private Layout _layout = Layout.Current;
 
-    private WorkbookText(byte[] workbook, byte[] rest)
+    private WorkbookText(byte[] workbook, byte[] rest, AnalysisBudget budget)
     {
+        _budget = budget;
         _workbook = workbook;
         _rest = rest;
     }
@@ -64,10 +65,13 @@ internal sealed class WorkbookText
     /// <summary>The records do not end where the file ends, or one of them is longer than it can be.</summary>
     public bool IsDamaged { get; private set; }
 
-    /// <summary>False when the formulas are more work than those of any real workbook.</summary>
-    public bool IsComplete => _workLeft > 0;
+    /// <summary>There are records of a sheet, a list of texts or a link to other data in it, so it is no part for something else.</summary>
+    public bool HoldsCells { get; private set; }
 
-    public static WorkbookText Read(byte[] workbook, IEnumerable<(int Type, int Start, int Length)> records)
+    /// <summary>False when the formulas are more work than those of any real workbook.</summary>
+    public bool IsComplete => _budget.FormulaWorkLeft > 0;
+
+    public static WorkbookText Read(byte[] workbook, IEnumerable<(int Type, int Start, int Length)> records, AnalysisBudget budget)
     {
         // The place of the formula in each kind of record, with its length in front of it
         const int behindCell = 20;
@@ -76,7 +80,7 @@ internal sealed class WorkbookText
         const int behindPlace = 6;
         const int newestVersion = 0x600;
         const int header = 4;
-        var reader = new WorkbookText(workbook, [.. workbook]);
+        var reader = new WorkbookText(workbook, [.. workbook], budget);
         var parts = new List<(int Start, int End)>();
         var skipped = 0;
         void ReadParts()
@@ -182,14 +186,14 @@ internal sealed class WorkbookText
 
     /// <summary>Reads one binary part of an .xlsb file. For something else, such as the settings of a printer, it says that it is damaged.</summary>
     /// <param name="listing">Receives programs that the workbook gets data from.</param>
-    public static WorkbookText ReadPacked(byte[] part, StringBuilder listing)
+    public static WorkbookText ReadPacked(byte[] part, StringBuilder listing, AnalysisBudget budget)
     {
         const int cell = 8;
         const int range = 16;
         const int valueOfNumber = 8;
         const int options = 2;
         const int sizeOfLength = 4;
-        var reader = new WorkbookText(part, []) { _layout = Layout.Packed };
+        var reader = new WorkbookText(part, [], budget) { _layout = Layout.Packed };
         for (var at = 0; at < part.Length;)
         {
             if (ReadNumber(part, ref at, maxBytes: 2) is not { } type || ReadNumber(part, ref at, maxBytes: 4) is not { } length || at + length > part.Length)
@@ -200,6 +204,7 @@ internal sealed class WorkbookText
 
             var (start, end) = (at, at + length);
             at = end;
+            reader.HoldsCells |= type is 129 or 131 or 159 or 360 or 429 or 628;
             switch (type)
             {
                 case 8 or 9 or 10 or 11 when length > cell:
@@ -245,6 +250,8 @@ internal sealed class WorkbookText
                     }
 
                     break;
+                case 64 when reader.TryReadRule(start, end):
+                    break;
                 default:
                     reader.FindTexts(start, end);
                     break;
@@ -252,6 +259,65 @@ internal sealed class WorkbookText
         }
 
         return reader;
+    }
+
+    /// <summary>What the values of cells are compared with: places, two titles and two messages, and two formulas.</summary>
+    /// <returns>False when the record is another one than it says.</returns>
+    private bool TryReadRule(int at, int end)
+    {
+        const int options = 4;
+        const int place = 16;
+        if (at + options + 4 > end || BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at + options)) is var places && places > (end - at) / place)
+        {
+            return false;
+        }
+
+        at += options + 4 + ((int)places * place);
+        for (var i = 0; i < 4; i++)
+        {
+            if (at + 4 > end)
+            {
+                return false;
+            }
+
+            if (BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) == uint.MaxValue)
+            {
+                at += 4;
+            }
+            else if (ReadWideText(ref at, end, sizeOfLength: 4) is { } message)
+            {
+                _text.Append(message).Append('\n');
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        for (var i = 0; i < 2 && at + 4 <= end; i++)
+        {
+            var size = BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at));
+            if (size > end - at - 4)
+            {
+                return false;
+            }
+
+            at += 4;
+            ReadFormula(at, at + (int)size);
+            at += (int)size;
+
+            // The lists of values in it
+            var lists = at + 4 <= end ? BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) : 0;
+            if (lists > end - at - 4)
+            {
+                return false;
+            }
+
+            FindTexts(at, Math.Min(end, at + 4 + (int)lists));
+            at += 4 + (int)lists;
+        }
+
+        return true;
     }
 
     private void ReadShown(ref int at, int end)
@@ -288,56 +354,80 @@ internal sealed class WorkbookText
     }
 
     /// <summary>
-    /// Other records have texts in different places, always with the length in front, and some have formulas behind them.
+    /// Other records have texts in different places. An address is easy to find, and in front of the text that it belongs to is
+    /// the length of that, so the search goes back to there.
     /// </summary>
     private void FindTexts(int at, int end)
     {
-        const int sizeOfLength = 4;
-        const int minLength = 4;
-        const int maxLengthInFormula = 8192;
-        while (at + 3 + (minLength * 2) <= end && _text.Length <= MaxText)
+        const int step = 0x17;
+        const int listed = 0x01;
+        const int maxFormula = 16_384;
+        var floor = at;
+        while (FindAddress(at, end) is var found and >= 0 && _text.Length <= MaxText)
         {
-            // In a formula, or in a list of values
-            if (_workbook[at] is 0x17 or 0x01 && BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at + 1)) is >= minLength and <= maxLengthInFormula and var count && count * 2 <= end - at - 3 && IsReadable(at + 3))
+            // An address begins in a text, and the text begins at most at the address
+            var next = -1;
+            for (var start = found; start >= floor && next < 0; start--)
             {
-                var next = at + 1;
-                if (_workbook[at] == 0x17)
+                if (start - 4 >= floor && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(start - 4)) is var length && length <= (end - start) / 2 && start + (length * 2) > found && ((found - start) & 1) == 0)
                 {
-                    next = ReadFormula(at, Math.Min(end, at + (maxLengthInFormula * 2)));
+                    next = start + ((int)length * 2);
+                    var text = Encoding.Unicode.GetString(_workbook, start, next - start);
+                    _text.Append(text).Append('\n');
+                    _formulas.Append(text).Append('\n');
                 }
-                else if (ReadWideText(ref next, end, sizeOfLength: 2) is { } value)
+                else if (start - 3 >= floor && _workbook[start - 3] is step or listed && ((found - start) & 1) == 0 &&
+                    BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(start - 2)) is var count && count <= (end - start) / 2 && start + (count * 2) > found)
                 {
-                    Write([value]);
+                    next = start + (count * 2);
+                    if (_workbook[start - 3] == step)
+                    {
+                        next = Math.Max(next, ReadFormula(start - 3, Math.Min(end, start + maxFormula)));
+                    }
+                    else
+                    {
+                        Write([Encoding.Unicode.GetString(_workbook, start, next - start)]);
+                    }
                 }
-
-                at = Math.Max(at + 1, next);
-                continue;
             }
 
-            var place = at;
-            if (at + sizeOfLength + (minLength * 2) > end || BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) is < minLength or > int.MaxValue / 4 ||
-                BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) * 2L > end - at - sizeOfLength || !IsReadable(at + sizeOfLength) || ReadWideText(ref place, end, sizeOfLength) is not { } text)
+            if (next < 0)
             {
-                at++;
-                continue;
+                // Without a length, it goes on as long as it can be read
+                for (next = found; next + 1 < end && _workbook[next + 1] == 0 && _workbook[next] is > (byte)' ' and < 0x7F; next += 2)
+                {
+                }
+
+                _text.Append(Encoding.Unicode.GetString(_workbook, found, next - found)).Append('\n');
             }
 
-            _text.Append(text).Append('\n');
-            at = place;
+            (at, floor) = (next, next);
+        }
+    }
+
+    /// <summary>The next "http", "www." or "\\" in wide characters, or -1.</summary>
+    private int FindAddress(int at, int end)
+    {
+        for (; at + 8 <= end; at++)
+        {
+            var isAddress = _workbook[at] switch
+            {
+                (byte)'h' or (byte)'H' => Has('h', 't', 't', 'p'),
+                (byte)'w' or (byte)'W' => Has('w', 'w', 'w', '.'),
+                (byte)'\\' => _workbook[at + 1] == 0 && _workbook[at + 2] == '\\' && _workbook[at + 3] == 0,
+                _ => false
+            };
+            if (isAddress)
+            {
+                return at;
+            }
         }
 
-        bool IsReadable(int first)
-        {
-            for (var i = 0; i < minLength; i++)
-            {
-                if (_workbook[first + (i * 2)] < ' ' && _workbook[first + (i * 2) + 1] == 0)
-                {
-                    return false;
-                }
-            }
+        return -1;
 
-            return true;
-        }
+        bool Has(char first, char second, char third, char fourth) =>
+            Is(0, first) && Is(2, second) && Is(4, third) && Is(6, fourth);
+        bool Is(int offset, char sign) => _workbook[at + offset + 1] == 0 && char.ToLowerInvariant((char)_workbook[at + offset]) == sign;
     }
 
     /// <summary>Seven bits in each byte. The highest one says that there is another.</summary>
@@ -401,7 +491,12 @@ internal sealed class WorkbookText
             var values = Enumerable.Range(0, Math.Min(count, pile.Count)).Select(_ => pile.Pop()).Reverse().ToList();
             if (!isJoined)
             {
-                values.ForEach(value => Write(isNamed ? [.. value, null] : value));
+                for (var i = 0; i < values.Count; i++)
+                {
+                    // A text behind it goes on with it, when the function is one that puts texts together
+                    var goesOn = isNamed && ((i + 1 < values.Count && values[i + 1] is [{ } behind, ..] && !behind.Contains("://", StringComparison.Ordinal)) || !EndsAsSite(values[i]));
+                    Write(goesOn ? [.. values[i], null] : values[i]);
+                }
             }
 
             pile.Push(isJoined ? values.Aggregate(new List<string?>(), Join) : [null]);
@@ -409,15 +504,15 @@ internal sealed class WorkbookText
 
         List<string?> Join(List<string?> first, List<string?> second)
         {
-            _workLeft -= second.Count;
+            _budget.FormulaWorkLeft -= second.Count;
             first.AddRange(second);
             return first;
         }
 
         var isKnown = true;
-        while (at < end && _workLeft > 0 && isKnown)
+        while (at < end && _budget.FormulaWorkLeft > 0 && isKnown)
         {
-            _workLeft--;
+            _budget.FormulaWorkLeft--;
             var step = _workbook[at++];
 
             // Three classes of the same steps
@@ -517,6 +612,10 @@ internal sealed class WorkbookText
         HidesSite |= SpreadsheetFormula.Write(pieces, _text);
         _formulas.Append(_text, start, _text.Length - start);
     }
+
+    /// <summary>"https://sign-in.example" can be all of it, and "https://sign-" cannot.</summary>
+    private static bool EndsAsSite(List<string?> value) =>
+        value is [.., { Length: > 0 } last] && char.IsLetterOrDigit(last[^1]) && last.AsSpan(Math.Max(0, last.LastIndexOf('/'))).Contains('.');
 
     /// <summary>For functions whose number of arguments is not in the file, because it is always the same.</summary>
     private static int ArgumentsOf(int function) => function switch

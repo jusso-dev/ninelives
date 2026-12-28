@@ -111,7 +111,7 @@ internal static partial class LegacyOffice
                         budget.NeedsPassword |= isEncrypted && decrypted is null;
                         if ((isEncrypted ? decrypted : content) is { } workbook)
                         {
-                            var read = WorkbookText.Read(workbook, Records(workbook));
+                            var read = WorkbookText.Read(workbook, Records(workbook), budget);
                             cells.Append(read.Text);
                             OfficeText.AddFormula(read.Formulas, listing);
                             rest = read.Rest;

@@ -33,6 +33,9 @@ internal sealed class AnalysisBudget
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
     public int HashRoundsLeft { get; set; } = 1_500_000;
 
+    /// <summary>For the steps of the formulas in all workbooks, of which some can be repeated without an end.</summary>
+    public int FormulaWorkLeft { get; set; } = 30_000_000;
+
     /// <summary>How many Office files are tried with the password that is built into Excel, whatever the others have cost.</summary>
     public int BuiltInTriesLeft { get; set; } = 20;
 
