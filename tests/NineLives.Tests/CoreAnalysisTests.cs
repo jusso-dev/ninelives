@@ -87,6 +87,23 @@ public sealed class CoreAnalysisTests
     }
 
     /// <summary>Every tool and every analyst has another way to make an address harmless.</summary>
+    /// <summary>In XML and in pages, a sign of the query is written with a name or a number.</summary>
+    [Theory]
+    [InlineData("https://sign-in.example/a?b=1&amp;c=2")]
+    [InlineData("https://sign-in.example/a?b=1&AMP;c=2")]
+    [InlineData("https://sign-in.example/a?b=1&#38;c=2")]
+    [InlineData("https://sign-in.example/a?b=1&amp;amp;c=2")]
+    [InlineData("https://sign-in.example/a?b=1&c=2")]
+    public void QueryOfALink_IsWhole(string text) =>
+        Assert.Equal("https://sign-in.example/a?b=1&c=2", Assert.Single(new IocExtractor().Extract(text), i => i.Type == IocType.Url).Value);
+
+    [Theory]
+    [InlineData("https://one.example/go?a=1&amp;next=https://two.example/login&b=2")]
+    [InlineData("https://one.example/go?next=https://two.example/login")]
+    [InlineData("https://one.example&https://two.example/login")]
+    public void AddressInAnotherOne_IsFound(string text) =>
+        Assert.Contains(new IocExtractor().Extract(text), i => i.Type == IocType.Url && i.Value == "https://two.example/login");
+
     /// <summary>Tables that were copied from Google Sheets have the values of their cells in such an attribute.</summary>
     [Theory]
     [InlineData("<td data-sheets-value=\"{&quot;2&quot;:&quot;https://sign-in.example/a&quot;}\">")]

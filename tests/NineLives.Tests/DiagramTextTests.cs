@@ -72,6 +72,12 @@ public sealed class DiagramTextTests
         { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page(Model)).Replace("Page-1", new string('a', 3_000), StringComparison.Ordinal)) },
         { "a.drawio", Encoding.UTF8.GetBytes(Diagram($"<!-- a --><![CDATA[{Page(Model)}]]>")) },
         { "a.drawio", Encoding.UTF8.GetBytes(Diagram($"&#{(int)Page(Model)[0]};{Page(Model)[1..]}")) },
+        { "a.drawio", Encoding.UTF8.GetBytes($"<mxfile><diagram/><diagram id=\"1\">{Page(Model)}</diagram></mxfile>") },
+        { "a.drawio", Encoding.UTF8.GetBytes($"<mxfile><!-- <diagram> --><diagram><!-- </diagram> --><?a b?>{Page(Model)}</diagram></mxfile>") },
+        { "a.drawio", Encoding.UTF8.GetBytes(Diagram($"\n   {Page(Model)[..20]}\n   {Page(Model)[20..31]} {Page(Model)[31..]}\n")) },
+        { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{WebUtility.HtmlEncode(Diagram(Page(Model)))}\"><!-- <mxfile> --><rect/></svg>") },
+        { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{WebUtility.HtmlEncode(Diagram(Page(Model))).Replace("mxfile", "&#109;xfile", StringComparison.Ordinal)}\"><rect/></svg>") },
+        { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{Uri.EscapeDataString(Diagram(Page(Model))).Replace("mxfile", "%6Dxfile", StringComparison.Ordinal)}\"><rect/></svg>") },
         { "a.xml", Encoding.UTF8.GetBytes($"<mxlibrary>[{{\"xml\":\"{Page(Model)}\",\"w\":9}}]</mxlibrary>") }
     };
 
@@ -84,6 +90,8 @@ public sealed class DiagramTextTests
     [InlineData("<mxfile><diagram>\n                    <mxGraphModel/>\n                    </diagram></mxfile>")]
     [InlineData("The mxfile element <mxfile> holds pages: <diagram>compressed data goes here</diagram>")]
     [InlineData("<mxfile><diagram/><diagram id='a'></diagram></mxfile>")]
+    [InlineData("Inside <mxfile> is <diagram>[compressed-content]</diagram>, or '<diagram>'+encodeURIComponent(data)+'</diagram>'")]
+    [InlineData("A <mxfile has one <diagram for each page, and that's all. AnIdentifierOfSixteen")]
     public void OrdinaryText_IsNotDamaged(string text) => Assert.Equal(ThreatVerdict.Benign, Analyze("a.drawio", Encoding.UTF8.GetBytes(text)).Verdict);
 
     [Fact]
@@ -106,20 +114,20 @@ public sealed class DiagramTextTests
     public void WhatIsDamagedOrTooLong_LeavesAGap()
     {
         var elapsed = TimeLimit.Start();
-        var bomb = Page(new string('a', 30_000_000));
+        var bomb = Page($"<a>{new string('a', 30_000_000)}</a>");
         StaticArtifactAnalysisResult[] results =
         [
             Analyze("a.drawio", Encoding.UTF8.GetBytes(Diagram(Page(Model)[..60]))),
             Analyze("a.drawio", Encoding.UTF8.GetBytes(Diagram(bomb))),
-            Analyze("a.drawio", Encoding.UTF8.GetBytes($"<mxfile>{string.Concat(Enumerable.Repeat($"<diagram>{Page("<a/>")}AAAAAAAAAAAAAAAA</diagram>", 300))}</mxfile>")),
+            Analyze("a.drawio", Encoding.UTF8.GetBytes($"<mxfile>{string.Concat(Enumerable.Range(0, 20_000).Select(i => $"<diagram>{Convert.ToBase64String(Guid.NewGuid().ToByteArray())}</diagram>"))}</mxfile>")),
             Analyze("a.png", Png(Chunk("tEXt", "Comment\0"u8.ToArray(), new byte[5_000_000]))),
             Analyze("a.png", Png(Chunk("zTXt", "Comment\0\0"u8.ToArray(), Pack(new byte[30_000_000]))))
         ];
 
         // Tags that never end, in the largest file that is accepted
-        foreach (var piece in new[] { "&lt;diagram ", "<diagram ", "<diagram \"", "<diagram>", "<!-", "<!--", "%3Cmxfile", "\"xml\":" })
+        foreach (var piece in new[] { "&lt;diagram ", "<diagram ", "<diagram \"", "<diagram>", "<!-", "<!--", "<diagram><!--", "<diagram><!-- --", "<?", "<!-- -->", "QUJDREVGR0hJSktMTU5P<", "%3Cmxfile", "\"xml\":" })
         {
-            Analyze("a.drawio", Encoding.UTF8.GetBytes($"<mxfile><mxlibrary>{string.Concat(Enumerable.Repeat(piece, 4_000_000 / piece.Length))}"));
+            DiagramText.Read($"<mxfile><mxlibrary><diagram>{string.Concat(Enumerable.Repeat(piece, 4_000_000 / piece.Length))}");
         }
 
         Analyze("a.png", Png(Chunk("tEXt", "a\0"u8.ToArray(), Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("https://a.example/ ", 1_000_000))))));

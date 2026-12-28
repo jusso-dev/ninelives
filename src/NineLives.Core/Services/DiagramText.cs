@@ -1,7 +1,7 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
@@ -9,168 +9,164 @@ namespace NineLives.Core.Services;
 /// Reads the diagrams of draw.io (diagrams.net), whose pages are compressed: in files of its own, and inside a picture (SVG or
 /// PNG) that can be edited again. A shape in them can have a link.
 /// </summary>
-internal static partial class DiagramText
+/// <remarks>
+/// What is around a page can be written in many ways, and decoys can be next to it. But a page always unpacks to the beginning
+/// of a diagram, so everything that can be one is tried.
+/// </remarks>
+internal static class DiagramText
 {
-    private const int MaxPages = 200;
     private const int MaxText = 4 * 1024 * 1024;
+    private const int MaxTries = 10_000;
+
+    private static readonly SearchValues<char> Digits = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
 
     /// <returns>What is in the pages, and whether that is all of it. Null when there is no such diagram.</returns>
     public static (string Text, bool IsComplete)? Read(string text)
     {
-        var reader = new Reader();
-        if (text.Contains("%3Cmx", StringComparison.OrdinalIgnoreCase))
+        var result = new StringBuilder();
+        var isComplete = true;
+        var tries = 0;
+        var tried = new HashSet<string>(StringComparer.Ordinal);
+        void Add(string found)
         {
-            // The note in a picture is written like a part of an address
-            foreach (var line in text.Split('\n').Where(line => line.Contains("%3Cmx", StringComparison.OrdinalIgnoreCase)))
+            var left = Math.Max(0, MaxText - result.Length);
+            isComplete &= found.Length <= left;
+            result.Append(found, 0, Math.Min(found.Length, left)).Append('\n');
+        }
+
+        void ReadPages(string file)
+        {
+            if (!file.Contains("diagram", StringComparison.OrdinalIgnoreCase) && !file.Contains("mxlibrary", StringComparison.OrdinalIgnoreCase))
             {
-                var file = Uri.UnescapeDataString(line.Replace('+', ' '));
-                reader.Add(file);
-                reader.ReadPages(file);
+                return;
             }
-        }
 
-        if (text.Contains("<mxfile", StringComparison.OrdinalIgnoreCase) || text.Contains("<mxlibrary", StringComparison.OrdinalIgnoreCase))
-        {
-            reader.ReadPages(text);
-        }
-        else if (EscapedFile().IsMatch(text))
-        {
-            // In an SVG picture, the diagram is the value of an attribute, so its brackets are written as names or numbers
-            reader.ReadPages(WebUtility.HtmlDecode(text));
-        }
-
-        return reader.Result;
-    }
-
-    private sealed class Reader
-    {
-        private readonly StringBuilder _text = new();
-        private bool _isComplete = true;
-        private int _pages;
-
-        public (string Text, bool IsComplete)? Result => _text.Length == 0 && _isComplete ? null : (_text.ToString(), _isComplete);
-
-        /// <summary>An address in XML has names for some of its signs, such as "&amp;".</summary>
-        public void Add(string xml)
-        {
-            var left = MaxText - _text.Length;
-            _isComplete &= xml.Length <= left;
-            _text.Append(WebUtility.HtmlDecode(xml.Length <= left ? xml : xml[..Math.Max(0, left)])).Append('\n');
-        }
-
-        /// <summary>Goes through the file once. What is not closed goes on to its end.</summary>
-        public void ReadPages(string file)
-        {
-            const string page = "<diagram";
-            const string library = "<mxlibrary";
+            file = WithoutRemarks(file);
             for (var at = 0; at < file.Length;)
             {
-                var found = file.AsSpan(at).IndexOf(page, StringComparison.Ordinal);
-                var shapes = _pages == 0 && at == 0 ? file.IndexOf(library, StringComparison.OrdinalIgnoreCase) : -1;
-                if (shapes >= 0)
+                var length = file.AsSpan(at).IndexOfAny("<>\"'") is var next and >= 0 ? next : file.Length - at;
+                var piece = file.AsSpan(at, length);
+                at += length + 1;
+                if (piece.Length < 16 || WithoutBlanks(piece) is not { Length: >= 16 } data || !tried.Add(data))
                 {
-                    foreach (var shape in Shape().EnumerateMatches(file, shapes))
-                    {
-                        if (!TryCount())
-                        {
-                            return;
-                        }
-
-                        var value = file.AsSpan(shape.Index, shape.Length);
-                        Unpack(value[(value[..^1].LastIndexOf('"') + 1)..^1].ToString());
-                    }
+                    continue;
                 }
 
-                if (found < 0)
+                if (++tries > MaxTries)
                 {
+                    isComplete = false;
                     return;
                 }
 
-                var start = EndOfTag(file, at + found + page.Length);
-                if (start < 0 || !TryCount())
+                if (Unpack(data, MaxText - result.Length) is { } page)
                 {
-                    _isComplete = false;
-                    return;
-                }
-
-                var end = file.IndexOf("</diagram", start, StringComparison.Ordinal) is var close and >= 0 ? close : file.Length;
-                Unpack(file[start..end]);
-                at = end + 1;
-            }
-        }
-
-        private bool TryCount()
-        {
-            _isComplete &= ++_pages <= MaxPages && _text.Length < MaxText;
-            return _pages <= MaxPages && _text.Length < MaxText;
-        }
-
-        /// <summary>The name of a page can have a bracket in it.</summary>
-        private static int EndOfTag(string file, int at)
-        {
-            var quote = '\0';
-            for (; at < file.Length; at++)
-            {
-                var sign = file[at];
-                if (quote != '\0')
-                {
-                    quote = sign == quote ? '\0' : quote;
-                }
-                else if (sign is '"' or '\'')
-                {
-                    quote = sign;
-                }
-                else if (sign == '>')
-                {
-                    return file[at - 1] == '/' ? at : at + 1;
+                    isComplete &= page.IsWhole;
+                    Add(page.Text);
                 }
             }
-
-            return -1;
         }
 
-        private void Unpack(string content)
+        ReadPages(text);
+
+        // In an SVG picture, the diagram is the value of an attribute, so its signs can be written as names or numbers. The
+        // note in a PNG picture is written like a part of an address.
+        var plain = text.Contains('&', StringComparison.Ordinal) ? WebUtility.HtmlDecode(text) : text;
+        var decoded = plain.Contains("%3C", StringComparison.OrdinalIgnoreCase)
+            ? string.Join('\n', plain.Split('\n').Where(line => line.Contains("%3C", StringComparison.OrdinalIgnoreCase)).Select(Uri.UnescapeDataString)) : string.Empty;
+        foreach (var other in new[] { plain, decoded }.Where(other => other.Length > 0 && !ReferenceEquals(other, text)))
         {
-            const int minLength = 16;
-            content = content.Contains("<!", StringComparison.Ordinal) ? Remark().Replace(content, string.Empty) : content;
-            content = WebUtility.HtmlDecode(content).Trim();
-            if (content.Contains('<', StringComparison.Ordinal))
+            ReadPages(other);
+            if (other.Contains("<mxGraphModel", StringComparison.OrdinalIgnoreCase))
             {
                 // Was not compressed
-                Add(content);
-                return;
+                Add(other);
             }
-
-            if (content.Contains(' ', StringComparison.Ordinal) || content.Length < minLength)
-            {
-                // Somebody writes about such a file
-                return;
-            }
-
-            var data = new byte[content.Length];
-            if (!Convert.TryFromBase64String(content, data, out var length))
-            {
-                _isComplete = false;
-                return;
-            }
-
-            var (unpacked, isWhole) = PngText.Unpack(new DeflateStream(new MemoryStream(data, 0, length, writable: false), CompressionMode.Decompress), MaxText - _text.Length);
-            var model = Uri.UnescapeDataString(Encoding.UTF8.GetString(unpacked));
-
-            // One that was cut off ends without an error
-            _isComplete &= isWhole && model.AsSpan().TrimEnd().EndsWith(">");
-            Add(model);
         }
+
+        return result.Length == 0 && isComplete ? null : (result.ToString(), isComplete);
     }
 
-    [GeneratedRegex(@"&(?:lt|#0{0,8}60|#x0{0,8}3c);mx(?:file|library)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EscapedFile();
+    /// <summary>Null for anything that does not begin like a diagram when it is unpacked.</summary>
+    private static (string Text, bool IsWhole)? Unpack(string data, int limit)
+    {
+        const int probe = 32;
+        var bytes = new byte[data.Length];
+        if (!Convert.TryFromBase64String(data, bytes, out var length) && !Convert.TryFromBase64String(data.TrimEnd('=')[..(data.TrimEnd('=').Length / 4 * 4)], bytes, out length))
+        {
+            return null;
+        }
 
-    /// <summary>A comment, or the marks around a text that is taken as it is.</summary>
-    [GeneratedRegex(@"<!--(?>[^-]+|-(?!->))*-->|<!\[CDATA\[|\]\]>", RegexOptions.CultureInvariant)]
-    private static partial Regex Remark();
+        (byte[] Content, bool IsWhole) Read(int most) => PngText.Unpack(new DeflateStream(new MemoryStream(bytes, 0, length, writable: false), CompressionMode.Decompress), most);
+        if (!IsBeginning(Encoding.UTF8.GetString(Read(probe).Content)))
+        {
+            return null;
+        }
 
-    /// <summary>A library of shapes is a list in JSON.</summary>
-    [GeneratedRegex(@"""xml""\s{0,20}:\s{0,20}""[^""]*""", RegexOptions.CultureInvariant)]
-    private static partial Regex Shape();
+        var (content, isWhole) = Read(limit);
+        var model = Uri.UnescapeDataString(Encoding.UTF8.GetString(content));
+
+        // One that was cut off ends without an error
+        return (model, isWhole && model.AsSpan().TrimEnd().EndsWith(">"));
+    }
+
+    private static bool IsBeginning(string text) =>
+        text.AsSpan().TrimStart() is var start && (start.StartsWith("%3C", StringComparison.OrdinalIgnoreCase) || (start.Length > 1 && start[0] == '<' && (char.IsAsciiLetter(start[1]) || start[1] is '?' or '!')));
+
+    /// <summary>Null when there is something else in it than the digits of Base64 and blanks, which a browser passes over.</summary>
+    private static string? WithoutBlanks(ReadOnlySpan<char> piece)
+    {
+        var trimmed = piece.Trim();
+        if (!trimmed.ContainsAnyExcept(Digits))
+        {
+            return trimmed.ToString();
+        }
+
+        var data = new StringBuilder(trimmed.Length);
+        foreach (var sign in trimmed)
+        {
+            if (Digits.Contains(sign))
+            {
+                data.Append(sign);
+            }
+            else if (!char.IsWhiteSpace(sign))
+            {
+                return null;
+            }
+        }
+
+        return data.ToString();
+    }
+
+    /// <summary>Without comments, instructions, and the marks around a text that is taken as it is.</summary>
+    private static string WithoutRemarks(string file)
+    {
+        if (!file.Contains("<!", StringComparison.Ordinal) && !file.Contains("<?", StringComparison.Ordinal))
+        {
+            return file;
+        }
+
+        var result = new StringBuilder(file.Length);
+        var (canBeComment, canBeInstruction) = (true, true);
+        var kept = 0;
+        for (var at = 0; at < file.Length && file.IndexOf('<', at) is var found and >= 0;)
+        {
+            var rest = file.AsSpan(found);
+            var (end, close) = canBeComment && rest.StartsWith("<!--") ? (file.IndexOf("-->", found + 4, StringComparison.Ordinal), 3)
+                : canBeInstruction && rest.StartsWith("<?") ? (file.IndexOf("?>", found + 2, StringComparison.Ordinal), 2) : (-2, 0);
+
+            // When one is not closed, no later one is
+            canBeComment &= end != -1 || close != 3;
+            canBeInstruction &= end != -1 || close != 2;
+            if (end < 0)
+            {
+                at = found + 1;
+                continue;
+            }
+
+            result.Append(file, kept, found - kept);
+            (at, kept) = (end + close, end + close);
+        }
+
+        return result.Append(file, kept, file.Length - kept).Replace("<![CDATA[", string.Empty).Replace("]]>", string.Empty).ToString();
+    }
 }

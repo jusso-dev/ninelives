@@ -142,7 +142,7 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // In an attribute of a page or in XML, the sign that ends an address is written with a name, and so is one in its query
-        var refanged = QuotationMark().Replace(Refang(rawText).Replace("&amp;", "&", StringComparison.Ordinal), "\"");
+        var refanged = QuotationMark().Replace(Ampersand().Replace(Refang(rawText), "&"), "\"");
         if (isMessage)
         {
             // "www." is a sign of a link for every program, and a path behind the name for some of them
@@ -271,6 +271,19 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // Addresses that are a part of another one, to which it redirects its visitors
+        // A text can be nothing but addresses that lead to each other
+        const int maxPassedOn = 2;
+        var (behind, count) = (0, 0);
+        foreach (var match in Each(PassedOnAddress(), refanged))
+        {
+            count = refanged.AsSpan(behind, match.Index - behind).IndexOfAny(" \t\r\n<>\"'`") < 0 && behind > 0 ? count + 1 : 1;
+            behind = match.Index + match.Length;
+            if (count <= maxPassedOn)
+            {
+                AddUrl(TrimTrailingUrlPunctuation(match.Value), MaxLayers - 1);
+            }
+        }
+
         foreach (var match in Each(EncodedUrlRegex(), refanged))
         {
             var plain = match.Value;
@@ -468,6 +481,14 @@ public sealed partial class IocExtractor : IIocExtractor
     /// <summary>A name with at least one dot in brackets.</summary>
     [GeneratedRegex(@"(?<![\w\-@./\])}])(?=[\w\-.]{0,253}[\[({])[A-Za-z0-9](?:[A-Za-z0-9\-]{0,62}(?:\.|[\[({](?:\.|dot)[\])}])){1,20}[A-Za-z]{2,24}(?![\w\-@])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DefangedDomainRegex();
+
+    /// <summary>Also when it was written like this twice.</summary>
+    [GeneratedRegex(@"&(?:(?:amp|#38|#x26);)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Ampersand();
+
+    /// <summary>An address that another one passes its visitor on to, without the signs of an address being encoded.</summary>
+    [GeneratedRegex(@"(?<=[&=])https?://[^\s<>""'`&]{4,2000}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PassedOnAddress();
 
     [GeneratedRegex(@"&(?:quot|apos|lt|gt|#34|#39|#x22|#x27);", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex QuotationMark();
