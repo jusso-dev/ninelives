@@ -199,6 +199,23 @@ public sealed class SentinelIntegrationTests
         Assert.Contains("No matches for the indicators that were searched.", Comment([]));
     }
 
+    /// <summary>Whoever reads the incident does not see the console, and "unknown" without a reason reads as an all-clear.</summary>
+    [Fact]
+    public void Comment_SaysWhyAndWhatWasNotChecked()
+    {
+        const string email = "Authentication-Results: mx.contoso.com; dmarc=pass header.from=paypal.com\r\nFrom: service@paypal.com\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\n\r\nYour subscription was renewed and $399.99 will be charged. If you did not authorize this, call us at +1 (555) 010-0199.";
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]);
+        var unknown = MaliciousCase() with { Verdict = ThreatVerdict.Unknown, RiskScore = 0, ArtifactAnalyses = [analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email))], PhishingInspections = [] };
+        var forged = unknown with { ArtifactAnalyses = [analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email.Replace("dmarc=pass", "dmarc=fail", StringComparison.Ordinal)))] };
+
+        var comment = SentinelSoarClient.BuildIncidentCommentMarkdown(unknown, "https://soar.contoso.net");
+
+        Assert.Contains("#### Not Checked", comment, StringComparison.Ordinal);
+        Assert.Contains("also sends what its customers write", comment, StringComparison.Ordinal);
+        Assert.True(comment.IndexOf("#### Not Checked", StringComparison.Ordinal) < 1500, comment);
+        Assert.Contains("- **High**: The sender's domain failed authentication.", SentinelSoarClient.BuildIncidentCommentMarkdown(forged, null), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Comment_StaysBelowTheSentinelLimit()
     {

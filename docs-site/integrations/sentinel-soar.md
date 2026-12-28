@@ -3,7 +3,7 @@
 NineLives integrates bidirectionally with **Microsoft Sentinel**:
 
 1. **Inbound SOAR Automation**: Azure Logic App playbooks invoke `POST /api/v1/sentinel/incidents/ingest` with a scoped API key to triage phishing URLs, enrich IoCs via Cyberbro, and optionally provision disposable Kasm Workspaces CE detonation chambers.
-2. **Outbound Sentinel Write-Back**: NineLives posts sanitised Markdown triage summaries as **Sentinel Incident Comments** (`TM-06`) and uploads confirmed malicious/suspicious IoCs as **STIX 2.1 Threat Intelligence Indicators**.
+2. **Outbound Sentinel Write-Back**: NineLives posts sanitised Markdown triage summaries as **Sentinel Incident Comments** (`TM-06`), with the reasons for the verdict and what could not be checked, and uploads confirmed malicious/suspicious IoCs as **STIX 2.1 Threat Intelligence Indicators**.
 3. **Tamper-Evident Audit Streaming**: NineLives ships its SHA-256 hash-chained audit ledger (including `chamber.quarantine`, `chamber.quarantine.released`, and `chamber.burn`) into the custom Log Analytics table **`NineLivesAudit_CL`** via an **Azure Monitor Data Collection Rule (DCR)**.
 
 ## 1. Before you start

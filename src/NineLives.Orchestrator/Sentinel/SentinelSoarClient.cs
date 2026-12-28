@@ -461,6 +461,9 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine();
         }
 
+        // Before the lists, because the comment is cut at its end, and "unknown" without a reason reads as an all-clear
+        WriteExplanation(sb, CaseExplainer.Explain(investigationCase, DateTimeOffset.UtcNow));
+
         // Defanged IoCs
         if (investigationCase.ExtractedIocs.Count > 0)
         {
@@ -660,6 +663,35 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         sb.AppendLine($"🔗 **NineLives Case:** [{investigationCase.CaseId}]({portalBase}/cases/{Uri.EscapeDataString(investigationCase.CaseId)})");
 
         return sb.ToString();
+    }
+
+    private static void WriteExplanation(StringBuilder comment, CaseExplanation explanation)
+    {
+        const int most = 6;
+        const int maxText = 600;
+        void List(string title, IReadOnlyList<string> lines)
+        {
+            if (lines.Count == 0)
+            {
+                return;
+            }
+
+            comment.AppendLine($"#### {title}");
+            foreach (var line in lines.Take(most))
+            {
+                comment.AppendLine($"- {line}");
+            }
+
+            if (lines.Count > most)
+            {
+                comment.AppendLine($"- _...and {lines.Count - most} more in the case_");
+            }
+
+            comment.AppendLine();
+        }
+
+        List("Why", [.. explanation.Reasons.Select(r => $"**{SanitizeMarkdownCell(r.Severity)}**: {SanitizeMarkdownCell(r.Text, maxText)}")]);
+        List("Not Checked", [.. explanation.NotChecked.Select(gap => SanitizeMarkdownCell(gap, maxText))]);
     }
 
     /// <summary>The sender of an email decides how long its name is. The address is at the end, so a long text is cut in the middle.</summary>
