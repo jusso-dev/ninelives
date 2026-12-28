@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using NineLives.Core.Models;
 
@@ -18,6 +19,7 @@ internal static partial class Lures
     /// <param name="isFromUs">The sender belongs to the organisation, as the receiving server has found out.</param>
     public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs, string? seen = null)
     {
+        var email = text;
         var readings = ReadingsOf(text, seen);
         text = readings[0];
         var targets = links.Concat(AddressInText().Matches(text).Select(m => m.Value)).Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
@@ -46,7 +48,7 @@ internal static partial class Lures
         Match? FindMoney(string reading) => WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(reading) is { Success: true } cards && CodesOfCards().IsMatch(reading) ? cards
             : NewBankDetails().Match(reading) is { Success: true } details && NamesBankAccount(reading) ? details
             : NewPayroll().Match(reading) is { Success: true } payroll ? payroll : null;
-        if (!isFromUs && readings.Select(FindMoney).FirstOrDefault(found => found is not null) is { } money)
+        if (!isFromUs && ReadingsOf(email, seen, joinsLines: false).Select(FindMoney).FirstOrDefault(found => found is not null) is { } money)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-014", "Email_Asks_For_Money", "High",
@@ -58,21 +60,51 @@ internal static partial class Lures
     /// A text as a person reads it, who does not see where its lines end in the file, which letters only look like others, and
     /// what is hidden. Each of these can be wrong as well, so all of them are searched. The first is the text as it is.
     /// </summary>
-    private static List<string> ReadingsOf(string text, string? seen)
+    /// <param name="joinsLines">Not for rules that go by things on one line: the lines can also be those of a list.</param>
+    private static List<string> ReadingsOf(string text, string? seen, bool joinsLines = true)
     {
         var readings = new List<string>();
         foreach (var source in new[] { text, seen }.OfType<string>().SelectMany(source => new[] { source, ReadableText.Composed(source) }).Distinct(StringComparer.Ordinal))
         {
-            var plain = ReadableText.Unwrapped(ReadableText.Of(source[..Math.Min(source.Length, MaxText)]));
-            var joined = SpacedDigits().Replace(ShortLine().Replace(plain, " "), digits => digits.Value.Replace(" ", string.Empty, StringComparison.Ordinal));
-            readings.AddRange(new[] { plain, joined }.Where(reading => !readings.Contains(reading)));
-            if (MixedAlphabets().IsMatch(joined))
+            var plain = SpacedDigits().Replace(ReadableText.Unwrapped(ReadableText.Of(source[..Math.Min(source.Length, MaxText)])), digits => digits.Value.Replace(" ", string.Empty, StringComparison.Ordinal));
+            foreach (var reading in joinsLines ? new[] { plain, ShortLine().Replace(plain, " ") } : [plain])
             {
-                readings.Add(string.Concat(joined.Select(ch => ch > 0x7F && char.IsLetter(ch) ? BrandImpersonation.ReadLetters(ch.ToString()) : ch.ToString())));
+                readings.AddRange(new[] { reading, WithLatinLetters(reading) }.Where(r => !readings.Contains(r)));
             }
         }
 
         return readings;
+    }
+
+    /// <summary>With ordinary letters for those of other alphabets that look like them. Accents stay, because many languages have them.</summary>
+    private static string WithLatinLetters(string text)
+    {
+        const char lastLatin = '\u024F';
+        if (!text.AsSpan().ContainsAnyExceptInRange('\0', lastLatin))
+        {
+            return text;
+        }
+
+        var known = new Dictionary<char, string>();
+        var result = new StringBuilder(text.Length);
+        foreach (var letter in text)
+        {
+            if (letter <= lastLatin || letter is >= '\u1E00' and <= '\u1EFF' || !char.IsLetter(letter))
+            {
+                result.Append(letter);
+                continue;
+            }
+
+            if (!known.TryGetValue(letter, out var plain))
+            {
+                plain = BrandImpersonation.ReadLetters(letter.ToString());
+                known[letter] = plain = char.IsUpper(letter) ? plain.ToUpperInvariant() : plain;
+            }
+
+            result.Append(plain);
+        }
+
+        return result.ToString();
     }
 
     /// <summary>The end of a line, or of a cell, in the middle of a sentence.</summary>
@@ -83,19 +115,56 @@ internal static partial class Lures
     [GeneratedRegex(@"(?<!\d|\d[.,])(?:\d ){9,14}\d(?!\d|[.,]\d)", RegexOptions.CultureInvariant)]
     private static partial Regex SpacedDigits();
 
-    /// <summary>A Greek or Cyrillic letter in one word with a Latin one.</summary>
-    [GeneratedRegex(@"[A-Za-z][\u0370-\u03FF\u0400-\u052F]|[\u0370-\u03FF\u0400-\u052F][A-Za-z]", RegexOptions.CultureInvariant)]
-    private static partial Regex MixedAlphabets();
+    /// <summary>In front of a number that only a link has.</summary>
+    [GeneratedRegex(@"\b(?:call|contact|phone|dial|anrufen|rufen Sie|appele[rz]|ll[a\u00E1]m(?:e|enos|ar)|chiam(?:i|ate|are)|bel(?:len)?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CallWord();
 
     /// <summary>
     /// Why an email that announces a payment and wants a call says nothing about itself, or null. Its sender can be genuine:
     /// services for invoices, contracts and appointments send whatever their customers write into a note.
     /// </summary>
-    public static string? DescribeCall(string text, string senderDomain, string? seen = null)
+    public static string? DescribeCall(string text, string senderDomain, string? seen = null) => DescribeCall(ReadingsOf(text, seen), senderDomain);
+
+    private static string? DescribeCall(List<string> readings, string senderDomain)
     {
         var isPlatform = WellKnownDomains.IsUsedByMany(senderDomain);
-        return WellKnownDomains.IsMailbox(senderDomain) || ReadingsOf(text, seen).Select(reading => FindCallAboutPayment(reading, call => StopsPayment(reading, call, isPlatform))).FirstOrDefault(found => found is not null) is not { } call ? null
+        return WellKnownDomains.IsMailbox(senderDomain) || readings.Select(reading => FindCallAboutPayment(reading, call => StopsPayment(reading, call, isPlatform))).FirstOrDefault(found => found is not null) is not { } call ? null
             : $"The email announces a payment ({call.Amount}) and gives a telephone number to stop it ({call.Number}). {(isPlatform ? $"'{senderDomain}' also sends what its customers write, for example in the note of an invoice" : "Nothing in it shows whose number that is")}, so the one of a fraudster {AnalysisGap.Marker}. Call the company under a number from its own site.";
+    }
+
+    /// <summary>
+    /// Requests in an attached or uploaded file, which are the same as in an email. Without a sender, nothing says whether they
+    /// are meant well: a supplier can really have another bank account, and a manual can explain how to sign in on a device.
+    /// </summary>
+    /// <param name="links">Where the links in the file lead, also those that are not in the text.</param>
+    /// <param name="number">The telephone number that a link in the file dials, when the text need not name it.</param>
+    public static IEnumerable<(string Kind, string Description)> InFile(string text, IReadOnlyCollection<string> links, string? number)
+    {
+        var readings = ReadingsOf(text, null);
+        if ((DescribeCall(readings, string.Empty) ?? (number is null ? null : DescribeCall([.. readings.Select(reading => CallWord().Replace(reading, word => $"{word.Value} {number}"))], string.Empty))) is { } call)
+        {
+            yield return ("call", call.Replace("The email", "The file", StringComparison.Ordinal));
+        }
+
+        if (readings.Exists(HasNewBankAccount))
+        {
+            yield return ("account", $"The file has a bank account in it and says that one is new or has changed, so a fraud {AnalysisGap.Marker}. Call the sender under a number that you already have.");
+        }
+
+        var pages = string.Join('\n', links.Where(IsOfInterest));
+        if (readings.Select(reading => FindDeviceCode($"{reading}\n{pages}", reading)).FirstOrDefault(found => found is not null) is { } page)
+        {
+            yield return ("device", $"The file leads to the page of a provider where a code signs in another device ({page}), so an attempt to get into an account {AnalysisGap.Marker}. Nobody should enter a code there that somebody else has sent.");
+        }
+    }
+
+    /// <summary>A contract has both on some of its pages, so in a long text, they have to be near each other.</summary>
+    private static bool HasNewBankAccount(string text)
+    {
+        const int near = 1_500;
+        const int most = 20;
+        return NewBankDetails().Matches(text).Take(most).Concat(OtherBankAccount().Matches(text).Take(most))
+            .Any(found => NamesBankAccount(text[Math.Max(0, found.Index - near)..Math.Min(text.Length, found.Index + found.Length + near)]));
     }
 
     /// <param name="isMeant">Whether this number is the one to call because of the payment.</param>
@@ -221,7 +290,7 @@ internal static partial class Lures
     private static partial Regex NewPayroll();
 
     /// <summary>In other words than those of the rule, also in other languages. Banks write about the new account of the reader.</summary>
-    public static bool NamesNewBankAccount(string text) => OtherBankAccount().IsMatch(text) && NamesBankAccount(text);
+    public static bool NamesNewBankAccount(string text, string? seen) => ReadingsOf(text, seen).Exists(reading => OtherBankAccount().IsMatch(reading) && NamesBankAccount(reading));
 
     [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60})(?:(?<!\byour )\b(?:new|changed|updated) bank(?:ing)? (?:details|account number)\b|\bbank(?:ing)? details have changed\b|\bchange (?:to|of|in) our bank\b|\bfuture payments? to this account\b|\b(?:our|my) (?:new|changed|updated|different) (?:account (?:number|details)|iban)\b|\b(?:our|my) (?:bank(?:ing)? (?:accounts?|details?|data|information)|account (?:number|details)|iban)\b[^.!?\n]{0,20}\b(?:has|have|is|are)\s{1,3}(?:now |been |recently ){0,2}(?:changed|new|updated|different|no longer)\b|\bbank with (?:another|a new|a different)\b)|" +
         @"\b(?:pay|transfer|remit)\b[^.!?\n]{0,80}\b(?:from now on|in future|going forward|with immediate effect|effective immediately)\b|\b(?:from now on|effective immediately|with immediate effect)\b[^.!?\n]{0,40}\b(?:pay|transfer|remit)\b|" +

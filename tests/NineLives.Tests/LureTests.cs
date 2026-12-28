@@ -245,6 +245,11 @@ public sealed class LureTests
     [InlineData("If you did not authorize this, call 1 8 0 8 5 5 5 0 1 4 2.")]
     [InlineData("If you did not authorize this, <a href='tel:+18085550142'>call us</a>.")]
     [InlineData("Si vous n'avez pas autorise\u0301 ce paiement, appelez le +33 1 55 50 12 34.")]
+    [InlineData("If you did not auth\u0585rize this, \u0441\u0430\u04CF\u04CF +1 (808) 555-0142.")]
+    [InlineData("Si vous n'avez pas autoris\u00E9 ce paiement, \u0430ppelez le +33 1 55 50 12 34.")]
+    [InlineData("<style>.a{color:red} @media (max-width:600px){.y{display:none}} p span.x, .z {display:none}</style>If you did not author<span class='b x'>xq</span>ize <b class=y>this</b>, call +1 (808) 555-0142.")]
+    [InlineData("<style>.x{font-size:0} #y{display:none}</style>If you did not author<span class=x>xq</span>ize this, <i id=y>on Monday, </i>call +1 (808) 555-0142.")]
+    [InlineData("If you did not authorize this, <a href='tel:%2B%31%38%30%38%35%35%35%30%31%34%32'>call us")]
     [InlineData("<pre>If you did not\r\nauthorize this, call\r\n+1 (808) 555-0142.</pre>")]
     public void CallAboutAPaymentInOtherSpellings_IsNotCleared(string call)
     {
@@ -254,6 +259,17 @@ public sealed class LureTests
 
         Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
         Assert.Contains(result.Findings, f => f.Contains("announces a payment (399,99 $)", StringComparison.Ordinal));
+    }
+
+    /// <summary>What stands on lines of its own in a list is no request.</summary>
+    [Fact]
+    public void ListOfThingsForAParty_IsNoRequest()
+    {
+        const string text = "For the party we need\nballoons\nnapkins\ngift cards for the teachers\n\nPlease send me the photos from last year.";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.ASCII.GetBytes($"From: tom@gmail.com\r\nTo: bo@contoso.com\r\nSubject: Party\r\n\r\n{text}\r\n"));
+
+        Assert.Equal(ThreatVerdict.Benign, result.Verdict);
     }
 
     /// <summary>Headings are no sentence, so what one asks for is not what the next one names.</summary>
@@ -270,6 +286,7 @@ public sealed class LureTests
     [Theory]
     [InlineData("Your subscription was renewed and $399.99 will be charged. If you did not authorize this\\, call us at +1 (555) 010-0199.", ThreatVerdict.Unknown)]
     [InlineData("We talk about the plan for Tuesday. Call +1 (555) 010-0199 to join.", ThreatVerdict.Benign)]
+    [InlineData("Before the call\\, open https://microsoft.com/devicelogin and enter the code F7QKX2M9P.", ThreatVerdict.Unknown)]
     public void NumberInAnInvitation_IsNotCleared(string description, ThreatVerdict verdict)
     {
         var invitation = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nSUMMARY:Payment\r\nDTSTART:20261228T090000Z\r\nDESCRIPTION:{description}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

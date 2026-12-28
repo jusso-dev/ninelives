@@ -222,9 +222,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             office = office with { Gap = $"The invitation asks its reader to run something or names a command that is ready to run, so what it does {AnalysisGap.Marker}." };
         }
 
-        if (invitation.Shown is not null && office.Gap is null && steps.Run(() => Lures.DescribeCall(invitation.Shown, string.Empty), null) is { } call)
+        if (invitation.Shown is not null && office.Gap is null && steps.Run(() => FindRequests(invitation.Shown, string.Empty, []), []) is [{ } wish, ..])
         {
-            office = office with { Gap = call.Replace("The email", "The invitation", StringComparison.Ordinal) };
+            office = office with { Gap = wish.Replace("The file", "The invitation", StringComparison.Ordinal) };
         }
 
         if (office.Text is not null)
@@ -279,7 +279,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
             : detectedType is OfficeXmlType or RtfType ? office.Text ?? carvedText : isInstaller ? string.Empty : detectedType == "Plain Text" ? DecodeText(content)
             : detectedType == OleType ? steps.Run(() => $"{ShownIn(content)}\n{string.Join('\n', office.Texts.Select(t => ShownIn(t)))}\n{office.CellText}", carvedText) : string.Empty;
-        var callInFile = steps.Run(() => FindCall(shownText) ?? (isPage ? FindCall(HtmlReader.ReadShown(pageText, MaxBytesToCarve, withNumbers: true)) : null), null)?.Replace("The email", "The file", StringComparison.Ordinal);
 
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
             : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), [])
@@ -356,6 +355,16 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
+        var addresses = carvedIocs.Where(ioc => ioc.Type == IocType.Url).Select(ioc => ioc.Value).ToList();
+        var number = isPage ? null : new[] { archive.ExternalTargets, pdf.Text, rawText, office.Listing }.Select(text => NumberInLink().Match(text)).FirstOrDefault(m => m.Success)?.Groups["number"].Value is { } dialled ? Uri.UnescapeDataString(dialled) : null;
+        var requests = steps.Run(() => FindRequests(shownText, isPage ? pageText : string.Empty, addresses, number), []);
+
+        // For a page, a rule of its own looks at these
+        if (!isPage && addresses.Select(Lures.FindAccessRequest).FirstOrDefault(found => found is not null) is { } access)
+        {
+            requests.Add($"A link in the file gives an application access to the account of whoever agrees ({access}), so an attempt to read emails or files {AnalysisGap.Marker}. The access stays when the password is changed.");
+        }
+
         var hasMoreIndicators = IndicatorLimits.IsReached(carvedIocs) || carvedIocs.Count > budget.IndicatorsLeft;
         if (carvedIocs.Count > budget.IndicatorsLeft)
         {
@@ -451,7 +460,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         var notes = picture?.IsComplete == false || diagram?.IsComplete == false ? $"Compressed notes or a diagram in the file could not be read completely, so something in it {AnalysisGap.Marker}." : null;
-        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, notes, callInFile, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
+        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, notes, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
+        findings.AddRange(requests);
         if (budget.OwnDomains.Count == 0 && linked.Count > 0)
         {
             findings.Add($"A link opens a file on another computer ('{ArchiveInspector.Printable(linked[0])}'), so what that is {AnalysisGap.Marker}.");
@@ -654,20 +664,20 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
     }
 
-    /// <summary>In a file, there can be a lot of text in front of it.</summary>
-    private static string? FindCall(string text)
+    /// <summary>A link that dials.</summary>
+    [GeneratedRegex(@"\btel:(?<number>[+\d(][\d\-. ()%]{6,60})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NumberInLink();
+
+    /// <summary>In a file, there can be a lot of text in front of a request.</summary>
+    /// <param name="page">The same as a page of a browser, or empty.</param>
+    private static List<string> FindRequests(string text, string page, IReadOnlyCollection<string> links, string? number = null)
     {
         const int most = 20;
         const int overlap = 5_000;
-        for (var (at, i) = (0, 0); at < text.Length && i < most; at += Lures.MaxText - overlap, i++)
-        {
-            if (Lures.DescribeCall(text[at..Math.Min(text.Length, at + Lures.MaxText)], string.Empty) is { } call)
-            {
-                return call;
-            }
-        }
-
-        return null;
+        const int step = Lures.MaxText - overlap;
+        var shown = page.Length > 0 ? HtmlReader.ReadShown(page, MaxBytesToCarve, forRules: true) : string.Empty;
+        return new[] { text, shown }.SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
+            .SelectMany(part => Lures.InFile(part, links, number)).DistinctBy(request => request.Kind).Select(request => request.Description).ToList();
     }
 
     private static IEnumerable<string> ListedAddresses(string listing, string label) =>
@@ -1463,25 +1473,25 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Add((char)(content[i] | (content[i + 1] << 8)), isWide: true);
         }
 
-        Close();
+        Close(isWide: true);
         for (var i = 1; i + 1 < content.Length; i += 2)
         {
             Add((char)(content[i] | (content[i + 1] << 8)), isWide: true);
         }
 
-        Close();
+        Close(isWide: true);
         foreach (var value in content)
         {
             Add((char)value, isWide: false);
         }
 
-        Close();
+        Close(isWide: false);
         return shown.ToString();
 
         void Add(char letter, bool isWide)
         {
             // Word has signs of its own for the end of a cell, a line break, and the parts of a link
-            if (letter is >= ' ' and <= '~' or >= '\u00A0' and <= '\u024F' or >= '\u2010' and <= '\u2044' or >= '\u20A0' and <= '\u20BF' || (!isWide && letter >= 0x80))
+            if (letter is >= ' ' and <= '~' || (letter >= 0x80 && (!isWide || IsForPeople(letter))))
             {
                 run.Append(letter);
             }
@@ -1491,22 +1501,25 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             }
             else
             {
-                Close();
+                Close(isWide);
             }
         }
 
         // Other data seldom has many letters of ASCII in a row
-        void Close()
+        void Close(bool isWide)
         {
             if (run.Length >= minimumLength)
             {
                 var text = run.ToString();
-                shown.Append(text.Count(char.IsAscii) >= text.Length / 4 * 3 ? text : string.Empty).Append('\n');
+                shown.Append(isWide || text.Count(char.IsAscii) >= text.Length / 4 * 3 ? text : string.Empty).Append('\n');
             }
 
             run.Clear();
         }
     }
+
+    /// <summary>European alphabets, accents, and whatever else a sentence can have. Two letters of ASCII make a Chinese one.</summary>
+    private static bool IsForPeople(char letter) => letter is >= '\u00A0' and <= '\u058F' or >= '\u13A0' and <= '\u13FF' or >= '\u1C80' and <= '\u20CF' or >= '\u2100' and <= '\u214F' or >= '\u2460' and <= '\u24FF' or >= '\uD800' and <= '\uDFFF' or '\uFEFF' or >= '\uFF00' and <= '\uFFEF';
 
     private static bool IsCompiled(string type) => type.EndsWith("Executable", StringComparison.Ordinal) || type.EndsWith("(MZ/PE)", StringComparison.Ordinal) || type == "Java Class File";
 

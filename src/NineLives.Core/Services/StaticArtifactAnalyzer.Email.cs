@@ -129,7 +129,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         // The texts of the links are behind the others there, and here, they are where they stand
-        var inOrder = email.Html.Length > 0 ? $"{email.Subject}\n{steps.Run(() => HtmlReader.ReadShown(email.Html, Lures.MaxText, withNumbers: true), string.Empty)}" : null;
+        var inOrder = email.Html.Length > 0 ? $"{email.Subject}\n{steps.Run(() => HtmlReader.ReadShown(email.Html, Lures.MaxText, forRules: true), string.Empty)}" : null;
         matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs, inOrder).ToList(), []));
         if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address), inOrder), null) is { } call)
         {
@@ -155,7 +155,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email asks its reader to open the window for commands or to paste something into it, as attackers do. What is to be run was not recognised, so something {AnalysisGap.Marker}.");
         }
 
-        if (!isFromUs && matches.TrueForAll(m => m.RuleId != "NL-MAIL-014") && steps.Run(() => Lures.NamesNewBankAccount(words), true))
+        if (!isFromUs && matches.TrueForAll(m => m.RuleId != "NL-MAIL-014") && steps.Run(() => Lures.NamesNewBankAccount(words, inOrder), true))
         {
             findings.Add($"The email has a bank account in it and says that one is new or has changed, so a fraud {AnalysisGap.Marker}. Call the sender under a number that you already have.");
         }

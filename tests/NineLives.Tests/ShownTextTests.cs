@@ -67,6 +67,37 @@ public sealed class ShownTextTests
         Assert.Equal((ThreatVerdict.Benign, false), (bill.Verdict, NamesCall(bill)));
     }
 
+    private const string Access = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=11111111-2222-3333-4444-555555555555&amp;response_type=code&amp;scope=Mail.Read&amp;redirect_uri=https%3A%2F%2Fapp.example.net";
+
+    /// <summary>What makes an email suspicious must not get an all-clear because it is in an attached letter.</summary>
+    [Theory]
+    [InlineData("Our bank details have changed.", "BSB 062-000, account number 1234 5678", "says that one is new")]
+    [InlineData("Unsere Bankverbindung hat sich ge&#228;ndert.", "IBAN: DE89 3704 0044 0532 0130 00", "says that one is new")]
+    [InlineData("The plan is ready.", "Open https://microsoft.com/devicelogin and enter the code F7QKX2M9P.", "signs in another device")]
+    [InlineData("The plan is ready.", $"Agree here: {Access}", "gives an application access")]
+    [InlineData("Our bank details have not changed.", "BSB 062-000, account number 1234 5678", null)]
+    [InlineData("Invoice 4711 is due on 15 January.", "BSB 062-000, account number 1234 5678", null)]
+    [InlineData("The new bank details are in the annex.", "Please ask us.", null)]
+    public void RequestInAnAttachedLetter_IsNoAllClear(string first, string second, string? reason)
+    {
+        var letter = Analyze("a.docx", File("docx", [first, second]));
+        var email = Analyze("a.eml", Encoding.ASCII.GetBytes($"From: Garden <a@garden.example>\r\nTo: tom@contoso.com\r\nSubject: Letter\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nPlease see the letter.\r\n" +
+            $"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"a.docx\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{Convert.ToBase64String(File("docx", [first, second]))}\r\n--b--\r\n"));
+
+        Assert.Equal(reason is null ? ThreatVerdict.Benign : ThreatVerdict.Unknown, letter.Verdict);
+        Assert.Equal(letter.Verdict, email.Verdict);
+        Assert.Equal(reason is not null, letter.Findings.Any(f => f.Contains(reason ?? "may have been missed", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A long contract has a bank account on one page, and says on another that something can change.</summary>
+    [Fact]
+    public void BankAccountFarFromTheWords_IsNoRequest()
+    {
+        var pages = Enumerable.Repeat("The garden is open from March to October.", 100);
+
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.docx", File("docx", ["Our bank details have changed.", .. pages, "BSB 062-000, account number 1234 5678"])).Verdict);
+    }
+
     private const string Curly = "If you didn\u2019t authorize this, call +1 (808) 555-0142 to cancel the payment.";
 
     /// <summary>Letters outside of ASCII, in each way that a file has them.</summary>
@@ -76,12 +107,14 @@ public sealed class ShownTextTests
     [InlineData("a.txt", "utf-16")]
     [InlineData("a.doc", "utf-16")]
     [InlineData("a.doc", "windows-1252")]
-    public void CallWithATypographicApostrophe_IsFound(string name, string charset)
+    [InlineData("a.doc", "utf-16", "\u043E")]
+    [InlineData("a.doc", "utf-16", "\u200Bo\u200B")]
+    public void CallWithATypographicApostrophe_IsFound(string name, string charset, string letter = "o")
     {
         byte[] Bytes(string text) => (charset == "utf-8" ? Encoding.UTF8 : charset == "utf-16" ? Encoding.Unicode : CodePagesEncodingProvider.Instance.GetEncoding(charset)!).GetBytes(text);
         var isWord = name == "a.doc";
         byte[] start = isWord ? [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, .. new byte[1_000]] : charset == "utf-16" ? [0xFF, 0xFE] : [];
-        var (lure, bill) = ($"{Charge}\r{Curly}\r", $"{Due}\r{Question}\r");
+        var (lure, bill) = ($"{Charge}\r{Curly.Replace("autho", $"auth{letter}", StringComparison.Ordinal)}\r", $"{Due}\r{Question}\r");
 
         Assert.True(NamesCall(Analyze(name, [.. start, .. Bytes(isWord ? lure : lure.Replace("\r", "\r\n", StringComparison.Ordinal))])));
         Assert.False(NamesCall(Analyze(name, [.. start, .. Bytes(bill)])));
@@ -99,6 +132,19 @@ public sealed class ShownTextTests
 
         Assert.True(NamesCall(Analyze("a.html", Encoding.ASCII.GetBytes(page))));
         Assert.True(NamesCall(Analyze("a.eml", Encoding.ASCII.GetBytes($"From: Garden <billing@garden.example>\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{page}"))));
+    }
+
+    /// <summary>A document can say "call us", and have the number only in the link.</summary>
+    [Fact]
+    public void NumberInALinkOfADocument_IsFound()
+    {
+        const string call = "If you did not authorize this, call us to cancel the payment.";
+        var pdf = Pdf($"BT /F1 12 Tf 50 700 Td ({Charge}) Tj 0 -14 Td ({call}) Tj ET", "8 0 obj << /Type /Annot /A << /S /URI /URI (tel:+18085550142) >> >> endobj");
+        var word = Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", $"<w:document xmlns:w='w'><w:p><w:r><w:t>{Charge}</w:t></w:r></w:p><w:p><w:r><w:t>{call}</w:t></w:r></w:p></w:document>"),
+            ("word/_rels/document.xml.rels", "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='a' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='tel:+18085550142' TargetMode='External'/></Relationships>"));
+
+        Assert.True(NamesCall(Analyze("a.pdf", pdf)));
+        Assert.True(NamesCall(Analyze("a.docx", word)));
     }
 
     /// <summary>Whoever puts a book in front of the request must not get an all-clear.</summary>
@@ -328,6 +374,41 @@ public sealed class ShownTextTests
         var rest = $"8 0 obj {Font("New")} endobj\n9 0 obj {Font("Old")} endobj\n{Stream(4, "BT /F1 12 Tf <010203> Tj ET")}";
 
         Assert.Equal(expected, ShownIn(isBehind ? pack + changed + rest : changed + pack + rest).Trim());
+    }
+
+    /// <summary>Objects cannot be packed twice, and the number in front of these has two blanks behind it.</summary>
+    [Fact]
+    public void PackThatNamesItself_IsReadOnce()
+    {
+        var pack = Stream(10, "10 0 << /ObjStm 1 >>", "/Type /ObjStm /N 1 /First 5").Replace("10 0 obj", "10  0 obj", StringComparison.Ordinal);
+
+        Assert.Equal("One", ShownIn(pack, "3 0 obj << /Type /Page /Contents 4 0 R >> endobj\n", Stream(4, "BT /F1 12 Tf 50 700 Td (One) Tj ET")).Trim());
+    }
+
+    /// <summary>A bracket in a name does not begin anything, and neither does one in a comment.</summary>
+    [Theory]
+    [InlineData("/A#28 1", false)]
+    [InlineData("/A#28 1", true)]
+    [InlineData("% (\n", true)]
+    public void BracketInAName_HidesNothing(string trick, bool isPacked)
+    {
+        var page = $"<< /Type /Page {trick} /Contents 4 0 R /Resources << /Font << /F1 8 0 R >> >> >>";
+        var shown = ShownIn(isPacked ? Stream(10, $"3 0 {page}", "/Type /ObjStm /N 1 /First 4") : $"3 0 obj {page} endobj\n",
+            "8 0 obj << /Type /Font /Encoding << /Differences [97 /O /n /e] >> >> endobj\n", Stream(4, "BT /F1 12 Tf (abc) Tj ET"));
+
+        Assert.Equal("One", shown.Trim());
+    }
+
+    /// <summary>The data of a small picture has any signs in it, and is no text that is left out.</summary>
+    [Fact]
+    public void PageWithASmallPicture_IsNoGap()
+    {
+        var shown = new PdfShownText();
+        shown.Add("BT /F1 12 Tf (One) Tj ET"u8.ToArray(), 4, string.Empty);
+        shown.Add("/P /MCID 0 BDC q BI /W 4 /H 1 /BPC 8 /CS /G ID \0(\0< EI Q"u8.ToArray(), 5, string.Empty);
+
+        Assert.Equal("One", shown.Read("3 0 obj << /Type /Page /Contents [4 0 R 5 0 R] >> endobj", string.Empty).Trim());
+        Assert.True(shown.IsComplete);
     }
 
     /// <summary>The text of a note has the same name as the text of the page.</summary>

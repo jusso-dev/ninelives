@@ -366,7 +366,8 @@ internal static partial class HtmlReader
     }
 
     /// <summary>The rules on their own, also those in other rules. Without those for printers.</summary>
-    private static List<(string Selector, string Declarations)> RulesOf(string styles)
+    /// <param name="withPhones">Whether to read those that only count on a small screen.</param>
+    private static List<(string Selector, string Declarations)> RulesOf(string styles, bool withPhones = true)
     {
         const int maxDepth = 50;
         var rules = new List<(string, string)>();
@@ -394,7 +395,7 @@ internal static partial class HtmlReader
                     continue;
                 }
 
-                open.Push((piece, new StringBuilder(), (open.Count == 0 || open.Peek().IsSeen) && !ForPrinters().IsMatch(piece)));
+                open.Push((piece, new StringBuilder(), (open.Count == 0 || open.Peek().IsSeen) && !ForPrinters().IsMatch(piece) && (withPhones || !ForPhones().IsMatch(piece))));
             }
             else if (tooDeep > 0)
             {
@@ -420,6 +421,9 @@ internal static partial class HtmlReader
 
         return rules;
     }
+
+    [GeneratedRegex(@"\bmax-(?:device-)?width\s{0,5}:\s{0,5}\d{1,3}(?!\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ForPhones();
 
     /// <summary>Without comments, and without texts, in which the signs of a comment and brackets mean nothing.</summary>
     private static string WithoutTexts(string styles)

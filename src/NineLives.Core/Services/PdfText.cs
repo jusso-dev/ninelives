@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -932,7 +933,7 @@ internal static partial class PdfText
     }
 
     /// <summary>A comment is allowed between any two words, also between a key and its value.</summary>
-    private static string WithoutComments(string dictionary)
+    internal static string WithoutComments(string dictionary)
     {
         if (!dictionary.Contains('%'))
         {
@@ -963,9 +964,12 @@ internal static partial class PdfText
         return text.ToString();
     }
 
+    /// <summary>A sign that would end the name stays as it is written, because a bracket in a name does not begin anything.</summary>
     internal static string DecodeNames(string value) => !value.Contains('#')
         ? value
-        : EscapedNameCharacter().Replace(value, m => ((char)int.Parse(m.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
+        : EscapedNameCharacter().Replace(value, m => (char)int.Parse(m.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is var sign && EndsOfName.Contains(sign) ? m.Value.ToUpperInvariant() : sign.ToString());
+
+    internal static readonly SearchValues<char> EndsOfName = SearchValues.Create(" \t\r\n\0\f()<>[]{}/%");
 
     [GeneratedRegex("#([0-9A-Fa-f]{2})", RegexOptions.CultureInvariant)]
     private static partial Regex EscapedNameCharacter();

@@ -102,16 +102,36 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             return;
         }
 
-        var isWriting = stream.AsSpan().Count((byte)0) == 0 && stream.Length <= _partsLeft && _contents.Count < 2 * MaxStreams;
+        var words = WithoutPictures(stream);
+        var isWriting = words.AsSpan().Count((byte)0) == 0 && stream.Length <= _partsLeft && _contents.Count < 2 * MaxStreams;
         if (isWriting)
         {
             _partsLeft -= stream.Length;
             _contents[number.Value] = stream;
         }
-        else if (HasLetters(stream))
+        else if (HasLetters(words))
         {
             _unread.Add(number.Value);
         }
+    }
+
+    /// <summary>Small pictures can be on a page itself, and their data has any signs in it.</summary>
+    private static byte[] WithoutPictures(byte[] page)
+    {
+        if (page.AsSpan().IndexOf("BI"u8) < 0)
+        {
+            return page;
+        }
+
+        var words = new List<byte>(page.Length);
+        for (var at = 0; at < page.Length;)
+        {
+            var data = page.AsSpan(at).IndexOf("BI"u8) is var start and >= 0 && page.AsSpan(at + start).IndexOf("ID"u8) is var next and >= 0 ? at + start + next + 2 : page.Length;
+            words.AddRange(page.AsSpan(at, data - at));
+            at = data < page.Length ? EndOfPicture(page, data) : data;
+        }
+
+        return [.. words];
     }
 
     private static bool HasLetters(byte[] stream) => stream.AsSpan().IndexOfAny((byte)'(', (byte)'<') >= 0;
@@ -149,7 +169,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         for (var i = 0; i < places.Count; i++)
         {
             var end = i + 1 < places.Count ? places[i + 1].Start : stream.Length;
-            objects.Append(CultureInfo.InvariantCulture, $"\n{places[i].Number} 0 obj ").Append(Encoding.Latin1.GetString(stream, places[i].Start, end - places[i].Start)).Append(" endobj");
+            objects.Append(CultureInfo.InvariantCulture, $"\n{places[i].Number} 0 obj ").Append(PdfText.DecodeNames(PdfText.WithoutComments(Encoding.Latin1.GetString(stream, places[i].Start, end - places[i].Start)))).Append(" endobj");
         }
 
         const int none = -1;
@@ -158,7 +178,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             _packs[number ?? none] = packs = new Queue<string>();
         }
 
-        packs.Enqueue(PdfText.DecodeNames(objects.ToString()));
+        packs.Enqueue(objects.ToString());
     }
 
     /// <param name="objects">The objects of the file with their names decoded, without those from streams.</param>
@@ -174,7 +194,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         foreach (var pack in _packs.Values.SelectMany(packs => packs))
         {
             // Nothing says where they belong
-            ReadObjects(pack, isLast: false);
+            ReadObjects(pack, isLast: false, isPacked: true);
         }
 
         var result = new StringBuilder();
@@ -219,7 +239,8 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
     /// <summary>When a file was changed, the new version of an object is behind the old one.</summary>
     /// <param name="isLast">Whether these take the place of those that were read before.</param>
-    private void ReadObjects(string text, bool isLast = true)
+    /// <param name="isPacked">Whether they are from a stream, in which no other objects can be packed.</param>
+    private void ReadObjects(string text, bool isLast = true, bool isPacked = false)
     {
         const int maxObjects = 200_000;
         var (number, start) = (-1, 0);
@@ -248,9 +269,9 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
                 }
             }
 
-            if (_packs.TryGetValue(number, out var packs) && packs.Count > 0 && text.AsSpan(start, end - start).Contains("/ObjStm", StringComparison.Ordinal))
+            if (!isPacked && _packs.TryGetValue(number, out var packs) && packs.Count > 0 && text.AsSpan(start, end - start).Contains("/ObjStm", StringComparison.Ordinal))
             {
-                ReadObjects(packs.Dequeue());
+                ReadObjects(packs.Dequeue(), isPacked: true);
             }
         }
     }
@@ -275,7 +296,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
         for (var at = dictionary.IndexOf('/'); at >= 0 && at < dictionary.Length && dictionary[at] == '/';)
         {
-            var end = dictionary.AsSpan(at + 1).IndexOfAny(EndsOfName) is var length and >= 0 ? at + 1 + length : dictionary.Length;
+            var end = dictionary.AsSpan(at + 1).IndexOfAny(PdfText.EndsOfName) is var length and >= 0 ? at + 1 + length : dictionary.Length;
             var start = BehindBlanks(dictionary, end);
             var next = EndOfValue(dictionary, start);
             if (dictionary.AsSpan(at, end - at).SequenceEqual(name))
@@ -704,11 +725,13 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     {
         const int maxNumbers = 6;
         const int maxUnfinished = 100;
+        const int maxStates = 1_000;
 
         // As a part of the size of the letters
         const double blank = 0.16;
         const double lineHeight = 0.4;
         var unfinished = 0;
+        var tooMany = 0;
         Font? font = null;
         var shown = new List<(byte[]? Piece, double Gap)>();
         var numbers = new List<double>();
@@ -856,7 +879,13 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
                         leading = word == "TD" ? -numbers[^1] : leading;
                         MoveTo(lineX + numbers[^2], lineY + numbers[^1]);
                         break;
-                    case "q" when states.Count < 100:
+                    case "q" when states.Count >= maxStates:
+                        tooMany++;
+                        break;
+                    case "Q" when tooMany > 0:
+                        tooMany--;
+                        break;
+                    case "q":
                         states.Push((view, font, size, spacing, wordSpacing, leading));
                         break;
                     case "Q" when states.Count > 0:
@@ -1057,8 +1086,6 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         letters[^1] = (char)((letters[^1] + offset) & 0xFFFF);
         return new string(letters);
     }
-
-    private static readonly SearchValues<char> EndsOfName = SearchValues.Create(" \t\r\n\0\f()<>[]{}/%");
 
     private static readonly SearchValues<byte> Signs = SearchValues.Create([.. Enumerable.Range('!', '~' - '!' + 1).Select(sign => (byte)sign).Except("()<>[]{}/%"u8.ToArray())]);
 
