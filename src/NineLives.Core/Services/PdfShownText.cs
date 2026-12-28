@@ -359,7 +359,7 @@ internal sealed partial class PdfShownText
                 if (!double.IsNaN(end) && result.Length > 0 && result[^1] is not ('\n' or ' '))
                 {
                     var isSameLine = Math.Abs(y - endY) < lineHeight * Math.Abs(size);
-                    Append(result, !isSameLine ? "\n" : Math.Abs(x - end) > blank * Math.Abs(size) ? " " : string.Empty);
+                    Append(result, !isSameLine ? "\n" : IsApart((x - end) / Math.Abs(size)) ? " " : string.Empty);
                 }
 
                 // Blanks can be wider than the font has them, so that the lines end in one place
@@ -370,6 +370,9 @@ internal sealed partial class PdfShownText
 
             shown.Clear();
         }
+
+        // The widths of some letters are only estimated, so one can seem to begin inside of the one before
+        static bool IsApart(double gap) => gap is > blank or < -1;
 
         // Positions are kept from the beginning of the line, because the next one is counted from there
         var (lineX, lineY) = (0.0, 0.0);
