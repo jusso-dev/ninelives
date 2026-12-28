@@ -113,6 +113,7 @@ internal static partial class LegacyOffice
                         {
                             var read = WorkbookText.Read(workbook, Records(workbook));
                             cells.Append(read.Text);
+                            OfficeText.AddFormula(read.Formulas, listing);
                             rest = read.Rest;
                             isWorkbookComplete &= read.IsComplete;
                             listing.Append(read.HidesSite ? OfficeText.UnknownSite : string.Empty);

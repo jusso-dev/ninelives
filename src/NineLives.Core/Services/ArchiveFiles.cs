@@ -457,7 +457,9 @@ internal static class ArchiveFiles
             ".rdf" => OfficeText.IsMarkup(start) && !IsPage(entry),
             ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" => !IsText(start),
             "" => entry.Name == "mimetype" || !IsText(start),
-            _ => WorkbookText.IsPacked(start) && !StaticArtifactAnalyzer.IsProgramName(entry.Name)
+            // No program opens these on their own
+            ".dat" => WorkbookText.IsPacked(start),
+            _ => false
         };
     }
 

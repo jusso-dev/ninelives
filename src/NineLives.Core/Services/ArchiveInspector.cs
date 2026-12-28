@@ -39,6 +39,7 @@ internal static partial class ArchiveInspector
             {
                 var isDocument = OfficeText.IsDocument(archive);
                 bool? isOpenDocument = null;
+                var isPacked = isDocument && IsPackedWorkbook(archive);
                 foreach (var entry in archive.Entries.Take(entriesLeft))
                 {
                     listing.Append(Entry(entry.FullName));
@@ -51,7 +52,7 @@ internal static partial class ArchiveInspector
                     {
                         listing.Append("archive entry is encrypted\n");
                     }
-                    else if (isDocument && ArchiveFiles.ReadStart(entry) is var start && (OfficeText.IsDocumentPart(entry.FullName, start ?? []) || WorkbookText.IsPacked(start)))
+                    else if (isDocument && ArchiveFiles.ReadStart(entry) is var start && (OfficeText.IsDocumentPart(entry.FullName, start ?? []) || IsPackedPart(entry, start, isPacked)))
                     {
                         if (bytesLeft <= 0 || budget.IsOutOfTime)
                         {
@@ -59,7 +60,7 @@ internal static partial class ArchiveInspector
                             continue;
                         }
 
-                        var (read, isComplete) = WorkbookText.IsPacked(start) ? ReadPackedPart(entry, bytesLeft, listing, text) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget);
+                        var (read, isComplete) = IsPackedPart(entry, start, isPacked) ? ReadPackedPart(entry, bytesLeft, listing, text, WorkbookText.IsPacked(start)) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget);
                         bytesLeft -= read;
                         budget.Take(read);
                         gap ??= isComplete ? null
@@ -105,26 +106,46 @@ internal static partial class ArchiveInspector
     }
 
     /// <summary>An .xlsb file has its cells and formulas in binary parts.</summary>
-    private static (long Read, bool IsComplete) ReadPackedPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder text)
+    /// <param name="isCertain">False for a part that can also be something else, such as the settings of a printer.</param>
+    private static (long Read, bool IsComplete) ReadPackedPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder text, bool isCertain)
     {
+        LimitedStream? part = null;
         try
         {
-            using var part = new LimitedStream(entry.Open(), limit);
+            part = new LimitedStream(entry.Open(), limit);
             using var content = new MemoryStream();
             part.CopyTo(content);
-            if (WorkbookText.ReadPacked(content.ToArray(), listing) is not { } workbook)
+            var facts = new StringBuilder();
+            var workbook = WorkbookText.ReadPacked(content.ToArray(), facts);
+            if (workbook.IsDamaged && !isCertain)
             {
-                return (part.Count, false);
+                return (part.Count, true);
             }
 
             text.Append(workbook.Text).Append('\n');
-            listing.Append(workbook.HidesSite ? OfficeText.UnknownSite : string.Empty);
-            return (part.Count, workbook.IsComplete && !part.IsCutOff);
+            OfficeText.AddFormula(workbook.Formulas, listing);
+            listing.Append(facts).Append(workbook.HidesSite ? OfficeText.UnknownSite : string.Empty);
+            return (part.Count, workbook is { IsComplete: true, IsDamaged: false } && !part.IsCutOff);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
         {
-            return (0, false);
+            return (part?.Count ?? 0, false);
         }
+        finally
+        {
+            part?.Dispose();
+        }
+    }
+
+    private static bool IsPackedPart(ZipArchiveEntry entry, byte[]? start, bool isInPackedWorkbook) =>
+        WorkbookText.IsPacked(start) || (isInPackedWorkbook && entry.Name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) && start is not (null or [0xD0, 0xCF, ..]));
+
+    /// <summary>The list of parts says so, whatever their names are.</summary>
+    private static bool IsPackedWorkbook(ZipArchive archive)
+    {
+        const int maxList = 1024 * 1024;
+        return archive.Entries.FirstOrDefault(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase)) is { } list &&
+            Encoding.UTF8.GetString(ArchiveFiles.ReadStart(list, maxList) ?? []).Contains("sheet.binary", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Packages of other programs also have a folder for scripts.</summary>

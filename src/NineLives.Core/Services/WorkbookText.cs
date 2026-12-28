@@ -24,6 +24,7 @@ internal sealed class WorkbookText
     private const int MaxText = 32 * 1024 * 1024;
 
     private readonly StringBuilder _text = new();
+    private readonly StringBuilder _formulas = new();
     private readonly byte[] _workbook;
     private readonly byte[] _rest;
     private int _workLeft = 20_000_000;
@@ -56,6 +57,12 @@ internal sealed class WorkbookText
 
     /// <summary>A formula opens an address, and the name of the site is in another cell.</summary>
     public bool HidesSite { get; private set; }
+
+    /// <summary>The texts of formulas only.</summary>
+    public string Formulas => _formulas.ToString();
+
+    /// <summary>The records do not end where the file ends, or one of them is longer than it can be.</summary>
+    public bool IsDamaged { get; private set; }
 
     /// <summary>False when the formulas are more work than those of any real workbook.</summary>
     public bool IsComplete => _workLeft > 0;
@@ -173,21 +180,22 @@ internal sealed class WorkbookText
     /// <param name="start">The first bytes of the part.</param>
     public static bool IsPacked(ReadOnlySpan<byte> start) => start is [0x81, 0x01, ..] or [0x83, 0x01, ..] or [0x9F, 0x01, ..] or [0xF4, 0x04, ..] or [0xE8, 0x02, ..];
 
-    /// <summary>
-    /// Reads one binary part of an .xlsb file. Null when it is something else, such as the settings of a printer.
-    /// </summary>
+    /// <summary>Reads one binary part of an .xlsb file. For something else, such as the settings of a printer, it says that it is damaged.</summary>
     /// <param name="listing">Receives programs that the workbook gets data from.</param>
-    public static WorkbookText? ReadPacked(byte[] part, StringBuilder listing)
+    public static WorkbookText ReadPacked(byte[] part, StringBuilder listing)
     {
         const int cell = 8;
+        const int range = 16;
         const int valueOfNumber = 8;
         const int options = 2;
+        const int sizeOfLength = 4;
         var reader = new WorkbookText(part, []) { _layout = Layout.Packed };
         for (var at = 0; at < part.Length;)
         {
             if (ReadNumber(part, ref at, maxBytes: 2) is not { } type || ReadNumber(part, ref at, maxBytes: 4) is not { } length || at + length > part.Length)
             {
-                return null;
+                reader.IsDamaged = true;
+                break;
             }
 
             var (start, end) = (at, at + length);
@@ -197,21 +205,31 @@ internal sealed class WorkbookText
                 case 8 or 9 or 10 or 11 when length > cell:
                     // The result of a formula is a text, a number, or one byte
                     start += cell;
-                    if (type != 8)
+                    if (type == 8)
+                    {
+                        reader.ReadShown(ref start, end);
+                    }
+                    else
                     {
                         start += type == 9 ? valueOfNumber : 1;
-                    }
-                    else if (reader.ReadWideText(ref start, end, sizeOfLength: 4) is { } shown)
-                    {
-                        reader._text.Append(shown).Append('\n');
                     }
 
                     reader.ReadPackedFormula(start + options, end);
                     break;
+                case 426 or 427:
+                    // For several cells at once
+                    reader.ReadPackedFormula(start + range + (type == 426 ? 1 : 0), end);
+                    break;
+                case 6 or 19 or 62 or 637:
+                    // A text in a cell, in the list of texts, or in a comment. How it looks and how it is spoken come behind it.
+                    start += type switch { 6 => cell, 62 => cell + 1, _ => 1 };
+                    reader.ReadShown(ref start, end);
+                    reader.FindTexts(start, end);
+                    break;
                 case 39 when length > 9:
                     // A name, and the formula that it stands for
                     start += 9;
-                    if (reader.ReadWideText(ref start, end, sizeOfLength: 4) is not null)
+                    if (reader.ReadWideText(ref start, end, sizeOfLength) is not null)
                     {
                         reader.ReadPackedFormula(start, end);
                     }
@@ -221,7 +239,7 @@ internal sealed class WorkbookText
                     // Another workbook, or a program (DDE) with what it is told to do
                     var kind = part[start];
                     start += options;
-                    if (kind == 1 && reader.ReadWideText(ref start, end, sizeOfLength: 4) is { } program && reader.ReadWideText(ref start, end, sizeOfLength: 4) is { } topic)
+                    if (kind == 1 && reader.ReadWideText(ref start, end, sizeOfLength) is { } program && reader.ReadWideText(ref start, end, sizeOfLength) is { } topic)
                     {
                         OfficeText.AddField(new StringBuilder("DDE ").Append(program).Append(' ').Append(topic), listing, new StringBuilder());
                     }
@@ -236,13 +254,37 @@ internal sealed class WorkbookText
         return reader;
     }
 
+    private void ReadShown(ref int at, int end)
+    {
+        if (ReadWideText(ref at, end, sizeOfLength: 4) is { } text)
+        {
+            _text.Append(text).Append('\n');
+        }
+    }
+
     private void ReadPackedFormula(int at, int end)
     {
         const int sizeOfLength = 4;
-        if (at + sizeOfLength <= end && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) is var length && length <= end - at - sizeOfLength)
+        const int maxLength = 16_384;
+        if (at + sizeOfLength > end)
         {
-            ReadFormula(at + sizeOfLength, at + sizeOfLength + (int)length);
+            return;
         }
+
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at));
+        at += sizeOfLength;
+        if (length > maxLength || length > end - at)
+        {
+            // Excel writes no longer ones
+            IsDamaged = true;
+            return;
+        }
+
+        var behind = at + (int)length;
+        ReadFormula(at, behind);
+
+        // Lists of values that the formula has in it, such as {"a","b"}
+        FindTexts(behind, end);
     }
 
     /// <summary>
@@ -252,13 +294,30 @@ internal sealed class WorkbookText
     {
         const int sizeOfLength = 4;
         const int minLength = 4;
-        while (at + sizeOfLength + (minLength * 2) <= end && _text.Length <= MaxText)
+        const int maxLengthInFormula = 8192;
+        while (at + 3 + (minLength * 2) <= end && _text.Length <= MaxText)
         {
-            var length = BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at));
-            var place = at;
-            if (length < minLength || length * 2L > end - at - sizeOfLength || !IsReadable(at + sizeOfLength) || ReadWideText(ref place, end, sizeOfLength) is not { } text)
+            // In a formula, or in a list of values
+            if (_workbook[at] is 0x17 or 0x01 && BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at + 1)) is >= minLength and <= maxLengthInFormula and var count && count * 2 <= end - at - 3 && IsReadable(at + 3))
             {
-                // The formula of a name or a rule can have a text as well
+                var next = at + 1;
+                if (_workbook[at] == 0x17)
+                {
+                    next = ReadFormula(at, Math.Min(end, at + (maxLengthInFormula * 2)));
+                }
+                else if (ReadWideText(ref next, end, sizeOfLength: 2) is { } value)
+                {
+                    Write([value]);
+                }
+
+                at = Math.Max(at + 1, next);
+                continue;
+            }
+
+            var place = at;
+            if (at + sizeOfLength + (minLength * 2) > end || BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) is < minLength or > int.MaxValue / 4 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) * 2L > end - at - sizeOfLength || !IsReadable(at + sizeOfLength) || ReadWideText(ref place, end, sizeOfLength) is not { } text)
+            {
                 at++;
                 continue;
             }
@@ -328,19 +387,21 @@ internal sealed class WorkbookText
     private void Remove(int start, int end) => _rest.AsSpan(Math.Max(0, start), end - Math.Max(0, start)).Clear();
 
     /// <summary>A formula is stored as steps: values are put on a pile, and functions replace those on its top.</summary>
-    private void ReadFormula(int at, int end)
+    /// <returns>Where it ends, or the step that is not known.</returns>
+    private int ReadFormula(int at, int end)
     {
         const int concatenate = 336;
         const int textOf = 130;
+        const int newer = 255;
         const int join = 0x08;
         var pile = new Stack<List<string?>>();
         List<string?> Pop() => pile.Count > 0 ? pile.Pop() : [null];
-        void Replace(int count, bool isJoined)
+        void Replace(int count, bool isJoined, bool isNamed = false)
         {
             var values = Enumerable.Range(0, Math.Min(count, pile.Count)).Select(_ => pile.Pop()).Reverse().ToList();
             if (!isJoined)
             {
-                values.ForEach(Write);
+                values.ForEach(value => Write(isNamed ? [.. value, null] : value));
             }
 
             pile.Push(isJoined ? values.Aggregate(new List<string?>(), Join) : [null]);
@@ -353,7 +414,8 @@ internal sealed class WorkbookText
             return first;
         }
 
-        while (at < end && _workLeft > 0)
+        var isKnown = true;
+        while (at < end && _workLeft > 0 && isKnown)
         {
             _workLeft--;
             var step = _workbook[at++];
@@ -364,6 +426,7 @@ internal sealed class WorkbookText
             {
                 if (ReadText(ref at, end, sizeOfLength: 1) is not { } text)
                 {
+                    isKnown = false;
                     break;
                 }
 
@@ -411,7 +474,9 @@ internal sealed class WorkbookText
             else if (kind == 0x22 && at + 3 <= end)
             {
                 var function = BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at + 1)) & 0x7FFF;
-                Replace(_workbook[at] & 0x7F, function == concatenate);
+                
+                // The name of a newer function is somewhere else, and it can be one that puts texts together
+                Replace(_workbook[at] & 0x7F, function == concatenate, isNamed: function == newer);
                 at += 3;
             }
             else if (LengthOf(kind) is { } length)
@@ -424,21 +489,34 @@ internal sealed class WorkbookText
                     pile.Push([null]);
                 }
             }
+            else if (kind == 0x18 && _layout == Layout.Packed && at < end && _workbook[at] is 0x19 or 0x1D)
+            {
+                // A column of a table, or a field of a pivot table
+                at += _workbook[at] == 0x19 ? 13 : 5;
+                pile.Push([null]);
+            }
             else
             {
-                break;
+                isKnown = false;
             }
         }
 
         // One value is left of a formula that was understood. Otherwise, nobody knows what belongs behind the others.
-        var isUnderstood = pile.Count == 1;
+        var isUnderstood = pile.Count == 1 && isKnown;
         foreach (var value in pile)
         {
             Write(isUnderstood ? value : [.. value, null]);
         }
+
+        return Math.Min(at, end);
     }
 
-    private void Write(List<string?> pieces) => HidesSite |= SpreadsheetFormula.Write(pieces, _text);
+    private void Write(List<string?> pieces)
+    {
+        var start = _text.Length;
+        HidesSite |= SpreadsheetFormula.Write(pieces, _text);
+        _formulas.Append(_text, start, _text.Length - start);
+    }
 
     /// <summary>For functions whose number of arguments is not in the file, because it is always the same.</summary>
     private static int ArgumentsOf(int function) => function switch
