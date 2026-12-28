@@ -325,34 +325,21 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
         var shownLinks = Extract(pdf.Shown).Where(ioc => ioc.Type == IocType.Url && !ioc.Value.Contains(PdfShownText.Unknown, StringComparison.Ordinal)).Select(ioc => ioc.Value).ToHashSet(StringComparer.Ordinal);
 
-        // On a page of a PDF, a link can be in pieces, and the first one looks like a link as well
-        var halfLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // On a page of a PDF, a link can be in pieces, and the first one looks like a link as well. Only the file and the pages as
+        // they are written have those. Links from anywhere else are real, also when a longer one stands on the page.
         var shownHosts = shownLinks.Select(link => HostOf(new ExtractedIoc(IocType.Url, link, link))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool IsHalf(ExtractedIoc ioc)
+        bool IsPiece(ExtractedIoc ioc) => shownLinks.Count > 0 && ioc.Type switch
         {
-            if (shownLinks.Count == 0 || ioc.Type is not (IocType.Url or IocType.Domain))
-            {
-                return false;
-            }
+            IocType.Url => !shownLinks.Contains(ioc.Value) && shownLinks.Any(link => link.StartsWith(ioc.Value, StringComparison.Ordinal)),
 
-            if (ioc.Type == IocType.Domain)
-            {
-                // The beginning of a name, or its end from somewhere in the middle of a word
-                return !shownHosts.Contains(ioc.Value) && !pdf.Text.Contains(ioc.Value, StringComparison.OrdinalIgnoreCase) &&
-                    (halfLinks.Contains(ioc.Value) || shownHosts.Any(host => host.EndsWith(ioc.Value, StringComparison.OrdinalIgnoreCase) && host[^(ioc.Value.Length + 1)] != '.'));
-            }
-
-            var isHalf = !shownLinks.Contains(ioc.Value) && shownLinks.Any(link => link.StartsWith(ioc.Value, StringComparison.Ordinal)) && !pdf.Text.Contains($"\n{ioc.Value}\n", StringComparison.Ordinal);
-            if (isHalf)
-            {
-                halfLinks.Add(HostOf(ioc));
-            }
-
-            return isHalf;
-        }
+            // The beginning of a name, or its end from somewhere in the middle of a word
+            IocType.Domain => !shownHosts.Contains(ioc.Value) && shownHosts.Any(host => host.StartsWith(ioc.Value, StringComparison.OrdinalIgnoreCase) ||
+                (host.EndsWith(ioc.Value, StringComparison.OrdinalIgnoreCase) && host[^(ioc.Value.Length + 1)] != '.')),
+            _ => false
+        };
 
         var carvedIocs = Extract(string.Join('\n', codes.SelectMany(LinksOf)))
-            .Concat(Extract(readable ?? carvedText, isCode)
+            .Concat(Extract(readable ?? carvedText, isCode).Where(ioc => !IsPiece(ioc))
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url))
             // The addresses in a certificate are those of the authorities that issued it
@@ -361,12 +348,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Concat(Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
             .Concat(Extract(string.Join('\n', shownLinks)))
-            .Concat(Extract(pdf.Text).Concat(Extract(script, isProgramCode: true))
+            .Concat(Extract(pdf.Text).Concat(Extract($"{(pdf.Pages.Length > 0 ? pdf.Script[..^pdf.Pages.Length] : pdf.Script)}{office.Script}{archive.Script}", isProgramCode: true)).Concat(Extract(pdf.Pages, isProgramCode: true).Where(ioc => !IsPiece(ioc)))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(Extract(plainCode.Text, isProgramCode: true))
             .Concat(hiddenIocs)
             .DistinctBy(ioc => (ioc.Type, ioc.Value))
-            .Where(ioc => !IsHalf(ioc))
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
         var hasMoreIndicators = IndicatorLimits.IsReached(carvedIocs) || carvedIocs.Count > budget.IndicatorsLeft;

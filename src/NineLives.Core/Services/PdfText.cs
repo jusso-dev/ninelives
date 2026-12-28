@@ -14,6 +14,9 @@ internal sealed record PdfContents(string Text, string Script, string? Gap, List
     /// <summary>What somebody reads who opens it.</summary>
     public string Shown { get; init; } = string.Empty;
 
+    /// <summary>The pages as they are in the file, with their text in pieces.</summary>
+    public string Pages { get; init; } = string.Empty;
+
     public static readonly PdfContents None = new(string.Empty, string.Empty, null, []);
 }
 
@@ -60,6 +63,7 @@ internal static partial class PdfText
         private readonly List<(int Start, int End)> _packed = [];
         private int? _streamNumber;
         private readonly StringBuilder _scripts = new();
+        private readonly StringBuilder _pages = new();
         private readonly List<(int Start, string Dictionary, (int, int)? Source, int? Number)> _media = [];
         private readonly PdfDecryption? _decryption = PdfDecryption.Find(file, budget);
         private (int Number, int Generation)? _object;
@@ -162,14 +166,14 @@ internal static partial class PdfText
             var text = _text.Append(_comments).ToString();
             var shown = _shown.Read(objects.ToString(), all);
             budget.Take(text.Length + _scripts.Length + shown.Length);
-            return new PdfContents(text, _scripts.ToString(),
+            return new PdfContents(text, $"{_scripts}{_pages}",
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !(_hasFont && (_hasText || _isUnreadable)) ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
                 : _shown.IsMostlyUnknown && _codes.Count == 0 ? $"The PDF does not say which letters its text consists of, so what somebody reads in it {AnalysisGap.Marker}."
                 : !_shown.IsComplete ? $"The PDF has more text than is searched, so a request in it {AnalysisGap.Marker}."
                 : StaticArtifactAnalyzer.DescribeProblems(budget.PictureProblems, "in the PDF").FirstOrDefault(), _codes)
-            { Shown = shown };
+            { Shown = shown, Pages = _pages.ToString() };
         }
 
         private static int NumberIn(string dictionary, string name, string abbreviation, int otherwise)
@@ -492,7 +496,10 @@ internal static partial class PdfText
                      ScriptHints.Any(hint => script.Contains(hint, StringComparison.Ordinal)))
             {
                 _outputLeft -= decoded.Length;
-                _scripts.Append(script).Append('\n');
+
+                // A page has addresses in it, too, but nothing of a script
+                var isPage = PdfShownText.ShowsText(decoded) && !ScriptHints.Any(hint => hint != "://" && script.Contains(hint, StringComparison.Ordinal));
+                (isPage ? _pages : _scripts).Append(script).Append('\n');
             }
         }
 

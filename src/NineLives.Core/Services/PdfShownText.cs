@@ -22,7 +22,8 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     private const int MaxReferences = 200_000;
     private const int MaxWidths = 500_000;
 
-    // For looking for names in the objects of the file, again for each page and font
+    // For the lists of all fonts, which can share one, and for looking for names in the objects of the file
+    private const long MaxLists = 16L * 1024 * 1024;
     private const long MaxSearch = 512L * 1024 * 1024;
 
     private readonly List<(int? Number, string Dictionary, byte[] Content)> _streams = [];
@@ -36,6 +37,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     private int _referencesLeft = MaxReferences;
     private int _widthsLeft = MaxWidths;
     private long _searchLeft = MaxSearch;
+    private long _listsLeft = MaxLists;
     private long _letters;
     private long _unknownLetters;
 
@@ -279,7 +281,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     private Font? FontNamed(string list, string name)
     {
         _searchLeft -= list.Length;
-        if (_searchLeft < 0 || name.Length < 2)
+        if (name.Length < 2 || !CanGoOn())
         {
             return null;
         }
@@ -320,12 +322,13 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         if (isWide)
         {
             usual = NumberOf(ValueOf(inner, "/DW"), 1000);
-            ReadWidths(ValueOf(inner, "/W"), widths);
+            ReadWidths(Beginning(ValueOf(inner, "/W"), 1024 * 1024), widths);
         }
         else
         {
             var code = (int)NumberOf(ValueOf(body, "/FirstChar"), 0);
-            foreach (var width in Words(ValueOf(body, "/Widths")).Take(256))
+            const int maxWidths = 256;
+            foreach (var width in Words(Beginning(ValueOf(body, "/Widths"), maxWidths * 16)).Take(maxWidths))
             {
                 widths[code++] = NumberOf(width, 0);
             }
@@ -333,7 +336,35 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
         var table = OnlyReference().Match(RawValueOf(body, "/ToUnicode")) is { Success: true } reference && int.TryParse(reference.Groups["to"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&
             _contents.TryGetValue(number, out var source) ? _tables.TryGetValue(number, out var known) ? known : _tables[number] = ReadTable(Encoding.Latin1.GetString(source)) : default;
-        return new Font(table.Letters is null ? isWide ? 2 : 1 : table.Width, table.Letters, widths, usual, isWide, isWide ? null : ReadNames(ValueOf(ValueOf(body, "/Encoding"), "/Differences")));
+        // The table of an ordinary font can be written for two bytes, although its numbers have one
+        return new Font(!isWide ? 1 : table.Letters is null ? 2 : table.Width, table.Letters, widths, usual, isWide, isWide ? null : ReadNames(Beginning(ValueOf(ValueOf(body, "/Encoding"), "/Differences"), 16 * 1024)), CharacterSetOf(body, isWide));
+    }
+
+    /// <summary>As much of a list as a font can need. Thousands of fonts can share one that is long.</summary>
+    private string Beginning(string list, int most)
+    {
+        list = list.Length <= most ? list : list[..most];
+        _listsLeft -= list.Length;
+        return IsWithin(_listsLeft >= 0) ? list : string.Empty;
+    }
+
+    private enum CharacterSet
+    {
+        /// <summary>The font says what its numbers are.</summary>
+        OfTheFont,
+
+        /// <summary>The numbers are those of Unicode.</summary>
+        Unicode,
+
+        /// <summary>One of the older ones for Chinese, Japanese or Korean, which are not read here.</summary>
+        EastAsian
+    }
+
+    private CharacterSet CharacterSetOf(string body, bool isWide)
+    {
+        var encoding = isWide ? ValueOf(body, "/Encoding") : string.Empty;
+        return encoding.Contains("-UCS2-", StringComparison.Ordinal) || encoding.Contains("-UTF16-", StringComparison.Ordinal) ? CharacterSet.Unicode
+            : encoding.StartsWith('/') && !encoding.StartsWith("/Identity", StringComparison.Ordinal) ? CharacterSet.EastAsian : CharacterSet.OfTheFont;
     }
 
     /// <summary>A font can say with their names which letters its numbers stand for: a first number, and the names from there on.</summary>
@@ -367,8 +398,18 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         return name.Length == 1 ? name
             : OtherNames.TryGetValue(name, out var letter) ? letter
             : UnicodeName().Match(name) is { Success: true } unicode && int.TryParse(unicode.Groups["code"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code) && Rune.IsValid(code) ? new Rune(code).ToString()
+            : name.Length == 9 && name.StartsWith("afii10", StringComparison.Ordinal) && int.TryParse(name.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out var cyrillic) ? Cyrillic(cyrillic)
             : name.Length > 1 && char.IsAsciiLetter(name[0]) && Accents.Any(accent => name.EndsWith(accent, StringComparison.Ordinal)) ? name[..1]
             : Unknown.ToString();
+    }
+
+    /// <summary>Numbered from 017 for the capitals and from 065 for the others, each with one more letter in the middle.</summary>
+    private static string Cyrillic(int number)
+    {
+        const int extra = 6;
+        var (first, alphabet, other) = number is >= 17 and <= 49 ? (17, '\u0410', '\u0401') : number is >= 65 and <= 97 ? (65, '\u0430', '\u0451') : (0, Unknown, Unknown);
+        var place = number - first;
+        return (first == 0 ? Unknown : place == extra ? other : (char)(alphabet + place - (place > extra ? 1 : 0))).ToString();
     }
 
     private static readonly string[] Accents = ["acute", "grave", "circumflex", "dieresis", "tilde", "cedilla", "caron", "ring", "slash", "macron", "ogonek", "breve", "dotaccent", "commaaccent"];
@@ -493,14 +534,14 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         }
     }
 
-    private static bool ShowsText(ReadOnlySpan<byte> stream) =>
+    public static bool ShowsText(ReadOnlySpan<byte> stream) =>
         stream.IndexOf("Tj"u8) >= 0 || stream.IndexOf("TJ"u8) >= 0 || (stream.IndexOf("BT"u8) >= 0 && stream.IndexOf("Tf"u8) >= 0);
 
     /// <param name="Width">How many bytes a number has.</param>
     /// <param name="Letters">What the numbers stand for, or null when the font has no table.</param>
     /// <param name="Names">What the font itself says about its numbers.</param>
     /// <param name="Usual">The width of a letter without one of its own, or -1.</param>
-    private sealed record Font(int Width, Dictionary<int, string>? Letters, Dictionary<int, double> Widths, double Usual, bool IsWide, Dictionary<int, string>? Names);
+    private sealed record Font(int Width, Dictionary<int, string>? Letters, Dictionary<int, double> Widths, double Usual, bool IsWide, Dictionary<int, string>? Names, CharacterSet Set);
 
     private void ReadPage(byte[] page, Func<string, Font?> fontOf, StringBuilder result)
     {
@@ -751,10 +792,10 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             }
 
             // Without a table, the numbers of a font are those of the letters, unless there are thousands of them
-            var letters = font?.Letters?.GetValueOrDefault(code) ?? font?.Names?.GetValueOrDefault(code)
+            var letters = font?.Letters?.GetValueOrDefault(code) ?? font?.Names?.GetValueOrDefault(code) ?? (font?.Set == CharacterSet.Unicode ? ((char)code).ToString() : null)
                 ?? (font?.IsWide == true || font?.Letters is not null || code is < ' ' or 0x7F ? Unknown.ToString() : code is >= 0x80 and < 0xA0 ? WindowsLetters[code - 0x80].ToString() : ((char)code).ToString());
             _letters++;
-            _unknownLetters += letters is [Unknown] ? 1 : 0;
+            _unknownLetters += letters is [Unknown] && font?.Set != CharacterSet.EastAsian ? 1 : 0;
             Append(result, letters);
             sum += font?.Widths.TryGetValue(code, out var width) == true ? width : font?.Usual >= 0 ? font.Usual : UsualWidth(letters);
         }

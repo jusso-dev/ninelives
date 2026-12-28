@@ -94,7 +94,7 @@ public sealed class ShownTextTests
     {
         { "each letter for itself", Pdf($"BT /F1 12 Tf 50 700 Td [{string.Join(" -20 ", Link.Select(c => $"({c})"))}] TJ ET") },
         { "hexadecimal", Pdf($"BT /F1 12 Tf 50 700 Td [<{Convert.ToHexString(Encoding.ASCII.GetBytes(Link[..9]))}> 5 ({Link[9..]})]TJ ET") },
-        { "numbers with a range", Pdf($"BT /F2 12 Tf 50 700 Td <{string.Concat(Link.Select(c => (c - 31).ToString("X4", null)))}> Tj ET", "6 0 obj << /Type /Font /ToUnicode 7 0 R >> endobj", Table("1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0001> <005F> <0020> endbfrange")) },
+        { "numbers with a range", Pdf($"BT /F2 12 Tf 50 700 Td <{string.Concat(Link.Select(c => (c - 31).ToString("X4", null)))}> Tj ET", "6 0 obj << /Type /Font /Subtype /Type0 /ToUnicode 7 0 R >> endobj", Table("1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0001> <005F> <0020> endbfrange")) },
         { "numbers with a list", Pdf($"BT /F2 12 Tf 50 700 Td <{string.Concat(Link.Select(c => (c - 31).ToString("X2", null)))}> Tj ET", "6 0 obj << /Type /Font /ToUnicode 7 0 R >> endobj", Table($"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <01> <5F> [{string.Concat(Enumerable.Range(32, 95).Select(c => $"<{c:x4}>"))}] endbfrange")) },
         { "numbers one by one, font in a packed object", Pdf($"BT /F2 12 Tf 50 700 Td <{string.Concat(Link.Select(c => (c - 31).ToString("X2", null)))}> Tj ET", Packed("6 0 ", "<< /Type /Font /ToUnicode 7 0 R >>"), Table($"1 begincodespacerange <00> <FF> endcodespacerange 95 beginbfchar {string.Concat(Enumerable.Range(32, 95).Select(c => $"<{c - 31:X2}> <{c:X4}>\n"))} endbfchar")) }
     };
@@ -184,6 +184,41 @@ public sealed class ShownTextTests
         Assert.Equal(["late.collect-payload.sbs"], inPieces.Where(i => i.Type == IocType.Domain).Select(i => i.Value));
     }
 
+    /// <summary>Whoever prints a longer link next to the real one must not hide it.</summary>
+    [Theory]
+    [InlineData("/OpenAction << /S /JavaScript /JS (app.launchURL\\(\"https://portal.collect-payload.sbs/a\"\\)) >>")]
+    [InlineData("/A << /S /URI /URI (https://portal.collect-payload.sbs/a ) >>")]
+    [InlineData("/JS 9 0 R >> endobj 9 0 obj << /Length 80 >>\nstream\n// BT Tj\napp.launchURL('https://portal.collect-payload.sbs/a');\nendstream endobj 10 0 obj << /A 1")]
+    public void LinkBehindALongerOne_IsKept(string action)
+    {
+        var found = Analyze("a.pdf", Pdf("BT /F1 12 Tf 50 700 Td [(https://portal.collect-payload.sbs/a) (bc)] TJ ET", $"8 0 obj << /Type /Annot {action} >> endobj")).CarvedIocs;
+
+        Assert.Contains(found, i => i.Value == "https://portal.collect-payload.sbs/a");
+        Assert.Contains(found, i => i.Value == "https://portal.collect-payload.sbs/abc");
+    }
+
+    /// <summary>Character sets that a file only names, and a table for two bytes with numbers of one.</summary>
+    [Theory]
+    [InlineData("/Subtype /Type0 /Encoding /UniJIS-UCS2-H", true)]
+    [InlineData("/Subtype /TrueType /ToUnicode 7 0 R", false)]
+    public void OtherWaysToWriteLetters_AreRead(string font, bool isWide)
+    {
+        var codes = Convert.ToHexString((isWide ? Encoding.BigEndianUnicode : Encoding.ASCII).GetBytes(Link));
+        var file = Pdf($"BT /F2 12 Tf 50 700 Td <{codes}> Tj ET", $"6 0 obj << /Type /Font {font} >> endobj", Table("1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0020> <007E> <0020> endbfrange"));
+
+        Assert.Equal([Link], Analyze("a.pdf", file).CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value));
+    }
+
+    [Fact]
+    public void LettersOfOtherAlphabets_AreNoGap()
+    {
+        var japanese = Pdf($"BT /F2 12 Tf 50 700 Td <{string.Concat(Enumerable.Repeat("82B1", 200))}> Tj ET", "6 0 obj << /Type /Font /Subtype /Type0 /Encoding /90ms-RKSJ-H >> endobj");
+        var russian = Pdf($"BT /F2 12 Tf 50 700 Td ({string.Concat(Enumerable.Repeat("ab", 100))}) Tj ET", "6 0 obj << /Type /Font /Subtype /Type1 /Encoding << /Differences [97 /afii10065 /afii10097] >> >> endobj");
+
+        Assert.Equal((ThreatVerdict.Benign, ThreatVerdict.Benign), (Analyze("a.pdf", japanese).Verdict, Analyze("a.pdf", russian).Verdict));
+        Assert.StartsWith("\u0430\u044F", PdfText.Read(russian, new AnalysisBudget()).Shown, StringComparison.Ordinal);
+    }
+
     /// <summary>A font without a table has the letters of Windows, or says their names.</summary>
     [Theory]
     [InlineData("didn\\222t", "")]
@@ -245,6 +280,28 @@ public sealed class ShownTextTests
 
         Assert.False(shown.IsComplete);
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 4_000_000_000);
+        TimeLimit.Check(elapsed, seconds: 10);
+    }
+
+    [Theory]
+    [InlineData("/Subtype /Type1 /Encoding << /Differences 6 0 R >>", "/a ")]
+    [InlineData("/Subtype /Type1 /FirstChar 0 /Widths 6 0 R", "500 ")]
+    [InlineData("/Subtype /Type0 /DescendantFonts [7 0 R]", "1 [1] ")]
+    public void ListThatManyFontsShare_IsNotReadInFullEachTime(string font, string item)
+    {
+        var elapsed = TimeLimit.Start();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var shown = new PdfShownText();
+        shown.Add(Encoding.Latin1.GetBytes(string.Concat(Enumerable.Range(0, 5_000).Select(i => $"BT /F{i} 1 Tf (a) Tj "))), 4, "/Resources 5 0 R");
+        var objects = new StringBuilder($"5 0 obj << /Font << {string.Concat(Enumerable.Range(0, 5_000).Select(i => $"/F{i} {100 + i} 0 R "))} >> >> endobj 6 0 obj [{string.Concat(Enumerable.Repeat(item, 250_000 / item.Length))}] endobj 7 0 obj << /W 6 0 R >> endobj ");
+        for (var i = 0; i < 5_000; i++)
+        {
+            objects.Append(System.Globalization.CultureInfo.InvariantCulture, $"{100 + i} 0 obj << /Type /Font {font} >> endobj ");
+        }
+
+        shown.Read(objects.ToString(), string.Empty);
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 5_000_000_000);
         TimeLimit.Check(elapsed, seconds: 10);
     }
 
