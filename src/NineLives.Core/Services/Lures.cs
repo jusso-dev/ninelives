@@ -61,10 +61,20 @@ internal static partial class Lures
             : $"The email announces a payment ({call.Amount}) and gives a telephone number to stop it ({call.Number}). {(WellKnownDomains.IsUsedByMany(senderDomain) ? $"'{senderDomain}' also sends what its customers write, for example in the note of an invoice" : "Nothing in it shows whose number that is")}, so the one of a fraudster {AnalysisGap.Marker}. Call the company under a number from its own site.";
     }
 
-    private static (string Amount, string Number)? FindCallAboutPayment(string text) =>
-        Payment().Match(text) is { Success: true } payment && CallUs().Match(text) is { Success: true } call && NotMine().IsMatch(text) && Renewal().IsMatch(text)
-            ? (payment.Value.Trim(), call.Groups[1].Value.Trim())
-            : null;
+    /// <summary>A bill can have all of it, with a hotline at the top and the terms at its end. Here, the call is what stops the payment.</summary>
+    private static (string Amount, string Number)? FindCallAboutPayment(string text)
+    {
+        const int near = 200;
+        const int maxNumbers = 20;
+        if (Payment().Match(text) is not { Success: true } payment || !Renewal().IsMatch(text))
+        {
+            return null;
+        }
+
+        var call = CallUs().Matches(text).Take(maxNumbers).FirstOrDefault(m =>
+            NotMine().IsMatch(text[Math.Max(0, m.Index - near)..Math.Min(text.Length, m.Index + m.Length + near)]));
+        return call is null ? null : (payment.Value.Trim(), call.Groups[1].Value.Trim());
+    }
 
     /// <summary>A message can have thousands of long links.</summary>
     private static bool IsOfInterest(string address) =>
@@ -130,13 +140,13 @@ internal static partial class Lures
     [GeneratedRegex(@"(?:[$\u20AC\u00A3]|\b(?:USD|EUR|GBP|AUD|CAD|US\$|A\$))\s?\d{2,3}(?:,\d{3})?(?:[.,]\d{2})?\b|\b\d{2,3}[.,]\d{2}\s?(?:USD|EUR|GBP|AUD|CAD|\u20AC)", RegexOptions.CultureInvariant)]
     private static partial Regex Payment();
 
-    [GeneratedRegex(@"\b(?:call|contact|phone|dial|reach|helpline|toll[ \-]?free|support|customer (?:care|service))\b[^\n]{0,80}?((?:\+?\d{1,3}[ .\-]{0,2})?\(?\d{3,4}\)?[ .\-]{1,3}\d{3,4}[ .\-]{1,2}\d{3,4}\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:call|contact|phone|dial|reach|helpline|toll[ \-]?free|support|customer (?:care|service)|anruf(?:en)?|rufen Sie|Hotline|Telefon|appele[rz]|t\u00E9l\u00E9phone|ll[a\u00E1]m(?:e|enos|ar)|tel\u00E9fono|chiam(?:i|ate|are)|telefono|bel(?:len)?|telefoon)\b[^\n]{0,80}?((?:\+?\d{1,3}[ .\-]{0,2})?\(?\d{3,4}\)?[ .\-]{1,3}\d{3,4}[ .\-]{1,2}\d{3,4}\b|(?:\+|\b0)\d{1,4}[ .\-/]{1,3}\d{1,5}[ .\-/]{1,3}\d{2,8}(?:[ .\-]\d{2,4}){0,3}\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CallUs();
 
-    [GeneratedRegex(@"\b(?:cancel|refund|dispute|unauthori[sz]ed|did(?: not|n['\u2019]t) (?:make|authori[sz]e|place|request)|not (?:made|authori[sz]ed|placed) by you|stop (?:the|this) (?:payment|charge|renewal))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:cancel|refund|dispute|unauthori[sz]ed|did(?: not|n['\u2019]t) (?:make|authori[sz]e|place|request)|not (?:made|authori[sz]ed|placed) by you|stop (?:the|this) (?:payment|charge|renewal)|k\u00FCndig|widerruf|stornier|nicht (?:autorisiert|veranlasst|beauftragt)|annul|r\u00E9sili|rembours|pas autoris\u00E9|cancelar|reembols|no (?:ha |has |he )?(?:autoriza|realiza)|disdi|rimbors|non (?:ha |hai )?autorizza|opzeg|terugbetal|niet geautoriseerd)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NotMine();
 
-    [GeneratedRegex(@"\b(?:subscription|membership|auto-?renew\w{0,4}|renew(?:al|ed|s)|(?:will|has) be(?:en)? (?:charged|debited|deducted)|(?:charged|debited|deducted) (?:from|to))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:subscription|membership|auto-?renew\w{0,4}|renew(?:al|ed|s)|(?:will|has) be(?:en)? (?:charged|debited|deducted)|(?:charged|debited|deducted) (?:from|to)|Abonnements?|Abo|Mitgliedschaft|verl\u00E4ngert|abgebucht|renouvel\w{1,8}|pr\u00E9lev\w{1,6}|suscripci\u00F3n|renova\w{1,6}|abbonamento|rinnov\w{1,6}|addebit\w{1,6}|verlengd|afgeschreven)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Renewal();
 
     [GeneratedRegex(@"\b(?:buy|purchase|pick up|need|arrange)\b[^.!?\n]{0,60}\b(?:gift|itunes|steam|amazon|google play|apple) ?cards?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
