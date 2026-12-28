@@ -129,6 +129,11 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs).ToList(), []));
+        if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address)), null) is { } call)
+        {
+            unclear.Add(call);
+        }
+
         if (saysItIsFromUs)
         {
             unclear.Add($"The attached email names a sender in your organisation. Whoever attached it can have written that, so a forged one {AnalysisGap.Marker}.");

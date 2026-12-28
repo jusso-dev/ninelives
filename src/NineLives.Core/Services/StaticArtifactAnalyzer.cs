@@ -221,6 +221,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             office = office with { Gap = $"The invitation asks its reader to run something or names a command that is ready to run, so what it does {AnalysisGap.Marker}." };
         }
 
+        if (invitation.Shown is not null && office.Gap is null && steps.Run(() => Lures.DescribeCall(invitation.Shown, string.Empty), null) is { } call)
+        {
+            office = office with { Gap = call.Replace("The email", "The invitation", StringComparison.Ordinal) };
+        }
+
         if (office.Text is not null)
         {
             carvedText = office.Text;

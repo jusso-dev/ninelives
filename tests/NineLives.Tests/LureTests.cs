@@ -201,4 +201,35 @@ public sealed class LureTests
             Task.FromResult(redirects?.GetValueOrDefault(request.RequestUri!.Host) is { } target ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri(target) } }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<title>Sign in to your account</title><p>Microsoft and a few more words</p>", Encoding.UTF8, "text/html") });
     }
+
+    /// <summary>Fraudsters send real invoices and appointments, so the sender passes every check. The number is in the note.</summary>
+    [Theory]
+    [InlineData("service@paypal.com", "Your subscription was renewed and $399.99 will be charged today. If you did not authorize this payment, call us at +1 (555) 010-0199.", ThreatVerdict.Unknown, "also sends what its customers write")]
+    [InlineData("dse@docusign.net", "Your membership will be renewed for $249.99. To cancel, contact support: 1-555-010-0199.", ThreatVerdict.Unknown, "also sends what its customers write")]
+    [InlineData("office@garden.example.org", "Your subscription was renewed for $49.99. To cancel, call +1 555 010 0199.", ThreatVerdict.Unknown, "whose number that is")]
+    [InlineData("ana@contoso.com", "Your subscription was renewed for $49.99. To cancel, call +1 555 010 0199.", ThreatVerdict.Benign, null)]
+    // Receipts and reminders that do not want a call
+    [InlineData("service@paypal.com", "You sent a payment of $12.00 USD to Garden Services. It can take a few moments to appear in your account.", ThreatVerdict.Benign, null)]
+    [InlineData("news@microsoft.com", "Your subscription renews on 5 January for $99.99. To cancel, turn off recurring billing in your account.", ThreatVerdict.Benign, null)]
+    [InlineData("office@garden.example.org", "We have moved. Call us at +1 555 010 0199 when you need something.", ThreatVerdict.Benign, null)]
+    public void NumberInANote_IsNotClearedByTheServiceThatSendsIt(string from, string text, ThreatVerdict verdict, string? reason)
+    {
+        var domain = from[(from.IndexOf('@', StringComparison.Ordinal) + 1)..];
+        var email = $"Authentication-Results: mx.contoso.com; spf=pass smtp.mailfrom={domain}; dkim=pass header.d={domain}; dmarc=pass header.from={domain}\r\nFrom: {from}\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\n\r\n{text}\r\n";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", System.Text.Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(verdict, result.Verdict);
+        Assert.Equal(reason is not null, result.Findings.Any(f => f.Contains(reason ?? "telephone number", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Your subscription was renewed and $399.99 will be charged. If you did not authorize this\\, call us at +1 (555) 010-0199.", ThreatVerdict.Unknown)]
+    [InlineData("We talk about the plan for Tuesday. Call +1 (555) 010-0199 to join.", ThreatVerdict.Benign)]
+    public void NumberInAnInvitation_IsNotCleared(string description, ThreatVerdict verdict)
+    {
+        var invitation = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nSUMMARY:Payment\r\nDTSTART:20261228T090000Z\r\nDESCRIPTION:{description}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("invite.ics", System.Text.Encoding.UTF8.GetBytes(invitation)).Verdict);
+    }
 }

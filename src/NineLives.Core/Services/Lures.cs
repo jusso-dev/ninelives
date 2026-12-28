@@ -33,11 +33,11 @@ internal static partial class Lures
                 "A link in the email gives an application access to the account of whoever agrees. The access stays when the password is changed.", [access]);
         }
 
-        if (!isFromUs && WellKnownDomains.IsMailbox(senderDomain) && Payment().Match(text) is { Success: true } payment && CallUs().Match(text) is { Success: true } call && NotMine().IsMatch(text) && Renewal().IsMatch(text))
+        if (!isFromUs && WellKnownDomains.IsMailbox(senderDomain) && FindCallAboutPayment(text) is { } call)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-013", "Email_Asks_To_Call_About_A_Payment", "High",
-                "A private mailbox announces a payment and gives a telephone number to cancel it. At the other end, someone asks for access to the computer or the bank account.", [payment.Value.Trim(), call.Groups[1].Value.Trim()]);
+                "A private mailbox announces a payment and gives a telephone number to cancel it. At the other end, someone asks for access to the computer or the bank account.", [call.Amount, call.Number]);
         }
 
         // Shops write about gift cards and codes as well, but not from a private mailbox
@@ -49,6 +49,22 @@ internal static partial class Lures
                 "The email asks for gift cards or names another bank account, as fraudsters do in the name of a manager or a supplier. Call them under a number that you already have.", [money.Value.Trim()]);
         }
     }
+
+    /// <summary>
+    /// Why an email that announces a payment and wants a call says nothing about itself, or null. Its sender can be genuine:
+    /// services for invoices, contracts and appointments send whatever their customers write into a note.
+    /// </summary>
+    public static string? DescribeCall(string text, string senderDomain)
+    {
+        text = ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, MaxText)]));
+        return WellKnownDomains.IsMailbox(senderDomain) || FindCallAboutPayment(text) is not { } call ? null
+            : $"The email announces a payment ({call.Amount}) and gives a telephone number to stop it ({call.Number}). {(WellKnownDomains.IsUsedByMany(senderDomain) ? $"'{senderDomain}' also sends what its customers write, for example in the note of an invoice" : "Nothing in it shows whose number that is")}, so the one of a fraudster {AnalysisGap.Marker}. Call the company under a number from its own site.";
+    }
+
+    private static (string Amount, string Number)? FindCallAboutPayment(string text) =>
+        Payment().Match(text) is { Success: true } payment && CallUs().Match(text) is { Success: true } call && NotMine().IsMatch(text) && Renewal().IsMatch(text)
+            ? (payment.Value.Trim(), call.Groups[1].Value.Trim())
+            : null;
 
     /// <summary>A message can have thousands of long links.</summary>
     private static bool IsOfInterest(string address) =>
