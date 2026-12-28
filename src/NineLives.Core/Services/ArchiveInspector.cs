@@ -51,7 +51,7 @@ internal static partial class ArchiveInspector
                     {
                         listing.Append("archive entry is encrypted\n");
                     }
-                    else if (isDocument && OfficeText.IsDocumentPart(entry.FullName, ArchiveFiles.ReadStart(entry) ?? []))
+                    else if (isDocument && ArchiveFiles.ReadStart(entry) is var start && (OfficeText.IsDocumentPart(entry.FullName, start ?? []) || WorkbookText.IsPacked(start)))
                     {
                         if (bytesLeft <= 0 || budget.IsOutOfTime)
                         {
@@ -59,7 +59,7 @@ internal static partial class ArchiveInspector
                             continue;
                         }
 
-                        var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text, script, budget);
+                        var (read, isComplete) = WorkbookText.IsPacked(start) ? ReadPackedPart(entry, bytesLeft, listing, text) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget);
                         bytesLeft -= read;
                         budget.Take(read);
                         gap ??= isComplete ? null
@@ -100,6 +100,29 @@ internal static partial class ArchiveInspector
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or RegexMatchTimeoutException)
         {
             // What the other parts say still counts
+            return (0, false);
+        }
+    }
+
+    /// <summary>An .xlsb file has its cells and formulas in binary parts.</summary>
+    private static (long Read, bool IsComplete) ReadPackedPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder text)
+    {
+        try
+        {
+            using var part = new LimitedStream(entry.Open(), limit);
+            using var content = new MemoryStream();
+            part.CopyTo(content);
+            if (WorkbookText.ReadPacked(content.ToArray(), listing) is not { } workbook)
+            {
+                return (part.Count, false);
+            }
+
+            text.Append(workbook.Text).Append('\n');
+            listing.Append(workbook.HidesSite ? OfficeText.UnknownSite : string.Empty);
+            return (part.Count, workbook.IsComplete && !part.IsCutOff);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+        {
             return (0, false);
         }
     }

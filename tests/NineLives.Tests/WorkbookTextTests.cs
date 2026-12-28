@@ -106,6 +106,97 @@ public sealed class WorkbookTextTests
         Assert.Equal([Link, $"{Link}zzz"], Links(Analyze(Current, Formula(Text(Link), Text("zzz"), Join), link)));
     }
 
+    private static byte[] PackedRecord(int type, params byte[][] content)
+    {
+        byte[] all = [.. content.SelectMany(c => c)];
+        var size = new List<byte>();
+        for (var left = all.Length; size.Count == 0 || left > 0; left >>= 7)
+        {
+            size.Add((byte)((left & 0x7F) | (left > 0x7F ? 0x80 : 0)));
+        }
+
+        return [.. type < 0x80 ? new[] { (byte)type } : [(byte)(type | 0x80), (byte)(type >> 7)], .. size, .. all];
+    }
+
+    private static byte[] Four(int value) => BitConverter.GetBytes(value);
+
+    private static byte[] Wide(string text) => [.. Four(text.Length), .. Encoding.Unicode.GetBytes(text)];
+
+    private static byte[] PackedText(string text) => [0x17, .. Two(text.Length), .. Encoding.Unicode.GetBytes(text)];
+
+    private static byte[] PackedFormula(params byte[][] steps) => PackedRecord(8, [new byte[8], Wide("Open"), new byte[2], Four(steps.Sum(s => s.Length)), .. steps, new byte[4]]);
+
+    private static StaticArtifactAnalysisResult AnalyzePacked(string name, params byte[][] records)
+    {
+        using var file = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (part, content) in new (string, byte[])[] { ("[Content_Types].xml", [.. "<Types/>"u8]), (name, [.. records.SelectMany(r => r)]) })
+            {
+                using var entry = zip.CreateEntry(part).Open();
+                entry.Write(content);
+            }
+        }
+
+        return new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.xlsb", file.ToArray());
+    }
+
+    public static TheoryData<string, byte[][]> PackedParts => new()
+    {
+        { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedFormula(PackedText(Link), Call(Hyperlink, 1)), PackedRecord(130)] },
+        { "xl/worksheets/any.dat", [PackedRecord(129), PackedFormula(PackedText("https://sign-"), PackedText("in.example/a"), Join, Call(Hyperlink, 1))] },
+        { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(9, new byte[18], Four(PackedText(Link).Length), PackedText(Link), new byte[4])] },
+        { "xl/worksheets/sheet1.bin", [PackedRecord(129), PackedRecord(6, new byte[8], Wide(Link)), PackedRecord(66)] },
+        { "xl/sharedStrings.bin", [PackedRecord(159, new byte[8]), PackedRecord(19, [0], Wide(Link)), PackedRecord(19, [0], Wide("Open"))] },
+        { "xl/workbook.bin", [PackedRecord(131), PackedRecord(39, new byte[9], Wide("a"), Four(PackedText(Link).Length), PackedText(Link), new byte[4])] },
+        { "xl/comments1.bin", [PackedRecord(628), PackedRecord(637, [0], Wide($"See {Link} today"))] }
+    };
+
+    /// <summary>The binary form of the current format has no XML in which others look for links.</summary>
+    [Theory]
+    [MemberData(nameof(PackedParts))]
+    public void LinkInAPackedWorkbook_IsFound(string name, byte[][] records)
+    {
+        var result = AnalyzePacked(name, records);
+
+        Assert.Equal([Link], result.CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value));
+        Assert.Equal(ThreatVerdict.Benign, result.Verdict);
+    }
+
+    [Fact]
+    public void PackedWorkbookThatHidesOrLosesSomething_IsNoAllClear()
+    {
+        const string sheet = "xl/worksheets/sheet1.bin";
+        byte[] cell = [0x44, 0, 0, 0, 0, 0, 0];
+        var hidden = AnalyzePacked(sheet, PackedRecord(129), PackedFormula(PackedText("https://sign-"), cell, Join, Call(Hyperlink, 1)));
+        var damaged = AnalyzePacked(sheet, PackedRecord(129), PackedFormula(PackedText(Link))[..^9]);
+
+        Assert.All([hidden, damaged], r => Assert.Equal(ThreatVerdict.Unknown, r.Verdict));
+        Assert.Empty(hidden.CarvedIocs);
+        Assert.Contains(AnalyzePacked("xl/externalLinks/externalLink1.bin", PackedRecord(360, [1, 0], Wide("cmd"), Wide("/c calc"))).MatchedRules, r => r.RuleId == "NL-YARA-020");
+        Assert.Equal(ThreatVerdict.Benign, AnalyzePacked(sheet, PackedRecord(129), PackedRecord(6, new byte[8], Wide("Hello Tom"))).Verdict);
+    }
+
+    [Fact]
+    public void DamagedPackedWorkbook_IsReadWithoutAnError()
+    {
+        var elapsed = TimeLimit.Start();
+        var random = new Random(1);
+        int[] types = [6, 8, 9, 10, 11, 19, 39, 360, 637];
+        for (var i = 0; i < 30_000; i++)
+        {
+            var noise = new byte[random.Next(0, 90)];
+            random.NextBytes(noise);
+            noise.AsSpan(0, Math.Min(noise.Length, random.Next(0, 30))).Clear();
+            WorkbookText.ReadPacked(PackedRecord(types[i % types.Length], noise), new StringBuilder());
+            WorkbookText.ReadPacked(noise, new StringBuilder());
+        }
+
+        // Every place could be the length of a text
+        WorkbookText.ReadPacked(PackedRecord(6, [.. Enumerable.Repeat((byte)0, 16_000_000)]), new StringBuilder());
+        TimeLimit.Check(elapsed, seconds: 10);
+    }
+
     /// <summary>An archive with some lists of an ordinary size is not too much.</summary>
     [Fact]
     public void SeveralWorkbooksInAnArchive_AreAllRead()

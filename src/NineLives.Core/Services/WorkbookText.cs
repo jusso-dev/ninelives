@@ -27,12 +27,25 @@ internal sealed class WorkbookText
     private readonly byte[] _workbook;
     private readonly byte[] _rest;
     private int _workLeft = 20_000_000;
-    private bool _hasCharacterSize = true;
+    private Layout _layout = Layout.Current;
 
-    private WorkbookText(byte[] workbook)
+    private WorkbookText(byte[] workbook, byte[] rest)
     {
         _workbook = workbook;
-        _rest = [.. workbook];
+        _rest = rest;
+    }
+
+    /// <summary>How the places of cells and the lengths of texts are written.</summary>
+    private enum Layout
+    {
+        /// <summary>Excel 5 and 95.</summary>
+        Older,
+
+        /// <summary>Excel 97 to 2003.</summary>
+        Current,
+
+        /// <summary>The binary parts of an .xlsb file.</summary>
+        Packed
     }
 
     /// <summary>The texts, each on a line of its own.</summary>
@@ -56,7 +69,7 @@ internal sealed class WorkbookText
         const int behindPlace = 6;
         const int newestVersion = 0x600;
         const int header = 4;
-        var reader = new WorkbookText(workbook);
+        var reader = new WorkbookText(workbook, [.. workbook]);
         var parts = new List<(int Start, int End)>();
         var skipped = 0;
         void ReadParts()
@@ -71,7 +84,7 @@ internal sealed class WorkbookText
             // Otherwise, the number of a record would belong to the text in front of it
             reader.Remove(start - header, start);
             var end = start + length;
-            if (type == SharedStrings || (type == Result && reader._hasCharacterSize))
+            if (type == SharedStrings || (type == Result && reader._layout == Layout.Current))
             {
                 const int counts = 8;
                 ReadParts();
@@ -94,7 +107,7 @@ internal sealed class WorkbookText
             switch (type)
             {
                 case BeginOfFile when length >= 2:
-                    reader._hasCharacterSize = BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start)) >= newestVersion;
+                    reader._layout = BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start)) >= newestVersion ? Layout.Current : Layout.Older;
                     break;
                 case Formula or SharedFormula or ArrayFormula:
                     var at = start + (type switch { Formula => behindCell, SharedFormula => behindRange, _ => behindArray });
@@ -106,7 +119,7 @@ internal sealed class WorkbookText
                     break;
                 case Name when length > 14:
                     // Its own length and that of its formula come first
-                    var formula = start + 14 + (workbook[start + 3] * (reader._hasCharacterSize && (workbook[start + 14] & 1) != 0 ? 2 : 1)) + (reader._hasCharacterSize ? 1 : 0);
+                    var formula = start + 14 + (workbook[start + 3] * (reader._layout == Layout.Current && (workbook[start + 14] & 1) != 0 ? 2 : 1)) + (reader._layout == Layout.Current ? 1 : 0);
                     reader.ReadFormula(formula, Math.Min(end, formula + BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start + 4))));
                     break;
                 case Condition when length > 6:
@@ -136,6 +149,159 @@ internal sealed class WorkbookText
 
         ReadParts();
         return reader;
+    }
+
+    private string? ReadWideText(ref int at, int end, int sizeOfLength)
+    {
+        if (at + sizeOfLength > end || _text.Length > MaxText)
+        {
+            return null;
+        }
+
+        var length = (sizeOfLength == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at)) : BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at))) * 2L;
+        if (at + sizeOfLength + length > end)
+        {
+            return null;
+        }
+
+        var text = Encoding.Unicode.GetString(_workbook, at + sizeOfLength, (int)length);
+        at += sizeOfLength + (int)length;
+        return text;
+    }
+
+    /// <summary>True for a sheet, a list of sheets, of texts or of comments, or a link to another workbook. The name can be any.</summary>
+    /// <param name="start">The first bytes of the part.</param>
+    public static bool IsPacked(ReadOnlySpan<byte> start) => start is [0x81, 0x01, ..] or [0x83, 0x01, ..] or [0x9F, 0x01, ..] or [0xF4, 0x04, ..] or [0xE8, 0x02, ..];
+
+    /// <summary>
+    /// Reads one binary part of an .xlsb file. Null when it is something else, such as the settings of a printer.
+    /// </summary>
+    /// <param name="listing">Receives programs that the workbook gets data from.</param>
+    public static WorkbookText? ReadPacked(byte[] part, StringBuilder listing)
+    {
+        const int cell = 8;
+        const int valueOfNumber = 8;
+        const int options = 2;
+        var reader = new WorkbookText(part, []) { _layout = Layout.Packed };
+        for (var at = 0; at < part.Length;)
+        {
+            if (ReadNumber(part, ref at, maxBytes: 2) is not { } type || ReadNumber(part, ref at, maxBytes: 4) is not { } length || at + length > part.Length)
+            {
+                return null;
+            }
+
+            var (start, end) = (at, at + length);
+            at = end;
+            switch (type)
+            {
+                case 8 or 9 or 10 or 11 when length > cell:
+                    // The result of a formula is a text, a number, or one byte
+                    start += cell;
+                    if (type != 8)
+                    {
+                        start += type == 9 ? valueOfNumber : 1;
+                    }
+                    else if (reader.ReadWideText(ref start, end, sizeOfLength: 4) is { } shown)
+                    {
+                        reader._text.Append(shown).Append('\n');
+                    }
+
+                    reader.ReadPackedFormula(start + options, end);
+                    break;
+                case 39 when length > 9:
+                    // A name, and the formula that it stands for
+                    start += 9;
+                    if (reader.ReadWideText(ref start, end, sizeOfLength: 4) is not null)
+                    {
+                        reader.ReadPackedFormula(start, end);
+                    }
+
+                    break;
+                case 360 when length > options:
+                    // Another workbook, or a program (DDE) with what it is told to do
+                    var kind = part[start];
+                    start += options;
+                    if (kind == 1 && reader.ReadWideText(ref start, end, sizeOfLength: 4) is { } program && reader.ReadWideText(ref start, end, sizeOfLength: 4) is { } topic)
+                    {
+                        OfficeText.AddField(new StringBuilder("DDE ").Append(program).Append(' ').Append(topic), listing, new StringBuilder());
+                    }
+
+                    break;
+                default:
+                    reader.FindTexts(start, end);
+                    break;
+            }
+        }
+
+        return reader;
+    }
+
+    private void ReadPackedFormula(int at, int end)
+    {
+        const int sizeOfLength = 4;
+        if (at + sizeOfLength <= end && BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at)) is var length && length <= end - at - sizeOfLength)
+        {
+            ReadFormula(at + sizeOfLength, at + sizeOfLength + (int)length);
+        }
+    }
+
+    /// <summary>
+    /// Other records have texts in different places, always with the length in front, and some have formulas behind them.
+    /// </summary>
+    private void FindTexts(int at, int end)
+    {
+        const int sizeOfLength = 4;
+        const int minLength = 4;
+        while (at + sizeOfLength + (minLength * 2) <= end && _text.Length <= MaxText)
+        {
+            var length = BinaryPrimitives.ReadUInt32LittleEndian(_workbook.AsSpan(at));
+            var place = at;
+            if (length < minLength || length * 2L > end - at - sizeOfLength || !IsReadable(at + sizeOfLength) || ReadWideText(ref place, end, sizeOfLength) is not { } text)
+            {
+                // The formula of a name or a rule can have a text as well
+                at++;
+                continue;
+            }
+
+            _text.Append(text).Append('\n');
+            at = place;
+        }
+
+        bool IsReadable(int first)
+        {
+            for (var i = 0; i < minLength; i++)
+            {
+                if (_workbook[first + (i * 2)] < ' ' && _workbook[first + (i * 2) + 1] == 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>Seven bits in each byte. The highest one says that there is another.</summary>
+    private static int? ReadNumber(byte[] part, ref int at, int maxBytes)
+    {
+        var value = 0;
+        for (var i = 0; i < maxBytes; i++)
+        {
+            if (at >= part.Length)
+            {
+                return null;
+            }
+
+            var next = part[at++];
+            value |= (next & 0x7F) << (7 * i);
+            if ((next & 0x80) == 0)
+            {
+                return value;
+            }
+        }
+
+        // The number of a record can be as long as its bytes allow
+        return maxBytes == 2 ? value : null;
     }
 
     /// <summary>Two titles and two messages, and what the values of a cell are compared with.</summary>
@@ -298,32 +464,37 @@ internal sealed class WorkbookText
     {
         0x16 => 0,
         0x1C or 0x1D => 1,
-        0x1E => 2,
+        0x1E or 0x29 or 0x2E or 0x2F => 2,
         0x1F => 8,
         0x01 or 0x02 => 4,
-        0x20 => 7,
-        0x29 or 0x2E or 0x2F => 2,
         0x26 or 0x27 or 0x28 => 6,
-        // The older format has shorter places, and names with more behind them
-        0x23 => _hasCharacterSize ? 4 : 14,
-        0x24 or 0x2A or 0x2C => _hasCharacterSize ? 4 : 3,
-        0x25 or 0x2B or 0x2D => _hasCharacterSize ? 8 : 6,
-        0x39 => _hasCharacterSize ? 6 : 24,
-        0x3A or 0x3C => _hasCharacterSize ? 6 : 17,
-        0x3B or 0x3D => _hasCharacterSize ? 10 : 20,
+        0x20 => Of(7, 7, 14),
+        0x23 => Of(14, 4, 4),
+        0x24 or 0x2A or 0x2C => Of(3, 4, 6),
+        0x25 or 0x2B or 0x2D => Of(6, 8, 12),
+        0x39 => Of(24, 6, 6),
+        0x3A or 0x3C => Of(17, 6, 8),
+        0x3B or 0x3D => Of(20, 10, 14),
         _ => null
     };
 
+    private int Of(int older, int current, int packed) => _layout switch { Layout.Older => older, Layout.Current => current, _ => packed };
+
     private string? ReadText(ref int at, int end, int sizeOfLength)
     {
+        if (_layout == Layout.Packed)
+        {
+            return ReadWideText(ref at, end, sizeOfLength: 2);
+        }
+
         var start = at;
-        var header = sizeOfLength + (_hasCharacterSize ? 1 : 0);
+        var header = sizeOfLength + (_layout == Layout.Current ? 1 : 0);
         if (at + header > end || _text.Length > MaxText)
         {
             return null;
         }
 
-        var isWide = _hasCharacterSize && (_workbook[at + sizeOfLength] & 1) != 0;
+        var isWide = _layout == Layout.Current && (_workbook[at + sizeOfLength] & 1) != 0;
         var length = (sizeOfLength == 1 ? _workbook[at] : BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at))) * (isWide ? 2 : 1);
         if (at + header + length > end)
         {
