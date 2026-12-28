@@ -453,12 +453,27 @@ internal static class ArchiveFiles
         // Word takes in pages, web archives and other documents as well, and a list says what they are, not their name
         return Path.GetExtension(entry.Name).ToLowerInvariant() switch
         {
-            ".xml" or ".rels" or ".vml" => !IsPage(entry),
+            ".xml" or ".rels" or ".vml" => !IsPage(entry) && !IsProject(entry),
             ".rdf" => OfficeText.IsMarkup(start) && !IsPage(entry),
             ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" => !IsText(start),
             "" => entry.Name == "mimetype" || !IsText(start),
             _ => false
         };
+    }
+
+    /// <summary>No document has instructions for building a program among its parts. One of them can be there to hide these.</summary>
+    private static bool IsProject(ZipArchiveEntry entry)
+    {
+        const int maxFront = 64 * 1024;
+        try
+        {
+            using var part = new LimitedStream(entry.Open(), maxFront);
+            return OfficeText.ReadRoot(part).Name == "Project";
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The pictures that a document shows, the smallest ones first. A code is much smaller than a photo.</summary>

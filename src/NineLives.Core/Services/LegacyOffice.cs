@@ -21,11 +21,11 @@ internal sealed record OfficeContents(
     /// <summary>What an analyst wants to know about it, although it says nothing about the risk.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 
-    /// <summary>The texts of an old workbook, which the file itself only has with other signs behind them.</summary>
+    /// <summary>The texts of an old workbook, which cannot be told from what is behind them in <see cref="Texts"/>.</summary>
     public string CellText { get; init; } = string.Empty;
 
-    /// <summary>Lines of readable characters in the file for which <see cref="CellText"/> has the right ones.</summary>
-    public IReadOnlySet<string> Misread { get; init; } = new HashSet<string>();
+    /// <summary>All parts of the file are in <see cref="Texts"/> and <see cref="CellText"/>, and searching the file itself would only find wrong ones.</summary>
+    public bool ReplacesFile { get; init; }
 
     /// <summary>There are elements of a web page in it, which a browser shows and runs.</summary>
     public bool HoldsPage { get; init; }
@@ -79,7 +79,7 @@ internal static partial class LegacyOffice
         var texts = new List<byte[]>();
         var files = new List<(string, Func<Stream>?)>();
         var cells = new StringBuilder();
-        var misread = new HashSet<string>(StringComparer.Ordinal);
+        var replacesFile = HasWorkbook(root, 0);
         var isWorkbookComplete = true;
         var isLocked = false;
         var hasOpened = false;
@@ -101,6 +101,7 @@ internal static partial class LegacyOffice
                 ReadMacros(content, script, ref work);
                 var decrypted = (byte[]?)null;
                 var password = (string?)null;
+                var rest = (byte[]?)null;
                 switch (name.ToUpperInvariant())
                 {
                     case "WORKBOOK" or "BOOK":
@@ -112,7 +113,7 @@ internal static partial class LegacyOffice
                         {
                             var read = WorkbookText.Read(workbook, Records(workbook));
                             cells.Append(read.Text);
-                            misread.UnionWith(read.Misread);
+                            rest = read.Rest;
                             isWorkbookComplete &= read.IsComplete;
                             listing.Append(read.HidesSite ? OfficeText.UnknownSite : string.Empty);
                         }
@@ -178,12 +179,19 @@ internal static partial class LegacyOffice
                     unlockedWith ??= password;
                 }
 
-                if (decrypted is not null || (isSearchedHere && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
+                if (decrypted is not null || ((isSearchedHere || replacesFile) && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
                 {
                     textLength += content.Length;
-                    if (textLength <= MaxText && budget.Take(content.Length))
+                    var isExtra = decrypted is null && !isSearchedHere;
+                    if (textLength <= MaxText && (!isExtra || budget.BytesLeft >= content.Length) && budget.Take(content.Length))
                     {
-                        texts.Add(decrypted ?? content);
+                        texts.Add(rest ?? decrypted ?? content);
+                    }
+                    else if (isExtra)
+                    {
+                        // Then the file itself is searched after all
+                        textLength -= content.Length;
+                        replacesFile = false;
                     }
                 }
             }
@@ -213,10 +221,13 @@ internal static partial class LegacyOffice
         return new OfficeContents(null, script.ToString(), listing.ToString(), texts, files, hasOpened ? OpensWithoutAsking : null, gap)
         {
             CellText = cells.ToString(),
-            Misread = misread,
+            ReplacesFile = replacesFile,
             Notes = unlockedWith is null ? [] : [ArchivePasswords.Describe("document", [unlockedWith], budget)]
         };
     }
+
+    private static bool HasWorkbook(CompoundFile.Storage storage, int depth) =>
+        storage["Workbook"] is not null || storage["Book"] is not null || (depth < MaxDepth && storage.Storages.Values.Any(inner => HasWorkbook(inner, depth + 1)));
 
     private const string OpensWithoutAsking = "The document is encrypted with the password that is built into Excel, which opens it without asking. That hides its content from scanners.";
 

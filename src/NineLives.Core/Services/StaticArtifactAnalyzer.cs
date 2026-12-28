@@ -239,11 +239,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             carvedText = $"{carvedText}\n{archivedPage}";
         }
 
-        if (office.Misread.Count > 0)
-        {
-            carvedText = $"{string.Join('\n', carvedText.Split('\n').Where(line => !office.Misread.Contains(line)))}\n{office.CellText}";
-        }
-
+        // The rules look for names of parts and the like in the file, and indicators only come from what somebody can read
+        var readable = office.ReplacesFile && embedded is null && detectedType == OleType ? $"{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t, isWhole: true)))}\n{office.CellText}" : null;
+        carvedText = office.CellText.Length > 0 ? $"{carvedText}\n{office.CellText}" : carvedText;
         var pageText = archivedPage ?? (detectedType is HtmlType or SvgType || office.HoldsPage ? DecodeText(content).Replace("\0", string.Empty, StringComparison.Ordinal) : carvedText);
         var areEntitiesReplaced = true;
         if (detectedType is HtmlType or SvgType or OfficeXmlType && extension is not (".html" or ".htm" or ".shtml" or ".hta") && PlainXmlPart().IsMatch(pageText))
@@ -318,7 +316,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
         var carvedIocs = Extract(string.Join('\n', codes.SelectMany(LinksOf)))
-            .Concat(Extract(carvedText, isCode)
+            .Concat(Extract(readable ?? carvedText, isCode)
             // Random bytes of a picture or of compressed data often look like a short domain or address
             .Where(ioc => !IsCompressedFormat(detectedType) || ioc.Type == IocType.Url))
             // The addresses in a certificate are those of the authorities that issued it

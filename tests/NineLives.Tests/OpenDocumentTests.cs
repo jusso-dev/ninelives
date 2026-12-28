@@ -114,6 +114,21 @@ public sealed class OpenDocumentTests
         Assert.Equal(hasCode ? ["NL-YARA-014"] : [], Rules(Analyze("a.oxt", Zip(("META-INF/manifest.xml", manifest), ("en.dic", "rose\ntulip\n")))));
     }
 
+    /// <summary>A list of the parts makes no document of an archive, and a document has no instructions for building a program.</summary>
+    [Theory]
+    [InlineData("META-INF/manifest.xml", "<manifest xmlns=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"/>")]
+    [InlineData("content.xml", "<content/>")]
+    [InlineData("[Content_Types].xml", "<Types/>")]
+    public void ProjectInAnArchive_IsNotHiddenByTheListOfADocument(string name, string content)
+    {
+        const string project = "<Project xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\"><Target Name=\"a\"><Exec Command=\"calc.exe\"/></Target></Project>";
+
+        var alone = Analyze("a.zip", Zip(("plan.xml", project)));
+
+        Assert.NotEqual(ThreatVerdict.Benign, alone.Verdict);
+        Assert.Equal(alone.Verdict, Analyze("a.zip", Zip(("plan.xml", project), (name, content))).Verdict);
+    }
+
     /// <summary>What a macro does is found in its code, which is a text in the file.</summary>
     [Fact]
     public void CodeOfAMacro_IsRead()

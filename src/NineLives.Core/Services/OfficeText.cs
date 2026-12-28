@@ -13,6 +13,7 @@ internal static partial class OfficeText
 {
     // Real documents stay below 100. The reader needs memory for every open element.
     private const int MaxDepth = 1000;
+    private const int MaxManifest = 1024 * 1024;
 
     /// <summary>The rules need one line of a kind. A document can have millions of them.</summary>
     public const int MaxListing = 1024 * 1024;
@@ -48,8 +49,8 @@ internal static partial class OfficeText
     /// <summary>True for Microsoft Office and OpenDocument files. Names of parts are not case-sensitive.</summary>
     public static bool IsDocument(ZipArchive archive) =>
         archive.Entries.Any(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase) || e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase) ||
-            // An extension of LibreOffice has nothing else in common with the others
-            e.FullName.Equals("META-INF/manifest.xml", StringComparison.OrdinalIgnoreCase));
+            // An extension of LibreOffice has nothing else in common with the others, and signed files have such a list, too
+            (e.FullName.Equals("META-INF/manifest.xml", StringComparison.OrdinalIgnoreCase) && Encoding.UTF8.GetString(ArchiveFiles.ReadStart(e, MaxManifest) ?? []).Contains("/vnd.sun.star.", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>A list in the document says what each part is, and the main part can have any name. So every XML part counts.</summary>
     /// <param name="start">The first bytes of the part, in any encoding.</param>

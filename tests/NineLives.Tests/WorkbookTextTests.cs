@@ -10,37 +10,47 @@ public sealed class WorkbookTextTests
 {
     private const int SharedStrings = 0xFC;
     private const int Continue = 0x3C;
+    private const int CellFormula = 0x06;
+    private const int Number = 0x27E;
+    private const int Hyperlink = 359;
     private const string Link = "https://sign-in.example/a";
+    private const string LongLink = "https://sign-in.example/account/verify";
+
+    private static readonly byte[] Join = [0x08];
+    private static readonly byte[] FirstCell = [0x44, 0, 0, 0, 0];
+    private static readonly byte[] Current = Record(0x809, Two(0x600), new byte[14]);
+    private static readonly byte[] Older = Record(0x809, Two(0x500), new byte[14]);
+
+    /// <summary>Its length is that of a "B".</summary>
+    private static readonly byte[] Next = Cell(new string('x', 66));
 
     private static byte[] Two(int value) => [(byte)value, (byte)(value >> 8)];
 
-    private static WorkbookText Read(params (int Type, byte[] Content)[] records)
+    private static byte[] Record(int type, params byte[][] content)
     {
-        var file = new List<byte>();
-        var places = new List<(int, int, int)>();
-        foreach (var (type, content) in records)
-        {
-            file.AddRange([.. Two(type), .. Two(content.Length)]);
-            places.Add((type, file.Count, content.Length));
-            file.AddRange(content);
-        }
-
-        return WorkbookText.Read([.. file], places);
+        byte[] all = [.. content.SelectMany(c => c)];
+        return [.. Two(type), .. Two(all.Length), .. all];
     }
 
     private static byte[] Cell(string text, bool isWide = false) => [.. Two(text.Length), (byte)(isWide ? 1 : 0), .. (isWide ? Encoding.Unicode : Encoding.Latin1).GetBytes(text)];
 
-    private static byte[] Formula(params byte[][] steps)
-    {
-        byte[] all = [.. steps.SelectMany(s => s)];
-        return [.. new byte[20], .. Two(all.Length), .. all];
-    }
+    private static byte[] Formula(params byte[][] steps) => Record(CellFormula, [new byte[20], Two(steps.Sum(s => s.Length)), .. steps]);
 
-    private static byte[] Text(string text) => [0x17, (byte)text.Length, 0, .. Encoding.Latin1.GetBytes(text)];
+    private static byte[] Text(string text, bool isWide = false) => [0x17, (byte)text.Length, (byte)(isWide ? 1 : 0), .. (isWide ? Encoding.Unicode : Encoding.Latin1).GetBytes(text)];
 
     private static byte[] Call(int function, int arguments) => [0x42, (byte)arguments, .. Two(function)];
 
-    private static string[] Lines(WorkbookText text) => text.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    private static byte[] Fixed(int function) => [0x41, .. Two(function)];
+
+    private static StaticArtifactAnalysisResult Analyze(params byte[][] records) => Analyze("Workbook", records);
+
+    private static StaticArtifactAnalysisResult Analyze(string stream, byte[][] records)
+    {
+        byte[] workbook = [.. records.SelectMany(r => r), .. Record(0x0A)];
+        return new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.xls", CompoundFileWriter.Write([new(stream, [.. workbook, .. new byte[Math.Max(0, 5_000 - workbook.Length)]])]));
+    }
+
+    private static string[] Links(StaticArtifactAnalysisResult result) => [.. result.CarvedIocs.Where(i => i.Type is IocType.Url or IocType.Domain).Select(i => i.Value).Order(StringComparer.Ordinal)];
 
     /// <summary>Written by LibreOffice. The last formula takes the name of the site from another cell.</summary>
     [Fact]
@@ -55,52 +65,66 @@ public sealed class WorkbookTextTests
         Assert.Contains(result.Findings, f => f.Contains("takes the name of the site from somewhere else", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void StepsOfAFormula_ArePutTogether()
+    public static TheoryData<string, byte[][]> TextsAndWhatIsBehindThem => new()
     {
-        const int hyperlink = 359;
-        const int concatenate = 336;
-        byte[] join = [0x08];
-        byte[] cell = [0x44, 0, 0, 0, 0];
-        byte[] lower = [0x41, .. Two(112)];
+        { "a function", [Current, Formula(Text(Link), Call(Hyperlink, 1))] },
+        { "a function, and wide characters", [Current, Formula(Text($"\u2013 {Link}", isWide: true), FirstCell, Join)] },
+        { "the next cell", [Current, Record(SharedStrings, new byte[8], Cell(Link), Next)] },
+        { "the next cell, and wide characters", [Current, Record(SharedStrings, new byte[8], Cell($"\u2013 {Link}", isWide: true), Next)] },
+        { "the next record", [Current, Record(0x207, Cell(Link)), Record(Number, new byte[10])] },
+        { "the next record of the older format", [Older, Record(0x204, new byte[6], Two(Link.Length), Encoding.Latin1.GetBytes(Link)), Record(Number, new byte[10])] },
+        { "nothing, because it goes on in the next record", [Current, Record(SharedStrings, new byte[8], Two(Link.Length), [0], Encoding.Latin1.GetBytes(Link[..18])), Record(Continue, [1], Encoding.Unicode.GetBytes(Link[18..]), Next)] },
+        { "two pieces", [Current, Formula(Text("https://sign-"), Text("in.example/a"), Join, Call(Hyperlink, 1))] },
+        { "three pieces", [Current, Formula(Text("https://"), Text("sign-in.example"), Text("/a"), Call(336, 3), Call(Hyperlink, 1))] }
+    };
 
-        var one = Read((6, Formula(Text(Link), Call(hyperlink, 1))));
-        Assert.Equal([Link], Lines(one));
-        Assert.False(one.HidesSite);
-        Assert.Contains($"{Link}B", one.Misread);
+    [Theory]
+    [MemberData(nameof(TextsAndWhatIsBehindThem))]
+    public void Link_EndsWhereItEnds(string whatIsBehind, byte[][] records)
+    {
+        Assert.NotEmpty(whatIsBehind);
+        Assert.Equal([Link], Links(Analyze(records)));
+    }
 
-        Assert.Equal([Link], Lines(Read((6, Formula(Text("https://sign-"), Text("in.example/a"), join, Call(hyperlink, 1))))));
-        Assert.Equal([Link], Lines(Read((6, Formula(Text("https://"), Text("sign-in.example"), Text("/a"), Call(concatenate, 3), Call(hyperlink, 1))))));
-        Assert.Equal([Link, "Open"], Lines(Read((6, Formula(Text(Link), Text("Open"), Call(hyperlink, 2))))));
-        Assert.Equal((0, true), Hidden(Text("https://sign-"), cell, join, Call(hyperlink, 1)));
-        Assert.Equal((1, true), Hidden(Text("https://"), Text("SIGN-IN.EXAMPLE"), lower, join, Call(hyperlink, 1)));
-        Assert.Equal((1, false), Hidden(Text($"{Link}/"), cell, join, Call(hyperlink, 1)));
+    /// <summary>In the older format, the length in front of a text can be a readable sign as well.</summary>
+    [Fact]
+    public void LinkInAnOlderFormula_IsTheRightOne() =>
+        Assert.Equal([LongLink], Links(Analyze("Book", [Older, Formula([0x17, (byte)LongLink.Length, .. Encoding.Latin1.GetBytes(LongLink)], Call(Hyperlink, 1))])));
 
-        static (int, bool) Hidden(params byte[][] steps)
+    /// <summary>The same text can be a link of its own in another place.</summary>
+    [Fact]
+    public void LinkThatAFormulaOnlyStartsWith_IsStillFound()
+    {
+        var link = Record(0x1B8, new byte[32], Encoding.Unicode.GetBytes($"{Link}\0"));
+
+        Assert.Equal([Link, $"{Link}zzz"], Links(Analyze(Current, Formula(Text(Link), Text("zzz"), Join), link)));
+    }
+
+    /// <summary>The number of arguments decides what belongs behind the name of the site.</summary>
+    [Fact]
+    public void SiteThatAFormulaHides_IsNoAllClear()
+    {
+        const int today = 221;
+        const int round = 27;
+        const int lower = 112;
+        byte[] jump = [0x19, 0x02, 0, 0];
+        byte[] isMore = [0x0D];
+        byte[] zero = [0x1E, 0, 0];
+        byte[][][] hidden =
+        [
+            [Text("https://"), FirstCell, Join, Call(Hyperlink, 1)],
+            [Text("https://"), Text("SIGN-IN.EXAMPLE"), Fixed(lower), Join, Call(Hyperlink, 1)],
+            [Text("https://"), Fixed(today), FirstCell, isMore, jump, Text("x1"), jump, Text("y1"), Call(1, 3), Join, Call(Hyperlink, 1)],
+            [Text("https://sign-"), FirstCell, zero, Fixed(round), Join, Text(".garden.example/a"), Join, Call(Hyperlink, 1)]
+        ];
+
+        Assert.All(hidden, steps =>
         {
-            var text = Read((6, Formula(steps)));
-            return (Lines(text).Length, text.HidesSite);
-        }
-    }
-
-    /// <summary>Behind each text is the length of the next one, and 66 is a "B".</summary>
-    [Fact]
-    public void TextsOfCells_EndWhereTheyEnd()
-    {
-        var text = Read((SharedStrings, [.. new byte[8], .. Cell(Link), .. Cell(new string('x', 66)), .. Cell("www.garden.example", isWide: true)]));
-
-        Assert.Equal([Link, "www.garden.example"], Lines(text));
-        Assert.Contains($"{Link}B", text.Misread);
-    }
-
-    /// <summary>Excel splits the list wherever a record is full, and says again how wide the characters are.</summary>
-    [Fact]
-    public void TextThatGoesOnInTheNextRecord_IsRead()
-    {
-        byte[] first = [.. new byte[8], .. Two(Link.Length), 0, .. Encoding.Latin1.GetBytes(Link[..10])];
-        byte[] second = [1, .. Encoding.Unicode.GetBytes(Link[10..]), .. Cell("b.example")];
-
-        Assert.Equal([Link, "b.example"], Lines(Read((SharedStrings, first), (Continue, second))));
+            var result = Analyze(Current, Formula(steps));
+            Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+            Assert.DoesNotContain(result.CarvedIocs, i => i.Type == IocType.Url);
+        });
+        Assert.Equal((ThreatVerdict.Benign, $"{Link}/"), (Analyze(Current, Formula(Text($"{Link}/"), FirstCell, Join, Call(Hyperlink, 1))).Verdict, Assert.Single(Links(Analyze(Current, Formula(Text($"{Link}/"), FirstCell, Join, Call(Hyperlink, 1)))))));
     }
 
     [Fact]
@@ -112,11 +136,38 @@ public sealed class WorkbookTextTests
         {
             var noise = new byte[random.Next(0, 90)];
             random.NextBytes(noise);
-            Read((0x809, [0, (byte)random.Next(5, 7)]), (6, [.. new byte[20], .. Two(random.Next(0, 100)), .. noise]), (SharedStrings, noise), (Continue, noise), (0x4BC, noise), (0x221, noise));
+            Read([.. Record(0x809, [0, (byte)random.Next(5, 7)]), .. Record(CellFormula, new byte[20], Two(random.Next(0, 100)), noise), .. Record(SharedStrings, noise), .. Record(Continue, noise), .. Record(0x4BC, noise), .. Record(0x221, noise), .. Record(0x207, noise), .. Record(0x204, noise)]);
         }
 
-        // Each step puts everything together again
-        Read((6, Formula([.. Enumerable.Range(0, 9_000).SelectMany(_ => new[] { Text("a"), [(byte)0x08] })])));
         TimeLimit.Check(elapsed, seconds: 10);
+    }
+
+    /// <summary>Texts that are put together again and again, in the largest file that is accepted.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("a")]
+    public void FormulasThatAreALotOfWork_HaveAnEnd(string piece)
+    {
+        byte[] step = [.. Text(piece), .. Join];
+        var one = Formula(Text("a"), [.. Enumerable.Repeat(step, 60_000 / step.Length).SelectMany(s => s)]);
+        byte[] turned = Formula([.. Enumerable.Repeat(Text(piece), 12_000).SelectMany(s => s)], [.. Enumerable.Repeat(Join[0], 11_999)]);
+        byte[] all = [.. Enumerable.Repeat((byte[])[.. one, .. turned], 200).SelectMany(r => r)];
+
+        var elapsed = TimeLimit.Start();
+        Read(all);
+        TimeLimit.Check(elapsed, seconds: 10);
+    }
+
+    private static WorkbookText Read(byte[] workbook)
+    {
+        var records = new List<(int, int, int)>();
+        for (var at = 0; at + 4 <= workbook.Length;)
+        {
+            var length = workbook[at + 2] | (workbook[at + 3] << 8);
+            records.Add((workbook[at] | (workbook[at + 1] << 8), at + 4, length));
+            at += 4 + length;
+        }
+
+        return WorkbookText.Read(workbook, records);
     }
 }

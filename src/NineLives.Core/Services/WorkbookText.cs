@@ -15,27 +15,34 @@ internal sealed class WorkbookText
     private const int SharedStrings = 0xFC;
     private const int Continue = 0x3C;
     private const int BeginOfFile = 0x809;
-    private const int MaxLines = 100_000;
-    private const int MaxText = 4 * 1024 * 1024;
+    private const int Result = 0x207;
+    private const int Label = 0x204;
+    private const int FormattedLabel = 0xD6;
+    private const int MaxText = 32 * 1024 * 1024;
 
     private readonly StringBuilder _text = new();
-    private readonly HashSet<string> _misread = new(StringComparer.Ordinal);
     private readonly byte[] _workbook;
+    private readonly byte[] _rest;
+    private int _workLeft = 20_000_000;
     private bool _hasCharacterSize = true;
 
-    private WorkbookText(byte[] workbook) => _workbook = workbook;
+    private WorkbookText(byte[] workbook)
+    {
+        _workbook = workbook;
+        _rest = [.. workbook];
+    }
 
     /// <summary>The texts, each on a line of its own.</summary>
     public string Text => _text.ToString();
 
-    /// <summary>What the same texts look like to somebody who only looks for readable characters in the file.</summary>
-    public IReadOnlySet<string> Misread => _misread;
+    /// <summary>The workbook with nothing in the places of these texts, for whoever looks for others.</summary>
+    public byte[] Rest => _rest;
 
     /// <summary>A formula opens an address, and the name of the site is in another cell.</summary>
     public bool HidesSite { get; private set; }
 
-    /// <summary>False when there is more than is read.</summary>
-    public bool IsComplete { get; private set; } = true;
+    /// <summary>False when the formulas are more work than those of any real workbook.</summary>
+    public bool IsComplete => _workLeft > 0;
 
     public static WorkbookText Read(byte[] workbook, IEnumerable<(int Type, int Start, int Length)> records)
     {
@@ -43,40 +50,52 @@ internal sealed class WorkbookText
         const int behindCell = 20;
         const int behindRange = 8;
         const int behindArray = 12;
+        const int behindPlace = 6;
         const int newestVersion = 0x600;
+        const int header = 4;
         var reader = new WorkbookText(workbook);
         var shared = new List<(int Start, int End)>();
         var isInShared = false;
         foreach (var (type, start, length) in records)
         {
-            if (reader._text.Length > MaxText || reader._misread.Count > MaxLines)
-            {
-                reader.IsComplete = false;
-                break;
-            }
-
+            // Otherwise, the number of a record would belong to the text in front of it
+            reader.Remove(start - header, start);
             isInShared = type == SharedStrings || (isInShared && type == Continue);
             if (isInShared)
             {
                 shared.Add((start, start + length));
             }
 
-            if (type == BeginOfFile && length >= 2)
+            var end = start + length;
+            switch (type)
             {
-                reader._hasCharacterSize = BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start)) >= newestVersion;
-            }
+                case BeginOfFile when length >= 2:
+                    reader._hasCharacterSize = BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start)) >= newestVersion;
+                    break;
+                case Formula or SharedFormula or ArrayFormula:
+                    var at = start + (type switch { Formula => behindCell, SharedFormula => behindRange, _ => behindArray });
+                    if (at + 2 < end && reader.IsComplete)
+                    {
+                        reader.ReadFormula(at + 2, Math.Min(end, at + 2 + BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(at))));
+                    }
 
-            var formula = type switch { Formula => behindCell, SharedFormula => behindRange, ArrayFormula => behindArray, _ => 0 };
-            if (formula > 0 && length > formula + 2)
-            {
-                var size = BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start + formula));
-                reader.ReadFormula(start + formula + 2, Math.Min(start + length, start + formula + 2 + size));
+                    break;
+                case Result or Label or FormattedLabel:
+                    var place = type == Result ? start : start + behindPlace;
+                    if (reader.ReadText(ref place, end, sizeOfLength: 2) is { } text)
+                    {
+                        reader._text.Append(text).Append('\n');
+                    }
+
+                    break;
             }
         }
 
         reader.ReadSharedStrings(shared);
         return reader;
     }
+
+    private void Remove(int start, int end) => _rest.AsSpan(Math.Max(0, start), end - Math.Max(0, start)).Clear();
 
     /// <summary>A formula is stored as steps: values are put on a pile, and functions replace those on its top.</summary>
     private void ReadFormula(int at, int end)
@@ -94,28 +113,36 @@ internal sealed class WorkbookText
                 values.ForEach(Write);
             }
 
-            pile.Push(isJoined ? [.. values.SelectMany(v => v)] : [null]);
+            pile.Push(isJoined ? values.Aggregate(new List<string?>(), Join) : [null]);
         }
 
-        while (at < end)
+        List<string?> Join(List<string?> first, List<string?> second)
         {
+            _workLeft -= second.Count;
+            first.AddRange(second);
+            return first;
+        }
+
+        while (at < end && _workLeft > 0)
+        {
+            _workLeft--;
             var step = _workbook[at++];
 
             // Three classes of the same steps
             var kind = step >= 0x20 ? (step & 0x1F) | 0x20 : step;
             if (kind == 0x17)
             {
-                if (ReadText(ref at, end) is not { } text)
+                if (ReadText(ref at, end, sizeOfLength: 1) is not { } text)
                 {
                     break;
                 }
 
-                pile.Push([text]);
+                pile.Push(text.Length > 0 ? [text] : []);
             }
             else if (kind == join)
             {
                 var second = Pop();
-                pile.Push([.. Pop(), .. second]);
+                pile.Push(Join(Pop(), second));
             }
             else if (kind is >= 0x03 and <= 0x11)
             {
@@ -173,16 +200,34 @@ internal sealed class WorkbookText
             }
         }
 
+        // One value is left of a formula that was understood. Otherwise, nobody knows what belongs behind the others.
+        var isUnderstood = pile.Count == 1;
         foreach (var value in pile)
         {
-            Write(value);
+            Write(isUnderstood ? value : [.. value, null]);
         }
     }
 
     private void Write(List<string?> pieces) => HidesSite |= SpreadsheetFormula.Write(pieces, _text);
 
     /// <summary>For functions whose number of arguments is not in the file, because it is always the same.</summary>
-    private static int ArgumentsOf(int function) => function switch { 119 => 4, 31 => 3, 30 or 48 or 117 => 2, _ => 1 };
+    private static int ArgumentsOf(int function) => function switch
+    {
+        // NA, PI, TRUE, FALSE, RAND, NOW and TODAY
+        10 or 19 or 34 or 35 or 63 or 74 or 221 => 0,
+
+        // Such as ROUND, REPT, MOD, TEXT, EXACT, POWER and COUNTIF
+        27 or 30 or 39 or 48 or 97 or 117 or 165 or 212 or 213 or 274 or 275 or 276 or 285 or 288 or 299 or (>= 303 and <= 308) or
+            (>= 310 and <= 315) or (>= 325 and <= 328) or 331 or 332 or 337 or 346 => 2,
+
+        // Such as MID, DATE, TIME, the functions for databases and some of statistics
+        31 or (>= 40 and <= 45) or 47 or 61 or 65 or 66 or 142 or 189 or 195 or 196 or 199 or 210 or 235 or 277 or 278 or (>= 280 and <= 282) or
+            287 or (>= 290 and <= 292) or 295 or 297 or 300 or 301 or 309 or 351 => 3,
+
+        // Such as REPLACE, SYD and NORMDIST
+        119 or 143 or 207 or 273 or 286 or 289 or 293 or 302 or 316 or 350 => 4,
+        _ => 1
+    };
 
     /// <summary>How much belongs to a step, or null for one that is not known.</summary>
     private int? LengthOf(int kind) => kind switch
@@ -205,26 +250,25 @@ internal sealed class WorkbookText
         _ => null
     };
 
-    private string? ReadText(ref int at, int end)
+    private string? ReadText(ref int at, int end, int sizeOfLength)
     {
-        var header = _hasCharacterSize ? 2 : 1;
-        if (at + header > end)
+        var start = at;
+        var header = sizeOfLength + (_hasCharacterSize ? 1 : 0);
+        if (at + header > end || _text.Length > MaxText)
         {
             return null;
         }
 
-        var isWide = _hasCharacterSize && (_workbook[at + 1] & 1) != 0;
-        var length = _workbook[at] * (isWide ? 2 : 1);
-        at += header;
-        if (at + length > end)
+        var isWide = _hasCharacterSize && (_workbook[at + sizeOfLength] & 1) != 0;
+        var length = (sizeOfLength == 1 ? _workbook[at] : BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at))) * (isWide ? 2 : 1);
+        if (at + header + length > end)
         {
             return null;
         }
 
-        var text = (isWide ? Encoding.Unicode : Encoding.Latin1).GetString(_workbook, at, length);
-        at += length;
-        AddMisread(text, at, isWide);
-        return text;
+        at += header + length;
+        Remove(start, at);
+        return (isWide ? Encoding.Unicode : Encoding.Latin1).GetString(_workbook, start + header, length);
     }
 
     /// <summary>The texts of all cells are in one list, which can go on in further records.</summary>
@@ -244,14 +288,9 @@ internal sealed class WorkbookText
             return part < parts.Count && at + count <= parts[part].End;
         }
 
-        while (Has(3))
+        while (Has(3) && _text.Length <= MaxText)
         {
-            if (_text.Length > MaxText || _misread.Count > MaxLines)
-            {
-                IsComplete = false;
-                return;
-            }
-
+            Remove(at, at + 3);
             var left = (int)BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at));
             var flags = _workbook[at + 2];
             at += 3;
@@ -286,9 +325,11 @@ internal sealed class WorkbookText
                 {
                     if (!Has(1))
                     {
+                        _text.Append(text).Append('\n');
                         return;
                     }
 
+                    Remove(at, at + 1);
                     isWide = (_workbook[at++] & 1) != 0;
                 }
 
@@ -296,21 +337,16 @@ internal sealed class WorkbookText
                 var count = Math.Min(left, (parts[part].End - at) / size);
                 if (count == 0)
                 {
+                    _text.Append(text).Append('\n');
                     return;
                 }
 
                 text.Append((isWide ? Encoding.Unicode : Encoding.Latin1).GetString(_workbook, at, count * size));
+                Remove(at, at + (count * size));
                 (at, left) = (at + (count * size), left - count);
             }
 
-            // Others are found in the file as they are
-            var written = text.ToString();
-            if (written.Contains('.', StringComparison.Ordinal))
-            {
-                AddMisread(written, at, isWide);
-                _text.Append(written).Append('\n');
-            }
-
+            _text.Append(text).Append('\n');
             while (behind > 0)
             {
                 if (!Has(1))
@@ -321,35 +357,6 @@ internal sealed class WorkbookText
                 var count = Math.Min(behind, parts[part].End - at);
                 (at, behind) = (at + (int)count, behind - count);
             }
-        }
-    }
-
-    /// <param name="end">Where the text ends in the file.</param>
-    private void AddMisread(string text, int end, bool isWide)
-    {
-        const int maxBehind = 300;
-        static bool IsReadable(char ch) => ch is >= ' ' and <= '~' or '\t' or '\r' or '\n';
-        var behind = end;
-        while (!isWide && behind < Math.Min(_workbook.Length, end + maxBehind) && IsReadable((char)_workbook[behind]))
-        {
-            behind++;
-        }
-
-        var found = text + Encoding.Latin1.GetString(_workbook, end, behind - end);
-        for (var i = 0; i < found.Length;)
-        {
-            var start = i;
-            while (i < found.Length && IsReadable(found[i]))
-            {
-                i++;
-            }
-
-            foreach (var line in found[start..i].Split('\n').Where(line => line.Contains('.', StringComparison.Ordinal) || line.Contains("://", StringComparison.Ordinal)))
-            {
-                _misread.Add(line);
-            }
-
-            i = Math.Max(i, start + 1);
         }
     }
 }
