@@ -592,6 +592,7 @@ public sealed class CoreAnalysisTests
     /// <summary>What a mail or chat program makes a link of, and what it does not.</summary>
     [Theory]
     [InlineData("See www.garden-club.org for the plan", "https://www.garden-club.org")]
+    [InlineData("See garden-club.org:8443/plan for it", "https://garden-club.org:8443/plan")]
     [InlineData("See garden-club.org/plan.", "https://garden-club.org/plan")]
     [InlineData("\u8BF7\u8BBF\u95EEhttps://garden-club.org/plan", "https://garden-club.org/plan")]
     [InlineData("\u8BF7\u8BBF\u95EEgarden-club.org/plan", "https://garden-club.org/plan")]

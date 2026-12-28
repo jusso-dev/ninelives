@@ -432,7 +432,7 @@ public sealed partial class IocExtractor : IIocExtractor
     private static partial Regex HostInFront();
 
     /// <summary>The name of a site at the beginning of a word, when it starts with "www." or a path follows.</summary>
-    [GeneratedRegex(@"(?<![A-Za-z0-9_\u00C0-\u024F@/\\.:=%&?#+~-])(?<host>[Ww]{3}\.(?:[A-Za-z0-9\u00C0-\u024F-]{1,63}\.){1,8}[A-Za-z]{2,24}|(?:[A-Za-z0-9\u00C0-\u024F-]{1,63}\.){1,8}[a-z]{2,24}(?=/[\w?#%~-]))(?![\w.@-]{0,64}@|[A-Za-z0-9\u00C0-\u024F-])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9_\u00C0-\u024F@/\\.:=%&?#+~-])(?<host>[Ww]{3}\.(?:[A-Za-z0-9\u00C0-\u024F-]{1,63}\.){1,8}[A-Za-z]{2,24}|(?:[A-Za-z0-9\u00C0-\u024F-]{1,63}\.){1,8}[a-z]{2,24}(?=(?::[0-9]{2,5})?/[\w?#%~-]))(?![\w.@-]{0,64}@|[A-Za-z0-9\u00C0-\u024F-])", RegexOptions.CultureInvariant)]
     private static partial Regex LinkWithoutProtocol();
 
     /// <summary>"[.]", "(dot)", "[://]" and "[at]", also with blanks around it.</summary>
