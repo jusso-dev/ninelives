@@ -206,15 +206,34 @@ start_caddy() { # more arguments for the container
   for _ in $(seq 1 20); do curl -s -o /dev/null "http://localhost:$PORT/healthz" -H "Host: localhost" && break; sleep 0.5; done
 }
 
-# This computer stands for a proxy in front, which says that a request is from 198.51.100.7
+newest_refusal() {
+  local answer
+  answer="$(curl -sf "${AUTH[@]}" "$API/api/v1/audit?limit=1&q=auth.api_key.rejected")" || fail "the ledger cannot be read"
+  grep -oE '"sequenceId":[0-9]+|"sourceIp":"[^"]*"' <<<"$answer" || true
+}
+
+# This computer stands for a proxy in front, which says that a request is from 198.51.100.7. NineLives writes a refusal
+# to the ledger after the answer, so this waits for the entry of its own request and never reads the one before.
 address_in_ledger() {
+  local before after
+  before="$(newest_refusal)" || exit 1
   curl -s -o /dev/null -H "Host: localhost" -H "X-Forwarded-For: 198.51.100.7" -H "X-Api-Key: wrong" "http://localhost:$PORT/api/v1/cases"
-  curl -sf "${AUTH[@]}" "$API/api/v1/audit?limit=1&q=auth.api_key.rejected" | grep -o '"sourceIp":"[^"]*"' | head -1
+  for _ in $(seq 1 40); do
+    after="$(newest_refusal)" || exit 1
+    if [ "$after" != "$before" ]; then
+      grep '"sourceIp"' <<<"$after"
+      return
+    fi
+    sleep 0.25
+  done
+  fail "a wrong API key behind Caddy did not reach the ledger within 10 seconds"
 }
 start_caddy -e CADDY_TRUSTED_PROXIES_OPTION="trusted_proxies static $SUBNET"
-[ "$(address_in_ledger)" = '"sourceIp":"198.51.100.7"' ] || fail "the ledger does not have the address that a trusted proxy names: $(address_in_ledger)"
+ADDRESS="$(address_in_ledger)"
+[ "$ADDRESS" = '"sourceIp":"198.51.100.7"' ] || fail "the ledger does not have the address that a trusted proxy names: $ADDRESS"
 start_caddy
-[ "$(address_in_ledger)" != '"sourceIp":"198.51.100.7"' ] || fail "anybody can choose the address that the ledger has"
+ADDRESS="$(address_in_ledger)"
+[ "$ADDRESS" != '"sourceIp":"198.51.100.7"' ] || fail "anybody can choose the address that the ledger has"
 pass "the ledger has the address of the client behind a trusted proxy, and nobody else can choose one"
 
 # A missing header and a missing answer are different faults, so the second one says so
