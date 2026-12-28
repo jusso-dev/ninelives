@@ -1064,6 +1064,21 @@ public sealed class EmailAnalysisTests
         });
     }
 
+    /// <summary>Whoever reads that there are too many attachments looks for them. It is no less careful, because an email can be made to take long.</summary>
+    [Theory]
+    [InlineData(1, "ran out of time")]
+    [InlineData(51, "more parts than are analysed")]
+    public void AnalysisThatRanOutOfTime_SaysSo(int attachments, string reason)
+    {
+        var parts = string.Concat(Enumerable.Range(0, attachments).Select(i => $"--b\r\nContent-Type: text/plain; name=a{i}.txt\r\nContent-Disposition: attachment\r\n\r\nHello\r\n"));
+        var email = Encoding.ASCII.GetBytes($"From: a@garden.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{parts}--b--\r\n");
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", email, depth: 0, new AnalysisBudget { MaxDuration = TimeSpan.Zero });
+
+        Assert.Equal(reason, Assert.Single(new[] { "ran out of time", "more parts than are analysed" }, text => result.Findings.Any(f => f.Contains(text, StringComparison.Ordinal) && AnalysisGap.IsIn(f))));
+        Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
+    }
+
     /// <summary>No program is wrong when the email contradicts itself, so nobody knows what the recipient has seen.</summary>
     [Fact]
     public void EmailThatContradictsItself_IsNotBenign()

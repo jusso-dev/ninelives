@@ -99,7 +99,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     /// One file that nobody thought of must not take the results of all others with it, and no server error either: then
     /// a crafted attachment would keep an email from ever becoming a case.
     /// </summary>
-    private StaticArtifactAnalysisResult Analyze(string fileName, byte[] file, int depth, AnalysisBudget budget, CompoundFile.Storage? embedded = null)
+    internal StaticArtifactAnalysisResult Analyze(string fileName, byte[] file, int depth, AnalysisBudget budget, CompoundFile.Storage? embedded = null)
     {
         try
         {

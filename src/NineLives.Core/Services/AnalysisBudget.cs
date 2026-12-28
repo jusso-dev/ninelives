@@ -11,7 +11,7 @@ internal sealed class AnalysisBudget
     public const int MaxFiles = 500;
     public const int MaxBytes = 32 * 1024 * 1024;
 
-    private static readonly TimeSpan MaxDuration = TimeSpan.FromSeconds(30);
+    public TimeSpan MaxDuration { get; init; } = TimeSpan.FromSeconds(30);
 
     private readonly long _started = Stopwatch.GetTimestamp();
 

@@ -232,6 +232,7 @@ public sealed partial class StaticArtifactAnalyzer
         var attachments = new List<StaticArtifactAnalysisResult>();
         var riskOfAttachments = 0;
         var analysed = 0;
+        var isTooSlow = false;
         var isReport = depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen);
 
         // Without DMARC, everybody can write the address of a colleague. What never left the organisation has no result, and a failed one was named above.
@@ -248,6 +249,7 @@ public sealed partial class StaticArtifactAnalyzer
         {
             if (budget.IsUsedUp)
             {
+                isTooSlow = budget.IsOutOfTime;
                 break;
             }
 
@@ -312,7 +314,10 @@ public sealed partial class StaticArtifactAnalyzer
 
         if (email.IsIncomplete || email.Attachments.Count > analysed)
         {
-            var finding = $"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.";
+            // On a busy server, this happens to an ordinary email as well, and then the numbers would lead nowhere
+            var finding = isTooSlow && !email.IsIncomplete && email.Attachments.Count <= MaxAttachments
+                ? $"The analysis ran out of time before it had read all attachments, so something {AnalysisGap.Marker}. Upload the email again when the server has less to do."
+                : $"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.";
             findings.Add(finding);
 
             // Padding an email until the analysis gives up must not make it look harmless
