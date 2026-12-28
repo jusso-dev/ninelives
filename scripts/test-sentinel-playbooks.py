@@ -390,9 +390,13 @@ def main():
     results.append(check("an incident that was sent before is updated as well", incident([mail], "Malicious", None)[2]["Update_Sentinel_Incident_High_Severity"], "Succeeded"))
     results.append(check("a submission of a user is passed on", incident([submission])[1][-1], {"kind": "Reported email", "value": "Your salary", "additionalData": "Sender: hr@b.example.org (203.0.113.5). Links: "}))
 
+    found = [{"kind": "FileHash", "properties": {"hashValue": "cd" * 32, "algorithm": "SHA256"}}, {"kind": "DnsResolution", "properties": {"domainName": "c.example.org"}}, {"kind": "Host", "properties": {"hostName": "pc-1"}}, {"properties": {}}]
+    results.append(check("hashes and domains are passed on, and computers are not", sorted((e["kind"], e["value"]) for e in incident(found)[1] if e["kind"] in ("FileHash", "Domain", "Host")),
+                         [("Domain", "c.example.org"), ("FileHash", "cd" * 32)]))
+
     end, sent = alert()
-    results.append(check("an alert passes on hashes and links of its incident", (end, sent["incidentId"], sent["incidentNumber"], sorted(e["value"] for e in sent["entities"])),
-                         ("Succeeded", "guid", 7, ["ab" * 32, "https://a.example.org/x"])))
+    results.append(check("an alert passes on the hashes, links and addresses of its incident", (end, sent["incidentId"], sent["incidentNumber"], sorted(e["value"] for e in sent["entities"])),
+                         ("Succeeded", "guid", 7, ["203.0.113.9", "ab" * 32, "https://a.example.org/x"])))
     return 0 if all(results) else 1
 
 

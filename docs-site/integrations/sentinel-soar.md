@@ -80,7 +80,7 @@ NineLives sends its ledger every minute. A new role, and the first entries of a 
 ## 3. Deploy Microsoft Sentinel Logic App Playbooks
 
 ### Playbook A: Auto-Triage Phishing Incidents (`NineLives-AutoTriage-Phishing.json`)
-Triggered on Microsoft Sentinel Incident creation. Extracts URL and IP entities and the sender, subject and links of the emails in the incident, runs Cyberbro + pre-flight phishing inspection, optionally spins up an isolated **Firefox** Kasm CE detonation chamber, posts a sanitised comment, and escalates confirmed malicious incidents to `High` severity.
+Triggered on Microsoft Sentinel Incident creation. Extracts links, IP addresses, file hashes and domains, and the sender, subject and links of the emails in the incident, runs Cyberbro + pre-flight phishing inspection, optionally spins up an isolated **Firefox** Kasm CE detonation chamber, posts a sanitised comment, and escalates confirmed malicious incidents to `High` severity.
 
 ```bash
 az deployment group create \
@@ -93,8 +93,10 @@ az deployment group create \
     BrowserProfile=Firefox
 ```
 
+Accounts, computers and the names of files are not passed on. Look for them in the incident.
+
 ### Playbook B: Malware alerts and threat intelligence (`NineLives-Malware-Detonation.json`)
-Triggered on Microsoft Sentinel Alert creation (FileHash / URL entities). Enriches hashes via Cyberbro, opens the link of the alert in a chamber with **TorBrowser** (or Firefox), and uploads confirmed malicious/suspicious IoCs back to Sentinel Threat Intelligence.
+Triggered on Microsoft Sentinel Alert creation (file hashes, links and IP addresses). Enriches hashes via Cyberbro, opens the link of the alert in a chamber with **TorBrowser** (or Firefox), and uploads confirmed malicious/suspicious IoCs back to Sentinel Threat Intelligence.
 
 ```bash
 az deployment group create \

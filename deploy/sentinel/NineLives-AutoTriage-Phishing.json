@@ -324,6 +324,41 @@
                 }
               }
             },
+            "Filter_Hashes_And_Domains": {
+              "runAfter": {
+                "Initialize_Entities_Array": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "inputs": {
+                "from": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], json('[]'))",
+                "where": "@contains(json('[\"filehash\", \"dnsresolution\"]'), toLower(coalesce(item()?['kind'], '')))"
+              }
+            },
+            "Append_Hashes_And_Domains": {
+              "runAfter": {
+                "Filter_Hashes_And_Domains": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "foreach": "@body('Filter_Hashes_And_Domains')",
+              "actions": {
+                "Append_Hash_Or_Domain": {
+                  "runAfter": {},
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "NormalizedEntities",
+                    "value": {
+                      "kind": "@{if(equals(toLower(items('Append_Hashes_And_Domains')?['kind']), 'filehash'), 'FileHash', 'Domain')}",
+                      "value": "@{coalesce(items('Append_Hashes_And_Domains')?['properties']?['hashValue'], items('Append_Hashes_And_Domains')?['properties']?['domainName'], '')}",
+                      "additionalData": "Extracted from Microsoft Sentinel incident"
+                    }
+                  }
+                }
+              }
+            },
             "Compose_NineLives_Payload": {
               "runAfter": {
                 "Append_URL_Entities": [
@@ -336,6 +371,9 @@
                   "Succeeded"
                 ],
                 "Append_Mail_Entities": [
+                  "Succeeded"
+                ],
+                "Append_Hashes_And_Domains": [
                   "Succeeded"
                 ]
               },
