@@ -218,6 +218,11 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email has more than one subject, and mail programs differ in which one they show, so what its recipient sees {AnalysisGap.Marker}.");
         }
 
+        if (IsEncryptedText(email.PlainText))
+        {
+            findings.Add($"The text of the email is encrypted with PGP, so its content {AnalysisGap.Marker}.");
+        }
+
         if (email.IsContradictory)
         {
             findings.Add($"The email describes one of its parts in two ways, and every mail program picks another one, so what its recipient sees {AnalysisGap.Marker}.");

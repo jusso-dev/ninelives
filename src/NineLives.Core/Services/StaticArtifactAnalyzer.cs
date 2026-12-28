@@ -778,9 +778,16 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         "Unknown Binary" or OleType when fileName.EndsWith(".rpmsg", StringComparison.OrdinalIgnoreCase) => "The message is protected by Microsoft Purview, and only its recipients can open it, so its content",
         "Unknown Binary" when fileName.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) => "The message is encrypted or signed as a whole, so its content",
         "Unknown Binary" => "The type of the file is not known, so what it contains",
+        "Plain Text" when IsEncryptedText(Encoding.Latin1.GetString(content[..Math.Min(content.Length, TypeProbeLength)])) => "The file is encrypted with PGP, so its content",
         "Plain Text" or HtmlType or UnixFile.AppleScript when OtherLanguage().IsMatch(fileName) => "The file is a program in a language that is only searched for known patterns, so what it does",
         _ => null
     };
+
+    /// <summary>A signature alone hides nothing, and has another first line.</summary>
+    private static bool IsEncryptedText(string text) => EncryptedText().IsMatch(text);
+
+    [GeneratedRegex(@"^[ \t>]{0,20}-----BEGIN PGP MESSAGE(?:, PART [\d/]{1,9})?-----", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex EncryptedText();
 
     /// <summary>The class IDs of installation packages (000C1084) and patches (000C1086) in the directory of the file.</summary>
     private static bool IsInstaller(ReadOnlySpan<byte> content, string fileName) =>

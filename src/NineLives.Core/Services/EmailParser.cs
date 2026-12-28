@@ -143,7 +143,8 @@ internal static partial class EmailParser
         public List<string> Unread { get; } = [];
     }
 
-    private static List<(string Name, string Value)> ReadPart(string raw, int start, int end, int depth, Parts parts)
+    /// <param name="isInDigest">Then, a part that does not say what it is is an email (RFC 2046, section 5.1.5).</param>
+    private static List<(string Name, string Value)> ReadPart(string raw, int start, int end, int depth, Parts parts, bool isInDigest = false)
     {
         var headers = ReadHeaders(raw, start, end, out var bodyStart);
         parts.Count++;
@@ -159,6 +160,18 @@ internal static partial class EmailParser
         parts.IsTooDeep |= depth >= MaxDepth || headers.Count >= MaxHeaders || contentType.Length >= MaxHeaderLength;
         parts.IsContradictory |= contentTypes.Count > 1 || encodings.Count > 1 || Values("Content-Disposition").Count > 1;
         var body = raw.AsSpan(bodyStart, end - bodyStart);
+        // The empty line in front of the email is missing now and then. Then its headers look like those of the part.
+        var isEmailItself = Values("From").Count > 0;
+        if (isInDigest && (contentTypes.Count == 0 || isEmailItself))
+        {
+            if (parts.TryRead(end - start))
+            {
+                parts.Attachments.Add(new EmailAttachment("forwarded-message.eml", Encoding.Latin1.GetBytes(raw[(isEmailItself ? start : bodyStart)..end])));
+            }
+
+            return headers;
+        }
+
         if (IsMultipart(contentType) && depth < MaxDepth)
         {
             if (ReadMultipart(raw, bodyStart, end, contentType, depth, parts))
@@ -206,7 +219,7 @@ internal static partial class EmailParser
         else if (!isAttachment && (mediaType.Length == 0 || mediaType.StartsWith("text/", StringComparison.Ordinal) || mediaType.StartsWith("multipart/", StringComparison.Ordinal)))
         {
             AddText(contentType, mediaType, content, parts);
-            if (location.Length > 0 && mediaType != "text/html")
+            if (location.Length > 0 && !IsPage(mediaType))
             {
                 // The page that refers to it decides what it is, whatever its type says
                 parts.Attachments.Add(new EmailAttachment(location, content));
@@ -216,7 +229,7 @@ internal static partial class EmailParser
         {
             name = name.Length > 0 ? name : location;
             parts.Attachments.Add(new EmailAttachment(name.Length > 0 ? name : "unnamed-attachment", content));
-            if (mediaType is "text/html" or "text/plain" && !disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase))
+            if (IsPage(mediaType) || mediaType == "text/plain" && !disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase))
             {
                 // Mail clients show such a part in the message, although it has a name
                 AddText(contentType, mediaType, content, parts);
@@ -230,7 +243,7 @@ internal static partial class EmailParser
     {
         var charset = Parameter(contentType, "charset");
         var text = charset?.Trim().ToLowerInvariant() is "utf-7" or "unicode-1-1-utf-7" ? DecodeUtf7(Encoding.Latin1.GetString(content)) : EncodingOf(charset).GetString(content);
-        if (mediaType == "text/html")
+        if (IsPage(mediaType))
         {
             parts.Html.Append(text).Append('\n');
             return;
@@ -283,6 +296,9 @@ internal static partial class EmailParser
     private static string DecodeUtf7(string text) => Utf7Run().Replace(text, match =>
         match.Groups[1].Length == 0 ? "+" : Encoding.BigEndianUnicode.GetString(DecodeBase64(match.Groups[1].Value) is var bytes ? bytes[..(bytes.Length / 2 * 2)] : []));
 
+    /// <summary>Gmail shows the second one instead of the ordinary page, and an Apple Watch the third.</summary>
+    private static bool IsPage(string mediaType) => mediaType is "text/html" or "text/x-amp-html" or "text/watch-html";
+
     private static bool IsMultipart(string contentType) => Comment().Replace(contentType, string.Empty).TrimStart(' ', '\t', '"').StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
 
     private static string EncodingName(string value) => Comment().Replace(value, string.Empty).Trim(' ', '\t', '"', '\'', ';').ToLowerInvariant();
@@ -306,15 +322,16 @@ internal static partial class EmailParser
     private static bool ReadMultipart(string raw, int start, int end, string contentType, int depth, Parts parts)
     {
         const int maxBoundaries = 10;
+        var isDigest = Comment().Replace(contentType, string.Empty).TrimStart(' ', '\t', '"').StartsWith("multipart/digest", StringComparison.OrdinalIgnoreCase);
         var boundaries = HeaderParameter().Matches(contentType).Where(m => m.Groups["name"].Value.Equals("boundary", StringComparison.OrdinalIgnoreCase))
             .Select(m => m.Groups["quoted"].Success ? m.Groups["quoted"].Value : m.Groups["bare"].Value).Append(Parameter(contentType, "boundary") ?? string.Empty).Where(b => b.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        var used = boundaries.Take(maxBoundaries).Count(boundary => ReadMultipart(raw, start, end, boundary, isExact: true, depth, parts));
+        var used = boundaries.Take(maxBoundaries).Count(boundary => ReadMultipart(raw, start, end, boundary, isExact: true, depth, parts, isDigest));
         parts.IsContradictory |= used > 1 || boundaries.Count > maxBoundaries;
-        return used > 0 || (UsedBoundary().Match(raw, start, end - start) is { Success: true } line && ReadMultipart(raw, start, end, line.Groups[1].Value, isExact: false, depth, parts));
+        return used > 0 || (UsedBoundary().Match(raw, start, end - start) is { Success: true } line && ReadMultipart(raw, start, end, line.Groups[1].Value, isExact: false, depth, parts, isDigest));
     }
 
     /// <param name="isExact">False when the boundary was guessed.</param>
-    private static bool ReadMultipart(string raw, int start, int end, string boundary, bool isExact, int depth, Parts parts)
+    private static bool ReadMultipart(string raw, int start, int end, string boundary, bool isExact, int depth, Parts parts, bool isDigest)
     {
         parts.IsContradictory |= !isExact;
         if (!parts.TrySearch(end - start))
@@ -345,7 +362,7 @@ internal static partial class EmailParser
                 // The line break before the boundary belongs to the boundary. Keeping it would change the attachment's hash.
                 var partEnd = found - (found > partStart ? 1 : 0);
                 partEnd -= partEnd > partStart && raw[partEnd - 1] == '\r' ? 1 : 0;
-                ReadPart(raw, partStart, partEnd, depth + 1, parts);
+                ReadPart(raw, partStart, partEnd, depth + 1, parts, isDigest);
             }
 
             isRead |= partStart >= 0;
@@ -364,7 +381,7 @@ internal static partial class EmailParser
         // The closing line is missing when a message was cut off. What is there still counts.
         if (partStart >= 0 && partStart < end && !parts.IsFull)
         {
-            ReadPart(raw, partStart, end, depth + 1, parts);
+            ReadPart(raw, partStart, end, depth + 1, parts, isDigest);
         }
 
         return isRead || partStart >= 0;

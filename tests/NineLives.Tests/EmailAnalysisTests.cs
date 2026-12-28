@@ -1093,6 +1093,35 @@ public sealed class EmailAnalysisTests
         Assert.Equal(ThreatVerdict.Suspicious, result.Verdict);
     }
 
+    /// <summary>A digest does not have to say that its parts are emails, and a page has other types for Gmail and for a watch.</summary>
+    [Theory]
+    [InlineData("multipart/digest", "\r\n{0}", true)]
+    [InlineData("multipart/digest", "{0}", true)]
+    [InlineData("Multipart/Digest", "Content-Type: message/rfc822\r\n\r\n{0}", true)]
+    [InlineData("multipart/alternative", "Content-Type: text/x-amp-html\r\n\r\n{1}", false)]
+    [InlineData("multipart/alternative", "Content-Type: text/watch-html\r\n\r\n{1}", false)]
+    [InlineData("multipart/mixed", "Content-Type: text/x-amp-html; name=a.html\r\n\r\n{1}", false)]
+    public void PartThatAProgramShows_IsReadAsWhatItIs(string type, string part, bool isEmail)
+    {
+        const string page = "<p>Confirm at <a href=\"https://login.evil-shop.example/a\">https://www.paypal.com/</a></p>";
+        var inner = string.Format(System.Globalization.CultureInfo.InvariantCulture, part, $"From: PayPal <service@paypal-help.example>\r\nTo: tom@contoso.com\r\nSubject: Limited\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{page}", page);
+
+        var result = Read($"From: a@garden.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: {type}; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello\r\n--b\r\n{inner}\r\n--b--\r\n");
+
+        Assert.Equal(isEmail ? "Limited" : "Plan", (isEmail ? result.Attachments!.Single() : result).Email!.Subject);
+        Assert.Contains((isEmail ? result.Attachments!.Single() : result).MatchedRules, r => r.RuleId == "NL-MAIL-003");
+        Assert.True(result.Verdict >= ThreatVerdict.Suspicious);
+    }
+
+    /// <summary>Nobody but its recipient can read it.</summary>
+    [Theory]
+    [InlineData("text/plain", "-----BEGIN PGP MESSAGE-----\r\n\r\nhQEMA\r\n-----END PGP MESSAGE-----", ThreatVerdict.Unknown)]
+    [InlineData("application/octet-stream; name=encrypted.asc", "-----BEGIN PGP MESSAGE-----\r\n\r\nhQEMA\r\n-----END PGP MESSAGE-----", ThreatVerdict.Unknown)]
+    [InlineData("text/plain", "-----BEGIN PGP SIGNED MESSAGE-----\r\nHash: SHA256\r\n\r\nHello Tom\r\n-----BEGIN PGP SIGNATURE-----\r\n\r\niQEz\r\n-----END PGP SIGNATURE-----", ThreatVerdict.Benign)]
+    [InlineData("application/pgp-keys; name=key.asc", "-----BEGIN PGP PUBLIC KEY BLOCK-----\r\n\r\nmQEN\r\n-----END PGP PUBLIC KEY BLOCK-----", ThreatVerdict.Benign)]
+    public void EncryptedText_IsNotBenign(string type, string text, ThreatVerdict verdict) => Assert.Equal(verdict,
+        Read($"From: a@garden.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: {type}\r\n\r\n{text}\r\n--b--\r\n").Verdict);
+
     /// <summary>No program is wrong when the email contradicts itself, so nobody knows what the recipient has seen.</summary>
     [Fact]
     public void EmailThatContradictsItself_IsNotBenign()
