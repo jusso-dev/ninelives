@@ -162,7 +162,9 @@ internal static partial class OfficeText
                     case XmlNodeType.EndElement:
                         if (reader.LocalName == "f")
                         {
-                            AddFormula(paragraph.ToString(), listing);
+                            var formula = Joined(paragraph.ToString());
+                            paragraph.Clear().Append(formula);
+                            AddFormula(formula, listing);
                         }
 
                         if (reader.LocalName is "p" or "si" or "c" or "tr" or "f")
@@ -229,7 +231,9 @@ internal static partial class OfficeText
             }
             else if (reader.LocalName.Equals("formula", StringComparison.OrdinalIgnoreCase))
             {
-                AddFormula(reader.Value, listing);
+                var formula = Joined(reader.Value);
+                AddFormula(formula, listing);
+                AddText(new StringBuilder(formula), text);
             }
             else if (element is not ("Relationship" or "absPath" or "attachedTemplate" or "sourceFileName") && listing.Length <= MaxListing && NetworkShare.IsShare(reader.Value))
             {
@@ -244,6 +248,21 @@ internal static partial class OfficeText
 
         reader.MoveToElement();
     }
+
+    /// <summary>
+    /// Excel opens "https://sign-in." &amp; "example.net/a" as one address, which nobody finds who looks for addresses in the file.
+    /// </summary>
+    private static string Joined(string formula) => !formula.Contains('"', StringComparison.Ordinal) ? formula
+        : JoinedPieces().Replace(JoiningFunction().Replace(formula, call => PieceEnd().Replace(call.Groups["pieces"].Value, string.Empty)), string.Empty);
+
+    [GeneratedRegex(@"""\s{0,20}&\s{0,20}""", RegexOptions.CultureInvariant)]
+    private static partial Regex JoinedPieces();
+
+    [GeneratedRegex(@"\bCONCAT(?:ENATE)?\(\s{0,20}(?<pieces>""[^""]{0,2000}""(?:\s{0,20}[,;]\s{0,20}""[^""]{0,2000}""){1,100})\s{0,20}\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex JoiningFunction();
+
+    [GeneratedRegex(@"""\s{0,20}[,;]\s{0,20}""", RegexOptions.CultureInvariant)]
+    private static partial Regex PieceEnd();
 
     /// <summary>
     /// Lists a formula that gets its value from another program, which Excel starts when it is not running, or from a file on

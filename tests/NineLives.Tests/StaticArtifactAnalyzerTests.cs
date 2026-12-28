@@ -589,6 +589,8 @@ public sealed class StaticArtifactAnalyzerTests
         { "word/header1.xml", Word("<w:fldSimple w:instr=' HYPERLINK &quot;https://sign-in.example.net/m365?a=1&amp;b=2&quot; '/>") },
         { "word/footnotes.xml", Word("<w:r><w:t>Copy https://sign-in.</w:t></w:r><w:r><w:t>example.net/m365?a=1&amp;b=2 to your browser</w:t></w:r>") },
         { "xl/worksheets/sheet1.xml", "<worksheet><c><f>HYPERLINK(&quot;https://sign-in.example.net/m365?a=1&amp;b=2&quot;,&quot;Open&quot;)</f><v>Open</v></c></worksheet>"u8.ToArray() },
+        { "xl/worksheets/sheet2.xml", "<worksheet><c><f>HYPERLINK(&quot;https://sign-&quot; &amp; &quot;in.example.net/m365?a=1&amp;b=2&quot;,&quot;Open&quot;)</f><v>Open</v></c></worksheet>"u8.ToArray() },
+        { "xl/worksheets/sheet3.xml", "<worksheet><c><f>HYPERLINK(_xlfn.CONCAT(&quot;https://sign-&quot;, &quot;in.example&quot;,&quot;.net/m365?a=1&amp;b=2&quot;),&quot;Open&quot;)</f><v>Open</v></c></worksheet>"u8.ToArray() },
         { "xl/connections.xml", "<connections><connection><webPr url='https://sign-in.example.net/m365?a=1&amp;b=2'/></connection></connections>"u8.ToArray() }
     };
 
@@ -609,6 +611,20 @@ public sealed class StaticArtifactAnalyzerTests
         var body = "<office xmlns:xlink=\"http://www.w3.org/1999/xlink\"><a xlink:href=\"https://sign-in.example.net/odf\">Open</a></office>"u8.ToArray();
 
         Assert.Contains(Analyze("a.odt", Zip(("content.xml", body))).CarvedIocs, i => i.Value == "https://sign-in.example.net/odf");
+    }
+
+    /// <summary>The cell only shows a word. LibreOffice opens the address in its formula.</summary>
+    [Theory]
+    [InlineData("of:=HYPERLINK(&quot;https://sign-in.example.net/odf&quot;;&quot;Open&quot;)")]
+    [InlineData("of:=HYPERLINK(&quot;https://sign-&quot;&amp;&quot;in.example.net/odf&quot;;&quot;Open&quot;)")]
+    [InlineData("of:=HYPERLINK(CONCATENATE(&quot;https://&quot;;&quot;sign-in.example.net/odf&quot;);&quot;Open&quot;)")]
+    [InlineData("of:=COM.MICROSOFT.WEBSERVICE(&quot;https://sign-in.example.net/odf&quot;)")]
+    [InlineData("of:=[&apos;https://sign-in.example.net/odf&apos;#$Sheet1.A1]")]
+    public void OpenDocumentFormulas_BecomeIndicators(string formula)
+    {
+        var body = Encoding.UTF8.GetBytes($"<office xmlns:table=\"t\" xmlns:text=\"x\"><table:table-cell table:formula=\"{formula}\"><text:p>Open</text:p></table:table-cell></office>");
+
+        Assert.Contains(Analyze("a.ods", Zip(("content.xml", body))).CarvedIocs, i => i.Type == IocType.Url && i.Value == "https://sign-in.example.net/odf");
     }
 
     [Fact]
