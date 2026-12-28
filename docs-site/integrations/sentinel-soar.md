@@ -269,7 +269,7 @@ These are never published, whatever the evidence:
 
 When a case is closed as a false positive or as harmless, write it back once more: NineLives deletes the indicators that it has published for it.
 
-A case publishes at most 50 indicators. Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports need the same evidence for each indicator, but also have those of a `Suspicious` case with a risk below 60. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
+A case publishes at most 50 indicators. Writing a case back again adds a comment and publishes only indicators that Sentinel does not have yet. STIX exports need the same evidence for each indicator, but also have those of a `Suspicious` case with a risk below 60. In both, an indicator is valid for 30 days: in Sentinel from the write-back, in a STIX export from the last change of the case. Export the case again to renew them. **Set your own domains before you enable Sentinel**; NineLives warns at startup when none are set.
 
 ## 6. KQL Analytics & Hunting Pack (`deploy/sentinel/kql/ninelives-hunting.kql`)
 

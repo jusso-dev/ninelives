@@ -18,6 +18,9 @@ public static class StixBundleBuilder
     private static readonly Guid Namespace = new("6f1d2c1e-6a0f-4a53-9c57-5d0c8f0b9e21");
     private static readonly string IdentityId = ObjectId("identity", "ninelives");
 
+    // What is the same in every bundle needs the same dates in each. STIX allows only one "created" for an ID.
+    private const string Always = "2026-01-01T00:00:00.000Z";
+
     public static byte[] Build(InvestigationCase investigationCase, IIndicatorPolicy indicatorPolicy)
     {
         var created = Timestamp(investigationCase.CreatedAtUtc);
@@ -33,7 +36,7 @@ public static class StixBundleBuilder
             json.WriteString("id", ObjectId("bundle", investigationCase.CaseId + modified));
             json.WriteStartArray("objects");
 
-            StartObject(json, "identity", IdentityId, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", createdBy: false);
+            StartObject(json, "identity", IdentityId, Always, Always, createdBy: false);
             json.WriteString("name", "NineLives");
             json.WriteString("identity_class", "system");
             json.WriteEndObject();
@@ -50,6 +53,9 @@ public static class StixBundleBuilder
                     json.WriteString("pattern", pattern);
                     json.WriteString("pattern_type", "stix");
                     json.WriteString("valid_from", created);
+
+                    // Sites and addresses change hands, and without an end other tools keep an indicator for good
+                    json.WriteString("valid_until", Timestamp(investigationCase.UpdatedAtUtc + SentinelSyncState.IndicatorLifetime));
                     json.WriteNumber("confidence", isNamed && investigationCase.Resolution!.IsByAPerson ? SentinelSoarClient.ConfirmedByAPerson : Math.Clamp(investigationCase.RiskScore, 0, 100));
                     WriteStrings(json, "indicator_types", ["malicious-activity"]);
                     json.WriteEndObject();
@@ -60,7 +66,7 @@ public static class StixBundleBuilder
             {
                 var id = ObjectId("attack-pattern", technique.Id);
                 references.Add(id);
-                StartObject(json, "attack-pattern", id, created, modified);
+                StartObject(json, "attack-pattern", id, Always, Always);
                 json.WriteString("name", technique.Name);
                 json.WriteStartArray("external_references");
                 json.WriteStartObject();

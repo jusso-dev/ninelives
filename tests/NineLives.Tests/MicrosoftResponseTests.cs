@@ -567,6 +567,34 @@ public sealed partial class MicrosoftResponseTests
         Assert.DoesNotContain("\"indicator\"", Encoding.UTF8.GetString(StixBundleBuilder.Build(malicious with { Verdict = ThreatVerdict.Benign }, Policy)));
     }
 
+    /// <summary>STIX allows one "created" for an ID, and other tools keep an indicator without an end for good.</summary>
+    [Fact]
+    public void StixBundle_HasTheSameDatesForTheSameObjectAndAnEndForIndicators()
+    {
+        static Dictionary<string, JsonElement> Objects(DateTimeOffset created)
+        {
+            var report = new CyberbroAnalysisReport("a", true, [], [new CyberbroEngineResult("virustotal", "evil.example", "ok", ThreatVerdict.Malicious, "")], 1, 0, DateTimeOffset.UnixEpoch);
+            var investigationCase = NewCase(new ExtractedIoc(IocType.Domain, "evil.example", "evil[.]example")) with
+            {
+                CaseId = $"CASE-{created.Day}",
+                CreatedAtUtc = created,
+                UpdatedAtUtc = created.AddDays(3),
+                CyberbroReport = report,
+                ArtifactAnalyses = [new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.ps1", "vssadmin delete shadows /all /quiet"u8.ToArray())]
+            };
+            return JsonDocument.Parse(StixBundleBuilder.Build(investigationCase, Policy)).RootElement.GetProperty("objects").EnumerateArray().ToDictionary(o => o.GetProperty("id").GetString()!);
+        }
+
+        var one = Objects(new(2026, 3, 1, 8, 0, 0, TimeSpan.Zero));
+        var other = Objects(new(2026, 5, 20, 8, 0, 0, TimeSpan.Zero));
+
+        var shared = one.Keys.Intersect(other.Keys).ToList();
+        Assert.Contains(shared, id => id.StartsWith("attack-pattern--", StringComparison.Ordinal));
+        Assert.All(shared, id => Assert.Equal(one[id].GetRawText(), other[id].GetRawText()));
+        var indicator = Assert.Single(one.Values, o => o.GetProperty("type").GetString() == "indicator");
+        Assert.Equal(("2026-03-01T08:00:00.000Z", "2026-04-03T08:00:00.000Z"), (indicator.GetProperty("valid_from").GetString(), indicator.GetProperty("valid_until").GetString()));
+    }
+
     [Fact]
     public void SentinelComment_StatesTenantExposureAndSanitisesIt()
     {
