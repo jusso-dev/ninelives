@@ -2925,9 +2925,16 @@
       btn.dataset.testid = `drawer-tab-${tab.id}`;
       btn.textContent = tab.label;
       btn.addEventListener("click", () => {
+        const isOther = activeDrawerTab !== tab.id;
         activeDrawerTab = tab.id;
         window.history.replaceState(window.history.state, "", `${window.location.pathname}${tab.id === "overview" ? "" : `#${tab.id}`}`);
         renderCaseDrawerContent(activeDrawerCase);
+        if (isOther) {
+          // Its content begins right below the tabs, also where these scroll with the case
+          const [body, drawer] = caseScrollers();
+          body.scrollTop = 0;
+          drawer.scrollTop = Math.min(drawer.scrollTop, tabsBar.previousElementSibling.offsetHeight);
+        }
         // Rendering replaces the tabs, so return keyboard focus to the one that was activated.
         tabsBar.querySelector(".is-active")?.focus();
       });
@@ -3191,6 +3198,7 @@
     renderCaseDrawerVerdict(outline);
     el("caseDrawerTabs")?.replaceChildren();
     el("caseDrawerBody")?.replaceChildren(createParagraph("Loading the case…"));
+    for (const part of caseScrollers()) part.scrollTop = 0;
 
     try {
       const fresh = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}`);

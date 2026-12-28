@@ -51,7 +51,9 @@
   --color-chart-context: oklch(66.0% 0.030 252);
 
   --color-backdrop: rgba(9, 30, 66, 0.42);
-  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2344546f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --icon-chevron-on-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2344546f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --icon-chevron-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b4bfcf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --icon-chevron: var(--icon-chevron-on-light);
   --color-scroll-hint: rgba(9, 30, 66, 0.18);
 
   /* The top bar and the brand side of the sign-in page */
@@ -147,7 +149,7 @@
     --color-focus: oklch(78.0% 0.120 250);
     --color-chart-context: oklch(60.0% 0.030 252);
     --color-backdrop: rgba(0, 0, 0, 0.6);
-    --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b4bfcf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+    --icon-chevron: var(--icon-chevron-on-dark);
     --color-scroll-hint: rgba(0, 0, 0, 0.5);
 
     --color-chrome: oklch(15.0% 0.022 260);
@@ -3870,6 +3872,8 @@ tbody tr.is-open {
   .detail-drawer {
     display: block;
     overflow-y: auto;
+    /* What gets the focus stops below the tabs */
+    scroll-padding-top: 3rem;
   }
 
   .drawer-tabs {
@@ -3880,6 +3884,10 @@ tbody tr.is-open {
 
   .drawer-body {
     overflow-y: visible;
+  }
+
+  .selection-bar {
+    position: static;
   }
 }
 
@@ -3903,6 +3911,24 @@ tbody tr.is-open {
     color: inherit;
   }
 
+  /* The colour of the focus is not replaced there either, and would not stand out */
+  :is(.rail-link, .drawer-tab, .facet-chip, .cmd-item):is(.is-active, .is-selected):focus-visible {
+    outline: 2px solid HighlightText;
+    outline-offset: -4px;
+  }
+
+  :is(.drawer-tab, .facet-chip).is-active::after {
+    background-color: Highlight;
+  }
+
+  :is(input[type="checkbox"], input[type="radio"]):focus-visible {
+    outline-offset: 2px;
+  }
+
+  select {
+    background-image: var(--icon-chevron-on-light);
+  }
+
   tbody tr.is-open {
     outline: 2px solid Highlight;
     outline-offset: -2px;
@@ -3912,9 +3938,12 @@ tbody tr.is-open {
     background: Canvas;
   }
 
+  /* One part is filled and the other one is not, so that no colour has to tell them apart */
   .chart-key,
   .chart-bar {
-    background-color: GrayText;
+    background-color: Canvas;
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
   }
 
   .chart-key.is-threat,
@@ -3951,6 +3980,10 @@ tbody tr.is-open {
 }
 
 @media (forced-colors: active) and (prefers-color-scheme: dark) {
+  select {
+    background-image: var(--icon-chevron-on-dark);
+  }
+
   :root .only-light,
   :root[data-theme="dark"] .only-light {
     display: none;

@@ -1763,9 +1763,24 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     if (await page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
       const style = (selector: string, property: string) =>
         page.locator(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property);
-      expect(await style('.drawer-tab.is-active', 'background-color')).not.toBe(await style('.drawer-tab:not(.is-active)', 'background-color'));
-      expect(await style('.rail-link.is-active', 'background-color')).not.toBe(await style('.rail-link:not(.is-active)', 'background-color'));
-      expect(await style('.chart-key.is-threat', 'background-color')).not.toBe(await style('.chart-key:not(.is-threat)', 'background-color'));
+      const system = (color: string) => page.evaluate((name) => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = name;
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      }, color);
+      const [highlight, onHighlight, text] = [await system('Highlight'), await system('HighlightText'), await system('CanvasText')];
+      expect(new Set([highlight, onHighlight]).size).toBe(2);
+      await expect.poll(() => style('.drawer-tab.is-active', 'background-color')).toBe(highlight);
+      await expect.poll(() => style('.rail-link.is-active', 'background-color')).toBe(highlight);
+      await expect.poll(() => style('.chart-key.is-threat', 'background-color')).toBe(text);
+      await expect.poll(() => style('.chart-key:not(.is-threat)', 'background-color')).not.toBe(text);
+
+      await drawer.getByTestId('drawer-tab-raw').focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect.poll(() => style('.drawer-tab.is-active', 'outline-color')).toBe(onHighlight);
+      await expect.poll(() => style('.drawer-tab.is-active', 'outline-style')).toBe('solid');
 
       // Only what has the focus has a frame around it
       const framed = () => page.evaluate(() => [...document.querySelectorAll('.btn, input, select, textarea')]
@@ -1781,6 +1796,24 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const tabs = (await drawer.getByTestId('drawer-tab-overview').boundingBox())!;
     expect(tabs.y).toBeGreaterThanOrEqual(0);
     expect(tabs.y + tabs.height).toBeLessThan(64);
+
+    // Going back with the keyboard, nothing that has the focus is behind the tabs
+    const top = () => page.evaluate(() => {
+      const bar = document.querySelector('.drawer-tabs')!.getBoundingClientRect().bottom;
+      const element = document.activeElement!;
+      return element.closest('.drawer-body') ? element.getBoundingClientRect().top - bar : 0;
+    });
+    await drawer.locator('.drawer-body').locator('button, input, select, textarea, a').last().focus();
+    for (let step = 0; step < 12; step++) {
+      await page.keyboard.press('Shift+Tab');
+      expect(await top(), `step ${step}`).toBeGreaterThanOrEqual(-1);
+    }
+
+    // Another tab begins at its beginning
+    await drawer.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await drawer.getByTestId('drawer-tab-raw').click();
+    const [bar, content] = await drawer.evaluate((element) => ['.drawer-tabs', '.drawer-body'].map((part) => element.querySelector(part)!.getBoundingClientRect()).map((box, i) => i === 0 ? box.bottom : box.top));
+    expect(Math.abs(bar - content)).toBeLessThan(2);
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Light colours on a dark system: its empty boxes would be dark, as if somebody had ticked them
