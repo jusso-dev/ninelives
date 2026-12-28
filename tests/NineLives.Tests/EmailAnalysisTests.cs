@@ -1113,6 +1113,20 @@ public sealed class EmailAnalysisTests
         Assert.True(result.Verdict >= ThreatVerdict.Suspicious);
     }
 
+    /// <summary>Read as single bytes, such a text has a zero behind each letter, and nothing is found in it.</summary>
+    [Theory]
+    [InlineData("iso-10646-ucs-2", true)]
+    [InlineData("csUTF16LE", false)]
+    [InlineData("\"utf-8, utf-16\"", false)]
+    [InlineData("us-ascii", true)]
+    public void WideText_IsReadWhateverItsNameIs(string charset, bool isBigEndian)
+    {
+        const string page = "<p>Confirm at <a href=\"https://login.evil-shop.example/a\">https://www.paypal.com/</a></p>";
+        var content = Convert.ToBase64String((isBigEndian ? Encoding.BigEndianUnicode : Encoding.Unicode).GetBytes(page));
+
+        Assert.Contains(Read($"From: a@garden.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset={charset}\r\nContent-Transfer-Encoding: base64\r\n\r\n{content}").MatchedRules, r => r.RuleId == "NL-MAIL-003");
+    }
+
     /// <summary>Nobody but its recipient can read it.</summary>
     [Theory]
     [InlineData("text/plain", "-----BEGIN PGP MESSAGE-----\r\n\r\nhQEMA\r\n-----END PGP MESSAGE-----", ThreatVerdict.Unknown)]

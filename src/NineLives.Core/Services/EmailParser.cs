@@ -243,6 +243,9 @@ internal static partial class EmailParser
     {
         var charset = Parameter(contentType, "charset");
         var text = charset?.Trim().ToLowerInvariant() is "utf-7" or "unicode-1-1-utf-7" ? DecodeUtf7(Encoding.Latin1.GetString(content)) : EncodingOf(charset).GetString(content);
+
+        // Its name can be one that is not known here, or a wrong one, and mail programs look at the text as well
+        text = StaticArtifactAnalyzer.ReadUtf16(content) ?? text;
         if (IsPage(mediaType))
         {
             parts.Html.Append(text).Append('\n');
