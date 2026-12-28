@@ -10,6 +10,21 @@ public sealed class WindowsFileTests
 {
     private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
 
+    /// <summary>Excel opens tables that are a text, and calculates what is in them.</summary>
+    [Theory]
+    [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&\".example/a\",\"Open\")\nE\n")]
+    [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&\".example/a\";;\"Open\")\nE\n")]
+    [InlineData("a.csv", "name,link\nAna,\"=HYPERLINK(\"\"https://sign-in\"\"&\"\".example/a\"\",\"\"Open\"\")\"\n")]
+    public void FormulaInATable_IsPutTogether(string name, string content) =>
+        Assert.Equal("https://sign-in.example/a", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, Encoding.UTF8.GetBytes(content)).CarvedIocs, i => i.Type == IocType.Url).Value);
+
+    [Theory]
+    [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&R2C1,\"Open\")\nE\n", ThreatVerdict.Unknown)]
+    [InlineData("a.csv", "name,link\nAna,\"=HYPERLINK(\"\"https://sign-in\"\"&B2)\"\n", ThreatVerdict.Unknown)]
+    [InlineData("a.csv", "name,link\nAna,https://garden.example/?a=1&b=2\n", ThreatVerdict.Benign)]
+    public void FormulaInATableThatHidesTheSite_IsNoAllClear(string name, string content, ThreatVerdict verdict) =>
+        Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, Encoding.UTF8.GetBytes(content)).Verdict);
+
     [Theory]
     [InlineData("a.rdp", "full address:s:desk.sign-in.example.net:3389\r\ndrivestoredirect:s:*\r\n", "Remote Desktop Connection", "NL-YARA-024")]
     [InlineData("a.rdp", "alternate full address:s:45.13.7.9\r\nredirectdrives:i:1\r\n", "Remote Desktop Connection", "NL-YARA-024")]

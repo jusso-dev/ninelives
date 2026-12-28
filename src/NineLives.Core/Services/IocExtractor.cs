@@ -141,7 +141,8 @@ public sealed partial class IocExtractor : IIocExtractor
             return [];
         }
 
-        var refanged = Refang(rawText);
+        // In an attribute of a page, the sign that ends an address is written like this
+        var refanged = QuotationMark().Replace(Refang(rawText), "\"");
         if (isMessage)
         {
             // "www." is a sign of a link for every program, and a path behind the name for some of them
@@ -463,6 +464,9 @@ public sealed partial class IocExtractor : IIocExtractor
     /// <summary>A name with at least one dot in brackets.</summary>
     [GeneratedRegex(@"(?<![\w\-@./\])}])(?=[\w\-.]{0,253}[\[({])[A-Za-z0-9](?:[A-Za-z0-9\-]{0,62}(?:\.|[\[({](?:\.|dot)[\])}])){1,20}[A-Za-z]{2,24}(?![\w\-@])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DefangedDomainRegex();
+
+    [GeneratedRegex(@"&(?:quot|apos|lt|gt|#34|#39|#x22|#x27);", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuotationMark();
 
     [GeneratedRegex(@"https://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DefangHttpsRegex();

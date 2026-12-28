@@ -24,6 +24,13 @@ internal static partial class RtfDocument
     private static readonly HashSet<string> Data = new(StringComparer.Ordinal)
         { "pict", "themedata", "colorschememapping", "datastore", "latentstyles", "datafield", "blipuid", "panose", "fontemb", "fontfile" };
 
+    /// <summary>Their text is in another place than the one around it, such as the name of the author.</summary>
+    private static readonly HashSet<string> Apart = new(StringComparer.Ordinal)
+    {
+        "title", "subject", "author", "manager", "company", "operator", "category", "keywords", "comment", "doccomm", "hlinkbase", "propname", "staticval", "linkval",
+        "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "footnote", "annotation", "atnid", "atnauthor", "shptxt"
+    };
+
     private enum Target
     {
         Text,
@@ -41,6 +48,7 @@ internal static partial class RtfDocument
     {
         public Target Target;
         public bool IsStart;
+        public bool IsApart;
         public int FallbackLength;
 
         /// <summary>The command of the field that this group belongs to, which can be inside the command of another one.</summary>
@@ -192,6 +200,7 @@ internal static partial class RtfDocument
 
                 groups.Push(group);
                 group.IsStart = false;
+                group.IsApart = false;
                 group.LinkStart = -1;
                 Interrupt();
             }
@@ -200,6 +209,11 @@ internal static partial class RtfDocument
                 toSkip = 0;
                 var ended = group;
                 group = groups.TryPop(out var outer) ? outer : group;
+                if (ended.IsApart)
+                {
+                    Show('\n');
+                }
+
                 if (ended is { IsStart: true, Target: Target.Field })
                 {
                     group.LinkTarget = Hyperlink().Match(ended.Field!.ToString()) is { Success: true } link ? link.Groups[1].Value : null;
@@ -348,6 +362,12 @@ internal static partial class RtfDocument
                         Show('\n');
                         break;
                     default:
+                        if (Apart.Contains(word))
+                        {
+                            Show('\n');
+                            group.IsApart = true;
+                        }
+
                         if (Data.Contains(word))
                         {
                             Begin(Target.Nothing);

@@ -12,6 +12,15 @@ public sealed class RtfDocumentTests
 
     private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
 
+    /// <summary>What the author of a document writes into its properties does not go on in its text.</summary>
+    [Theory]
+    [InlineData(@"{\*\userprops{\propname Portal}\proptype30{\staticval https://sign-in.example/a}}Open")]
+    [InlineData(@"{\info{\title https://sign-in.example/a}{\author Ana}}")]
+    [InlineData(@"Read{\footnote https://sign-in.example/a}this")]
+    [InlineData(@"https://sign-{\b in.exam}ple/a")]
+    public void LinkInAnotherPlace_EndsThere(string content) =>
+        Assert.Equal("https://sign-in.example/a", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.rtf", System.Text.Encoding.ASCII.GetBytes($@"{{\rtf1\ansi {content}}}")).CarvedIocs, i => i.Type == IocType.Url).Value);
+
     [Theory]
     [InlineData(@"{\field{\*\fldinst{HYPERLINK ""https://portal-login.phish-test.sbs/verify?id=1""}}{\fldrslt Open}}")]
     [InlineData(@"{\field{\*\fldinst{HYPERLINK ""\u104 ?ttps\'3a//portal-login.{\b phish-test}.sb" + "\r\n" + @"s/verify?id=1""}}{\fldrslt Open}}")]

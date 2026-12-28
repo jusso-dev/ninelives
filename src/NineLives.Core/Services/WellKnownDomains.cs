@@ -114,7 +114,7 @@ public static partial class WellKnownDomains
     private static readonly FrozenSet<string> Infrastructure = FrozenSet.ToFrozenSet(
     [
         "w3.org", "schema.org", "xmlsoap.org", "openxmlformats.org", "purl.org", "schemas.microsoft.com", "ns.adobe.com", "iptc.org", "oasis-open.org", "openoffice.org",
-        "inkscape.org", "sodipodi.sourceforge.net", "creativecommons.org", "bohemiancoding.com",
+        "inkscape.org", "sodipodi.sourceforge.net", "creativecommons.org", "bohemiancoding.com", "idpf.org", "daisy.org", "dublincore.org",
         "verisign.com", "symcb.com", "symcd.com", "thawte.com", "sectigo.com", "usertrust.com", "comodoca.com",
         "globalsign.com", "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org", "digicert.com"
     ], StringComparer.OrdinalIgnoreCase);

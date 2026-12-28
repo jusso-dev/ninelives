@@ -87,6 +87,14 @@ public sealed class CoreAnalysisTests
     }
 
     /// <summary>Every tool and every analyst has another way to make an address harmless.</summary>
+    /// <summary>Tables that were copied from Google Sheets have the values of their cells in such an attribute.</summary>
+    [Theory]
+    [InlineData("<td data-sheets-value=\"{&quot;2&quot;:&quot;https://sign-in.example/a&quot;}\">")]
+    [InlineData("<td title='&#34;https://sign-in.example/a&#34;'>")]
+    [InlineData("&lt;https://sign-in.example/a&gt;")]
+    public void LinkInAnAttribute_EndsAtTheQuotationMark(string html) =>
+        Assert.Equal("https://sign-in.example/a", Assert.Single(new IocExtractor().Extract(html), i => i.Type == IocType.Url).Value);
+
     [Theory]
     [InlineData("hxxps[://]evil-c2[.]net/a", "https://evil-c2.net/a")]
     [InlineData("hxxps[:]//evil-c2(dot)net/a", "https://evil-c2.net/a")]

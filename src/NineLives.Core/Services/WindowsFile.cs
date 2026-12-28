@@ -66,11 +66,13 @@ internal static partial class WindowsFile
             Sylk => ReadSylk(text, listing, budget),
             _ => ReadSettings(extension, text, listing, notes, budget)
         };
+        var cells = type is Table or Sylk ? PutTogether(type, text, listing) : null;
         return OfficeContents.None with
         {
             Listing = listing.ToString(),
             Notes = notes,
-            Gap = budget.IsOutOfTime ? TooLong : gap,
+            Text = cells,
+            Gap = budget.IsOutOfTime ? TooLong : gap ?? OfficeText.GapOf(listing.ToString()),
 
             // Excel takes a table of a web page for one of its own when the name says so, and loads the pictures in it
             HoldsPage = type == Table && extension is ".xls" or ".xlt" && PageElement().IsMatch(text)
@@ -185,6 +187,31 @@ internal static partial class WindowsFile
 
         // Excel shows a table after all when the rest is not in this format
         return ReadCells(text, listing);
+    }
+
+    /// <summary>
+    /// The table with the texts that its formulas put together, as in "https://sign-in" &amp; ".example/a". Null when there are none.
+    /// </summary>
+    private static string? PutTogether(string type, string text, StringBuilder listing)
+    {
+        var isChanged = false;
+        string Read(string formula)
+        {
+            var (joined, hidesSite) = SpreadsheetFormula.Read(formula);
+            listing.Append(hidesSite ? OfficeText.UnknownSite : string.Empty);
+            isChanged = true;
+            return $"\n{joined}\n";
+        }
+
+        static bool Joins(string formula) => formula.Contains("://", StringComparison.Ordinal) && formula.Contains('"', StringComparison.Ordinal) &&
+            (formula.Contains('&', StringComparison.Ordinal) || formula.Contains("CONCAT", StringComparison.OrdinalIgnoreCase));
+        var result = type == Sylk
+            // A semicolon in a formula is written twice
+            ? string.Join('\n', text.Split('\n').Select(line => line.IndexOf(";E", StringComparison.Ordinal) is var start and > 0 && Joins(line) ? line[..start] + Read(line[(start + 2)..].Replace(";;", ";", StringComparison.Ordinal)) : line))
+            : CalculatedCell().Replace(text, cell => !Joins(cell.Value) ? cell.Value
+                // So is a quotation mark, when the whole cell is in them
+                : Read(cell.Value.TrimStart() is ['"', .. var quoted] ? quoted.Replace("\"\"", "\"", StringComparison.Ordinal) : cell.Value));
+        return isChanged ? result : null;
     }
 
     /// <summary>Excel calculates the cells of a text file that begin like a formula.</summary>
