@@ -46,13 +46,12 @@ Kasm ends a session to which nobody is connected after an hour. NineLives tells 
 
 ## End the session, too
 
-The API can lock the chamber and end its session in Kasm at the same time. Then nothing is left to look at, but the record stays under quarantine:
+The API can lock the chamber and end its session in Kasm at the same time. Then nothing is left to look at, but the record stays under quarantine. A script needs a key with the role `PlatformAdmin`, which you can [limit](/getting-started/operations#a-second-api-key) to the permission `chambers:quarantine`:
 
 ```bash
 curl -sS -X POST "https://soar.example.com/api/v1/chambers/chm-3459ebcb8a10/quarantine" \
+  -H "X-Api-Key: $NINELIVES_API_KEY" \
   -H "Content-Type: application/json" \
-  -H "X-Requested-With: NineLives" \
-  -b cookies.txt \
   -d '{
     "reason": "Confirmed C2 staging detected — upstream session terminated",
     "terminateUpstreamSession": true

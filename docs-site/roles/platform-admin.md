@@ -79,12 +79,11 @@ Who gets a role is decided in Entra ID and in the settings of the server, so Nin
 
 ## Send the audit ledger to Sentinel now
 
-NineLives sends new entries by itself when Sentinel is configured. This sends what is still waiting:
+NineLives sends new entries by itself when Sentinel is configured. This sends what is still waiting. It needs a key with the role `PlatformAdmin`, which you can [limit](/getting-started/operations#a-second-api-key) to the permission `admin:audit_ship`:
 
 ```bash
 curl -sS -X POST "https://soar.example.com/api/v1/audit/ship-sentinel" \
-  -H "X-Requested-With: NineLives" \
-  -b cookies.txt | jq
+  -H "X-Api-Key: $NINELIVES_API_KEY" | jq
 ```
 
 It returns `{ "shipped": "true", "entryCount": "200" }`, with both values as text.

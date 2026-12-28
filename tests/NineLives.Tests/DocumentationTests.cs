@@ -48,6 +48,22 @@ public sealed partial class DocumentationTests
     [GeneratedRegex("(?:new ErrorResponse\\(|Error: |error = |Status\\d{3}\\w+ => \\()\"([A-Z][A-Za-z]+)\"")]
     private static partial Regex ErrorCode();
 
+    /// <summary>With single sign-on, no script can get the cookie of a browser, so an example with one leads nowhere.</summary>
+    [Fact]
+    public void EveryExample_SignsInWithSomethingThatAScriptHas()
+    {
+        var examples = Directory.EnumerateFiles(Path.Combine(Root, "docs-site"), "*.md", SearchOption.AllDirectories).Where(f => !f.Contains("node_modules", StringComparison.Ordinal))
+            .SelectMany(file => Example().Matches(File.ReadAllText(file)).Select(m => (Page: Path.GetFileName(file), Code: m.Groups[1].Value)))
+            .Where(e => e.Code.Contains("curl", StringComparison.Ordinal) && e.Code.Contains("/api/v1/", StringComparison.Ordinal)).ToList();
+
+        Assert.InRange(examples.Count, 10, 100);
+        Assert.All(examples, e => Assert.True(
+            new[] { "X-Api-Key: $", "X-NineLives-Signature: $", "-u \"firewall:$" }.Any(way => e.Code.Contains(way, StringComparison.Ordinal)) && !e.Code.Contains("cookies", StringComparison.Ordinal), $"{e.Page}: {e.Code}"));
+    }
+
+    [GeneratedRegex(@"```bash\r?\n(.*?)```", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex Example();
+
     private static IEnumerable<string> SourceFiles() => Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
         .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
 
