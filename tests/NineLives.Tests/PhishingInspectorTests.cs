@@ -750,6 +750,32 @@ public sealed class PhishingInspectorTests
         return response;
     }
 
+    /// <summary>A browser shows what comes with an error, and some kits send their page like that because scanners stop there.</summary>
+    [Theory]
+    [InlineData(404, "<title>Sign in to your account</title><form action='https://collect.other.example/p'><input type=password name=p></form>", ThreatVerdict.Suspicious)]
+    [InlineData(403, "<title>Sign in to your account</title><form action='https://collect.other.example/p'><input type=password name=p></form>", ThreatVerdict.Suspicious)]
+    [InlineData(500, "<title>One moment</title><script>location.href='https://portal.garden-club.example/evil'</script>", ThreatVerdict.Suspicious)]
+    [InlineData(404, "<title>Not found</title><p>There is no such page.</p>", ThreatVerdict.Unknown)]
+    [InlineData(404, "<title>Not found</title><script>location.href='/'</script>", ThreatVerdict.Unknown)]
+    [InlineData(503, "", ThreatVerdict.Unknown)]
+    public async Task PageThatComesWithAnError_IsReadAndNeverAnAllClear(int status, string page, ThreatVerdict verdict)
+    {
+        var result = await InspectAsync("https://start.garden-shop.example/plan", request =>
+        {
+            if (request.RequestUri!.Host == "portal.garden-club.example")
+            {
+                return Html("<title>Sign in to your account</title><form action='https://collect.other.example/p'><input type=password name=p></form>");
+            }
+
+            var answer = Html(request.RequestUri.AbsolutePath == "/" ? "<title>Garden</title><p>We sell roses and tulips.</p>" : page);
+            answer.StatusCode = request.RequestUri.AbsolutePath == "/" ? HttpStatusCode.OK : (HttpStatusCode)status;
+            return answer;
+        });
+
+        Assert.Equal(verdict, result.Verdict);
+        Assert.Contains(result.Findings, f => f.Contains($"HTTP {status}", StringComparison.Ordinal));
+    }
+
     /// <summary>A visitor looks at the other site, and hacked pages often have nothing but such a frame.</summary>
     [Theory]
     [InlineData("<iframe src='https://portal.garden-club.example/evil'></iframe>", true)]

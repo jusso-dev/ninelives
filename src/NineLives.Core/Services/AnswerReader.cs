@@ -38,13 +38,16 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer, IR
 
     private async Task<PageEvidence?> ReadContentAsync(HttpResponseMessage response, Uri address, CancellationToken timeout, CancellationToken caller)
     {
+        var type = response.Content.Headers.ContentType;
         if (!response.IsSuccessStatusCode)
         {
             // Kits answer like this to anyone who does not look like a victim, and sites that were taken down do too
-            return Gap($"The site answered with HTTP {(int)response.StatusCode}, so the page that a visitor sees");
+            var gap = Gap($"The site answered with HTTP {(int)response.StatusCode}, so the page that a visitor sees");
+            return KindOf(type?.MediaType) == Kind.Page && await ReadErrorPageAsync(response, address, timeout, caller).ConfigureAwait(false) is { } shown
+                ? shown with { NoteIfLast = null, Findings = [.. shown.Findings, .. gap.Findings] }
+                : gap;
         }
 
-        var type = response.Content.Headers.ContentType;
         var disposition = response.Content.Headers.TryGetValues("Content-Disposition", out var values) ? string.Join("; ", values) : string.Empty;
         var kind = disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase) ? Kind.File : KindOf(type?.MediaType);
         await using var body = new Body(response, timeout, caller);
@@ -79,6 +82,24 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer, IR
 
             default:
                 return await ReadFileAsync(body, NameOf(disposition, address), address, timeout, caller).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// A browser shows what comes with an error like any other page, and some kits send their sign-in page like that, because
+    /// scanners stop there. Null when it has nothing to say: the ordinary page about an error is no evidence.
+    /// </summary>
+    private async Task<PageEvidence?> ReadErrorPageAsync(HttpResponseMessage response, Uri address, CancellationToken timeout, CancellationToken caller)
+    {
+        try
+        {
+            await using var body = new Body(response, timeout, caller);
+            var page = await body.ReadUpToAsync(MaxPageBytes).ConfigureAwait(false);
+            return page.Length > 0 && PageInspector.Inspect(Decode(page, response.Content.Headers.ContentType?.CharSet), address, ownDomains) is { } evidence && (evidence.Score > 0 || evidence.RefreshTarget is not null) ? evidence : null;
+        }
+        catch (Exception ex) when (ex is RegexMatchTimeoutException or OutOfMemoryException or HttpRequestException or IOException or InvalidDataException || (ex is OperationCanceledException && !caller.IsCancellationRequested))
+        {
+            return null;
         }
     }
 
