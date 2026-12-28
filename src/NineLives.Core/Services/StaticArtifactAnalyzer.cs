@@ -327,6 +327,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         // On a page of a PDF, a link can be in pieces, and the first one looks like a link as well
         var halfLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var shownHosts = shownLinks.Select(link => HostOf(new ExtractedIoc(IocType.Url, link, link))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool IsHalf(ExtractedIoc ioc)
         {
             if (shownLinks.Count == 0 || ioc.Type is not (IocType.Url or IocType.Domain))
@@ -334,9 +335,15 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
                 return false;
             }
 
-            var isHalf = ioc.Type == IocType.Domain ? halfLinks.Contains(ioc.Value) && !shownLinks.Any(link => HostOf(new ExtractedIoc(IocType.Url, link, link)).Equals(ioc.Value, StringComparison.OrdinalIgnoreCase))
-                : !shownLinks.Contains(ioc.Value) && shownLinks.Any(link => link.StartsWith(ioc.Value, StringComparison.Ordinal)) && !pdf.Text.Contains($"\n{ioc.Value}\n", StringComparison.Ordinal);
-            if (isHalf && ioc.Type == IocType.Url)
+            if (ioc.Type == IocType.Domain)
+            {
+                // The beginning of a name, or its end from somewhere in the middle of a word
+                return !shownHosts.Contains(ioc.Value) && !pdf.Text.Contains(ioc.Value, StringComparison.OrdinalIgnoreCase) &&
+                    (halfLinks.Contains(ioc.Value) || shownHosts.Any(host => host.EndsWith(ioc.Value, StringComparison.OrdinalIgnoreCase) && host[^(ioc.Value.Length + 1)] != '.'));
+            }
+
+            var isHalf = !shownLinks.Contains(ioc.Value) && shownLinks.Any(link => link.StartsWith(ioc.Value, StringComparison.Ordinal)) && !pdf.Text.Contains($"\n{ioc.Value}\n", StringComparison.Ordinal);
+            if (isHalf)
             {
                 halfLinks.Add(HostOf(ioc));
             }
