@@ -600,6 +600,27 @@ public sealed partial class MicrosoftResponseTests
         Assert.DoesNotContain("\"indicator\"", Encoding.UTF8.GetString(StixBundleBuilder.Build(malicious with { Verdict = ThreatVerdict.Benign }, Policy)));
     }
 
+    [Fact]
+    public async Task BlockThatIsTakenBack_LeavesTheOthersOfTheCase()
+    {
+        const string wrong = "https://evil-survey.example/a";
+        const string right = "https://evil-login.example/b";
+        var count = 0;
+        var microsoft = new FakeMicrosoft { IndicatorResponse = _ => (HttpStatusCode.OK, $$"""{"id":"{{++count}}"}""") };
+        using var factory = new ApiFactory(microsoft);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var id = await CreateCaseAsync(admin, $"{wrong} and {right}");
+        using var blocked = await PostBlockAsync(admin, id, new DefenderBlockRequest([wrong, right], "phishing"));
+        blocked.EnsureSuccessStatusCode();
+
+        using var response = await admin.PostAsJsonAsync($"/api/v1/cases/{id}/defender/unblock", new DefenderUnblockRequest([wrong], "It is our own survey"), NineLivesJsonContext.Default.DefenderUnblockRequest);
+
+        var blocks = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.DefenderBlocks!;
+        Assert.NotNull(Assert.Single(blocks, b => b.Value == wrong).RemovedAtUtc);
+        Assert.Null(Assert.Single(blocks, b => b.Value == right).RemovedAtUtc);
+        Assert.Single(microsoft.Deleted);
+    }
+
     /// <summary>STIX allows one "created" for an ID, and other tools keep an indicator without an end for good.</summary>
     [Fact]
     public void StixBundle_HasTheSameDatesForTheSameObjectAndAnEndForIndicators()

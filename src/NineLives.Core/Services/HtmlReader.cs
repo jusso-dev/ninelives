@@ -340,7 +340,9 @@ internal static partial class HtmlReader
         const double largeHeight = 600;
         var style = tag["style"] ?? string.Empty;
         string[] names = [.. (tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(20).Select(name => $".{name}"), $"#{tag["id"]}", "iframe"];
-        var rules = string.Join(';', styles.Split('}').Select(rule => rule.Split('{', 2)).Where(rule => rule.Length == 2 && FrameSelector().Matches(rule[0]).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule[1]));
+        var rules = string.Join(';', styles.Split('}').Select(rule => (Text: rule, Start: rule.LastIndexOf('{')))
+            // In front of the last bracket can also be the one of a rule for some screens, "@media print { iframe {"
+            .Where(rule => rule.Start >= 0 && FrameSelector().Matches(rule.Text[..rule.Start]).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule.Text[(rule.Start + 1)..]));
 
         // "width: 1px; min-width: 100%" is how pages make a frame fill the screen of an iPhone
         List<string> Sizes(string name) =>
