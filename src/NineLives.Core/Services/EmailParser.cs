@@ -60,7 +60,7 @@ internal static partial class EmailParser
     /// <summary>True for text that starts with a header block that only an email has.</summary>
     public static bool LooksLikeEmail(string start)
     {
-        var headers = ReadHeaders(start, 0, start.Length, out _);
+        var headers = ReadHeaders(start, MailboxFile.StartOf(start), start.Length, out _);
         bool Has(string name) => headers.Any(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         return Has("From") && (Has("Received") || Has("Message-ID") || Has("MIME-Version") || (Has("Subject") && Has("To")));
     }
@@ -83,16 +83,13 @@ internal static partial class EmailParser
     }
 
     // Latin-1 keeps every byte as one character, so the structure can be read before any character set is known.
-    public static ParsedEmail Parse(ReadOnlySpan<byte> content) => Parse(Encoding.Latin1.GetString(content), 0, MaxParts);
+    public static ParsedEmail Parse(ReadOnlySpan<byte> content) => Parse(MailboxFile.WithoutSettings(Encoding.Latin1.GetString(content)), 0, MaxParts);
 
     private static ParsedEmail Parse(string raw, int start, int maxParts)
     {
         // Lines can end in the way of old computers, and nothing in front of the headers does not make them text
         raw = raw.Contains('\r', StringComparison.Ordinal) && !raw.Contains('\n', StringComparison.Ordinal) ? raw.Replace('\r', '\n') : raw;
-        while (start < raw.Length && raw[start] is '\r' or '\n')
-        {
-            start++;
-        }
+        start = MailboxFile.StartOf(raw, start);
 
         var parts = new Parts(maxParts, raw.Length);
         var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
@@ -420,9 +417,9 @@ internal static partial class EmailParser
                     headers.Add(((IsWellKnown(name) ? name : line[..colon]).ToString(), line[(colon + 1)..Math.Min(line.Length, MaxHeaderLength)].Trim().ToString()));
                 }
             }
-            else if (position > start || !line.StartsWith("From "))
+            else
             {
-                // Not a header, so this part has none. A mailbox file starts with a "From " line, which is skipped.
+                // Not a header, so this part has none
                 bodyStart = position;
                 return headers;
             }

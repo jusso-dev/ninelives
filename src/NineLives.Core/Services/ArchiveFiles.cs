@@ -34,6 +34,7 @@ internal static class ArchiveFiles
     public const string SevenZip = "7-Zip Archive";
     public const string Rar = "RAR Archive";
     public const string Cabinet = "Cabinet Archive";
+    public const string Mailbox = "Mailbox File (mbox)";
     public const string OfficeDocument = "Office Open XML Document (OOXML)";
 
     private const int MaxListed = 2000;
@@ -44,7 +45,7 @@ internal static class ArchiveFiles
     private const int TarBlock = 512;
     private const int MaxTarNameLength = 64 * 1024;
 
-    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or OfficeDocument or SignedFile.Signature;
+    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or Mailbox or OfficeDocument or SignedFile.Signature;
 
     public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget) =>
         Read(Open(type, archiveName, archive, budget), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
@@ -221,6 +222,14 @@ internal static class ArchiveFiles
     {
         switch (type)
         {
+            case Mailbox:
+                foreach (var (index, email) in MailboxFile.Split(archive).Index())
+                {
+                    yield return ($"email-{(index + 1).ToString(CultureInfo.InvariantCulture)}.eml", () => new MemoryStream(archive, email.Start, email.Length, writable: false));
+                }
+
+                break;
+
             case Zip or OfficeDocument:
                 foreach (var zip in OpenZips(archive))
                 {

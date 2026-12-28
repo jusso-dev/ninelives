@@ -24,7 +24,7 @@
 
 ## Reported emails
 
-Upload a reported email as an **`.eml`** file, which new Outlook, Outlook on the web, Gmail and Apple Mail save, or as an **`.msg`** file from classic Outlook. When a user forwarded the original as an attachment, upload the forwarded email: NineLives analyses the original inside it.
+Upload a reported email as an **`.eml`** file, which new Outlook, Outlook on the web, Gmail and Apple Mail save, or as an **`.msg`** file from classic Outlook. The files that Apple Mail keeps (`.emlx`) and mailbox files (`.mbox`, from Thunderbird or a Gmail export) are read as well. Each email in a mailbox file gets a verdict of its own, and the file has that of the worst. When a user forwarded the original as an attachment, upload the forwarded email: NineLives analyses the original inside it.
 
 ::: tip Ask for the original as an attachment
 When a user simply forwards an email, the sender checks are about that user and always pass. NineLives notices this in the languages it knows, names the sender whom the text quotes, and rates the email **Unknown** at best. Ask your users to forward suspicious emails as an attachment, or to use the report button of Outlook.

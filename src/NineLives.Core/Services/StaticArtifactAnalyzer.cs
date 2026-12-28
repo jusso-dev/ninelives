@@ -187,7 +187,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             return AnalyzeEmail(safeFileName, OutlookEmailType, file.Length, outlookMessage, hashes, entropy, analyzedAt, depth, budget);
         }
 
-        var carvedText = CarvePrintableStrings(content);
+        // Each email in a mailbox is read as one, which leaves out its recipients
+        var carvedText = detectedType == ArchiveFiles.Mailbox ? string.Empty : CarvePrintableStrings(content);
         var extension = ExtensionOf(safeFileName);
         if (detectedType == CalendarType)
         {
@@ -842,7 +843,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var type = DetectFileType(fileName, content);
         if (type == EmailType)
         {
-            return ([type], null);
+            return ([MailboxFile.Split(content).Count > 0 ? ArchiveFiles.Mailbox : type], null);
         }
 
         // Programs that go by the name do not care about the first element

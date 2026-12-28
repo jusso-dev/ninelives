@@ -85,7 +85,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         // A gateway that changes an email breaks its signature. Exchange then takes the word of the gateway, when an administrator
         // has told it to, and writes that behind the failed checks.
-        var isVouchedFor = isTrusted && authentication.Contains("compauth=pass", StringComparison.Ordinal) && !authentication.Contains("compauth=fail", StringComparison.Ordinal) && AcceptedSeal().IsMatch(checks);
+        var isVouchedFor = isTrusted && authentication.Contains("dmarc=fail", StringComparison.Ordinal) && authentication.Contains("compauth=pass", StringComparison.Ordinal) && !authentication.Contains("compauth=fail", StringComparison.Ordinal) && AcceptedSeal().IsMatch(checks);
 
         // The server says whom it has checked, and that can be another one than the one who is shown
         var isAboutSender = sender.Address.Length == 0 || !CheckedSender().Matches(checksOfServer).Any(m => OrganisationOf(m.Groups["domain"].Value) != OrganisationOf(DomainOf(sender.Address)));

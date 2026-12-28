@@ -869,6 +869,20 @@ public sealed class EmailAnalysisTests
         Assert.Contains("dmarc=fail", result.Email!.Authentication, StringComparison.Ordinal);
     }
 
+    /// <summary>Without a failed check there was nothing to accept, and the reason alone is no gap.</summary>
+    [Theory]
+    [InlineData("spf=pass smtp.mailfrom=garden.example.org; dkim=none;dmarc=none action=none header.from=garden.example.org;compauth=pass reason=130")]
+    [InlineData("spf=softfail smtp.mailfrom=garden.example.org; dkim=none;dmarc=none action=none header.from=garden.example.org;compauth=pass reason=130")]
+    public void SenderWhoseChecksDidNotFail_NeedsNobodyToVouch(string checks)
+    {
+        var email = $"Authentication-Results: {checks}\r\nFrom: Ana <ana@garden.example.org>\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello Tom, please have a look at the plan for Tuesday.\r\n";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(ThreatVerdict.Benign, result.Verdict);
+        Assert.DoesNotContain(result.Findings, AnalysisGap.IsIn);
+    }
+
     /// <summary>The domain that a server has checked can be written with other letters than the one that people see.</summary>
     [Fact]
     public void SenderWithAnUmlaut_IsTheOneThatWasChecked()
