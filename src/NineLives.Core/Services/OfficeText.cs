@@ -47,7 +47,9 @@ internal static partial class OfficeText
 
     /// <summary>True for Microsoft Office and OpenDocument files. Names of parts are not case-sensitive.</summary>
     public static bool IsDocument(ZipArchive archive) =>
-        archive.Entries.Any(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase) || e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase));
+        archive.Entries.Any(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase) || e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase) ||
+            // An extension of LibreOffice has nothing else in common with the others
+            e.FullName.Equals("META-INF/manifest.xml", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A list in the document says what each part is, and the main part can have any name. So every XML part counts.</summary>
     /// <param name="start">The first bytes of the part, in any encoding.</param>
@@ -170,13 +172,15 @@ internal static partial class OfficeText
                                 listing.Append(Control).Append(ArchiveInspector.Printable(reader.GetAttribute("classid", reader.NamespaceURI) ?? string.Empty)).Append('\n');
                                 break;
                             case "scripts" when scripts < 0 && !reader.IsEmptyElement && IsOpenDocument(reader):
+                            case "script" when scripts < 0 && !reader.IsEmptyElement && IsOpenOffice(reader):
                                 scripts = reader.Depth;
                                 break;
                             case "event-listener" when scripts >= 0 && IsOpenDocument(reader):
+                            case "event" when scripts >= 0 && IsOpenOffice(reader):
                                 // Those of the document itself run when it is opened, shown or closed. Others need a click.
                                 listing.Append(AutomaticMacro).Append(ArchiveInspector.Printable(reader.GetAttribute("event-name", reader.NamespaceURI) ?? string.Empty)).Append('\n');
                                 break;
-                            case "event-listener" when IsOpenDocument(reader) && reader.GetAttribute("macro-name", reader.NamespaceURI) is { Length: > 0 }:
+                            case "event-listener" or "event" when (IsOpenDocument(reader) || IsOpenOffice(reader)) && reader.GetAttribute("macro-name", reader.NamespaceURI) is { Length: > 0 }:
                                 listing.Append(LegacyOffice.Macros).Append('\n');
                                 break;
                             case "module" or "source-code" when code is null && !reader.IsEmptyElement && IsOpenOffice(reader):
@@ -286,8 +290,8 @@ internal static partial class OfficeText
 
     private static bool IsOpenOffice(XmlReader reader) => reader.NamespaceURI.StartsWith("http://openoffice.org/", StringComparison.Ordinal);
 
-    /// <summary>An address that runs a macro of the document or of the program, behind a link, a button or an event.</summary>
-    [GeneratedRegex(@"^\s{0,20}(?:vnd\.sun\.star\.script:|macro:/)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>An address that runs a macro, behind a link, a button or an event, and the kinds of code that an extension installs.</summary>
+    [GeneratedRegex(@"^\s{0,20}(?:vnd\.sun\.star\.script:|macro:/|application/vnd\.sun\.star\.(?:uno-component|basic-library|framework-script))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RunsMacro();
 
     private static void ReadAttributes(XmlReader reader, StringBuilder listing, StringBuilder text)

@@ -17,19 +17,22 @@ public sealed class OpenDocumentTests
     /// <summary>As LibreOffice writes the version and the build into each file.</summary>
     private const string Generator = "<office:meta><meta:generator>LibreOffice/26.8.3.1$MacOSX_AARCH64 LibreOffice_project/861effc5289d539f15c4c18d1ba8579ffd78728b</meta:generator></office:meta>";
 
-    private static StaticArtifactAnalysisResult Packed(string content, params (string Name, string Text)[] others)
+    private static StaticArtifactAnalysisResult Packed(string content, params (string Name, string Text)[] others) =>
+        Analyze("a.odt", Zip([("content.xml", $"<office:document-content {Namespaces}>{content}</office:document-content>"), .. others]));
+
+    private static byte[] Zip(params (string Name, string Text)[] parts)
     {
         using var file = new MemoryStream();
         using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
         {
-            foreach (var (name, text) in others.Prepend(("content.xml", $"<office:document-content {Namespaces}>{content}</office:document-content>")))
+            foreach (var (name, text) in parts)
             {
                 using var part = zip.CreateEntry(name).Open();
                 part.Write(Encoding.UTF8.GetBytes(text));
             }
         }
 
-        return Analyze("a.odt", file.ToArray());
+        return file.ToArray();
     }
 
     private static StaticArtifactAnalysisResult Flat(string content) =>
@@ -85,6 +88,30 @@ public sealed class OpenDocumentTests
 
         Assert.Equal(["NL-YARA-003", "NL-YARA-014"], Rules(Flat($"<office:scripts>{FlatModule(Code + inCode)}{inScripts}{old}</office:scripts>{Body("Hello")}")));
         Assert.Equal(["NL-YARA-014"], Rules(Packed(Body($"<draw:a>{old}</draw:a>"))));
+    }
+
+    /// <summary>LibreOffice still opens the files of OpenOffice 1, whose elements have other names.</summary>
+    [Theory]
+    [InlineData("<office:script><script:events>EVENT</script:events></office:script>", "NL-YARA-003")]
+    [InlineData("<office:body><office:events>EVENT</office:events></office:body>", "NL-YARA-014")]
+    public void MacroInAnOldDocument_IsReported(string place, string rule)
+    {
+        const string old = "<script:event script:language=\"StarBasic\" script:event-name=\"on-load\" script:location=\"document\" script:macro-name=\"Standard.Module1.Main\"/>";
+        var content = $"<office:document-content xmlns:office=\"http://openoffice.org/2000/office\" xmlns:script=\"http://openoffice.org/2000/script\">{place.Replace("EVENT", old, StringComparison.Ordinal)}</office:document-content>";
+
+        Assert.Equal([rule], Rules(Analyze("a.sxw", Zip(("content.xml", content)))));
+    }
+
+    /// <summary>A double click installs an extension, and its code then runs with every document. A dictionary has none.</summary>
+    [Theory]
+    [InlineData("application/vnd.sun.star.uno-component;type=Python", true)]
+    [InlineData("application/vnd.sun.star.basic-library", true)]
+    [InlineData("application/vnd.sun.star.configuration-data", false)]
+    public void ExtensionWithCode_IsReported(string kind, bool hasCode)
+    {
+        var manifest = $"<manifest:manifest xmlns:manifest=\"http://openoffice.org/2001/manifest\"><manifest:file-entry manifest:media-type=\"{kind}\" manifest:full-path=\"a\"/></manifest:manifest>";
+
+        Assert.Equal(hasCode ? ["NL-YARA-014"] : [], Rules(Analyze("a.oxt", Zip(("META-INF/manifest.xml", manifest), ("en.dic", "rose\ntulip\n")))));
     }
 
     /// <summary>What a macro does is found in its code, which is a text in the file.</summary>
@@ -163,18 +190,6 @@ public sealed class OpenDocumentTests
     [Theory]
     [InlineData("[Content_Types].xml", "<Types/>")]
     [InlineData("content.xml", "<content/>")]
-    public void ScriptsOfAPackage_AreNoMacros(string part, string content)
-    {
-        using var file = new MemoryStream();
-        using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var (name, text) in new[] { (part, content), ("Scripts/readme.txt", "Hello") })
-            {
-                using var entry = zip.CreateEntry(name).Open();
-                entry.Write(Encoding.UTF8.GetBytes(text));
-            }
-        }
-
-        Assert.Empty(Rules(Analyze("a.nupkg", file.ToArray())));
-    }
+    public void ScriptsOfAPackage_AreNoMacros(string part, string content) =>
+        Assert.Empty(Rules(Analyze("a.nupkg", Zip((part, content), ("Scripts/readme.txt", "Hello")))));
 }

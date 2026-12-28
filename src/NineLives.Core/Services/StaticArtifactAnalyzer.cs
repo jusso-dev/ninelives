@@ -1873,7 +1873,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     private static partial Regex AttachedScriptRegex();
 
     /// <summary>Also databases and projects, which can start programs as soon as they are opened.</summary>
-    [GeneratedRegex(@"^archive entry: .*\.(?:ms[tu]|cab|sys|drv|class|deb|rpm|flatpak|snap|appimage|run|crx|xpi|vsix|air|aab|md[abew]|mdz|accd[abe]|ad[ep]|(?:cs|vb|fs|vcx)proj|sln)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^archive entry: .*\.(?:ms[tu]|cab|sys|drv|class|deb|rpm|flatpak|snap|appimage|run|crx|xpi|vsix|oxt|odb|air|aab|md[abew]|mdz|accd[abe]|ad[ep]|(?:cs|vb|fs|vcx)proj|sln)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex AttachedProgramRegex();
 
     [GeneratedRegex(@"(?:\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png)|\uFFFD[^.\uFFFD]{0,300})\.(?:exe|scr|bat|cmd|ps1|vbs|vbe|js|jse|lnk|hta|msi|com|pif|iso|img)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

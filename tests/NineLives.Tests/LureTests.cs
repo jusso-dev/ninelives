@@ -115,7 +115,7 @@ public sealed class LureTests
     /// <summary>Mail programs of companies block these for good reasons, whatever is in them.</summary>
     [Theory]
     [InlineData("NL-MAIL-005", "wifi.mobileconfig profile.terminal open.inetloc plan.webloc plan.command run.scpt notes.ahk notes.a3x plan.pyzw old.shs plan.inf")]
-    [InlineData("NL-MAIL-006", "setup.dmg setup.pkg update.msp update.msixbundle app.apk app.ipa plan.accde plan.mdb game.csproj tool.vsix tool.appimage")]
+    [InlineData("NL-MAIL-006", "setup.dmg setup.pkg update.msp update.msixbundle app.apk app.ipa plan.accde plan.mdb game.csproj tool.vsix tool.oxt plan.odb tool.appimage")]
     public void AttachmentThatStartsSomething_IsNamed(string rule, string names)
     {
         foreach (var name in names.Split(' '))
