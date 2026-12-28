@@ -221,6 +221,14 @@ public sealed partial class StaticArtifactAnalyzer
         var riskOfAttachments = 0;
         var analysed = 0;
         var isReport = depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen);
+
+        // Without DMARC, everybody can write the address of a colleague. What never left the organisation has no result, and a failed one was named above.
+        if (isTrusted && !isConfirmed && !isReport && shownSenders.Count == 1 && isAboutSender && WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) &&
+            CheckedFromOutside().IsMatch(authentication) && !authentication.Contains("dmarc=fail", StringComparison.Ordinal) && !authentication.Contains("compauth=fail", StringComparison.Ordinal))
+        {
+            findings.Add($"'{ArchiveInspector.Printable(sender.Address)}' is an address of the recipient's own organisation, but your mail server did not find that the email came from there, so a forged sender {AnalysisGap.Marker}. Ask them in another way.");
+        }
+
         var reporter = budget.Reporter;
         budget.Reporter = isReport ? sender.Address : null;
         budget.TrustsHeaders = isTrusted && (isFromUs || (isReport && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));

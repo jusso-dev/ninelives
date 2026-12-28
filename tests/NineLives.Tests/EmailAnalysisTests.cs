@@ -726,6 +726,32 @@ public sealed class EmailAnalysisTests
     public void Draft_NeedsNoSender() =>
         Assert.Equal(ThreatVerdict.Benign, Read("To: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\n\r\nHello").Verdict);
 
+    /// <summary>
+    /// A domain without DMARC lets everybody write its addresses into "From". When the server has seen where the email came from
+    /// and has not confirmed that domain, a colleague's address says nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("spf=pass smtp.mailfrom=garden.example.org; dkim=pass header.d=garden.example.org; dmarc=none", ThreatVerdict.Unknown)]
+    [InlineData("spf=pass smtp.mailfrom=garden.example.org; dkim=none; dmarc=none header.from=contoso.com", ThreatVerdict.Unknown)]
+    [InlineData("spf=none smtp.mailfrom=contoso.com; dkim=none; dmarc=none", ThreatVerdict.Unknown)]
+    [InlineData("dkim=pass header.d=garden.example.org; dmarc=none", ThreatVerdict.Unknown)]
+    [InlineData("spf=temperror smtp.mailfrom=contoso.com; dkim=none; dmarc=temperror", ThreatVerdict.Unknown)]
+    [InlineData("spf=fail smtp.mailfrom=contoso.com; dkim=fail; dmarc=fail header.from=contoso.com", ThreatVerdict.Suspicious)]
+    [InlineData("spf=pass smtp.mailfrom=contoso.com; dkim=none; dmarc=none", ThreatVerdict.Benign)]
+    [InlineData("spf=pass smtp.mailfrom=garden.example.org; dkim=pass header.d=mail.contoso.com; dmarc=none", ThreatVerdict.Benign)]
+    [InlineData("spf=pass smtp.mailfrom=garden.example.org; dkim=none; dmarc=pass header.from=contoso.com", ThreatVerdict.Benign)]
+    // Nothing was checked, as for an email that has never left the organisation
+    [InlineData("dkim=none (message not signed); dmarc=none action=none", ThreatVerdict.Benign)]
+    [InlineData("", ThreatVerdict.Benign)]
+    public void ColleagueWhomTheServerHasNotConfirmed_IsNotHarmless(string checks, ThreatVerdict verdict)
+    {
+        var header = checks.Length > 0 ? $"Authentication-Results: mx.contoso.com; {checks}\r\n" : string.Empty;
+        var email = $"{header}From: Ana Bauer <ana@contoso.com>\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello Tom, please have a look at the plan for Tuesday.\r\n";
+
+        Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Verdict);
+        Assert.Equal(verdict, Read(email).Verdict);
+    }
+
     /// <summary>The domain that a server has checked can be written with other letters than the one that people see.</summary>
     [Fact]
     public void SenderWithAnUmlaut_IsTheOneThatWasChecked()

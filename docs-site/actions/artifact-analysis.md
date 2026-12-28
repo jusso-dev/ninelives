@@ -81,6 +81,8 @@ Two high results together add another **+15**. Each has an innocent explanation,
 
 Only the topmost `Authentication-Results` header counts. Your mail server writes it, while the sender can add others below it. In it, a check counts as passed only where the server has written that, and not inside of an address that it repeats, and only for the domain that it names. An email with two senders is never confirmed, because mail programs differ in which one they show. A mailing list behind your mail server that puts its own address into **From** makes an email Unknown for the same reason. Messages sent inside your organisation have no such header, and neither do messages that a user copied into a new one. Exchange marks its internal messages, and the finding then says that it did.
 
+An email from outside with an address of your own organisation in **From** is **Unknown** when no check has confirmed your domain. This happens to forged senders when your domain has no DMARC, and also to a service that writes in your name without being set up for it. Give it a DKIM key of your domain, or let it use an address of its own.
+
 ::: warning Does your mail server write this header?
 Exchange Online, Google and most gateways do, and they take out what a sender has put there in their name. If yours does neither, a sender can write the header, and NineLives believes it. To find out, open the source of an email that came from outside: the topmost `Authentication-Results` must be the work of your own server.
 :::
