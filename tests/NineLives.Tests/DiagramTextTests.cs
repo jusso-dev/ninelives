@@ -80,6 +80,7 @@ public sealed class DiagramTextTests
         { "a.svg", Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"{Uri.EscapeDataString(Diagram(Page(Model))).Replace("mxfile", "%6Dxfile", StringComparison.Ordinal)}\"><rect/></svg>") },
         { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page(Model.Replace("https:", "&#104;ttps&#x3a;", StringComparison.Ordinal)))) },
         { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page($"\uFEFF\n {Model}"))) },
+        { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page($"<?a?><!-- > --><!DOCTYPE mxGraphModel>{Model}"))) },
         { "a.drawio", Encoding.UTF8.GetBytes(Diagram(Page($"{new string(' ', 5_000)}{Model}"))) },
         { "a.drawio", Encoding.UTF8.GetBytes($"<mxfile><note><![CDATA[<!--]]></note><diagram>{Page(Model)}</diagram><!-- --></mxfile>") },
         { "a.xml", Encoding.UTF8.GetBytes($"<mxlibrary>[{{\"xml\":\"{Page(Model)}\",\"w\":9}}]</mxlibrary>") }

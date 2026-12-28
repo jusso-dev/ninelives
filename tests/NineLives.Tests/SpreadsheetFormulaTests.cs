@@ -33,6 +33,42 @@ public sealed class SpreadsheetFormulaTests
         Assert.False(hidesSite);
     }
 
+    /// <summary>A site can end with a dot or a colon, and a function can change what is behind it.</summary>
+    [Theory]
+    [InlineData("HYPERLINK(\"https://sign-in.example.\",\"Open\")", "https://sign-in.example.")]
+    [InlineData("HYPERLINK(IF(A1,\"https://sign-in.example:\"),\"Open\")", "https://sign-in.example:")]
+    [InlineData("HYPERLINK(\"https://sign-in.example\",\"Open\")&\" now\"", "https://sign-in.example")]
+    [InlineData("HYPERLINK(SUBSTITUTE(\"https://maps.example/search/\"&A2,\" \",\"+\"),\"Map\")", "https://maps.example/search/")]
+    [InlineData("HYPERLINK(SUBSTITUTE(\"https://shop.example/item?q=X\",\"X\",A2),\"Open\")", "https://shop.example/item?q=X")]
+    [InlineData("HYPERLINK(IF(B1=\"prod\",\"https://prod.example\",\"https://test.example\")&\"/item/\"&A2,\"Open\")", "https://test.example")]
+    [InlineData("HYPERLINK(\"\u0001https://sign-in.example/a\")", "https://sign-in.example/a")]
+    public void AddressThatIsKnown_IsNamedWithoutAGap(string formula, string address)
+    {
+        var (text, hidesSite) = SpreadsheetFormula.Read(formula);
+
+        Assert.Contains(address, text.Split('\n'));
+        Assert.False(hidesSite);
+    }
+
+    /// <summary>Each of these functions can make a text many times longer, and they can be in each other.</summary>
+    [Fact]
+    public void FunctionsThatMultiplyATextAgainAndAgain_HaveAnEnd()
+    {
+        var many = $"\"{new string('a', 200)}\"";
+        var formula = many;
+        var joined = many;
+        for (var i = 0; i < 20; i++)
+        {
+            formula = $"SUBSTITUTE({formula},\"a\",{many})";
+            joined = $"TEXTJOIN({joined},TRUE,{string.Join(',', Enumerable.Repeat("\"b\"", 50))})";
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        SpreadsheetFormula.Read(formula);
+        SpreadsheetFormula.Read(joined);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 20_000_000);
+    }
+
     /// <summary>Two texts in different places are two, and what is not in quotation marks stays as it is.</summary>
     [Fact]
     public void OtherPartsOfAFormula_AreNotPutTogether()

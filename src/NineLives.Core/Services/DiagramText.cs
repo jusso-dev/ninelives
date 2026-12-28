@@ -118,9 +118,21 @@ internal static class DiagramText
     /// <summary>One or two signs are not enough, because ordinary words unpack to those now and then.</summary>
     private static bool IsBeginning(string text)
     {
-        var start = Uri.UnescapeDataString(text).AsSpan().TrimStart("\uFEFF \t\r\n");
-        return start.StartsWith("<mx", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<!--") ||
-            start.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase) || (start.Length < 3 && text.Length >= 1000);
+        const string blanks = "\uFEFF \t\r\n";
+        var start = Uri.UnescapeDataString(text).AsSpan().TrimStart(blanks);
+        while (start.Length > 2 && start[0] == '<' && start[1] is '?' or '!')
+        {
+            var end = start.StartsWith("<!--") ? start.IndexOf("-->") + 2 : start.IndexOf('>');
+            if (end < 2)
+            {
+                // Goes on behind what was unpacked for this
+                return text.Length >= 1000 && (start.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<!--") || start.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase));
+            }
+
+            start = start[(end + 1)..].TrimStart(blanks);
+        }
+
+        return start.StartsWith("<mx", StringComparison.OrdinalIgnoreCase) || (start.Length < 3 && text.Length >= 1000);
     }
 
     /// <summary>Null when there is something else in it than the digits of Base64 and blanks, which a browser passes over.</summary>

@@ -627,7 +627,8 @@ internal sealed class WorkbookText
     private void Write(List<string?> pieces)
     {
         var start = _text.Length;
-        HidesSite |= SpreadsheetFormula.Write(pieces, _text);
+        // This sign means something there
+        HidesSite |= SpreadsheetFormula.Write(pieces.ConvertAll(piece => piece?.Replace(SpreadsheetFormula.Perhaps.ToString(), string.Empty, StringComparison.Ordinal)), _text);
         _formulas.Append(_text, start, _text.Length - start);
     }
 

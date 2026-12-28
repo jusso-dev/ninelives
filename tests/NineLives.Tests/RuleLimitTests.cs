@@ -57,6 +57,17 @@ public sealed class RuleLimitTests
         Assert.Equal(isFollowed, page.Findings.Any(f => f.Contains("another site in a frame, 'portal.garden-club.example'", StringComparison.Ordinal)));
     }
 
+    /// <summary>The styles are read once, however many frames there are, and a text in them ends with its line.</summary>
+    [Fact]
+    public void StylesFullOfQuotationMarks_AreReadQuickly()
+    {
+        var html = $"<style>a{{{string.Concat(Enumerable.Repeat("\\\"", 45_000))}\n}} iframe{{width:100%;height:100vh}}</style>{string.Concat(Enumerable.Repeat("<iframe src='https://a.example/' width=1 height=1></iframe>", 500))}";
+
+        var elapsed = TimeLimit.Start();
+        PageInspector.Inspect(html, new Uri("https://start.garden-shop.example/plan"));
+        TimeLimit.Check(elapsed, seconds: 3);
+    }
+
     [Theory]
     [InlineData("width='100%' height='100%'", true)]
     [InlineData("width=300 height=200", false)]

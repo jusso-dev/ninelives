@@ -14,7 +14,10 @@ internal ref struct SpreadsheetFormula
     private const int MaxDepth = 100;
 
     /// <summary>In front of a text that a function may return, or something else instead.</summary>
-    private const char Perhaps = '\u0001';
+    public const char Perhaps = '\u0001';
+
+    /// <summary>For a text that functions make of others. No address is that long, and each of these functions can multiply the length.</summary>
+    private const int MaxMade = 4096;
 
     private readonly ReadOnlySpan<char> _formula;
     private readonly StringBuilder _result = new();
@@ -130,15 +133,20 @@ internal ref struct SpreadsheetFormula
             case "" or "T" or "CONCAT" or "CONCATENATE" or "LOWER" or "UPPER" or "TRIM" or "CLEAN":
                 return [.. arguments.SelectMany(a => a)];
 
-            case "TEXTJOIN" when arguments.Count > 2:
+            case "TEXTJOIN" when arguments.Count > 2 && arguments[0].Sum(a => (a?.Length ?? 0) + 1L) * arguments.Count <= MaxMade:
                 // What is between the texts, whether empty ones count, and the texts
                 return [.. arguments.Skip(2).SelectMany((a, i) => i == 0 ? a : arguments[0].Concat(a))];
 
             case "CHAR" or "UNICHAR" when int.TryParse(inside, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && Rune.IsValid(number):
                 return [new Rune(number).ToString()];
 
-            case "SUBSTITUTE" when arguments is [[{ } text], [{ Length: > 0 } old], [{ } other]]:
+            case "SUBSTITUTE" when arguments is [[{ } text], [{ Length: > 0 } old], [{ } other]] && text.Length + ((long)(text.Length / old.Length) * other.Length) <= MaxMade:
                 return [text.Replace(old, other, StringComparison.Ordinal)];
+
+            case "SUBSTITUTE" when arguments.Count > 1 && arguments[1] is [{ Length: > 0 } old] && arguments[0].Find(a => a?.Contains("://", StringComparison.Ordinal) == true) is { } address && EndOfSite(address) is var end and >= 0 &&
+                !address[..end].Contains(old, StringComparison.Ordinal):
+                // Only changes something behind the name of the site
+                return arguments[0];
 
             case "SUBSTITUTE" or "REPLACE" or "MID" or "LEFT" or "RIGHT" or "REPT" or "TEXTBEFORE" or "TEXTAFTER" when arguments[0].Exists(a => a?.Contains("://", StringComparison.Ordinal) == true):
                 // Makes another address of it
@@ -147,13 +155,22 @@ internal ref struct SpreadsheetFormula
                 break;
         }
 
+        // One of them can be what the function returns, and then something can be put behind it
+        var sites = new List<string?>();
         foreach (var argument in arguments)
         {
-            Write(argument);
+            // A link shows its name, and is no address itself
+            if (argument is [{ } site] && IsUnfinished(site) && function is not ("HYPERLINK" or "WEBSERVICE" or "IMAGE"))
+            {
+                sites.Add($"{Perhaps}{site.TrimStart(Perhaps)}");
+            }
+            else
+            {
+                Write(argument);
+            }
         }
 
-        // One of them can be what the function returns, and then something can be put behind it
-        return [arguments.SelectMany(a => a.OfType<string>()).FirstOrDefault(IsUnfinished) is { } site ? $"{Perhaps}{site}" : null];
+        return sites.Count > 0 ? sites : [null];
     }
 
     /// <summary>True for an address whose site can go on, as in "https://sign-", or that has none yet.</summary>
@@ -161,11 +178,24 @@ internal ref struct SpreadsheetFormula
     {
         if (text.IndexOf("://", StringComparison.Ordinal) is var scheme and >= 0)
         {
-            // Everything but a letter, a digit and a few signs ends the name of a site
-            return text.AsSpan(scheme + 3).IndexOfAnyExcept(SignsOfSites) is var other && (other < 0 || (text[scheme + 3 + other] > 0x7F && char.IsLetterOrDigit(text[scheme + 3 + other])));
+            return EndOfSite(text) < 0;
         }
 
         return text.EndsWith("http:", StringComparison.OrdinalIgnoreCase) || text.EndsWith("https:", StringComparison.OrdinalIgnoreCase) || text.EndsWith("http:/", StringComparison.OrdinalIgnoreCase) || text.EndsWith("https:/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Everything but a letter, a digit and a few signs ends the name of a site. -1 when nothing does.</summary>
+    private static int EndOfSite(string address)
+    {
+        for (var at = address.IndexOf("://", StringComparison.Ordinal) + 3; at < address.Length; at++)
+        {
+            if (!SignsOfSites.Contains(address[at]) && !(address[at] > 0x7F && char.IsLetterOrDigit(address[at])))
+            {
+                return at;
+            }
+        }
+
+        return -1;
     }
 
     private static readonly SearchValues<char> SignsOfSites = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_:@%[]");
@@ -184,7 +214,7 @@ internal ref struct SpreadsheetFormula
             text.Append(_formula[_at]);
         }
 
-        return text.ToString();
+        return text.Replace(Perhaps.ToString(), string.Empty).ToString();
     }
 
     private void Write(List<string?> pieces) => HidesSite |= Write(pieces, _result);
@@ -198,8 +228,16 @@ internal ref struct SpreadsheetFormula
         {
             if (pieces[i] is [Perhaps, ..])
             {
-                // Written down already. What is behind it can go on with the name of the site.
-                hidesSite |= pieces.Count > i + 1;
+                // Several texts of which one is there. When something goes on behind it, the name of the site can go on, too.
+                var last = pieces.FindIndex(i, piece => piece is not [Perhaps, ..]) is var next and >= 0 ? next : pieces.Count;
+                var isWhole = last == pieces.Count || pieces[last] is ['/' or '?' or '#', ..];
+                hidesSite |= !isWhole;
+                for (; i < last; i++)
+                {
+                    result.Append(isWhole ? $"\n{pieces[i]![1..]}\n" : string.Empty);
+                }
+
+                i--;
                 continue;
             }
 
@@ -213,7 +251,7 @@ internal ref struct SpreadsheetFormula
             var written = text.ToString();
             var isUnfinished = i < pieces.Count && IsUnfinished(written);
             hidesSite |= isUnfinished;
-            result.Append(written.Length > 0 && !isUnfinished && !(IsUnfinished(written) && written[^1] is '-' or '.' or ':' or '/') ? $"\n{written}\n" : string.Empty);
+            result.Append(written.Length > 0 && !isUnfinished ? $"\n{written}\n" : string.Empty);
         }
 
         return hidesSite;

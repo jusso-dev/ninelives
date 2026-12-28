@@ -53,7 +53,7 @@ internal static partial class HtmlReader
         var shares = new List<string>();
         var frames = new List<HtmlFrame>();
         string? slowRefresh = null;
-        string? frameStyles = null;
+        List<(string Selector, string Declarations)>? frameStyles = null;
         var inTitle = false;
         var asksForPassword = false;
         var inNoScript = false;
@@ -268,7 +268,7 @@ internal static partial class HtmlReader
                     case "iframe" or "script" or "frame" or "embed" or "object":
                         var source = tag[tag.Name == "object" ? "data" : "src"] ?? string.Empty;
                         Add(source, string.Empty);
-                        if (tag.Name != "script" && source.Length > 0 && !inNoScript && frames.Count < MaxInnerPages && FrameOf(tag, Resolve(source), frameStyles ??= FrameStylesOf(html)) is { } frame)
+                        if (tag.Name != "script" && source.Length > 0 && !inNoScript && frames.Count < MaxInnerPages && FrameOf(tag, Resolve(source), frameStyles ??= RulesOf(FrameStylesOf(html))) is { } frame)
                         {
                             frames.Add(frame);
                         }
@@ -334,13 +334,13 @@ internal static partial class HtmlReader
 
     /// <summary>Returns null for one that nobody sees, such as those that count visitors.</summary>
     /// <param name="styles">What the styles of the page say about its frames.</param>
-    private static HtmlFrame? FrameOf(Tag tag, string target, string styles)
+    private static HtmlFrame? FrameOf(Tag tag, string target, List<(string Selector, string Declarations)> styles)
     {
         const double largeWidth = 800;
         const double largeHeight = 600;
         var style = tag["style"] ?? string.Empty;
         string[] names = [.. (tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(20).Select(name => $".{name}"), $"#{tag["id"]}", "iframe"];
-        var rules = string.Join(';', RulesOf(styles).Where(rule => FrameSelector().Matches(rule.Selector).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule.Declarations));
+        var rules = string.Join(';', styles.Where(rule => FrameSelector().Matches(rule.Selector).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule.Declarations));
 
         // "width: 1px; min-width: 100%" is how pages make a frame fill the screen of an iPhone
         List<string> Sizes(string name) =>
@@ -359,7 +359,7 @@ internal static partial class HtmlReader
         const int maxDepth = 50;
         var rules = new List<(string, string)>();
         var open = new Stack<(string Selector, StringBuilder Declarations, bool IsSeen)>();
-        var text = StyleComment().Replace(styles, " ");
+        var text = WithoutTexts(styles);
         var tooDeep = 0;
         void Close()
         {
@@ -409,9 +409,40 @@ internal static partial class HtmlReader
         return rules;
     }
 
-    /// <summary>Also texts, in which the signs of a comment and brackets mean nothing.</summary>
-    [GeneratedRegex(@"/\*.*?(?:\*/|\z)|""(?>[^""\\\n]+|\\.)*""|'(?>[^'\\\n]+|\\.)*'", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
-    private static partial Regex StyleComment();
+    /// <summary>Without comments, and without texts, in which the signs of a comment and brackets mean nothing.</summary>
+    private static string WithoutTexts(string styles)
+    {
+        var result = new StringBuilder(styles.Length);
+        for (var at = 0; at < styles.Length; at++)
+        {
+            var sign = styles[at];
+            if (sign == '\\')
+            {
+                at++;
+            }
+            else if (sign is '"' or '\'')
+            {
+                // Ends with the line at the latest
+                for (at++; at < styles.Length && styles[at] != sign && styles[at] != '\n'; at++)
+                {
+                    at += styles[at] == '\\' ? 1 : 0;
+                }
+
+                result.Append(' ');
+            }
+            else if (sign == '/' && at + 1 < styles.Length && styles[at + 1] == '*')
+            {
+                at = styles.IndexOf("*/", at + 2, StringComparison.Ordinal) is var end and >= 0 ? end + 1 : styles.Length;
+                result.Append(' ');
+            }
+            else
+            {
+                result.Append(sign);
+            }
+        }
+
+        return result.ToString();
+    }
 
     [GeneratedRegex(@"^\s*@media\s+(?:only\s+)?print\b[^,]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ForPrinters();
