@@ -11,6 +11,9 @@ namespace NineLives.Core.Services;
 /// <param name="Gap">Why something may have been missed, or null.</param>
 internal sealed record ArchiveContents(string Listing, string ExternalTargets, string Text, string Script, string? Gap)
 {
+    /// <summary>What somebody reads who opens the document.</summary>
+    public string Shown { get; init; } = string.Empty;
+
     public static readonly ArchiveContents None = new(string.Empty, string.Empty, string.Empty, string.Empty, null);
 }
 
@@ -30,6 +33,7 @@ internal static partial class ArchiveInspector
         var targets = new StringBuilder();
         var text = new StringBuilder();
         var script = new StringBuilder();
+        var shown = new StringBuilder();
         var bytesLeft = Math.Min(MaxDocumentBytes, budget.BytesLeft);
         string? gap = null;
         try
@@ -60,7 +64,7 @@ internal static partial class ArchiveInspector
                             continue;
                         }
 
-                        var (read, isComplete) = IsPackedPart(entry, start, packed) ? ReadPackedPart(entry, bytesLeft, listing, text, budget, packed.Contains(entry.FullName) || WorkbookText.IsPacked(start)) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget);
+                        var (read, isComplete) = IsPackedPart(entry, start, packed) ? ReadPackedPart(entry, bytesLeft, listing, text, budget, packed.Contains(entry.FullName) || WorkbookText.IsPacked(start)) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget, shown);
                         bytesLeft -= read;
                         budget.Take(read);
                         gap ??= isComplete ? null
@@ -82,18 +86,18 @@ internal static partial class ArchiveInspector
         var list = listing.ToString();
         gap ??= list.Contains(OfficeText.Control, StringComparison.Ordinal) ? $"The document contains a control (ActiveX) that starts with it, so what it does {AnalysisGap.Marker}." : null;
         gap ??= OfficeText.GapOf(list);
-        return new ArchiveContents(list, targets.ToString(), text.ToString(), script.ToString(), gap);
+        return new ArchiveContents(list, targets.ToString(), text.ToString(), script.ToString(), gap) { Shown = shown.ToString() };
     }
 
     /// <summary>The line for one file, which the rules about names look for. Windows drops dots and spaces at the end of a name.</summary>
     public static string Entry(string name) => $"archive entry: {Printable(name).TrimEnd(' ', '.')}\n";
 
-    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget)
+    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder shown)
     {
         try
         {
             using var part = new LimitedStream(entry.Open(), limit);
-            var isComplete = OfficeText.Read(part, listing, targets, text, script, budget);
+            var isComplete = OfficeText.Read(part, listing, targets, text, script, budget, shown);
 
             // Pages and drawings need not be well-formed. They are analysed as files of their own.
             return (part.Count, (isComplete || ArchiveFiles.IsPage(entry)) && !part.IsCutOff);

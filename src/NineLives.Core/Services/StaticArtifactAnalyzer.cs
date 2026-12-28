@@ -275,6 +275,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         budget.PictureProblems = PictureProblem.None;
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
+        // The body of an email is searched for this as well. In a file, no sender and no filter for emails gets in the way.
+        var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
+            : detectedType is OfficeXmlType or RtfType || (detectedType == "Plain Text" && !isInstaller) ? office.Text ?? carvedText : detectedType == OleType && !isInstaller ? carvedText : string.Empty;
+        var callInFile = steps.Run(() => Lures.DescribeCall(shownText, string.Empty), null)?.Replace("The email", "The file", StringComparison.Ordinal);
+
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
             : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), [])
             : detectedType is RtfType or OleType ? steps.Run(() => ReadCodesInside(content, detectedType == RtfType, budget), []) : pdf.Codes;
@@ -327,6 +332,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Concat(Extract($"{archive.ExternalTargets}\n{links}"))
             .Concat(Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
+            .Concat(Extract(pdf.Shown))
             .Concat(Extract(pdf.Text).Concat(Extract(script, isProgramCode: true))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(Extract(plainCode.Text, isProgramCode: true))
@@ -429,7 +435,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         var notes = picture?.IsComplete == false || diagram?.IsComplete == false ? $"Compressed notes or a diagram in the file could not be read completely, so something in it {AnalysisGap.Marker}." : null;
-        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, notes, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
+        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, notes, callInFile, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
         if (budget.OwnDomains.Count == 0 && linked.Count > 0)
         {
             findings.Add($"A link opens a file on another computer ('{ArchiveInspector.Printable(linked[0])}'), so what that is {AnalysisGap.Marker}.");

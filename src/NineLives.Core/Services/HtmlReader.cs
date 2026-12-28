@@ -161,13 +161,15 @@ internal static partial class HtmlReader
         void ReadPage(string html)
         {
             var styleEnd = 0;
+            var preformatted = 0;
             for (var position = 0; position < html.Length;)
             {
                 var tagStart = html.IndexOf('<', position);
                 var runEnd = tagStart < 0 ? html.Length : tagStart;
                 if (runEnd > position)
                 {
-                    var run = Decode(html[position..runEnd]);
+                    // A line break in the source is a blank on the page, so words on both sides of it are in one sentence
+                    var run = Decode(preformatted > 0 ? html[position..runEnd] : LineBreakInSource().Replace(html[position..runEnd], " "));
                     if (inTitle && title.Length < MaxLinkText)
                     {
                         title.Append(run);
@@ -288,6 +290,14 @@ internal static partial class HtmlReader
                         // In a drawing, this element can end right away, so what follows is read like the rest, too
                         styleEnd = html.IndexOf("</style", position, StringComparison.OrdinalIgnoreCase) is var end and >= 0 ? end : html.Length;
                         styles.Append(html, position, styleEnd - position).Append('\n');
+                        break;
+                    case "pre" or "textarea" or "listing" or "xmp" or "plaintext":
+                        preformatted++;
+                        text.Append(openLink is null ? "\n" : string.Empty);
+                        break;
+                    case "/pre" or "/textarea" or "/listing" or "/xmp":
+                        preformatted = Math.Max(0, preformatted - 1);
+                        text.Append(openLink is null ? "\n" : string.Empty);
                         break;
                     case "noscript" or "/noscript":
                         // Only for browsers without scripts, which nobody uses
@@ -455,6 +465,9 @@ internal static partial class HtmlReader
 
     [GeneratedRegex(@"display\s{0,20}:\s{0,20}none|visibility\s{0,20}:\s{0,20}hidden", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HiddenStyle();
+
+    [GeneratedRegex(@"[ \t]{0,100}[\r\n][ \t\r\n]{0,1000}", RegexOptions.CultureInvariant)]
+    private static partial Regex LineBreakInSource();
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>

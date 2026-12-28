@@ -11,6 +11,9 @@ namespace NineLives.Core.Services;
 /// <param name="Codes">What the QR codes in its pictures say.</param>
 internal sealed record PdfContents(string Text, string Script, string? Gap, List<string> Codes)
 {
+    /// <summary>What somebody reads who opens it.</summary>
+    public string Shown { get; init; } = string.Empty;
+
     public static readonly PdfContents None = new(string.Empty, string.Empty, null, []);
 }
 
@@ -53,6 +56,8 @@ internal static partial class PdfText
     {
         private readonly StringBuilder _text = new();
         private readonly StringBuilder _comments = new();
+        private readonly PdfShownText _shown = new();
+        private int? _streamNumber;
         private readonly StringBuilder _scripts = new();
         private readonly List<(int Start, string Dictionary, (int, int)? Source)> _media = [];
         private readonly PdfDecryption? _decryption = PdfDecryption.Find(file, budget);
@@ -142,13 +147,16 @@ internal static partial class PdfText
 
         public PdfContents Result()
         {
+            var objects = _text.ToString();
             var text = _text.Append(_comments).ToString();
-            budget.Take(text.Length + _scripts.Length);
+            var shown = _shown.Read(objects);
+            budget.Take(text.Length + _scripts.Length + shown.Length);
             return new PdfContents(text, _scripts.ToString(),
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !(_hasFont && (_hasText || _isUnreadable)) ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
-                : StaticArtifactAnalyzer.DescribeProblems(budget.PictureProblems, "in the PDF").FirstOrDefault(), _codes);
+                : StaticArtifactAnalyzer.DescribeProblems(budget.PictureProblems, "in the PDF").FirstOrDefault(), _codes)
+            { Shown = shown };
         }
 
         private static int NumberIn(string dictionary, string name, string abbreviation, int otherwise)
@@ -405,7 +413,9 @@ internal static partial class PdfText
                 }
 
                 var nearby = before.IndexOf("<<"u8) < 0 ? string.Empty : Encoding.Latin1.GetString(before);
-                var dictionary = DecodeNames(WithoutComments(nearby[FindObjectStart(nearby)..]));
+                var objectStart = FindObjectStart(nearby);
+                var dictionary = DecodeNames(WithoutComments(nearby[objectStart..]));
+                _streamNumber = objectStart > 0 ? ReadObjectNumber(before[..objectStart])?.Item1 : null;
                 if (!dictionary.Contains("<<", StringComparison.Ordinal))
                 {
                     if (++_rejectedStreams > MaxStreams)
@@ -454,12 +464,14 @@ internal static partial class PdfText
             _isUnreadable |= !isComplete;
             if (!isObjectStream && !budget.IsOutOfTime)
             {
+                _shown.Add(decoded, _streamNumber);
                 ReadDrawing(decoded);
             }
 
             if (isObjectStream)
             {
                 AppendObjects(decoded, isInFile: false);
+                _shown.AddObjects(decoded, dictionary);
             }
             else if (Encoding.Latin1.GetString(decoded) is var script && !script.Contains("begincmap", StringComparison.Ordinal) && LooksLikeText(decoded) &&
                      ScriptHints.Any(hint => script.Contains(hint, StringComparison.Ordinal)))

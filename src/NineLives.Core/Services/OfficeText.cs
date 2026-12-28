@@ -96,13 +96,14 @@ internal static partial class OfficeText
     /// <param name="targets">Receives the addresses of external parts.</param>
     /// <param name="text">Receives everything that contains an address, one field or paragraph per line.</param>
     /// <param name="script">Receives the source code of macros of LibreOffice, which is a text in the file.</param>
+    /// <param name="shown">Receives what somebody reads who opens it, one paragraph per line.</param>
     /// <returns>Whether the part could be read to its end, and nothing else has to read it.</returns>
-    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget)
+    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder? shown = null)
     {
         try
         {
             using var reader = XmlReader.Create(part, Settings);
-            return Read(reader, listing, targets, text, script, budget);
+            return Read(reader, listing, targets, text, script, budget, shown);
         }
         catch (Exception ex) when (ex is XmlException or InvalidDataException or IOException or NotSupportedException)
         {
@@ -111,7 +112,7 @@ internal static partial class OfficeText
         }
     }
 
-    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget)
+    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder? shown = null)
     {
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
@@ -233,6 +234,11 @@ internal static partial class OfficeText
                         if (reader.LocalName is "p" or "si" or "c" or "tr" or "f")
                         {
                             AddField(field, listing, text);
+                            if (shown?.Length < Lures.MaxText)
+                            {
+                                shown.Append(paragraph).Append('\n');
+                            }
+
                             AddText(paragraph, text);
                         }
 
