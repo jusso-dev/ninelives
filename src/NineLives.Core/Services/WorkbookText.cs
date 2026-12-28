@@ -474,7 +474,7 @@ internal sealed class WorkbookText
             else if (kind == 0x22 && at + 3 <= end)
             {
                 var function = BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at + 1)) & 0x7FFF;
-                
+
                 // The name of a newer function is somewhere else, and it can be one that puts texts together
                 Replace(_workbook[at] & 0x7F, function == concatenate, isNamed: function == newer);
                 at += 3;

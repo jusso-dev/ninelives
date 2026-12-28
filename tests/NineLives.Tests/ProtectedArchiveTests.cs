@@ -29,9 +29,9 @@ public sealed class ProtectedArchiveTests
 
     private static byte[] Sample(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", name));
 
-    private static StaticArtifactAnalysisResult Email(string body, string name, byte[] file) => Analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(
+    private static StaticArtifactAnalysisResult Email(string body, string name, byte[] file, AnalysisBudget? budget = null) => Analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(
         $"From: Ann <ann@garden-club.org>\r\nTo: bo@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body>{body}</body></html>\r\n" +
-        $"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{Convert.ToBase64String(file)}\r\n--b--\r\n"));
+        $"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{Convert.ToBase64String(file)}\r\n--b--\r\n"), depth: 0, budget ?? new AnalysisBudget());
 
     [Theory]
     [InlineData("infected", ZipEncryptionMethod.ZipCrypto)]
@@ -171,7 +171,9 @@ public sealed class ProtectedArchiveTests
             }
         }
 
-        var result = Assert.Single(Email("password: a b c d e f g", "a.zip", archive.ToArray()).Attachments!);
+        // The limit on the work is meant here, and not the one on the time, which a busy machine reaches with little work
+        var patient = new AnalysisBudget { MaxDuration = TimeSpan.FromMinutes(5) };
+        var result = Assert.Single(Email("password: a b c d e f g", "a.zip", archive.ToArray(), patient).Attachments!);
 
         Assert.Contains(result.Attachments!, a => a.FileName == "z.xlsx" && a.Verdict == ThreatVerdict.Suspicious);
         TimeLimit.Check(clock, seconds: 10);
