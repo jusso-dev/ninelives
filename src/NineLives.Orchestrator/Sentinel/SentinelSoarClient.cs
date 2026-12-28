@@ -129,7 +129,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             // 2. Push STIX 2.1 Threat Intelligence Indicators for Malicious or high-confidence Suspicious cases
             var alreadyPublished = investigationCase.SentinelSync?.CurrentIndicators(DateTimeOffset.UtcNow) ?? [];
             var isNamed = investigationCase.Resolution is { HasNamedIndicators: true };
-            var publishable = _indicatorPolicy.SelectPublishable(investigationCase);
+            var publishable = SentLink.AsSent(_indicatorPolicy.SelectPublishable(investigationCase));
             var shouldPushTi = isNamed || (investigationCase.AssertsMaliciousActivity &&
                                (investigationCase.Verdict == ThreatVerdict.Malicious || investigationCase.RiskScore >= 60));
 

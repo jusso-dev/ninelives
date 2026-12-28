@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Sentinel;
 
 namespace NineLives.Orchestrator.Export;
@@ -41,7 +42,7 @@ public static class StixBundleBuilder
             json.WriteString("identity_class", "system");
             json.WriteEndObject();
 
-            foreach (var ioc in indicatorPolicy.SelectPublishable(investigationCase))
+            foreach (var ioc in SentLink.AsSent(indicatorPolicy.SelectPublishable(investigationCase)))
             {
                 if (SentinelSoarClient.BuildStixPattern(ioc) is { } pattern)
                 {

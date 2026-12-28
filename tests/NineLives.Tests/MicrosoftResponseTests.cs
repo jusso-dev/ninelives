@@ -429,6 +429,39 @@ public sealed partial class MicrosoftResponseTests
         Assert.Equal(["Failed", "Success", "Success"], audit!.Entries.Where(e => e.Action == "defender.indicator.unblock").Select(e => e.Outcome).Order());
     }
 
+    /// <summary>Every person who got the email has a link of their own, and Defender has one entry for the page.</summary>
+    [Fact]
+    public async Task LinksThatDifferOnlyInTheBrowser_AreOneBlock()
+    {
+        const string page = "https://evil-survey.example/a";
+        var microsoft = new FakeMicrosoft { IndicatorResponse = _ => (HttpStatusCode.OK, """{"id":"995"}""") };
+        using var factory = new ApiFactory(microsoft);
+        using var admin = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var (first, second) = (await CreateCaseAsync(admin, $"{page}#tom@contoso.com and {page}#ana@contoso.com"), await CreateCaseAsync(admin, $"{page}#eve@contoso.com"));
+
+        using var blocked = await PostBlockAsync(admin, second, new DefenderBlockRequest([$"{page}#eve@contoso.com"], "phishing"));
+        Assert.Contains($"\"indicatorValue\":\"{page}\"", microsoft.LastBody, StringComparison.Ordinal);
+        using var both = await PostBlockAsync(admin, first, new DefenderBlockRequest([$"{page}#tom@contoso.com", $"{page}#ana@contoso.com"], "phishing"));
+        both.EnsureSuccessStatusCode();
+
+        async Task<InvestigationCase> UnblockAsync(string caseId, string indicator)
+        {
+            using var response = await admin.PostAsJsonAsync($"/api/v1/cases/{caseId}/defender/unblock", new DefenderUnblockRequest([indicator], "It is our own survey"), NineLivesJsonContext.Default.DefenderUnblockRequest);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!;
+        }
+
+        // The other case still wants it
+        var changed = await UnblockAsync(first, $"{page}#tom@contoso.com");
+        Assert.Empty(microsoft.Deleted);
+        Assert.Contains($"({second})", changed.Activity![^1].Summary, StringComparison.Ordinal);
+        Assert.All(changed.DefenderBlocks!, b => Assert.NotNull(b.RemovedAtUtc));
+        Assert.Equal(2, changed.DefenderBlocks!.Count);
+
+        await UnblockAsync(second, $"{page}#eve@contoso.com");
+        Assert.Single(microsoft.Deleted);
+    }
+
     /// <summary>In a campaign, many cases have the same link. Whoever ends a block has to find the one that needs it.</summary>
     [Fact]
     public async Task Unblock_FindsTheOtherCaseAmongMany()

@@ -1108,9 +1108,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT DISTINCT c.case_id FROM case_values v JOIN cases c ON c.case_id = v.case_id
-            WHERE v.value = lower($indicator) AND v.kind = {CaseIndex.Indicator} AND EXISTS (SELECT 1 FROM {ActiveBlockSql("c", "$now")} AND lower(json_extract(b.value, '$.value')) = lower($indicator));
+            WHERE (v.value = lower($indicator) OR (v.value >= lower($indicator) || '#' AND v.value < lower($indicator) || '$')) AND v.kind = {CaseIndex.Indicator}
+              AND EXISTS (SELECT 1 FROM {ActiveBlockSql("c", "$now")} AND substr(lower(json_extract(b.value, '$.value')) || '#', 1, length($indicator) + 1) = lower($indicator) || '#');
             """;
-        command.Parameters.AddWithValue("$indicator", indicator);
+        command.Parameters.AddWithValue("$indicator", SentLink.Of(indicator));
         command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
         var cases = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);

@@ -223,7 +223,7 @@ public sealed class DefenderClient : IDefenderClient
             var (indicatorId, error) = await SubmitIndicatorAsync(
                 new DefenderIndicatorRequest
                 {
-                    IndicatorValue = ioc.Value,
+                    IndicatorValue = ioc.Type == IocType.Url ? SentLink.Of(ioc.Value) : ioc.Value,
                     IndicatorType = indicatorType,
                     Action = action,
                     Title = $"NineLives {investigationCase.CaseId}",

@@ -82,10 +82,7 @@ public static partial class NineLivesEndpoints
         });
     }
 
-    /// <summary>
-    /// The link as a proxy or firewall sees it: without a user name, and without what follows a "#", which no browser sends and
-    /// which often has the address of the victim. Null for one with a character that a firewall takes for "anything".
-    /// </summary>
+    /// <summary>The link as a proxy or firewall sees it. Null for one with a character that a firewall takes for "anything".</summary>
     private static string? AsRequested(string link)
     {
         var scheme = link.IndexOf("://", StringComparison.Ordinal);
@@ -94,14 +91,9 @@ public static partial class NineLivesEndpoints
             return null;
         }
 
-        var start = scheme + 3;
-        link = link.IndexOf('#') is >= 0 and var fragment ? link[..fragment] : link;
-        var end = link.AsSpan(start).IndexOfAny('/', '?', '\\') is >= 0 and var length ? start + length : link.Length;
-        var user = link.LastIndexOf('@', end - 1, end - start);
-        link = user >= 0 ? string.Concat(link.AsSpan(0, start), link.AsSpan(user + 1)) : link;
-
         // Without the slash, some firewalls also match names that only begin like this one
-        return link.AsSpan(start).IndexOfAny('/', '?') < 0 ? $"{link}/" : link;
+        link = SentLink.Of(link);
+        return link.AsSpan(scheme + 3).IndexOfAny('/', '?') < 0 ? $"{link}/" : link;
     }
 
     private static string WithoutScheme(string link) => link.IndexOf("://", StringComparison.Ordinal) is > 0 and var at ? link[(at + 3)..] : link;

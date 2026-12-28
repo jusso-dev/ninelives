@@ -1146,7 +1146,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             caseId,
             c => (c with
             {
-                DefenderBlocks = [.. (c.DefenderBlocks ?? []).Select(b => results.Find(r => r.Block.IndicatorId == b.IndicatorId && IndicatorComparer.Instance.Equals(r.Block.Value, b.Value)) switch
+                DefenderBlocks = [.. (c.DefenderBlocks ?? []).Select(b => results.Find(r => b.IsActive(now) && r.Block.IndicatorId == b.IndicatorId && IndicatorComparer.Instance.Equals(SentLink.Of(r.Block.Value), SentLink.Of(b.Value))) switch
                 {
                     { Block: null } => b,
                     { Error: { } error } => b with { Error = $"Could not be removed. {error}" },
@@ -1173,7 +1173,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         foreach (var candidate in await _store.FindCasesWithBlockAsync(indicator, now, ct).ConfigureAwait(false))
         {
             if (candidate != caseId && await _store.GetCaseAsync(candidate, ct).ConfigureAwait(false) is { DefenderBlocks: { } blocks } &&
-                blocks.Any(b => b.IsActive(now) && IndicatorComparer.Instance.Equals(b.Value, indicator)))
+                blocks.Any(b => b.IsActive(now) && IndicatorComparer.Instance.Equals(SentLink.Of(b.Value), SentLink.Of(indicator))))
             {
                 return candidate;
             }

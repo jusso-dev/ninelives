@@ -48,7 +48,7 @@ public sealed class IndicatorPolicy(
                 // A specific page on a shared platform is precise enough to act on; its root is not.
                 return IsProtectedHost(uri.SafeHost()) ? ownDomain
                     : IsInternal(uri.SafeHost()) ? internalName
-                    : WellKnownDomains.IsUsedByMany(uri.SafeHost()) && uri.AbsolutePath.Trim('/', '*').Length == 0 ? sharedPlatform
+                    : WellKnownDomains.IsUsedByMany(uri.SafeHost()) && (uri.AbsolutePath.Trim('/', '*').Length == 0 || IsToldApartInTheBrowser(uri)) ? sharedPlatform
                     : null;
 
             case IocType.Email:
@@ -58,6 +58,13 @@ public sealed class IndicatorPolicy(
                 return "not an observable indicator";
         }
     }
+
+    /// <summary>
+    /// True when only what follows the "#" says which page is meant, as in "https://web.telegram.org/k/#@name". Nobody but the
+    /// browser sees that part, so an action would hit the whole site. A hoster has the page in front of it.
+    /// </summary>
+    private static bool IsToldApartInTheBrowser(Uri uri) =>
+        uri.Fragment.Length > 1 && !WellKnownDomains.SendsOn(uri.SafeHost()) && !WellKnownDomains.HoldsWorkOfOthers(uri.SafeHost());
 
     /// <summary>The same addresses and names lead somewhere else in every network, and the inspection never opens them.</summary>
     private bool IsInternal(string host) =>
