@@ -79,15 +79,26 @@ public sealed class DeceptiveLinkTests
     }
 
     /// <summary>Mimecast tells the domain behind a link, but anyone can write another one there.</summary>
-    [Fact]
-    public void LinkOfMimecast_IsUnclear()
+    [Theory]
+    [InlineData("protect-eu.mimecast.com")]
+    [InlineData("url.uk.m.mimecastprotect.com")]
+    public void LinkOfMimecast_IsUnclear(string host)
     {
-        var email = "From: Ann <ann@garden.example>\r\nTo: bo@contoso.com\r\nSubject: Garden\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\nHello Bo <a href='https://protect-eu.mimecast.com/s/abcd?domain=contoso.com'>https://www.contoso.com/privacy</a>";
+        var email = "From: Ann <ann@garden.example>\r\nTo: bo@contoso.com\r\nSubject: Garden\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\nHello Bo <a href='https://" + host + "/s/abcd?domain=contoso.com'>https://www.contoso.com/privacy</a>";
         var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.ASCII.GetBytes(email));
 
         Assert.Equal(("Medium", ThreatVerdict.Unknown), (Assert.Single(result.MatchedRules).Severity, result.Verdict));
         Assert.Contains(result.Findings, f => f.Contains("Mimecast") && AnalysisGap.IsIn(f));
     }
+
+    /// <summary>A code in an email is judged by the site that it opens, and behind these can be any.</summary>
+    [Theory]
+    [InlineData("protect-eu.mimecast.com", true)]
+    [InlineData("url.uk.m.mimecastprotect.com", true)]
+    [InlineData("bit.ly", true)]
+    [InlineData("www.crowdstrike.com", false)]
+    public void SiteThatSendsItsVisitorsOn_SaysNothingAboutWhatIsBehindIt(string host, bool sendsOn) =>
+        Assert.Equal((sendsOn, !sendsOn), (WellKnownDomains.SendsOn(host), WellKnownDomains.IsKnownService(host)));
 
     /// <summary>Others quote signatures, and count clicks. So do newsletters of the organisation itself.</summary>
     [Fact]

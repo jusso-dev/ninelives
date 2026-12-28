@@ -49,7 +49,7 @@ internal static partial class LinkWrappers
     }
 
     /// <summary>Mimecast tells only the domain of the original address.</summary>
-    public static string? NamedDomain(Uri address) => WellKnownDomains.IsWithin(address.SafeHost(), ["mimecast.com"]) ? Query(address, "domain") : null;
+    public static string? NamedDomain(Uri address) => WellKnownDomains.IsWithin(address.SafeHost(), ["mimecast.com", "mimecastprotect.com"]) ? Query(address, "domain") : null;
 
     private static string? Original(Uri uri, string url)
     {
@@ -94,8 +94,10 @@ internal static partial class LinkWrappers
             return ProofpointV3().Match(url) is { Success: true } match ? WithReplacedSigns(match.Groups["url"].Value, match.Groups["signs"].Value) : null;
         }
 
-        // Version 2 writes "%3A" as "-3A" and "/" as "_"
-        return Query(uri, "u") is { } encoded ? WebUtility.UrlDecode(encoded.Replace('-', '%').Replace('_', '/')) : null;
+        // Version 2 writes "%3A" as "-3A" and "/" as "_". Version 1 encodes it as any other site does.
+        return Query(uri, "u") is not { } encoded ? null
+            : uri.AbsolutePath.StartsWith("/v1/", StringComparison.Ordinal) ? encoded
+            : WebUtility.UrlDecode(encoded.Replace('-', '%').Replace('_', '/'));
     }
 
     /// <summary>

@@ -274,6 +274,7 @@ public sealed class EmailAnalysisTests
 
     [Theory]
     [InlineData("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.sbs%2Flogin%3Fa%3D1&data=05%7C02&reserved=0", "https://evil.sbs/login?a=1")]
+    [InlineData("https://urldefense.proofpoint.com/v1/url?u=https://my-shop.evil.sbs/log_in%3Fa-b&k=x", "https://my-shop.evil.sbs/log_in?a-b")]
     [InlineData("https://urldefense.proofpoint.com/v2/url?u=https-3A__evil.sbs_log-2Din&d=DwMF&c=x", "https://evil.sbs/log-in")]
     [InlineData("https://urldefense.com/v3/__https://evil.sbs/login__;!!AbC!x$", "https://evil.sbs/login")]
     [InlineData("https://urldefense.com/v3/__https://evil.sbs/a*tom@contoso.com__;Iw!!AbC!x$", "https://evil.sbs/a#tom@contoso.com")]

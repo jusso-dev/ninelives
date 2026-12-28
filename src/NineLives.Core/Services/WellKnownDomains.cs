@@ -92,7 +92,8 @@ public static partial class WellKnownDomains
     [
         "wetransfer.com", "mediafire.com", "mega.nz", "scribd.com", "issuu.com", "docsend.com", "pastebin.com", "archive.org", "archive.ph", "discord.com", "discordapp.com", "dropboxusercontent.com", "adobe.io", "svc.ms",
         "googletagmanager.com", "doubleclick.net", "googleadservices.com", "googlesyndication.com", "google-analytics.com", "clarity.ms", "sendgrid.com", "mailchimp.com", "mailchimpapp.net", "constantcontact.com", "drive.proton.me", "files.slack.com",
-        "translate.goog", "notion.so", "weebly.com", "wordpress.com", "blogger.com", "tumblr.com", "wix.com", "squarespace.com", "shopify.com", "sourceforge.net", "force.com"
+        "translate.goog", "notion.so", "weebly.com", "wordpress.com", "blogger.com", "tumblr.com", "wix.com", "squarespace.com", "shopify.com", "sourceforge.net", "force.com",
+        "mimecast.com", "mimecastprotect.com"
     ], StringComparer.OrdinalIgnoreCase);
 
     // Forms, notes and boards of others, which surveys and colleagues also use
