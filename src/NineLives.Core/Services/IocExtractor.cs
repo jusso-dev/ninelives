@@ -236,6 +236,10 @@ public sealed partial class IocExtractor : IIocExtractor
         var maskedForBareDomains = UrlRegex().Replace(refanged, match =>
         {
             var cleaned = TrimTrailingUrlPunctuation(match.Value);
+
+            // In JSON and in scripts, the quotation mark behind an address has such a sign in front of it
+            var behind = match.Index + match.Length;
+            cleaned = cleaned.EndsWith('\\') && behind < refanged.Length && refanged[behind] is '"' or '\'' ? cleaned.TrimEnd('\\') : cleaned;
             if (cleaned.Contains('\\', StringComparison.Ordinal))
             {
                 // Queries and patterns write a dot like this. Anything else is a sign of the text around the address, such as "\n".

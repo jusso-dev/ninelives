@@ -188,7 +188,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Each email in a mailbox is read as one, which leaves out its recipients
-        var carvedText = detectedType == ArchiveFiles.Mailbox ? string.Empty : CarvePrintableStrings(content);
+        var picture = detectedType == ImageType ? steps.Run(() => PngText.Read(content), null) : null;
+        var carvedText = detectedType == ArchiveFiles.Mailbox ? string.Empty : picture is null ? CarvePrintableStrings(content) : $"{CarvePrintableStrings(picture.Rest)}\n{picture.Text}";
         var extension = ExtensionOf(safeFileName);
         if (detectedType == CalendarType)
         {
@@ -242,6 +243,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // The rules look for names of parts and the like in the file, and indicators only come from what somebody can read
         var readable = office.ReplacesFile && embedded is null && detectedType == OleType ? $"{string.Join('\n', office.Texts.Select(t => CarvePrintableStrings(t, isWhole: true)))}\n{office.CellText}" : null;
         carvedText = office.CellText.Length > 0 ? $"{carvedText}\n{office.CellText}" : carvedText;
+        var diagram = steps.Run(() => DiagramText.Read(carvedText), (string.Empty, false));
+        carvedText = diagram is { Text.Length: > 0 } ? $"{carvedText}\n{diagram.Value.Text}" : carvedText;
         var pageText = archivedPage ?? (detectedType is HtmlType or SvgType || office.HoldsPage ? DecodeText(content).Replace("\0", string.Empty, StringComparison.Ordinal) : carvedText);
         var areEntitiesReplaced = true;
         if (detectedType is HtmlType or SvgType or OfficeXmlType && extension is not (".html" or ".htm" or ".shtml" or ".hta") && PlainXmlPart().IsMatch(pageText))
@@ -425,7 +428,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             Count(25, $"File extension masquerading detected: '{safeFileName}' has magic bytes matching '{detectedType}'.");
         }
 
-        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
+        var notes = picture?.IsComplete == false || diagram?.IsComplete == false ? $"Compressed notes or a diagram in the file could not be read completely, so something in it {AnalysisGap.Marker}." : null;
+        findings.AddRange(new[] { pdf.Gap, archive.Gap, office.Gap, notes, commands.Gap ?? tidyCommands.Gap ?? plainCommands.Gap ?? (runsText ? ScriptCommands.RunsTextGap : null) }.OfType<string>());
         if (budget.OwnDomains.Count == 0 && linked.Count > 0)
         {
             findings.Add($"A link opens a file on another computer ('{ArchiveInspector.Printable(linked[0])}'), so what that is {AnalysisGap.Marker}.");
@@ -655,7 +659,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         var ordered = results
             // Settings and pictures of a document are not worth a line of their own
-            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.QrCodes is not null || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
+            .Where(r => type is not (ArchiveFiles.OfficeDocument or OfficeXmlType or WebArchiveType or UnixFile.PropertyList) || r.Verdict != ThreatVerdict.Benign || r.QrCodes is not null || (r.DetectedFileType == "Plain Text" && r.CarvedIocs.Any(ioc => ioc.Type == IocType.Url)) || r.DetectedFileType is not (ImageType or MediaType or FontType or "Unknown Binary" or "Plain Text" or "Empty"))
             .OrderByDescending(r => r.RiskScore)
             .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
             .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")
