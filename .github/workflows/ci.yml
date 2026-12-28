@@ -195,6 +195,61 @@ jobs:
             tests/e2e/test-results/
           if-no-files-found: ignore
 
+  # The binary is tested above. This is about the console, so an ordinary build is enough and much faster.
+  e2e-other-browsers:
+    name: E2E Browser Tests in ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - name: Build
+        run: dotnet build src/NineLives.Api/NineLives.Api.csproj --configuration Release
+
+      - name: Install Playwright and the browser
+        working-directory: tests/e2e
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          npm ci
+          npx playwright install --with-deps "$BROWSER"
+
+      - name: Run E2E suite
+        working-directory: tests/e2e
+        env:
+          NINELIVES_API_DLL: ${{ github.workspace }}/src/NineLives.Api/bin/Release/net11.0/NineLives.Api.dll
+          NINELIVES_E2E_BROWSER: ${{ matrix.browser }}
+        run: npm run test:e2e
+
+      - name: Upload Playwright report & failure traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-e2e-report-${{ matrix.browser }}
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+          if-no-files-found: ignore
+
   container:
     name: Build & Smoke-Test Hardened Container
     runs-on: ubuntu-latest
