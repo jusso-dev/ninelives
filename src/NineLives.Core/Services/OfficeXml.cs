@@ -7,7 +7,7 @@ namespace NineLives.Core.Services;
 
 /// <summary>
 /// Reads Office documents that are a single XML file: the formats of Word and Excel 2003, and the flat form of the
-/// current ones. Their macros and embedded objects are Base64 text inside.
+/// current ones and of those of LibreOffice. Their macros and embedded objects are Base64 text inside.
 /// </summary>
 internal static class OfficeXml
 {
@@ -15,7 +15,13 @@ internal static class OfficeXml
     private const int MaxDepth = 1000;
 
     /// <summary>The first element decides, as it does for Office. Its namespace can be mentioned anywhere else as well.</summary>
-    public static bool IsOfficeXml(string xml)
+    public static bool IsOfficeXml(string xml) => ReadRoot(xml) is
+        ("wordDocument", "http://schemas.microsoft.com/office/word/2003/wordml") or
+        ("package", "http://schemas.microsoft.com/office/2006/xmlPackage") or
+        ("Workbook", "urn:schemas-microsoft-com:office:spreadsheet") or
+        ("document", OfficeText.OpenDocument);
+
+    private static (string Name, string Namespace) ReadRoot(string xml)
     {
         var root = (Name: string.Empty, Namespace: string.Empty);
         XmlText.ForEach(xml, reader =>
@@ -23,10 +29,7 @@ internal static class OfficeXml
             root = reader.NodeType == XmlNodeType.Element ? (reader.LocalName, reader.NamespaceURI) : root;
             return root.Name.Length > 0;
         });
-        return root is
-            ("wordDocument", "http://schemas.microsoft.com/office/word/2003/wordml") or
-            ("package", "http://schemas.microsoft.com/office/2006/xmlPackage") or
-            ("Workbook", "urn:schemas-microsoft-com:office:spreadsheet");
+        return root;
     }
 
     public static OfficeContents Read(XmlContents xml, AnalysisBudget budget)
@@ -34,11 +37,12 @@ internal static class OfficeXml
         var listing = new StringBuilder();
         var targets = new StringBuilder();
         var text = new StringBuilder();
+        var script = new StringBuilder();
         var files = new List<(string, Func<Stream>?)>();
         bool isComplete;
         using (var reader = XmlText.Open(xml.Text))
         {
-            isComplete = OfficeText.Read(reader, listing, targets, text, budget) && xml.IsComplete;
+            isComplete = OfficeText.Read(reader, listing, targets, text, script, budget) && xml.IsComplete;
         }
 
         var holdsPage = false;
@@ -71,7 +75,7 @@ internal static class OfficeXml
                 }
 
                 reader.MoveToElement();
-                if (reader.LocalName is not ("binData" or "binaryData" or "docOleData" or "docSuppData") || reader.IsEmptyElement)
+                if (reader.LocalName is not ("binData" or "binaryData" or "binary-data" or "docOleData" or "docSuppData") || reader.IsEmptyElement)
                 {
                     continue;
                 }
@@ -102,9 +106,14 @@ internal static class OfficeXml
         }
 
         budget.Take(text.Length);
+
+        // LibreOffice writes its version into the file, which looks like an IP address and a hash
+        var replaces = ReadRoot(xml.Text).Namespace == OfficeText.OpenDocument;
         return OfficeContents.None with
         {
-            Texts = [Encoding.UTF8.GetBytes($"{targets}\n{text}")],
+            Text = replaces ? $"{targets}\n{text}" : null,
+            Texts = replaces ? [] : [Encoding.UTF8.GetBytes($"{targets}\n{text}")],
+            Script = script.ToString(),
             Listing = listing.ToString(),
             Files = files,
             HoldsPage = holdsPage,

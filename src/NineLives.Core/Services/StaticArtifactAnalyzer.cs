@@ -274,7 +274,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             : detectedType is RtfType or OleType ? steps.Run(() => ReadCodesInside(content, detectedType == RtfType, budget), []) : pdf.Codes;
 
         var pictureProblems = detectedType == PdfType ? [] : DescribeProblems(budget.PictureProblems, detectedType == ImageType ? string.Empty : "in the file").ToList();
-        var script = $"{pdf.Script}{office.Script}";
+        var script = $"{pdf.Script}{office.Script}{archive.Script}";
         // In program code, "shell.run" and "element.id" are calls and properties, although "run" and "id" are domains too
         var isCode = isPage || detectedType is JavaScriptType or PowerShellType or VbScriptType or ScriptFileType;
         var isScript = detectedType is JavaScriptType or PowerShellType or VbScriptType or BatchType or ScriptFileType;
@@ -282,7 +282,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var code = IsCompressedFormat(detectedType) ? script : script.Length > 0 ? $"{pageText}\n{script}" : isScript ? steps.Run(() => ScriptCommands.WithoutSignature(DecodeText(content), out signatureText), pageText) : pageText;
         var plainCode = isCode || isScript || script.Length > 0 || types.Contains(LnkType)
             ? steps.Run(() => ScriptText.Read(code, isBatch: detectedType == BatchType || types.Contains(LnkType), isPowerShell: detectedType == PowerShellType), PlainScript.None with { IsComplete = false }) : PlainScript.None;
-        var isProgramText = isScript || detectedType == ShellType || office.Script.Length > 0 || (detectedType == HtmlType && extension == ".hta");
+        var isProgramText = isScript || detectedType == ShellType || office.Script.Length > 0 || archive.Script.Length > 0 || (detectedType == HtmlType && extension == ".hta");
         var language = detectedType switch { BatchType => ScriptLanguage.Batch, PowerShellType => ScriptLanguage.PowerShell, VbScriptType => ScriptLanguage.VisualBasic, ShellType => ScriptLanguage.UnixShell, _ when UnixFile.Is(detectedType) => ScriptLanguage.UnixShell, _ => ScriptLanguage.Other };
         CommandsOfScript ReadCommands(string text) => !isProgramText || text.Length == 0 ? CommandsOfScript.None : steps.Run(() => ScriptCommands.Read(text, language), CommandsOfScript.None);
         var commands = ReadCommands(code);
@@ -1498,7 +1498,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             "High",
             "It contains macro code that runs as soon as the document is opened, or that starts other programs.",
             [
-                "WScript.Shell", "CreateObject(\"WScript"
+                "WScript.Shell", "CreateObject(\"WScript", OfficeText.AutomaticMacro
             ],
             MinimumMatches: 1,
             RegexPattern: AutomaticMacroRegex())

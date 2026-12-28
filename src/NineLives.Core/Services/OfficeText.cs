@@ -16,6 +16,7 @@ internal static partial class OfficeText
 
     /// <summary>The rules need one line of a kind. A document can have millions of them.</summary>
     public const int MaxListing = 1024 * 1024;
+    private const int MaxScript = 2_000_000;
 
     /// <summary>In front of something that is loaded from outside the organisation, which a rule looks for.</summary>
     public const string External = "external ";
@@ -31,6 +32,12 @@ internal static partial class OfficeText
 
     /// <summary>The line for an ActiveX control. Its settings are in a form that only the control itself understands.</summary>
     public const string Control = "object class: control ";
+
+    /// <summary>The namespace of the first element of a document of LibreOffice, and of what all kinds of them have in common.</summary>
+    public const string OpenDocument = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+
+    /// <summary>In front of the event of a LibreOffice document that starts a macro.</summary>
+    public const string AutomaticMacro = "macro that starts with the document: ";
 
     /// <summary>A document type is ignored like Office ignores it. Entities it defines are an error further down.</summary>
     private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, CheckCharacters = false };
@@ -81,13 +88,14 @@ internal static partial class OfficeText
     /// <param name="listing">Receives commands and external parts, one per line, in a form the detection rules can match.</param>
     /// <param name="targets">Receives the addresses of external parts.</param>
     /// <param name="text">Receives everything that contains an address, one field or paragraph per line.</param>
+    /// <param name="script">Receives the source code of macros of LibreOffice, which is a text in the file.</param>
     /// <returns>Whether the part could be read to its end, and nothing else has to read it.</returns>
-    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, AnalysisBudget budget)
+    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget)
     {
         try
         {
             using var reader = XmlReader.Create(part, Settings);
-            return Read(reader, listing, targets, text, budget);
+            return Read(reader, listing, targets, text, script, budget);
         }
         catch (Exception ex) when (ex is XmlException or InvalidDataException or IOException or NotSupportedException)
         {
@@ -96,12 +104,13 @@ internal static partial class OfficeText
         }
     }
 
-    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, AnalysisBudget budget)
+    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget)
     {
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
         var element = string.Empty;
         var isComplete = true;
+        var isInScripts = false;
         try
         {
             while (reader.Read())
@@ -129,11 +138,25 @@ internal static partial class OfficeText
                                 field.Append("DDE ").Append(reader.GetAttribute("ddeService")).Append(' ').Append(reader.GetAttribute("ddeTopic"));
                                 AddField(field, listing, text);
                                 break;
+                            case "dde-source" or "dde-connection-decl" when IsOpenDocument(reader):
+                                field.Append("DDE ").Append(reader.GetAttribute("dde-application", OpenDocument)).Append(' ').Append(reader.GetAttribute("dde-topic", OpenDocument));
+                                AddField(field, listing, text);
+                                break;
                             case "br" or "cr" or "tab" or "line-break" or "s":
                                 paragraph.Append('\n');
                                 break;
                             case "ocx":
                                 listing.Append(Control).Append(ArchiveInspector.Printable(reader.GetAttribute("classid", reader.NamespaceURI) ?? string.Empty)).Append('\n');
+                                break;
+                            case "scripts" when IsOpenDocument(reader):
+                                isInScripts = !reader.IsEmptyElement;
+                                break;
+                            case "event-listener" when isInScripts && IsOpenDocument(reader):
+                                // Those of the document itself run when it is opened, shown or closed. Others need a click.
+                                listing.Append(AutomaticMacro).Append(ArchiveInspector.Printable(reader.GetAttribute("event-name", reader.NamespaceURI) ?? string.Empty)).Append('\n');
+                                break;
+                            case "module" or "source-code" when IsOpenOffice(reader):
+                                AddText(paragraph, text);
                                 break;
                             case "Relationship":
                                 AddRelationship(reader, listing, targets, budget);
@@ -160,6 +183,14 @@ internal static partial class OfficeText
                         break;
 
                     case XmlNodeType.EndElement:
+                        isInScripts &= reader.LocalName != "scripts";
+                        if (reader.LocalName is "module" or "source-code" && IsOpenOffice(reader) && !string.IsNullOrWhiteSpace(paragraph.ToString()))
+                        {
+                            listing.Append(LegacyOffice.Macros).Append('\n');
+                            script.Append(paragraph, 0, Math.Min(paragraph.Length, Math.Max(0, MaxScript - script.Length))).Append('\n');
+                            isComplete &= script.Length <= MaxScript;
+                        }
+
                         if (reader.LocalName == "f")
                         {
                             var formula = Joined(paragraph.ToString());
@@ -220,6 +251,14 @@ internal static partial class OfficeText
         }
     }
 
+    private static bool IsOpenDocument(XmlReader reader) => reader.NamespaceURI.StartsWith("urn:oasis:names:tc:opendocument:", StringComparison.Ordinal);
+
+    private static bool IsOpenOffice(XmlReader reader) => reader.NamespaceURI.StartsWith("http://openoffice.org/", StringComparison.Ordinal);
+
+    /// <summary>An address that runs a macro of the document or of the program, behind a link, a button or an event.</summary>
+    [GeneratedRegex(@"^\s{0,20}(?:vnd\.sun\.star\.script:|macro:/)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RunsMacro();
+
     private static void ReadAttributes(XmlReader reader, StringBuilder listing, StringBuilder text)
     {
         var element = reader.LocalName;
@@ -228,6 +267,10 @@ internal static partial class OfficeText
             if (reader.LocalName == "instr")
             {
                 AddField(new StringBuilder(reader.Value), listing, text);
+            }
+            else if (RunsMacro().IsMatch(reader.Value))
+            {
+                listing.Append(LegacyOffice.Macros).Append('\n');
             }
             else if (reader.LocalName.Equals("formula", StringComparison.OrdinalIgnoreCase))
             {

@@ -1,22 +1,24 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
 
 /// <param name="Listing">One line per fact, in a form the detection rules can match.</param>
 /// <param name="ExternalTargets">Addresses an Office document links to or loads from.</param>
 /// <param name="Text">Fields, formulas and paragraphs of an Office document that contain an address.</param>
+/// <param name="Script">The source code of macros of LibreOffice.</param>
 /// <param name="Gap">Why something may have been missed, or null.</param>
-internal sealed record ArchiveContents(string Listing, string ExternalTargets, string Text, string? Gap)
+internal sealed record ArchiveContents(string Listing, string ExternalTargets, string Text, string Script, string? Gap)
 {
-    public static readonly ArchiveContents None = new(string.Empty, string.Empty, string.Empty, null);
+    public static readonly ArchiveContents None = new(string.Empty, string.Empty, string.Empty, string.Empty, null);
 }
 
 /// <summary>
 /// Lists a ZIP file and reads the XML parts of Office documents, up to a fixed size, so a decompression bomb has nothing
 /// to expand. The other files inside are read by <see cref="ArchiveFiles"/>.
 /// </summary>
-internal static class ArchiveInspector
+internal static partial class ArchiveInspector
 {
     private const int MaxEntries = 2000;
     private const int MaxNameLength = 300;
@@ -27,6 +29,7 @@ internal static class ArchiveInspector
         var listing = new StringBuilder();
         var targets = new StringBuilder();
         var text = new StringBuilder();
+        var script = new StringBuilder();
         var bytesLeft = Math.Min(MaxDocumentBytes, budget.BytesLeft);
         string? gap = null;
         try
@@ -38,6 +41,11 @@ internal static class ArchiveInspector
                 foreach (var entry in archive.Entries.Take(entriesLeft))
                 {
                     listing.Append(Entry(entry.FullName));
+                    if (isDocument && ScriptOfLibreOffice().IsMatch(entry.FullName))
+                    {
+                        listing.Append(LegacyOffice.Macros).Append('\n');
+                    }
+
                     if (entry.IsEncrypted)
                     {
                         listing.Append("archive entry is encrypted\n");
@@ -50,7 +58,7 @@ internal static class ArchiveInspector
                             continue;
                         }
 
-                        var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text, budget);
+                        var (read, isComplete) = ReadPart(entry, bytesLeft, listing, targets, text, script, budget);
                         bytesLeft -= read;
                         budget.Take(read);
                         gap ??= isComplete ? null
@@ -71,28 +79,32 @@ internal static class ArchiveInspector
 
         var list = listing.ToString();
         gap ??= list.Contains(OfficeText.Control, StringComparison.Ordinal) ? $"The document contains a control (ActiveX) that starts with it, so what it does {AnalysisGap.Marker}." : null;
-        return new ArchiveContents(list, targets.ToString(), text.ToString(), gap);
+        return new ArchiveContents(list, targets.ToString(), text.ToString(), script.ToString(), gap);
     }
 
     /// <summary>The line for one file, which the rules about names look for. Windows drops dots and spaces at the end of a name.</summary>
     public static string Entry(string name) => $"archive entry: {Printable(name).TrimEnd(' ', '.')}\n";
 
-    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text, AnalysisBudget budget)
+    private static (long Read, bool IsComplete) ReadPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget)
     {
         try
         {
             using var part = new LimitedStream(entry.Open(), limit);
-            var isComplete = OfficeText.Read(part, listing, targets, text, budget);
+            var isComplete = OfficeText.Read(part, listing, targets, text, script, budget);
 
             // Pages and drawings need not be well-formed. They are analysed as files of their own.
             return (part.Count, (isComplete || ArchiveFiles.IsPage(entry)) && !part.IsCutOff);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or RegexMatchTimeoutException)
         {
             // What the other parts say still counts
             return (0, false);
         }
     }
+
+    /// <summary>A macro in Python or another language, or one in Basic that a password protects. Others are read.</summary>
+    [GeneratedRegex(@"^(?:Scripts/.*[^/]|Basic/.*\.bin)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptOfLibreOffice();
 
     public static string Printable(string value)
     {
