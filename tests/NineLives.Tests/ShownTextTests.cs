@@ -67,17 +67,62 @@ public sealed class ShownTextTests
         Assert.Equal((ThreatVerdict.Benign, false), (bill.Verdict, NamesCall(bill)));
     }
 
+    private const string Curly = "If you didn\u2019t authorize this, call +1 (808) 555-0142 to cancel the payment.";
+
+    /// <summary>Letters outside of ASCII, in each way that a file has them.</summary>
+    [Theory]
+    [InlineData("a.txt", "utf-8")]
+    [InlineData("a.txt", "windows-1252")]
+    [InlineData("a.txt", "utf-16")]
+    [InlineData("a.doc", "utf-16")]
+    [InlineData("a.doc", "windows-1252")]
+    public void CallWithATypographicApostrophe_IsFound(string name, string charset)
+    {
+        byte[] Bytes(string text) => (charset == "utf-8" ? Encoding.UTF8 : charset == "utf-16" ? Encoding.Unicode : CodePagesEncodingProvider.Instance.GetEncoding(charset)!).GetBytes(text);
+        var isWord = name == "a.doc";
+        byte[] start = isWord ? [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, .. new byte[1_000]] : charset == "utf-16" ? [0xFF, 0xFE] : [];
+        var (lure, bill) = ($"{Charge}\r{Curly}\r", $"{Due}\r{Question}\r");
+
+        Assert.True(NamesCall(Analyze(name, [.. start, .. Bytes(isWord ? lure : lure.Replace("\r", "\r\n", StringComparison.Ordinal))])));
+        Assert.False(NamesCall(Analyze(name, [.. start, .. Bytes(bill)])));
+    }
+
+    /// <summary>In a page, the number can be the text of a link, or only where it leads.</summary>
+    [Theory]
+    [InlineData("call <a href=\"tel:+18085550142\">+1 (808) 555-0142</a>")]
+    [InlineData("<a class=b href='TEL:+1%20808%20555%200142'><b>call us</b></a>")]
+    [InlineData("call <span style=\"display:none\">Monday.</span>+1 (808)<!-- x --> 555-0142")]
+    [InlineData("<table><tr><td>call</td><td>+1 (808) 555-0142</td></tr></table>")]
+    public void NumberInAPage_IsFound(string call)
+    {
+        var page = $"<html><body><p>{Charge}</p><p>If you did not authorize this, {call} to cancel the payment.</p></body></html>";
+
+        Assert.True(NamesCall(Analyze("a.html", Encoding.ASCII.GetBytes(page))));
+        Assert.True(NamesCall(Analyze("a.eml", Encoding.ASCII.GetBytes($"From: Garden <billing@garden.example>\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{page}"))));
+    }
+
+    /// <summary>Whoever puts a book in front of the request must not get an all-clear.</summary>
+    [Fact]
+    public void WordFileWithMoreTextThanIsSearched_LeavesAGap()
+    {
+        var paragraphs = string.Concat(Enumerable.Repeat($"<w:p><w:r><w:t>{new string('a', 60_000)}</w:t></w:r></w:p>", 71));
+        var result = Analyze("a.docx", Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", $"<w:document xmlns:w='w'>{paragraphs}</w:document>")));
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, f => f.Contains("more text than is searched", StringComparison.Ordinal));
+    }
+
     /// <summary>Mail programs break the lines of a page somewhere, which its reader does not see.</summary>
     [Theory]
-    [InlineData("\r\n", true)]
-    [InlineData("\r\n\t  ", true)]
-    [InlineData(" ", true)]
-    [InlineData("<br>", false)]
-    public void WordsOnTwoLinesOfAnHtmlEmail_AreOneSentence(string lineBreak, bool isOne)
+    [InlineData("\r\n")]
+    [InlineData("\r\n\t  ")]
+    [InlineData(" ")]
+    [InlineData("<br>")]
+    public void WordsOnTwoLinesOfAnHtmlEmail_AreOneSentence(string lineBreak)
     {
         var email = $"From: billing@garden.example\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n<p>{Charge}</p><p>{Call.Replace("not ", $"not{lineBreak}", StringComparison.Ordinal)}</p>";
 
-        Assert.Equal(isOne, NamesCall(Analyze("a.eml", Encoding.ASCII.GetBytes(email))));
+        Assert.True(NamesCall(Analyze("a.eml", Encoding.ASCII.GetBytes(email))));
     }
 
     [Fact]
@@ -223,11 +268,87 @@ public sealed class ShownTextTests
     [Theory]
     [InlineData("didn\\222t", "")]
     [InlineData("d\\201dn\\202t", "/Encoding << /Type /Encoding /Differences [129 /i /quoteright 36 /dollar] >>")]
+    [InlineData("didn\\325t", "/Encoding /MacRomanEncoding")]
+    [InlineData("didn\\325t", "/Encoding << /BaseEncoding /MacRomanEncoding /Differences [36 /dollar] >>")]
     public void LettersWithoutATable_AreRead(string did, string encoding)
     {
         var page = $"BT /F2 12 Tf 50 700 Td ({Charge}) Tj 0 -14 Td (If you {did} authorize this, call +1 \\(808\\) 555-0142 to cancel the payment.) Tj ET";
 
         Assert.True(NamesCall(Analyze("a.pdf", Pdf(page, $"6 0 obj << /Type /Font /Subtype /TrueType {encoding} >> endobj"))));
+    }
+
+    [Fact]
+    public void NamesOfLettersWithAccents_AreRead()
+    {
+        const string text = "Votre abonnement est renouvel\\351 pour 399,99 EUR. Si vous n'avez pas autoris\\351 ce paiement, appelez le +33 1 55 50 12 34 pour annuler.";
+        var file = Pdf($"BT /F2 12 Tf 50 700 Td ({text}) Tj ET", "6 0 obj << /Type /Font /Subtype /Type1 /Encoding << /Differences [233 /eacute /oslash /AE] >> >> endobj");
+
+        Assert.Contains("autoris\u00E9 ce", PdfText.Read(file, new AnalysisBudget()).Shown, StringComparison.Ordinal);
+        Assert.Equal(ThreatVerdict.Unknown, Analyze("a.pdf", file).Verdict);
+    }
+
+    private static string Stream(int number, string content, string dictionary = "") => $"{number} 0 obj << {dictionary} /Length {content.Length} >>\nstream\n{content}\nendstream endobj\n";
+
+    private static string ShownIn(params string[] objects) => PdfText.Read(Encoding.Latin1.GetBytes($"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n{string.Concat(objects)}\ntrailer << /Root 1 0 R >>\n%%EOF"), new AnalysisBudget()).Shown;
+
+    /// <summary>A page can be cut between any two words, and two pages can have an end in common.</summary>
+    [Fact]
+    public void PageInSeveralStreams_IsReadAsOne()
+    {
+        var shown = ShownIn("3 0 obj << /Type /Page /Contents [4 0 R 5 0 R 6 0 R] >> endobj\n7 0 obj << /Type /Page /Contents [4 0 R 8 0 R 6 0 R] >> endobj\n",
+            Stream(4, "BT /F1 12 Tf 50 700 Td ["), Stream(5, "(One)"), Stream(6, "] TJ ET"), Stream(8, "(Two)", "/Subtype /Image"));
+
+        Assert.Equal(["One", "Two"], shown.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
+    public void PartOfAPageThatIsNotRead_LeavesAGap()
+    {
+        var shown = new PdfShownText();
+        shown.Add("BT /F1 12 Tf [ (a) ] TJ ["u8.ToArray(), 4, string.Empty);
+        shown.Add("(b\0c)"u8.ToArray(), 5, string.Empty);
+        shown.Add("(pic\0ture)"u8.ToArray(), 6, string.Empty);
+        shown.Read("3 0 obj << /Type /Page /Contents [4 0 R] >> endobj", string.Empty);
+        Assert.True(shown.IsComplete);
+
+        shown.Read("3 0 obj << /Type /Page /Contents [4 0 R 5 0 R] >> endobj", string.Empty);
+        Assert.False(shown.IsComplete);
+    }
+
+    /// <summary>The page is in a stream with others at first, and was changed and saved behind it.</summary>
+    [Theory]
+    [InlineData(true, "New")]
+    [InlineData(false, "Old")]
+    public void LastVersionOfAPage_Counts(bool isBehind, string expected)
+    {
+        const string old = "<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 9 0 R >> >> >>";
+        const string changed = "3 0 obj << /Type /Page /Contents 4 0 R /Resources << /Font << /F1 8 0 R >> >> >> endobj\n";
+        static string Font(string letters) => $"<< /Type /Font /Encoding << /Differences [1 {string.Concat(letters.Select(l => $"/{l} "))}] >> >>";
+        var pack = Stream(10, $"3 0 {old}", "/Type /ObjStm /N 1 /First 4");
+        var rest = $"8 0 obj {Font("New")} endobj\n9 0 obj {Font("Old")} endobj\n{Stream(4, "BT /F1 12 Tf <010203> Tj ET")}";
+
+        Assert.Equal(expected, ShownIn(isBehind ? pack + changed + rest : changed + pack + rest).Trim());
+    }
+
+    /// <summary>The text of a note has the same name as the text of the page.</summary>
+    [Theory]
+    [InlineData("/Annots [<< /Type /Annot /Contents (Note /Contents 7 0 R \\) >>) >>]")]
+    [InlineData("/Annots [<< /Type /Annot /Resources << /Font << /F1 7 0 R >> >> /Contents (Note) >>]")]
+    public void NamesInsideOfANote_AreNotThoseOfThePage(string notes)
+    {
+        var shown = ShownIn($"3 0 obj << /Type /Page {notes} /Contents 4 0 R /Resources << /Font << /F1 8 0 R >> >> >> endobj\n8 0 obj << /Type /Font /Encoding << /Differences [1 /O /n /e] >> >> endobj\n", Stream(4, "BT /F1 12 Tf <010203> Tj ET"));
+
+        Assert.StartsWith("One", shown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("q BT /F1 20 Tf 5 Tc 50 740 Td (INVOICE) Tj ET Q BT /F1 12 Tf 1 0 0 1 50 700 Tm (https://sign) Tj 1 0 0 1 108 700 Tm (-in.example/a) Tj ET", "")]
+    [InlineData("BT /F2 12 Tf 50 700 Td (https://sign) Tj 72 0 Td (-in.example/a) Tj ET", "6 0 obj << /Type /Font /Subtype /Type3 /FontMatrix [0.01 0 0 0.01 0 0] /FirstChar 32 /Widths 7 0 R >> endobj 7 0 obj [WIDTHS] endobj")]
+    public void SettingsOfOtherText_DoNotCutALink(string page, string fonts)
+    {
+        var found = Analyze("a.pdf", Pdf(page, fonts.Replace("WIDTHS", string.Join(' ', Enumerable.Repeat("50", 95)), StringComparison.Ordinal))).CarvedIocs;
+
+        Assert.Contains(found, i => i.Value == Link);
     }
 
     [Fact]
@@ -344,7 +465,7 @@ public sealed class ShownTextTests
         {
             var shown = new PdfShownText();
             shown.Add(Encoding.Latin1.GetBytes($"begincmap {Some()}"), 7, string.Empty);
-            shown.AddObjects(Encoding.Latin1.GetBytes($"6 0 9 {random.Next(30)} {Some()}"), $"/First {random.Next(40)}");
+            shown.AddObjects(Encoding.Latin1.GetBytes($"6 0 9 {random.Next(30)} {Some()}"), random.Next(5) == 0 ? null : 6, $"/First {random.Next(40)}");
             shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {Some()}"), 4, "/Resources << /Font << /F1 6 0 R >> >>");
             shown.Read($"6 0 obj /ToUnicode 7 0 R /F1 6 0 R {Some()}", Some());
         }

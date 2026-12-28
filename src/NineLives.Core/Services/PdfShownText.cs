@@ -16,6 +16,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
     private const int MaxText = 2 * 1024 * 1024;
     private const int MaxContent = 16 * 1024 * 1024;
+    private const int MaxPages = 128 * 1024 * 1024;
     private const int MaxStreams = 10_000;
     private const int MaxLetters = 1_000_000;
     private const int MaxFonts = 5_000;
@@ -27,12 +28,18 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     private const long MaxSearch = 512L * 1024 * 1024;
 
     private readonly List<(int? Number, string Dictionary, byte[] Content)> _streams = [];
-    private readonly StringBuilder _packedObjects = new();
+    private readonly Dictionary<int, Queue<string>> _packs = [];
     private readonly Dictionary<int, string> _objects = [];
     private readonly Dictionary<int, Font> _fonts = [];
     private readonly Dictionary<int, (int Width, Dictionary<int, string> Letters)> _tables = [];
-    private Dictionary<int, byte[]> _contents = [];
+    private readonly Dictionary<int, byte[]> _contents = [];
+
+    // Streams that a page can be cut into, but which have letters that are not read
+    private readonly HashSet<int> _unread = [];
     private int _contentLeft = MaxContent;
+    private int _partsLeft = MaxContent;
+    private int _packedLeft = MaxContent;
+    private int _pagesLeft = MaxPages;
     private int _lettersLeft = MaxLetters;
     private int _referencesLeft = MaxReferences;
     private int _widthsLeft = MaxWidths;
@@ -62,8 +69,14 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     /// <param name="number">The number of the object that the stream belongs to, or null.</param>
     public void Add(byte[] stream, int? number, string dictionary)
     {
-        if (stream.Length == 0 || !(ShowsText(stream) || stream.AsSpan().IndexOf("begincmap"u8) >= 0))
+        if (stream.Length == 0)
         {
+            return;
+        }
+
+        if (!(ShowsText(stream) || stream.AsSpan().IndexOf("begincmap"u8) >= 0))
+        {
+            AddPart(stream, number);
             return;
         }
 
@@ -75,10 +88,37 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
         _contentLeft -= stream.Length;
         _streams.Add((number, dictionary, stream));
+        if (number is not null)
+        {
+            _contents[number.Value] = stream;
+        }
     }
 
+    /// <summary>A page can be cut between any two words, so letters can be in one stream and what shows them in another.</summary>
+    private void AddPart(byte[] stream, int? number)
+    {
+        if (number is null)
+        {
+            return;
+        }
+
+        var isWriting = stream.AsSpan().Count((byte)0) == 0 && stream.Length <= _partsLeft && _contents.Count < 2 * MaxStreams;
+        if (isWriting)
+        {
+            _partsLeft -= stream.Length;
+            _contents[number.Value] = stream;
+        }
+        else if (HasLetters(stream))
+        {
+            _unread.Add(number.Value);
+        }
+    }
+
+    private static bool HasLetters(byte[] stream) => stream.AsSpan().IndexOfAny((byte)'(', (byte)'<') >= 0;
+
     /// <summary>Objects that are packed into a stream have their numbers at its beginning.</summary>
-    public void AddObjects(byte[] stream, string dictionary)
+    /// <param name="number">The number of the object that the stream belongs to, or null.</param>
+    public void AddObjects(byte[] stream, int? number, string dictionary)
     {
         if (!int.TryParse(FirstObject().Match(dictionary).Groups["value"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var first) || first > stream.Length)
         {
@@ -86,28 +126,39 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             return;
         }
 
-        if (_packedObjects.Length + stream.Length > MaxContent)
+        if (stream.Length > _packedLeft)
         {
             IsComplete = false;
             return;
         }
 
+        _packedLeft -= stream.Length;
+
         var numbers = Encoding.Latin1.GetString(stream, 0, first).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var places = new List<(int Number, int Start)>();
         for (var i = 0; i + 1 < numbers.Length; i += 2)
         {
-            if (int.TryParse(numbers[i], NumberStyles.None, CultureInfo.InvariantCulture, out var number) && int.TryParse(numbers[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var start) && start <= stream.Length - first)
+            if (int.TryParse(numbers[i], NumberStyles.None, CultureInfo.InvariantCulture, out var item) && int.TryParse(numbers[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var start) && start <= stream.Length - first)
             {
-                places.Add((number, first + start));
+                places.Add((item, first + start));
             }
         }
 
         places.Sort((one, other) => one.Start.CompareTo(other.Start));
+        var objects = new StringBuilder(stream.Length);
         for (var i = 0; i < places.Count; i++)
         {
             var end = i + 1 < places.Count ? places[i + 1].Start : stream.Length;
-            _packedObjects.Append(CultureInfo.InvariantCulture, $"\n{places[i].Number} 0 obj ").Append(Encoding.Latin1.GetString(stream, places[i].Start, end - places[i].Start)).Append(" endobj");
+            objects.Append(CultureInfo.InvariantCulture, $"\n{places[i].Number} 0 obj ").Append(Encoding.Latin1.GetString(stream, places[i].Start, end - places[i].Start)).Append(" endobj");
         }
+
+        const int none = -1;
+        if (!_packs.TryGetValue(number ?? none, out var packs))
+        {
+            _packs[number ?? none] = packs = new Queue<string>();
+        }
+
+        packs.Enqueue(PdfText.DecodeNames(objects.ToString()));
     }
 
     /// <param name="objects">The objects of the file with their names decoded, without those from streams.</param>
@@ -120,17 +171,31 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         }
 
         ReadObjects(objects);
-        ReadObjects(PdfText.DecodeNames(_packedObjects.ToString()));
-        _contents = _streams.Where(s => s.Number is not null).GroupBy(s => s.Number!.Value).ToDictionary(g => g.Key, g => g.Last().Content);
+        foreach (var pack in _packs.Values.SelectMany(packs => packs))
+        {
+            // Nothing says where they belong
+            ReadObjects(pack, isLast: false);
+        }
+
         var result = new StringBuilder();
         var isRead = new HashSet<byte[]>(ReferenceEqualityComparer.Instance);
 
         // The text of a page can be cut into several streams anywhere
         foreach (var (_, page) in _objects.Where(o => IsPage().IsMatch(o.Value)).TakeWhile(_ => result.Length < MaxText && CanGoOn()))
         {
-            var parts = Numbers(ValueOf(page, "/Contents")).Take(MaxStreams).Select(n => _contents.GetValueOrDefault(n)).OfType<byte[]>().Where(isRead.Add).ToList();
-            if (parts.Count > 0)
+            var numbers = Numbers(ValueOf(page, "/Contents")).Take(MaxStreams).ToList();
+            var parts = numbers.Select(n => _contents.GetValueOrDefault(n)).OfType<byte[]>().ToList();
+            IsComplete &= numbers.Count < 2 || !numbers.Any(_unread.Contains);
+
+            // Pages can have parts in common, which mean nothing without the others
+            if (parts.Any(HasLetters) && parts.Where(isRead.Add).ToList().Count > 0)
             {
+                _pagesLeft -= (int)Math.Min(MaxPages, parts.Sum(p => (long)p.Length));
+                if (!IsWithin(_pagesLeft > 0))
+                {
+                    break;
+                }
+
                 ReadPage([.. parts.SelectMany(p => p.Append((byte)'\n'))], FontsOf(page), result);
             }
         }
@@ -152,7 +217,9 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
     private void Append(StringBuilder result, string text) => result.Append(text, 0, Math.Min(text.Length, Math.Max(0, MaxText - result.Length)));
 
-    private void ReadObjects(string text)
+    /// <summary>When a file was changed, the new version of an object is behind the old one.</summary>
+    /// <param name="isLast">Whether these take the place of those that were read before.</param>
+    private void ReadObjects(string text, bool isLast = true)
     {
         const int maxObjects = 200_000;
         var (number, start) = (-1, 0);
@@ -171,7 +238,19 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             const int maxLength = 256 * 1024;
             if (number >= 0 && _objects.Count < maxObjects && end - start < maxLength)
             {
-                _objects[number] = text[start..end];
+                if (isLast)
+                {
+                    _objects[number] = text[start..end];
+                }
+                else
+                {
+                    _objects.TryAdd(number, text[start..end]);
+                }
+            }
+
+            if (_packs.TryGetValue(number, out var packs) && packs.Count > 0 && text.AsSpan(start, end - start).Contains("/ObjStm", StringComparison.Ordinal))
+            {
+                ReadObjects(packs.Dequeue());
             }
         }
     }
@@ -179,32 +258,74 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     /// <summary>What is behind a name in a dictionary: another dictionary, a list, or one word. A reference is followed.</summary>
     private string ValueOf(string dictionary, string name)
     {
+        var value = RawValueOf(dictionary, name);
+        return OnlyReference().Match(value) is { Success: true } reference && int.TryParse(reference.Groups["to"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&
+            _objects.TryGetValue(number, out var target) && !_contents.ContainsKey(number) ? target : value;
+    }
+
+    /// <summary>The names in the values, such as the ones in a note that a page has in it, are none of the dictionary itself.</summary>
+    private string RawValueOf(string dictionary, string name)
+    {
         _searchLeft -= dictionary.Length;
+        var value = string.Empty;
         if (_searchLeft < 0)
         {
-            return string.Empty;
+            return value;
         }
 
-        for (var at = dictionary.IndexOf(name, StringComparison.Ordinal); at >= 0; at = dictionary.IndexOf(name, at + 1, StringComparison.Ordinal))
+        for (var at = dictionary.IndexOf('/'); at >= 0 && at < dictionary.Length && dictionary[at] == '/';)
         {
-            var start = at + name.Length;
-            if (start < dictionary.Length && (char.IsLetterOrDigit(dictionary[start]) || dictionary[start] is '-' or '_' or '.'))
+            var end = dictionary.AsSpan(at + 1).IndexOfAny(EndsOfName) is var length and >= 0 ? at + 1 + length : dictionary.Length;
+            var start = BehindBlanks(dictionary, end);
+            var next = EndOfValue(dictionary, start);
+            if (dictionary.AsSpan(at, end - at).SequenceEqual(name))
             {
-                // The beginning of a longer name
-                continue;
+                // When one is there twice, programs take the last
+                value = dictionary[start..next].Trim();
             }
 
-            while (start < dictionary.Length && char.IsWhiteSpace(dictionary[start]))
-            {
-                start++;
-            }
-
-            var value = dictionary[start..EndOfValue(dictionary, start)];
-            return OnlyReference().Match(value) is { Success: true } reference && int.TryParse(reference.Groups["to"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&
-                _objects.TryGetValue(number, out var target) && !_contents.ContainsKey(number) ? target : value;
+            at = BehindBlanks(dictionary, next);
         }
 
-        return string.Empty;
+        return value;
+    }
+
+    private static int BehindBlanks(string text, int at)
+    {
+        while (at < text.Length && (char.IsWhiteSpace(text[at]) || text[at] == '\0'))
+        {
+            at++;
+        }
+
+        return at;
+    }
+
+    /// <summary>Strings from the file itself are on a line of their own by now. Those from a stream are as they were.</summary>
+    private static int EndOfString(string text, int start)
+    {
+        if (start + 1 < text.Length && text[start + 1] == '\n' && text.IndexOf('\n', Math.Min(text.Length, start + 2)) is var line and > 0 && line + 1 < text.Length && text[line + 1] == ')')
+        {
+            return line + 2;
+        }
+
+        var depth = 0;
+        for (var at = start; at < text.Length; at++)
+        {
+            if (text[at] == '\\')
+            {
+                at++;
+            }
+            else if (text[at] == '(')
+            {
+                depth++;
+            }
+            else if (text[at] == ')' && --depth == 0)
+            {
+                return at + 1;
+            }
+        }
+
+        return text.Length;
     }
 
     private static int EndOfValue(string text, int start)
@@ -213,7 +334,15 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         var at = start;
         for (; at < text.Length; at++)
         {
-            if (text[at] is '[' or '<')
+            if (text[at] == '(')
+            {
+                at = EndOfString(text, at) - 1;
+                if (depth == 0)
+                {
+                    return at + 1;
+                }
+            }
+            else if (text[at] is '[' or '<')
             {
                 depth++;
             }
@@ -280,26 +409,16 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
     private Font? FontNamed(string list, string name)
     {
-        _searchLeft -= list.Length;
         if (name.Length < 2 || !CanGoOn())
         {
             return null;
         }
 
-        for (var at = list.IndexOf(name, StringComparison.Ordinal); at >= 0; at = list.IndexOf(name, at + 1, StringComparison.Ordinal))
-        {
-            var start = at + name.Length;
-            if (start < list.Length && (char.IsWhiteSpace(list[start]) || list[start] == '<'))
-            {
-                var value = list[start..EndOfValue(list, start)].Trim();
-                return OnlyReference().Match(value) is { Success: true } reference && int.TryParse(reference.Groups["to"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-                    ? _fonts.TryGetValue(number, out var known) ? known
-                        : IsWithin(_fonts.Count < MaxFonts) && _objects.TryGetValue(number, out var body) ? _fonts[number] = ReadFont(body) : null
-                    : value.StartsWith("<<", StringComparison.Ordinal) ? ReadFont(value) : null;
-            }
-        }
-
-        return null;
+        var value = RawValueOf(list, name);
+        return OnlyReference().Match(value) is { Success: true } reference && int.TryParse(reference.Groups["to"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? _fonts.TryGetValue(number, out var known) ? known
+                : IsWithin(_fonts.Count < MaxFonts) && _objects.TryGetValue(number, out var body) ? _fonts[number] = ReadFont(body) : null
+            : value.StartsWith("<<", StringComparison.Ordinal) ? ReadFont(value) : null;
     }
 
     private bool IsWithin(bool isWithin)
@@ -328,16 +447,22 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         {
             var code = (int)NumberOf(ValueOf(body, "/FirstChar"), 0);
             const int maxWidths = 256;
+
+            // A font that is drawn has units of its own
+            var scale = body.Contains("/Type3", StringComparison.Ordinal) && Words(ValueOf(body, "/FontMatrix")).FirstOrDefault() is { } unit ? Math.Abs(NumberOf(unit, 0.001)) * 1000 : 1;
             foreach (var width in Words(Beginning(ValueOf(body, "/Widths"), maxWidths * 16)).Take(maxWidths))
             {
-                widths[code++] = NumberOf(width, 0);
+                widths[code++] = NumberOf(width, 0) * scale;
             }
         }
 
         var table = OnlyReference().Match(RawValueOf(body, "/ToUnicode")) is { Success: true } reference && int.TryParse(reference.Groups["to"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&
             _contents.TryGetValue(number, out var source) ? _tables.TryGetValue(number, out var known) ? known : _tables[number] = ReadTable(Encoding.Latin1.GetString(source)) : default;
+        var encoding = isWide ? string.Empty : ValueOf(body, "/Encoding");
+        var isOfMac = encoding.StartsWith("/MacRoman", StringComparison.Ordinal) || ValueOf(encoding, "/BaseEncoding").StartsWith("/MacRoman", StringComparison.Ordinal);
+
         // The table of an ordinary font can be written for two bytes, although its numbers have one
-        return new Font(!isWide ? 1 : table.Letters is null ? 2 : table.Width, table.Letters, widths, usual, isWide, isWide ? null : ReadNames(Beginning(ValueOf(ValueOf(body, "/Encoding"), "/Differences"), 16 * 1024)), CharacterSetOf(body, isWide));
+        return new Font(!isWide ? 1 : table.Letters is null ? 2 : table.Width, table.Letters, widths, usual, isWide, isWide ? null : ReadNames(Beginning(ValueOf(encoding, "/Differences"), 16 * 1024)), isOfMac ? CharacterSet.Mac : CharacterSetOf(body, isWide));
     }
 
     /// <summary>As much of a list as a font can need. Thousands of fonts can share one that is long.</summary>
@@ -355,6 +480,9 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
         /// <summary>The numbers are those of Unicode.</summary>
         Unicode,
+
+        /// <summary>The one of older computers from Apple.</summary>
+        Mac,
 
         /// <summary>One of the older ones for Chinese, Japanese or Korean, which are not read here.</summary>
         EastAsian
@@ -399,7 +527,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             : OtherNames.TryGetValue(name, out var letter) ? letter
             : UnicodeName().Match(name) is { Success: true } unicode && int.TryParse(unicode.Groups["code"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code) && Rune.IsValid(code) ? new Rune(code).ToString()
             : name.Length == 9 && name.StartsWith("afii10", StringComparison.Ordinal) && int.TryParse(name.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out var cyrillic) ? Cyrillic(cyrillic)
-            : name.Length > 1 && char.IsAsciiLetter(name[0]) && Accents.Any(accent => name.EndsWith(accent, StringComparison.Ordinal)) ? name[..1]
+            : char.IsAsciiLetter(name.FirstOrDefault()) && Accents.TryGetValue(name[1..], out var accent) ? (ReadableText.WithAccent(name[0], accent) ?? name[0]).ToString()
             : Unknown.ToString();
     }
 
@@ -412,7 +540,23 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         return (first == 0 ? Unknown : place == extra ? other : (char)(alphabet + place - (place > extra ? 1 : 0))).ToString();
     }
 
-    private static readonly string[] Accents = ["acute", "grave", "circumflex", "dieresis", "tilde", "cedilla", "caron", "ring", "slash", "macron", "ogonek", "breve", "dotaccent", "commaaccent"];
+    private static readonly Dictionary<string, char> Accents = new(StringComparer.Ordinal)
+    {
+        ["acute"] = '\u0301',
+        ["grave"] = '\u0300',
+        ["circumflex"] = '\u0302',
+        ["dieresis"] = '\u0308',
+        ["tilde"] = '\u0303',
+        ["cedilla"] = '\u0327',
+        ["caron"] = '\u030C',
+        ["ring"] = '\u030A',
+        ["macron"] = '\u0304',
+        ["ogonek"] = '\u0328',
+        ["breve"] = '\u0306',
+        ["dotaccent"] = '\u0307',
+        ["commaaccent"] = '\u0326',
+        ["hungarumlaut"] = '\u030B'
+    };
 
     private static readonly Dictionary<string, string> OtherNames = new(StringComparer.Ordinal)
     {
@@ -482,20 +626,33 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         ["registered"] = "\u00AE",
         ["trademark"] = "\u2122",
         ["section"] = "\u00A7",
-        ["dotlessi"] = "i"
+        ["dotlessi"] = "i",
+        ["oslash"] = "\u00F8",
+        ["Oslash"] = "\u00D8",
+        ["lslash"] = "\u0142",
+        ["Lslash"] = "\u0141",
+        ["ae"] = "\u00E6",
+        ["AE"] = "\u00C6",
+        ["oe"] = "\u0153",
+        ["OE"] = "\u0152",
+        ["yen"] = "\u00A5",
+        ["cent"] = "\u00A2",
+        ["guillemotleft"] = "\u00AB",
+        ["guillemotright"] = "\u00BB",
+        ["exclamdown"] = "\u00A1",
+        ["questiondown"] = "\u00BF",
+        ["degree"] = "\u00B0",
+        ["periodcentered"] = "\u00B7"
     };
 
-    /// <summary>What Windows has where the other character sets have nothing that shows.</summary>
-    private const string WindowsLetters = "\u20AC\uFFFD\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\uFFFD\u017D\uFFFD\uFFFD\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\uFFFD\u017E\u0178";
+    /// <summary>What a Mac has from 0x80 on.</summary>
+    private const string MacLetters = "\u00C4\u00C5\u00C7\u00C9\u00D1\u00D6\u00DC\u00E1\u00E0\u00E2\u00E4\u00E3\u00E5\u00E7\u00E9\u00E8\u00EA\u00EB\u00ED\u00EC\u00EE\u00EF\u00F1\u00F3\u00F2\u00F4\u00F6\u00F5\u00FA\u00F9\u00FB\u00FC\u2020\u00B0\u00A2\u00A3\u00A7\u2022\u00B6\u00DF\u00AE\u00A9\u2122\u00B4\u00A8\u2260\u00C6\u00D8\u221E\u00B1\u2264\u2265\u00A5\u00B5\u2202\u2211\u220F\u03C0\u222B\u00AA\u00BA\u03A9\u00E6\u00F8\u00BF\u00A1\u00AC\u221A\u0192\u2248\u2206\u00AB\u00BB\u2026\u00A0\u00C0\u00C3\u00D5\u0152\u0153\u2013\u2014\u201C\u201D\u2018\u2019\u00F7\u25CA\u00FF\u0178\u2044\u20AC\u2039\u203A\uFB01\uFB02\u2021\u00B7\u201A\u201E\u2030\u00C2\u00CA\u00C1\u00CB\u00C8\u00CD\u00CE\u00CF\u00CC\u00D3\u00D4\uFFFD\u00D2\u00DA\u00DB\u00D9\u0131\u02C6\u02DC\u00AF\u02D8\u02D9\u02DA\u00B8\u02DD\u02DB\u02C7";
 
     [GeneratedRegex(@"/[^\s/\[\]<>()]{1,60}|\d{1,5}", RegexOptions.CultureInvariant)]
     private static partial Regex NameOrNumber();
 
     [GeneratedRegex(@"^u(?:ni)?(?<code>[0-9A-F]{4,6})$", RegexOptions.CultureInvariant)]
     private static partial Regex UnicodeName();
-
-    private static string RawValueOf(string dictionary, string name) =>
-        dictionary.IndexOf(name, StringComparison.Ordinal) is var at and >= 0 ? dictionary[(at + name.Length)..EndOfValue(dictionary, at + name.Length)].Trim() : string.Empty;
 
     private static double NumberOf(string text, double otherwise) =>
         double.TryParse(text.AsSpan().Trim(" \r\n\t[]"), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) ? number : otherwise;
@@ -562,7 +719,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         // What turns the units of the text into those of the page, and where the last letter has ended there
         var (size, spacing, wordSpacing, leading) = (1.0, 0.0, 0.0, 0.0);
         var (text, view) = (Matrix.One, Matrix.One);
-        var views = new Stack<Matrix>();
+        var states = new Stack<(Matrix View, Font? Font, double Size, double Spacing, double WordSpacing, double Leading)>();
         var (x, y, lineX, lineY) = (0.0, 0.0, 0.0, 0.0);
         (double X, double Y)? last = null;
 
@@ -699,11 +856,11 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
                         leading = word == "TD" ? -numbers[^1] : leading;
                         MoveTo(lineX + numbers[^2], lineY + numbers[^1]);
                         break;
-                    case "q" when views.Count < 100:
-                        views.Push(view);
+                    case "q" when states.Count < 100:
+                        states.Push((view, font, size, spacing, wordSpacing, leading));
                         break;
-                    case "Q" when views.Count > 0:
-                        view = views.Pop();
+                    case "Q" when states.Count > 0:
+                        (view, font, size, spacing, wordSpacing, leading) = states.Pop();
                         break;
                     case "cm" when numbers.Count == maxNumbers:
                         view = new Matrix(numbers).Then(view);
@@ -793,7 +950,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
             // Without a table, the numbers of a font are those of the letters, unless there are thousands of them
             var letters = font?.Letters?.GetValueOrDefault(code) ?? font?.Names?.GetValueOrDefault(code) ?? (font?.Set == CharacterSet.Unicode ? ((char)code).ToString() : null)
-                ?? (font?.IsWide == true || font?.Letters is not null || code is < ' ' or 0x7F ? Unknown.ToString() : code is >= 0x80 and < 0xA0 ? WindowsLetters[code - 0x80].ToString() : ((char)code).ToString());
+                ?? (font?.IsWide == true || font?.Letters is not null || code is < ' ' or 0x7F ? Unknown.ToString() : code >= 0x80 && font?.Set == CharacterSet.Mac ? MacLetters[code - 0x80].ToString() : code is >= 0x80 and < 0xA0 ? ReadableText.WindowsLetters[code - 0x80].ToString() : ((char)code).ToString());
             _letters++;
             _unknownLetters += letters is [Unknown] && font?.Set != CharacterSet.EastAsian ? 1 : 0;
             Append(result, letters);
@@ -900,6 +1057,8 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         letters[^1] = (char)((letters[^1] + offset) & 0xFFFF);
         return new string(letters);
     }
+
+    private static readonly SearchValues<char> EndsOfName = SearchValues.Create(" \t\r\n\0\f()<>[]{}/%");
 
     private static readonly SearchValues<byte> Signs = SearchValues.Create([.. Enumerable.Range('!', '~' - '!' + 1).Select(sign => (byte)sign).Except("()<>[]{}/%"u8.ToArray())]);
 

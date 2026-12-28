@@ -64,7 +64,7 @@ internal static partial class ArchiveInspector
                             continue;
                         }
 
-                        var (read, isComplete) = IsPackedPart(entry, start, packed) ? ReadPackedPart(entry, bytesLeft, listing, text, budget, packed.Contains(entry.FullName) || WorkbookText.IsPacked(start)) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget, shown);
+                        var (read, isComplete) = IsPackedPart(entry, start, packed) ? ReadPackedPart(entry, bytesLeft, listing, text, shown, budget, packed.Contains(entry.FullName) || WorkbookText.IsPacked(start)) : ReadPart(entry, bytesLeft, listing, targets, text, script, budget, shown);
                         bytesLeft -= read;
                         budget.Take(read);
                         gap ??= isComplete ? null
@@ -85,7 +85,7 @@ internal static partial class ArchiveInspector
 
         var list = listing.ToString();
         gap ??= list.Contains(OfficeText.Control, StringComparison.Ordinal) ? $"The document contains a control (ActiveX) that starts with it, so what it does {AnalysisGap.Marker}." : null;
-        gap ??= OfficeText.GapOf(list);
+        gap ??= OfficeText.GapOf(list) ?? (shown.Length >= OfficeText.MaxShown ? $"The document has more text than is searched, so a request in it {AnalysisGap.Marker}." : null);
         return new ArchiveContents(list, targets.ToString(), text.ToString(), script.ToString(), gap) { Shown = shown.ToString() };
     }
 
@@ -111,7 +111,7 @@ internal static partial class ArchiveInspector
 
     /// <summary>An .xlsb file has its cells and formulas in binary parts.</summary>
     /// <param name="isCertain">False for a part that can also be something else, such as the settings of a printer.</param>
-    private static (long Read, bool IsComplete) ReadPackedPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder text, AnalysisBudget budget, bool isCertain)
+    private static (long Read, bool IsComplete) ReadPackedPart(ZipArchiveEntry entry, long limit, StringBuilder listing, StringBuilder text, StringBuilder shown, AnalysisBudget budget, bool isCertain)
     {
         LimitedStream? part = null;
         try
@@ -127,6 +127,7 @@ internal static partial class ArchiveInspector
             }
 
             text.Append(workbook.Text).Append('\n');
+            shown.Append(workbook.Text, 0, Math.Clamp(OfficeText.MaxShown - shown.Length, 0, workbook.Text.Length)).Append('\n');
             OfficeText.AddFormula(workbook.Formulas, listing);
             listing.Append(facts).Append(workbook.HidesSite ? OfficeText.UnknownSite : string.Empty);
             return (part.Count, workbook is { IsComplete: true, IsDamaged: false } && !part.IsCutOff);

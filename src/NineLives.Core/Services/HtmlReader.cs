@@ -304,7 +304,8 @@ internal static partial class HtmlReader
                         // Only for browsers without scripts, which nobody uses
                         inNoScript = tag.Name == "noscript";
                         break;
-                    case "br" or "p" or "/p" or "div" or "/div" or "td" or "/td" or "li" or "tr":
+                    case "br" or "td" or "/td" or "th" or "/th":
+                    case var block when IsBlock(block):
                         (openLink is null ? text : linkText).Append('\n');
                         fullLinkText.Append(openLink is null ? string.Empty : "\n");
                         break;

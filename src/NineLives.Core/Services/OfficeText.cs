@@ -18,7 +18,8 @@ internal static partial class OfficeText
     /// <summary>The rules need one line of a kind. A document can have millions of them.</summary>
     public const int MaxListing = 1024 * 1024;
     private const int MaxScript = 1_000_000;
-    private const int MaxShown = 4 * 1024 * 1024;
+    /// <summary>As much of what somebody reads as is searched for a request.</summary>
+    public const int MaxShown = 4 * 1024 * 1024;
 
     /// <summary>In front of something that is loaded from outside the organisation, which a rule looks for.</summary>
     public const string External = "external ";

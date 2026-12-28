@@ -6,15 +6,18 @@ namespace NineLives.Core.Services;
 internal static partial class HtmlReader
 {
     private const int MaxBreaks = 2;
+    private const int MaxNumber = 40;
 
     /// <summary>
     /// The beginning of a page as its reader sees it: in its order, with the texts of links, and without what a style hides.
     /// The analysis reads everything, but this is for people.
     /// </summary>
-    public static string ReadShown(string html, int maxLength)
+    /// <param name="withNumbers">Whether to put the telephone number that a link dials behind its text, which need not name it.</param>
+    public static string ReadShown(string html, int maxLength, bool withNumbers = false)
     {
         var text = new StringBuilder();
         string? hidden = null;
+        string? number = null;
         var depth = 0;
         var isTooSmall = false;
         string? preformatted = null;
@@ -88,17 +91,24 @@ internal static partial class HtmlReader
 
             switch (tag.Name)
             {
+                case "a":
+                    number = withNumbers && tag["href"]?.Trim() is { } target && target.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? Uri.UnescapeDataString(target[4..Math.Min(target.Length, MaxNumber)]) : null;
+                    break;
+                case "/a" when number is not null:
+                    AddRun($" {number} ");
+                    number = null;
+                    break;
                 case "br":
                     AddBreak(1 + Breaks());
                     break;
                 case "p" or "/p" or "table" or "/table" or "ul" or "/ul" or "ol" or "/ol" or "blockquote" or "/blockquote" or "h1" or "/h1" or "h2" or "/h2" or "h3" or "/h3":
                     AddBreak(MaxBreaks);
                     break;
-                case "div" or "/div" or "tr" or "/tr" or "li" or "/li" or "h4" or "/h4" or "hr" or "pre" or "/pre":
-                    AddBreak(1);
-                    break;
                 case "td" or "th":
                     AddRun(" ");
+                    break;
+                case var block when IsBlock(block):
+                    AddBreak(1);
                     break;
             }
         }
@@ -128,6 +138,11 @@ internal static partial class HtmlReader
             }
         }
     }
+
+    /// <summary>What begins and ends on a line of its own, whether it begins or ends here.</summary>
+    private static bool IsBlock(string tag) => tag.TrimStart('/') is "p" or "div" or "tr" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "hr" or "pre" or "table" or "caption" or "ul" or "ol" or "dl" or "dt" or "dd"
+        or "blockquote" or "section" or "article" or "header" or "footer" or "main" or "nav" or "aside" or "address" or "figure" or "figcaption" or "fieldset" or "legend" or "form" or "center" or "details" or "summary" or "option";
+
     private static double? FontSize(Tag tag) => NumberOf(LastValueOf(tag["style"] ?? string.Empty, "font-size"));
 
     /// <summary>Hides something in every program. "mso-hide" does it in Outlook only.</summary>

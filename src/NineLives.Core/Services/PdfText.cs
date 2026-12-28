@@ -490,7 +490,7 @@ internal static partial class PdfText
                 var before = _text.Length;
                 AppendObjects(decoded, isInFile: false);
                 _packed.Add((before, _text.Length));
-                _shown.AddObjects(decoded, dictionary);
+                _shown.AddObjects(decoded, number, dictionary);
             }
             else if (Encoding.Latin1.GetString(decoded) is var script && !script.Contains("begincmap", StringComparison.Ordinal) && LooksLikeText(decoded) &&
                      ScriptHints.Any(hint => script.Contains(hint, StringComparison.Ordinal)))

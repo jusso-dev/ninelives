@@ -13,13 +13,15 @@ internal static partial class Lures
     public const int MaxText = 500_000;
 
     /// <param name="text">What the reader sees, with the texts of links.</param>
+    /// <param name="seen">The same in the order and without the hidden parts of the page, or null.</param>
     /// <param name="links">Where the links lead.</param>
     /// <param name="isFromUs">The sender belongs to the organisation, as the receiving server has found out.</param>
-    public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs)
+    public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs, string? seen = null)
     {
-        text = ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, MaxText)]));
+        var readings = ReadingsOf(text, seen);
+        text = readings[0];
         var targets = links.Concat(AddressInText().Matches(text).Select(m => m.Value)).Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
-        if (FindDeviceCode($"{text}\n{string.Join('\n', targets)}", text) is { } code)
+        if (readings.Select(reading => FindDeviceCode($"{reading}\n{string.Join('\n', targets)}", reading)).FirstOrDefault(found => found is not null) is { } code)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High",
@@ -33,7 +35,7 @@ internal static partial class Lures
                 "A link in the email gives an application access to the account of whoever agrees. The access stays when the password is changed.", [access]);
         }
 
-        if (!isFromUs && WellKnownDomains.IsMailbox(senderDomain) && FindCallAboutPayment(text, _ => true) is { } call)
+        if (!isFromUs && WellKnownDomains.IsMailbox(senderDomain) && readings.Select(reading => FindCallAboutPayment(reading, _ => true)).FirstOrDefault(found => found is not null) is { } call)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-013", "Email_Asks_To_Call_About_A_Payment", "High",
@@ -41,8 +43,10 @@ internal static partial class Lures
         }
 
         // Shops write about gift cards and codes as well, but not from a private mailbox
-        if (!isFromUs && (WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(text) is { Success: true } cards && CodesOfCards().IsMatch(text) ? cards : NewBankDetails().Match(text) is { Success: true } details && NamesBankAccount(text) ? details
-            : NewPayroll().Match(text) is { Success: true } payroll ? payroll : null) is { } money)
+        Match? FindMoney(string reading) => WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(reading) is { Success: true } cards && CodesOfCards().IsMatch(reading) ? cards
+            : NewBankDetails().Match(reading) is { Success: true } details && NamesBankAccount(reading) ? details
+            : NewPayroll().Match(reading) is { Success: true } payroll ? payroll : null;
+        if (!isFromUs && readings.Select(FindMoney).FirstOrDefault(found => found is not null) is { } money)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-014", "Email_Asks_For_Money", "High",
@@ -51,14 +55,46 @@ internal static partial class Lures
     }
 
     /// <summary>
+    /// A text as a person reads it, who does not see where its lines end in the file, which letters only look like others, and
+    /// what is hidden. Each of these can be wrong as well, so all of them are searched. The first is the text as it is.
+    /// </summary>
+    private static List<string> ReadingsOf(string text, string? seen)
+    {
+        var readings = new List<string>();
+        foreach (var source in new[] { text, seen }.OfType<string>().SelectMany(source => new[] { source, ReadableText.Composed(source) }).Distinct(StringComparer.Ordinal))
+        {
+            var plain = ReadableText.Unwrapped(ReadableText.Of(source[..Math.Min(source.Length, MaxText)]));
+            var joined = SpacedDigits().Replace(ShortLine().Replace(plain, " "), digits => digits.Value.Replace(" ", string.Empty, StringComparison.Ordinal));
+            readings.AddRange(new[] { plain, joined }.Where(reading => !readings.Contains(reading)));
+            if (MixedAlphabets().IsMatch(joined))
+            {
+                readings.Add(string.Concat(joined.Select(ch => ch > 0x7F && char.IsLetter(ch) ? BrandImpersonation.ReadLetters(ch.ToString()) : ch.ToString())));
+            }
+        }
+
+        return readings;
+    }
+
+    /// <summary>The end of a line, or of a cell, in the middle of a sentence.</summary>
+    [GeneratedRegex(@"(?<=[\p{L}\p{N},)]) {0,5}\r?\n\s{0,50}(?=[\p{Ll}\p{N}(+])", RegexOptions.CultureInvariant)]
+    private static partial Regex ShortLine();
+
+    /// <summary>A telephone number with a blank behind each digit.</summary>
+    [GeneratedRegex(@"(?<!\d|\d[.,])(?:\d ){9,14}\d(?!\d|[.,]\d)", RegexOptions.CultureInvariant)]
+    private static partial Regex SpacedDigits();
+
+    /// <summary>A Greek or Cyrillic letter in one word with a Latin one.</summary>
+    [GeneratedRegex(@"[A-Za-z][\u0370-\u03FF\u0400-\u052F]|[\u0370-\u03FF\u0400-\u052F][A-Za-z]", RegexOptions.CultureInvariant)]
+    private static partial Regex MixedAlphabets();
+
+    /// <summary>
     /// Why an email that announces a payment and wants a call says nothing about itself, or null. Its sender can be genuine:
     /// services for invoices, contracts and appointments send whatever their customers write into a note.
     /// </summary>
-    public static string? DescribeCall(string text, string senderDomain)
+    public static string? DescribeCall(string text, string senderDomain, string? seen = null)
     {
-        text = ReadableText.Unwrapped(ReadableText.Of(text[..Math.Min(text.Length, MaxText)]));
         var isPlatform = WellKnownDomains.IsUsedByMany(senderDomain);
-        return WellKnownDomains.IsMailbox(senderDomain) || FindCallAboutPayment(text, call => StopsPayment(text, call, isPlatform)) is not { } call ? null
+        return WellKnownDomains.IsMailbox(senderDomain) || ReadingsOf(text, seen).Select(reading => FindCallAboutPayment(reading, call => StopsPayment(reading, call, isPlatform))).FirstOrDefault(found => found is not null) is not { } call ? null
             : $"The email announces a payment ({call.Amount}) and gives a telephone number to stop it ({call.Number}). {(isPlatform ? $"'{senderDomain}' also sends what its customers write, for example in the note of an invoice" : "Nothing in it shows whose number that is")}, so the one of a fraudster {AnalysisGap.Marker}. Call the company under a number from its own site.";
     }
 
@@ -156,7 +192,7 @@ internal static partial class Lures
     [GeneratedRegex(@"^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?![\w.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LocalAddress();
 
-    [GeneratedRegex(@"(?:[$\u20AC\u00A3]|\b(?:USD|EUR|GBP|AUD|CAD|US\$|A\$))\s?(?:\d{1,3}(?:[.,]\d{3}){1,3}|\d{2,3})(?:[.,]\d{2})?\b|(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3}){1,3}|\d{2,3})[.,]\d{2}\s?(?:USD|EUR|GBP|AUD|CAD|\u20AC)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:[$\u20AC\u00A3]|\b(?:USD|EUR|GBP|AUD|CAD|US\$|A\$))\s?(?:\d{1,3}(?:[.,]\d{3}){1,3}|\d{2,3})(?:[.,]\d{2})?\b|(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3}){1,3}|\d{2,3})[.,]\d{2}\s?(?:USD|EUR|GBP|AUD|CAD|[$\u20AC\u00A3])", RegexOptions.CultureInvariant)]
     private static partial Regex Payment();
 
     [GeneratedRegex(@"\b(?:call|contact|phone|dial|reach|helpline|toll[ \-]?free|support|customer (?:care|service)|anruf(?:en)?|rufen Sie|Hotline|Telefon|appele[rz]|t\u00E9l\u00E9phone|ll[a\u00E1]m(?:e|enos|ar)|tel\u00E9fono|chiam(?:i|ate|are)|telefono|bel(?:len)?|telefoon)\b[^\n]{0,80}?((?:\+?\d{1,3}[ .\-]{0,2})?\(?\d{3,4}(?:\)[ .\-]{0,3}|[ .\-]{1,3})\d{3,4}[ .\-]{1,2}\d{3,4}\b|\+?1?[2-9]\d{9}\b|(?:\+|\b0)\d{1,4}[ .\-/]{1,3}\d{1,5}[ .\-/]{1,3}\d{2,8}(?:[ .\-]\d{2,4}){0,3}\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

@@ -277,8 +277,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         // The body of an email is searched for this as well. In a file, no sender and no filter for emails gets in the way.
         var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
-            : detectedType is OfficeXmlType or RtfType || (detectedType == "Plain Text" && !isInstaller) ? office.Text ?? carvedText : detectedType == OleType && !isInstaller ? carvedText : string.Empty;
-        var callInFile = steps.Run(() => FindCall(shownText), null)?.Replace("The email", "The file", StringComparison.Ordinal);
+            : detectedType is OfficeXmlType or RtfType ? office.Text ?? carvedText : isInstaller ? string.Empty : detectedType == "Plain Text" ? DecodeText(content)
+            : detectedType == OleType ? steps.Run(() => $"{ShownIn(content)}\n{string.Join('\n', office.Texts.Select(t => ShownIn(t)))}\n{office.CellText}", carvedText) : string.Empty;
+        var callInFile = steps.Run(() => FindCall(shownText) ?? (isPage ? FindCall(HtmlReader.ReadShown(pageText, MaxBytesToCarve, withNumbers: true)) : null), null)?.Replace("The email", "The file", StringComparison.Ordinal);
 
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
             : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), [])
@@ -653,12 +654,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
     }
 
-    /// <summary>In a file, the lines can be short, and there can be a lot in front of it.</summary>
+    /// <summary>In a file, there can be a lot of text in front of it.</summary>
     private static string? FindCall(string text)
     {
-        const int most = 10;
+        const int most = 20;
         const int overlap = 5_000;
-        text = ShortLine().Replace(text, " ");
         for (var (at, i) = (0, 0); at < text.Length && i < most; at += Lures.MaxText - overlap, i++)
         {
             if (Lures.DescribeCall(text[at..Math.Min(text.Length, at + Lures.MaxText)], string.Empty) is { } call)
@@ -669,10 +669,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         return null;
     }
-
-    /// <summary>The end of a line in the middle of a sentence.</summary>
-    [GeneratedRegex(@"(?<=[\p{L}\p{N},]) ?\r?\n(?=[\p{Ll}(+])", RegexOptions.CultureInvariant)]
-    private static partial Regex ShortLine();
 
     private static IEnumerable<string> ListedAddresses(string listing, string label) =>
         listing.Split('\n').Where(line => line.StartsWith(label, StringComparison.Ordinal)).Select(line => line[label.Length..]);
@@ -1447,6 +1443,68 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             {
                 i++;
             }
+        }
+    }
+
+    /// <summary>The sentences in a file that also has other data, such as an old Word document, with the letters outside of ASCII.</summary>
+    private static string ShownIn(ReadOnlySpan<byte> content)
+    {
+        const int minimumLength = 8;
+        var shown = new StringBuilder();
+        var run = new StringBuilder();
+        if (content.Length > MaxBytesToCarve)
+        {
+            return $"{ShownIn(content[..MaxHeadBytesToCarve])}\n{ShownIn(content[^MaxTailBytesToCarve..])}";
+        }
+
+        // In UTF-16 from the first and from the second byte on, and in the character set of Windows
+        for (var i = 0; i + 1 < content.Length; i += 2)
+        {
+            Add((char)(content[i] | (content[i + 1] << 8)), isWide: true);
+        }
+
+        Close();
+        for (var i = 1; i + 1 < content.Length; i += 2)
+        {
+            Add((char)(content[i] | (content[i + 1] << 8)), isWide: true);
+        }
+
+        Close();
+        foreach (var value in content)
+        {
+            Add((char)value, isWide: false);
+        }
+
+        Close();
+        return shown.ToString();
+
+        void Add(char letter, bool isWide)
+        {
+            // Word has signs of its own for the end of a cell, a line break, and the parts of a link
+            if (letter is >= ' ' and <= '~' or >= '\u00A0' and <= '\u024F' or >= '\u2010' and <= '\u2044' or >= '\u20A0' and <= '\u20BF' || (!isWide && letter >= 0x80))
+            {
+                run.Append(letter);
+            }
+            else if (letter is '\r' or '\n' or '\t' or '\a' or '\v' or '\x01' or '\x13' or '\x14' or '\x15' or '\x1E' or '\x1F')
+            {
+                run.Append(letter is '\r' or '\n' or '\a' or '\v' ? '\n' : letter == '\x1E' ? '-' : letter == '\x1F' ? '\u00AD' : ' ');
+            }
+            else
+            {
+                Close();
+            }
+        }
+
+        // Other data seldom has many letters of ASCII in a row
+        void Close()
+        {
+            if (run.Length >= minimumLength)
+            {
+                var text = run.ToString();
+                shown.Append(text.Count(char.IsAscii) >= text.Length / 4 * 3 ? text : string.Empty).Append('\n');
+            }
+
+            run.Clear();
         }
     }
 

@@ -128,8 +128,10 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
-        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs).ToList(), []));
-        if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address)), null) is { } call)
+        // The texts of the links are behind the others there, and here, they are where they stand
+        var inOrder = email.Html.Length > 0 ? $"{email.Subject}\n{steps.Run(() => HtmlReader.ReadShown(email.Html, Lures.MaxText, withNumbers: true), string.Empty)}" : null;
+        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs, inOrder).ToList(), []));
+        if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address), inOrder), null) is { } call)
         {
             unclear.Add(call);
         }

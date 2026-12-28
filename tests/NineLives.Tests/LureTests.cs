@@ -235,6 +235,38 @@ public sealed class LureTests
         Assert.Equal(reason is not null, result.Findings.Any(f => f.Contains(reason ?? "telephone number", StringComparison.Ordinal)));
     }
 
+    /// <summary>The same words as somebody reads them, but not as they are in the email.</summary>
+    [Theory]
+    [InlineData("If you did not author<span style='display:none'>xq</span>ize this, call +1 (808) 555-0142.")]
+    [InlineData("If you did not author<!-- xq -->ize this, call +1 (808) 555-0142.")]
+    [InlineData("If you did not<br>authorize this, call<br>+1 (808) 555-0142.")]
+    [InlineData("<div>If you did not</div><div>authorize this, call</div><div>+1 (808) 555-0142.</div>")]
+    [InlineData("If you did n\u043Et auth\u043Erize this, call +1 (808) 555-0142.")]
+    [InlineData("If you did not authorize this, call 1 8 0 8 5 5 5 0 1 4 2.")]
+    [InlineData("If you did not authorize this, <a href='tel:+18085550142'>call us</a>.")]
+    [InlineData("Si vous n'avez pas autorise\u0301 ce paiement, appelez le +33 1 55 50 12 34.")]
+    [InlineData("<pre>If you did not\r\nauthorize this, call\r\n+1 (808) 555-0142.</pre>")]
+    public void CallAboutAPaymentInOtherSpellings_IsNotCleared(string call)
+    {
+        var email = $"From: Garden <billing@garden.example>\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>Your subscription was renewed for 399,99 $.</p><p>{call}</p></body></html>";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", System.Text.Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+        Assert.Contains(result.Findings, f => f.Contains("announces a payment (399,99 $)", StringComparison.Ordinal));
+    }
+
+    /// <summary>Headings are no sentence, so what one asks for is not what the next one names.</summary>
+    [Fact]
+    public void HeadingsOfANewsletter_AreNoRequest()
+    {
+        const string page = "<h3>What you need</h3>\n<h3>Gift cards</h3>\n<h3>Send us your photos</h3>";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", System.Text.Encoding.UTF8.GetBytes($"From: Garden Club <garden.club@gmail.com>\r\nTo: tom@contoso.com\r\nSubject: News\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{page}"));
+
+        Assert.DoesNotContain(result.MatchedRules, r => r.RuleId == "NL-MAIL-014");
+    }
+
     [Theory]
     [InlineData("Your subscription was renewed and $399.99 will be charged. If you did not authorize this\\, call us at +1 (555) 010-0199.", ThreatVerdict.Unknown)]
     [InlineData("We talk about the plan for Tuesday. Call +1 (555) 010-0199 to join.", ThreatVerdict.Benign)]
