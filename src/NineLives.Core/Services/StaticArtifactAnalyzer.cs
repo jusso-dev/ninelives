@@ -278,7 +278,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         // The body of an email is searched for this as well. In a file, no sender and no filter for emails gets in the way.
         var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
             : detectedType is OfficeXmlType or RtfType || (detectedType == "Plain Text" && !isInstaller) ? office.Text ?? carvedText : detectedType == OleType && !isInstaller ? carvedText : string.Empty;
-        var callInFile = steps.Run(() => Lures.DescribeCall(shownText, string.Empty), null)?.Replace("The email", "The file", StringComparison.Ordinal);
+        var callInFile = steps.Run(() => FindCall(shownText), null)?.Replace("The email", "The file", StringComparison.Ordinal);
 
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
             : detectedType == ArchiveFiles.OfficeDocument ? steps.Run(() => ReadCodesInDocument(content, budget), [])
@@ -332,7 +332,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Concat(Extract($"{archive.ExternalTargets}\n{links}"))
             .Concat(Extract(archive.Text).Where(ioc => ioc.Type == IocType.Url || ioc.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)))
             // Every PDF has an ID that looks like a hash, and the description of its history has dozens
-            .Concat(Extract(pdf.Shown))
+            .Concat(Extract(string.Join('\n', Extract(pdf.Shown).Where(ioc => ioc.Type == IocType.Url && !ioc.Value.Contains(PdfShownText.Unknown, StringComparison.Ordinal)).Select(ioc => ioc.Value))))
             .Concat(Extract(pdf.Text).Concat(Extract(script, isProgramCode: true))
                 .Where(ioc => ioc.Type is not (IocType.Md5 or IocType.Sha1 or IocType.Sha256)))
             .Concat(Extract(plainCode.Text, isProgramCode: true))
@@ -637,6 +637,27 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             yield return all.Current;
         }
     }
+
+    /// <summary>In a file, the lines can be short, and there can be a lot in front of it.</summary>
+    private static string? FindCall(string text)
+    {
+        const int most = 10;
+        const int overlap = 5_000;
+        text = ShortLine().Replace(text, " ");
+        for (var (at, i) = (0, 0); at < text.Length && i < most; at += Lures.MaxText - overlap, i++)
+        {
+            if (Lures.DescribeCall(text[at..Math.Min(text.Length, at + Lures.MaxText)], string.Empty) is { } call)
+            {
+                return call;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The end of a line in the middle of a sentence.</summary>
+    [GeneratedRegex(@"(?<=[\p{L}\p{N},]) ?\r?\n(?=[\p{Ll}(+])", RegexOptions.CultureInvariant)]
+    private static partial Regex ShortLine();
 
     private static IEnumerable<string> ListedAddresses(string listing, string label) =>
         listing.Split('\n').Where(line => line.StartsWith(label, StringComparison.Ordinal)).Select(line => line[label.Length..]);

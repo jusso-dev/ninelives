@@ -59,7 +59,7 @@ internal static partial class PdfText
         private readonly PdfShownText _shown = new();
         private int? _streamNumber;
         private readonly StringBuilder _scripts = new();
-        private readonly List<(int Start, string Dictionary, (int, int)? Source)> _media = [];
+        private readonly List<(int Start, string Dictionary, (int, int)? Source, int? Number)> _media = [];
         private readonly PdfDecryption? _decryption = PdfDecryption.Find(file, budget);
         private (int Number, int Generation)? _object;
         private int _settings;
@@ -94,7 +94,7 @@ internal static partial class PdfText
 
                 if (IsMedia(dictionary))
                 {
-                    _media.Add((start, dictionary, _object));
+                    _media.Add((start, dictionary, _object, _streamNumber));
                 }
                 else if (++streams > MaxStreams)
                 {
@@ -102,7 +102,7 @@ internal static partial class PdfText
                 }
                 else
                 {
-                    ReadStream(start, dictionary, _object);
+                    ReadStream(start, dictionary, _object, _streamNumber);
                 }
 
                 var end = file.AsSpan(start).IndexOf("endstream"u8);
@@ -128,14 +128,14 @@ internal static partial class PdfText
                 budget.PictureProblems = problems;
             }
 
-            foreach (var (start, dictionary, source) in _media.OrderBy(m => SizeOf(m.Dictionary)))
+            foreach (var (start, dictionary, source, number) in _media.OrderBy(m => SizeOf(m.Dictionary)))
             {
                 if (budget.IsOutOfTime)
                 {
                     break;
                 }
 
-                ReadStream(start, dictionary, source);
+                ReadStream(start, dictionary, source, number);
                 if (PictureStream().IsMatch(dictionary))
                 {
                     AddCodes(ReadPicture(start, dictionary, source));
@@ -155,6 +155,7 @@ internal static partial class PdfText
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !(_hasFont && (_hasText || _isUnreadable)) ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
+                : !_shown.IsComplete ? $"The PDF has more text than is searched, so a request in it {AnalysisGap.Marker}."
                 : StaticArtifactAnalyzer.DescribeProblems(budget.PictureProblems, "in the PDF").FirstOrDefault(), _codes)
             { Shown = shown };
         }
@@ -454,7 +455,7 @@ internal static partial class PdfText
 
         private static bool IsMedia(string dictionary) => MediaStream().IsMatch(dictionary);
 
-        private void ReadStream(int start, string dictionary, (int, int)? source)
+        private void ReadStream(int start, string dictionary, (int, int)? source, int? number)
         {
             var isObjectStream = dictionary.Contains("/ObjStm", StringComparison.Ordinal);
             var isComplete = false;
@@ -464,7 +465,7 @@ internal static partial class PdfText
             _isUnreadable |= !isComplete;
             if (!isObjectStream && !budget.IsOutOfTime)
             {
-                _shown.Add(decoded, _streamNumber);
+                _shown.Add(decoded, number, dictionary);
                 ReadDrawing(decoded);
             }
 

@@ -85,6 +85,9 @@ public sealed class ShownTextTests
     {
         Assert.Equal("a b", HtmlReader.Read("<p>a\r\n   b</p>").Text.Trim());
         Assert.Equal("a\r\n  b\nc d", HtmlReader.Read("<pre>a\r\n  b</pre>c\nd").Text.Trim());
+
+        // In a text field, other elements are only written
+        Assert.EndsWith("a b", HtmlReader.Read("<textarea hidden><pre></textarea><p>a\r\n   b</p>").Text.Trim());
     }
 
     public static TheoryData<string, byte[]> PiecesOfALink => new()
@@ -108,6 +111,72 @@ public sealed class ShownTextTests
         Assert.Equal([Link], Analyze("a.pdf", file).CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value));
     }
 
+    /// <summary>Chromium gives each letter that is set closer a place of its own, and others do that with all of them.</summary>
+    [Fact]
+    public void LettersWithAPlaceOfTheirOwn_AreOneWord()
+    {
+        const string narrow = "ijl'|";
+        const string half = " ft.,:/";
+        double WidthOf(char c) => narrow.Contains(c, StringComparison.Ordinal) ? 2.7 : half.Contains(c, StringComparison.Ordinal) ? 3.3 : c == '-' ? 4 : 6.7;
+        var page = $"BT /F1 12 Tf 50 700 Td {string.Concat($"See {Link} now".Select(c => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({c}) Tj {WidthOf(c):F1} 0 Td ")))}ET";
+
+        Assert.Equal([Link], Analyze("a.pdf", Pdf(page)).CarvedIocs.Where(i => i.Type == IocType.Url).Select(i => i.Value));
+    }
+
+    /// <summary>Joined documents have the same names for different fonts, and only the page says which one is meant.</summary>
+    [Fact]
+    public void FontsWithTheSameNameOnTwoPages_AreNotMixedUp()
+    {
+        static string Codes(string text, string letters) => string.Concat(text.Select(c => (letters.IndexOf(c, StringComparison.Ordinal) + 1).ToString("X2", null)));
+        static string Cmap(int number, string letters)
+        {
+            var table = $"begincmap 1 begincodespacerange <00> <FF> endcodespacerange {letters.Length} beginbfchar {string.Concat(letters.Select((c, i) => $"<{i + 1:X2}> <{(int)c:X4}>\n"))} endbfchar";
+            return $"{number} 0 obj << /Length1 {table.Length} /Length {table.Length} >>\nstream\n{table}\nendstream endobj\n";
+        }
+
+        var (one, two) = ("Helo Tm,thprsnay.w", new string([.. Link.Distinct()]));
+        string Page(int number, string codes) => $"{number} 0 obj << /Type /Page /Parent 2 0 R /Contents [{number + 1} 0 R {number + 2} 0 R] /Resources {number + 3} 0 R >> endobj\n{number + 1} 0 obj << /Length 40 >>\nstream\n%begincmap\nBT /F1 12 Tf 50 700 Td\nendstream endobj\n" +
+            $"{number + 2} 0 obj << /Length {codes.Length} >>\nstream\n<{codes}> Tj ET\nendstream endobj\n{number + 3} 0 obj << /Font << /F1 {number + 4} 0 R >> >> endobj\n{number + 4} 0 obj << /Type /Font /ToUnicode {number + 5} 0 R >> endobj\n";
+        var file = $"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [10 0 R 20 0 R] /Count 2 >> endobj\n{Page(10, Codes("Hello Tom, the plan", one))}{Cmap(15, one)}{Page(20, Codes(Link, two))}{Cmap(25, two)}trailer << /Root 1 0 R >>\n%%EOF";
+
+        var shown = PdfText.Read(Encoding.Latin1.GetBytes(file), new AnalysisBudget()).Shown;
+
+        Assert.Equal(["Hello Tom, the plan", Link], shown.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Theory]
+    [InlineData("txt")]
+    [InlineData("pdf")]
+    [InlineData("docx")]
+    public void CallBehindALotOfText_IsFound(string kind) =>
+        Assert.True(NamesCall(Analyze($"a.{kind}", File(kind, [.. Enumerable.Repeat("We meet in the garden on Tuesday and look at the roses.", 12_000), Charge, Call]))));
+
+    /// <summary>Narrow boxes have short lines.</summary>
+    [Fact]
+    public void CallOnShortLines_IsFound() =>
+        Assert.True(NamesCall(Analyze("a.pdf", Pdf($"BT /F1 12 Tf 50 700 Td ({Charge}) Tj {string.Concat(new[] { "If you did not", "authorize this, call", "+1 \\(808\\) 555-0142 to cancel." }.Select(l => $"0 -14 Td ({l}) Tj "))}ET"))));
+
+    [Fact]
+    public void CallInANoteOnAPage_IsFound() =>
+        Assert.True(NamesCall(Analyze("a.pdf", Pdf("BT /F1 12 Tf 50 700 Td (Invoice) Tj ET", $"9 0 obj << /Type /Annot /Subtype /FreeText /Contents ({(Charge + " " + Call).Replace("(", "\\(", StringComparison.Ordinal).Replace(")", "\\)", StringComparison.Ordinal)}) >> endobj"))));
+
+    /// <summary>A few thousand bytes can stand for gigabytes.</summary>
+    [Fact]
+    public void TableThatMakesALotOfAFewBytes_IsLimited()
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var shown = new PdfShownText();
+        shown.Add(Encoding.Latin1.GetBytes($"begincmap 1 beginbfchar <41> <{string.Concat(Enumerable.Repeat("0061", 8))}> endbfchar"), 7, string.Empty);
+        shown.Add(Encoding.Latin1.GetBytes($"begincmap beginbfchar {new string('[', 4_000_000)} endbfchar"), 8, string.Empty);
+        shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf <{string.Concat(Enumerable.Repeat("41", 2_000_000))}> Tj /F2 1 Tf (a) Tj ET"), 4, "/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >>");
+
+        var text = shown.Read("5 0 obj << /ToUnicode 7 0 R >> endobj 6 0 obj << /ToUnicode 8 0 R >> endobj");
+
+        Assert.InRange(text.Length, 1, 3_000_000);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 700_000_000);
+        Assert.False(shown.IsComplete);
+    }
+
     /// <summary>What stands next to a link does not belong to it, and neither does the next line.</summary>
     [Theory]
     [InlineData("BT /F1 12 Tf 50 700 Td (See) Tj 30 0 Td (https://sign-in.example/a) Tj 150 0 Td (today) Tj ET")]
@@ -129,9 +198,9 @@ public sealed class ShownTextTests
         for (var i = 0; i < 20_000; i++)
         {
             var shown = new PdfShownText();
-            shown.Add(Encoding.Latin1.GetBytes($"begincmap {Some()}"), 7);
+            shown.Add(Encoding.Latin1.GetBytes($"begincmap {Some()}"), 7, string.Empty);
             shown.AddObjects(Encoding.Latin1.GetBytes($"6 0 9 {random.Next(30)} {Some()}"), $"/First {random.Next(40)}");
-            shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {Some()}"), 4);
+            shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {Some()}"), 4, "/Resources << /Font << /F1 6 0 R >> >>");
             shown.Read($"6 0 obj /ToUnicode 7 0 R /F1 6 0 R {Some()}");
         }
 
@@ -147,11 +216,11 @@ public sealed class ShownTextTests
             var shown = new PdfShownText();
             for (var i = 0; i < 500; i++)
             {
-                shown.Add(Encoding.Latin1.GetBytes("begincmap 1 beginbfrange <0000> <FFFF> <0000> endbfrange"), i);
+                shown.Add(Encoding.Latin1.GetBytes("begincmap 1 beginbfrange <0000> <FFFF> <0000> endbfrange"), i, string.Empty);
             }
 
-            shown.Add(Encoding.Latin1.GetBytes($"begincmap {string.Concat(Enumerable.Repeat("beginbfchar <41> ", 200_000))}"), 501);
-            shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {string.Concat(Enumerable.Repeat(piece, 4_000_000 / piece.Length))}"), 1_000);
+            shown.Add(Encoding.Latin1.GetBytes($"begincmap {string.Concat(Enumerable.Repeat("beginbfchar <41> ", 200_000))}"), 501, string.Empty);
+            shown.Add(Encoding.Latin1.GetBytes($"BT /F1 1 Tf (a) Tj {string.Concat(Enumerable.Repeat(piece, 2_000_000 / piece.Length))}"), 1_000, "/Resources << /Font << /F1 501 0 R >> >>");
             shown.Read(string.Concat(Enumerable.Range(0, 5_000).Select(i => $"{i} 0 obj /F1 {i} 0 R /ToUnicode {i % 500} 0 R ")));
         }
 

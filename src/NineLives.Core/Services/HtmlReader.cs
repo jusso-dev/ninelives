@@ -161,7 +161,7 @@ internal static partial class HtmlReader
         void ReadPage(string html)
         {
             var styleEnd = 0;
-            var preformatted = 0;
+            var preformatted = string.Empty;
             for (var position = 0; position < html.Length;)
             {
                 var tagStart = html.IndexOf('<', position);
@@ -169,7 +169,7 @@ internal static partial class HtmlReader
                 if (runEnd > position)
                 {
                     // A line break in the source is a blank on the page, so words on both sides of it are in one sentence
-                    var run = Decode(preformatted > 0 ? html[position..runEnd] : LineBreakInSource().Replace(html[position..runEnd], " "));
+                    var run = Decode(preformatted.Length > 0 ? html[position..runEnd] : LineBreakInSource().Replace(html[position..runEnd], " "));
                     if (inTitle && title.Length < MaxLinkText)
                     {
                         title.Append(run);
@@ -292,11 +292,12 @@ internal static partial class HtmlReader
                         styles.Append(html, position, styleEnd - position).Append('\n');
                         break;
                     case "pre" or "textarea" or "listing" or "xmp" or "plaintext":
-                        preformatted++;
+                        // A text field shows other elements in it as they are written
+                        preformatted = preformatted.Length > 0 ? preformatted : $"/{tag.Name}";
                         text.Append(openLink is null ? "\n" : string.Empty);
                         break;
                     case "/pre" or "/textarea" or "/listing" or "/xmp":
-                        preformatted = Math.Max(0, preformatted - 1);
+                        preformatted = tag.Name == preformatted ? string.Empty : preformatted;
                         text.Append(openLink is null ? "\n" : string.Empty);
                         break;
                     case "noscript" or "/noscript":
