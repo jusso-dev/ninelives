@@ -18,6 +18,11 @@ public sealed class RtfDocumentTests
     [InlineData(@"{\info{\title https://sign-in.example/a}{\author Ana}}")]
     [InlineData(@"Read{\footnote https://sign-in.example/a}this")]
     [InlineData(@"https://sign-{\b in.exam}ple/a")]
+    [InlineData(@"https://sign-{\*\comment}in.example/a")]
+    [InlineData(@"https://sign-{\*\comment a note}in.example/a")]
+    [InlineData(@"https://sign-{\footnote}in.example/a")]
+    [InlineData(@"https://sign-in.example/a{\*\bkmkend Link1} next")]
+    [InlineData(@"{\field{\*\fldinst HYPERLINK ""https://sign-{\title}in.example/a""}{\fldrslt Open}}")]
     public void LinkInAnotherPlace_EndsThere(string content) =>
         Assert.Equal("https://sign-in.example/a", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.rtf", System.Text.Encoding.ASCII.GetBytes($@"{{\rtf1\ansi {content}}}")).CarvedIocs, i => i.Type == IocType.Url).Value);
 

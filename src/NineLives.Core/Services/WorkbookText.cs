@@ -18,6 +18,9 @@ internal sealed class WorkbookText
     private const int Result = 0x207;
     private const int Label = 0x204;
     private const int FormattedLabel = 0xD6;
+    private const int Name = 0x18;
+    private const int Condition = 0x1B1;
+    private const int Validation = 0x1BE;
     private const int MaxText = 32 * 1024 * 1024;
 
     private readonly StringBuilder _text = new();
@@ -54,19 +57,40 @@ internal sealed class WorkbookText
         const int newestVersion = 0x600;
         const int header = 4;
         var reader = new WorkbookText(workbook);
-        var shared = new List<(int Start, int End)>();
-        var isInShared = false;
+        var parts = new List<(int Start, int End)>();
+        var skipped = 0;
+        void ReadParts()
+        {
+            // A text can go on in the next record
+            reader.ReadTexts(parts, skipped);
+            parts.Clear();
+        }
+
         foreach (var (type, start, length) in records)
         {
             // Otherwise, the number of a record would belong to the text in front of it
             reader.Remove(start - header, start);
-            isInShared = type == SharedStrings || (isInShared && type == Continue);
-            if (isInShared)
+            var end = start + length;
+            if (type == SharedStrings || (type == Result && reader._hasCharacterSize))
             {
-                shared.Add((start, start + length));
+                const int counts = 8;
+                ReadParts();
+                parts.Add((start, end));
+                skipped = type == SharedStrings ? counts : 0;
+                continue;
             }
 
-            var end = start + length;
+            if (type == Continue)
+            {
+                if (parts.Count > 0)
+                {
+                    parts.Add((start, end));
+                }
+
+                continue;
+            }
+
+            ReadParts();
             switch (type)
             {
                 case BeginOfFile when length >= 2:
@@ -80,6 +104,25 @@ internal sealed class WorkbookText
                     }
 
                     break;
+                case Name when length > 14:
+                    // Its own length and that of its formula come first
+                    var formula = start + 14 + (workbook[start + 3] * (reader._hasCharacterSize && (workbook[start + 14] & 1) != 0 ? 2 : 1)) + (reader._hasCharacterSize ? 1 : 0);
+                    reader.ReadFormula(formula, Math.Min(end, formula + BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start + 4))));
+                    break;
+                case Condition when length > 6:
+                    // Both formulas are at the end
+                    var second = end - BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start + 4));
+                    var first = second - BinaryPrimitives.ReadUInt16LittleEndian(workbook.AsSpan(start + 2));
+                    if (first >= start + 6)
+                    {
+                        reader.ReadFormula(first, second);
+                        reader.ReadFormula(second, end);
+                    }
+
+                    break;
+                case Validation when length > 4:
+                    reader.ReadValidation(start + 4, end);
+                    break;
                 case Result or Label or FormattedLabel:
                     var place = type == Result ? start : start + behindPlace;
                     if (reader.ReadText(ref place, end, sizeOfLength: 2) is { } text)
@@ -91,8 +134,29 @@ internal sealed class WorkbookText
             }
         }
 
-        reader.ReadSharedStrings(shared);
+        ReadParts();
         return reader;
+    }
+
+    /// <summary>Two titles and two messages, and what the values of a cell are compared with.</summary>
+    private void ReadValidation(int at, int end)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            if (ReadText(ref at, end, sizeOfLength: 2) is not { } message)
+            {
+                return;
+            }
+
+            _text.Append(message).Append('\n');
+        }
+
+        for (var i = 0; i < 2 && at + 4 <= end; i++)
+        {
+            var length = BinaryPrimitives.ReadUInt16LittleEndian(_workbook.AsSpan(at));
+            ReadFormula(at + 4, Math.Min(end, at + 4 + length));
+            at += 4 + length;
+        }
     }
 
     private void Remove(int start, int end) => _rest.AsSpan(Math.Max(0, start), end - Math.Max(0, start)).Clear();
@@ -217,7 +281,7 @@ internal sealed class WorkbookText
         10 or 19 or 34 or 35 or 63 or 74 or 221 => 0,
 
         // Such as ROUND, REPT, MOD, TEXT, EXACT, POWER and COUNTIF
-        27 or 30 or 39 or 48 or 97 or 117 or 165 or 212 or 213 or 274 or 275 or 276 or 285 or 288 or 299 or (>= 303 and <= 308) or
+        27 or 30 or 39 or 48 or 97 or 117 or 165 or 212 or 213 or 252 or 274 or 275 or 276 or 285 or 288 or 299 or (>= 303 and <= 308) or
             (>= 310 and <= 315) or (>= 325 and <= 328) or 331 or 332 or 337 or 346 => 2,
 
         // Such as MID, DATE, TIME, the functions for databases and some of statistics
@@ -272,9 +336,8 @@ internal sealed class WorkbookText
     }
 
     /// <summary>The texts of all cells are in one list, which can go on in further records.</summary>
-    private void ReadSharedStrings(List<(int Start, int End)> parts)
+    private void ReadTexts(List<(int Start, int End)> parts, int header)
     {
-        const int header = 8;
         var part = 0;
         var at = parts.Count > 0 ? parts[0].Start + header : 0;
         bool Has(int count)

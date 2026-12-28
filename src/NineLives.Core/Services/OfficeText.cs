@@ -48,9 +48,10 @@ internal static partial class OfficeText
 
     /// <summary>True for Microsoft Office and OpenDocument files. Names of parts are not case-sensitive.</summary>
     public static bool IsDocument(ZipArchive archive) =>
-        archive.Entries.Any(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase) || e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase) ||
-            // An extension of LibreOffice has nothing else in common with the others, and signed files have such a list, too
-            (e.FullName.Equals("META-INF/manifest.xml", StringComparison.OrdinalIgnoreCase) && Encoding.UTF8.GetString(ArchiveFiles.ReadStart(e, MaxManifest) ?? []).Contains("/vnd.sun.star.", StringComparison.OrdinalIgnoreCase)));
+        archive.Entries.Any(e => e.FullName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase) || e.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase)) ||
+        // An extension of LibreOffice has nothing else in common with the others, and signed files have such a list, too
+        (archive.Entries.FirstOrDefault(e => e.FullName.Equals("META-INF/manifest.xml", StringComparison.OrdinalIgnoreCase)) is { } manifest &&
+            Encoding.UTF8.GetString(ArchiveFiles.ReadStart(manifest, MaxManifest) ?? []).Contains("/vnd.sun.star.", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A list in the document says what each part is, and the main part can have any name. So every XML part counts.</summary>
     /// <param name="start">The first bytes of the part, in any encoding.</param>
@@ -63,7 +64,7 @@ internal static partial class OfficeText
     /// </summary>
     public static bool IsPage(Stream part) => IsPageName(ReadRoot(part).Name);
 
-    private static bool IsPageName(string element) => element.Equals("html", StringComparison.OrdinalIgnoreCase) || element.Equals("svg", StringComparison.OrdinalIgnoreCase);
+    public static bool IsPageName(string element) => element.Equals("html", StringComparison.OrdinalIgnoreCase) || element.Equals("svg", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Returns the name of the first element and its namespace, or empty text when there is none.</summary>
     public static (string Name, string Namespace) ReadRoot(Stream part)

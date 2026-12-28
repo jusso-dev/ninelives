@@ -453,7 +453,7 @@ internal static class ArchiveFiles
         // Word takes in pages, web archives and other documents as well, and a list says what they are, not their name
         return Path.GetExtension(entry.Name).ToLowerInvariant() switch
         {
-            ".xml" or ".rels" or ".vml" => !IsPage(entry) && !IsProject(entry),
+            ".xml" or ".rels" or ".vml" => IsTextPart(entry),
             ".rdf" => OfficeText.IsMarkup(start) && !IsPage(entry),
             ".bin" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".emf" or ".wmf" or ".svm" or ".odttf" or ".fntdata" or ".ttf" or ".wdp" => !IsText(start),
             "" => entry.Name == "mimetype" || !IsText(start),
@@ -461,18 +461,21 @@ internal static class ArchiveFiles
         };
     }
 
-    /// <summary>No document has instructions for building a program among its parts. One of them can be there to hide these.</summary>
-    private static bool IsProject(ZipArchiveEntry entry)
+    /// <summary>
+    /// False for a page, for instructions to build a program, and for a file whose first element is not where it can be found.
+    /// The list of a document, or something that looks like one, can be there to hide these.
+    /// </summary>
+    private static bool IsTextPart(ZipArchiveEntry entry)
     {
         const int maxFront = 64 * 1024;
         try
         {
             using var part = new LimitedStream(entry.Open(), maxFront);
-            return OfficeText.ReadRoot(part).Name == "Project";
+            return OfficeText.ReadRoot(part).Name is not ("" or "Project") and var name && !OfficeText.IsPageName(name);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
         {
-            return false;
+            return true;
         }
     }
 

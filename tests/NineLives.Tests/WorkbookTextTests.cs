@@ -24,6 +24,8 @@ public sealed class WorkbookTextTests
     /// <summary>Its length is that of a "B".</summary>
     private static readonly byte[] Next = Cell(new string('x', 66));
 
+    private static readonly byte[] Steps = [.. Text(Link), .. Call(Hyperlink, 1)];
+
     private static byte[] Two(int value) => [(byte)value, (byte)(value >> 8)];
 
     private static byte[] Record(int type, params byte[][] content)
@@ -74,6 +76,10 @@ public sealed class WorkbookTextTests
         { "the next record", [Current, Record(0x207, Cell(Link)), Record(Number, new byte[10])] },
         { "the next record of the older format", [Older, Record(0x204, new byte[6], Two(Link.Length), Encoding.Latin1.GetBytes(Link)), Record(Number, new byte[10])] },
         { "nothing, because it goes on in the next record", [Current, Record(SharedStrings, new byte[8], Two(Link.Length), [0], Encoding.Latin1.GetBytes(Link[..18])), Record(Continue, [1], Encoding.Unicode.GetBytes(Link[18..]), Next)] },
+        { "nothing, because a result goes on in the next record", [Current, Record(0x207, Two(Link.Length), [0], Encoding.Latin1.GetBytes(Link[..12])), Record(Continue, [0], Encoding.Latin1.GetBytes(Link[12..])), Record(Number, new byte[10])] },
+        { "a function in a name", [Current, Record(0x18, [0, 0, 0, 1], Two(Steps.Length), new byte[8], [0, (byte)'a'], Steps)] },
+        { "a function in a format", [Current, Record(0x1B1, [2, 0], Two(Steps.Length), [0, 0], new byte[6], Steps)] },
+        { "a function in the check of a value", [Current, Record(0x1BE, new byte[4], Cell("a"), Cell("b"), Cell("c"), Cell("d"), Two(Steps.Length), [0, 0], Steps, new byte[4])] },
         { "two pieces", [Current, Formula(Text("https://sign-"), Text("in.example/a"), Join, Call(Hyperlink, 1))] },
         { "three pieces", [Current, Formula(Text("https://"), Text("sign-in.example"), Text("/a"), Call(336, 3), Call(Hyperlink, 1))] }
     };
@@ -98,6 +104,37 @@ public sealed class WorkbookTextTests
         var link = Record(0x1B8, new byte[32], Encoding.Unicode.GetBytes($"{Link}\0"));
 
         Assert.Equal([Link, $"{Link}zzz"], Links(Analyze(Current, Formula(Text(Link), Text("zzz"), Join), link)));
+    }
+
+    /// <summary>An archive with some lists of an ordinary size is not too much.</summary>
+    [Fact]
+    public void SeveralWorkbooksInAnArchive_AreAllRead()
+    {
+        byte[] sheet = [.. Current, .. Enumerable.Range(0, 480).SelectMany(_ => Record(0x99, new byte[8_000])), .. Record(0x0A)];
+        using var file = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            for (var i = 0; i < 6; i++)
+            {
+                using var part = zip.CreateEntry($"{i}.xls").Open();
+                part.Write(CompoundFileWriter.Write([new("Workbook", sheet)]));
+            }
+        }
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.zip", file.ToArray());
+
+        Assert.Equal((ThreatVerdict.Benign, 6), (result.Verdict, result.Attachments?.Count ?? 6));
+        Assert.DoesNotContain(result.Findings, f => f.Contains("limits", StringComparison.Ordinal));
+    }
+
+    /// <summary>A document of Word has pictures and links in a part of their own.</summary>
+    [Fact]
+    public void LinkBesideAWorkbook_IsFound()
+    {
+        byte[] text = [.. new byte[2_000], .. Encoding.Latin1.GetBytes(Link), .. new byte[3_000]];
+        var file = CompoundFileWriter.Write([new("WordDocument", new byte[5_000]), new("Data", text), new("Workbook", [.. Current, .. new byte[5_000]])]);
+
+        Assert.Equal([Link], Links(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.doc", file)));
     }
 
     /// <summary>The number of arguments decides what belongs behind the name of the site.</summary>

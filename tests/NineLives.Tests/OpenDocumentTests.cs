@@ -127,6 +127,9 @@ public sealed class OpenDocumentTests
 
         Assert.NotEqual(ThreatVerdict.Benign, alone.Verdict);
         Assert.Equal(alone.Verdict, Analyze("a.zip", Zip(("plan.xml", project), (name, content))).Verdict);
+
+        // Nor by something long in front of it
+        Assert.NotEqual(ThreatVerdict.Benign, Analyze("a.zip", Zip(("plan.xml", $"<!--{new string(' ', 70_000)}-->{project}"), (name, content))).Verdict);
     }
 
     /// <summary>What a macro does is found in its code, which is a text in the file.</summary>
@@ -199,6 +202,28 @@ public sealed class OpenDocumentTests
         var found = Flat(Body("Blocked: 8.8.4.4, late-<text:span>payload.sbs</text:span> and d41d8cd98f00b204e9800998ecf8427e")).CarvedIocs;
 
         Assert.Equal(["8.8.4.4", "d41d8cd98f00b204e9800998ecf8427e", "late-payload.sbs"], found.Select(i => i.Value).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Each of them is a megabyte when it is unpacked.</summary>
+    [Fact]
+    public void ManyListsOfParts_AreReadOnce()
+    {
+        using var file = new MemoryStream();
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var zeros = new byte[1024 * 1024];
+            for (var i = 0; i < 2_000; i++)
+            {
+                using var part = zip.CreateEntry("META-INF/manifest.xml", CompressionLevel.Fastest).Open();
+                part.Write(zeros);
+            }
+        }
+
+        file.Position = 0;
+        using var archive = new ZipArchive(file, ZipArchiveMode.Read);
+        var elapsed = TimeLimit.Start();
+        Assert.False(OfficeText.IsDocument(archive));
+        TimeLimit.Check(elapsed, seconds: 1);
     }
 
     /// <summary>Packages of other programs have a list of their parts and a folder with this name as well.</summary>

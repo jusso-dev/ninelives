@@ -179,11 +179,13 @@ internal static partial class LegacyOffice
                     unlockedWith ??= password;
                 }
 
-                if (decrypted is not null || ((isSearchedHere || replacesFile) && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
+                if (decrypted is not null || replacesFile || (isSearchedHere && name.ToUpperInvariant() is not ("PICTURES" or "DATA")))
                 {
                     textLength += content.Length;
+
+                    // Whoever unpacked the file has already paid for what is only read once more
                     var isExtra = decrypted is null && !isSearchedHere;
-                    if (textLength <= MaxText && (!isExtra || budget.BytesLeft >= content.Length) && budget.Take(content.Length))
+                    if (textLength <= MaxText && (isExtra || budget.Take(content.Length)))
                     {
                         texts.Add(rest ?? decrypted ?? content);
                     }

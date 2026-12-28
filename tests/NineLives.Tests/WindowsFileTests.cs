@@ -10,6 +10,17 @@ public sealed class WindowsFileTests
 {
     private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
 
+    /// <summary>A telephone number begins like a formula, and only the first part of such a cell is looked at.</summary>
+    [Fact]
+    public void LinkFarBehindAPlusSign_IsWhole()
+    {
+        for (var length = 3_940; length < 4_010; length += 7)
+        {
+            var text = $"name,note\n+61 400,\"Rose & Son {new string('x', length)} https://garden.example/item/account\"\n";
+            Assert.Equal("https://garden.example/item/account", Assert.Single(new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.csv", Encoding.UTF8.GetBytes(text)).CarvedIocs, i => i.Type == IocType.Url).Value);
+        }
+    }
+
     /// <summary>Excel opens tables that are a text, and calculates what is in them.</summary>
     [Theory]
     [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&\".example/a\",\"Open\")\nE\n")]
@@ -22,6 +33,8 @@ public sealed class WindowsFileTests
     [InlineData("a.slk", "ID;P\nC;X1;Y1;K\"Open\";EHYPERLINK(\"https://sign-in\"&R2C1,\"Open\")\nE\n", ThreatVerdict.Unknown)]
     [InlineData("a.csv", "name,link\nAna,\"=HYPERLINK(\"\"https://sign-in\"\"&B2)\"\n", ThreatVerdict.Unknown)]
     [InlineData("a.csv", "name,link\nAna,https://garden.example/?a=1&b=2\n", ThreatVerdict.Benign)]
+    [InlineData("a.csv", "name,note\nAna,\"- Q&A: see \"\"https://garden.example\"\" for details\"\n", ThreatVerdict.Benign)]
+    [InlineData("a.csv", "name,note\nAna,@ana Q&A at \"https://garden.example\" today\n", ThreatVerdict.Benign)]
     public void FormulaInATableThatHidesTheSite_IsNoAllClear(string name, string content, ThreatVerdict verdict) =>
         Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor()).Analyze(name, Encoding.UTF8.GetBytes(content)).Verdict);
 

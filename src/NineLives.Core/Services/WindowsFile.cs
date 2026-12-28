@@ -21,6 +21,9 @@ internal static partial class WindowsFile
     public const string Command = "shortcut command: ";
 
     private const int MaxListed = 20;
+
+    /// <summary>Of a longer cell, only the beginning is looked at.</summary>
+    private const int MaxCell = 4000;
     private const int MaxShown = 300;
 
     // SharePoint and Power BI write such files themselves when someone exports a list or a report
@@ -203,12 +206,12 @@ internal static partial class WindowsFile
             return $"\n{joined}\n";
         }
 
-        static bool Joins(string formula) => formula.Contains("://", StringComparison.Ordinal) && formula.Contains('"', StringComparison.Ordinal) &&
+        static bool Joins(string formula) => formula.Length < MaxCell && formula.Contains("://", StringComparison.Ordinal) && formula.Contains('"', StringComparison.Ordinal) &&
             (formula.Contains('&', StringComparison.Ordinal) || formula.Contains("CONCAT", StringComparison.OrdinalIgnoreCase));
         var result = type == Sylk
             // A semicolon in a formula is written twice
             ? string.Join('\n', text.Split('\n').Select(line => line.IndexOf(";E", StringComparison.Ordinal) is var start and > 0 && Joins(line) ? line[..start] + Read(line[(start + 2)..].Replace(";;", ";", StringComparison.Ordinal)) : line))
-            : CalculatedCell().Replace(text, cell => !Joins(cell.Value) ? cell.Value
+            : CalculatedCell().Replace(text, cell => !Joins(cell.Value) || !BeginsAsFormula().IsMatch(cell.Value) ? cell.Value
                 // So is a quotation mark, when the whole cell is in them
                 : Read(cell.Value.TrimStart() is ['"', .. var quoted] ? quoted.Replace("\"\"", "\"", StringComparison.Ordinal) : cell.Value));
         return isChanged ? result : null;
@@ -291,6 +294,10 @@ internal static partial class WindowsFile
     private static partial Regex WebAddress();
 
     /// <summary>Functions that send or get something. No one needs them in a list that is exchanged as text.</summary>
+    /// <summary>With a function or a text. Notes often begin with one of these signs as well.</summary>
+    [GeneratedRegex(@"^\s{0,20}""?[=+\-@][=+\-@\s(]{0,20}(?:[A-Z_][\w.]{0,60}\(|"")", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BeginsAsFormula();
+
     [GeneratedRegex(@"\b(?:DDE|WEBSERVICE|IMAGE|IMPORT(?:XML|DATA|HTML|FEED|RANGE))\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LoadingFunction();
 

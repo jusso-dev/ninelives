@@ -24,12 +24,16 @@ internal static partial class RtfDocument
     private static readonly HashSet<string> Data = new(StringComparer.Ordinal)
         { "pict", "themedata", "colorschememapping", "datastore", "latentstyles", "datafield", "blipuid", "panose", "fontemb", "fontfile" };
 
-    /// <summary>Their text is in another place than the one around it, such as the name of the author.</summary>
-    private static readonly HashSet<string> Apart = new(StringComparer.Ordinal)
+    /// <summary>A reader does not see their text where it is in the file, such as the name of the author, or not at all.</summary>
+    private static readonly HashSet<string> Aside = new(StringComparer.Ordinal)
     {
         "title", "subject", "author", "manager", "company", "operator", "category", "keywords", "comment", "doccomm", "hlinkbase", "propname", "staticval", "linkval",
-        "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "footnote", "annotation", "atnid", "atnauthor", "shptxt"
+        "atnid", "atnauthor", "bkmkstart", "bkmkend"
     };
+
+    /// <summary>Their text is in another place on the page than the one around it.</summary>
+    private static readonly HashSet<string> Apart = new(StringComparer.Ordinal)
+        { "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "footnote", "annotation", "shptxt" };
 
     private enum Target
     {
@@ -48,7 +52,12 @@ internal static partial class RtfDocument
     {
         public Target Target;
         public bool IsStart;
-        public bool IsApart;
+
+        /// <summary>Also for the groups in it.</summary>
+        public bool IsAside;
+
+        /// <summary>Where the text begins that is in another place, or 0.</summary>
+        public int ApartStart;
         public int FallbackLength;
 
         /// <summary>The command of the field that this group belongs to, which can be inside the command of another one.</summary>
@@ -120,6 +129,7 @@ internal static partial class RtfDocument
     public static OfficeContents Read(ReadOnlySpan<byte> content, AnalysisBudget budget)
     {
         var text = new StringBuilder();
+        var aside = new StringBuilder();
         var listing = new StringBuilder();
 
         // What the document does, apart from what it shows
@@ -144,6 +154,11 @@ internal static partial class RtfDocument
 
             switch (group.Target)
             {
+                case Target.Text when group.IsAside:
+                    aside.Append(aside.Length < MaxText ? value : ' ');
+                    isCutOff |= aside.Length >= MaxText;
+                    aside.Length = Math.Min(aside.Length, MaxText);
+                    break;
                 case Target.Text when text.Length < MaxText:
                     text.Append(value);
                     break;
@@ -200,7 +215,7 @@ internal static partial class RtfDocument
 
                 groups.Push(group);
                 group.IsStart = false;
-                group.IsApart = false;
+                group.ApartStart = 0;
                 group.LinkStart = -1;
                 Interrupt();
             }
@@ -209,9 +224,11 @@ internal static partial class RtfDocument
                 toSkip = 0;
                 var ended = group;
                 group = groups.TryPop(out var outer) ? outer : group;
-                if (ended.IsApart)
+                if (ended.ApartStart > 0)
                 {
-                    Show('\n');
+                    // An empty one changes nothing, so it does not split an address either
+                    text.Length -= text.Length == ended.ApartStart ? 1 : 0;
+                    text.Append(text.Length >= ended.ApartStart ? "\n" : string.Empty);
                 }
 
                 if (ended is { IsStart: true, Target: Target.Field })
@@ -362,10 +379,15 @@ internal static partial class RtfDocument
                         Show('\n');
                         break;
                     default:
-                        if (Apart.Contains(word))
+                        if (group.Target == Target.Text && Aside.Contains(word))
                         {
+                            group.IsAside = true;
                             Show('\n');
-                            group.IsApart = true;
+                        }
+                        else if (group is { Target: Target.Text, IsAside: false, ApartStart: 0 } && Apart.Contains(word))
+                        {
+                            text.Append('\n');
+                            group.ApartStart = text.Length;
                         }
 
                         if (Data.Contains(word))
@@ -407,10 +429,10 @@ internal static partial class RtfDocument
         }
 
         isCutOff |= text.Length >= MaxText;
-        budget.Take(text.Length + commands.Length);
+        budget.Take(text.Length + aside.Length + commands.Length);
         return OfficeContents.None with
         {
-            Text = text.Append('\n').Append(commands).ToString(),
+            Text = text.Append('\n').Append(aside).Append('\n').Append(commands).ToString(),
             Listing = listing.ToString(),
             Files = files,
             Links = links,
