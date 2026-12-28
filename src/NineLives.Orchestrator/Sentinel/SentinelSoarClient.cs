@@ -470,7 +470,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine("#### Extracted Indicators (Defanged)");
             foreach (var ioc in investigationCase.ExtractedIocs.Take(20))
             {
-                sb.AppendLine($"- **{ioc.Type}**: `{Shorten(string.Concat(ioc.DefangedValue.Where(ch => ch != '`' && !IsInvisible(ch))))}`");
+                sb.AppendLine($"- **{ioc.Type}**: {AsDefanged(ioc.DefangedValue)}");
             }
 
             if (investigationCase.ExtractedIocs.Count > 20)
@@ -631,6 +631,25 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
             sb.AppendLine();
         }
 
+        if (investigationCase.DefenderBlocks?.Where(b => b.Succeeded).ToList() is { Count: > 0 } blocks)
+        {
+            const int most = 10;
+            sb.AppendLine("#### Blocked in Defender");
+            foreach (var block in blocks.Take(most))
+            {
+                sb.AppendLine($"- {AsDefanged(CaseExplainer.Defang(block.Value))} — " + (block.RemovedAtUtc is { } removed
+                    ? $"no longer, removed {removed:u} by {SanitizeMarkdownCell(block.RemovedBy)}"
+                    : $"until {block.ExpiresAtUtc:u}, by {SanitizeMarkdownCell(block.RequestedBy)}"));
+            }
+
+            if (blocks.Count > most)
+            {
+                sb.AppendLine($"- _...and {blocks.Count - most} more in the case_");
+            }
+
+            sb.AppendLine();
+        }
+
         // Active detonation chambers. Link to the portal, not the session: a Kasm session URL carries a bearer
         // token, and incident comments are readable by everyone with access to the Sentinel workspace.
         var activeChambers = investigationCase.Chambers
@@ -702,6 +721,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         var text = string.Join(' ', SanitizeMarkdownCell(value, int.MaxValue).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return text.Length == 0 ? otherwise : $"`{(text.Length <= start + end ? text : $"{text[..start]}…{text[^end..]}")}`";
     }
+
+    private static string AsDefanged(string indicator) => $"`{Shorten(string.Concat(indicator.Where(ch => ch != '`' && !IsInvisible(ch))))}`";
 
     private static string Shorten(string value) => value.Length <= 200 ? value : value[..200] + "…";
 

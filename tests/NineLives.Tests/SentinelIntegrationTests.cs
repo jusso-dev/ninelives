@@ -199,6 +199,21 @@ public sealed class SentinelIntegrationTests
         Assert.Contains("No matches for the indicators that were searched.", Comment([]));
     }
 
+    /// <summary>Colleagues who only work in Sentinel would block it once more.</summary>
+    [Fact]
+    public void Comment_SaysWhatWasBlocked()
+    {
+        var at = new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero);
+        DefenderIndicatorBlock Block(string value, bool succeeded = true) => new(value, IocType.Url, succeeded, "1", "Block", at.AddDays(30), "ana@contoso.com", at);
+
+        var comment = SentinelSoarClient.BuildIncidentCommentMarkdown(
+            MaliciousCase() with { DefenderBlocks = [Block("https://evil.sbs/a"), Block("https://evil.sbs/b") with { RemovedAtUtc = at.AddDays(1), RemovedBy = "bo@contoso.com" }, Block("https://evil.sbs/c", succeeded: false)] }, null);
+
+        Assert.Contains("- `hxxps://evil[.]sbs/a` — until 2027-01-27 09:00:00Z, by ana@contoso.com", comment, StringComparison.Ordinal);
+        Assert.Contains("no longer, removed 2026-12-29 09:00:00Z by bo@contoso.com", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("sbs/c", comment, StringComparison.Ordinal);
+    }
+
     /// <summary>Whoever reads the incident does not see the console, and "unknown" without a reason reads as an all-clear.</summary>
     [Fact]
     public void Comment_SaysWhyAndWhatWasNotChecked()
