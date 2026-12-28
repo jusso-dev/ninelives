@@ -75,6 +75,9 @@ internal static partial class PageInspector
         var hidden = EncodedText.Decode(html);
         var visible = CountVisibleText(html, out var commentLength);
         var redirect = visible <= MaxRedirectPageText ? FindScriptRedirect(html, hidden.Text) : null;
+
+        // Nobody reads "One moment, please" for a minute, and kits wait that long because scanners do not
+        var refresh = page.Refresh ?? (visible <= MaxRedirectPageText ? page.SlowRefresh : null);
         if (!hidden.IsComplete)
         {
             findings.Add($"The page contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
@@ -240,13 +243,21 @@ internal static partial class PageInspector
 
         // The evidence is here, wherever the page leads afterwards
         var score = reasons.Sum(r => r.Points);
-        if (redirect is not null && page.Refresh is null && (score > 0 || page.AsksForPassword || html.Length - commentLength > MaxRedirectPageCode))
+        if (redirect is not null && refresh is null && (score > 0 || page.AsksForPassword || html.Length - commentLength > MaxRedirectPageCode))
         {
             findings.Add($"A script on the page can send its visitor on to '{redirect}'. This was not followed.");
             redirect = null;
         }
 
-        if (address.IsFile && score == 0 && !page.AsksForPassword && visible <= MaxRedirectPageText && Uri.TryCreate(page.Refresh ?? redirect, UriKind.Absolute, out var next) && next.Scheme is "http" or "https" && !WellKnownDomains.IsWithin(next.SafeHost(), ownDomains ?? []))
+        // Where it fills the page or stands almost alone, a visitor sees the other site, and thinks that it is this one
+        var frame = refresh is not null || redirect is not null || score > 0 || page.AsksForPassword ? null : page.Frames.Where(f => f.FillsPage || visible <= MaxRedirectPageText).Select(f => f.Target).FirstOrDefault(target =>
+            Uri.TryCreate(target, UriKind.Absolute, out var inside) && inside.Scheme is "http" or "https" && PhishingInspector.GetRegistrableDomain(inside.SafeHost()) != site && !WellKnownDomains.HasOnlyOwnContent(inside.SafeHost()));
+        if (frame is not null)
+        {
+            findings.Add($"The page shows another site in a frame, '{ArchiveInspector.Printable(new Uri(frame).SafeHost())}'.");
+        }
+
+        if (address.IsFile && score == 0 && !page.AsksForPassword && visible <= MaxRedirectPageText && Uri.TryCreate(refresh ?? redirect ?? frame, UriKind.Absolute, out var next) && next.Scheme is "http" or "https" && !WellKnownDomains.IsWithin(next.SafeHost(), ownDomains ?? []))
         {
             findings.Add($"{OnlySendsOn} '{ArchiveInspector.Printable(next.SafeHost())}'.");
         }
@@ -254,7 +265,7 @@ internal static partial class PageInspector
         // Applications draw themselves with scripts, and so do phishing kits and the checks in front of them
         var needsScripts = visible <= MaxEmptyPageText && !page.AsksForPassword && score == 0 &&
             html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !WellKnownDomains.HasOnlyOwnContent(address.SafeHost());
-        return new PageEvidence(score, findings, page.Refresh ?? redirect, needsScripts
+        return new PageEvidence(score, findings, refresh ?? redirect ?? frame, needsScripts
             ? $"The page shows next to nothing without its scripts, which were not run, so what a visitor sees {AnalysisGap.Marker}."
             : null)
         {
@@ -262,15 +273,17 @@ internal static partial class PageInspector
         };
     }
 
-    /// <summary>Reads "5; url=https://...". Returns null when a visitor would have time to read the page first.</summary>
-    public static string? ReadRefresh(string content)
+    /// <summary>Reads "5; url=https://..." as browsers do, for which "url=" can be missing. Null when it only loads the page again.</summary>
+    public static (string Target, bool IsSlow)? ReadRefresh(string content)
     {
         const int maxSeconds = 30;
-        var url = content.IndexOf("url=", StringComparison.OrdinalIgnoreCase);
-        return url >= 0 && (!double.TryParse(content.Split(';', ',')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= maxSeconds)
-            ? content[(url + 4)..].Trim('\'', '"', ' ')
+        return RefreshValue().Match(content) is { Success: true } value
+            ? (value.Groups["url"].Value.Trim('\'', '"', ' '), double.TryParse(value.Groups["seconds"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > maxSeconds)
             : null;
     }
+
+    [GeneratedRegex(@"^\s{0,100}(?<seconds>[\d.]{0,20})\s{0,100}(?:[;,]\s{0,100}|(?<=\s))(?:url\s{0,100}=\s{0,100})?(?<url>[^\s;,][^\r\n]{0,4000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RefreshValue();
 
     /// <summary>Counts what a visitor sees, without the markup, the code and the comments.</summary>
     private static int CountVisibleText(string html, out int commentLength)

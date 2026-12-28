@@ -18,7 +18,17 @@ internal sealed record HtmlLink(string Target, string Text, string? FullText = n
 /// <param name="Origin">The address that the page calls its own.</param>
 /// <param name="Inner">Pages and scripts that are the value of an attribute, where they can be written in another way.</param>
 internal sealed record HtmlContents(
-    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, string Inner, bool HasMoreLinks = false, string? Origin = null);
+    string Text, IReadOnlyList<HtmlLink> Links, string Title, bool AsksForPassword, IReadOnlyList<string> FormTargets, string? Refresh, IReadOnlyList<string> Shares, string Inner, bool HasMoreLinks = false, string? Origin = null)
+{
+    /// <summary>The same as <see cref="Refresh"/> when it takes so long that a visitor can read the page first.</summary>
+    public string? SlowRefresh { get; init; }
+
+    /// <summary>Other pages that can be seen in this one.</summary>
+    public IReadOnlyList<HtmlFrame> Frames { get; init; } = [];
+}
+
+/// <param name="FillsPage">Then, a visitor sees nothing but the page in it.</param>
+internal sealed record HtmlFrame(string Target, bool FillsPage);
 
 /// <summary>Reads the links and text of an HTML document in one pass, the way a browser or mail client reads them.</summary>
 internal static partial class HtmlReader
@@ -41,6 +51,8 @@ internal static partial class HtmlReader
         var title = new StringBuilder();
         var formTargets = new List<string>();
         var shares = new List<string>();
+        var frames = new List<HtmlFrame>();
+        string? slowRefresh = null;
         var inTitle = false;
         var asksForPassword = false;
         var inNoScript = false;
@@ -121,7 +133,7 @@ internal static partial class HtmlReader
         }
 
         shares.AddRange(NetworkShare.InText().Matches(StyleEscape().Replace(styles.ToString(), ReadStyleEscape)).Select(m => m.Value).Where(a => NetworkShare.IsShare(a, isPage: true)).Take(MaxShares));
-        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, inner.ToString(), hasMoreLinks, origin);
+        return new HtmlContents(text.ToString(), links, Words(title.ToString()), asksForPassword, formTargets, refresh, shares, inner.ToString(), hasMoreLinks, origin) { SlowRefresh = slowRefresh, Frames = frames };
 
         // It counts for the whole page, also in front of it, but not in a comment
         void FindBaseAddress()
@@ -252,18 +264,24 @@ internal static partial class HtmlReader
                         }
 
                         break;
-                    case "iframe" or "script" or "frame":
-                        Add(tag["src"] ?? string.Empty, string.Empty);
+                    case "iframe" or "script" or "frame" or "embed" or "object":
+                        var source = tag[tag.Name == "object" ? "data" : "src"] ?? string.Empty;
+                        Add(source, string.Empty);
+                        if (tag.Name != "script" && source.Length > 0 && !inNoScript && frames.Count < MaxInnerPages && FrameOf(tag, Resolve(source)) is { } frame)
+                        {
+                            frames.Add(frame);
+                        }
+
+                        break;
+                    case "meta" when !inNoScript && string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) && PageInspector.ReadRefresh(tag["content"] ?? string.Empty) is { } next:
+                        Add(next.Target, string.Empty);
+                        shares.AddRange(NetworkShare.IsShare(next.Target, isPage: true) ? [next.Target] : []);
+                        (refresh, slowRefresh) = next.IsSlow ? (refresh, slowRefresh ?? next.Target) : (refresh ?? next.Target, slowRefresh);
                         break;
                     case "meta" when tag["content"] is { } content && content.IndexOf("url=", StringComparison.OrdinalIgnoreCase) is var url and >= 0:
                         var destination = content[(url + 4)..].Trim('\'', '"', ' ');
                         Add(destination, string.Empty);
                         shares.AddRange(NetworkShare.IsShare(destination, isPage: true) ? [destination] : []);
-                        if (string.Equals(tag["http-equiv"]?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase) && !inNoScript)
-                        {
-                            refresh ??= PageInspector.ReadRefresh(content);
-                        }
-
                         break;
                     case "style" when position >= styleEnd:
                         // In a drawing, this element can end right away, so what follows is read like the rest, too
@@ -301,6 +319,23 @@ internal static partial class HtmlReader
     /// <summary>Browsers do not need the semicolon behind the number of a character.</summary>
     [GeneratedRegex(@"&#(?:[xX][0-9A-Fa-f]{1,7}(?![0-9A-Fa-f;])|[0-9]{1,8}(?![0-9;]))", RegexOptions.CultureInvariant)]
     private static partial Regex UnfinishedNumber();
+
+    /// <summary>Returns null for one that nobody sees, such as those that count visitors.</summary>
+    private static HtmlFrame? FrameOf(Tag tag, string target)
+    {
+        var style = tag["style"] ?? string.Empty;
+        string? Size(string name) => (StyleSize().Matches(style).LastOrDefault(m => m.Groups[1].Value.Equals(name, StringComparison.OrdinalIgnoreCase))?.Groups[2].Value ?? tag[name])?.Trim();
+        static bool IsTiny(string? size) => size is not null && double.TryParse(size.TrimEnd('p', 'x', 'P', 'X', ' '), NumberStyles.Float, CultureInfo.InvariantCulture, out var pixels) && pixels <= 2;
+        static bool IsFull(string? size) => size is not null && (size.StartsWith("100%", StringComparison.Ordinal) || size.StartsWith("100v", StringComparison.OrdinalIgnoreCase) || size.StartsWith("100d", StringComparison.OrdinalIgnoreCase));
+        var (width, height) = (Size("width"), Size("height"));
+        return HiddenStyle().IsMatch(style) || tag["hidden"] is not null || IsTiny(width) || IsTiny(height) ? null : new HtmlFrame(target, tag.Name == "frame" || (IsFull(width) && IsFull(height)));
+    }
+
+    [GeneratedRegex(@"(?<![\w\-])(width|height)\s{0,20}:\s{0,20}([\d.]{1,20}\s{0,5}(?:%|[a-z]{0,4}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StyleSize();
+
+    [GeneratedRegex(@"display\s{0,20}:\s{0,20}none|visibility\s{0,20}:\s{0,20}hidden", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HiddenStyle();
 
     /// <summary>The words of a text on one line, without characters that do not show.</summary>
     private static string Words(string text) =>

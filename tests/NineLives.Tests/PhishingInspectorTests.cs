@@ -750,6 +750,38 @@ public sealed class PhishingInspectorTests
         return response;
     }
 
+    /// <summary>A visitor looks at the other site, and hacked pages often have nothing but such a frame.</summary>
+    [Theory]
+    [InlineData("<iframe src='https://portal.garden-club.example/evil'></iframe>", true)]
+    [InlineData("<object data='https://portal.garden-club.example/evil' type='text/html'></object>", true)]
+    [InlineData("<embed src='https://portal.garden-club.example/evil'>", true)]
+    [InlineData("LONG<iframe src='https://portal.garden-club.example/evil' style='position:fixed;top:0;width:100%;height:100vh'></iframe>", true)]
+    [InlineData("LONG<iframe src='https://portal.garden-club.example/evil' width='100%' height='100%'></iframe>", true)]
+    [InlineData("<meta http-equiv=refresh content='0;https://portal.garden-club.example/evil'>", true)]
+    [InlineData("<meta http-equiv=refresh content='90; url=https://portal.garden-club.example/evil'>", true)]
+    // A map in a page, one that counts visitors, and a page that says when it ends the session
+    [InlineData("LONG<iframe src='https://portal.garden-club.example/evil' width='400' height='300'></iframe>", false)]
+    [InlineData("<iframe src='https://portal.garden-club.example/evil' style='display:none'></iframe>", false)]
+    [InlineData("<iframe src='https://portal.garden-club.example/evil' width=1 height=1></iframe>", false)]
+    [InlineData("<noscript><iframe src='https://portal.garden-club.example/evil'></iframe></noscript>", false)]
+    [InlineData("LONG<meta http-equiv=refresh content='900; url=https://portal.garden-club.example/evil'>", false)]
+    [InlineData("<meta http-equiv=refresh content='30'>", false)]
+    [InlineData("<iframe src='/evil'></iframe>", false)]
+    public async Task SiteThatAVisitorSees_IsJudged(string body, bool isSeen)
+    {
+        var page = $"<html><head><title>Plan</title></head><body><p>One moment, please. This is the plan of our garden club.</p>{body.Replace("LONG", string.Concat(Enumerable.Repeat("<p>We meet on Tuesday and look at the roses. </p>", 20)), StringComparison.Ordinal)}</body></html>";
+        var asked = new List<string>();
+
+        var result = await InspectAsync("https://start.garden-shop.example/plan", request =>
+        {
+            asked.Add(request.RequestUri!.AbsoluteUri);
+            return Html(request.RequestUri.Host == "portal.garden-club.example" ? "<title>Sign in to your account</title><form action='https://collect.other.example/p'><input type=password name=p></form>" : page);
+        });
+
+        Assert.Equal(isSeen, asked.Contains("https://portal.garden-club.example/evil"));
+        Assert.Equal(isSeen ? ThreatVerdict.Suspicious : ThreatVerdict.Benign, result.Verdict);
+    }
+
     private static Task<PhishingInspectionResult> InspectAsync(
         string url,
         Func<HttpRequestMessage, HttpResponseMessage>? respond = null,

@@ -31,8 +31,8 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer, IR
         var evidence = await ReadContentAsync(response, address, timeout, caller).ConfigureAwait(false);
 
         // Works like the tag in a page, and with every kind of answer
-        return response.Headers.TryGetValues("Refresh", out var refresh) && PageInspector.ReadRefresh(string.Join(", ", refresh)) is { } target
-            ? (evidence ?? new PageEvidence(0, [], null)) with { RefreshTarget = target }
+        return response.Headers.TryGetValues("Refresh", out var refresh) && PageInspector.ReadRefresh(string.Join(", ", refresh)) is { IsSlow: false } next
+            ? (evidence ?? new PageEvidence(0, [], null)) with { RefreshTarget = next.Target }
             : evidence;
     }
 
