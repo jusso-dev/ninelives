@@ -80,6 +80,11 @@ public sealed class WorkbookTextTests
         { "a function in a name", [Current, Record(0x18, [0, 0, 0, 1], Two(Steps.Length), new byte[8], [0, (byte)'a'], Steps)] },
         { "a function in a format", [Current, Record(0x1B1, [2, 0], Two(Steps.Length), [0, 0], new byte[6], Steps)] },
         { "a function in the check of a value", [Current, Record(0x1BE, new byte[4], Cell("a"), Cell("b"), Cell("c"), Cell("d"), Two(Steps.Length), [0, 0], Steps, new byte[4])] },
+        { "how the text looks and is spoken", [Current, Record(SharedStrings, new byte[8], Two(Link.Length), [0x0C], Two(2), Four(6), Encoding.Latin1.GetBytes(Link), new byte[8], new byte[6], Next)] },
+        { "a choice, brackets and a function that returns the text", [Current, Formula([0x1E, 1, 0], [0x19, 0x04, 1, 0, 4, 0, 0, 0], Text(Link), [0x15], Fixed(130), [0x19, 0x02, 0, 0], Call(100, 2))] },
+        { "a sum and a comparison", [Current, Formula(FirstCell, [0x19, 0x10, 0, 0], Text(Link), [0x0B])] },
+        { "a cell in the older format", [Older, Formula([0x44, 0, 0, 0], [0x17, (byte)Link.Length, .. Encoding.Latin1.GetBytes(Link)], [0x0B])] },
+        { "a function in a name with wide characters", [Current, Record(0x18, [0, 0, 0, 2], Two(Steps.Length), new byte[8], [1, (byte)'a', 0, 0x2D, 0x4E], Steps)] },
         { "two pieces", [Current, Formula(Text("https://sign-"), Text("in.example/a"), Join, Call(Hyperlink, 1))] },
         { "three pieces", [Current, Formula(Text("https://"), Text("sign-in.example"), Text("/a"), Call(336, 3), Call(Hyperlink, 1))] }
     };
@@ -311,7 +316,8 @@ public sealed class WorkbookTextTests
         {
             var noise = new byte[random.Next(0, 90)];
             random.NextBytes(noise);
-            Read([.. Record(0x809, [0, (byte)random.Next(5, 7)]), .. Record(CellFormula, new byte[20], Two(random.Next(0, 100)), noise), .. Record(SharedStrings, noise), .. Record(Continue, noise), .. Record(0x4BC, noise), .. Record(0x221, noise), .. Record(0x207, noise), .. Record(0x204, noise)]);
+            Read([.. Record(0x809, [0, (byte)random.Next(5, 7)]), .. Record(CellFormula, new byte[20], Two(random.Next(0, 100)), noise), .. Record(SharedStrings, noise), .. Record(Continue, noise), .. Record(0x4BC, noise), .. Record(0x221, noise), .. Record(0x207, noise), .. Record(0x204, noise),
+                .. Record(0x18, noise), .. Record(0x1B1, noise), .. Record(0x1BE, noise)]);
         }
 
         TimeLimit.Check(elapsed, seconds: 10);
