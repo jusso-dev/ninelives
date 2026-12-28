@@ -752,6 +752,7 @@ public sealed partial class StaticArtifactAnalyzer
         // Teams of the organisation are called after the products that they look after
         var imitated = (isBounce || isFromUs ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
             ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || (match is { IsOwn: true, Match: BrandMatch.Typo } && match.Brand.IndexOf('.', StringComparison.Ordinal) >= minNameToImitate) ? match.Brand : null)
+            ?? ownDomains.FirstOrDefault(own => !WellKnownDomains.IsWithin(domain, [own]) && $".{domain}".Contains($".{own}.", StringComparison.OrdinalIgnoreCase))
             ?? (namedAddress.Length > 0 && !writesFor && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
         {
@@ -769,6 +770,13 @@ public sealed partial class StaticArtifactAnalyzer
         if (imitated is null && writesFor && !isFromUs && (!WellKnownDomains.IsKnownService(domain) || WellKnownDomains.IsMailbox(domain)) && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root)
         {
             unclear.Add($"'{ArchiveInspector.Printable(domain)}' writes in the name of '{ArchiveInspector.Printable(namedAddress)}', as some services do. Anyone can write that, so a false name {AnalysisGap.Marker}.");
+        }
+
+        // Surveys and payrolls come like this, and so do most attempts to pose as the IT department
+        if (imitated is null && !isFromUs && !WellKnownDomains.IsOfOrganisation(domain, ownDomains) && !(isConfirmed && WellKnownDomains.IsKnownService(domain) && !WellKnownDomains.IsMailbox(domain)) &&
+            BrandImpersonation.FindOwnInDisplayName(sender.Name, root, brands) is { } ownName)
+        {
+            unclear.Add($"The sender calls itself '{ArchiveInspector.Printable(sender.Name)}', with the name of your organisation ('{ownName}'), and writes from '{ArchiveInspector.Printable(domain)}'. Anyone can write that, so a false name {AnalysisGap.Marker}.");
         }
 
         var elsewhere = replies.Select(DomainOf).Where(d => PhishingInspector.GetRegistrableDomain(d) != root).Distinct(StringComparer.Ordinal).ToList();

@@ -121,7 +121,14 @@ internal static partial class BrandImpersonation
     public static bool IsOfKnownBrand(string registrableDomain) => Brands.Any(brand => IsOwnedBy(brand, registrableDomain));
 
     /// <summary>Finds a brand in the display name of a sender whose address does not belong to it.</summary>
-    public static string? FindInDisplayName(string displayName, string registrableDomain)
+    public static string? FindInDisplayName(string displayName, string registrableDomain) => FindInDisplayName(displayName, registrableDomain, Brands);
+
+    /// <summary>The same for the name of the organisation, which services that write for it use as well.</summary>
+    /// <param name="brands">From <see cref="WithNamesOf"/>.</param>
+    public static string? FindOwnInDisplayName(string displayName, string registrableDomain, IEnumerable<Brand> brands) =>
+        FindInDisplayName(displayName, registrableDomain, brands.Where(brand => brand.Domain is not null));
+
+    private static string? FindInDisplayName(string displayName, string registrableDomain, IEnumerable<Brand> brands)
     {
         // Nobody sees more of it. A bar is as good as an "l" there, and "Micro-soft" is not a name of its own.
         const int maxName = 500;
@@ -129,7 +136,7 @@ internal static partial class BrandImpersonation
         var plain = ToAsciiLookalike(name).Replace('|', 'l');
         var joined = NameSeparator().Replace(plain, string.Empty);
         var (nameWords, plainWords, joinedWords) = (Words(name), Words(plain), Words(joined));
-        return Brands.FirstOrDefault(brand =>
+        return brands.FirstOrDefault(brand =>
             !brand.IsOrdinaryWord &&
             !IsOwnedBy(brand, registrableDomain) &&
             (Mentions(brand, name, nameWords) || Mentions(brand, plain, plainWords) || (brand.Name.Length >= MinTypoLength && brand.Name != AlsoAThing && joinedWords.Contains(brand.Name)) || IsSameHeight(brand, plainWords)))?.Name;

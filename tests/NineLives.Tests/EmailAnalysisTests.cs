@@ -609,6 +609,27 @@ public sealed class EmailAnalysisTests
         Assert.Equal(verdict, analyzer.Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Verdict);
     }
 
+    /// <summary>"Contoso IT Support" is how strangers pose as colleagues, and how some services write for an organisation.</summary>
+    [Theory]
+    [InlineData("Contoso IT Support <a@mail.garden.example.org>", ThreatVerdict.Unknown)]
+    [InlineData("\"ana.bauer @ contoso.com\" <a@mail.garden.example.org>", ThreatVerdict.Unknown)]
+    [InlineData("C\u043Entoso HR <a@gmail.com>", ThreatVerdict.Unknown)]
+    [InlineData("Ana Bauer <ana@contoso.com.garden.example>", ThreatVerdict.Suspicious)]
+    [InlineData("Ana Bauer <ana@mail.contoso.com.garden.example>", ThreatVerdict.Suspicious)]
+    [InlineData("Contoso IT Support <it@contoso.com>", ThreatVerdict.Benign)]
+    [InlineData("Contoso IT Support <it@contoso.service-now.com>", ThreatVerdict.Benign)]
+    // Anyone can open an account at the first one, and only the company itself writes from the second
+    [InlineData("Contoso HR via SurveyMonkey <noreply@surveymonkey.com>", ThreatVerdict.Unknown)]
+    [InlineData("Contoso Travel <noreply@booking.com>", ThreatVerdict.Benign)]
+    [InlineData("Ana Bauer <a@mail.garden.example.org>", ThreatVerdict.Benign)]
+    public void NameOfTheOrganisation_ProvesNothing(string from, ThreatVerdict verdict)
+    {
+        var domain = from[(from.LastIndexOf('@') + 1)..^1];
+        var email = $"Authentication-Results: mx.contoso.com; spf=pass smtp.mailfrom={domain}; dkim=pass header.d={domain}; dmarc=pass header.from={domain}\r\nFrom: {from}\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello Tom, please have a look.\r\n";
+
+        Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email)).Verdict);
+    }
+
     /// <summary>The sender writes the names of the recipients, and can write their own.</summary>
     [Fact]
     public void RecipientAtTheSiteOfTheSender_ExcusesNothing()
