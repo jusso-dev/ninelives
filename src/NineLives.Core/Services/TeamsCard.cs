@@ -24,6 +24,7 @@ public static class TeamsCard
         ArgumentNullException.ThrowIfNull(investigationCase);
         ArgumentNullException.ThrowIfNull(written);
         const int maxReasons = 3;
+        const int maxGaps = 2;
         var c = investigationCase;
         var lines = new List<(string? Label, string Text)> { (null, c.Title) };
         lines.AddRange(written.Take(MaxReporters).Select(w => ((string?)$"{Harmless(w.ReportedBy ?? "A colleague")} wrote", w.ReporterMessage ?? string.Empty)));
@@ -37,8 +38,10 @@ public static class TeamsCard
             lines.Add(("The same email", $"in {(others == 1 ? "one more case" : $"{others.ToString(CultureInfo.InvariantCulture)} more cases")}"));
         }
 
-        lines.AddRange(CaseExplainer.Explain(c, now).Reasons.Take(maxReasons).Select(r => ((string?)"Why", r.Text)));
-        return Write($"{(c.Verdict == ThreatVerdict.Unknown ? "Not judged yet" : $"{c.Verdict}, risk {c.RiskScore.ToString(CultureInfo.InvariantCulture)} of 100")}. Nobody has this case yet.", lines, "Open Case", $"{portalUrl.TrimEnd('/')}/cases/{c.CaseId}");
+        var explanation = CaseExplainer.Explain(c, now);
+        lines.AddRange(explanation.Reasons.Take(maxReasons).Select(r => ((string?)"Why", r.Text)));
+        lines.AddRange(explanation.NotChecked.Take(c.Verdict == ThreatVerdict.Unknown ? maxGaps : 0).Select(gap => ((string?)"Not checked", gap)));
+        return Write($"{(c.Verdict == ThreatVerdict.Unknown ? c.TriagedAtUtc is null ? "Not judged yet" : "The checks could not decide" : $"{c.Verdict}, risk {c.RiskScore.ToString(CultureInfo.InvariantCulture)} of 100")}. Nobody has this case yet.", lines, "Open Case", $"{portalUrl.TrimEnd('/')}/cases/{c.CaseId}");
     }
 
     public static byte[] ForMany(int cases, string portalUrl) => Write(

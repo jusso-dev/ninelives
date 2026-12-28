@@ -10,7 +10,7 @@ A message goes out within about half a minute after the automated checks of a ca
 - It is **Open** and nobody has it.
 - Its verdict is **Malicious**. Or a colleague has written something with their report, for example that they have entered their password, and the email is not Benign.
 
-The message has the title of the case, the verdict with its most important reasons, who has reported the email and what they have written, and a button that opens the case. It has no files, no notes and no links to the site of the attacker.
+The message has the title of the case, the verdict with its most important reasons or, when there is none, what could not be checked, who has reported the email and what they have written, and a button that opens the case. It has no files, no notes and no links to the site of the attacker.
 
 **A campaign is one message.** When forty people report the same email, the channel gets one message that says so, and at most one more every hour while the reports go on. You still hear within the minute when a colleague has written something, or when a verdict is worse than the message said. The same subject is not enough: emails count as the same only with the same text, sender and result of the checks. Incidents of Sentinel are never grouped.
 

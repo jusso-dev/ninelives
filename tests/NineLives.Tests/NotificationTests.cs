@@ -134,6 +134,24 @@ public sealed class NotificationTests
         Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
     }
 
+    /// <summary>"Not judged yet" would tell people to wait for something that does not come.</summary>
+    [Fact]
+    public async Task CaseThatCouldNotBeJudged_SaysWhatIsMissing()
+    {
+        await using var channel = new Channel();
+        await channel.AddAsync("Reported email: Your plan", c => c with
+        {
+            Verdict = ThreatVerdict.Unknown, TriagedAtUtc = c.CreatedAtUtc, Reporter = new CaseReporter("Bo <bo@contoso.example>", true, "Is this real?"),
+            ArtifactAnalyses = [EmailFrom("hr@evil.invalid") with { Findings = [$"The text is encrypted, so its content {AnalysisGap.Marker}."] }]
+        });
+
+        Assert.Equal(1, await channel.Service.TellAsync(CancellationToken.None));
+
+        var texts = TextsOf(channel.Messages[0]);
+        Assert.StartsWith("The checks could not decide", texts[0], StringComparison.Ordinal);
+        Assert.Contains($"The text is encrypted, so its content {AnalysisGap.Marker}.", texts);
+    }
+
     /// <summary>A link can turn out to be harmful later, and "Not judged yet" was not a warning.</summary>
     [Fact]
     public async Task CaseThatBecomesWorse_IsToldAgain()
