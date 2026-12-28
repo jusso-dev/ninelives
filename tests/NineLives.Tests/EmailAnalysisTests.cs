@@ -717,6 +717,43 @@ public sealed class EmailAnalysisTests
         Assert.Equal(expected, result.Email?.From);
     }
 
+    /// <summary>An answer goes to every address, so a familiar one must not hide another.</summary>
+    [Theory]
+    [InlineData("Reply-To: a@garden.example.org, x@refund.example.net\r\n", "a@garden.example.org, x@refund.example.net", "garden.example.org to refund.example.net")]
+    [InlineData("Reply-To: a@garden.example.org; x@refund.example.net\r\n", "a@garden.example.org, x@refund.example.net", "garden.example.org to refund.example.net")]
+    [InlineData("Reply-To: <x@refund.example.net>, Ana <a@garden.example.org>\r\n", "x@refund.example.net, a@garden.example.org", "garden.example.org to refund.example.net")]
+    [InlineData("Reply-To: a@garden.example.org\r\nReply-To: x@refund.example.net\r\n", "a@garden.example.org, x@refund.example.net", "garden.example.org to refund.example.net")]
+    [InlineData("Reply-To:\r\nReply-To: x@refund.example.net\r\n", "x@refund.example.net", "garden.example.org to refund.example.net")]
+    [InlineData("Reply-To: x@refund.example.net, y@prize.example.com\r\n", "x@refund.example.net, y@prize.example.com", "garden.example.org to refund.example.net|garden.example.org to prize.example.com")]
+    // A name can have a comma, and even an address, without an answer going there
+    [InlineData("Reply-To: \"Bauer, x@refund.example.net\" <a@garden.example.org>\r\n", "a@garden.example.org", "")]
+    [InlineData("Reply-To: a@garden.example.org, b@mail.garden.example.org\r\n", "a@garden.example.org, b@mail.garden.example.org", "")]
+    [InlineData("", null, "")]
+    public void EveryReplyAddress_IsChecked(string header, string? expected, string elsewhere)
+    {
+        var email = $"From: Ana <a@garden.example.org>\r\n{header}To: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(expected, result.Email?.ReplyTo);
+        Assert.Equal(elsewhere, string.Join('|', result.MatchedRules.Where(r => r.RuleId == "NL-MAIL-004").SelectMany(r => r.MatchedIndicators)));
+        Assert.All(expected?.Split(", ") ?? [], address => Assert.Contains(result.CarvedIocs, i => i.Value == address));
+    }
+
+    /// <summary>A service that writes for somebody is excused when answers go to them, but not when they also go to somebody else.</summary>
+    [Theory]
+    [InlineData("ana@garden-club.org", true)]
+    [InlineData("ana@garden-club.org, help@forms.example.org", true)]
+    [InlineData("ana@garden-club.org, x@refund.example.net", false)]
+    public void NameOfAnotherAddress_IsExcusedWhenOnlyItGetsTheAnswers(string replyTo, bool isExcused)
+    {
+        var email = $"From: \"ana@garden-club.org\" <docs@forms.example.org>\r\nReply-To: {replyTo}\r\nAuthentication-Results: mx.contoso.com; dmarc=pass header.from=forms.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email));
+
+        Assert.Equal(isExcused, result.MatchedRules.All(r => r.RuleId != "NL-MAIL-002"));
+    }
+
     [Fact]
     public void LongSender_CanHideAnother()
     {

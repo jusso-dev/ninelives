@@ -44,7 +44,10 @@ public sealed partial class StaticArtifactAnalyzer
         // Mail programs differ in whom they show when there are several. So the stranger counts, and the others are what it calls itself.
         (string Name, string Address) sender = shownSenders.OrderBy(s => WellKnownDomains.IsWithin(DomainOf(s.Address), budget.OwnDomains)).FirstOrDefault((string.Empty, string.Empty));
         sender = shownSenders.Count > 1 ? (string.Join(' ', shownSenders.Where(s => s.Address != sender.Address).Select(s => s.Address).Append(sender.Name)), sender.Address) : sender;
-        var replyTo = ReadAddress(email.Header("Reply-To"));
+
+        // An answer goes to all of them, so a familiar one must not hide another
+        var replies = email.Headers.Where(h => h.Name.Equals("Reply-To", StringComparison.OrdinalIgnoreCase)).SelectMany(h => SendersIn(h.Value, ';')).Select(r => r.Address)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxSenders).ToList();
 
         // Only the topmost result was written by the receiving server. The sender may have added others below it. The server also
         // repeats what the sender says of itself, and "dmarc=pass@evil.example" is an address. So a result counts where one
@@ -99,7 +102,7 @@ public sealed partial class StaticArtifactAnalyzer
         var matches = steps.Run(() => EvaluateRules([EmailType], fileName, rich.Listing, string.Join('\n', links.Select(l => l.Target).Distinct(StringComparer.Ordinal))).ToList(), [])
             // Nothing in the text of an email runs. Colleagues and newsletters write about commands, and only some senders want them to be run.
             .UnionBy(named.Where(m => isRequest || !IsAboutCommands(m.RuleId)), m => m.RuleId)
-            .Concat(steps.Run(() => CheckSender(sender, replyTo, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, ours, isConfirmed || saysItIsConfirmed, isFromUs || saysItIsFromUs, unclear).ToList(), []))
+            .Concat(steps.Run(() => CheckSender(sender, replies, authentication, BrandImpersonation.WithNamesOf(budget.OwnDomains), budget.OwnDomains, ours, isConfirmed || saysItIsConfirmed, isFromUs || saysItIsFromUs, unclear).ToList(), []))
             .Concat(steps.Run(() => CheckLinks(links, ours, isConfirmed || saysItIsConfirmed ? DomainOf(sender.Address) : null, unclear).ToList(), []))
             .Concat(CheckAttachmentNames(email.Attachments))
             .Concat(CheckReminder(email.ReminderSound))
@@ -127,7 +130,7 @@ public sealed partial class StaticArtifactAnalyzer
             unclear.Add($"The attached email names a sender in your organisation. Whoever attached it can have written that, so a forged one {AnalysisGap.Marker}.");
         }
 
-        var findings = new List<string> { $"Email from {email.Header("From")}, subject \"{email.Header("Subject")}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
+        var findings = new List<string> { $"Email from {SendersAsWritten(email)}, subject \"{email.Header("Subject")}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
         findings.AddRange(matches.Select(Describe));
         if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)
         {
@@ -330,13 +333,13 @@ public sealed partial class StaticArtifactAnalyzer
         // a forged address: its domain belongs to another victim.
         var results = authentication.Split(' ');
         var isForged = results.Contains("dmarc=fail") || results.Contains("compauth=fail") || results.Contains("spf=fail");
-        var origin = string.Join('\n', isForged ? string.Empty : $"{sender.Address}\n{ReadAddress(email.Header("Return-Path")).Address}", replyTo.Address,
+        var origin = string.Join('\n', isForged ? string.Empty : $"{sender.Address}\n{ReadAddress(email.Header("Return-Path")).Address}", string.Join('\n', replies),
             string.Join('\n', SenderIpAddress().Matches($"{email.Header("Authentication-Results")}\n{email.Header("Received-SPF")}\n{email.Header("X-Forefront-Antispam-Report")}")
                 .Select(m => m.Groups["ip"].Value)));
         var addressees = EmailAddress().Matches($"{email.Header("To")}\n{email.Header("Cc")}\n{email.Header("Delivered-To")}").Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // An email to many people can name its own sender as the recipient
-        string[] senders = [.. ((string[])[sender.Address, replyTo.Address]).Where(a => a.Length > 0 && !WellKnownDomains.IsWithin(DomainOf(a), budget.OwnDomains))];
+        string[] senders = [.. ((string[])[sender.Address, .. replies]).Where(a => a.Length > 0 && !WellKnownDomains.IsWithin(DomainOf(a), budget.OwnDomains))];
         addressees.ExceptWith(senders);
         // Nor is the colleague who reports an email, also in a greeting in that email
         if ((isReport && attachments is [{ Email: not null }] ? sender.Address : reporter) is { } colleague && WellKnownDomains.IsWithin(DomainOf(colleague), budget.OwnDomains))
@@ -367,7 +370,7 @@ public sealed partial class StaticArtifactAnalyzer
         return new StaticArtifactAnalysisResult(
             fileName, size, hashes.Sha256, hashes.Sha1, hashes.Md5, detectedType, entropy, IsHighEntropy: false,
             matches, iocs, findings, riskScore, VerdictOf(riskScore, findings, attachments), analyzedAt,
-            new EmailSummary(SendersAsWritten(email), replyTo.Address.Length > 0 ? replyTo.Address : null, email.Header("Subject"), authentication)
+            new EmailSummary(SendersAsWritten(email), replies.Count > 0 ? string.Join(", ", replies) : null, email.Header("Subject"), authentication)
             {
                 Text = BeginningOf(asSeen),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
@@ -680,7 +683,7 @@ public sealed partial class StaticArtifactAnalyzer
     private static bool IsToKnownSite(string target) => !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || WellKnownDomains.Contains(uri.SafeHost());
 
     private static IEnumerable<YaraRuleMatch> CheckSender(
-        (string Name, string Address) sender, (string Name, string Address) replyTo, string authentication, IReadOnlyList<Brand> brands, IReadOnlyCollection<string> ownDomains, IReadOnlyCollection<string> ours,
+        (string Name, string Address) sender, List<string> replies, string authentication, IReadOnlyList<Brand> brands, IReadOnlyCollection<string> ownDomains, IReadOnlyCollection<string> ours,
         bool isConfirmed, bool isFromUs, List<string> unclear)
     {
         var domain = DomainOf(sender.Address);
@@ -717,7 +720,7 @@ public sealed partial class StaticArtifactAnalyzer
         const int minNameToImitate = 7;
 
         // A service that writes for somebody names them, and answers go to them. For the names that attackers use, that is no excuse.
-        var writesFor = isConfirmed && namedAddress.Length > 0 && (namedAddress.Equals(replyTo.Address, StringComparison.OrdinalIgnoreCase) || sender.Name.Contains(" via ", StringComparison.OrdinalIgnoreCase)) && DomainOf(namedAddress) is var namedDomain &&
+        var writesFor = isConfirmed && namedAddress.Length > 0 && ((replies.Contains(namedAddress, StringComparer.OrdinalIgnoreCase) && replies.TrueForAll(r => r.Equals(namedAddress, StringComparison.OrdinalIgnoreCase) || PhishingInspector.GetRegistrableDomain(DomainOf(r)) == root)) || sender.Name.Contains(" via ", StringComparison.OrdinalIgnoreCase)) && DomainOf(namedAddress) is var namedDomain &&
             !WellKnownDomains.IsWithin(namedDomain, ours) && !BrandImpersonation.IsOfKnownBrand(PhishingInspector.GetRegistrableDomain(namedDomain));
 
         // "Microsoft Outlook" is the name with which Exchange says that an email was not delivered
@@ -745,12 +748,12 @@ public sealed partial class StaticArtifactAnalyzer
             unclear.Add($"'{ArchiveInspector.Printable(domain)}' writes in the name of '{ArchiveInspector.Printable(namedAddress)}', as some services do. Anyone can write that, so a false name {AnalysisGap.Marker}.");
         }
 
-        var replyDomain = DomainOf(replyTo.Address);
-        if (replyDomain.Length > 0 && PhishingInspector.GetRegistrableDomain(replyDomain) != root && !(WellKnownDomains.Contains(domain) && isConfirmed))
+        var elsewhere = replies.Select(DomainOf).Where(d => PhishingInspector.GetRegistrableDomain(d) != root).Distinct(StringComparer.Ordinal).ToList();
+        if (elsewhere.Count > 0 && !(WellKnownDomains.Contains(domain) && isConfirmed))
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-004", "Email_Replies_Go_Elsewhere", "Low",
-                "Replies go to another domain than the sender's. Newsletters do this too.", [$"{domain} to {replyDomain}"]);
+                "Replies go to another domain than the sender's. Newsletters do this too.", [.. elsewhere.Select(d => $"{domain} to {d}")]);
         }
     }
 
@@ -893,7 +896,8 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     /// <summary>One or more senders, separated by commas, which can also be in names, remarks and brackets.</summary>
-    private static List<(string Name, string Address)> SendersIn(string header)
+    /// <param name="alsoBetween">Another sign that separates them. Outlook writes a semicolon.</param>
+    private static List<(string Name, string Address)> SendersIn(string header, char alsoBetween = ',')
     {
         var senders = new List<(string Name, string Address)>();
         for (int i = 0, start = 0; i <= header.Length; i++)
@@ -904,7 +908,7 @@ public sealed partial class StaticArtifactAnalyzer
             }
 
             // A part without an address is the beginning of a name, such as "PayPal, Inc."
-            if ((i >= header.Length || header[i] == ',') && ReadAddress(header[Math.Min(start, header.Length)..Math.Min(i, header.Length)]) is { Address.Length: > 0 } sender)
+            if ((i >= header.Length || header[i] == ',' || header[i] == alsoBetween) && ReadAddress(header[Math.Min(start, header.Length)..Math.Min(i, header.Length)]) is { Address.Length: > 0 } sender)
             {
                 senders.Add(sender);
                 start = i + 1;
