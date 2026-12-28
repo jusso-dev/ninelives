@@ -53,6 +53,7 @@ internal static partial class HtmlReader
         var shares = new List<string>();
         var frames = new List<HtmlFrame>();
         string? slowRefresh = null;
+        string? frameStyles = null;
         var inTitle = false;
         var asksForPassword = false;
         var inNoScript = false;
@@ -267,7 +268,7 @@ internal static partial class HtmlReader
                     case "iframe" or "script" or "frame" or "embed" or "object":
                         var source = tag[tag.Name == "object" ? "data" : "src"] ?? string.Empty;
                         Add(source, string.Empty);
-                        if (tag.Name != "script" && source.Length > 0 && !inNoScript && frames.Count < MaxInnerPages && FrameOf(tag, Resolve(source)) is { } frame)
+                        if (tag.Name != "script" && source.Length > 0 && !inNoScript && frames.Count < MaxInnerPages && FrameOf(tag, Resolve(source), frameStyles ??= FrameStylesOf(html)) is { } frame)
                         {
                             frames.Add(frame);
                         }
@@ -320,19 +321,43 @@ internal static partial class HtmlReader
     [GeneratedRegex(@"&#(?:[xX][0-9A-Fa-f]{1,7}(?![0-9A-Fa-f;])|[0-9]{1,8}(?![0-9;]))", RegexOptions.CultureInvariant)]
     private static partial Regex UnfinishedNumber();
 
-    /// <summary>Returns null for one that nobody sees, such as those that count visitors.</summary>
-    private static HtmlFrame? FrameOf(Tag tag, string target)
+    /// <summary>The rules in the page that give something the whole size. Most pages have none.</summary>
+    private static string FrameStylesOf(string html)
     {
-        var style = tag["style"] ?? string.Empty;
-        string? Size(string name) => (StyleSize().Matches(style).LastOrDefault(m => m.Groups[1].Value.Equals(name, StringComparison.OrdinalIgnoreCase))?.Groups[2].Value ?? tag[name])?.Trim();
-        static bool IsTiny(string? size) => size is not null && double.TryParse(size.TrimEnd('p', 'x', 'P', 'X', ' '), NumberStyles.Float, CultureInfo.InvariantCulture, out var pixels) && pixels <= 2;
-        static bool IsFull(string? size) => size is not null && (size.StartsWith("100%", StringComparison.Ordinal) || size.StartsWith("100v", StringComparison.OrdinalIgnoreCase) || size.StartsWith("100d", StringComparison.OrdinalIgnoreCase));
-        var (width, height) = (Size("width"), Size("height"));
-        return HiddenStyle().IsMatch(style) || tag["hidden"] is not null || IsTiny(width) || IsTiny(height) ? null : new HtmlFrame(target, tag.Name == "frame" || (IsFull(width) && IsFull(height)));
+        const int maxLength = 100_000;
+        var styles = string.Concat(StyleElement().Matches(html).Select(m => m.Groups[1].Value));
+        return styles.Length > maxLength ? styles[..maxLength] : styles;
     }
 
-    [GeneratedRegex(@"(?<![\w\-])(width|height)\s{0,20}:\s{0,20}([\d.]{1,20}\s{0,5}(?:%|[a-z]{0,4}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<style\b[^>]{0,500}>([^<]{0,100000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StyleElement();
+
+    /// <summary>Returns null for one that nobody sees, such as those that count visitors.</summary>
+    /// <param name="styles">What the styles of the page say about its frames.</param>
+    private static HtmlFrame? FrameOf(Tag tag, string target, string styles)
+    {
+        const double largeWidth = 800;
+        const double largeHeight = 600;
+        var style = tag["style"] ?? string.Empty;
+        string[] names = [.. (tag["class"] ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(20).Select(name => $".{name}"), $"#{tag["id"]}", "iframe"];
+        var rules = string.Join(';', styles.Split('}').Select(rule => rule.Split('{', 2)).Where(rule => rule.Length == 2 && FrameSelector().Matches(rule[0]).Any(m => names.Contains(m.Value, StringComparer.OrdinalIgnoreCase))).Select(rule => rule[1]));
+
+        // "width: 1px; min-width: 100%" is how pages make a frame fill the screen of an iPhone
+        List<string> Sizes(string name) =>
+            [.. StyleSize().Matches($"{rules};{style}").Where(m => m.Groups["name"].Value.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(m => m.Groups["size"].Value.Trim()), .. new[] { tag[name]?.Trim() }.OfType<string>()];
+        static double Pixels(string size) => double.TryParse(size.AsSpan().TrimEnd("pxPX "), NumberStyles.Float, CultureInfo.InvariantCulture, out var pixels) ? pixels : double.NaN;
+        static bool IsFull(string size) => size.StartsWith("100%", StringComparison.Ordinal) || size.StartsWith("100v", StringComparison.OrdinalIgnoreCase) || size.StartsWith("100d", StringComparison.OrdinalIgnoreCase);
+        static bool IsTiny(List<string> sizes) => sizes.Exists(size => Pixels(size) <= 2) && !sizes.Exists(IsFull);
+        var (width, height) = (Sizes("width"), Sizes("height"));
+        return HiddenStyle().IsMatch(style) || tag["hidden"] is not null || IsTiny(width) || IsTiny(height) ? null
+            : new HtmlFrame(target, tag.Name == "frame" || (width.Exists(size => IsFull(size) || Pixels(size) >= largeWidth) && height.Exists(size => IsFull(size) || Pixels(size) >= largeHeight)));
+    }
+
+    [GeneratedRegex(@"(?<![\w\-])(?:min-)?(?<name>width|height)\s{0,20}:\s{0,20}(?<size>[\d.]{1,20}\s{0,5}(?:%|[a-z]{0,4}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StyleSize();
+
+    [GeneratedRegex(@"[.#]?[\w\-]{1,100}", RegexOptions.CultureInvariant)]
+    private static partial Regex FrameSelector();
 
     [GeneratedRegex(@"display\s{0,20}:\s{0,20}none|visibility\s{0,20}:\s{0,20}hidden", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HiddenStyle();

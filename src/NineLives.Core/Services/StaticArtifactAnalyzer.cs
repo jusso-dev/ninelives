@@ -1151,7 +1151,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             }
 
             // WinRAR and others open it like an archive
-            if (!IsProgramName(fileName) && EncodedFile().IsMatch(text))
+            if (!IsProgramName(fileName) && (EncodedFile().IsMatch(text) || (extension is ".uue" or ".uu" && EmailParser.ReadUuencoded(text).Any())))
             {
                 return ArchiveFiles.Uuencoded;
             }

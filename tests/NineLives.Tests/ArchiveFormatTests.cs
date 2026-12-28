@@ -23,6 +23,7 @@ public sealed class ArchiveFormatTests
     [Theory]
     [InlineData("invoice.uue", "")]
     [InlineData("invoice.txt", "\r\n")]
+    [InlineData("invoice.uue", "section 1 of 1 of file run.ps1\r\n\r\n")]
     public void UuencodedFile_IsUnpacked(string name, string front)
     {
         // "vssadmin delete shadows /all /quiet"

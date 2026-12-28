@@ -752,7 +752,7 @@ public sealed partial class StaticArtifactAnalyzer
         // Teams of the organisation are called after the products that they look after
         var imitated = (isBounce || isFromUs ? null : BrandImpersonation.FindInDisplayName(sender.Name, root))
             ?? (match.Match is BrandMatch.Host or BrandMatch.Lookalike && !(match.IsOwn && match.Match == BrandMatch.Host) || (match is { IsOwn: true, Match: BrandMatch.Typo } && match.Brand.IndexOf('.', StringComparison.Ordinal) >= minNameToImitate) ? match.Brand : null)
-            ?? ownDomains.FirstOrDefault(own => !WellKnownDomains.IsWithin(domain, [own]) && $".{domain}".Contains($".{own}.", StringComparison.OrdinalIgnoreCase))
+            ?? ownDomains.FirstOrDefault(own => !WellKnownDomains.IsWithin(domain, [own]) && $".{domain}".Contains($".{own}.", StringComparison.OrdinalIgnoreCase) && !root.StartsWith($"{own}.", StringComparison.OrdinalIgnoreCase))
             ?? (namedAddress.Length > 0 && !writesFor && PhishingInspector.GetRegistrableDomain(DomainOf(namedAddress)) != root ? namedAddress : null);
         if (imitated is not null)
         {
@@ -774,7 +774,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         // Surveys and payrolls come like this, and so do most attempts to pose as the IT department
         if (imitated is null && !isFromUs && !WellKnownDomains.IsOfOrganisation(domain, ownDomains) && !(isConfirmed && WellKnownDomains.IsKnownService(domain) && !WellKnownDomains.IsMailbox(domain)) &&
-            BrandImpersonation.FindOwnInDisplayName(sender.Name, root, brands) is { } ownName)
+            BrandImpersonation.FindOwnInDisplayName(sender.Name, root, brands) is { } ownName && PosesAsOrganisation(sender.Name, ownName, ownDomains))
         {
             unclear.Add($"The sender calls itself '{ArchiveInspector.Printable(sender.Name)}', with the name of your organisation ('{ownName}'), and writes from '{ArchiveInspector.Printable(domain)}'. Anyone can write that, so a false name {AnalysisGap.Marker}.");
         }
@@ -789,10 +789,28 @@ public sealed partial class StaticArtifactAnalyzer
     }
 
     /// <summary>
+    /// The name of a company is often an ordinary word, as in "Tech Summit 2026". So it has to stand alone, with one of the
+    /// departments that write to everybody, or as an address.
+    /// </summary>
+    private static bool PosesAsOrganisation(string name, string ownName, IReadOnlyCollection<string> ownDomains)
+    {
+        var letters = BrandImpersonation.ReadLetters(name);
+        var own = BrandImpersonation.ReadLetters(ownName);
+        return letters.Trim(' ', '"', '\'') == own || ownDomains.Any(domain => letters.Contains(BrandImpersonation.ReadLetters(domain), StringComparison.Ordinal)) ||
+            (WholeWords().Matches(letters).Any(word => word.Value == own) && (Department().IsMatch(name) || Department().IsMatch(letters)));
+    }
+
+    [GeneratedRegex(@"[\p{L}\p{N}]{1,100}", RegexOptions.CultureInvariant)]
+    private static partial Regex WholeWords();
+
+    [GeneratedRegex(@"\b(?:IT|ICT|HR|RH|CEO|CFO|help ?-?desk|service ?-?desk|support|admin\w{0,12}|security|sicherheit|payroll|lohn\w{0,20}|gehalt\w{0,20}|personal(?:abteilung|wesen)|human resources|ressources humaines|recursos humanos|risorse umane|accounts?|accounting|finance|buchhaltung|comptabilit\w{1,3}|contabil\w{1,6}|management|gesch\u00E4ftsf\u00FChrung|benefits|compliance|legal|team|notifications?|mail(?:box|er)?|voicemail|portal|intranet)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Department();
+
+    /// <summary>
     /// What a person takes the text of a link for, who sees neither that its letters are wide ones nor that one of them is
     /// Cyrillic. A site can have such letters in its name, so they are only read as others where that gives a well-known one.
     /// </summary>
-    private static string AsRead(string text)
+    private static string AsRead(string text, IReadOnlyCollection<string> ownDomains)
     {
         if (Ascii.IsValid(text))
         {
@@ -800,7 +818,7 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         var plain = ReadableText.Of(text);
-        return !Ascii.IsValid(plain) && BrandImpersonation.ReadLetters(plain) is var similar && SiteInText().Match(similar) is { Success: true } site && WellKnownDomains.Contains(site.Value) ? similar : plain;
+        return !Ascii.IsValid(plain) && BrandImpersonation.ReadLetters(plain) is var similar && SiteInText().Match(similar) is { Success: true } site && (WellKnownDomains.Contains(site.Value) || WellKnownDomains.IsWithin(site.Value, ownDomains)) ? similar : plain;
     }
 
     [GeneratedRegex(@"\b(?:[a-z0-9\-]{1,63}\.){1,10}[a-z]{2,24}\b", RegexOptions.CultureInvariant)]
@@ -816,7 +834,7 @@ public sealed partial class StaticArtifactAnalyzer
         var namesKnownSite = false;
         foreach (var link in links)
         {
-            foreach (var text in (link.FullText is null || link.FullText == link.Text ? [link.Text] : new[] { link.Text, link.FullText }).Select(AsRead))
+            foreach (var text in (link.FullText is null || link.FullText == link.Text ? [link.Text] : new[] { link.Text, link.FullText }).Select(text => AsRead(text, ownDomains)))
             {
                 // A single word that is an address, or a full address between a few others. "Read more at contoso.com" is not
                 // a promise about where the link goes.

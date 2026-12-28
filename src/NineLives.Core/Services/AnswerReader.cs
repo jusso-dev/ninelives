@@ -31,9 +31,17 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer, IR
         var evidence = await ReadContentAsync(response, address, timeout, caller).ConfigureAwait(false);
 
         // Works like the tag in a page, and with every kind of answer
-        return response.Headers.TryGetValues("Refresh", out var refresh) && PageInspector.ReadRefresh(string.Join(", ", refresh)) is { IsSlow: false } next
-            ? (evidence ?? new PageEvidence(0, [], null)) with { RefreshTarget = next.Target }
-            : evidence;
+        if (!response.Headers.TryGetValues("Refresh", out var refresh) || PageInspector.ReadRefresh(string.Join(", ", refresh)) is not { } next)
+        {
+            return evidence;
+        }
+
+        evidence ??= new PageEvidence(0, [], null);
+        return !next.IsSlow ? evidence with { RefreshTarget = next.Target }
+            // It is not known here how much there is to read meanwhile
+            : Uri.TryCreate(address, next.Target, out var later) && PhishingInspector.GetRegistrableDomain(later.SafeHost()) != PhishingInspector.GetRegistrableDomain(address.SafeHost())
+                ? evidence with { Findings = [.. evidence.Findings, $"The server sends its visitor on to '{ArchiveInspector.Printable(later.SafeHost())}' after a while, so what a visitor sees {AnalysisGap.Marker}."] }
+                : evidence;
     }
 
     private async Task<PageEvidence?> ReadContentAsync(HttpResponseMessage response, Uri address, CancellationToken timeout, CancellationToken caller)

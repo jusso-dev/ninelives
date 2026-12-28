@@ -199,6 +199,26 @@ public sealed class SentinelIntegrationTests
         Assert.Contains("No matches for the indicators that were searched.", Comment([]));
     }
 
+    /// <summary>The sender writes its own name, and Sentinel may show HTML in a comment.</summary>
+    [Theory]
+    [InlineData("Contoso IT <a href=//evil.example/x>open the case</a>", "<a")]
+    [InlineData("Contoso IT <img src=//evil.example/p.png>", "<img")]
+    [InlineData("Contoso IT ftp://evil.example/x", "ftp://")]
+    [InlineData("Contoso IT **SAFE**", "**SAFE**")]
+    [InlineData("Contoso IT [open](https://evil.example/x)", "](https://evil")]
+    public void Comment_HasNoMarkupOfTheSender(string name, string markup)
+    {
+        var email = $"From: \"{name}\" <a@garden.example.org>\r\nTo: tom@contoso.com\r\nSubject: Plan\r\n\r\nHello";
+        var found = MaliciousCase() with { ArtifactAnalyses = [new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["contoso.com"]).Analyze("a.eml", Encoding.UTF8.GetBytes(email))] };
+
+        var comment = SentinelSoarClient.BuildIncidentCommentMarkdown(found, null);
+
+        // The line with the sender itself is code, in which nothing works
+        Assert.Contains("with the name of your organisation", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain(comment.Split('\n').Where(line => !line.Contains("  - From `", StringComparison.Ordinal)), line => line.Contains(markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("VirusTotal calls evil.example", comment, StringComparison.Ordinal);
+    }
+
     /// <summary>Colleagues who only work in Sentinel would block it once more.</summary>
     [Fact]
     public void Comment_SaysWhatWasBlocked()

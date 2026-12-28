@@ -750,6 +750,33 @@ public sealed class PhishingInspectorTests
         return response;
     }
 
+    /// <summary>Nobody knows what a page without its scripts shows, wherever a frame in it or its refresh leads.</summary>
+    [Theory]
+    [InlineData("<iframe src='https://www.harmless.example/' width=300 height=50></iframe>")]
+    [InlineData("<iframe src='https://www.harmless.example/' style='width:100%;height:100%'></iframe>")]
+    [InlineData("<meta http-equiv=refresh content='3600;url=https://www.harmless.example/'>")]
+    public async Task PageThatNeedsItsScripts_IsNoAllClearBecauseOfAnother(string addition)
+    {
+        var result = await InspectAsync("https://start.garden-shop.example/plan", request =>
+            Html(request.RequestUri!.Host == "www.harmless.example" ? "<title>Garden</title><p>We sell roses and tulips, and we are open every day from nine to five.</p>" : $"<title>Plan</title><div id=root></div>{addition}<script src=/a.js></script>"));
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+    }
+
+    /// <summary>A server can send its visitor on as well, and then the page does not say so.</summary>
+    [Fact]
+    public async Task SlowRefreshInAHeaderToAnotherSite_IsNamed()
+    {
+        var result = await InspectAsync("https://start.garden-shop.example/plan", _ =>
+        {
+            var answer = Html("<title>Plan</title><p>One moment, please. This is the plan of our garden club.</p>");
+            answer.Headers.TryAddWithoutValidation("Refresh", "31; url=https://portal.garden-club.example/evil");
+            return answer;
+        });
+
+        Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
+    }
+
     /// <summary>A browser shows what comes with an error, and some kits send their page like that because scanners stop there.</summary>
     [Theory]
     [InlineData(404, "<title>Sign in to your account</title><form action='https://collect.other.example/p'><input type=password name=p></form>", ThreatVerdict.Suspicious)]
@@ -785,6 +812,17 @@ public sealed class PhishingInspectorTests
     [InlineData("LONG<iframe src='https://portal.garden-club.example/evil' width='100%' height='100%'></iframe>", true)]
     [InlineData("<meta http-equiv=refresh content='0;https://portal.garden-club.example/evil'>", true)]
     [InlineData("<meta http-equiv=refresh content='90; url=https://portal.garden-club.example/evil'>", true)]
+    // What a visitor sees at once counts for more than what comes later, and a harmless frame in front hides nothing
+    [InlineData("<meta http-equiv=refresh content='3600;url=https://www.harmless.example/'><script>location.href='https://portal.garden-club.example/evil'</script>", true)]
+    [InlineData("<meta http-equiv=refresh content='3600;url=https://www.harmless.example/'><iframe src='https://portal.garden-club.example/evil' style='width:100%;height:100vh'></iframe>", true)]
+    [InlineData("<iframe src='https://www.harmless.example/' width=300 height=50></iframe><iframe src='https://portal.garden-club.example/evil' style='width:100%;height:100vh'></iframe>", true)]
+    [InlineData("LONG<iframe src='https://portal.garden-club.example/evil' style='width:1px;min-width:100%;height:100vh'></iframe>", true)]
+    [InlineData("LONG<style>iframe{width:100%;height:100vh}</style><iframe src='https://portal.garden-club.example/evil' width=1 height=1></iframe>", true)]
+    [InlineData("LONG<style>.full { width: 100vw; height: 100vh }</style><iframe class='a full' src='https://portal.garden-club.example/evil'></iframe>", true)]
+    [InlineData("<input type=password style='display:none'><iframe src='https://portal.garden-club.example/evil' style='width:100%;height:100%'></iframe>", true)]
+    [InlineData("<meta http-equiv=refresh content='0;BLANKSurl=https://portal.garden-club.example/evil'>", true)]
+    [InlineData("<meta http-equiv=refresh content='0000000000000000000000000;url=https://portal.garden-club.example/evil'>", true)]
+    [InlineData("<meta http-equiv=refresh content='0;url=https:&#10;//portal.&#10;garden-club.example/evil'>", true)]
     // A map in a page, one that counts visitors, and a page that says when it ends the session
     [InlineData("LONG<iframe src='https://portal.garden-club.example/evil' width='400' height='300'></iframe>", false)]
     [InlineData("<iframe src='https://portal.garden-club.example/evil' style='display:none'></iframe>", false)]
@@ -792,10 +830,12 @@ public sealed class PhishingInspectorTests
     [InlineData("<noscript><iframe src='https://portal.garden-club.example/evil'></iframe></noscript>", false)]
     [InlineData("LONG<meta http-equiv=refresh content='900; url=https://portal.garden-club.example/evil'>", false)]
     [InlineData("<meta http-equiv=refresh content='30'>", false)]
+    [InlineData("<meta http-equiv=refresh content=' 300'>", false)]
+    [InlineData("<p>Book a table here, or call us in the evening between six and ten.</p><iframe src='https://portal.garden-club.example/evil' width=600 height=500></iframe>", false)]
     [InlineData("<iframe src='/evil'></iframe>", false)]
     public async Task SiteThatAVisitorSees_IsJudged(string body, bool isSeen)
     {
-        var page = $"<html><head><title>Plan</title></head><body><p>One moment, please. This is the plan of our garden club.</p>{body.Replace("LONG", string.Concat(Enumerable.Repeat("<p>We meet on Tuesday and look at the roses. </p>", 20)), StringComparison.Ordinal)}</body></html>";
+        var page = $"<html><head><title>Plan</title></head><body><p>One moment, please. This is the plan of our garden club.</p>{body.Replace("BLANKS", new string(' ', 120), StringComparison.Ordinal).Replace("LONG", string.Concat(Enumerable.Repeat("<p>We meet on Tuesday and look at the roses. </p>", 20)), StringComparison.Ordinal)}</body></html>";
         var asked = new List<string>();
 
         var result = await InspectAsync("https://start.garden-shop.example/plan", request =>

@@ -618,6 +618,12 @@ public sealed class EmailAnalysisTests
     [InlineData("Ana Bauer <ana@mail.contoso.com.garden.example>", ThreatVerdict.Suspicious)]
     [InlineData("Contoso IT Support <it@contoso.com>", ThreatVerdict.Benign)]
     [InlineData("Contoso IT Support <it@contoso.service-now.com>", ThreatVerdict.Benign)]
+    // The same company in another country, and names that only have the same word in them
+    [InlineData("Ana Bauer <ana@contoso.com.au>", ThreatVerdict.Benign)]
+    [InlineData("Ana Bauer <ana@contoso.com.br>", ThreatVerdict.Benign)]
+    [InlineData("Contoso Summit 2026 <news@garden.example.org>", ThreatVerdict.Benign)]
+    [InlineData("Friends of Contosoland <news@garden.example.org>", ThreatVerdict.Benign)]
+    [InlineData("Contoso <news@garden.example.org>", ThreatVerdict.Unknown)]
     // Anyone can open an account at the first one, and only the company itself writes from the second
     [InlineData("Contoso HR via SurveyMonkey <noreply@surveymonkey.com>", ThreatVerdict.Unknown)]
     [InlineData("Contoso Travel <noreply@booking.com>", ThreatVerdict.Benign)]

@@ -206,13 +206,19 @@ public sealed class LureTests
     [Theory]
     [InlineData("service@paypal.com", "Your subscription was renewed and $399.99 will be charged today. If you did not authorize this payment, call us at +1 (555) 010-0199.", ThreatVerdict.Unknown, "also sends what its customers write")]
     [InlineData("dse@docusign.net", "Your membership will be renewed for $249.99. To cancel, contact support: 1-555-010-0199.", ThreatVerdict.Unknown, "also sends what its customers write")]
-    [InlineData("office@garden.example.org", "Your subscription was renewed for $49.99. To cancel, call +1 555 010 0199.", ThreatVerdict.Unknown, "whose number that is")]
+    [InlineData("office@garden.example.org", "Your subscription was renewed for $49.99. If you did not authorize this, call +1 555 010 0199.", ThreatVerdict.Unknown, "whose number that is")]
+    [InlineData("service@paypal.com", "Your subscription was renewed for $1,499.99. Did not authorize this? Call us at (888)555-0100.", ThreatVerdict.Unknown, "also sends what its customers write")]
+    [InlineData("service@paypal.com", "Your subscription was renewed for $499.99. To cancel, call 18885550100.", ThreatVerdict.Unknown, "also sends what its customers write")]
     [InlineData("ana@contoso.com", "Your subscription was renewed for $49.99. To cancel, call +1 555 010 0199.", ThreatVerdict.Benign, null)]
     [InlineData("service@paypal.com", "Ihr Abonnement wurde verl\u00E4ngert, und 399,99 \u20AC werden heute abgebucht. Wenn Sie das nicht veranlasst haben, rufen Sie uns an: +49 30 5550 1234.", ThreatVerdict.Unknown, "also sends what its customers write")]
     [InlineData("service@paypal.com", "Votre abonnement sera renouvel\u00E9 pour 399,99 \u20AC. Pour l'annuler, appelez le +33 1 55 50 12 34.", ThreatVerdict.Unknown, "also sends what its customers write")]
     [InlineData("service@paypal.com", "Su suscripci\u00F3n se ha renovado por 399,99 \u20AC. Para cancelar, llame al +34 915 550 123.", ThreatVerdict.Unknown, "also sends what its customers write")]
     [InlineData("service@paypal.com", "Il suo abbonamento \u00E8 stato rinnovato per 399,99 \u20AC. Per il rimborso chiami il +39 06 5550 1234.", ThreatVerdict.Unknown, "also sends what its customers write")]
     [InlineData("service@paypal.com", "Uw abonnement is verlengd voor 399,99 EUR. Wilt u opzeggen, bel dan +31 20 555 0123.", ThreatVerdict.Unknown, "also sends what its customers write")]
+    // Bills, newsletters and bookings have the same words, and do not want a call
+    [InlineData("bill@phone.example.org", "Your subscription: $89.00 will be charged on 5 January. To dispute a charge, call 1-800-555-0100.", ThreatVerdict.Benign, null)]
+    [InlineData("news@spotify.com", "Get $20 off your subscription. You can cancel your subscription at any time. Customer service: 1-800-555-0100.", ThreatVerdict.Benign, null)]
+    [InlineData("noreply@booking.com", "Your room costs EUR 240.00, which will be charged to your card. Free cancellation until 5 January. Phone: +49 30 5550 1234.", ThreatVerdict.Benign, null)]
     // Receipts and reminders that do not want a call
     [InlineData("service@paypal.com", "You sent a payment of $12.00 USD to Garden Services. It can take a few moments to appear in your account.", ThreatVerdict.Benign, null)]
     [InlineData("news@microsoft.com", "Your subscription renews on 5 January for $99.99. To cancel, turn off recurring billing in your account.", ThreatVerdict.Benign, null)]
@@ -237,5 +243,31 @@ public sealed class LureTests
         var invitation = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nSUMMARY:Payment\r\nDTSTART:20261228T090000Z\r\nDESCRIPTION:{description}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
         Assert.Equal(verdict, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("invite.ics", System.Text.Encoding.UTF8.GetBytes(invitation)).Verdict);
+    }
+
+    /// <summary>From a private mailbox, neither a long text nor many numbers make it harmless.</summary>
+    [Theory]
+    [InlineData(240, 0)]
+    [InlineData(0, 25)]
+    [InlineData(5000, 300)]
+    public void CallAboutAPayment_CannotBeHidden(int filler, int numbers)
+    {
+        var text = $"{string.Concat(Enumerable.Range(0, numbers).Select(i => $"Office {i}: phone 0101 555 0101\r\n"))}Your subscription was renewed for $399.99. If you did not authorize this, tell us. {string.Concat(Enumerable.Repeat("We are happy to help. ", filler / 22))}Call us at +1 (888) 555-0100.";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", System.Text.Encoding.UTF8.GetBytes($"From: a.b@gmail.com\r\nTo: tom@contoso.com\r\nSubject: Invoice\r\n\r\n{text}\r\n"));
+
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-MAIL-013");
+    }
+
+    /// <summary>A map in an attached page is no redirect, and a page of somebody else that fills it is.</summary>
+    [Theory]
+    [InlineData("width=425 height=350", false)]
+    [InlineData("style='width:100%;height:100vh'", true)]
+    public void AttachedPageWithAFrame_IsARedirectOnlyWhenTheFrameFillsIt(string size, bool isRedirect)
+    {
+        var page = $"<title>Where we are</title><p>Where we are</p><iframe src='https://maps.garden-club.example/embed?b=1' {size}></iframe>";
+        var email = $"From: a@garden.example.org\r\nTo: tom@contoso.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html; name=map.html\r\nContent-Disposition: attachment; filename=map.html\r\n\r\n{page}\r\n--b--\r\n";
+
+        Assert.Equal(isRedirect, new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", System.Text.Encoding.UTF8.GetBytes(email)).MatchedRules.Any(r => r.RuleId == "NL-MAIL-015"));
     }
 }

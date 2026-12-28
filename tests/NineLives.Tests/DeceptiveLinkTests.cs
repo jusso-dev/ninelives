@@ -97,6 +97,7 @@ public sealed class DeceptiveLinkTests
     [InlineData("https://\U0001D5C9\U0001D5BA\U0001D5D2\U0001D5C9\U0001D5BA\U0001D5C5.com/", "High")]
     [InlineData("\u202Emoc.lapyap.www//:sptth\u202C", "High")]
     [InlineData("https://www.p\u0430ypal.com/", "High")]
+    [InlineData("https://portal.c\u043Entoso.com/", "High")]
     // The name of this site has such a letter, and the link leads there
     [InlineData("https://m\u00FCnchen.example/", null)]
     public void AddressThatLooksLikeAnother_IsReadAsAPersonDoes(string text, string? severity)

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -15,7 +16,7 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Sentinel;
 
-public sealed class SentinelSoarClient : ISentinelSoarClient
+public sealed partial class SentinelSoarClient : ISentinelSoarClient
 {
     /// <summary>The confidence of an indicator that a person has named, on the scale of STIX. No machine gets to it.</summary>
     internal const int ConfirmedByAPerson = 95;
@@ -718,7 +719,7 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
     {
         const int start = 120;
         const int end = 120;
-        var text = string.Join(' ', SanitizeMarkdownCell(value, int.MaxValue).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var text = string.Join(' ', SanitizeMarkdownCell(value, int.MaxValue, inCode: true).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return text.Length == 0 ? otherwise : $"`{(text.Length <= start + end ? text : $"{text[..start]}…{text[^end..]}")}`";
     }
 
@@ -753,7 +754,8 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
     /// and bounds length before interpolating untrusted values into Sentinel Markdown comments. Sentinel turns a bare
     /// address into a link, so addresses are defanged unless an analyst wrote them.
     /// </summary>
-    public static string SanitizeMarkdownCell(string? value, int maxLength = 256, bool keepAddresses = false)
+    /// <param name="inCode">Between backticks nothing works, so the text can stay as it is.</param>
+    public static string SanitizeMarkdownCell(string? value, int maxLength = 256, bool keepAddresses = false, bool inCode = false)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -761,17 +763,21 @@ public sealed class SentinelSoarClient : ISentinelSoarClient
         }
 
         // First, because an address that is taken apart by one of these signs is whole again without it
-        value = string.Concat(value.Where(ch => ch is not ('`' or '[' or ']' or '|') && !IsInvisible(ch)));
+        value = string.Concat(value.Replace("[.]", "(.)", StringComparison.Ordinal).Replace("[:]", "(:)", StringComparison.Ordinal).Where(ch => ch is not ('`' or '[' or ']' or '|') && (inCode || ch is not ('<' or '>' or '*')) && !IsInvisible(ch)));
         if (!keepAddresses)
         {
             value = value
                 .Replace("http://", "hxxp://", StringComparison.OrdinalIgnoreCase)
                 .Replace("https://", "hxxps://", StringComparison.OrdinalIgnoreCase)
                 .Replace("www.", "www(.)", StringComparison.OrdinalIgnoreCase);
+            value = OtherProtocol().Replace(value, "(:)//");
         }
 
         return value[..Math.Min(value.Length, maxLength > 0 ? maxLength : 256)].Trim();
     }
+
+    [GeneratedRegex(@"(?<!hxxps?)://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OtherProtocol();
 
     /// <summary>A sign that ends the line, or that turns the direction of the text.</summary>
     private static bool IsInvisible(char ch) => char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
