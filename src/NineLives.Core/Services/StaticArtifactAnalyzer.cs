@@ -460,7 +460,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         // Programs and media are never read as a whole, but nobody expects a gap in the middle of a page or a script
-        if (content.Length > MaxBytesToCarve && detectedType is not (RtfType or OfficeXmlType) && (isPage || detectedType == ArchiveFiles.OneNote || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
+        if (content.Length > MaxBytesToCarve && detectedType is not (RtfType or OfficeXmlType or ArchiveFiles.Mailbox) && (isPage || detectedType == ArchiveFiles.OneNote || (!IsCompressedFormat(detectedType) && IsPredominantlyText(content))))
         {
             findings.Add($"Only the first {MaxHeadBytesToCarve >> 20} MB and the last {MaxTailBytesToCarve >> 20} MB of the file were read, so something in between {AnalysisGap.Marker}.");
         }

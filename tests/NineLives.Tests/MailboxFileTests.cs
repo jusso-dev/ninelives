@@ -53,6 +53,18 @@ public sealed class MailboxFileTests
         Assert.DoesNotContain(result.WithAttachments().SelectMany(a => a.CarvedIocs), i => i.Value == "tom@contoso.com");
     }
 
+    /// <summary>Other long texts are read at both ends only. Here, each email is read as a whole, and there is an end to how many.</summary>
+    [Fact]
+    public void LongMailbox_IsReadCompletelyOrSaysWhatIsMissing()
+    {
+        var picture = $"{Harmless}{Convert.ToBase64String(new byte[1_000_000])}\n\n";
+        var many = Read("a.mbox", string.Concat(Enumerable.Repeat($"{Separator}{Harmless}\n", AnalysisBudget.MaxFiles + 10)));
+
+        Assert.DoesNotContain(Read("a.mbox", string.Concat(Enumerable.Repeat($"{Separator}{picture}", 5))).Findings, f => f.StartsWith("Only the first", StringComparison.Ordinal));
+        Assert.Equal(ThreatVerdict.Unknown, many.Verdict);
+        Assert.Contains(many.Findings, f => f.Contains("limits for one upload", StringComparison.Ordinal));
+    }
+
     /// <summary>People write about time in their emails, and an email that begins with a header is no mailbox.</summary>
     [Theory]
     [InlineData(Separator + "From: a@garden.example.org\nTo: tom@contoso.com\nSubject: Plan\n\nHello\n\nFrom Monday on we are closed.\nPlease call us.\n")]
