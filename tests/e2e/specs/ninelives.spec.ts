@@ -1758,6 +1758,31 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       await audit(`the ${tab} tab of a case`);
     }
 
+    // The contrast themes of Windows replace all colours, so what only a colour said has to be said by one of theirs
+    await page.emulateMedia({ forcedColors: 'active' });
+    if (await page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+      const style = (selector: string, property: string) =>
+        page.locator(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property);
+      expect(await style('.drawer-tab.is-active', 'background-color')).not.toBe(await style('.drawer-tab:not(.is-active)', 'background-color'));
+      expect(await style('.rail-link.is-active', 'background-color')).not.toBe(await style('.rail-link:not(.is-active)', 'background-color'));
+      expect(await style('.chart-key.is-threat', 'background-color')).not.toBe(await style('.chart-key:not(.is-threat)', 'background-color'));
+
+      // Only what has the focus has a frame around it
+      const framed = () => page.evaluate(() => [...document.querySelectorAll('.btn, input, select, textarea')]
+        .filter((element) => element !== document.activeElement && getComputedStyle(element).outlineStyle !== 'none').length);
+      expect(await framed()).toBe(0);
+    }
+    await page.emulateMedia({ forcedColors: 'none' });
+
+    // At 400 % zoom, a laptop has 256 px of height. The header of the case makes room, and its tabs stay.
+    await page.setViewportSize({ width: 320, height: 256 });
+    await drawer.getByTestId('drawer-tab-overview').click();
+    await drawer.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const tabs = (await drawer.getByTestId('drawer-tab-overview').boundingBox())!;
+    expect(tabs.y).toBeGreaterThanOrEqual(0);
+    expect(tabs.y + tabs.height).toBeLessThan(64);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // Light colours on a dark system: its empty boxes would be dark, as if somebody had ticked them
     await page.emulateMedia({ colorScheme: 'dark' });
     const scheme = () => page.evaluate(() => getComputedStyle([...document.querySelectorAll('input')].find((input) => input.checkVisibility()) ?? document.body).colorScheme);

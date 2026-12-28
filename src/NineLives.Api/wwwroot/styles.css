@@ -3864,3 +3864,100 @@ tbody tr.is-open {
     scroll-behavior: auto !important;
   }
 }
+
+/* At 400 % zoom, or on a phone that lies on its side, the header of a case would leave no room for the case */
+@media (max-height: 30rem) {
+  .detail-drawer {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .drawer-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .drawer-body {
+    overflow-y: visible;
+  }
+}
+
+/* ==========================================================================
+   HIGH CONTRAST (WINDOWS CONTRAST THEMES)
+   The system replaces every colour with a few of its own. What only a colour says needs one of those.
+   ========================================================================== */
+@media (forced-colors: active) {
+  /* A transparent outline becomes a visible one, and then everything looks as if it had the focus */
+  :is(.btn, input, select, textarea):not(:focus-visible) {
+    outline-style: none;
+  }
+
+  :is(.rail-link, .drawer-tab, .facet-chip, .cmd-item):is(.is-active, .is-selected) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  :is(.rail-link, .drawer-tab, .facet-chip, .cmd-item):is(.is-active, .is-selected) > :is(*, .rail-icon) {
+    color: inherit;
+  }
+
+  tbody tr.is-open {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .drawer-tabs {
+    background: Canvas;
+  }
+
+  .chart-key,
+  .chart-bar {
+    background-color: GrayText;
+  }
+
+  .chart-key.is-threat,
+  .chart-bar.is-threat {
+    background-color: CanvasText;
+  }
+
+  .chart-column:focus-visible,
+  .chart-column:hover {
+    background-color: transparent;
+    outline: 2px solid Highlight;
+  }
+
+  /* The bar at the top is as light as the page now, whatever was chosen in the account menu */
+  .topbar-account::before {
+    display: none;
+  }
+
+  :root .only-light,
+  :root[data-theme="dark"] .only-light {
+    display: inline;
+  }
+
+  :root .only-dark,
+  :root[data-theme="dark"] .only-dark {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) and (prefers-color-scheme: light) {
+  .topbar .logo-mark {
+    filter: invert(1);
+  }
+}
+
+@media (forced-colors: active) and (prefers-color-scheme: dark) {
+  :root .only-light,
+  :root[data-theme="dark"] .only-light {
+    display: none;
+  }
+
+  :root .only-dark,
+  :root[data-theme="dark"] .only-dark {
+    display: inline;
+  }
+}

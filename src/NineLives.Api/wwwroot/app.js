@@ -119,6 +119,9 @@
     else node.classList.add("hidden");
   }
 
+  /** What scrolls in an open case: its content, or on a very low screen the case with its header. */
+  const caseScrollers = () => [el("caseDrawerBody"), el("caseDrawerBody").parentElement];
+
   function formatUtcTimestamp(isoString) {
     if (!isoString) return "—";
     const parsed = new Date(isoString);
@@ -980,7 +983,7 @@
       button.addEventListener("click", () => {
         if (inOverview) {
           el("caseDrawerTabs").querySelector("[data-testid=drawer-tab-indicators]").click();
-          el("caseDrawerBody").scrollTop = 0;
+          for (const part of caseScrollers()) part.scrollTop = 0;
           return;
         }
         allIndicatorsShownFor = caseData.caseId;
@@ -2053,9 +2056,9 @@
   /** Re-renders the open case. `focusId` names the result to move keyboard and screen-reader focus to. */
   function showUpdatedCase(updated, focusId) {
     if (!activeDrawerCase || activeDrawerCase.caseId !== updated.caseId) return;
-    const scrolled = el("caseDrawerBody").scrollTop;
+    const scrolled = caseScrollers().map((part) => part.scrollTop);
     renderCaseDrawerContent(updated);
-    el("caseDrawerBody").scrollTop = scrolled;
+    caseScrollers().forEach((part, i) => { part.scrollTop = scrolled[i]; });
     if (focusId) el(focusId)?.focus();
   }
 

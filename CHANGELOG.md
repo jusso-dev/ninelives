@@ -125,6 +125,7 @@ Check the rules and playbooks that act on a verdict. The same file can get anoth
 
 ### The console
 
+- **The console can be used with the contrast themes of Windows.** Every button looked as if it had the focus, and nothing showed the current page, the open tab or the bars of the chart. At 400 % zoom, the header of a case no longer takes the room of the case.
 - **A quarantine asks first,** says how many chambers it locks and whose they are, and needs a reason. Before, one click on **Quarantine All Running** locked everybody out, and the ledger had a reason that nobody had given.
 - **The queue, the chambers and the ledger are cards on tablets and small laptops,** where the tables were cut off. The table of permissions fits on a small laptop, and long names do not push anything out of view.
 - **The console was tested in Firefox and in WebKit, the engine of Safari,** with the same journeys as in Chromium.
