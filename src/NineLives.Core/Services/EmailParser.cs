@@ -257,13 +257,17 @@ internal static partial class EmailParser
         parts.Attachments.AddRange(ReadUuencoded(text));
     }
 
+    private const int MaxUuencoded = 50;
+
+    /// <summary>False when there are more of them than <see cref="ReadUuencoded"/> returns.</summary>
+    internal static bool IsWithinLimit(string text) => UuencodedFile().Count(text) <= MaxUuencoded;
+
     /// <summary>Files from before MIME. Outlook takes them out of the text and shows them as attachments.</summary>
-    private static IEnumerable<EmailAttachment> ReadUuencoded(string text)
+    internal static IEnumerable<EmailAttachment> ReadUuencoded(string text)
     {
-        const int maxFiles = 50;
         var files = 0;
         var line = 0;
-        for (var begin = UuencodedFile().Match(text); begin.Success && files++ < maxFiles; begin = UuencodedFile().Match(text, line))
+        for (var begin = UuencodedFile().Match(text); begin.Success && files++ < MaxUuencoded; begin = UuencodedFile().Match(text, line))
         {
             var bytes = new List<byte>();
             for (line = begin.Index + begin.Length; line < text.Length;)

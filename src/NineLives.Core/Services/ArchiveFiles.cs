@@ -35,6 +35,7 @@ internal static class ArchiveFiles
     public const string Rar = "RAR Archive";
     public const string Cabinet = "Cabinet Archive";
     public const string Mailbox = "Mailbox File (mbox)";
+    public const string Uuencoded = "Uuencoded Archive";
     public const string OfficeDocument = "Office Open XML Document (OOXML)";
 
     private const int MaxListed = 2000;
@@ -45,7 +46,7 @@ internal static class ArchiveFiles
     private const int TarBlock = 512;
     private const int MaxTarNameLength = 64 * 1024;
 
-    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or Mailbox or OfficeDocument or SignedFile.Signature;
+    public static bool IsArchive(string type) => type is Zip or Gzip or Tar or Iso or Tnef or OneNote or SevenZip or Rar or Cabinet or Mailbox or Uuencoded or OfficeDocument or SignedFile.Signature;
 
     public static IEnumerable<ArchivedFile> Read(string type, string archiveName, byte[] archive, AnalysisBudget budget) =>
         Read(Open(type, archiveName, archive, budget), budget, type == Gzip ? () => OpenWithoutChecksum(archive) : null);
@@ -222,6 +223,20 @@ internal static class ArchiveFiles
     {
         switch (type)
         {
+            case Uuencoded:
+                var encoded = Encoding.Latin1.GetString(archive);
+                foreach (var file in EmailParser.ReadUuencoded(encoded))
+                {
+                    yield return (file.Name, () => new MemoryStream(file.Content, writable: false));
+                }
+
+                if (!EmailParser.IsWithinLimit(encoded))
+                {
+                    throw new InvalidDataException("There are too many files in it.");
+                }
+
+                break;
+
             case Mailbox:
                 foreach (var (index, email) in MailboxFile.Split(archive).Index())
                 {

@@ -19,6 +19,23 @@ public sealed class ArchiveFormatTests
 
     private static readonly StaticArtifactAnalyzer Analyzer = new(new IocExtractor());
 
+    /// <summary>WinRAR opens such a file with a double click, and filters often do not know it.</summary>
+    [Theory]
+    [InlineData("invoice.uue", "")]
+    [InlineData("invoice.txt", "\r\n")]
+    public void UuencodedFile_IsUnpacked(string name, string front)
+    {
+        // "vssadmin delete shadows /all /quiet"
+        const string file = "begin 644 run.ps1\r\nC=G-S861M:6X@9&5L971E('-H861O=W,@+V%L;\"`O<75I970\r\n`\r\nend\r\n";
+        var result = Analyzer.Analyze(name, Encoding.ASCII.GetBytes(front + file));
+        var many = Analyzer.Analyze(name, Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(file, 60))));
+
+        Assert.Equal(("Uuencoded Archive", "run.ps1"), (result.DetectedFileType, Assert.Single(result.Attachments!).FileName));
+        Assert.True(result.Verdict >= ThreatVerdict.Suspicious, result.Verdict.ToString());
+        Assert.Contains(many.Findings, AnalysisGap.IsIn);
+        Assert.NotEqual("Uuencoded Archive", Analyzer.Analyze("a.txt", "begin 100 things today\nand finish them.\n"u8.ToArray()).DetectedFileType);
+    }
+
     [Theory]
     [InlineData("archive-lzma1.7z", "7-Zip Archive", Text, Code, Tiny)]
     [InlineData("archive-lzma2.7z", "7-Zip Archive", Text, Code, Tiny)]

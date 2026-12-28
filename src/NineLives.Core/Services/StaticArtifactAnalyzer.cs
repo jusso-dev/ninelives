@@ -783,6 +783,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         _ => null
     };
 
+    [GeneratedRegex(@"^[\uFEFF\s]{0,100}begin [0-7]{3,4} [^\r\n]{1,200}\r?\n[ -`]", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedFile();
+
     /// <summary>A signature alone hides nothing, and has another first line.</summary>
     private static bool IsEncryptedText(string text) => EncryptedText().IsMatch(text);
 
@@ -1140,6 +1143,12 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             if (!IsProgramName(fileName) && EmailParser.LooksLikeEmail(text))
             {
                 return EmailType;
+            }
+
+            // WinRAR and others open it like an archive
+            if (!IsProgramName(fileName) && EncodedFile().IsMatch(text))
+            {
+                return ArchiveFiles.Uuencoded;
             }
 
             // Word opens a web archive with the name of a document, too
