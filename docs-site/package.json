@@ -12,5 +12,8 @@
   "devDependencies": {
     "medium-zoom": "^1.1.0",
     "vitepress": "^1.6.3"
+  },
+  "overrides": {
+    "vite": "^6.4.6"
   }
 }
