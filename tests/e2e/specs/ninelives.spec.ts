@@ -1694,11 +1694,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       // The same with the dark colours. Only the contrast is different.
       const faint = await page.evaluate(async () => {
         const { axe } = window as unknown as { axe: { run(options: object): Promise<{ violations: { nodes: { target: string[]; failureSummary?: string }[] }[] }> } };
+        // Until the fade of the colours has ended, however long that takes on a busy machine
+        const settled = async () => {
+          await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+          const fades = Promise.allSettled(document.getAnimations().map((animation) => animation.finished));
+          await Promise.race([fades, new Promise((resolve) => { setTimeout(resolve, 5_000); })]);
+        };
         document.documentElement.dataset.theme = 'dark';
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await settled();
         const result = await axe.run({ runOnly: { type: 'rule', values: ['color-contrast'] } });
         document.documentElement.dataset.theme = 'light';
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await settled();
         return result.violations.flatMap((v) => v.nodes.map((n) => `${n.target.join(' ')}: ${n.failureSummary?.match(/contrast of [\d.]+[^)]*\)/)?.[0] ?? ''}`));
       });
       expect(faint, `too little contrast in the dark in ${view}`).toEqual([]);
@@ -1791,7 +1797,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
       // Only what has the focus has a frame around it
       const framed = () => page.evaluate(() => [...document.querySelectorAll('.btn, input, select, textarea')]
-        .filter((element) => element !== document.activeElement && getComputedStyle(element).outlineStyle !== 'none').length);
+        .filter((element) => element !== document.activeElement && element.checkVisibility() && getComputedStyle(element).outlineStyle !== 'none').length);
       expect(await framed()).toBe(0);
     }
     await page.emulateMedia({ forcedColors: 'none' });
@@ -1824,14 +1830,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Light colours on a dark system: its empty boxes would be dark, as if somebody had ticked them
+    // The page follows the system by itself, a moment later. Only then can the test choose other colours.
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
     await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(theme).toBe('dark');
     const scheme = () => page.evaluate(() => getComputedStyle([...document.querySelectorAll('input')].find((input) => input.checkVisibility()) ?? document.body).colorScheme);
     await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
-    expect(await scheme()).toBe('light');
+    await expect.poll(scheme).toBe('light');
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-    expect(await scheme()).toBe('dark');
+    await expect.poll(scheme).toBe('dark');
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await expect.poll(theme).toBe('light');
 
     // The arrow keys move between the tabs, as in every list of tabs
     await drawer.getByTestId('drawer-tab-raw').focus();
