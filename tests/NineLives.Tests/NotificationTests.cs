@@ -141,7 +141,9 @@ public sealed class NotificationTests
         await using var channel = new Channel();
         await channel.AddAsync("Reported email: Your plan", c => c with
         {
-            Verdict = ThreatVerdict.Unknown, TriagedAtUtc = c.CreatedAtUtc, Reporter = new CaseReporter("Bo <bo@contoso.example>", true, "Is this real?"),
+            Verdict = ThreatVerdict.Unknown,
+            TriagedAtUtc = c.CreatedAtUtc,
+            Reporter = new CaseReporter("Bo <bo@contoso.example>", true, "Is this real?"),
             ArtifactAnalyses = [EmailFrom("hr@evil.invalid") with { Findings = [$"The text is encrypted, so its content {AnalysisGap.Marker}."] }]
         });
 
