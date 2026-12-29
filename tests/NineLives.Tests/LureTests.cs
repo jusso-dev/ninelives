@@ -351,6 +351,14 @@ public sealed class LureTests
     [InlineData("If you get such an email delete it and do not reply with your password as you may lose your account.", ThreatVerdict.Benign)]
     [InlineData("Our staff must not ask callers to phone us and give us the security code.", ThreatVerdict.Benign)]
     [InlineData("We will not ask any customer to call us and give us the security code.", ThreatVerdict.Benign)]
+    [InlineData("If you ignore this message and do not reply with your password as soon as possible, your mailbox will be deleted.", ThreatVerdict.Unknown)]
+    [InlineData("If you ignore this message and do not reply with your password, your mailbox will be removed.", ThreatVerdict.Unknown)]
+    [InlineData("Your access will be restricted if you ignore this message and do not reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("As we can't ask everyone by phone, please reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("Do not ask any of your colleagues about this, just reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("Do not ask any other questions, just reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("We will not come to your home and ask you to give us your PIN.", ThreatVerdict.Benign)]
+    [InlineData("Our bank never calls you at home and asks you to give us your PIN.", ThreatVerdict.Benign)]
     [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
     [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
@@ -392,12 +400,31 @@ public sealed class LureTests
     [InlineData("Attackers send messages that ask you to paste a command into PowerShell. To be safe, open PowerShell and paste this.", ThreatVerdict.Unknown)]
     [InlineData("To stop attackers who want your account, open PowerShell and paste the text.", ThreatVerdict.Unknown)]
     [InlineData("To stop hackers who want your account press Windows + R, then Ctrl + V and Enter.", ThreatVerdict.Unknown)]
+    [InlineData("Scammers ask visitors to paste a command into PowerShell. Report them.", ThreatVerdict.Benign)]
     [InlineData("This message asks you to open PowerShell and paste the text.", ThreatVerdict.Unknown)]
     public void NoticeAboutCommands_IsNoRequest(string text, ThreatVerdict verdict) => Assert.Equal(verdict, Email(text).Verdict);
 
     [Fact]
     public void GiftCardsInTwoParagraphs_AreNoticed() =>
         Assert.Contains(Email("<p>I need you to buy</p><p>Steam gift cards for a client.</p><p>Send me photos of the codes.</p>", "dana.ceo@gmail.com").MatchedRules, r => r.RuleId == "NL-MAIL-014");
+
+    /// <summary>The same word again and again, which an expression can read in more than one way.</summary>
+    [Theory]
+    [InlineData("never phone", "phone")]
+    [InlineData("never", "calls, texts or")]
+    [InlineData("not", "come and")]
+    [InlineData("attackers", "want people")]
+    [InlineData("never send", "you any")]
+    [InlineData("reply", "with and")]
+    public void SameWordAgainAndAgain_HasAnEnd(string first, string word)
+    {
+        var elapsed = TimeLimit.Start();
+        var text = $"{first} {string.Concat(Enumerable.Repeat($"{word} ", 60))}reply with your password";
+
+        Email(string.Join(". ", Enumerable.Repeat(text, 200)));
+
+        TimeLimit.Check(elapsed, seconds: 5);
+    }
 
     /// <summary>Many elements, many rules, and names that are all different.</summary>
     [Theory]

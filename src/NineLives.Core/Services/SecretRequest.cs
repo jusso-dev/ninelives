@@ -77,7 +77,7 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"\b(?:e-?mails|messages|callers?|websites|anyone|anybody|someone|people|attackers?|hackers?|scammers?|fraudsters?|criminals?)\b.{0,30}\b(?:asks?|asking|tells?|telling|wants?) you\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MessagesAsk();
 
-    [GeneratedRegex(@"\b(?:attackers?|hackers?|scammers?|fraudsters?|criminals?|Angreifer|Betr\u00FCger)\b.{0,80}\b(?:(?:asks?|asking|tells?|telling|trick\w{0,3}|want|get) (?:you|people|users|staff|employees|readers|(?:their )?victims|others|somebody|someone)|bitten|auffordern)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:attackers?|hackers?|scammers?|fraudsters?|criminals?|Angreifer|Betr\u00FCger)\b.{0,80}\b(?:(?:asks?|asking|tells?|telling|trick\w{0,3}|want|get) (?!to\b|your\b)(?:\w+ ){1,4}(?:to|into)|bitten|auffordern)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AttackersWant();
 
     private static string PartInFrontOf(string text, int at)
@@ -133,13 +133,14 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"\b(?:we|I)(?:['\u2019]ll| (?:will|can|could|would|shall|may|have|also|then|now|just|never|not|do)){0,3} $", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SenderDoesIt();
 
-    private const string Contact = @"(?:calls?|phones?|rings?|texts?|e-?mails?|writes?|contacts?|visits?|messages?|sends?|approach(?:es)?)";
+    /// <summary>What went wrong before a request, or where another part of the sentence begins.</summary>
+    private const string Other = @"(?:so|but|therefore|because|we|I|verif\w*|confirm\w*|validat\w*|receiv\w*|find|reach\w*|process\w*|complet\w*|deliver\w*|updat\w*|answer\w*|repl\w*|able|been|got|paid|signed)";
 
-    /// <summary>With "and", only behind verbs of contact: "we do not call you and ask", but "we could not verify you and ask" wants something.</summary>
-    [GeneratedRegex(@"\b(?:never|nobody|no one)\b(?: \w+){0,2} asks\b|\bnever\b(?:[ ,]+(?:" + Contact + @"|or|and|you|us|our|customers|by|phone))+[ ,]+asks\b|" +
+    /// <summary>"We do not come to you and ask" is a warning, but "we could not verify you and ask" wants something.</summary>
+    [GeneratedRegex(@"\b(?:never|nobody|no one)\b(?:[ ,]+(?!" + Other + @"\b)[\w'\u2019]+){0,12}[ ,]+asks\b|" +
         @"\b(?:never|nobody|no one|nie|niemals|jamais|nunca|mai)\b(?:(?!\b(?:so|but|therefore|because|received|verified|confirmed|completed|updated|answered|replied|got|paid|signed)\b).){0,150}(?<!\b(?:we|I)(?: (?:kindly|now|must))? )\b(?:ask|request you|require you|tell you|want you|bitten|fragen|auffordern)\b|" +
-        @"\b(?:do|does|will|would|wo|shall|must|should|may|can|ca)(?: not|n['\u2019]t) ask\b(?! (?:(?:any |more |further )*questions?|why|me|us)\b)|" +
-        @"(?:\bnot|n['\u2019]t) " + Contact + @"(?: \w+){0,3} and (?:ask|tell|request|require) (?:you|anyone|customers)\b|" +
+        @"(?:\bnot|n['\u2019]t) ask(?: [\w'\u2019]+){1,4} to\b|" +
+        @"(?:\bnot|n['\u2019]t)(?: (?!" + Other + @"\b)[\w'\u2019]+){1,10} and (?:ask|tell|request|require) (?:you|anyone|customers)\b|" +
         @"(?:\bnot|\bnicht|n['\u2019]t)(?:,[^,]{1,80},)?(?: (?!(?:and|so|but|we|I)\b)[\w'\u2019]+){0,6}? (?:ask|request|require|tell|want|bitten|fragen|auffordern) (?:you|anyone|customers|Sie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NeverAsks();
 
@@ -155,10 +156,10 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"[,;:\u2013\u2014]| - |\b(?:so|please|therefore|but|then|(?<!\b(?:will|would|do|should|must|not|no) )you (?:must|should|have to|need to)|bitte|aber|mais|pero|ma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherPart();
 
-    private const string Loss = @"(?:delet|clos|block|lock|los[et]|suspend|terminat|deactivat|disabl|expir|gel\u00F6scht|gesperrt|supprim|bloq)";
+    private const string Loss = @"(?:delet|clos|block|lock|los[et]|suspend|terminat|deactivat|disabl|expir|remov|restrict|cancel|fr[eo]ez|frozen|shut|inactive|unavailable|gel\u00F6scht|gesperrt|supprim|bloq)";
 
     /// <summary>What happens to whoever does not answer. "As you may lose your account" is the reason for an advice.</summary>
-    [GeneratedRegex(@"^(?:(?!\b(?:as|because|since|or)\b)[^.!?\n]){0,40}?\b(?:your|you|the|we|it|Ihr|Sie|votre|su)\b[^.!?\n]{0,50}?" + Loss, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:(?!\b(?:as|because|since) (?:you|your|we|it|the|otherwise)\b)[^.!?\n]){0,40}?\b(?:your|you|the|we|it|Ihr|Sie|votre|su)\b[^.!?\n]{0,50}?" + Loss, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Consequence();
 
     [GeneratedRegex(@"\b(?:will|would|wird)\b.{0,50}" + Loss + @".{0,50}\b(?:if|unless|when|wenn)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
