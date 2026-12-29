@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -36,7 +35,6 @@ internal static partial class HtmlReader
     /// <param name="cutWord">A word with something in it that only a program sees, or null.</param>
     private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
     {
-        const int nearby = 20;
         var (cutAt, hidesLetters) = (-1, false);
         cutWord = null;
         var text = new StringBuilder();
@@ -51,17 +49,21 @@ internal static partial class HtmlReader
         {
             var start = html.IndexOf('<', position);
             var end = start < 0 ? html.Length : start;
-            hidesLetters |= hidden is not null && html.AsSpan(position, end - position).ContainsAnyInRange('0', 'z');
-            if (end > position && hidden is null)
+            if (end > position)
             {
-                if (hidesLetters && cutAt > 0 && cutAt == text.Length && char.IsLetter(text[^1]) && char.IsLetter(html[position]))
+                var run = Decode(html[position..Math.Min(end, position + (4 * maxLength))]);
+                hidesLetters |= hidden is not null && run.Any(char.IsLetterOrDigit);
+                if (hidden is null)
                 {
-                    var rest = html.AsSpan(position, Math.Min(nearby, end - position));
-                    cutWord ??= $"{WordAtEnd(text)}\u2026{(rest.IndexOfAnyExcept(Letters) is var stop and >= 0 ? rest[..stop] : rest)}";
-                }
+                    // "HomeShop" are two words, between which a template has something
+                    if (hidesLetters && cutAt > 0 && cutAt == text.Length && char.IsLetter(text[^1]) && char.IsLetter(run[0]) && (char.IsLower(run[0]) || char.IsUpper(text[^1])))
+                    {
+                        cutWord ??= $"{WordAtEnd(text)}\u2026{WordAtStart(run)}";
+                    }
 
-                (cutAt, hidesLetters) = (-1, false);
-                AddRun(Decode(html[position..Math.Min(end, position + (4 * maxLength))]));
+                    (cutAt, hidesLetters) = (-1, false);
+                    AddRun(run);
+                }
             }
 
             if (start < 0)
@@ -80,6 +82,12 @@ internal static partial class HtmlReader
             {
                 position = html.IndexOf($"</{tag.Name}", position, StringComparison.OrdinalIgnoreCase) is var close and >= 0 ? close : html.Length;
                 continue;
+            }
+
+            if (hidden is null && !IsFormat(tag.Name))
+            {
+                // Links and buttons are words of their own
+                cutAt = -1;
             }
 
             if (hidden is not null)
@@ -185,13 +193,25 @@ internal static partial class HtmlReader
     private static bool IsBlock(string tag) => tag.TrimStart('/') is "p" or "div" or "tr" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "hr" or "pre" or "table" or "caption" or "ul" or "ol" or "dl" or "dt" or "dd"
         or "blockquote" or "section" or "article" or "header" or "footer" or "main" or "nav" or "aside" or "address" or "figure" or "figcaption" or "fieldset" or "legend" or "form" or "center" or "details" or "summary" or "option";
 
-    private static readonly SearchValues<char> Letters = SearchValues.Create([.. Enumerable.Range(0, 0x250).Select(value => (char)value).Where(char.IsLetter)]);
+    /// <summary>What only changes how a part of a word looks.</summary>
+    private static bool IsFormat(string tag) => tag.TrimStart('/') is "span" or "b" or "i" or "u" or "s" or "em" or "strong" or "font" or "small" or "big" or "mark" or "sub" or "sup" or "code" or "wbr" or "ins" or "del" or "o:p";
 
     private static string WordAtEnd(StringBuilder text)
     {
         const int most = 20;
-        var end = text.ToString(Math.Max(0, text.Length - most), Math.Min(most, text.Length));
-        return end[(end.AsSpan().LastIndexOfAnyExcept(Letters) + 1)..];
+        var start = text.Length;
+        while (start > 0 && text.Length - start < most && char.IsLetter(text[start - 1]))
+        {
+            start--;
+        }
+
+        return text.ToString(start, text.Length - start);
+    }
+
+    private static string WordAtStart(string text)
+    {
+        const int most = 20;
+        return string.Concat(text.Take(most).TakeWhile(char.IsLetter));
     }
 
     private static double? FontSize(string style) => NumberOf(LastValueOf(style, "font-size"));

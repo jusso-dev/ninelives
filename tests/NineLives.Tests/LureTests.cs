@@ -61,6 +61,9 @@ public sealed class LureTests
     [InlineData("If somebody tells you that our bank details have changed, call us. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We will never send our new bank details by email. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We do not write to you about new bank details. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("We will never tell you by email that our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("Do not send the payment to the old account as our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
+    [InlineData("Please do not send any more money there, our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
     [InlineData("Do not send payments to the old account as our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
     [InlineData("New bank details: BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
     [InlineData("Bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
@@ -256,6 +259,7 @@ public sealed class LureTests
     [InlineData("<style>@media (min-width:5000px){.r{display:none}} .never .r{display:none}</style><b class=r>If you did not authorize this, <a href='tel:+18085550142'>call us</a>.</b>")]
     [InlineData("<style>.x{font-size:0} .y{font-size:16px}</style><span class=x><b class=y>If you did not authorize this, <a href='tel:+18085550142'>call us</a>.</b></span>")]
     [InlineData("<STYLE type='text/css'><!-- .x{display:none!important} .x{display:inline} --></STYLE>If you did not author<span class=x style='display:block'>xq</span>ize this, call +1 (808) 555-0142.")]
+    [InlineData("<style>@media (max-width:600px),(max-width:500px){.y{display:none}} .x{display:none}</style>If you did not <span class=x>garden </span><b class=y>authorize</b> this, call +1 (808) 555-0142.")]
     [InlineData("<style>@media not all and (min-width:5000px){.x{display:none}}</style>If you did not author<span class=x>xq</span>ize this, call +1 (808) 555-0142.")]
     [InlineData("If you did not auth\u043Er\u0131ze this, call +1 (808) 555-0142.")]
     [InlineData("If you did not authorize this, <a href='tel:+61255501234'>call us</a>.")]
@@ -298,6 +302,19 @@ public sealed class LureTests
     [InlineData("Antworten Sie nicht mit Ihrem Passwort.", ThreatVerdict.Benign)]
     [InlineData("Nobody from our team will ask you to give them your PIN.", ThreatVerdict.Benign)]
     [InlineData("Tell me how you reset your password.", ThreatVerdict.Benign)]
+    [InlineData("If you do not want to lose your mailbox, reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("This is an automated message, we ask you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("In this message we kindly ask you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("Please reply to this email and confirm your password.", ThreatVerdict.Unknown)]
+    [InlineData("Please reply with your login email and password.", ThreatVerdict.Unknown)]
+    [InlineData("Send us an email with your password.", ThreatVerdict.Unknown)]
+    [InlineData("You do not need to send us your password.", ThreatVerdict.Benign)]
+    [InlineData("Nous ne vous demanderons jamais de nous communiquer votre mot de passe.", ThreatVerdict.Benign)]
+    [InlineData("Nunca le pediremos que nos env\u00EDe su contrase\u00F1a.", ThreatVerdict.Benign)]
+    [InlineData("Send us an email to recover your password.", ThreatVerdict.Benign)]
+    [InlineData("Give us a call to unlock your PIN.", ThreatVerdict.Benign)]
+    [InlineData("Emails that ask you to send us your password are not from us.", ThreatVerdict.Benign)]
+    [InlineData("Reply to this email and we will send you your password.", ThreatVerdict.Benign)]
     [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
     [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
@@ -331,6 +348,10 @@ public sealed class LureTests
         Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-MAIL-014");
     }
 
+    [Fact]
+    public void GiftCardsInTwoParagraphs_AreNoticed() =>
+        Assert.Contains(Email("<p>I need you to buy</p><p>Steam gift cards for a client.</p><p>Send me photos of the codes.</p>", "dana.ceo@gmail.com").MatchedRules, r => r.RuleId == "NL-MAIL-014");
+
     /// <summary>Many elements, many rules, and names that are all different.</summary>
     [Theory]
     [InlineData("b,", "b{opacity:1}", "<b>")]
@@ -349,6 +370,11 @@ public sealed class LureTests
     [Theory]
     [InlineData("Your mail<span style='display:none'>xq</span>box is full.", "mail\u2026box")]
     [InlineData("Your mail<span style='font-size:0'>7<b>q</b></span>box is full.", "mail\u2026box")]
+    [InlineData("Your mail<span style='display:none'>xq</span>&#98;ox is full.", "mail\u2026box")]
+    [InlineData("Your mail<span style='display:none'>\u0434\u0430</span>box is full.", "mail\u2026box")]
+    [InlineData("<a>Home</a><span style='font-size:0'>&nbsp;</span><a>shop</a>", null)]
+    [InlineData("<span>Home</span><span style='font-size:0'>x</span><span>Shop</span>", null)]
+    [InlineData("<a>Inbox<span style='display:none'>0</span></a><a>sent</a>", null)]
     [InlineData("<div style='display:none'>News from the garden</div>Our garden opens<span style='display:none'> soon</span> in March.", null)]
     [InlineData("Your mail<span style='display:none'> </span>box, and our gar<b>den</b>.", null)]
     [InlineData("<table style='font-size:0'><tr><td style='font-size:14px'>One</td><td style='font-size:14px'>Two</td></tr></table>", null)]
