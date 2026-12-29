@@ -35,7 +35,7 @@ internal static partial class HtmlReader
     /// <param name="cutWord">A word with something in it that only a program sees, or null.</param>
     private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
     {
-        var (cutAt, wordEnd, hidesLetters) = (-1, -1, false);
+        var (cutAt, wordStart, wordEnd, hidesLetters) = (-1, 0, -1, false);
         cutWord = null;
         var text = new StringBuilder();
         string? hidden = null;
@@ -88,7 +88,9 @@ internal static partial class HtmlReader
 
             if (hidden is null && EndsWord(tag.Name))
             {
-                (cutAt, wordEnd) = (-1, text.Length);
+                // An empty one separates nothing
+                (cutAt, wordEnd) = tag.Name.StartsWith('/') && text.Length > wordStart ? (-1, text.Length) : (cutAt, wordEnd);
+                wordStart = text.Length;
             }
 
             if (hidden is not null)
@@ -194,8 +196,8 @@ internal static partial class HtmlReader
     private static bool IsBlock(string tag) => tag.TrimStart('/') is "p" or "div" or "tr" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "hr" or "pre" or "table" or "caption" or "ul" or "ol" or "dl" or "dt" or "dd"
         or "blockquote" or "section" or "article" or "header" or "footer" or "main" or "nav" or "aside" or "address" or "figure" or "figcaption" or "fieldset" or "legend" or "form" or "center" or "details" or "summary" or "option";
 
-    /// <summary>Links, buttons and pictures are apart from the word next to them. A browser shows what it does not know without a gap.</summary>
-    private static bool EndsWord(string tag) => IsBlock(tag) || tag.TrimStart('/') is "a" or "button" or "img" or "br" or "td" or "th" or "input" or "select" or "textarea" or "svg" or "iframe" or "picture" or "video";
+    /// <summary>Links and buttons are apart from the word next to them. A browser shows what it does not know without a gap.</summary>
+    private static bool EndsWord(string tag) => IsBlock(tag) || tag.TrimStart('/') is "a" or "button" or "td" or "th" or "select" or "textarea";
 
     private static string WordAtEnd(StringBuilder text)
     {

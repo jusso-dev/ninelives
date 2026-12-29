@@ -45,7 +45,7 @@ internal static partial class SecretRequest
     {
         var (subject, between) = (before[..verb.Index], before[(verb.Index + verb.Length)..]);
         var isOwnCode = IsOwnCode().IsMatch(secret);
-        if (!(isOwnCode || IsOfReader().IsMatch(between)) || AboutSomethingElse().IsMatch(between) || SenderDoesIt().IsMatch(subject) || IsWarning(subject))
+        if (!(isOwnCode || IsOfReader().IsMatch(between)) || AboutSomethingElse().IsMatch(between) || SenderDoesIt().IsMatch(subject) || IsWarning(subject, behind))
         {
             return false;
         }
@@ -58,7 +58,7 @@ internal static partial class SecretRequest
     /// "We will never ask you to", "you do not need to", "whoever asks you to". In "if you do not reply with", the request stays one,
     /// and what was not done in another part of the sentence does not matter.
     /// </summary>
-    private static bool IsWarning(string subject)
+    private static bool IsWarning(string subject, string behind)
     {
         var part = After(PartOfSentence(), subject);
         if (NeverAsks().IsMatch(subject) || OthersAsk().IsMatch(part))
@@ -66,10 +66,23 @@ internal static partial class SecretRequest
             return true;
         }
 
-        // "If you ignore this and do not reply" is one condition, and "if you get this, do not reply" is advice
-        var condition = After(OtherPart(), subject);
+        // "If you ignore this and do not reply" is one condition when something follows from it. Otherwise it is advice.
+        var condition = Consequence().IsMatch(behind) ? After(OtherPart(), subject) : part;
         return Negation().IsMatch(part) && !Condition().IsMatch(condition[..Negation().Matches(condition)[^1].Index]);
     }
+
+    /// <summary>Whether the sentence in front of a place is about what others want, or says not to do it: a notice about attackers.</summary>
+    public static bool IsNoticeAt(string text, int at)
+    {
+        const int most = 300;
+        var start = Math.Max(0, at - most);
+        start += text.AsSpan(start, at - start).LastIndexOfAny(".!?\n") + 1;
+        var part = After(PartOfSentence(), text[start..at]);
+        return OthersAsk().IsMatch(part) || DirectlyNot().IsMatch(part);
+    }
+
+    [GeneratedRegex(@"(?:\b(?:never|not|nie|niemals|nicht|jamais|nunca)|n['\u2019]t) (?:\w{1,10} )?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DirectlyNot();
 
     private static string After(Regex separator, string text) => separator.Matches(text).LastOrDefault() is { } last ? text[(last.Index + last.Length)..] : text;
 
@@ -86,11 +99,11 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"\b(?:(?<answer>reply|respond|answer|write back|antworten Sie|antworte|r\u00E9pond(?:re|ez|s)|respond(?:a|e|er)|rispond(?:a|i|ere))|(?<other>(?:schicken|senden|teilen|mailen|nennen|geben) Sie|(?:schick|sende|nenn|gib) (?:mir|uns)|envoyer|envoyez|envoie|communique[rz]|transmett(?:re|ez)|env[i\u00ED](?:ar|e|a)(?:nos|me)?|invi(?:are|i|aci|ami|ateci))|(?<send>send|give|tell|forward|submit|provide|confirm|(?<!\b(?:this|the|an?|by|via|your|our|my) )(?:text(?! message)|e-?mail(?! address))))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Verb();
 
-    [GeneratedRegex(@"\b(?:if|when|whenever|whether|about|because|so that|how|where|never|not|a (?:call|ring|ticket)|an? (?:e-?mail|message|text|line)(?!(?: \w+){0,3} (?:with|including|containing|stating)\b)|(?:we|I)(?:['\u2019]ll| (?:will|can|shall|have|are|then))|(?:sign|log) in|visit|click|wenn|falls|weil|nicht|nie|si vous|quand|jamais|cuando|nunca|quando|mai)\b|" +
+    [GeneratedRegex(@"\b(?:if|when|whenever|whether|about|because|so that|how|where|never|not|a (?:call|ring|ticket)|an? (?:e-?mail|message|text|line)(?!(?: (?:now|today|back|straight|away|right|immediately|at|once|only|here)){0,3} (?:with|including|containing|stating)\b)|(?:we|I)(?:['\u2019]ll| (?:will|can|shall|have|are|then|send|give|tell))|(?<!\byour )(?:sign|log) in(?! (?:name|id|details|e-?mail|data|password))|visit|click|wenn|falls|weil|nicht|nie|si vous|quand|jamais|cuando|nunca|quando|mai)\b|" +
         @"\b(?:forgot\w{0,3}|lost|reset\w{0,4}|chang\w{1,3}|recover|unlock|restore|choose|create|protect)(?: (?:your|the|an?|new|\w{1,15})){0,3} $", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AboutSomethingElse();
 
-    [GeneratedRegex(@"\b(?:with|including|stating|following|and (?:confirm|verify|provide|send|give|include|enter|tell|state)|mit|avec|con)\b|:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:with|including|stating|following|and (?:\w+ )?(?:confirm|verify|provide|send|give|include|(?:re-?)?enter|tell|state|submit|update|supply|type|share)|mit|avec|con)\b|:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex With();
 
     [GeneratedRegex(@"^ (?:it |them )?(?:back )?(?:to )?(?:us|me|back)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -106,7 +119,7 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"\b(?:we|I)(?:['\u2019]ll| (?:will|can|could|would|shall|may|have|also|then|now|just|never|not|do)){0,3} $", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SenderDoesIt();
 
-    [GeneratedRegex(@"\b(?:never|nobody|no one|nie|niemals|jamais|nunca|mai)\b.{0,150}(?<!\b(?:we|I)(?: (?:kindly|now|must))? )\b(?:ask|asks|request you|require you|tell you|want you|bitten|fragen|auffordern)\b|(?:\bnot|\bnicht|n['\u2019]t)(?:,[^,]{1,80},)?(?: [\w'\u2019]+){0,6}? (?:ask|request|require|tell|want|bitten|fragen|auffordern) (?:you|anyone|customers|Sie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:never|nobody|no one)\b(?: \w+){0,2} asks\b|\b(?:never|nobody|no one|nie|niemals|jamais|nunca|mai)\b(?:(?!\b(?:so|but|therefore|because)\b).){0,150}(?<!\b(?:we|I)(?: (?:kindly|now|must))? )\b(?:ask|request you|require you|tell you|want you|bitten|fragen|auffordern)\b|(?:\bnot|n['\u2019]t) ask\b|(?:\bnot|\bnicht|n['\u2019]t)(?:,[^,]{1,80},)?(?: (?!(?:and|so|but|we|I)\b)[\w'\u2019]+){0,6}? (?:ask|request|require|tell|want|bitten|fragen|auffordern) (?:you|anyone|customers|Sie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NeverAsks();
 
     [GeneratedRegex(@"\b(?:any(?:one|body)|some(?:one|body)|people|callers?|e?-?mails?|messages?|who|whoever|that|which|scammers?|fraudsters?|criminals?)\b.{0,30}(?<!\b(?:we|I)(?: \w{1,15})? )\b(?:asks?|asking|wants?|tells?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -115,11 +128,14 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"\b(?:never|not|cannot|nobody|nie|niemals|nicht|jamais|nunca|non|no|ne)\b|n['\u2019]t\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Negation();
 
-    [GeneratedRegex(@"[,;:\u2013\u2014]| - |\b(?:so|please|therefore|but|and|then|you (?:must|should|have to|need to)|bitte|und|aber|et|mais|y|pero|e|ma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"[,;:\u2013\u2014]| - |\b(?:so|please|therefore|but|and|then|(?<!\b(?:will|would|do|should|must|not|no) )you (?:must|should|have to|need to)|bitte|und|aber|et|mais|y|pero|e|ma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PartOfSentence();
 
-    [GeneratedRegex(@"[,;:\u2013\u2014]| - |\b(?:so|please|therefore|but|then|you (?:must|should|have to|need to)|bitte|aber|mais|pero|ma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"[,;:\u2013\u2014]| - |\b(?:so|please|therefore|but|then|(?<!\b(?:will|would|do|should|must|not|no) )you (?:must|should|have to|need to)|bitte|aber|mais|pero|ma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherPart();
+
+    [GeneratedRegex(@"^[^.!?\n]{0,30}\b(?:your|the|we|it|Ihr|votre|su)\b[^.!?\n]{0,30}\b(?:will|would|may|can|is|wird|sera|ser\u00E1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Consequence();
 
     [GeneratedRegex(@"\b(?:if|unless|when|in case|wenn|falls|si|se)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Condition();
