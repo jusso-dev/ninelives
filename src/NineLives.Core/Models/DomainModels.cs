@@ -1015,6 +1015,9 @@ public sealed class SampleTooLargeException(string message) : InvalidOperationEx
 /// <summary>All chambers are in use. Unlike other refusals, this one passes.</summary>
 public sealed class ChamberLimitException(string message) : InvalidOperationException(message);
 
+/// <summary>Thrown when legacy Neko host firewall isolation could not be verified and <c>Neko:AllowUnverifiedFirewall</c> is false.</summary>
+public sealed class SandboxNotIsolatedException(string message) : InvalidOperationException(message);
+
 /// <summary>
 /// An upstream dependency (Kasm Workspaces, Docker) was unreachable or did not complete a requested operation.
 /// </summary>

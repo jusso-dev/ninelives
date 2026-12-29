@@ -101,6 +101,10 @@ public static partial class NineLivesEndpoints
                 http.Response.Headers.RetryAfter = "60";
                 return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("ChamberLimitReached", ex.Message));
             }
+            catch (SandboxNotIsolatedException ex)
+            {
+                return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("SandboxNotIsolated", ex.Message));
+            }
             catch (InvalidOperationException ex)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ChamberLaunchRejected", ex.Message));

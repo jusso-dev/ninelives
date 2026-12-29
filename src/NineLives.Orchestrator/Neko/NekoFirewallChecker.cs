@@ -27,6 +27,7 @@ public sealed class NekoFirewallChecker(
     private const string ExpiryLabel = "ninelives.expires_at";
     public const string DocsAnchor = "Architecture -> Neko chambers";
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan PositiveCacheTtl = TimeSpan.FromMinutes(5);
 
     internal const int ExitCodeOk = 0;
     internal const int ExitCodeMissingEgressRule = 10;
@@ -36,6 +37,10 @@ public sealed class NekoFirewallChecker(
     private readonly Lock _flightLock = new();
     private Task<string?>? _inFlight;
     private long _sequence;
+    private long _lastAppliedSequence;
+    private bool _lastChecked;
+    private string? _lastWarning;
+    private DateTimeOffset _lastVerifiedUtc;
 
     /// <summary>Raised whenever a probe finishes, with its monotonic sequence number and warning (or null if rules held).</summary>
     public event Action<long, string?>? ProbeCompleted;
@@ -134,10 +139,44 @@ public sealed class NekoFirewallChecker(
         return ct.CanBeCanceled ? shared.WaitAsync(ct) : shared;
     }
 
+    /// <summary>
+    /// Fast gate for chamber launches: returns immediately with null if a recent completed probe (within 5 minutes)
+    /// confirmed host firewall rules are in place; otherwise runs a coalesced live probe so applying iptables rules
+    /// takes effect without restarting NineLives and flushed rules are detected promptly.
+    /// </summary>
+    public Task<string?> EnsureIsolatedAsync(CancellationToken ct = default)
+    {
+        if (!IsApplicable)
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        lock (_flightLock)
+        {
+            if (_lastChecked && _lastWarning is null && DateTimeOffset.UtcNow - _lastVerifiedUtc < PositiveCacheTtl)
+            {
+                return Task.FromResult<string?>(null);
+            }
+        }
+
+        return CheckAsync(ct);
+    }
+
     private async Task<string?> RunSingleFlightAsync(long sequence)
     {
         using var limit = new CancellationTokenSource(ProbeTimeout);
         var warning = await RunProbeAsync(limit.Token).ConfigureAwait(false);
+        lock (_flightLock)
+        {
+            if (sequence >= _lastAppliedSequence)
+            {
+                _lastAppliedSequence = sequence;
+                _lastChecked = true;
+                _lastWarning = warning;
+                _lastVerifiedUtc = warning is null ? DateTimeOffset.UtcNow : default;
+            }
+        }
+
         ProbeCompleted?.Invoke(sequence, warning);
         return warning;
     }

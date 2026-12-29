@@ -25,9 +25,13 @@ For analysts who also look at suspicious pages as their visitors do, in a dispos
 
 The history of the case, its report and the audit ledger say who has started, opened and burned which browser, and when.
 
+## When a chamber will not start
+
+- **All places are taken:** There are only a few places, five unless you change `Kasm:MaxConcurrentChambers`. The message says who has them and when the next one ends.
+- **Legacy Neko firewall rules missing:** If NineLives runs the legacy Neko backend (`KASM_ENABLED=false`) and the host `INPUT`/`DOCKER-USER` firewall rules are missing or unverifiable, **Detonation chambers** shows a warning banner before you click launch and NineLives refuses to start the chamber (`503 SandboxNotIsolated`) so you do not open a dangerous link in an exposed browser. Ask a [PlatformAdmin](/roles/platform-admin) to apply the [host firewall rules](/architecture/overview#production-linux-host-firewall-hardening-docker-user); once applied, the next launch automatically re-verifies the rules and succeeds without a restart.
+
 ## With others
 
-- There are only a few places, five unless you change `Kasm:MaxConcurrentChambers`. When all are taken, the message says who has them and when the next one ends.
 - Anybody with this role can open a running chamber, so a colleague can look at the same page.
 - Burning the chamber of somebody else asks first.
 - The overview lists the chambers that run now, for the handover.

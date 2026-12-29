@@ -108,6 +108,7 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
 | **Chambers** | `chamber.launch` | `Success` / `Failed` | An isolated browser was started, with the address that it opened, or could not be started, with the reason. |
 | **Chambers** | `chamber.launch.blocked_ssrf` | `Denied` | A chamber was asked to open an address inside a network. |
+| **Chambers** | `chamber.launch.blocked` | `Denied` | A legacy Neko chamber launch was refused (`503 SandboxNotIsolated`) because the host `INPUT`/`DOCKER-USER` firewall probe did not pass and `Neko:AllowUnverifiedFirewall` is `false`. |
 | **Chambers** | `chamber.access_token.issued` | `Success` | Somebody has opened a chamber (`Open Chamber`), with its case and its link. |
 | **Chambers** | `chamber.access_token.denied` | `Denied` | Token request rejected because chamber is `Quarantined` (`423 Locked`). |
 | **Chambers** | `chamber.authorize.denied` | `Denied` | Reverse-proxy `forward_auth` rejected unauthenticated, wrong-role, or `Quarantined` access. |

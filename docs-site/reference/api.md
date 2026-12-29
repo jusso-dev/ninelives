@@ -29,6 +29,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `CaseInUse` | `409` | Undo what the message names, then delete the case. |
 | `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
 | `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
+| `SandboxNotIsolated` | `503` | Legacy Neko host firewall rules (`INPUT` / `DOCKER-USER`) are missing or unverifiable. Apply the rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user) and retry; NineLives re-probes automatically. |
 | `DefenderNotConfigured`, `EmailRemovalNotConfigured`, `SamlNotConfigured` | `503` | Ask the operator. The function is switched off or not set up. Without `Retry-After`, do not repeat a `503`. |
 | `UpstreamUnavailable`, `ThreatIntelUnavailable` | `502` | Repeat it later. |
 | `StorageUnavailable` | `503` | Nothing was saved. Tell the operator that the [disk is full](/getting-started/operations#the-disk-is-full) or broken. |
@@ -59,7 +60,7 @@ Every endpoint is documented below along with its exact required permission, all
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET /api/v1/rbac/me` | Authenticated | All 5 roles | `200 OK`, `401` | Returns caller's `subject`, `email`, `displayName`, `authMethod`, `roles`, and sorted `permissions`. |
+| `GET /api/v1/rbac/me` | Authenticated | All 5 roles | `200 OK`, `401` | Returns caller's `subject`, `email`, `displayName`, `authMethod`, `roles`, sorted `permissions`, and (when the caller has `chambers:launch` and legacy Neko firewall rules are missing/unverifiable) `nekoFirewallWarning`. |
 | `GET /api/v1/rbac/matrix` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Returns `requireMappedRole`, `defaultRole`, `appRolePrefix`, all 5 `RbacRoleDefinition` objects, and active `groupToRoleMap`. |
 | `GET /api/v1/rbac/keys` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | The API keys, tokens and the signed webhook that can get in, as `[{ name, roles, limitedTo, lastUsedUtc }]`. `lastUsedUtc` is since the last start. No secrets. |
 | `GET /api/v1/sessions` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Everybody whose session can still be used, as a list of `{ sessionId, person, displayName, roles, authMethod, sourceIp, signedInAtUtc, expiresAtUtc }`, newest first. |

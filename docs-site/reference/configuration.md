@@ -81,7 +81,7 @@ New chambers use it only when `Kasm__Enabled=false`. Chambers that are already r
 - `FirefoxImage`, `ChromiumImage`, `TorImage` (`ghcr.io/m1k1o/neko/*`)
 - `PublicBaseUrl` (`https://ninelives.local/chambers`), `WebRtcNat1To1` (`127.0.0.1`, the address that browsers use for the video), `DefaultTtlMinutes` (`15`), `MaxTtlMinutes` (`60`), `QuarantineHoldHours` (`24`)
 - `UdpPortPoolStart` (`52000`), `UdpPortPoolEnd` (`52199`), `UdpPortsPerChamber` (`10`)
-- Hard resource caps: `ContainerMemoryLimitBytes` (2 GiB), `ContainerNanoCpus` (2 vCPU), `ContainerPidsLimit` (512), `ShmSizeBytes` (2 GiB), `MaxConcurrentChambers` (`10`), `DryRunMode` (`false`).
+- Hard resource caps: `ContainerMemoryLimitBytes` (2 GiB), `ContainerNanoCpus` (2 vCPU), `ContainerPidsLimit` (512), `ShmSizeBytes` (2 GiB), `MaxConcurrentChambers` (`10`), `DryRunMode` (`false`), `AllowUnverifiedFirewall` (`false` — keep `false` in production so NineLives refuses Neko chamber launches until host `INPUT`/`DOCKER-USER` firewall rules pass the probe).
 
 ## `Cyberbro` (`CyberbroOptions`)
 

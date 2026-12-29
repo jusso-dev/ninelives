@@ -547,6 +547,145 @@ public sealed class CampaignGroupingTests
         }
     }
 
+    [Fact]
+    public async Task OpenRedirectInQueryOrFragment_DoesNotCollideWithHarmlessGroup()
+    {
+        await using var factory = new GroupingApiFactory();
+        using var analyst = await SignInAsync(factory, "ana@contoso.example", NineLivesRoles.SocAnalyst);
+
+        static string MakeMail(string reporterName, string reporterEmail, string link) => string.Join("\r\n",
+            $"Message-ID: <redir-{Guid.NewGuid():N}@contoso.example>",
+            "Authentication-Results: mx.contoso.example; spf=pass smtp.mailfrom=contoso.example; dkim=pass header.d=contoso.example; dmarc=pass header.from=contoso.example",
+            $"From: {reporterName} <{reporterEmail}>",
+            "To: reports@contoso.example",
+            "Subject: Reported Phishing: Monthly Partner Update",
+            "MIME-Version: 1.0",
+            "Content-Type: multipart/mixed; boundary=\"out\"",
+            "",
+            "--out",
+            "Content-Type: text/plain",
+            "",
+            "--out",
+            "Content-Type: message/rfc822",
+            "",
+            "Authentication-Results: mx.contoso.example; spf=pass smtp.mailfrom=partner-site.example; dkim=pass header.d=partner-site.example; dmarc=pass header.from=partner-site.example",
+            "From: Partner <news@partner-site.example>",
+            $"To: {reporterEmail}",
+            "Subject: Monthly Partner Update",
+            "Content-Type: text/plain",
+            "",
+            $"Read the update here: {link}",
+            "--out--",
+            "");
+
+        var harmless1 = await UploadReportAsync(analyst, MakeMail("Alice", "alice@contoso.example", "https://partner-site.example/go?u=alice&id=101"));
+        var harmless2 = await UploadReportAsync(analyst, MakeMail("Bob", "bob@contoso.example", "https://partner-site.example/go?u=bob@contoso.example&id=202"));
+        var evilQuery = await UploadReportAsync(analyst, MakeMail("Cara", "cara@contoso.example", "https://partner-site.example/go?to=https://evil-phish.invalid/login"));
+        var evilEncoded = await UploadReportAsync(analyst, MakeMail("Dan", "dan@contoso.example", "https://partner-site.example/go?to=%68%74%74%70%73%3a%2f%2fevil-phish.invalid%2flogin"));
+        var evilDomain = await UploadReportAsync(analyst, MakeMail("Eli", "eli@contoso.example", "https://partner-site.example/go?dest=evil-creds.invalid/steal"));
+        var evilFragment = await UploadReportAsync(analyst, MakeMail("Fay", "fay@contoso.example", "https://partner-site.example/go#https://evil-stage2.invalid/drop"));
+        var evilRelPath = await UploadReportAsync(analyst, MakeMail("Gus", "gus@contoso.example", "https://partner-site.example/go?next=/steal"));
+        var evilPadded = await UploadReportAsync(analyst, MakeMail("Hal", "hal@contoso.example", $"https://partner-site.example/go?p={new string('a', 8300)}&to=https%3A%2F%2Fevil%2Einvalid"));
+        var evilIpv4 = await UploadReportAsync(analyst, MakeMail("Ivy", "ivy@contoso.example", "https://partner-site.example/go?to=203.0.113.10"));
+        var evilIpv6 = await UploadReportAsync(analyst, MakeMail("Jon", "jon@contoso.example", "https://partner-site.example/go?to=[2001:db8::1]"));
+        var evilIdn = await UploadReportAsync(analyst, MakeMail("Kim", "kim@contoso.example", "https://partner-site.example/go?to=evil.рф"));
+        var evilTabScheme = await UploadReportAsync(analyst, MakeMail("Leo", "leo@contoso.example", "https://partner-site.example/go?to=java%09script%3Aalert(1)"));
+        var evilTriple = await UploadReportAsync(analyst, MakeMail("Mia", "mia@contoso.example", "https://partner-site.example/go?next=%25252Fsteal"));
+        var devTld = await UploadReportAsync(analyst, MakeMail("Dev Patel", "dev.patel@contoso.example", "https://partner-site.example/go?to=evil.dev"));
+
+        Assert.NotNull(harmless1.CampaignKey);
+        // Ordinary per-recipient tracking params still collapse into one campaign group
+        Assert.Equal(harmless1.CampaignKey, harmless2.CampaignKey);
+        // Every open-redirect / fragment / path / padded / IP / IDN / control-char / triple-encoded / TLD-name variant MUST stay outside the harmless group
+        foreach (var smuggled in new[] { evilQuery, evilEncoded, evilDomain, evilFragment, evilRelPath, evilPadded, evilIpv4, evilIpv6, evilIdn, evilTabScheme, evilTriple, devTld })
+        {
+            Assert.NotEqual(harmless1.CampaignKey, smuggled.CampaignKey);
+        }
+
+        var queue = (await analyst.GetFromJsonAsync(
+            "/api/v1/cases/queue?status=active&groupCampaigns=true&limit=50",
+            NineLivesJsonContext.Default.CaseQueueResponse))!;
+        var harmlessGroup = Assert.Single(queue.Cases, c => c.CampaignCount == 2);
+        Assert.Equal(2, harmlessGroup.GroupedCases!.Count);
+        Assert.DoesNotContain(harmlessGroup.GroupedCases, m => m.CaseId == evilQuery.CaseId || m.CaseId == evilPadded.CaseId || m.CaseId == evilIpv4.CaseId || m.CaseId == devTld.CaseId);
+    }
+
+    [Fact]
+    public async Task CorporateDisplayNameGreetings_AndShortStopwordMailboxes_StillGroupTogether()
+    {
+        await using var factory = new GroupingApiFactory();
+        using var analyst = await SignInAsync(factory, "ana@contoso.example", NineLivesRoles.SocAnalyst);
+
+        static string MakeGreetingReport(string displayName, string email, string greeting, string bodyExtra) => string.Join("\r\n",
+            $"Message-ID: <disp-{Guid.NewGuid():N}@contoso.example>",
+            "Authentication-Results: mx.contoso.example; spf=pass smtp.mailfrom=contoso.example; dkim=pass header.d=contoso.example; dmarc=pass header.from=contoso.example",
+            $"From: {displayName} <{email}>",
+            "To: reports@contoso.example",
+            "Subject: Reported Phishing: Password Expiring Today",
+            "MIME-Version: 1.0",
+            "Content-Type: multipart/mixed; boundary=\"out\"",
+            "",
+            "--out",
+            "Content-Type: text/plain",
+            "",
+            "--out",
+            "Content-Type: message/rfc822",
+            "",
+            "From: Helpdesk <it@fake-helpdesk.invalid>",
+            $"To: {displayName} <{email}>",
+            "Subject: Password Expiring Today",
+            "Content-Type: text/plain",
+            "",
+            $"{greeting} Please review it and pay it today at https://fake-helpdesk.invalid/keep?u={Uri.EscapeDataString(email)}{bodyExtra}",
+            "--out--",
+            "");
+
+        var jane = await UploadReportAsync(analyst, MakeGreetingReport("Jane Smith", "jsmith@contoso.example", "Hello Jane,", string.Empty));
+        var bhanu = await UploadReportAsync(analyst, MakeGreetingReport("Bhanu Patel", "bpatel@contoso.example", "Hello Bhanu,", string.Empty));
+        var mei = await UploadReportAsync(analyst, MakeGreetingReport("Mei Chen", "mchen@contoso.example", "Hello Mei,", string.Empty));
+
+        // Short stopword mailbox "it@contoso.example" must not corrupt "it" in ordinary body text and split the campaign
+        var itDesk = await UploadReportAsync(analyst, MakeGreetingReport("IT Desk", "it@contoso.example", "Hello,", string.Empty));
+        var sarah = await UploadReportAsync(analyst, MakeGreetingReport("Sarah Lee", "sarah.lee@contoso.example", "Hello,", string.Empty));
+
+        // Shared mailbox "payroll@contoso.example" must not strip security-relevant noun "payroll" (so it stays identical to Sarah reporting the same email)
+        var payrollMail = await UploadReportAsync(analyst, MakeGreetingReport("Payroll", "payroll@contoso.example", "Hello,", " Update payroll details."));
+        var sarahPayrollMail = await UploadReportAsync(analyst, MakeGreetingReport("Sarah Lee", "sarah.lee@contoso.example", "Hello,", " Update payroll details."));
+
+        // Unverified external report sender cannot use their display name ("evil invalid") to scrub attacker text into a colleague's group
+        var externalReport = string.Join("\r\n",
+            $"Message-ID: <ext-{Guid.NewGuid():N}@external.invalid>",
+            "From: External Poison <attacker@external.invalid>",
+            "To: reports@contoso.example",
+            "Subject: Reported Phishing: Password Expiring Today",
+            "MIME-Version: 1.0",
+            "Content-Type: multipart/mixed; boundary=\"out\"",
+            "",
+            "--out",
+            "Content-Type: text/plain",
+            "",
+            "--out",
+            "Content-Type: message/rfc822",
+            "",
+            "From: Helpdesk <it@fake-helpdesk.invalid>",
+            "To: attacker@external.invalid",
+            "Subject: Password Expiring Today",
+            "Content-Type: text/plain",
+            "",
+            "Hello External, Please review it and pay it today at https://fake-helpdesk.invalid/keep?u=attacker%40external.invalid",
+            "--out--",
+            "");
+        var externalCase = await UploadReportAsync(analyst, externalReport);
+
+        Assert.NotNull(jane.CampaignKey);
+        Assert.Equal(jane.CampaignKey, bhanu.CampaignKey);
+        Assert.Equal(jane.CampaignKey, mei.CampaignKey);
+        Assert.NotNull(itDesk.CampaignKey);
+        Assert.Equal(itDesk.CampaignKey, sarah.CampaignKey);
+        Assert.Equal(payrollMail.CampaignKey, sarahPayrollMail.CampaignKey);
+        Assert.NotEqual(jane.CampaignKey, externalCase.CampaignKey);
+    }
+
     private static SqliteAuditAndCaseStore CreateFileStore(string connectionString) =>
         new(
             Options.Create(new StorageOptions { SqliteConnectionString = connectionString }),

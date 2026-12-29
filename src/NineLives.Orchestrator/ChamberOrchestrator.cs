@@ -107,6 +107,9 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
     public virtual Task<string?> GetRoomPasswordAsync(DetonationChamber chamber, CancellationToken ct = default) => Task.FromResult<string?>(null);
 
+    /// <summary>Backend-specific safety check run before allocating or starting a new detonation chamber.</summary>
+    protected virtual Task EnsureSafeToLaunchAsync(string caseId, AuditActor actor, CancellationToken ct) => Task.CompletedTask;
+
     public async Task<DetonationChamber> LaunchChamberAsync(
         string caseId,
         string? targetUrl,
@@ -131,6 +134,8 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         {
             await RefuseInternalTargetAsync(caseId, targetUrl, actor, ct).ConfigureAwait(false);
         }
+
+        await EnsureSafeToLaunchAsync(caseId, actor, ct).ConfigureAwait(false);
 
         var isDryRun = IsDryRun;
         var image = isDryRun ? string.Empty : await OrRecordAsync(() => ResolveImageAsync(profile, ct), caseId, targetUrl, actor).ConfigureAwait(false);

@@ -237,7 +237,8 @@ public sealed record RbacMeResponse(
     string DisplayName,
     string AuthMethod,
     IReadOnlyList<string> Roles,
-    IReadOnlyList<string> Permissions);
+    IReadOnlyList<string> Permissions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NekoFirewallWarning = null);
 
 public sealed record RbacMatrixResponse(
     bool RequireMappedRole,

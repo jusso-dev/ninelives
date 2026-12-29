@@ -10,6 +10,7 @@ using NineLives.Orchestrator.Connections;
 using NineLives.Core.Serialization;
 using NineLives.Security.Auth;
 using NineLives.Security.Logging;
+using NineLives.Orchestrator.Neko;
 using NineLives.Security.Middleware;
 using NineLives.Security.Saml;
 
@@ -195,12 +196,24 @@ public static partial class NineLivesEndpoints
 
     private static void MapRbacEndpoints(WebApplication app)
     {
-        app.MapGet("/api/v1/rbac/me", (HttpContext http) =>
+        app.MapGet("/api/v1/rbac/me", (
+            HttpContext http,
+            StartupWarnings warnings,
+            NekoFirewallChecker firewallChecker,
+            IOptions<NekoOptions> nekoOptions) =>
         {
             var principal = http.GetPrincipal();
             if (principal is null)
             {
                 return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", SayWhoIsMissing(http)));
+            }
+
+            string? nekoFirewallWarning = null;
+            if (principal.HasPermission(NineLivesPermissions.ChambersLaunch) &&
+                firewallChecker.IsApplicable &&
+                !nekoOptions.Value.AllowUnverifiedFirewall)
+            {
+                nekoFirewallWarning = warnings.GetCheckState(StartupWarnings.NekoFirewallKey).Warning;
             }
 
             var response = new RbacMeResponse(
@@ -209,7 +222,8 @@ public static partial class NineLivesEndpoints
                 DisplayName: principal.DisplayName,
                 AuthMethod: principal.AuthMethod,
                 Roles: principal.Roles,
-                Permissions: principal.Permissions);
+                Permissions: principal.Permissions,
+                NekoFirewallWarning: nekoFirewallWarning);
 
             return Results.Ok(response);
         });

@@ -50,7 +50,7 @@
     "saml.slo.completed": "Signed out", "session.end": "Ended the sessions of", "auth.permission.denied": "Was refused", "auth.api_key.rejected": "Used a wrong API key",
     "case.create": "Created", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
     "sample.analyze": "Analysed a file", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence",
-    "chamber.launch": "Launched", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
+    "chamber.launch": "Launched", "chamber.launch.blocked": "Did not launch a chamber", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
     "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
     "defender.email.remove": "Removed emails of", "defender.email.return": "Put back emails of", "defender.indicator.block": "Blocked indicators of", "defender.indicator.unblock": "Unblocked indicators of",
     "sentinel.incident.ingest": "Received an incident for", "sentinel.ingest.rejected": "Refused an incident", "sentinel.writeback": "Wrote back to Sentinel for", "audit.export": "Exported the ledger",
@@ -368,6 +368,7 @@
     if (!response.ok) {
       const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
       error.status = response.status;
+      error.code = json?.error;
       error.caseId = json?.caseId;
       throw error;
     }
@@ -3553,7 +3554,7 @@
     drawnCaseTable = "";
     chamberRequest++;
     loadedAt = {};
-    for (const id of ["casesNotice", "chambersNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
+    for (const id of ["casesNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
     drawnReport = null;
     caseChanges = [];
@@ -3694,6 +3695,7 @@
     setVisible("kasmLauncherShelf", canLaunchChambers);
     setVisible("chamberRoleHint", !canLaunchChambers);
     setVisible("adminQuarantineBar", canQuarantineChambers);
+    setNekoFirewallWarning(currentPrincipal?.nekoFirewallWarning || "");
     if (!canLaunchChambers) {
       const launchNeko = el("launchNeko");
       if (launchNeko) launchNeko.checked = false;
@@ -3814,6 +3816,13 @@
     }
   }
 
+  function setNekoFirewallWarning(warning) {
+    const text = warning || "";
+    if (currentPrincipal) currentPrincipal.nekoFirewallWarning = text || null;
+    setText("nekoFirewallNotice", text);
+    setVisible("nekoFirewallNotice", Boolean(text));
+  }
+
   // =========================================================================
   // KASM-INSPIRED DETONATION CHAMBERS & LIVE TTL DISPLAY
   // =========================================================================
@@ -3833,10 +3842,12 @@
           ttlMinutes: 15
         })
       });
+      setNekoFirewallWarning("");
       showToast(`Isolated ${profileName} chamber ${created.chamberId} is ready.`, "ok");
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
       scrollToSection("chambersCard");
     } catch (err) {
+      if (err?.code === "SandboxNotIsolated") setNekoFirewallWarning(err.message);
       showToast(`Failed to launch ${profileName} chamber: ${err.message}`, "danger");
     } finally {
       if (triggerBtn) {
@@ -4365,15 +4376,30 @@
 
   const asSelected = (chosen, now) => ({ ...chosen, assignedTo: now.assignedTo, activityCount: now.activityCount ?? (now.activity || []).length, reporterAnsweredAtUtc: now.reporterAnsweredAtUtc ?? now.reporterAnswer?.atUtc });
 
+  /** Reports in large (>200) grouped rows that exceed the 200-case per-group selection cap and remain in the queue for a second pass. */
+  function unselectedInLargeGroups(excludeColleagues = false) {
+    return cachedCases
+      .filter((c) => c.status !== "Closed" && c.groupedCases?.length > 0 && c.campaignCount > c.groupedCases.length)
+      .filter((c) => !excludeColleagues || !isColleagues(c))
+      .filter((c) => c.groupedCases.every((m) => selectedCases.has(m.caseId)))
+      .reduce((sum, c) => sum + (c.campaignCount - c.groupedCases.length), 0);
+  }
+
   /** New reports can push a selected case off the page. It stays selected, because nobody else decides what somebody has chosen. */
   function refreshSelection() {
     const shown = cachedCases.filter((c) => c.status !== "Closed").flatMap(casesForRow);
     const hidden = [...selectedCases.keys()].filter((caseId) => !shown.some((c) => c.caseId === caseId)).length;
+    const moreInLargeGroups = unselectedInLargeGroups();
     const all = el("selectAllCases");
     all.checked = shown.length > 0 && shown.every((c) => selectedCases.has(c.caseId));
     all.indeterminate = selectedCases.size > 0 && !all.checked;
     all.disabled = !shown.length;
-    setText("selectionCount", selectedCases.size ? `${pluralise(selectedCases.size, "case")} selected${hidden ? `, ${hidden} of them not in this list` : ""}` : "");
+    setText(
+      "selectionCount",
+      selectedCases.size
+        ? `${pluralise(selectedCases.size, "case")} selected${hidden ? `, ${hidden} of them not in this list` : ""}${moreInLargeGroups ? ` (${pluralise(moreInLargeGroups, "more report")} in large groups stay in the queue for a second pass)` : ""}`
+        : ""
+    );
     // The next selection is about other cases, so a finding for these must not stay in the form
     if (!selectedCases.size) endClosing();
     const isClosing = selectedCases.size > 0 && !el("closeSelectionForm").classList.contains("hidden");
@@ -4491,7 +4517,9 @@
     const words = waiting.slice(0, 5).map((c) => `${nameOf(c.reportedBy || "Somebody")}${unverified(c)}: \u201C${defangText(c.reporterMessage)}\u201D`);
     const shownCases = cachedCases.flatMap(casesForRow);
     const elsewhere = mine.filter((c) => !shownCases.some((shown) => shown.caseId === c.caseId));
+    const moreInLargeGroups = unselectedInLargeGroups(true);
     const notes = [
+      moreInLargeGroups && `Large groups select up to 200 reports at once; ${pluralise(moreInLargeGroups, "more report")} will stay open in the queue for a second pass.`,
       elsewhere.length && `${elsewhere.length === 1 ? "One of them is" : `${elsewhere.length} of them are`} not in this list: ${nameCases(elsewhere)}`,
       colleagues && `${pluralise(colleagues, "case")} ${colleagues === 1 ? "belongs" : "belong"} to colleagues and ${colleagues === 1 ? "stays" : "stay"} open.`,
       isHarmless && bad.length && `NineLives calls ${bad.length === 1 ? "one of them" : `${bad.length} of them`} malicious or suspicious: ${nameCases(bad)}`,
@@ -4775,9 +4803,12 @@
       const reporterNames = isCampaignRow
         ? [...new Set(c.groupedCases.map((m) => (m.reportedBy ? nameOf(m.reportedBy) : null)).filter(Boolean))]
         : [];
+      const extraReporters = isCampaignRow
+        ? Math.max(0, reporterNames.length - 3) + Math.max(0, (c.campaignCount ?? c.groupedCases.length) - c.groupedCases.length)
+        : 0;
       const reporterSummary = isCampaignRow
         ? reporterNames.length
-          ? `Reporters: ${reporterNames.slice(0, 3).join(", ")}${reporterNames.length > 3 ? ` +${reporterNames.length - 3} more` : ""}`
+          ? `Reporters: ${reporterNames.slice(0, 3).join(", ")}${extraReporters > 0 ? ` +${extraReporters} more` : ""}`
           : `${c.campaignCount} identical reports`
         : c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : originOf(c);
       const idText = createFacts(c.caseId, reporterSummary, !isCampaignRow && c.openReportCount && `${c.openReportCount} open reports`);
@@ -6066,6 +6097,8 @@
     try {
       const checks = await apiFetch("/api/v1/system/check", { method: "POST" });
       connectionChecks = new Map(checks.map((check) => [check.name, check]));
+      const firewallCheck = checks.find((check) => check.name === "Neko chamber firewall");
+      if (firewallCheck) setNekoFirewallWarning(firewallCheck.problem || "");
       await loadSystem();
       const problems = checks.filter((check) => check.problem).length;
       if (!checks.length) showToast("No service is switched on, so there is nothing to check.", "info");
@@ -6287,11 +6320,13 @@
         method: "POST",
         body: JSON.stringify({ caseId, targetUrl, browserProfile, ttlMinutes })
       });
+      setNekoFirewallWarning("");
       showToast(`${created.chamberId} is ready (${browserName(created.browserProfile)}).`, "ok");
       showChamberForm(false);
       el("toggleLaunchChamberBtn").focus({ preventScroll: true });
       await Promise.all([loadChambers(), loadHealth(true), loadAudit()]);
     } catch (err) {
+      if (err?.code === "SandboxNotIsolated") setNekoFirewallWarning(err.message);
       const field = el(err.status === 404 ? "standaloneCaseId" : "standaloneTargetUrl");
       if ([400, 404].includes(err.status) && field.value) {
         showFieldError(field, err.message);

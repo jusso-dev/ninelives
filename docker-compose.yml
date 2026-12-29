@@ -189,6 +189,7 @@ services:
       Neko__QuarantineHoldHours: ${NEKO_QUARANTINE_HOLD_HOURS:-24}
       Neko__MaxConcurrentChambers: ${NEKO_MAX_CONCURRENT_CHAMBERS:-10}
       Neko__DryRunMode: ${NEKO_DRY_RUN_MODE:-false}
+      Neko__AllowUnverifiedFirewall: ${NEKO_ALLOW_UNVERIFIED_FIREWALL:-false}
 
       # --- Cyberbro CTI Enrichment (Internal-only sidecar) ---
       Cyberbro__Enabled: ${CYBERBRO_ENABLED:-true}

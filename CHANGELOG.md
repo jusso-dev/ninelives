@@ -2,6 +2,25 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.1 (2026-12-30)
+
+Patch release from Test Round 3 (real-user campaign wave, fresh Linux Neko install, outage/full-disk stress, and adversarial testing against published `v1.2.0`).
+
+### Before you upgrade
+
+- **Legacy Neko users (`KASM_ENABLED=false`, `NEKO_DRY_RUN_MODE=false`):** NineLives now refuses to launch Neko chambers (`503 SandboxNotIsolated`) while the host `INPUT`/`DOCKER-USER` firewall probe reports missing or unverifiable rules. Apply the documented `iptables` rules (the next launch re-verifies automatically without a restart), or set `NEKO_ALLOW_UNVERIFIED_FIREWALL=true` (default `false`) only in non-production test environments without Linux `iptables`.
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Security & Sandbox Hardening
+
+- **Prevented open-redirect and fragment smuggling into harmless campaign groups.** `EmailFingerprint` previously stripped all query strings and fragments from links on ordinary domains, allowing a dangerous link such as `?to=https://evil.invalid`, `?dest=evil.invalid/steal`, `?next=/steal`, `#https://evil.invalid`, or percent-encoded equivalents to share a `campaignKey` with a harmless email. Query strings and fragments are now stripped only when they carry harmless per-recipient tracking parameters (including percent-encoded recipient emails such as `?u=jsmith%40example.com`), while any embedded URL, scheme, path, or external domain/file target stays part of the fingerprint.
+- **Fail-closed Neko chamber launch guard & operator warning banner.** When `KASM_ENABLED=false` and `NEKO_DRY_RUN_MODE=false` and `Neko:AllowUnverifiedFirewall` is `false` (default), NineLives now surfaces the Neko firewall warning to `DetonationOperator` and `PlatformAdmin` directly in **Detonation chambers** (via `nekoFirewallWarning` on `GET /api/v1/rbac/me`) and blocks launching Neko chambers (`POST /api/v1/chambers/launch` returns `503 SandboxNotIsolated`, audited as `chamber.launch.blocked`; case-creation and Sentinel auto-detonation record the refusal in `detonationError`) until the live firewall probe succeeds (passing probes are cached for 5 minutes and re-checked automatically).
+
+### Fixed
+
+- **Corporate display-name greetings and short-word mailboxes no longer shatter campaign groups.** `EmailFingerprint` now normalizes words from the outer report wrapper's display name (such as `Hello Jane,` for `Jane Smith <jsmith@example.com>`) so personalized phishing waves collapse cleanly, while excluding common short words (`it`, `hr`, `in`, `to`, etc.) and security-relevant nouns (`payroll`, `security`, `finance`, etc.) so mailboxes like `it@example.com` or `payroll@example.com` neither split campaigns nor strip meaningful words.
+- **Accurate reporter counts and cap notices for campaign groups over 200 reports.** In the queue console, groups with more than 200 identical reports now compute `+N more` from the full `campaignCount` rather than the 200-item `groupedCases` slice, and both the selection bar and bulk-close confirmation explicitly tell analysts how many remaining reports stay in the queue for a second pass.
+
 ## 1.2.0 (2026-12-30)
 
 Minor release adding campaign queue grouping with shared handover notes and per-reporter replies, cross-case duplicate email removal protection, immediate chamber cutoff on **End Sessions**, Caddy `detonation_net` isolation, and automatic start-up Neko firewall verification.

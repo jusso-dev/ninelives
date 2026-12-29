@@ -52,6 +52,8 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly NekoOptions _options;
+    private readonly IAuditAndCaseStore _store;
+    private readonly NekoFirewallChecker? _firewallChecker;
     private readonly ILogger<NekoChamberOrchestrator> _logger;
 
     public NekoChamberOrchestrator(
@@ -59,11 +61,14 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
         IOptions<NekoOptions> options,
         IAuditAndCaseStore store,
         ISsrfGuard ssrfGuard,
-        ILogger<NekoChamberOrchestrator> logger)
+        ILogger<NekoChamberOrchestrator> logger,
+        NekoFirewallChecker? firewallChecker = null)
         : base(store, ssrfGuard, logger)
     {
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
+        _store = store;
+        _firewallChecker = firewallChecker;
         _logger = logger;
     }
 
@@ -87,6 +92,37 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
     public override bool Owns(DetonationChamber chamber) => chamber.AllocatedUdpStart > 0;
 
     protected override Task<string> ResolveImageAsync(NekoBrowserProfile profile, CancellationToken ct) => Task.FromResult(ImageFor(profile));
+
+    protected override async Task EnsureSafeToLaunchAsync(string caseId, AuditActor actor, CancellationToken ct)
+    {
+        if (_firewallChecker is null || !_firewallChecker.IsApplicable || _options.AllowUnverifiedFirewall)
+        {
+            return;
+        }
+
+        var warning = await _firewallChecker.EnsureIsolatedAsync(ct).ConfigureAwait(false);
+        if (warning is null)
+        {
+            return;
+        }
+
+        await _store.AppendAuditAsync(
+            actor: actor.Name,
+            actorRole: actor.Role,
+            authMethod: actor.AuthMethod,
+            sourceIp: actor.SourceIp,
+            action: "chamber.launch.blocked",
+            resourceType: "DetonationChamber",
+            resourceId: caseId,
+            outcome: "Denied",
+            detailsJson: JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["reason"] = "SandboxNotIsolated",
+                ["provider"] = Provider
+            }, OrchestratorJsonContext.Default.DictionaryStringString),
+            ct: ct).ConfigureAwait(false);
+        throw new SandboxNotIsolatedException(warning);
+    }
 
     private string ImageFor(NekoBrowserProfile profile) => profile switch
     {

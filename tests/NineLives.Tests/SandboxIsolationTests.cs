@@ -340,6 +340,68 @@ public sealed class SandboxIsolationTests
     }
 
     [Fact]
+    public async Task UnfirewalledNekoHost_BlocksChamberLaunch_WarnsOperatorInRbacMe_AndUnblocksWhenRulesApplied()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeMissingBothRules };
+        await using var factory = new NekoFirewallApiFactory(docker);
+        using var op = await SignInAsync(factory, "op@corp.local", NineLivesRoles.DetonationOperator);
+        using var analyst = await SignInAsync(factory, "ana@corp.local", NineLivesRoles.SocAnalyst);
+
+        // DetonationOperator sees the firewall warning in /api/v1/rbac/me before clicking Launch; SocAnalyst does not.
+        var opMe = (await op.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse))!;
+        Assert.NotNull(opMe.NekoFirewallWarning);
+        Assert.Contains("INPUT and DOCKER-USER", opMe.NekoFirewallWarning, StringComparison.Ordinal);
+
+        var anaMe = (await analyst.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse))!;
+        Assert.Null(anaMe.NekoFirewallWarning);
+
+        // Launching a Neko chamber while firewall rules are missing is refused with 503 SandboxNotIsolated and creates no chamber container.
+        using var blocked = await op.PostAsJsonAsync(
+            "/api/v1/chambers/launch",
+            new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null, NekoBrowserProfile.Firefox, 15),
+            NineLivesJsonContext.Default.LaunchChamberRequest);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, blocked.StatusCode);
+        var err = (await blocked.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ErrorResponse))!;
+        Assert.Equal("SandboxNotIsolated", err.Error);
+        Assert.Contains("INPUT and DOCKER-USER", err.Message, StringComparison.Ordinal);
+        Assert.Equal(0, docker.ChamberContainersCreated);
+
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var audit = await store.GetAuditEntriesAsync(limit: 20);
+        Assert.Contains(audit, e => e.Action == "chamber.launch.blocked" && e.Outcome == "Denied");
+
+        // Once the administrator applies the iptables rules, launch re-probes automatically and succeeds without restart.
+        docker.ProbeExitCode = NekoFirewallChecker.ExitCodeOk;
+        using var allowed = await op.PostAsJsonAsync(
+            "/api/v1/chambers/launch",
+            new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null, NekoBrowserProfile.Firefox, 15),
+            NineLivesJsonContext.Default.LaunchChamberRequest);
+        Assert.Equal(HttpStatusCode.Created, allowed.StatusCode);
+        Assert.Equal(1, docker.ChamberContainersCreated);
+
+        var opMeAfter = (await op.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse))!;
+        Assert.Null(opMeAfter.NekoFirewallWarning);
+    }
+
+    [Fact]
+    public async Task UnfirewalledNekoHost_WithAllowUnverifiedFirewall_AllowsLaunch()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeMissingBothRules };
+        await using var factory = new NekoFirewallApiFactory(docker, allowUnverifiedFirewall: true);
+        using var op = await SignInAsync(factory, "op@corp.local", NineLivesRoles.DetonationOperator);
+
+        var opMe = (await op.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse))!;
+        Assert.Null(opMe.NekoFirewallWarning);
+
+        using var allowed = await op.PostAsJsonAsync(
+            "/api/v1/chambers/launch",
+            new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null, NekoBrowserProfile.Firefox, 15),
+            NineLivesJsonContext.Default.LaunchChamberRequest);
+        Assert.Equal(HttpStatusCode.Created, allowed.StatusCode);
+        Assert.Equal(1, docker.ChamberContainersCreated);
+    }
+
+    [Fact]
     public async Task EndSessions_InterruptedProvisioningChamberWithoutUpstreamId_ReportedAsManualCleanupAndDegraded()
     {
         var docker = new FakeDockerFirewallHost();
@@ -492,7 +554,7 @@ public sealed class SandboxIsolationTests
         }
     }
 
-    private sealed class NekoFirewallApiFactory(FakeDockerFirewallHost docker) : WebApplicationFactory<Program>
+    private sealed class NekoFirewallApiFactory(FakeDockerFirewallHost docker, bool allowUnverifiedFirewall = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -503,6 +565,7 @@ public sealed class SandboxIsolationTests
                 ["Storage:AuditLogExportPath"] = string.Empty,
                 ["Kasm:Enabled"] = "false",
                 ["Neko:DryRunMode"] = "false",
+                ["Neko:AllowUnverifiedFirewall"] = allowUnverifiedFirewall ? "true" : "false",
                 ["Neko:DockerApiBaseUrl"] = "http://docker-proxy:2375",
                 ["Neko:NetworkName"] = "ninelives_detonation_net",
                 ["Cyberbro:Enabled"] = "false",
@@ -523,6 +586,7 @@ public sealed class SandboxIsolationTests
         public HashSet<string> MissingImages { get; } = new(StringComparer.Ordinal);
         public string? LastCreatedImage { get; private set; }
         public List<string> RemovedContainers { get; } = [];
+        public int ChamberContainersCreated => _nextId;
         private int _nextId;
 
         public HttpResponseMessage Handle(HttpRequestMessage request)

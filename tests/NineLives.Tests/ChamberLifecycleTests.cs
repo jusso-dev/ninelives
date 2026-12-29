@@ -876,6 +876,7 @@ public sealed class ChamberLifecycleTests
                 ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
                 ["Storage:AuditLogExportPath"] = string.Empty,
                 ["Kasm:Enabled"] = isKasm ? "true" : "false",
+                ["Neko:AllowUnverifiedFirewall"] = isKasm ? "false" : "true",
                 ["Kasm:ApiKey"] = "key",
                 ["Kasm:ApiKeySecret"] = "secret",
                 ["Kasm:FirefoxImageId"] = "img-firefox",

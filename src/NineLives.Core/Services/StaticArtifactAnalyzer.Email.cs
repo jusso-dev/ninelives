@@ -270,7 +270,10 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         var reporter = budget.Reporter;
+        var reporterName = budget.ReporterName;
         budget.Reporter = isReport ? sender.Address : null;
+        // Only trust display-name words from a verified colleague on the organisation's own domain so an external sender cannot poison name scrubbing.
+        budget.ReporterName = isReport && isFromUs ? sender.Name : null;
         budget.TrustsHeaders = isTrusted && (isFromUs || (isReport && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
@@ -309,6 +312,7 @@ public sealed partial class StaticArtifactAnalyzer
 
         budget.TrustsHeaders = isTrusted;
         budget.Reporter = reporter;
+        budget.ReporterName = reporterName;
         findings.AddRange(DescribeCodes(codesInPage));
         findings.AddRange(pictureProblems);
         var linksInCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? []))
@@ -415,7 +419,7 @@ public sealed partial class StaticArtifactAnalyzer
             {
                 Text = BeginningOf(asSeen),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
-                Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter), null),
+                Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter, reporterName), null),
                 IsFromColleague = isFromUs ? true : null,
                 HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
                 MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,

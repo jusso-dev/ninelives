@@ -170,6 +170,13 @@ public sealed class NekoOptions
     public long ContainerPidsLimit { get; set; } = 512;
     public long ShmSizeBytes { get; set; } = 2L * 1024 * 1024 * 1024; // 2 GiB
     public bool DryRunMode { get; set; } = false;
+
+    /// <summary>
+    /// Allows launching legacy Neko chambers even when the start-up/on-demand host firewall probe could not confirm that
+    /// the INPUT and DOCKER-USER iptables rules are in place. Keep false in production so operators cannot open dangerous
+    /// links in an unfirewalled chamber.
+    /// </summary>
+    public bool AllowUnverifiedFirewall { get; set; } = false;
 }
 
 public sealed class KasmOptions
