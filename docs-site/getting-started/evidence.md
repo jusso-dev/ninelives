@@ -1,6 +1,6 @@
 # Verification evidence
 
-What was tested for **v1.1.1** (building on published `v1.1.0` commit `bac9d0b` plus Test Round 1 real-user and adversarial hardening fixes on 29 December 2026), the observed results, and what remains untested.
+What was tested for **v1.1.2** (published `v1.1.1` plus the fixes of Test Round 2, both on 29 December 2026), the observed results, and what remains untested.
 
 ## Automated checks
 
@@ -26,7 +26,25 @@ Run against fresh published-release installations following [Install it](/gettin
 | **Adversarial & security checks** | Tested live against `v1.1.0`: browser UI & HTML report XSS/Bidi encoding (held), CSV formula neutralization (held), 17 SSRF edge cases including decimal/hex/octal/IPv6-mapped/NAT64/6to4/WireServer/single-label/userinfo (all 17 blocked), chamber network isolation and 7 Squid SSRF blocks (held), 10 SAML attacks including XSW, replay, cross-browser login CSRF, XXE, expiry, wrong audience, and open-redirect `RelayState` (all held), cross-origin CSRF `Origin` check (blocked `403`), RBAC across all 4 roles and scoped API keys (held), 15-level nested `.eml` and 30 MiB zip bomb (bounded, never `Benign`), email HTML comment / zero-width / SVG / `data:` URI / padding checks (none called `Benign`), and modified/deleted-row SQLite backup restore refusal (refused exit `1`). Found and fixed 1 security issue in `v1.1.1`: authentication and RBAC now run before Minimal API JSON body binding so unauthenticated, revoked, or low-role callers receive `401`/`403` instead of `400` schema errors. |
 | **Crash recovery, outages, backup/restore & upgrade** | Across two `SIGKILL` crashes of `ninelives-api` (a `Terminating` chamber during a Kasm destroy outage and a 1-minute TTL chamber expiring while crashed), the startup reaper destroyed both sessions in `<1s` and wiped `accessUrl` in SQLite. Cyberbro/Microsoft outages degraded safely and recovered cleanly. Live `--backup -` and `--restore -` preserved data and the audit hash chain. Upgrading from a local pre-release `1.0.9` build to `1.1.0` preserved all cases, chambers, and the 61-entry hash chain. |
 
-After tagging `v1.1.1`, `.github/workflows/release.yml` runs `scripts/smoke-container.sh` on the published `linux/amd64` container image, attests its build provenance, and publishes `ghcr.io/jusso-dev/ninelives:1.1.1`.
+After tagging `v1.1.2`, `.github/workflows/release.yml` runs `scripts/smoke-container.sh` on the published `linux/amd64` container image, attests its build provenance, and publishes `ghcr.io/jusso-dev/ninelives:1.1.2`.
+
+## Test Round 2
+
+Run against a fresh installation of the published `v1.1.1` image, with stand-ins for Microsoft, a SAML identity provider with its own certificate, and real Neko chambers (Chromium). Six people signed in through SAML in a browser.
+
+| Tried | Result |
+| :--- | :--- |
+| **Handing 23 open cases to the next shift**, also with the keyboard only | Held. The person who takes over sees them under **Changed by others** and **Assigned to you**. Space on "select all", one Tab and Enter lead to the bulk actions. |
+| **A connection that is lost during a removal, and a second tab** | The removal went through and was recorded. **Fixed:** the second tab asked Defender again, and the case then named the second administrator. |
+| **A wrong verdict after removal and blocking:** reopen, close as false positive, put back while Microsoft fails, retry | Held. The closing form offers to remove the block and to put the emails back. |
+| **A manager's report for last month, and one case for a client** | Held. **Export Without Notes** says what was done, including a block that is still active. |
+| **Expired client secret, a new SAML certificate, moving to another host** | Secret and certificate held. **Fixed:** the guide for moving did not name your own certificates and override file. |
+| **A flood of 1,200 copies of one report** | **Fixed:** a different report behind them waited hours, because the playbook took the oldest first. |
+| **A real email of a colleague reported to have it deleted** | The email was Benign, but the confirmation did not say so. **Fixed:** it does now. |
+| **A chamber whose browser is taken over:** API, Cyberbro, Docker proxy, other chambers, metadata, private addresses | Held. Without the [documented firewall rules](/architecture/overview#production-linux-host-firewall-hardening-docker-user), it reaches the internet and the services of the host directly; with them, only through Squid. It can open the console's own address like any visitor. |
+| **What one investigation leaves for the next** | Neko chambers leave nothing behind. **Fixed:** Kasm sessions now never load a persistent profile. Tested with a stand-in, not with a real Kasm server. |
+| **Pages that show a scanner something harmless** (built by scripts, or waiting for a click) | Held: none was Benign. The link inspector presents itself as a current browser. |
+| **Hostile text in the Teams card, the Sentinel comment and the reply to the reporter** | Held: addresses are defanged and formatting is stripped. |
 
 ## What is untested
 

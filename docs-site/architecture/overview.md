@@ -58,7 +58,7 @@ The older backend starts browsers with Docker on the server of NineLives. It is 
 
 - **Whoever takes over NineLives can take over the server.** It has to create containers, which is as good as root. A proxy in front of Docker refuses everything else, such as running commands in other containers. Kasm does not need this.
 - Caddy asks NineLives about each request to a chamber.
-- A chamber is set to use Squid and cannot look up names itself. A program in it can ignore that and open connections of its own.
+- A chamber is set to use Squid and cannot look up names itself. A program in it can ignore that and open connections of its own. It can also reach Caddy, which is in the same network, and sees what any visitor of your address sees.
 
 ### Production Linux Host Firewall Hardening (`DOCKER-USER`)
 

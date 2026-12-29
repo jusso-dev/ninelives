@@ -243,14 +243,14 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 
 ## Upgrade
 
-These steps upgrade from one published release to another, for example to `1.1.1`.
+These steps upgrade from one published release to another, for example to `1.1.2`.
 
 1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
-2. Check out the files of the release, `git fetch --tags && git checkout v1.1.1`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.1.1`. Avoid `latest` in production.
+2. Check out the files of the release, `git fetch --tags && git checkout v1.1.2`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.1.2`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
 ```bash
-gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.1 --repo jusso-dev/ninelives
+gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.2 --repo jusso-dev/ninelives
 docker compose pull ninelives-api
 docker compose up -d --no-build
 curl -fsS https://soar.example.com/healthz
