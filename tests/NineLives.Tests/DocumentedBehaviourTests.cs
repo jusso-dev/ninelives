@@ -151,7 +151,7 @@ public sealed class DocumentedBehaviourTests
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entites":[]}""", "There is no field 'entites'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","entities":[{"kind":"Url","properties":{"url":"https://a.example"}}]}""", "There is no field 'properties'.")]
     [InlineData("POST", "/api/v1/sentinel/incidents/ingest", """{"incidentId":"1","title":"t","severity":"Low","browserProfile":"Safari"}""", "The field 'browserProfile' does not accept this value.")]
-    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedAfter, changedWithinHours, classification, closedBefore, closedFrom, createdAfter, createdBefore, limit, offset, onePerEmail, q, sort, status, verdict.")]
+    [InlineData("GET", "/api/v1/cases/queue?state=Closed", null, "There is no parameter 'state' at this address. It has assignedTo, changedAfter, changedWithinHours, classification, closedBefore, closedFrom, createdAfter, createdBefore, groupCampaigns, limit, offset, onePerEmail, q, sort, status, verdict.")]
     [InlineData("GET", "/api/v1/cases/export.csv?severity=High", null, "There is no parameter 'severity'")]
     [InlineData("GET", "/api/v1/cases/queue?limit=ten", null, "The parameter 'limit' does not accept this value.")]
     [InlineData("GET", "/api/v1/cases/queue?limit=500", null, "The parameter 'limit' must be from 1 to 200.")]

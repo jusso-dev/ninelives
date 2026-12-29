@@ -645,6 +645,12 @@ public sealed record InvestigationCase(
     public CaseExplanation? Explanation { get; init; }
 
     /// <summary>
+    /// Deterministic hash identifying identical reports of one email campaign (fingerprint, sender, Reply-To, authentication,
+    /// matched rules, static verdict and case verdict). Null when the case is not about a reported or uploaded email.
+    /// </summary>
+    public string? CampaignKey { get; init; }
+
+    /// <summary>
     /// The case as others get it: explained, and without the addresses of live sessions. See <see cref="DetonationChamber.WithoutAccessUrl"/>.
     /// </summary>
     public InvestigationCase ForAnswer() => this with

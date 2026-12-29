@@ -569,12 +569,17 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     public async Task<AssignedCases> AssignCasesAsync(AssignCasesRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
+        var update = new UpdateCaseRequest(AssignedTo: request.AssignedTo ?? string.Empty, Comment: comment);
+        // Validate assignee and handover note upfront so an invalid input never leaves the batch partially assigned.
+        _ = ValidateUpdate(update, comment);
+
         var (assigned, left) = (new List<string>(), new List<string>());
         foreach (var listed in request.Cases.OfType<CaseOwner>().DistinctBy(c => c.CaseId))
         {
             try
             {
-                var updated = await ChangeCaseAsync(listed.CaseId, new UpdateCaseRequest(AssignedTo: request.AssignedTo ?? string.Empty), principal, sourceIp, listed, ct).ConfigureAwait(false);
+                var updated = await ChangeCaseAsync(listed.CaseId, update, principal, sourceIp, listed, ct).ConfigureAwait(false);
                 (updated is null ? left : assigned).Add(listed.CaseId);
             }
             catch (InvalidOperationException)

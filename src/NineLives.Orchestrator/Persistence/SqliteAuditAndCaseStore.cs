@@ -249,11 +249,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     person TEXT PRIMARY KEY COLLATE NOCASE,
                     ended_at_utc TEXT NOT NULL
                 );
+
+                CREATE INDEX IF NOT EXISTS idx_cases_campaign_key
+                    ON cases (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END)
+                    WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') IS NOT NULL ELSE 0 END;
                 """;
 
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await CaseIndex.EnsureRemovedEmailsIndexCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
+            await BackfillCampaignKeysAsync(connection, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
             await LoadNewestTimeAsync(connection, ct).ConfigureAwait(false);
             await CleanFreeSpaceAsync(connection, ct).ConfigureAwait(false);
@@ -1586,6 +1591,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         InvestigationCase investigationCase,
         CancellationToken ct)
     {
+        var campaignKey = Workflow.SameEmail.CampaignKeyOf(investigationCase);
+        if (!string.Equals(investigationCase.CampaignKey, campaignKey, StringComparison.Ordinal))
+        {
+            investigationCase = investigationCase with { CampaignKey = campaignKey };
+        }
+
         var payloadJson = JsonSerializer.Serialize(investigationCase, NineLivesJsonContext.Default.InvestigationCase);
 
         await using var cmd = connection.CreateCommand();
@@ -1661,6 +1672,127 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return cases;
+    }
+
+    public async Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindCasesByCampaignKeyAsync(string campaignKey, int limit = 200, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(campaignKey))
+        {
+            return ([], 0);
+        }
+
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+        int total;
+        await using (var countCmd = connection.CreateCommand())
+        {
+            countCmd.CommandText = "SELECT COUNT(*) FROM cases WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key;";
+            countCmd.Parameters.AddWithValue("$campaign_key", campaignKey);
+            total = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        }
+
+        if (total == 0)
+        {
+            return ([], 0);
+        }
+
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT payload_json FROM cases
+            WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key
+            ORDER BY created_at_utc DESC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$campaign_key", campaignKey);
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, CaseQuery.MaxPage + 1));
+
+        var results = new List<InvestigationCase>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (JsonSerializer.Deserialize(reader.GetString(0), NineLivesJsonContext.Default.InvestigationCase) is { } found)
+            {
+                results.Add(found);
+            }
+        }
+
+        return (results, total);
+    }
+
+    private async Task BackfillCampaignKeysAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        // Populate campaignKey in bounded batches for reported-email cases created by an older version before this field existed.
+        const int batchSize = 500;
+        var afterCaseId = string.Empty;
+        while (true)
+        {
+            var batch = new List<(string CaseId, string PayloadJson)>(batchSize);
+            await using (var select = connection.CreateCommand())
+            {
+                select.CommandText = """
+                    SELECT case_id, payload_json FROM cases
+                    WHERE case_id > $after_case_id
+                      AND CASE WHEN json_valid(payload_json)
+                               THEN json_extract(payload_json, '$.campaignKey') IS NULL
+                                    AND json_extract(payload_json, '$.title') LIKE $prefix
+                                    AND EXISTS (
+                                        SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a
+                                        WHERE json_extract(a.value, '$.email.fingerprint') IS NOT NULL
+                                    )
+                               ELSE 0 END
+                    ORDER BY case_id
+                    LIMIT $limit;
+                    """;
+                select.Parameters.AddWithValue("$after_case_id", afterCaseId);
+                select.Parameters.AddWithValue("$prefix", $"{Workflow.SameEmail.Title}%");
+                select.Parameters.AddWithValue("$limit", batchSize);
+                await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    batch.Add((reader.GetString(0), reader.GetString(1)));
+                }
+            }
+
+            if (batch.Count == 0)
+            {
+                break;
+            }
+
+            afterCaseId = batch[^1].CaseId;
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var (caseId, payload) in batch)
+            {
+                InvestigationCase? existing;
+                try
+                {
+                    existing = JsonSerializer.Deserialize(payload, NineLivesJsonContext.Default.InvestigationCase);
+                }
+                catch (JsonException ex)
+                {
+                    _logger.LogWarning(ex, "Could not deserialize case {CaseId} while backfilling campaignKey; skipping.", caseId);
+                    continue;
+                }
+
+                if (existing is null || Workflow.SameEmail.CampaignKeyOf(existing) is not { } key)
+                {
+                    continue;
+                }
+
+                await using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE cases SET payload_json = $payload WHERE case_id = $case_id;";
+                update.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(existing with { CampaignKey = key }, NineLivesJsonContext.Default.InvestigationCase));
+                update.Parameters.AddWithValue("$case_id", caseId);
+                await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            if (batch.Count < batchSize)
+            {
+                break;
+            }
+        }
     }
 
     public async Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default)
@@ -1861,6 +1993,50 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             // Colleagues who wait for an answer are different people, and anybody can send a report with their subject
             const int waitingShown = 3;
+            var groupCampaigns = query.GroupCampaigns && !query.IsExport && !query.OnePerEmail;
+            var campaignBucketSql = $"""
+                CASE
+                    WHEN json_extract(payload_json, '$.campaignKey') IS NOT NULL
+                     AND json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Open)}'
+                     AND json_extract(payload_json, '$.firstLookUtc') IS NULL
+                     AND coalesce(json_extract(payload_json, '$.reopenCount'), 0) = 0
+                     AND json_extract(payload_json, '$.reporter.message') IS NULL
+                     AND json_extract(payload_json, '$.reporterAnswer') IS NULL
+                     AND coalesce(json_array_length(payload_json, '$.chambers'), 0) = 0
+                     AND json_extract(payload_json, '$.exposure') IS NULL
+                     AND json_extract(payload_json, '$.emailCopies') IS NULL
+                     AND json_extract(payload_json, '$.defenderBlocks') IS NULL
+                     AND NOT EXISTS (
+                         SELECT 1 FROM json_each(payload_json, '$.activity')
+                         WHERE NOT (
+                             (key = 0 AND json_extract(payload_json, '$.reporter') IS NOT NULL
+                                  AND json_extract(value, '$.summary') GLOB 'Reported by *'
+                                  AND json_extract(value, '$.comment') IS NULL)
+                             OR json_extract(value, '$.summary') GLOB 'Assigned to *'
+                             OR json_extract(value, '$.summary') IN ('Cleared the assignee', 'Added a note')
+                         )
+                     )
+                    THEN json_array(
+                        json_extract(payload_json, '$.campaignKey'),
+                        coalesce(json_extract(payload_json, '$.severity'), ''),
+                        lower(coalesce(json_extract(payload_json, '$.assignedTo'), '')),
+                        coalesce((SELECT json_extract(value, '$.comment') FROM json_each(payload_json, '$.activity')
+                                  WHERE json_extract(value, '$.comment') IS NOT NULL AND {IsNotAboutChamber("value")} ORDER BY key DESC LIMIT 1), '')
+                    )
+                    ELSE 'c:' || case_id
+                END
+                """;
+
+            long? groupedTotal = null;
+            if (groupCampaigns)
+            {
+                await using var groupCount = connection.CreateCommand();
+                groupCount.CommandText = $"SELECT COUNT(DISTINCT ({campaignBucketSql})) FROM cases {where};";
+                groupCount.Parameters.AddRange(parameters);
+                groupedTotal = Convert.ToInt64(await groupCount.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+                groupCount.Parameters.Clear();
+            }
+
             var rows = !query.OnePerEmail ? $"cases {where}" : $"""
                 cases WHERE case_id IN (SELECT case_id FROM (
                     SELECT case_id, waiting, ROW_NUMBER() OVER (PARTITION BY about, waiting ORDER BY place) AS place_of_its_kind FROM (
@@ -1870,99 +2046,235 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         FROM cases {where}))
                     WHERE place_of_its_kind <= iif(waiting = 2, {waitingShown}, 1))
                 """;
-            select.CommandText = $"""
-                SELECT case_id,
-                       json_extract(payload_json, '$.title'),
-                       json_extract(payload_json, '$.source'),
-                       sentinel_incident_id,
-                       json_extract(payload_json, '$.sentinelIncidentNumber'),
-                       json_extract(payload_json, '$.severity'),
-                       json_extract(payload_json, '$.status'),
-                       json_extract(payload_json, '$.assignedTo'),
-                       json_extract(payload_json, '$.createdBy'),
-                       created_at_utc,
-                       updated_at_utc,
-                       verdict,
-                       risk_score,
-                       json_array_length(payload_json, '$.extractedIocs'),
-                       json_extract(payload_json, '$.resolution.classification'),
-                       (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(payload_json, '$.activity')
+            var columnsSql = $"""
+                cases.case_id,
+                       json_extract(cases.payload_json, '$.title'),
+                       json_extract(cases.payload_json, '$.source'),
+                       cases.sentinel_incident_id,
+                       json_extract(cases.payload_json, '$.sentinelIncidentNumber'),
+                       json_extract(cases.payload_json, '$.severity'),
+                       json_extract(cases.payload_json, '$.status'),
+                       json_extract(cases.payload_json, '$.assignedTo'),
+                       json_extract(cases.payload_json, '$.createdBy'),
+                       cases.created_at_utc,
+                       cases.updated_at_utc,
+                       cases.verdict,
+                       cases.risk_score,
+                       json_array_length(cases.payload_json, '$.extractedIocs'),
+                       json_extract(cases.payload_json, '$.resolution.classification'),
+                       (SELECT substr(json_extract(value, '$.comment'), 1, {MaxNoteInQueue}) FROM json_each(cases.payload_json, '$.activity')
                         WHERE json_extract(value, '$.comment') IS NOT NULL AND {IsNotAboutChamber("value")} ORDER BY key DESC LIMIT 1),
                        {matchedIndicator},
                        {matchedFile},
-                       json_extract(payload_json, '$.resolution.closedAtUtc'),
-                       json_extract(payload_json, '$.resolution.closedBy'),
-                       json_extract(payload_json, '$.resolution.verdict'),
-                       json_extract(payload_json, '$.triagedAtUtc'),
-                       json_extract(payload_json, '$.reporter.name'),
-                       substr(json_extract(payload_json, '$.reporter.message'), 1, {MaxNoteInQueue}),
+                       json_extract(cases.payload_json, '$.resolution.closedAtUtc'),
+                       json_extract(cases.payload_json, '$.resolution.closedBy'),
+                       json_extract(cases.payload_json, '$.resolution.verdict'),
+                       json_extract(cases.payload_json, '$.triagedAtUtc'),
+                       json_extract(cases.payload_json, '$.reporter.name'),
+                       substr(json_extract(cases.payload_json, '$.reporter.message'), 1, {MaxNoteInQueue}),
                        {isInNote},
-                       json_extract(payload_json, '$.reporter.isConfirmed'),
-                       json_extract(payload_json, '$.firstLookUtc'),
-                       coalesce(json_extract(payload_json, '$.firstResolution.closedAtUtc'), json_extract(payload_json, '$.resolution.closedAtUtc')),
-                       coalesce(json_extract(payload_json, '$.firstResolution.closedBy'), json_extract(payload_json, '$.resolution.closedBy')),
-                       coalesce(json_extract(payload_json, '$.firstResolution.classification'), json_extract(payload_json, '$.resolution.classification')),
-                       json_extract(payload_json, '$.reopenCount'),
-                       json_extract(payload_json, '$.isSeverityChosen'),
+                       json_extract(cases.payload_json, '$.reporter.isConfirmed'),
+                       json_extract(cases.payload_json, '$.firstLookUtc'),
+                       coalesce(json_extract(cases.payload_json, '$.firstResolution.closedAtUtc'), json_extract(cases.payload_json, '$.resolution.closedAtUtc')),
+                       coalesce(json_extract(cases.payload_json, '$.firstResolution.closedBy'), json_extract(cases.payload_json, '$.resolution.closedBy')),
+                       coalesce(json_extract(cases.payload_json, '$.firstResolution.classification'), json_extract(cases.payload_json, '$.resolution.classification')),
+                       json_extract(cases.payload_json, '$.reopenCount'),
+                       json_extract(cases.payload_json, '$.isSeverityChosen'),
                        {(query.IsExport ? """
-                           (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
+                           (SELECT group_concat(DISTINCT json_extract(r.value, '$.ruleId') || ' ' || json_extract(r.value, '$.ruleName')) FROM json_each(cases.payload_json, '$.artifactAnalyses') a, json_each(a.value, '$.matchedRules') r)
                            """ : "NULL")},
-                       coalesce(json_array_length(payload_json, '$.activity'), 0),
-                       json_extract(payload_json, '$.reporterAnswer.atUtc'),
-                       json_extract(payload_json, '$.externalId')
-                FROM {rows}
-                ORDER BY {order}
-                LIMIT {Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, CaseQuery.MaxPage))} OFFSET {Bind(Math.Max(query.Offset, 0))};
+                       coalesce(json_array_length(cases.payload_json, '$.activity'), 0),
+                       json_extract(cases.payload_json, '$.reporterAnswer.atUtc'),
+                       json_extract(cases.payload_json, '$.externalId')
                 """;
+            var pageLimit = Bind(query.IsExport ? CaseQuery.MaxExport : Math.Clamp(query.Limit, 1, CaseQuery.MaxPage));
+            var pageOffset = Bind(Math.Max(query.Offset, 0));
+            select.CommandText = groupCampaigns
+                ? $"""
+                    WITH ranked AS (
+                        SELECT case_id,
+                               ({campaignBucketSql}) AS campaign_bucket,
+                               ROW_NUMBER() OVER (ORDER BY {order}) AS place
+                        FROM cases {where}
+                    ),
+                    grouped AS (
+                        SELECT case_id,
+                               campaign_bucket,
+                               place,
+                               ROW_NUMBER() OVER (PARTITION BY campaign_bucket ORDER BY place) AS place_in_bucket,
+                               COUNT(*) OVER (PARTITION BY campaign_bucket) AS campaign_count
+                        FROM ranked
+                    )
+                    SELECT {columnsSql},
+                           grouped.campaign_count,
+                           grouped.campaign_bucket,
+                           json_extract(cases.payload_json, '$.campaignKey')
+                    FROM grouped
+                    JOIN cases ON cases.case_id = grouped.case_id
+                    WHERE grouped.place_in_bucket = 1
+                    ORDER BY grouped.place
+                    LIMIT {pageLimit} OFFSET {pageOffset};
+                    """
+                : $"""
+                    SELECT {columnsSql},
+                           1,
+                           NULL,
+                           NULL
+                    FROM {rows}
+                    ORDER BY {order}
+                    LIMIT {pageLimit} OFFSET {pageOffset};
+                    """;
             select.Parameters.AddRange(parameters);
-            await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            var bucketsByCase = new Dictionary<string, string>(StringComparer.Ordinal);
+            var campaignKeysByCase = new Dictionary<string, string>(StringComparer.Ordinal);
+            await using (var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var campaignCount = reader.GetInt32(36);
+                    var caseId = reader.GetString(0);
+                    if (groupCampaigns && campaignCount > 1 && !reader.IsDBNull(37) && !reader.IsDBNull(38))
+                    {
+                        bucketsByCase[caseId] = reader.GetString(37);
+                        campaignKeysByCase[caseId] = reader.GetString(38);
+                    }
+
+                    cases.Add(new CaseSummary(
+                        CaseId: caseId,
+                        Title: reader.GetString(1),
+                        Source: reader.GetString(2),
+                        SentinelIncidentId: reader.IsDBNull(3) ? null : reader.GetString(3),
+                        SentinelIncidentNumber: reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                        Severity: reader.GetString(5),
+                        Status: Enum.Parse<CaseStatus>(reader.GetString(6)),
+                        AssignedTo: reader.IsDBNull(7) ? null : reader.GetString(7),
+                        CreatedBy: reader.GetString(8),
+                        CreatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(9), "O", CultureInfo.InvariantCulture),
+                        UpdatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(10), "O", CultureInfo.InvariantCulture),
+                        Verdict: Enum.Parse<ThreatVerdict>(reader.GetString(11)),
+                        RiskScore: reader.GetInt32(12),
+                        IndicatorCount: reader.GetInt32(13))
+                    {
+                        Classification = reader.IsDBNull(14) ? null : Enum.Parse<CaseClassification>(reader.GetString(14)),
+                        LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
+                        MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
+                        MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
+                        ClosedAtUtc = reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                        ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19),
+                        VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20)),
+                        TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                        ReportedBy = reader.IsDBNull(22) ? null : reader.GetString(22),
+                        ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23),
+                        IsMatchedInNote = reader.GetBoolean(24) ? true : null,
+                        IsReporterConfirmed = reader.IsDBNull(25) ? null : reader.GetBoolean(25),
+                        FirstLookUtc = ReadTime(reader, 26),
+                        FirstClosedAtUtc = ReadTime(reader, 27),
+                        FirstClosedBy = reader.IsDBNull(28) ? null : reader.GetString(28),
+                        FirstClassification = reader.IsDBNull(29) ? null : Enum.Parse<CaseClassification>(reader.GetString(29)),
+                        ReopenCount = reader.IsDBNull(30) ? null : reader.GetInt32(30),
+                        IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
+                        Rules = reader.IsDBNull(32) ? null : reader.GetString(32),
+                        ActivityCount = reader.GetInt32(33),
+                        ReporterAnsweredAtUtc = ReadTime(reader, 34),
+                        ExternalId = reader.IsDBNull(35) ? null : reader.GetString(35),
+                        CampaignCount = campaignCount > 1 ? campaignCount : null
+                    });
+                }
+            }
+
+            select.Parameters.Clear();
+            if (bucketsByCase.Count > 0)
+            {
+                cases = await WithCampaignMembersAsync(connection, cases, bucketsByCase, campaignKeysByCase, campaignBucketSql, where, parameters, ct).ConfigureAwait(false);
+            }
+
+            cases = query.IsExport ? cases : await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
+            var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
+            return new CaseQueueResponse(cases, total, verdictCounts)
+            {
+                MatchesElsewhere = Math.Max(0, anywhere - total),
+                GroupedTotal = groupedTotal
+            };
+        }
+    }
+
+    private static async Task<List<CaseSummary>> WithCampaignMembersAsync(
+        SqliteConnection connection,
+        List<CaseSummary> cases,
+        Dictionary<string, string> bucketsByCase,
+        Dictionary<string, string> campaignKeysByCase,
+        string campaignBucketSql,
+        string where,
+        List<SqliteParameter> whereParameters,
+        CancellationToken ct)
+    {
+        const int maxMembersPerGroup = 200;
+        var buckets = bucketsByCase.Values.Distinct(StringComparer.Ordinal).ToList();
+        var campaignKeys = campaignKeysByCase.Values.Distinct(StringComparer.Ordinal).ToList();
+        var representatives = bucketsByCase.Keys.ToList();
+        var membersByBucket = new Dictionary<string, List<CampaignMember>>(StringComparer.Ordinal);
+        var scopedWhere = string.IsNullOrEmpty(where)
+            ? "WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END IN (SELECT value FROM json_each($campaign_keys))"
+            : $"{where} AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END IN (SELECT value FROM json_each($campaign_keys))";
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            WITH scoped AS (
+                SELECT ({campaignBucketSql}) AS bucket,
+                       case_id,
+                       json_extract(payload_json, '$.reporter.name') AS reported_by,
+                       json_extract(payload_json, '$.reporter.isConfirmed') AS is_confirmed,
+                       json_extract(payload_json, '$.assignedTo') AS assigned_to,
+                       coalesce(json_array_length(payload_json, '$.activity'), 0) AS activity_count,
+                       created_at_utc,
+                       json_extract(payload_json, '$.reporterAnswer.atUtc') AS answered_at_utc
+                FROM cases {scopedWhere}
+            ),
+            ranked AS (
+                SELECT bucket, case_id, reported_by, is_confirmed, assigned_to, activity_count, created_at_utc, answered_at_utc,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY bucket
+                           ORDER BY CASE WHEN case_id IN (SELECT value FROM json_each($representatives)) THEN 0 ELSE 1 END,
+                                    created_at_utc DESC,
+                                    case_id
+                       ) AS member_rank
+                FROM scoped
+                WHERE bucket IN (SELECT value FROM json_each($buckets))
+            )
+            SELECT bucket, case_id, reported_by, is_confirmed, assigned_to, activity_count, created_at_utc, answered_at_utc
+            FROM ranked
+            WHERE member_rank <= {maxMembersPerGroup}
+            ORDER BY bucket, member_rank;
+            """;
+        cmd.Parameters.AddRange(whereParameters);
+        cmd.Parameters.AddWithValue("$campaign_keys", JsonSerializer.Serialize(campaignKeys, OrchestratorJsonContext.Default.ListString));
+        cmd.Parameters.AddWithValue("$buckets", JsonSerializer.Serialize(buckets, OrchestratorJsonContext.Default.ListString));
+        cmd.Parameters.AddWithValue("$representatives", JsonSerializer.Serialize(representatives, OrchestratorJsonContext.Default.ListString));
+        await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                cases.Add(new CaseSummary(
-                    CaseId: reader.GetString(0),
-                    Title: reader.GetString(1),
-                    Source: reader.GetString(2),
-                    SentinelIncidentId: reader.IsDBNull(3) ? null : reader.GetString(3),
-                    SentinelIncidentNumber: reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                    Severity: reader.GetString(5),
-                    Status: Enum.Parse<CaseStatus>(reader.GetString(6)),
-                    AssignedTo: reader.IsDBNull(7) ? null : reader.GetString(7),
-                    CreatedBy: reader.GetString(8),
-                    CreatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(9), "O", CultureInfo.InvariantCulture),
-                    UpdatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(10), "O", CultureInfo.InvariantCulture),
-                    Verdict: Enum.Parse<ThreatVerdict>(reader.GetString(11)),
-                    RiskScore: reader.GetInt32(12),
-                    IndicatorCount: reader.GetInt32(13))
+                var bucket = reader.GetString(0);
+                if (!membersByBucket.TryGetValue(bucket, out var list))
                 {
-                    Classification = reader.IsDBNull(14) ? null : Enum.Parse<CaseClassification>(reader.GetString(14)),
-                    LastNote = reader.IsDBNull(15) ? null : reader.GetString(15),
-                    MatchedIndicator = reader.IsDBNull(16) ? null : reader.GetString(16),
-                    MatchedFile = reader.IsDBNull(17) ? null : reader.GetString(17),
-                    ClosedAtUtc = reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
-                    ClosedBy = reader.IsDBNull(19) ? null : reader.GetString(19),
-                    VerdictWhenClosed = reader.IsDBNull(20) ? null : Enum.Parse<ThreatVerdict>(reader.GetString(20)),
-                    TriagedAtUtc = reader.IsDBNull(21) ? null : DateTimeOffset.Parse(reader.GetString(21), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
-                    ReportedBy = reader.IsDBNull(22) ? null : reader.GetString(22),
-                    ReporterMessage = reader.IsDBNull(23) ? null : reader.GetString(23),
-                    IsMatchedInNote = reader.GetBoolean(24) ? true : null,
-                    IsReporterConfirmed = reader.IsDBNull(25) ? null : reader.GetBoolean(25),
-                    FirstLookUtc = ReadTime(reader, 26),
-                    FirstClosedAtUtc = ReadTime(reader, 27),
-                    FirstClosedBy = reader.IsDBNull(28) ? null : reader.GetString(28),
-                    FirstClassification = reader.IsDBNull(29) ? null : Enum.Parse<CaseClassification>(reader.GetString(29)),
-                    ReopenCount = reader.IsDBNull(30) ? null : reader.GetInt32(30),
-                    IsSeverityChosen = reader.IsDBNull(31) ? null : reader.GetBoolean(31),
-                    Rules = reader.IsDBNull(32) ? null : reader.GetString(32),
-                    ActivityCount = reader.GetInt32(33),
-                    ReporterAnsweredAtUtc = ReadTime(reader, 34),
-                    ExternalId = reader.IsDBNull(35) ? null : reader.GetString(35)
-                });
+                    list = [];
+                    membersByBucket[bucket] = list;
+                }
+
+                list.Add(new CampaignMember(
+                    CaseId: reader.GetString(1),
+                    ReportedBy: reader.IsDBNull(2) ? null : reader.GetString(2),
+                    IsReporterConfirmed: reader.IsDBNull(3) ? null : reader.GetBoolean(3),
+                    AssignedTo: reader.IsDBNull(4) ? null : reader.GetString(4),
+                    ActivityCount: reader.GetInt32(5),
+                    CreatedAtUtc: DateTimeOffset.ParseExact(reader.GetString(6), "O", CultureInfo.InvariantCulture),
+                    ReporterAnsweredAtUtc: ReadTime(reader, 7)));
             }
         }
 
-        cases = query.IsExport ? cases : await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
-        var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
-        return new CaseQueueResponse(cases, total, verdictCounts) { MatchesElsewhere = Math.Max(0, anywhere - total) };
+        cmd.Parameters.Clear();
+        return [.. cases.Select(c => bucketsByCase.TryGetValue(c.CaseId, out var bucket) && membersByBucket.TryGetValue(bucket, out var members)
+            ? c with { GroupedCases = members }
+            : c)];
     }
 
     private static DateTimeOffset? ReadTime(SqliteDataReader reader, int column) =>
@@ -1977,12 +2289,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             return cases;
         }
 
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, (int Count, bool Differs)>(StringComparer.Ordinal);
         await using var count = connection.CreateCommand();
         count.CommandText = $"""
-            SELECT t.value, COUNT(*)
+            SELECT t.value, COUNT(*), COUNT(DISTINCT coalesce(json_extract(o.payload_json, '$.campaignKey'), o.case_id))
             FROM json_each($titles) t
-            JOIN (SELECT case_id FROM cases WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')) o
+            JOIN (SELECT case_id, payload_json FROM cases WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')) o
             JOIN case_values v ON v.case_id = o.case_id AND v.kind = {CaseIndex.Text} AND v.value = lower(t.value)
             GROUP BY t.value;
             """;
@@ -1990,10 +2302,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var reader = await count.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            counts[reader.GetString(0)] = reader.GetInt32(1);
+            counts[reader.GetString(0)] = (reader.GetInt32(1), reader.GetInt32(2) > 1);
         }
 
-        return [.. cases.Select(c => c.Status != CaseStatus.Closed && counts.GetValueOrDefault(c.Title) is > 1 and var reports ? c with { OpenReportCount = reports } : c)];
+        return [.. cases.Select(c => c.Status != CaseStatus.Closed && counts.TryGetValue(c.Title, out var info) && info.Count > 1
+            ? c with { OpenReportCount = info.Count, HasDifferingReport = info.Differs ? true : null }
+            : c)];
     }
 
     public async Task<RelatedCases> FindRelatedCasesAsync(string caseId, IReadOnlyList<string> indicators, IReadOnlyList<StaticArtifactAnalysisResult> files, IReadOnlyList<EmailSummary> emails, IReadOnlyList<string> pages, CancellationToken ct = default)

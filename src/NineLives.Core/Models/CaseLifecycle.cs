@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using NineLives.Core.Services;
 
 namespace NineLives.Core.Models;
 
@@ -158,6 +159,12 @@ public sealed record CaseQuery(
     /// </summary>
     public bool OnePerEmail { get; init; }
 
+    /// <summary>
+    /// Groups identical, untouched (or jointly handed-over) open reports of one email campaign into a single queue row while
+    /// keeping differing reports, unanswered reporter messages, and individually worked cases as separate standout rows.
+    /// </summary>
+    public bool GroupCampaigns { get; init; }
+
     /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
     public bool IsExport { get; init; }
 
@@ -227,6 +234,15 @@ public sealed record CaseSummary(
     /// <summary>How many open cases have the title of this reported email, when there are several.</summary>
     public int? OpenReportCount { get; init; }
 
+    /// <summary>How many identical reports of the same campaign this queue row represents when <see cref="CaseQuery.GroupCampaigns"/> is true (null when 1).</summary>
+    public int? CampaignCount { get; init; }
+
+    /// <summary>Individual reports grouped under this queue row (up to 200), including the representative row itself, so they can be assigned or closed together.</summary>
+    public IReadOnlyList<CampaignMember>? GroupedCases { get; init; }
+
+    /// <summary>True when at least one other open report with the same title has a different <see cref="InvestigationCase.CampaignKey"/>.</summary>
+    public bool? HasDifferingReport { get; init; }
+
     /// <summary>The newest note of a person, shortened.</summary>
     public string? LastNote { get; init; }
 
@@ -252,8 +268,18 @@ public sealed record CaseSummary(
     public bool? IsMatchedInNote { get; init; }
 }
 
+/// <summary>One identical report inside a grouped campaign row of the queue.</summary>
+public sealed record CampaignMember(
+    string CaseId,
+    string? ReportedBy,
+    bool? IsReporterConfirmed,
+    string? AssignedTo,
+    int ActivityCount,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? ReporterAnsweredAtUtc);
+
 /// <param name="Cases">One page.</param>
-/// <param name="Total">Matches across all pages.</param>
+/// <param name="Total">Matches across all pages (individual cases).</param>
 /// <param name="VerdictCounts">Matches per verdict, ignoring the verdict filter so the other choices stay visible.</param>
 public sealed record CaseQueueResponse(
     IReadOnlyList<CaseSummary> Cases,
@@ -262,6 +288,9 @@ public sealed record CaseQueueResponse(
 {
     /// <summary>Cases that the search would find without the other filters. An indicator can be in one that is closed.</summary>
     public long MatchesElsewhere { get; init; }
+
+    /// <summary>Total number of queue rows when <see cref="CaseQuery.GroupCampaigns"/> collapses identical campaign reports.</summary>
+    public long? GroupedTotal { get; init; }
 }
 
 /// <summary>Who has how many active cases, for whoever has to share them out.</summary>
@@ -358,10 +387,22 @@ public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Othe
 /// <param name="ActivityCount">What to send as <c>expectedActivityCount</c>, so that nothing is closed that has changed.</param>
 public sealed record SameEmailCase(string CaseId, string? Reporter, ThreatVerdict Verdict, CaseStatus Status, string? AssignedTo, DateTimeOffset CreatedAtUtc, int ActivityCount);
 
-/// <summary>Gives cases of the queue to somebody. Whoever does that has not looked at them.</summary>
+/// <summary>Individual reply draft for one reporter of a campaign, keeping each reporter's own case ID, verification state and answer status.</summary>
+public sealed record CampaignReporterReply(
+    string CaseId,
+    string? Reporter,
+    bool? IsReporterConfirmed,
+    CaseStatus Status,
+    CaseClassification? Classification,
+    ReporterReply Reply);
+
+public sealed record CampaignRepliesResponse(IReadOnlyList<CampaignReporterReply> Reporters, int Total);
+
+/// <summary>Gives cases of the queue to somebody, optionally with one shared handover note. Whoever does that has not looked at them.</summary>
 /// <param name="AssignedTo">Empty for nobody.</param>
+/// <param name="Comment">Optional handover note recorded on each assigned case.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record AssignCasesRequest(string? AssignedTo, IReadOnlyList<CaseOwner?> Cases);
+public sealed record AssignCasesRequest(string? AssignedTo, IReadOnlyList<CaseOwner?> Cases, string? Comment = null);
 
 /// <param name="AssignedTo">Who had the case in the list. One that somebody has taken since then stays with them.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

@@ -130,6 +130,7 @@ public static partial class NineLivesEndpoints
             int? limit,
             int? offset,
             bool? onePerEmail,
+            bool? groupCampaigns,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -143,7 +144,7 @@ public static partial class NineLivesEndpoints
             }
 
             return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter) is { } query
-                ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true }, ct))
+                ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true, GroupCampaigns = groupCampaigns is true }, ct))
                 : UnknownFilter();
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
@@ -335,6 +336,41 @@ public static partial class NineLivesEndpoints
             : await store.GetCaseAsync(caseId, ct) is { } investigationCase ? Results.Ok(await FindSameEmailAsync(store, investigationCase, ct))
             : CaseNotFound(caseId))
             .RequirePermission(NineLivesPermissions.CasesRead);
+
+        app.MapGet("/api/v1/cases/{caseId}/same-email/replies", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } investigationCase)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            var campaignKey = investigationCase.CampaignKey ?? SameEmail.CampaignKeyOf(investigationCase);
+            if (campaignKey is null)
+            {
+                return Results.Ok(new CampaignRepliesResponse([], 0));
+            }
+
+            var (matches, totalMatches) = await store.FindCasesByCampaignKeyAsync(campaignKey, MaxSameEmail + 1, ct);
+            var replies = matches
+                .Where(other => !string.Equals(other.CaseId, caseId, StringComparison.Ordinal) &&
+                                (other.Reporter is not null || other.ArtifactAnalyses.Any(a => a.Email is not null)))
+                .Take(MaxSameEmail)
+                .Select(other => new CampaignReporterReply(
+                    other.CaseId,
+                    SameEmail.ReporterOf(other) ?? other.Reporter?.Name,
+                    other.Reporter?.IsConfirmed,
+                    other.Status,
+                    other.Resolution?.Classification,
+                    ReporterReply.For(other)))
+                .ToList();
+            var otherTotal = Math.Max(replies.Count, totalMatches - 1);
+            return Results.Ok(new CampaignRepliesResponse(replies, otherTotal));
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapPost("/api/v1/cases/{caseId}/same-email/close", async (
             HttpContext http,

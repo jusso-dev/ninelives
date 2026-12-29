@@ -245,17 +245,19 @@
   /** The filters of a workspace, by their name in the address, with what they are when nobody has set them. */
   const FILTERS = {
     cases: { q: ["caseFilter", ""], status: ["caseStatusFilter", "active"], assignee: ["caseAssigneeFilter", "all"], verdict: ["caseVerdictFilter", "all"],
-      sort: ["caseSort", ""], from: ["caseFrom", ""], to: ["caseTo", ""] },
+      sort: ["caseSort", ""], from: ["caseFrom", ""], to: ["caseTo", ""], group: ["caseGroupCampaigns", "true"] },
     reports: { period: ["reportPeriod", "30"], from: ["reportFrom", ""], to: ["reportTo", ""] },
     audit: { q: ["auditFilter", ""], actor: ["auditActor", ""], outcome: ["auditOutcomeFilter", "all"], from: ["auditFrom", ""], to: ["auditTo", ""] }
   };
 
   // Names of the API, which somebody can have put into a link
-  const OTHER_NAMES = { assignedTo: "assignee" };
+  const OTHER_NAMES = { assignedTo: "assignee", groupCampaigns: "group" };
+
+  const readFilterValue = (control) => (control.type === "checkbox" ? String(control.checked) : control.value.trim());
 
   function addressOf(name) {
     if (name === "overview") return "/";
-    const set = Object.entries(FILTERS[name] || {}).map(([key, [id, usual]]) => [key, el(id).value.trim(), usual]).filter(([, value, usual]) => value !== usual);
+    const set = Object.entries(FILTERS[name] || {}).map(([key, [id, usual]]) => [key, readFilterValue(el(id)), usual]).filter(([, value, usual]) => value !== usual);
     const query = new URLSearchParams(set.map(([key, value]) => [key, value])).toString();
     return `/#${WORKSPACES[name].section}${query ? `?${query}` : ""}`;
   }
@@ -274,8 +276,18 @@
     const ignored = new Set(values.keys());
     for (const [key, [id, usual]] of Object.entries(FILTERS[name] || {})) {
       const control = el(id);
-      const before = control.value;
+      const before = readFilterValue(control);
       const wanted = values.get(key) ?? usual;
+      if (control.type === "checkbox") {
+        if (wanted === "true" || wanted === "false") {
+          control.checked = wanted === "true";
+          ignored.delete(key);
+        } else {
+          control.checked = usual === "true";
+        }
+        isChanged ||= readFilterValue(control) !== before;
+        continue;
+      }
       if (key === "assignee" && wanted.includes("@")) addAssignee(wanted);
       control.value = wanted;
       // A select has no value when the address names one that does not exist
@@ -1843,7 +1855,160 @@
     actions.className = "btn-group";
     actions.appendChild(start);
     section.appendChild(actions);
-    return [section];
+
+    const others = document.createElement("section");
+    others.className = "drawer-section campaign-replies hidden";
+    others.dataset.testid = "campaign-replies";
+    loadCampaignReplies(caseData.caseId, others);
+    return [section, others];
+  }
+
+  /** Shows every other reporter in the same campaign so closing reports together still leaves each person an answer. */
+  async function loadCampaignReplies(caseId, container, focusHeading = false) {
+    try {
+      const found = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/same-email/replies`);
+      if (!found?.reporters?.length || !container.isConnected) return;
+      renderCampaignReplies(caseId, container, found.reporters, found.total ?? found.reporters.length);
+      container.classList.remove("hidden");
+      if (focusHeading) container.querySelector("h3")?.focus({ preventScroll: true });
+    } catch {
+      // Optional enhancement; the primary case's own reply above still works.
+    }
+  }
+
+  function renderCampaignReplies(parentCaseId, container, reporters, totalCount = reporters.length) {
+    const waiting = reporters.filter((r) => !r.reply?.answered);
+    const verifiedWaiting = waiting.filter((r) => Boolean(r.reply?.to));
+    const uniqueVerifiedAddresses = [...new Map(verifiedWaiting.map((r) => [r.reply.to.toLowerCase(), r.reply.to])).values()];
+    const heading = document.createElement("h3");
+    heading.className = "drawer-section-title";
+    heading.tabIndex = -1;
+    heading.textContent = totalCount > reporters.length
+      ? `Other reporters of this campaign (showing ${reporters.length} of ${totalCount})`
+      : `Other reporters of this campaign (${reporters.length})`;
+    const summary = createParagraph(
+      waiting.length
+        ? `${pluralise(waiting.length, "other reporter")} shown still ${waiting.length === 1 ? "needs" : "need"} an answer. Each reply keeps its own case number and leaves out unverified addresses.`
+        : "Every other reporter shown in this campaign has been marked as answered.",
+      "cell-sub"
+    );
+
+    const bulkBar = document.createElement("div");
+    bulkBar.className = "btn-group";
+    if (verifiedWaiting.length) {
+      bulkBar.appendChild(createButton(`Copy ${pluralise(uniqueVerifiedAddresses.length, "Verified Address")}`, "btn-secondary", () => {
+        copyToClipboard(uniqueVerifiedAddresses.join("; "), "Verified reporter addresses");
+      }, "copy-campaign-addresses-btn"));
+      if (hasPerm("cases:update")) {
+        const markAll = createButton(`Mark ${verifiedWaiting.length} Verified Answered`, "btn-secondary", async () => {
+          markAll.disabled = true;
+          let marked = 0;
+          for (const item of verifiedWaiting) {
+            if (!currentPrincipal || !container.isConnected) break;
+            try {
+              await apiFetch(`/api/v1/cases/${encodeURIComponent(item.caseId)}`, {
+                method: "PATCH",
+                body: JSON.stringify({ isReporterAnswered: true })
+              });
+              marked++;
+            } catch { /* Continue marking the rest */ }
+          }
+          if (!currentPrincipal) return;
+          showToast(`Marked ${pluralise(marked, "reporter")} as answered.`, marked === verifiedWaiting.length ? "ok" : "warn");
+          await loadCampaignReplies(parentCaseId, container, true);
+          await loadCases();
+        }, "mark-all-campaign-answered-btn");
+        bulkBar.appendChild(markAll);
+      }
+    }
+
+    const list = document.createElement("ul");
+    list.className = "campaign-replies-list";
+    for (const item of reporters) {
+      const li = document.createElement("li");
+      li.className = "campaign-replies-item";
+      li.dataset.campaignReplyCase = item.caseId;
+      const head = document.createElement("div");
+      head.className = "campaign-replies-head";
+      const who = document.createElement("div");
+      const labelId = `campaign-reply-who-${item.caseId}`;
+      const openBtn = createButton(item.reporter || item.caseId, "btn-link", () => openCaseDrawer(item.caseId));
+      openBtn.id = labelId;
+      const state = item.reply?.answered ? describeAnswer(item.reply.answered) : "Not answered yet";
+      who.append(openBtn, createCellNote(`${item.caseId} · ${state}`));
+      const draftHolder = document.createElement("div");
+      draftHolder.className = "campaign-replies-draft hidden";
+      const draftBtn = createButton("Draft Reply", "btn-secondary", () => {
+        if (!draftHolder.classList.contains("hidden")) {
+          draftHolder.classList.add("hidden");
+          draftBtn.setAttribute("aria-expanded", "false");
+          return;
+        }
+        const syntheticCase = {
+          caseId: item.caseId,
+          reporter: item.reporter ? { name: item.reporter, isConfirmed: Boolean(item.isReporterConfirmed) } : null,
+          reporterAnswer: item.reply?.answered || null
+        };
+        draftHolder.replaceChildren(...createCampaignMemberReply(syntheticCase, item.reply, parentCaseId, container));
+        draftHolder.classList.remove("hidden");
+        draftBtn.setAttribute("aria-expanded", "true");
+        draftHolder.querySelector("textarea")?.focus();
+      });
+      draftBtn.setAttribute("aria-expanded", "false");
+      draftBtn.setAttribute("aria-describedby", labelId);
+      head.append(who, draftBtn);
+      li.append(head, draftHolder);
+      list.appendChild(li);
+    }
+
+    container.replaceChildren(heading, summary, ...(bulkBar.children.length ? [bulkBar] : []), list);
+  }
+
+  function createCampaignMemberReply(memberCase, reply, parentCaseId, container) {
+    const { to, subject, text } = reply;
+    const field = document.createElement("label");
+    field.className = "field";
+    const label = document.createElement("span");
+    label.className = "field-label";
+    label.textContent = to ? `To ${to}` : "Text (unverified sender — address omitted)";
+    const message = document.createElement("textarea");
+    message.rows = 7;
+    message.value = text;
+    field.append(label, message);
+
+    const open = document.createElement("a");
+    open.className = "btn btn-secondary btn-sm";
+    open.textContent = "Open in Email App";
+    const syncHref = () => {
+      open.href = `mailto:${encodeURIComponent(to || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message.value.replace(/\r?\n/g, "\r\n"))}`;
+    };
+    syncHref();
+    message.addEventListener("input", syncHref);
+
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    actions.append(createButton("Copy Reply", "btn-secondary", () => copyToClipboard(message.value, "Reply")), open);
+    if (hasPerm("cases:update")) {
+      const markBtn = createButton("Mark as Answered", "btn-secondary", async () => {
+        markBtn.disabled = true;
+        try {
+          await apiFetch(`/api/v1/cases/${encodeURIComponent(memberCase.caseId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ isReporterAnswered: true })
+          });
+          showToast(`${memberCase.caseId} marked as answered.`, "ok");
+          await loadCampaignReplies(parentCaseId, container, true);
+          await loadCases();
+        } catch (err) {
+          showToast(`Could not mark as answered: ${err.message}`, "danger");
+          markBtn.disabled = false;
+        }
+      });
+      actions.appendChild(markBtn);
+    }
+    const cleanName = memberCase.reporter?.name?.replace(/ \(unverified sender\)$/, "") || "";
+    const warning = cleanName && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${cleanName}`, "response-notice response-notice-warn")] : [];
+    return [...warning, field, actions];
   }
 
   const describeAnswer = ({ by, atUtc }) => `Answered by ${by}, ${formatUtcTimestamp(atUtc)}`;
@@ -3393,6 +3558,11 @@
     drawnReport = null;
     caseChanges = [];
     selectedCases.clear();
+    expandedCampaigns.clear();
+    el("campaignReplyPrompt")?.replaceChildren();
+    setVisible("campaignReplyPrompt", false);
+    if (el("selectionNote")) el("selectionNote").value = "";
+    if (el("caseGroupCampaigns")) el("caseGroupCampaigns").checked = true;
     el("closeSelectionForm").reset();
     setVisible("closeSelectionForm", false);
     chamberQuestion = null;
@@ -4122,6 +4292,28 @@
     return note;
   }
 
+  const expandedCampaigns = new Set();
+
+  /** Returns every individual case represented by a queue row (all members for a grouped campaign row, or just the case itself). */
+  function casesForRow(c) {
+    if (c.groupedCases?.length) {
+      return c.groupedCases.map((m) => ({
+        caseId: m.caseId,
+        title: c.title,
+        source: c.source,
+        verdict: c.verdict,
+        status: c.status,
+        assignedTo: m.assignedTo,
+        activityCount: m.activityCount,
+        reportedBy: m.reportedBy,
+        isReporterConfirmed: m.isReporterConfirmed,
+        reporterMessage: null,
+        reporterAnsweredAtUtc: m.reporterAnsweredAtUtc
+      }));
+    }
+    return [c];
+  }
+
   /** One of the boxes in front of the cases. A closed case has nobody who works on it. */
   function createCaseSelector(c, hint) {
     const td = document.createElement("td");
@@ -4129,14 +4321,25 @@
     // Whoever misses the box by a millimetre does not want to open the case
     td.addEventListener("click", (evt) => evt.stopPropagation());
     if (c.status === "Closed") return td;
+    const members = casesForRow(c);
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.checked = selectedCases.has(c.caseId);
+    box.checked = members.every((m) => selectedCases.has(m.caseId));
+    box.indeterminate = !box.checked && members.some((m) => selectedCases.has(m.caseId));
     box.dataset.selects = c.caseId;
-    box.setAttribute("aria-label", `Select ${titleOf(c.title, c.source)}`);
+    box.setAttribute(
+      "aria-label",
+      c.campaignCount > 1
+        ? members.length < c.campaignCount
+          ? `Select ${members.length} of ${c.campaignCount} identical reports of ${titleOf(c.title, c.source)}`
+          : `Select all ${c.campaignCount} identical reports of ${titleOf(c.title, c.source)}`
+        : `Select ${titleOf(c.title, c.source)}`
+    );
     box.addEventListener("change", () => {
-      if (box.checked) selectedCases.set(c.caseId, c);
-      else selectedCases.delete(c.caseId);
+      for (const member of members) {
+        if (box.checked) selectedCases.set(member.caseId, member);
+        else selectedCases.delete(member.caseId);
+      }
       refreshSelection();
     });
     // Otherwise the way to the bar leads through every row that comes after
@@ -4164,7 +4367,7 @@
 
   /** New reports can push a selected case off the page. It stays selected, because nobody else decides what somebody has chosen. */
   function refreshSelection() {
-    const shown = cachedCases.filter((c) => c.status !== "Closed");
+    const shown = cachedCases.filter((c) => c.status !== "Closed").flatMap(casesForRow);
     const hidden = [...selectedCases.keys()].filter((caseId) => !shown.some((c) => c.caseId === caseId)).length;
     const all = el("selectAllCases");
     all.checked = shown.length > 0 && shown.every((c) => selectedCases.has(c.caseId));
@@ -4184,14 +4387,20 @@
 
   function selectCases(cases) {
     if (!cases.length) selectedCases.clear();
-    for (const c of cases) if (c.status !== "Closed") selectedCases.set(c.caseId, c);
-    for (const box of document.querySelectorAll("#casesBody [data-selects]")) box.checked = selectedCases.has(box.dataset.selects);
+    for (const c of cases.flatMap(casesForRow)) if (c.status !== "Closed") selectedCases.set(c.caseId, c);
+    for (const box of document.querySelectorAll("#casesBody [data-selects]")) {
+      const row = cachedCases.find((c) => c.caseId === box.dataset.selects);
+      const members = row ? casesForRow(row) : [];
+      box.checked = members.length > 0 && members.every((m) => selectedCases.has(m.caseId));
+      box.indeterminate = !box.checked && members.some((m) => selectedCases.has(m.caseId));
+    }
     refreshSelection();
   }
 
   async function assignSelected() {
     const button = el("assignSelectedBtn");
     const assignedTo = el("selectionAssignee").value.trim();
+    const comment = el("selectionNote")?.value.trim() || "";
     if (!assignedTo || button.disabled) return;
     button.disabled = true;
     try {
@@ -4201,13 +4410,23 @@
         setText("assignSelectedBtn", "Assign Anyway");
         return;
       }
-      const cases = [...selectedCases.values()].map((c) => ({ caseId: c.caseId, assignedTo: c.assignedTo || "" }));
-      const { assigned, left } = await apiFetch("/api/v1/cases/assign", { method: "POST", body: JSON.stringify({ assignedTo, cases }) });
+      const allCases = [...selectedCases.values()].map((c) => ({ caseId: c.caseId, assignedTo: c.assignedTo || "" }));
+      const assigned = [];
+      const left = [];
+      const batchSize = 200;
+      for (let i = 0; i < allCases.length; i += batchSize) {
+        if (!currentPrincipal) return;
+        const body = { assignedTo, cases: allCases.slice(i, i + batchSize), ...(comment ? { comment } : {}) };
+        const res = await apiFetch("/api/v1/cases/assign", { method: "POST", body: JSON.stringify(body) });
+        assigned.push(...(res.assigned || []));
+        left.push(...(res.left || []));
+      }
       showToast(
-        `${pluralise(assigned.length, "case")} assigned to ${assignedTo}.${left.length ? ` ${left.length} stayed as ${left.length === 1 ? "it was" : "they were"}, because a colleague was faster.` : ""}`,
+        `${pluralise(assigned.length, "case")} assigned to ${assignedTo}${comment ? " with handover note" : ""}.${left.length ? ` ${left.length} stayed as ${left.length === 1 ? "it was" : "they were"}, because a colleague was faster.` : ""}`,
         left.length ? "warn" : "ok"
       );
       el("selectionAssignee").value = "";
+      if (el("selectionNote")) el("selectionNote").value = "";
       selectCases([]);
       el("workspaceTitle").focus({ preventScroll: true });
       await loadCases();
@@ -4238,7 +4457,8 @@
     const bad = mine.filter((c) => ["Malicious", "Suspicious"].includes(c.verdict));
     const waiting = mine.filter((c) => c.reporterMessage && !c.reporterAnsweredAtUtc);
     const words = waiting.slice(0, 5).map((c) => `${nameOf(c.reportedBy || "Somebody")}${unverified(c)}: \u201C${defangText(c.reporterMessage)}\u201D`);
-    const elsewhere = mine.filter((c) => !cachedCases.some((shown) => shown.caseId === c.caseId));
+    const shownCases = cachedCases.flatMap(casesForRow);
+    const elsewhere = mine.filter((c) => !shownCases.some((shown) => shown.caseId === c.caseId));
     const notes = [
       elsewhere.length && `${elsewhere.length === 1 ? "One of them is" : `${elsewhere.length} of them are`} not in this list: ${nameCases(elsewhere)}`,
       colleagues && `${pluralise(colleagues, "case")} ${colleagues === 1 ? "belongs" : "belong"} to colleagues and ${colleagues === 1 ? "stays" : "stay"} open.`,
@@ -4310,21 +4530,58 @@
     // How many are closed in the end is not known yet, and this stays in the ledger
     const ending = chosen.length > 1 ? "\n\nThis finding was written for several cases of the queue at once." : "";
     try {
-      const result = await apiFetch("/api/v1/cases/close", {
-        method: "POST",
-        body: JSON.stringify({
-          classification: el("closeSelectionOutcome").value,
-          comment: el("closeSelectionFinding").value.trim() + ending,
-          cases: chosen.map(({ caseId, activityCount }) => ({ caseId, activityCount }))
-        })
-      });
+      const result = { closed: [], left: [], alreadyClosed: [] };
+      const batchSize = 200;
+      for (let i = 0; i < chosen.length; i += batchSize) {
+        if (!currentPrincipal) return;
+        const batch = chosen.slice(i, i + batchSize);
+        const res = await apiFetch("/api/v1/cases/close", {
+          method: "POST",
+          body: JSON.stringify({
+            classification: el("closeSelectionOutcome").value,
+            comment: el("closeSelectionFinding").value.trim() + ending,
+            cases: batch.map(({ caseId, activityCount }) => ({ caseId, activityCount }))
+          })
+        });
+        result.closed.push(...(res.closed || []));
+        result.left.push(...(res.left || []));
+        result.alreadyClosed.push(...(res.alreadyClosed || []));
+      }
       const { message, tone } = describeClosed(result, chosen);
       showToast(message, tone);
+      const closedReported = chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy && !c.reporterAnsweredAtUtc);
+      const prompt = el("campaignReplyPrompt");
+      if (prompt) {
+        if (closedReported.length) {
+          const firstClosedId = closedReported[0].caseId;
+          const text = document.createElement("span");
+          text.textContent = `Closed ${pluralise(closedReported.length, "reported email")}. Each reporter still needs an answer.`;
+          const actions = document.createElement("div");
+          actions.className = "btn-group";
+          actions.append(
+            createButton("Reply to Reporters", "btn-secondary", async () => {
+              prompt.classList.add("hidden");
+              await openCaseDrawer(firstClosedId);
+              el("caseReplyHeading")?.scrollIntoView({ block: "start" });
+            }, "reply-closed-reporters-btn"),
+            createButton("Dismiss", "btn-ghost", () => {
+              prompt.classList.add("hidden");
+              el("workspaceTitle")?.focus({ preventScroll: true });
+            })
+          );
+          prompt.replaceChildren(text, actions);
+          prompt.classList.remove("hidden");
+        } else {
+          prompt.replaceChildren();
+          prompt.classList.add("hidden");
+        }
+      }
       for (const caseId of [...result.closed, ...result.alreadyClosed]) selectedCases.delete(caseId);
       await loadCases();
+      const refreshedCases = cachedCases.flatMap(casesForRow);
       // What is still open keeps its finding. Whoever closes it now has read that somebody has changed it.
       for (const caseId of result.left) {
-        const now = cachedCases.find((c) => c.caseId === caseId);
+        const now = refreshedCases.find((c) => c.caseId === caseId);
         if (now) selectedCases.set(caseId, asSelected(selectedCases.get(caseId), now));
         else selectedCases.delete(caseId);
       }
@@ -4350,11 +4607,15 @@
     const isUrgent = (el("caseSort").value || (queueIsActive() ? "urgent" : "recent")) === "urgent";
     const order = isUrgent ? "unassigned and highest risk first" : el("caseSort").value === "created" ? "oldest first" : el("caseStatusFilter").value === "changed" ? "those with a note first" : "latest change first";
     setText("caseTimeHeading", isClosed ? "Closed (UTC)" : "Created (UTC)");
-    const more = caseQueue.total > MAX_CASES_SHOWN && cachedCases.length >= MAX_CASES_SHOWN ? " Narrow the filters to see the rest." : "";
+    const totalRows = caseQueue.groupedTotal ?? caseQueue.total;
+    const isGroupedMode = caseQueue.groupedTotal != null && caseQueue.groupedTotal < caseQueue.total;
+    const more = totalRows > MAX_CASES_SHOWN && cachedCases.length >= MAX_CASES_SHOWN ? " Narrow the filters to see the rest." : "";
     setText("casesPageInfo", cachedCases.length
-      ? `Showing ${cachedCases.length} of ${pluralise(caseQueue.total, "case")}, ${order}.${more}`
+      ? isGroupedMode
+        ? `Showing ${cachedCases.length} of ${pluralise(totalRows, "row")} (${pluralise(caseQueue.total, "case")}), ${order}.${more}`
+        : `Showing ${cachedCases.length} of ${pluralise(caseQueue.total, "case")}, ${order}.${more}`
       : "");
-    setVisible("loadMoreCasesBtn", cachedCases.length < Math.min(caseQueue.total, MAX_CASES_SHOWN));
+    setVisible("loadMoreCasesBtn", cachedCases.length < Math.min(totalRows, MAX_CASES_SHOWN));
     const elsewhere = caseQueue.matchesElsewhere || 0;
     setText("showElsewhereBtn", `Show ${elsewhere} More Outside These Filters`);
     setVisible("showElsewhereBtn", elsewhere > 0);
@@ -4368,13 +4629,26 @@
     const hovered = tbody.querySelector("tr:hover")?.dataset.case;
     const hoveredAt = rowOf(hovered)?.getBoundingClientRect().top;
     const focused = document.activeElement?.closest("#casesBody") ? document.activeElement : null;
-    const focusedCase = focused?.closest("tr")?.dataset.case;
+    const focusedTr = focused?.closest("tr");
+    const focusedCase = focusedTr?.dataset.case;
+    const focusedMemberParent = focusedTr?.dataset.campaignMembers;
+    const focusedMemberCase = focused?.dataset.memberCase;
     // After the new rows are there
     queueMicrotask(() => {
       if (hovered && Math.abs((rowOf(hovered)?.getBoundingClientRect().top ?? Infinity) - hoveredAt) > 2) casesMovedAt = performance.now();
       if (!focused || focused.isConnected) return;
+      if (focusedMemberParent && focusedMemberCase) {
+        const memberBtn = tbody.querySelector(`tr[data-campaign-members="${CSS.escape(focusedMemberParent)}"] button[data-member-case="${CSS.escape(focusedMemberCase)}"]`);
+        (memberBtn || rowOf(focusedMemberParent)?.querySelector("[data-testid='expand-campaign-btn']") || el("workspaceTitle")).focus({ preventScroll: true });
+        return;
+      }
       const row = rowOf(focusedCase);
-      (row?.querySelector(focused.matches("[data-selects]") ? "[data-selects]" : "button") || el("workspaceTitle")).focus({ preventScroll: true });
+      const restoreSelector = focused.matches("[data-selects]")
+        ? "[data-selects]"
+        : focused.matches("[data-testid='expand-campaign-btn']")
+          ? "[data-testid='expand-campaign-btn']"
+          : "button";
+      (row?.querySelector(restoreSelector) || el("workspaceTitle")).focus({ preventScroll: true });
     });
 
     tbody.replaceChildren();
@@ -4432,15 +4706,74 @@
         evt.stopPropagation();
         openCaseDrawer(c.caseId);
       });
-      const idText = createFacts(c.caseId, c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : originOf(c), c.openReportCount && `${c.openReportCount} open reports`);
+      const isCampaignRow = c.campaignCount > 1 && c.groupedCases?.length > 1;
+      const groupToggleOn = Boolean(el("caseGroupCampaigns")?.checked) && queueIsActive();
+      const reporterNames = isCampaignRow
+        ? [...new Set(c.groupedCases.map((m) => (m.reportedBy ? nameOf(m.reportedBy) : null)).filter(Boolean))]
+        : [];
+      const reporterSummary = isCampaignRow
+        ? reporterNames.length
+          ? `Reporters: ${reporterNames.slice(0, 3).join(", ")}${reporterNames.length > 3 ? ` +${reporterNames.length - 3} more` : ""}`
+          : `${c.campaignCount} identical reports`
+        : c.reportedBy ? `Reported by ${nameOf(c.reportedBy)}${unverified(c)}` : originOf(c);
+      const idText = createFacts(c.caseId, reporterSummary, !isCampaignRow && c.openReportCount && `${c.openReportCount} open reports`);
       idText.classList.add("cell-sub", "queue-id");
       idText.id = `facts-${c.caseId}`;
       titleText.setAttribute("aria-describedby", c.reporterMessage ? `${idText.id} said-${c.caseId}` : idText.id);
       titleTd.append(titleText, idText);
+      if (isCampaignRow) {
+        const meta = document.createElement("div");
+        meta.className = "campaign-row-meta";
+        const pill = document.createElement("span");
+        pill.className = "campaign-pill";
+        pill.dataset.testid = "campaign-count-badge";
+        pill.textContent = `${c.campaignCount} identical reports`;
+        const isExpanded = expandedCampaigns.has(c.caseId);
+        const expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "btn btn-link btn-sm";
+        expandBtn.dataset.testid = "expand-campaign-btn";
+        expandBtn.textContent = isExpanded ? "Hide reports" : `Show ${c.campaignCount} reports`;
+        expandBtn.setAttribute("aria-expanded", String(isExpanded));
+        expandBtn.setAttribute("aria-controls", `campaign-members-${c.caseId}`);
+        expandBtn.setAttribute("aria-describedby", idText.id);
+        expandBtn.addEventListener("click", (evt) => {
+          evt.stopPropagation();
+          if (expandedCampaigns.has(c.caseId)) expandedCampaigns.delete(c.caseId);
+          else expandedCampaigns.add(c.caseId);
+          renderCasesTable();
+        });
+        meta.append(pill, expandBtn);
+        if (c.openReportCount > c.campaignCount) {
+          const moreDiff = document.createElement("span");
+          moreDiff.className = "cell-sub";
+          moreDiff.textContent = `${pluralise(c.openReportCount - c.campaignCount, "other report")} with this subject shown separately`;
+          meta.appendChild(moreDiff);
+        }
+        titleTd.appendChild(meta);
+      } else if (groupToggleOn && c.openReportCount > 1 && c.title?.startsWith("Reported email: ")) {
+        const badgeText = c.reporterMessage
+          ? "Reporter wrote a message — kept separate"
+          : c.status === "InProgress" || c.firstLookUtc
+            ? "In progress — kept separate"
+            : c.hasDifferingReport
+              ? "Differs from other reports"
+              : null;
+        if (badgeText) {
+          const meta = document.createElement("div");
+          meta.className = "campaign-row-meta";
+          const badge = document.createElement("span");
+          badge.className = "differs-pill";
+          badge.dataset.testid = "differs-badge";
+          badge.textContent = badgeText;
+          meta.appendChild(badge);
+          titleTd.appendChild(meta);
+        }
+      }
       if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c)).id = `said-${c.caseId}`;
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(fromMatch(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile))}`));
       else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in a note"));
-      if (c.lastNote && el("caseStatusFilter").value === "changed") titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
+      if (c.lastNote && (el("caseStatusFilter").value === "changed" || isCampaignRow)) titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
       else if (c.lastNote && isClosed) titleTd.appendChild(createCellNote(defangText(c.lastNote)));
 
       const severityTd = document.createElement("td");
@@ -4488,6 +4821,35 @@
       }
       tr.append(titleTd, severityTd, verdictTd, riskTd, statusTd, assigneeTd, iocTd, timeTd);
       tbody.appendChild(tr);
+
+      if (isCampaignRow && expandedCampaigns.has(c.caseId)) {
+        const subTr = document.createElement("tr");
+        subTr.id = `campaign-members-${c.caseId}`;
+        subTr.className = "campaign-members-row";
+        subTr.dataset.campaignMembers = c.caseId;
+        const subTd = document.createElement("td");
+        subTd.colSpan = columns;
+        const memberList = document.createElement("ul");
+        memberList.className = "campaign-members-list";
+        for (const member of c.groupedCases) {
+          const item = document.createElement("li");
+          const who = member.reportedBy ? `${nameOf(member.reportedBy)}${member.isReporterConfirmed === false ? " (unverified sender)" : ""}` : member.caseId;
+          const openBtn = createButton(`${member.caseId} — ${who}`, "btn-link", () => openCaseDrawer(member.caseId));
+          openBtn.dataset.memberCase = member.caseId;
+          const meta = createCellNote(`${formatUtcTimestamp(member.createdAtUtc)}${member.reporterAnsweredAtUtc ? " · Answered" : ""}`);
+          item.append(openBtn, meta);
+          memberList.appendChild(item);
+        }
+        if (c.campaignCount > c.groupedCases.length) {
+          const overflow = document.createElement("li");
+          overflow.className = "cell-sub";
+          overflow.textContent = `Showing the newest ${c.groupedCases.length} of ${c.campaignCount} identical reports. Uncheck “Group identical reports” to page through all.`;
+          memberList.appendChild(overflow);
+        }
+        subTd.appendChild(memberList);
+        subTr.appendChild(subTd);
+        tbody.appendChild(subTr);
+      }
     }
   }
 
@@ -4501,7 +4863,18 @@
 
   const queueIsActive = () => ["active", "Open", "InProgress"].includes(el("caseStatusFilter").value);
 
+  const queueCanGroup = () => ["active", "Open"].includes(el("caseStatusFilter").value);
+
+  function syncGroupCampaignsToggle() {
+    const toggle = el("caseGroupCampaigns");
+    if (!toggle) return;
+    const canGroup = queueCanGroup();
+    toggle.disabled = !canGroup;
+    toggle.closest("label")?.classList.toggle("muted", !canGroup);
+  }
+
   function caseQuery() {
+    syncGroupCampaignsToggle();
     const [status, classification] = el("caseStatusFilter").value.split("/");
     const query = new URLSearchParams({
       status: status === "changed" ? "all" : status,
@@ -4519,12 +4892,15 @@
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
     if (classification) query.set("classification", classification);
     if (status === "changed") query.set("changedWithinHours", "12");
+    if (el("caseGroupCampaigns")?.checked && queueCanGroup()) query.set("groupCampaigns", "true");
     return query;
   }
 
   /** Also while somebody types, because the queue follows a moment later and the table would have the filters from before. */
   function updateExportLink() {
-    el("exportCasesLink").href = `/api/v1/cases/export.csv?${caseQuery()}`;
+    const query = caseQuery();
+    query.delete("groupCampaigns");
+    el("exportCasesLink").href = `/api/v1/cases/export.csv?${query}`;
   }
 
   /** Filtering happens on the server, so a search covers every case rather than only the ones already loaded. */
@@ -4547,7 +4923,7 @@
       refreshAges();
       if (currentWorkspace === "overview") loadOverview();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
-      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value]);
+      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value, Boolean(el("caseGroupCampaigns")?.checked)]);
       if (content !== drawnCaseTable) {
         renderCasesTable();
         drawnCaseTable = content;
@@ -4566,7 +4942,12 @@
 
   /** Shows the queue with these filters, by their name in the address, and with none of the others. */
   function openQueue(wanted) {
-    for (const [key, [id, usual]] of Object.entries(FILTERS.cases)) el(id).value = wanted[key] ?? usual;
+    for (const [key, [id, usual]] of Object.entries(FILTERS.cases)) {
+      const control = el(id);
+      const val = wanted[key] ?? usual;
+      if (control.type === "checkbox") control.checked = val === "true" || val === true;
+      else control.value = val;
+    }
     scrollToSection("casesCard");
     return applyCaseFilters();
   }
@@ -5954,7 +6335,7 @@
     window.clearTimeout(caseSearchTimer);
     caseSearchTimer = window.setTimeout(applyCaseFilters, 250);
   });
-  for (const id of ["caseVerdictFilter", "caseStatusFilter", "caseAssigneeFilter", "caseSort", "caseFrom", "caseTo"]) {
+  for (const id of ["caseVerdictFilter", "caseStatusFilter", "caseAssigneeFilter", "caseSort", "caseFrom", "caseTo", "caseGroupCampaigns"]) {
     el(id)?.addEventListener("change", applyCaseFilters);
   }
   el("loadMoreCasesBtn")?.addEventListener("click", () => {

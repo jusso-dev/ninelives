@@ -1575,8 +1575,19 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     }
     await openWorkspace(page, 'casesCard');
     const rows = page.locator('#casesBody tr').filter({ hasText: 'Your new plan' });
+    // Identical untouched reports (ana + cy) collapse into one campaign row; bo wrote a message and stands out separately.
+    await expect(rows).toHaveCount(2);
+    const campaignRow = rows.filter({ has: page.getByTestId('campaign-count-badge') });
+    await expect(campaignRow).toContainText('2 identical reports');
+    await campaignRow.getByTestId('expand-campaign-btn').click();
+    await expect(page.locator('#casesBody tr.campaign-members-row li')).toHaveCount(2);
+    await campaignRow.getByTestId('expand-campaign-btn').click();
+    // Unchecking "Group identical reports" shows all 3 individual rows; re-checking restores the grouped view.
+    await page.uncheck('#caseGroupCampaigns');
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('3 open reports');
+    await page.check('#caseGroupCampaigns');
+    await expect(rows).toHaveCount(2);
     // The overview has one row for all who only reported it, and one for whoever wrote something. It shows the first six
     // unassigned cases, so those of the other journeys get an owner.
     const unassigned = await (await page.request.get('/api/v1/cases/queue?status=active&assignedTo=none&limit=200')).json();
@@ -1590,11 +1601,22 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // What somebody writes with a report can be urgent, so it is not hidden in the case
     await expect(rows.filter({ hasText: 'Reported by bo (unverified sender)' })).toContainText('“I have entered my password!”');
+    await expect(rows.filter({ hasText: 'Reported by bo (unverified sender)' }).getByTestId('differs-badge')).toContainText('kept separate');
     await page.fill('#caseFilter', 'Ana <');
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Contains ana <ana@contoso[.]com>');
     await page.fill('#caseFilter', '');
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(2);
+    // Handing over the campaign row + standout row with one shared handover note assigns all 3 and keeps the identical pair grouped
+    await campaignRow.locator('input[type="checkbox"]').check();
+    await expect(page.locator('#selectionCount')).toContainText('2 cases selected');
+    await rows.filter({ hasText: 'Reported by bo (unverified sender)' }).locator('input[type="checkbox"]').check();
+    await expect(page.locator('#selectionCount')).toContainText('3 cases selected');
+    await page.fill('#selectionAssignee', 'mail.analyst@contoso.com');
+    await page.fill('#selectionNote', 'Same campaign lure, ready to close');
+    await page.click('#assignSelectedBtn');
+    await expect(page.locator('.toast').filter({ hasText: '3 cases assigned to mail.analyst@contoso.com with handover note.' })).toBeVisible();
+    await expect(rows.filter({ has: page.getByTestId('campaign-count-badge') })).toContainText('Latest note: Same campaign lure, ready to close');
     await openWorkspace(page, 'analystFormsGrid');
     await card.getByRole('button', { name: 'Open Case' }).click();
     await expect(page.getByTestId('reporter-message')).toContainText('I have entered my password!');
@@ -1630,6 +1652,11 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await reply.getByRole('button', { name: 'Mark as Answered' }).click();
     await expect(reply).toContainText(/Answered by \S+@\S+, \d{4}-/);
     await expect(reply.getByRole('button', { name: 'Draft Reply' })).toBeVisible();
+    // Other reporters of the same campaign each have their own reply draft right below
+    const campaignReplies = page.getByTestId('campaign-replies');
+    await expect(campaignReplies).toContainText('Other reporters of this campaign (2)');
+    await campaignReplies.locator('li').first().getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(campaignReplies.locator('textarea').first()).toHaveValue(/Thank you for reporting “Your new plan”\. We have checked it, and it is dangerous\./);
     const savingReport = page.waitForEvent('download');
     await page.getByTestId('export-report-without-notes-link').click();
     expect(readFileSync(await (await savingReport).path(), 'utf8')).not.toContain('reset the password');

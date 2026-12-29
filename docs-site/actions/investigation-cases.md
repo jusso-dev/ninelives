@@ -12,9 +12,9 @@ Everything that NineLives has checked is a case: a reported email, an incident f
 
 <ScreenshotFigure
   src="/screenshots/17-investigation-cases-queue.png"
-  alt="Queue of open cases with severity, verdict, risk, status and assignee"
+  alt="Queue of open cases with grouped identical campaign reports, severity, verdict, risk, status and assignee"
   title="The queue of a shift"
-  caption="Unassigned cases with the highest risk come first. Four people have reported the same email, and each row says so."
+  caption="Unassigned cases with the highest risk come first. Identical reports of one campaign share one row, while a report with a reporter's message or different content stands out on its own."
   :roles="['All Authenticated']"
 />
 
@@ -31,12 +31,28 @@ The queue refreshes every 30 seconds while the tab is visible. A warning appears
 | **Status** | Active cases, one status, or all. **Closed as** finds, for example, the true positives. **Changed in the last 12 hours** is for the handover: cases with a new note come first, with the note. |
 | **Assignee** | Anyone, you, nobody, or a colleague, with the number of their active cases. |
 | **From**, **To** | When the cases came in or, for closed ones, when they were closed for the first time. Days are in UTC, and the last one counts. |
+| **Group identical reports** | On by default for active and open views (`groupCampaigns=true`, saved in the URL as `group=false` when unchecked; disabled on closed, `InProgress`, changed, and all-status views). Collapses identical untouched (or jointly handed-over) open reports of one email campaign into a single row showing **`N identical reports`**, the reporter names, and a **Show N reports** expand toggle. Uncheck to view every individual row; closed views and CSV exports always list individual cases. |
 
 The address keeps the filters, so you can send a view to a colleague.
 
+### Campaign grouping in the queue
+
+When many people report the same email, every report stays its own case with its own evidence, audit entries, and reporter reply, while **Group identical reports** keeps the queue readable:
+
+- **What groups together:** Open reports whose email has the exact same `campaignKey` (SHA-256 hash of the whole email fingerprint, sender, `Reply-To`, authentication result, matched rules, static verdict, and case-level verdict), the same severity, the same assignee, and the same full latest handover note, with no reporter answer, individual edits, added artifacts, URL/Cyberbro checks, chambers, or Defender activity.
+- **What stands out as its own row:** Any report with a different link, attachment, sender, rule match, or verdict under the same subject (badged **`Differs from other reports`**); any report where a user wrote a message such as `"I entered my password"` (**`Reporter wrote a message — kept separate`**); and any case a colleague opened or worked on individually (**`In progress — kept separate`**).
+- **Inspecting individual reports:** Click **Show N reports** in a grouped row to expand the individual cases inline without leaving the queue, or click any case number to open its drawer.
+- **Limits and what to do when it goes wrong:** A grouped row loads up to 200 identical reports (always including the representative row) for inline expansion and one-click bulk selection. Selecting multiple grouped rows totalling more than 200 cases is automatically sent in sequential 200-case batches. For a single campaign larger than 200 reports, work through the loaded 200 first or uncheck **Group identical reports** to page through individual cases. If an expected report was not grouped, check its badge or open it: a reporter message, an already-recorded reporter answer, a differing link/sender/authentication/verdict, an individually added check/artifact/chamber, an already-opened (`FirstLookUtc`) or `InProgress` case, or a different assignee/handover note intentionally keeps it separate. If a colleague changes one report while you assign or close the group, NineLives leaves that report untouched and names it in the confirmation so nothing is overwritten.
+- **Upgrading from v1.1.2 or earlier:** NineLives automatically backfills `campaignKey` in bounded batches at start-up for existing open and closed reported-email cases so both queue grouping and campaign reply lists work immediately without manual steps.
+
 ### Work on several cases at once
 
-The boxes in front of the cases select some of them, and the one in the heading all that are shown. **Assign** gives them to one person. A case that a colleague has taken in the meantime stays with them. **Close Cases…** closes them with one classification and one finding, for example the newsletters of a morning. It leaves out the cases of colleagues and those that somebody has changed since you loaded the list, and it says which of the others are malicious or have a reporter who waits for an answer. Each closed case has its own entry in the audit ledger. A selection stays as it is while new reports arrive, also when they push a case off the page, and a finding that you have begun is still there with its cases after a reload or a new sign-in in the same tab. The overview says who has how many, and since when the oldest one has been waiting.
+The boxes in front of the cases select some of them (ticking a grouped campaign row selects every identical report in that group, up to 200 per batch; press `Enter` on any checked box to jump straight to the action bar), and the one in the heading selects all that are shown.
+
+- **Assign** gives the selected cases to one person and accepts an optional **Handover note** (up to 4,000 characters), recorded in every selected case's timeline and audit ledger. Jointly handed-over identical reports stay grouped as a single row for the next shift. A case that a colleague has taken in the meantime stays with them and is named in the confirmation.
+- **Close Cases…** closes the selected cases with one classification and one finding, for example a campaign or the newsletters of a morning. It leaves out the cases of colleagues and those that somebody has changed since you loaded the list, and it says which of the others are malicious or have a reporter who waits for an answer. Each closed case has its own entry in the audit ledger. When reported emails are closed together from the queue, a **Reply to Reporters** banner opens the campaign's per-reporter reply drafts directly.
+
+A selection stays as it is while new reports arrive, also when they push a case off the page, and a finding that you have begun is still there with its cases after a reload or a new sign-in in the same tab. The overview says who has how many, and since when the oldest one has been waiting. Requires `cases:update` (`SocAnalyst`+ or `SoarAutomation`; read-only for `SocViewer`).
 
 ### Take the numbers along
 
@@ -105,6 +121,7 @@ What others do in your cases is on the overview, under **Changed by others**, un
 ## Tell others
 
 - **Reply to the reporter** drafts a short answer to whoever reported the email. It says what was found and what to do now, and nothing internal. If they wrote something, it quotes that and tells them to change a password they have entered. Change it as you like, then copy it or open it in your email app. NineLives does not send it. **Mark as Answered** writes into the case who has answered and when, so that nobody does it twice. When a colleague has answered while you had the case open, the draft says so. The address is left out when the sender of the report is unverified, because an attacker would like to know what you have found.
+  - **Every reporter in a campaign still gets an answer:** Right below the primary reply, **Other reporters of this campaign (N)** lists every other report sharing the same `campaignKey` (open or closed, up to 200) with its own case number, verification status, individual **Draft Reply**, **Copy Reply**, **Open in Email App**, and **Mark as Answered** buttons. For verified colleagues who have not been answered yet, **Copy Verified Addresses** and **Mark N Verified Answered** help you respond without ever including unverified senders.
 - **Write Back to Sentinel** adds a summary to the incident, and publishes the [indicators that have evidence of their own](/integrations/sentinel-soar#which-indicators-are-published). It needs `sentinel:writeback`.
 - **Export Report** saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons, what nobody has checked, who had contact, what was done (including any acted-on uncertain email copies), the evidence, the history with all notes, and the entries that the audit ledger has about the case. Read it before you pass it on, because it names people.
 - **Export Without Notes** is the same without the history and without anything that analysts have written, for readers outside the team.

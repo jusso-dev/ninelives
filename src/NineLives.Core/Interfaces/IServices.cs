@@ -186,6 +186,9 @@ public interface IAuditAndCaseStore
     /// <summary>The cases that were created for an incident since then, the newest first. One incident can have several alerts.</summary>
     Task<IReadOnlyList<InvestigationCase>> FindRecentCasesByIncidentAsync(string incidentId, DateTimeOffset sinceUtc, CancellationToken ct = default);
 
+    /// <summary>Cases sharing an identical reported-email <see cref="InvestigationCase.CampaignKey"/>, newest first, along with the total matching count.</summary>
+    Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindCasesByCampaignKeyAsync(string campaignKey, int limit = 200, CancellationToken ct = default);
+
     Task<CaseQueueResponse> QueryCasesAsync(CaseQuery query, CancellationToken ct = default);
 
     /// <summary>

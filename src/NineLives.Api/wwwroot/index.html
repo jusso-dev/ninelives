@@ -584,11 +584,16 @@
                 <option value="Benign">Benign</option>
                 <option value="Unknown">Unknown</option>
               </select>
+              <label class="checkbox toolbar-toggle">
+                <input type="checkbox" id="caseGroupCampaigns" checked>
+                <span>Group identical reports</span>
+              </label>
               <a class="btn btn-secondary btn-sm" id="exportCasesLink" href="/api/v1/cases/export.csv" download title="The cases that match the filters, as a table for a spreadsheet">Download CSV</a>
             </div>
           </div>
 
           <p class="response-notice response-notice-warn hidden" id="casesNotice" role="alert"></p>
+          <div class="response-notice hidden campaign-reply-prompt" id="campaignReplyPrompt" data-testid="campaign-reply-prompt" role="status"></div>
 
           <div class="table-wrap" tabindex="0" role="region" aria-label="Investigation cases">
             <table class="queue-table">
@@ -613,6 +618,8 @@
             <strong id="selectionCount" role="status"></strong>
             <label class="selection-field" for="selectionAssignee">Assign to</label>
             <input type="text" id="selectionAssignee" class="filter-input" list="knownPeople" maxlength="254" autocomplete="off" required aria-invalid="false">
+            <label class="selection-field" for="selectionNote">Handover note</label>
+            <input type="text" id="selectionNote" class="filter-input selection-note" maxlength="4000" autocomplete="off" placeholder="Optional note for the next shift">
             <button class="btn btn-primary btn-sm" id="assignSelectedBtn" type="submit">Assign</button>
             <button class="btn btn-secondary btn-sm" id="closeSelectionBtn" type="button">Close Cases…</button>
             <button class="btn btn-secondary btn-sm" id="clearSelectionBtn" type="button">Clear Selection</button>

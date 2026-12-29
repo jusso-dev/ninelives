@@ -1,11 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
 using NineLives.Core.Models;
 using NineLives.Core.Services;
 
 namespace NineLives.Orchestrator.Workflow;
 
 /// <summary>
-/// Finds the cases in which other people have reported the same email. This is only an offer to close them together: each of
-/// them stays a case of its own with its own verdict, because the sender decides how much two emails look alike.
+/// Finds the cases in which other people have reported the same email. Each report stays a case of its own with its own
+/// verdict and reporter reply, while identical untouched (or jointly handed-over) reports can be grouped in the queue and
+/// handled or closed together.
 /// </summary>
 public static class SameEmail
 {
@@ -21,16 +24,110 @@ public static class SameEmail
     public static bool IsAbout(InvestigationCase investigationCase) => OriginalOf(investigationCase)?.Email?.Fingerprint is not null;
 
     /// <summary>
-    /// True when nobody has worked on the other case or has written something with the report, and the email is the same with the
-    /// same sender, checks, rules and verdict.
+    /// Deterministic 32-hex-char campaign key covering the whole email fingerprint, sender, Reply-To, authentication,
+    /// matched rules, static verdict, and case-level verdict. Any report that differs in any of these gets a different key.
+    /// </summary>
+    public static string? CampaignKeyOf(InvestigationCase investigationCase)
+    {
+        ArgumentNullException.ThrowIfNull(investigationCase);
+        if (KeyOf(investigationCase) is not { } key)
+        {
+            return null;
+        }
+
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        static void AppendPart(IncrementalHash h, string? value)
+        {
+            if (value is null)
+            {
+                h.AppendData("N:"u8);
+                return;
+            }
+
+            var bytes = Encoding.UTF8.GetBytes(value);
+            h.AppendData(Encoding.ASCII.GetBytes($"S{bytes.Length}:"));
+            h.AppendData(bytes);
+        }
+
+        AppendPart(hasher, key.Fingerprint);
+        AppendPart(hasher, key.Verdict.ToString());
+        AppendPart(hasher, investigationCase.Verdict.ToString());
+        AppendPart(hasher, key.From);
+        AppendPart(hasher, key.ReplyTo);
+        AppendPart(hasher, key.Authentication);
+        AppendPart(hasher, key.Rules);
+        var hash = hasher.GetCurrentHash();
+        return Convert.ToHexStringLower(hash.AsSpan(0, 16));
+    }
+
+    /// <summary>
+    /// True when nobody has worked on the other case individually (or it was handed over together with <paramref name="one"/>
+    /// to the same assignee with the same handover note), nobody has written something with the report, and the email is the
+    /// same with the same sender, checks, rules and verdict.
     /// </summary>
     public static bool CanBeClosedWith(InvestigationCase one, InvestigationCase other)
     {
         ArgumentNullException.ThrowIfNull(one);
         ArgumentNullException.ThrowIfNull(other);
-        return other is { Status: CaseStatus.Open, AssignedTo: null, Chambers.Count: 0, Exposure: null, EmailCopies: null, DefenderBlocks: null, Activity: null or { Count: <= 1 } } && one.Verdict == other.Verdict &&
-               HasSameEmail(one, other) && (ReportOf(other) is not { } report || StaticArtifactAnalyzer.WordsOfReporter(report, OriginalOf(other)!.Email!) is null);
+        if (other is not { Status: CaseStatus.Open, Chambers.Count: 0, Exposure: null, EmailCopies: null, DefenderBlocks: null, ReporterAnswer: null } ||
+            one.Verdict != other.Verdict ||
+            !HasSameEmail(one, other) ||
+            (ReportOf(other) is { } report && StaticArtifactAnalyzer.WordsOfReporter(report, OriginalOf(other)!.Email!) is not null))
+        {
+            return false;
+        }
+
+        if (other.AssignedTo is null && HasOnlyInitialReportActivity(other))
+        {
+            return other.FirstLookUtc is null && other.ReopenCount is null or 0;
+        }
+
+        return other.FirstLookUtc is null &&
+               other.ReopenCount is null or 0 &&
+               string.Equals(one.AssignedTo, other.AssignedTo, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(one.Severity, other.Severity, StringComparison.Ordinal) &&
+               HasOnlyMatchingHandoverActivity(one, other);
     }
+
+    private static bool IsInitialReportEntry(InvestigationCase c, CaseActivity entry, int index) =>
+        index == 0 &&
+        c.Reporter is not null &&
+        entry.Summary.StartsWith("Reported by ", StringComparison.Ordinal) &&
+        entry.Comment is null;
+
+    private static bool HasOnlyInitialReportActivity(InvestigationCase c) =>
+        c.Activity is null or { Count: 0 } ||
+        (c.Activity.Count == 1 && IsInitialReportEntry(c, c.Activity[0], 0));
+
+    private static bool HasOnlyMatchingHandoverActivity(InvestigationCase one, InvestigationCase other)
+    {
+        var entries = other.Activity ?? [];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (IsInitialReportEntry(other, entries[i], i))
+            {
+                continue;
+            }
+
+            var summary = entries[i].Summary;
+            var isHandover = summary.StartsWith("Assigned to ", StringComparison.Ordinal) ||
+                             summary == "Cleared the assignee" ||
+                             summary == "Added a note";
+            if (!isHandover)
+            {
+                return false;
+            }
+        }
+
+        return string.Equals(LatestHandoverNoteOf(one), LatestHandoverNoteOf(other), StringComparison.Ordinal);
+    }
+
+    /// <summary>Excludes closing findings so <c>POST /same-email/close</c> still matches right after the primary case was closed.</summary>
+    private static string? LatestHandoverNoteOf(InvestigationCase c) =>
+        (c.Activity ?? []).LastOrDefault(a =>
+            a.Comment is not null &&
+            !a.IsAboutChamber &&
+            !a.Summary.StartsWith("Closed as ", StringComparison.Ordinal))?.Comment;
 
     /// <summary>
     /// True when everything that this case is about is in the other one as well, so that a decision about the other one says

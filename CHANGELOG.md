@@ -4,6 +4,10 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+### Features
+
+- **Identical campaign reports grouped into a single queue row.** Active cases reported from the same email campaign (matching whole-email fingerprint, sender, `Reply-To`, authentication, matched rules, static verdict, and case-level verdict) now collapse into one queue row (`groupCampaigns=true`, on by default in the console with a **Group identical reports** toggle) showing **`N identical reports`** and an inline **Show N reports** expand view. Any report that differs in content, sender, rules, or verdict, any report where a user wrote a message, or any case opened/worked on individually stands out as its own row. Selecting a grouped row lets analysts hand over all identical reports together with one shared **Handover note** (`POST /api/v1/cases/assign` now accepts optional `comment`) — keeping them grouped for the next shift — or close them together while every reporter retains an individual reply draft and answer status (`GET /api/v1/cases/{caseId}/same-email/replies`). Existing open and closed reported-email cases are automatically backfilled with `campaignKey` in bounded batches at start-up.
+
 ### Security & Sandbox Hardening
 
 - **Duplicate email removals are now refused across cases of the same campaign.** If a copy (`networkMessageId`, `recipient`) has already been confirmed removed in another case (open or closed), requesting its removal from a second case of the same campaign is refused with `400`, naming who removed it, when, and in which case ID, without sending a duplicate remediation to Defender. Put-back, unconfirmed removals, and fresh searches >1 hour later that still show the email in the mailbox remain retryable.
