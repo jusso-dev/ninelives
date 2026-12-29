@@ -235,6 +235,7 @@ internal static partial class RtfDocument
                     // An empty one changes nothing, so it does not split an address either
                     text.Length -= text.Length == ended.ApartStart ? 1 : 0;
                     text.Append(text.Length >= ended.ApartStart ? "\n" : string.Empty);
+                    seen.Append('\n');
                 }
 
                 if (ended is { IsStart: true, Target: Target.Field })
@@ -402,6 +403,7 @@ internal static partial class RtfDocument
                         else if (group is { Target: Target.Text, IsAside: false, ApartStart: 0 } && Apart.Contains(word))
                         {
                             text.Append('\n');
+                            seen.Append('\n');
                             group.ApartStart = text.Length;
                         }
 

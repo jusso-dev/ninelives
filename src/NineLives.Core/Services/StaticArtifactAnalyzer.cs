@@ -222,7 +222,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             office = office with { Gap = $"The invitation asks its reader to run something or names a command that is ready to run, so what it does {AnalysisGap.Marker}." };
         }
 
-        if (invitation.Shown is not null && office.Gap is null && steps.Run(() => FindRequests(invitation.Shown, string.Empty, []), []) is [{ } wish, ..])
+        if (invitation.Shown is not null && office.Gap is null && steps.Run(() => FindRequests([invitation.Shown], string.Empty, []), []) is [{ } wish, ..])
         {
             office = office with { Gap = wish.Replace("The file", "The invitation", StringComparison.Ordinal) };
         }
@@ -277,7 +277,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         // The body of an email is searched for this as well. In a file, no sender and no filter for emails gets in the way.
         var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
-            : detectedType is OfficeXmlType or RtfType ? $"{office.Text ?? carvedText}\n{office.Shown}" : isInstaller ? string.Empty : detectedType is "Plain Text" or WindowsFile.Table ? DecodeText(content)
+            : detectedType is OfficeXmlType or RtfType ? office.Text ?? carvedText : isInstaller ? string.Empty : detectedType is "Plain Text" or WindowsFile.Table ? DecodeText(content)
             : detectedType == OleType ? steps.Run(() => $"{ShownIn(content)}\n{string.Join('\n', office.Texts.Select(t => ShownIn(t)))}\n{office.CellText}", carvedText) : string.Empty;
 
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])
@@ -358,7 +358,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var addresses = carvedIocs.Where(ioc => ioc.Type == IocType.Url).Select(ioc => ioc.Value).ToList();
         var number = isPage ? null : new[] { archive.ExternalTargets, pdf.Text, rawText, office.Listing }.SelectMany(text => NumberInLink().Matches(text).Take(20))
             .Select(m => Uri.UnescapeDataString(m.Groups["number"].Value)).FirstOrDefault(dialled => dialled.Count(char.IsAsciiDigit) > 6);
-        var requests = steps.Run(() => FindRequests(shownText, isPage ? pageText : string.Empty, addresses, number), []);
+        var requests = steps.Run(() => FindRequests([shownText, office.Shown ?? string.Empty], isPage ? pageText : string.Empty, addresses, number), []);
 
         // For a page, a rule of its own looks at these
         if (!isPage && addresses.Select(Lures.FindAccessRequest).FirstOrDefault(found => found is not null) is { } access)
@@ -671,13 +671,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     /// <summary>In a file, there can be a lot of text in front of a request.</summary>
     /// <param name="page">The same as a page of a browser, or empty.</param>
-    private static List<string> FindRequests(string text, string page, IReadOnlyCollection<string> links, string? number = null)
+    private static List<string> FindRequests(IReadOnlyList<string> texts, string page, IReadOnlyCollection<string> links, string? number = null)
     {
         const int most = 20;
         const int overlap = 5_000;
         const int step = Lures.MaxText - overlap;
         var (shown, cutWord) = page.Length > 0 ? HtmlReader.ReadInOrder(page, MaxBytesToCarve) : ([], null);
-        return shown.Prepend(text).SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
+        return texts.Concat(shown).SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
             .SelectMany(part => Lures.InFile(part, links, number)).DistinctBy(request => request.Kind).Select(request => request.Description)
             .Concat(cutWord is null ? [] : [$"The page hides something inside of its words ('{ArchiveInspector.Printable(cutWord)}'), which a filter reads and a person does not, so what it wants {AnalysisGap.Marker}."]).ToList();
     }

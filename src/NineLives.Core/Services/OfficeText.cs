@@ -119,9 +119,11 @@ internal static partial class OfficeText
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
 
-        // The same without what Word hides, and with blanks where the page has some
+        // The same without what Word hides, and with blanks where the page has some. It is searched as well when it is another one.
         var seen = new StringBuilder();
         var isHidden = false;
+        var isOther = false;
+        var isDrawing = false;
         var element = string.Empty;
         var isComplete = true;
         var scripts = -1;
@@ -177,6 +179,7 @@ internal static partial class OfficeText
                             case "br" or "cr" or "tab" or "line-break" or "s":
                                 paragraph.Append('\n');
                                 seen.Append(element is "tab" or "s" ? ' ' : '\n');
+                                isOther |= element is "tab" or "s";
                                 break;
                             case "r":
                                 isHidden = false;
@@ -227,7 +230,8 @@ internal static partial class OfficeText
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
                         (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
 
-                        seen.Append(isHidden || element == "delText" ? string.Empty : reader.Value).Append(IsInWord(element) || element is "Text" or "cp" or "pp" or "tp" or "fld" or "s" or "tab" or "line-break" ? string.Empty : "\n");
+                        isOther |= isHidden || element == "delText";
+                        seen.Append(isHidden || element is "delText" or "instrText" or "delInstrText" ? string.Empty : reader.Value).Append(IsInWord(element) || element is "Text" or "cp" or "pp" or "tp" or "fld" or "s" or "tab" or "line-break" ? string.Empty : "\n");
 
                         // A word can be in several pieces with different formats. The values of other elements are separate.
                         paragraph.Append(IsInWord(element) ? string.Empty : "\n");
@@ -244,12 +248,14 @@ internal static partial class OfficeText
                         {
                             ReadFormula(paragraph.ToString(), listing, text);
                             paragraph.Clear();
+                            seen.Clear();
                         }
 
                         if (reader.LocalName == "Text")
                         {
                             // Visio
                             seen.Append('\n');
+                            isDrawing = true;
                         }
 
                         if (reader.LocalName is "p" or "si" or "c" or "tr" or "f")
@@ -272,17 +278,22 @@ internal static partial class OfficeText
         AddMacro();
         AddField(field, listing, text);
         AddText(paragraph, text);
-        AddShown();
+        if (isDrawing)
+        {
+            AddShown();
+        }
+
         return isComplete;
 
         void AddShown()
         {
             if (shown?.Length < MaxShown)
             {
-                shown.Append(seen).Append('\n');
+                shown.Append(paragraph).Append('\n').Append(isOther || isDrawing ? seen.Append('\n') : seen.Clear());
             }
 
             seen.Clear();
+            isOther = false;
         }
     }
 

@@ -116,6 +116,29 @@ public sealed class ShownTextTests
         Assert.Equal(reason is not null, letter.Findings.Any(f => f.Contains(reason ?? "may have been missed", StringComparison.Ordinal)));
     }
 
+    /// <summary>What Word itself writes: a link in the middle of a sentence, and a theme as a small archive behind an old document.</summary>
+    [Fact]
+    public void RequestInWhatWordWrites_IsFound()
+    {
+        const string sentence = "<w:p><w:r><w:t>Our bank details </w:t></w:r><w:r><w:instrText> HYPERLINK \"https://garden.example/notice\" </w:instrText></w:r><w:r><w:t>have changed.</w:t></w:r></w:p>";
+        var theme = Zip(("[Content_Types].xml", "<Types/>"), ("theme/theme/theme1.xml", "<a:theme xmlns:a='a'><a:themeElements/></a:theme>"));
+        byte[] old = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, .. new byte[1_000], .. Encoding.Unicode.GetBytes($"Our bank details have changed.\r{Account}\r"), .. new byte[100], .. theme];
+
+        Assert.All([Analyze("a.docx", Word(sentence)), Analyze("a.doc", old)], result => Assert.Contains(result.Findings, f => f.Contains("says that one is new", StringComparison.Ordinal)));
+    }
+
+    /// <summary>Nobody reads the properties of a file or its formulas, and a text that is there twice is not next to itself.</summary>
+    [Fact]
+    public void WordsThatNobodyReads_AreNoRequest()
+    {
+        var letter = $"<w:document xmlns:w='w'><w:p><w:r><w:t>{Account}</w:t></w:r></w:p></w:document>";
+        var properties = Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", letter), ("docProps/core.xml", "<cp:coreProperties xmlns:cp='c'><cp:keywords>new bank details</cp:keywords></cp:coreProperties>"));
+        var formula = Zip(("[Content_Types].xml", "<Types/>"), ("xl/workbook.xml", "<workbook/>"), ("xl/worksheets/sheet1.xml", $"<worksheet><sheetData><row><c><f>IF(B2=1,\"Our bank details have changed\",\"\")</f><v></v></c><c t='inlineStr'><is><t>{Account}</t></is></c></row></sheetData></worksheet>"));
+        var contract = Encoding.ASCII.GetBytes($@"{{\rtf1\ansi Our bank details have changed.\par {string.Concat(Enumerable.Repeat(@"The garden is open from March to October.\par ", 100))}{{\v x}}{Account}}}");
+
+        Assert.All([Analyze("a.docx", properties), Analyze("a.xlsx", formula), Analyze("a.rtf", contract)], result => Assert.Equal(ThreatVerdict.Benign, result.Verdict));
+    }
+
     private const string Account = "BSB 062-000, account number 1234 5678";
 
     private static byte[] Word(string body) => Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", $"<w:document xmlns:w='w'>{body}<w:p><w:r><w:t>{Account}</w:t></w:r></w:p></w:document>"));

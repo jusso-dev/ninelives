@@ -76,9 +76,9 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             return;
         }
 
-        if (stream.AsSpan().IndexOf("<template"u8) >= 0 && stream.Length <= _formsLeft)
+        // A form in XML, which Adobe's reader shows instead of the pages
+        if (stream.AsSpan().IndexOf("<template"u8) >= 0 && IsWithin(stream.Length <= _formsLeft))
         {
-            // A form in XML, which Adobe's reader shows instead of the pages
             _formsLeft -= stream.Length;
             _forms.Append(System.Net.WebUtility.HtmlDecode(Markup().Replace(Encoding.UTF8.GetString(stream), "\n"))).Append('\n');
         }
