@@ -2,13 +2,18 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
-## Unreleased
+## 1.1.0 (2026-12-29)
 
-An existing database is read as it is. Going back to the version before was tested with the same database, but [take a backup first](docs-site/getting-started/operations.md#backup).
+First published release, with attested `linux/amd64` container images on GitHub Container Registry (`ghcr.io/jusso-dev/ninelives:1.1.0`) and source releases on GitHub so teams can install NineLives without an Entire account.
+
+If you are upgrading from an earlier local or source build, the existing database is read as it is; [take a backup first](docs-site/getting-started/operations.md#backup).
 
 ### Before you upgrade
 
-- **The source has moved to Entire.** If you update with `git pull`, run `entire login`, and then `git remote set-url origin entire://aws-ap-southeast-2.entire.io/et/jusso-dev/ninelives` in your copy. It needs the [Entire CLI](https://docs.entire.com) and an account. The repository on GitHub gets no more changes.
+- **Releases and container images are published on GitHub** (`github.com/jusso-dev/ninelives` and `ghcr.io/jusso-dev/ninelives:1.1.0`), while primary development remains on Entire (`entire://aws-ap-southeast-2.entire.io/et/jusso-dev/ninelives`). You no longer need an Entire CLI or account to install or upgrade NineLives.
+- **The published development SAML IdP certificate is refused in Production.** NineLives now refuses to start in Production if `Saml2__IdpSigningCertificatesPem` contains the `kristophjunge/test-saml-idp` certificate from `docker-compose.dev.yml`, whose private key is public.
+- **Burned, failed and terminated chambers wipe their stored session URL from SQLite,** so Kasm session bearer tokens never remain in the database or in backups after destruction.
+- **Immediate chamber cleanup on startup.** After a crash or restart, `ChamberReaperService` now sweeps immediately on startup (instead of waiting 30 seconds) to finish destroying `Terminating` or expired chambers.
 - **Read the pages on [architecture](docs-site/architecture/overview.md) and [threats](docs-site/architecture/threat-model.md) again.** They promised more than NineLives does with Kasm: Squid does not see the links that NineLives opens, and nothing limits what a Kasm session can reach until you close your network to its server.
 - **Behind a gateway or load balancer, set `TRUSTED_PROXY`** to its network. The ledger had its address for everybody.
 - **Look at your licence of Kasm.** Its Community Edition is for tests, non-profit organisations and non-commercial use. Earlier versions of this documentation recommended it for daily work without saying so. See [what it costs](docs-site/getting-started/quickstart.md#what-it-costs).

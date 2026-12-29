@@ -664,13 +664,17 @@ public sealed record InvestigationCase(
         Existing = Existing
     };
 
-    /// <summary>Adds a chamber, or replaces the earlier copy of the same chamber.</summary>
-    public InvestigationCase WithChamber(DetonationChamber chamber) => this with
+    /// <summary>Adds a chamber, or replaces the earlier copy of the same chamber (never duplicating live session URLs into the case record).</summary>
+    public InvestigationCase WithChamber(DetonationChamber chamber)
     {
-        Chambers = Chambers.Any(c => c.ChamberId == chamber.ChamberId)
-            ? Chambers.Select(c => c.ChamberId == chamber.ChamberId ? chamber : c).ToList()
-            : [.. Chambers, chamber]
-    };
+        var safe = chamber.WithoutAccessUrl();
+        return this with
+        {
+            Chambers = Chambers.Any(c => c.ChamberId == safe.ChamberId)
+                ? Chambers.Select(c => c.ChamberId == safe.ChamberId ? safe : c).ToList()
+                : [.. Chambers, safe]
+        };
+    }
 }
 
 /// <param name="Name">What the report says about its sender.</param>

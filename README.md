@@ -66,9 +66,9 @@ The console works with a keyboard and a screen reader (checked against WCAG 2.2 
 
 ## Status and help
 
-There is no released version yet. `main` is tested on every change, and what changed for you is in the [changelog](./CHANGELOG.md). It is a project of one person, without commercial support. Ask questions and report problems as [issues](https://github.com/jusso-dev/ninelives/issues), and vulnerabilities as [SECURITY.md](./SECURITY.md) says.
+Releases, source archives and attested container images (`ghcr.io/jusso-dev/ninelives`) are published on [GitHub](https://github.com/jusso-dev/ninelives/releases), and what changed for you is in the [changelog](./CHANGELOG.md). It is a project of one person, without commercial support. Ask questions and report problems as [issues](https://github.com/jusso-dev/ninelives/issues), and vulnerabilities as [SECURITY.md](./SECURITY.md) says.
 
-**Try the parts that you need in your own tenant before you rely on them.** So far, they were tested like this:
+**Try the parts that you need in your own tenant before you rely on them.** See [Verification evidence](./docs-site/getting-started/evidence.md) for the exact commit, end-to-end test results, and what remains untested. So far, they were tested like this:
 
 | Part | Tested with |
 | :--- | :--- |
@@ -86,15 +86,14 @@ There is no released version yet. `main` is tested on every change, and what cha
 
 ## Where the code is
 
-The source is at [Entire](https://entire.com/et/jusso-dev/ninelives) since 28 December 2026. Everybody who is signed in there can read it. The [repository on GitHub](https://github.com/jusso-dev/ninelives) has the state of that day and gets no more changes. The documentation on the web and the advisories for [security reports](./SECURITY.md) are still there.
+Primary development is hosted on [Entire](https://entire.com/et/jusso-dev/ninelives). Releases, documentation, container images (`ghcr.io/jusso-dev/ninelives`), and security advisories are published on [GitHub](https://github.com/jusso-dev/ninelives) so teams can install NineLives without an Entire account.
 
 ## Quickstart
 
 ### Option 1: Docker Compose (Local Development + Built-In SAML 2.0 Test IdP)
 
 ```bash
-# Needs the Entire CLI (https://docs.entire.com) and an account: entire login
-entire repo clone et/jusso-dev/ninelives
+git clone https://github.com/jusso-dev/ninelives.git
 cd ninelives
 
 # Copy environment template (never commit .env!)
@@ -112,7 +111,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 ```bash
 cp .env.example .env
-# 1. Set SECURITY_SESSION_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
+# 1. Pin NINELIVES_VERSION=1.1.0 and set SECURITY_SESSION_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 # 2. Configure NINELIVES_DOMAIN, SAML2_* (Entra ID), SENTINEL_*, and the API of Kasm:
 #    KASM_ENABLED=true
 #    KASM_BASE_URL=https://kasm.example.com
@@ -121,7 +120,8 @@ cp .env.example .env
 #    KASM_API_KEY_SECRET=...
 #    CADDY_TLS_DIRECTIVE=        (empty: a certificate from Let's Encrypt instead of one that Caddy signs itself)
 # Upgrading an older stack? Remove its Docker socket proxy first: docker rm -f ninelives-docker-proxy
-docker compose up -d --build
+docker compose pull && docker compose up -d --no-build
+# On Arm (AWS Graviton, Apple Silicon) or to build from source instead: docker compose up -d --build
 ```
 
 The [quickstart](./docs-site/getting-started/quickstart.md) has the settings for the first start, the permissions of the API key, and how to [run Kasm on the same host](./docs-site/getting-started/quickstart.md#kasm-on-the-same-host) for a trial.

@@ -1,7 +1,7 @@
 # Settings
 
 ::: warning Production startup checks
-With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses to start when the session key is missing, when a credential that grants access to NineLives (session key, API key, webhook secret) still holds a published template value, or when `EnableDevBootstrapAuth` is `true`. Risky but valid settings, such as an elevated `DefaultRole` for unmapped users, are logged as warnings.
+With `ASPNETCORE_ENVIRONMENT=Production`, NineLives logs the reason and refuses to start when the session key is missing or uses the development value, when a credential that grants access to NineLives (session key, API key, webhook secret, metrics token, block-list token) still holds a published template value, when `Saml2__IdpSigningCertificatesPem` uses the published development test IdP certificate, or when `EnableDevBootstrapAuth` is `true`. Risky but valid settings, such as an elevated `DefaultRole` for unmapped users, are logged as warnings.
 :::
 
 NineLives binds strongly typed configuration sections defined in `NineLivesOptions.cs` using standard ASP.NET Core double-underscore (`Section__Key`) environment variables or `appsettings.json`.
@@ -46,7 +46,7 @@ services:
 | `IdpEntityId` | `""` | Identity Provider Entity ID (e.g., `https://sts.windows.net/<TENANT-GUID>/`). |
 | `IdpSsoUrl` | `""` | Identity Provider SSO Redirect URL. |
 | `IdpSloUrl` | `""` | Where the identity provider signs people out. When it is set, the console offers after **Sign Out** to end that session, too. The requests are not signed, so leave it empty for a provider that insists on a signature. |
-| `IdpSigningCertificatesPem__0` *(list)* | `[]` | One or more pinned X.509 PEM/Base64 IdP signing certificates (supports zero-downtime cert rotation). |
+| `IdpSigningCertificatesPem__0` *(list)* | `[]` | One or more pinned X.509 PEM/Base64 IdP signing certificates (supports zero-downtime cert rotation). The published development test IdP certificate is refused in Production. |
 | `ClockSkewSeconds` | `120` | Allowed clock skew when validating `NotBefore` / `NotOnOrAfter`. |
 | `AuthnRequestTtlMinutes` | `10` | Expiry window for pending SP-initiated `InResponseTo` request IDs. |
 | `AllowIdpInitiated` | `false` | Keep `false` in production to enforce SP-initiated `InResponseTo` correlation. |

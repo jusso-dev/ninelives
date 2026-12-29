@@ -82,9 +82,9 @@ Each row names the link and the case, who has started the chamber and who has op
 
 ## End it
 
-**Burn Life** destroys the browser with its memory, cookies and downloads. For the chamber of a colleague, or one that is quarantined, it asks first, because nothing can be brought back.
+**Burn Life** destroys the browser with its memory, cookies and downloads, and wipes the stored session access URL from NineLives' database. For the chamber of a colleague, or one that is quarantined, it asks first, because nothing can be brought back.
 
-A chamber also ends by itself when its time is over. When somebody has deleted its session in Kasm, NineLives notices within a minute or so and gives the place to the next one. This needs the permission `Sessions View` for the API key of Kasm.
+A chamber also ends by itself when its time is over. After a crash or restart, NineLives sweeps immediately on startup (and every 30 seconds afterwards) to finish destroying any `Terminating`, expired, or interrupted chambers. When somebody has deleted its session in Kasm, NineLives notices within a minute or so and gives the place to the next one. This needs the permission `Sessions View` for the API key of Kasm.
 
 ## What stays
 

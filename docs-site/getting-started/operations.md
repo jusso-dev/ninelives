@@ -236,13 +236,9 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 
 ## Upgrade
 
-::: tip No release yet?
-As long as the list of [releases](https://github.com/jusso-dev/ninelives/releases) is empty, build from source: note the commit that you run (**System** in the console shows it), take a backup, then `git pull` and `docker compose up -d --build`. To go back, check out the commit that you noted, run `docker compose build`, and [restore the backup](#restore).
-:::
+These steps upgrade from one published release to another, for example to `1.1.0`.
 
-These steps use a published release, for example `1.1.0`.
-
-1. Read the release notes and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a backup.
+1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
 2. Check out the files of the release, `git fetch --tags && git checkout v1.1.0`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.1.0`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
@@ -251,9 +247,23 @@ gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.0 --repo jusso-dev/n
 docker compose pull ninelives-api
 docker compose up -d --no-build
 curl -fsS https://soar.example.com/healthz
+curl -fsS https://soar.example.com/readyz
 ```
 
-The database is updated when the new version starts. To go back, check out the previous version, set it in `.env`, and [restore the backup](#restore) from step 1. Its last command starts the version that is in `.env` then. Published images are `linux/amd64`; on other platforms, build with `docker compose up -d --build`.
+The database is updated automatically when the new version starts. Published images are `linux/amd64`; on Arm or other platforms, build with `docker compose up -d --build`.
+
+### Rollback
+
+1. Check out the previous release tag (`git checkout v<previous>`) and set `NINELIVES_VERSION=<previous>` in `.env`.
+2. Stop NineLives and [restore the backup](#restore) you took before the upgrade:
+
+```bash
+docker compose stop ninelives-api
+docker compose run --rm -T --no-deps ninelives-api --restore - < /srv/backups/ninelives-YYYYMMDD.db &&
+  docker compose up -d --no-build
+```
+
+3. Confirm `/healthz` and `/readyz` return `200`, and verify on **System** that the previous version is running and connections are healthy.
 
 ## Secrets from Azure Key Vault
 
@@ -309,6 +319,17 @@ services:
 **To change a key without an interruption,** add the new one with the same name and the next number. Both work then. Change the tool, look in the ledger whether anything is refused as `auth.api_key.rejected`, and take the old one out.
 
 **Give a key only what its tool needs.** A tool that only reads, such as a SIEM or a dashboard, needs [`SocViewer`](/roles/soc-viewer). `Permissions` takes away from the role everything that it does not name: a mail gateway with only `artifacts:analyze` can send emails and gets the answer, but whoever steals its key can read no case. Without `Permissions`, the key has all [permissions of its role](/roles/). **System** warns about a name that does not exist.
+
+## Troubleshooting
+
+| Symptom | Where to look | What to fix |
+| :--- | :--- | :--- |
+| **`ninelives-api` exits with code 1 at start** | `docker logs ninelives-api` | Look for `Refusing to start with an unsafe production configuration`. Common causes: missing or wrong-length `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`, a `REPLACE_WITH_` placeholder in an access secret, `Security__EnableDevBootstrapAuth=true`, or the published development SAML IdP certificate in `SAML2_IDP_SIGNING_CERT_PEM`. |
+| **SAML sign-in returns `401` or `403`** | `docker logs ninelives-api` and **Audit ledger** (`saml.*`) | Verify `NINELIVES_DOMAIN` matches the Entra ID Reply URL (`https://<domain>/saml/acs`), the user has an assigned `NineLives.*` app role or mapped group (with `SAML2_REQUIRE_MAPPED_ROLE=true`), and `SAML2_IDP_SIGNING_CERT_PEM` matches the active Entra signing certificate. |
+| **Chambers fail to launch** | **System** → **Check Connections** and `docker logs ninelives-api` | `UntrustedRoot` means Kasm's certificate is not mounted into `SSL_CERT_DIR`; `RemoteCertificateNameMismatch` means `KASM_BASE_URL` does not match the certificate's SAN/CN. Missing `Images View` or `Sessions View` permissions on the Kasm API key are reported directly by **Check Connections**. |
+| **A chamber stays `Terminating`** | **Chambers** and `ninelives_terminating_chambers` | Kasm or Docker did not confirm destruction (for example during an outage). New access from NineLives is already blocked; NineLives retries automatically on startup and every 30 seconds until destruction is confirmed. |
+| **Cyberbro, Sentinel, Defender or Teams failing** | **System** → **Check Connections** and `ninelives_connection_failing` | Check expired Entra client secrets (`SENTINEL_CLIENT_SECRET`), firewall egress on port 443, or whether `cyberbro` is running (`docker compose ps`). NineLives continues triaging emails and links while Cyberbro is down, marking affected cases `Unknown` instead of `Benign`. |
+| **Restoring a backup fails** | stderr of `--restore` | Stop `ninelives-api` first (`docker compose stop ninelives-api`). NineLives refuses to overwrite a live database or restore a file with a broken audit chain. |
 
 ## The disk is full
 

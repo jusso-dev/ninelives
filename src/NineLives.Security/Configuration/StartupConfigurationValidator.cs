@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
 using NineLives.Security.Saml;
@@ -24,6 +25,10 @@ public static class StartupConfigurationValidator
     // Published in docker-compose.dev.yml, so it protects nothing outside local development.
     private const string PublishedDevelopmentSessionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
+    // SHA-256 thumbprint of the certificate in docker-compose.dev.yml (kristophjunge/test-saml-idp); its private key is public on Docker Hub.
+    private const string PublishedDevelopmentIdpCertSha256 =
+        "DB1C43AEB9D612B3441CD45D1368C6C96787F9F750E977412185F456015A43A5";
+
     public static ConfigurationFindings Validate(
         NineLivesSecurityOptions security,
         Saml2Options saml,
@@ -36,7 +41,7 @@ public static class StartupConfigurationValidator
         var warnings = new List<string>();
 
         ValidateSecurity(security, errors, warnings);
-        ValidateSaml(saml, security, warnings);
+        ValidateSaml(saml, security, errors, warnings);
 
         CheckSharedSecret("Sentinel:WebhookHmacSecret", sentinel.WebhookHmacSecret, errors, warnings);
         if (!sentinel.RequireWebhookTimestamp && !string.IsNullOrWhiteSpace(sentinel.WebhookHmacSecret))
@@ -143,6 +148,7 @@ public static class StartupConfigurationValidator
     private static void ValidateSaml(
         Saml2Options saml,
         NineLivesSecurityOptions security,
+        List<string> errors,
         List<string> warnings)
     {
         if (!saml.Enabled)
@@ -156,6 +162,10 @@ public static class StartupConfigurationValidator
         }
 
         var certificates = saml.IdpSigningCertificatesPem.Where(pem => !string.IsNullOrWhiteSpace(pem)).ToList();
+        if (certificates.Any(IsPublishedDevelopmentIdpCert))
+        {
+            errors.Add("Saml2:IdpSigningCertificatesPem holds the published development test IdP certificate, whose private key is public, so anyone can forge a sign-in.");
+        }
         if (string.IsNullOrWhiteSpace(saml.IdpSsoUrl) || saml.IdpSsoUrl.Contains(TemplateTenant, StringComparison.Ordinal) || certificates.Count == 0 || certificates.All(IsPlaceholder))
         {
             warnings.Add("Saml2:IdpSsoUrl or Saml2:IdpSigningCertificatesPem is not set, so SAML sign-in will be rejected.");
@@ -223,4 +233,20 @@ public static class StartupConfigurationValidator
     private static bool IsUnset(string? value) => string.IsNullOrWhiteSpace(value) || IsPlaceholder(value) || (Guid.TryParse(value, out var id) && id == Guid.Empty);
 
     private static bool IsPlaceholder(string value) => value.Contains(PlaceholderMarker, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPublishedDevelopmentIdpCert(string pem)
+    {
+        try
+        {
+            using var certificate = IdpCertificates.Read(pem);
+            return string.Equals(
+                certificate.GetCertHashString(HashAlgorithmName.SHA256),
+                PublishedDevelopmentIdpCertSha256,
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (IdpCertificates.IsUnreadable(ex))
+        {
+            return false;
+        }
+    }
 }

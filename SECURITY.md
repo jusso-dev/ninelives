@@ -39,7 +39,7 @@ The project reviews itself. 38 problems were found and handled so far, and the [
 
 ## Where the parts come from
 
-- **The image** is built from this repository by GitHub Actions, on a tag. `gh attestation verify oci://ghcr.io/jusso-dev/ninelives:VERSION --repo jusso-dev/ninelives` proves that. There is no release yet: until then you build it yourself, and **System** in the console shows the commit.
+- **The image** is built from this repository by GitHub Actions on each release tag (`ghcr.io/jusso-dev/ninelives:<version>`). `gh attestation verify oci://ghcr.io/jusso-dev/ninelives:VERSION --repo jusso-dev/ninelives` proves its provenance, and **System** in the console shows the running version and commit.
 - **The list of parts (SBOM)** is attached to each published image: `docker buildx imagetools inspect ghcr.io/jusso-dev/ninelives:VERSION --format '{{ json .SBOM.SPDX }}'`.
 - **Known vulnerabilities** in the packages are looked for every week ([workflow](./.github/workflows/security-audit.yml)), and Dependabot proposes updates. The actions and the images of the other services are pinned to a commit or digest. The base images of NineLives follow their tag, so that each build has the newest fixes.
 - **The program** has no shell and cannot change itself. `scripts/smoke-container.sh` checks that for each image.

@@ -7,8 +7,7 @@ NineLives supports three streamlined ways to run: **Local Development with Built
 Run the full control plane locally alongside a pre-configured `kristophjunge/test-saml-idp` identity provider and local dev bootstrap authentication:
 
 ```bash
-# Needs the Entire CLI (https://docs.entire.com) and an account: entire login
-entire repo clone et/jusso-dev/ninelives
+git clone https://github.com/jusso-dev/ninelives.git
 cd ninelives
 
 # Copy environment template (never commit .env!)
@@ -70,7 +69,20 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 
 ### In this order
 
-1. **Settings.** Copy the template, and keep it readable for you alone:
+1. **Download the release.** No Entire account is required; releases and container images are published on GitHub:
+
+   ```bash
+   git clone --branch v1.1.0 --depth 1 https://github.com/jusso-dev/ninelives.git
+   cd ninelives
+   ```
+
+   Optionally verify the published container image before pulling it:
+
+   ```bash
+   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.0 --repo jusso-dev/ninelives
+   ```
+
+2. **Settings.** Copy the template, and keep it readable for you alone:
 
    ```bash
    cp .env.example .env && chmod 600 .env
@@ -80,6 +92,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    These are enough for the first start. Everything else in the template can wait:
 
    ```dotenv
+   NINELIVES_VERSION=1.1.0
    SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<the output of the command above>
    # The name of the server. The addresses for the sign-in follow from it.
    NINELIVES_DOMAIN=soar.example.com
@@ -89,15 +102,23 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    DEFENDER_PROTECTED_DOMAIN=example.com
    ```
 
-2. **Start it** with `docker compose up -d --build`, and look at what it says about its settings:
+3. **Start it.** On x86-64 Linux, pull the published image and start the stack:
+
+   ```bash
+   docker compose pull && docker compose up -d --no-build
+   ```
+
+   On Arm (or when building from source), build the image locally instead: `docker compose up -d --build`.
+
+   Then look at what NineLives says about its settings:
 
    ```bash
    docker logs ninelives-api 2>&1 | grep "Configuration warning"
    ```
 
-   It warns that nobody can sign in yet.
+   It warns that nobody can sign in yet. NineLives refuses to start in Production if the session key, API key, webhook secret, metrics/block-list token holds a `REPLACE_WITH_` placeholder, if `EnableDevBootstrapAuth=true`, or if `SAML2_IDP_SIGNING_CERT_PEM` uses the published development test IdP certificate.
 
-3. **Sign-in.** Follow [the guide for Entra ID](/integrations/saml-entra-id#_3-configuring-microsoft-entra-id). It uploads the metadata of your running server, gives your team their roles, and ends with these lines for `.env`:
+4. **Sign-in.** Follow [the guide for Entra ID](/integrations/saml-entra-id#_3-configuring-microsoft-entra-id). It uploads the metadata of your running server, gives your team their roles, and ends with these lines for `.env`:
 
    ```dotenv
    SAML2_IDP_ENTITY_ID=https://sts.windows.net/<tenant-id>/
@@ -108,7 +129,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 
    Whoever has the app role `NineLives.PlatformAdmin` is an administrator. There is no first account and no password.
 
-4. **Detonation.** Create [an API key for Kasm](#an-api-key-for-kasm):
+5. **Detonation.** Create [an API key for Kasm](#an-api-key-for-kasm):
 
    ```dotenv
    KASM_BASE_URL=https://kasm.example.com
@@ -117,11 +138,11 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    KASM_API_KEY_SECRET=<secret>
    ```
 
-5. **Apply** the settings with `docker compose up -d`. It starts only what has changed. Sign in, open **System**, and choose **Check Connections**. Then launch a chamber.
+6. **Apply** the settings with `docker compose up -d --no-build` (or `docker compose up -d` if built locally). It starts only what has changed. Sign in, open **System**, and choose **Check Connections**. Then launch a chamber.
 
-6. **Connect** [Sentinel](/integrations/sentinel-soar), [Defender](/integrations/defender) and [threat intelligence](/actions/live-threat-intel) as you need them.
+7. **Connect** [Sentinel](/integrations/sentinel-soar), [Defender](/integrations/defender) and [threat intelligence](/actions/live-threat-intel) as you need them.
 
-7. **Before you give it to your team,** work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
+8. **Before you give it to your team,** work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
 
 ### A certificate of your own
 

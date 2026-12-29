@@ -573,6 +573,72 @@ public sealed class ChamberLifecycleTests
         Assert.Equal([waiting.ContainerId], kasm.Live);
     }
 
+    [Fact]
+    public async Task BurnedAndTerminatedChambers_DoNotKeepAccessUrlsInStore()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm();
+        using var service = Kasm(store, kasm);
+
+        var burned = await Launch(service, Alice);
+        Assert.Contains("/#/connect/kasm/", burned.AccessUrl);
+        var linkedCase = new InvestigationCase(
+            burned.CaseId, "Case", "Manual", null, null, null, null, null,
+            "Medium", CaseStatus.Open, "alice@corp.local",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 0, ThreatVerdict.Unknown,
+            string.Empty, [], [], [], null, []).WithChamber(burned);
+        Assert.Equal(string.Empty, Assert.Single(linkedCase.Chambers).AccessUrl);
+
+        await service.BurnChamberAsync(burned.ChamberId, "done", Alice);
+        Assert.Equal(string.Empty, (await store.GetChamberAsync(burned.ChamberId))!.AccessUrl);
+
+        var terminating = await Launch(service, Alice);
+        Assert.Contains("/#/connect/kasm/", terminating.AccessUrl);
+        kasm.DestroyAnswer = () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        await Assert.ThrowsAsync<UpstreamServiceException>(() => service.BurnChamberAsync(terminating.ChamberId, "outage", Alice));
+        var storedTerminating = (await store.GetChamberAsync(terminating.ChamberId))!;
+        Assert.Equal(ChamberStatus.Terminating, storedTerminating.Status);
+        Assert.Equal(string.Empty, storedTerminating.AccessUrl);
+        kasm.DestroyAnswer = null;
+
+        var terminated = await Launch(service, Alice);
+        Assert.Contains("/#/connect/kasm/", terminated.AccessUrl);
+        await service.QuarantineChamberAsync(terminated.ChamberId, "cut off", Admin, terminateUpstreamSession: true);
+        Assert.Equal(string.Empty, (await store.GetChamberAsync(terminated.ChamberId))!.AccessUrl);
+    }
+
+    [Fact]
+    public async Task ChamberReaperService_SweepsImmediatelyOnStartup()
+    {
+        await using var store = await StoreAsync();
+        var kasm = new FakeKasm();
+        using var orchestrator = Kasm(store, kasm);
+        var chamber = await Launch(orchestrator, Alice);
+        await store.SaveChamberAsync(chamber with { Status = ChamberStatus.Terminating, BurnReason = "crash recovery" });
+
+        using var reaper = new ChamberReaperService(orchestrator, NullLogger<ChamberReaperService>.Instance);
+        await reaper.StartAsync(CancellationToken.None);
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        DetonationChamber? updated = null;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            updated = await store.GetChamberAsync(chamber.ChamberId);
+            if (updated?.Status == ChamberStatus.Burned)
+            {
+                break;
+            }
+
+            await Task.Delay(25);
+        }
+
+        await reaper.StopAsync(CancellationToken.None);
+
+        Assert.Equal(ChamberStatus.Burned, updated?.Status);
+        Assert.Equal(string.Empty, updated?.AccessUrl);
+        Assert.Empty(kasm.Live);
+    }
+
     private static async Task<HttpClient> SignInAsync(Factory factory, string role)
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
@@ -643,6 +709,7 @@ public sealed class ChamberLifecycleTests
         public TimeSpan RequestDelay { get; init; }
         public Func<HttpResponseMessage>? RequestAnswer { get; init; }
         public Func<HttpResponseMessage>? ListAnswer { get; init; }
+        public Func<HttpResponseMessage>? DestroyAnswer { get; set; }
 
         public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -688,6 +755,11 @@ public sealed class ChamberLifecycleTests
                     return Json($$"""{"operational_status":"{{Status}}","kasm_url":"/#/connect/kasm/{{Session()}}/u/token-{{call}}"}""", StatusCode);
                 case "destroy_kasm":
                     await HangAsync(ct);
+                    if (DestroyAnswer is { } destroyAnswer)
+                    {
+                        return destroyAnswer();
+                    }
+
                     lock (Live)
                     {
                         Live.Remove(Session());

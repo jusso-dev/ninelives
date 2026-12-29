@@ -359,7 +359,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             else
             {
                 reason = isGone ? reason : $"{reason} {HowToFind(chamber)}";
-                await SaveAsync(chamber with { Status = ChamberStatus.Failed, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = reason }).ConfigureAwait(false);
+                await SaveAsync(chamber with { Status = ChamberStatus.Failed, AccessUrl = string.Empty, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = reason }).ConfigureAwait(false);
             }
 
             await store.UpdateCaseAsync(chamber.CaseId, c => c.WithActivity(actor.Name, ChamberCaseLink.NotStarted, reason), CancellationToken.None).ConfigureAwait(false);
@@ -468,7 +468,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             if (!isRetry)
             {
                 // First, because others could still open the chamber while the product takes its time
-                chamber = chamber with { Status = ChamberStatus.Terminating, BurnReason = effectiveReason, BurnedBy = actor.Name };
+                chamber = chamber with { Status = ChamberStatus.Terminating, AccessUrl = string.Empty, BurnReason = effectiveReason, BurnedBy = actor.Name };
                 await SaveAsync(chamber).ConfigureAwait(false);
                 if (_starting.TryGetValue(chamberId, out var launch))
                 {
@@ -479,7 +479,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             if (chamber.ContainerId.Length == 0)
             {
                 // NineLives stopped before the product had answered
-                var lost = chamber with { Status = ChamberStatus.Failed, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = $"The launch was interrupted before {Product} answered. {HowToFind(chamber)}" };
+                var lost = chamber with { Status = ChamberStatus.Failed, AccessUrl = string.Empty, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = $"The launch was interrupted before {Product} answered. {HowToFind(chamber)}" };
                 await SaveAsync(lost).ConfigureAwait(false);
                 await AuditAsync(actor, "chamber.burn", lost, "Failed", new() { ["reason"] = lost.BurnReason, ["launchedBy"] = lost.CreatedBy, ["requestedBy"] = lost.BurnedBy ?? actor.Name }).ConfigureAwait(false);
                 return lost;
@@ -492,7 +492,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             }
         }
 
-        var burned = chamber with { Status = ChamberStatus.Burned, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = effectiveReason, BurnedBy = chamber.BurnedBy ?? actor.Name };
+        var burned = chamber with { Status = ChamberStatus.Burned, AccessUrl = string.Empty, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = effectiveReason, BurnedBy = chamber.BurnedBy ?? actor.Name };
         await store.SaveChamberAsync(burned, CancellationToken.None).ConfigureAwait(false);
         // The reaper finishes what the product did not confirm when a person asked for it
         await NoteAsync(burned, burned.BurnedBy is { } by && !by.StartsWith(AuditActor.SystemPrefix, StringComparison.Ordinal) ? by : null, "Burned", reason: null).ConfigureAwait(false);
@@ -520,7 +520,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     /// </summary>
     private async Task KeepEndingAsync(DetonationChamber chamber, string reason, AuditActor actor, bool isRetry)
     {
-        await SaveAsync(chamber with { Status = ChamberStatus.Terminating, BurnReason = reason }).ConfigureAwait(false);
+        await SaveAsync(chamber with { Status = ChamberStatus.Terminating, AccessUrl = string.Empty, BurnReason = reason }).ConfigureAwait(false);
 
         // The reaper retries every 30 seconds; one ledger entry per failed burn is enough.
         if (!isRetry || !actor.IsSystem)
@@ -597,7 +597,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
         // It is no news that the reaper could not confirm a hold again, or that one was confirmed whose entry was just written
         var isKnown = warning is not null ? actor.IsSystem : isNew && !terminateUpstreamSession && !isSimulated;
-        held = held with { UpstreamTerminated = isTerminated, QuarantineWarning = warning };
+        held = held with { UpstreamTerminated = isTerminated, QuarantineWarning = warning, AccessUrl = isTerminated ? string.Empty : held.AccessUrl };
         if (isTerminated)
         {
             // Nothing is left that would be worth keeping, and others wait for its place

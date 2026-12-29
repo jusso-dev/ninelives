@@ -47,7 +47,7 @@ FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled AS final
 
 LABEL org.opencontainers.image.title="NineLives Cyber SOAR" \
       org.opencontainers.image.description="Triage and browser isolation for security teams that work with Microsoft Sentinel and Defender" \
-      org.opencontainers.image.source="https://entire.com/et/jusso-dev/ninelives" \
+      org.opencontainers.image.source="https://github.com/jusso-dev/ninelives" \
       org.opencontainers.image.licenses="MIT"
 
 # Owned by root, so that the program cannot change itself. WORKDIR would create the folder for the user of the base image.

@@ -73,7 +73,8 @@ export default defineConfig({
           { text: 'What NineLives does', link: '/getting-started/overview' },
           { text: 'Install it', link: '/getting-started/quickstart' },
           { text: 'Sign-in and sessions', link: '/getting-started/authentication' },
-          { text: 'Operate it', link: '/getting-started/operations' }
+          { text: 'Operate it', link: '/getting-started/operations' },
+          { text: 'Verification evidence', link: '/getting-started/evidence' }
         ]
       },
       {
@@ -135,7 +136,7 @@ export default defineConfig({
       }
     ],
 
-    socialLinks: [{ icon: 'git', link: 'https://entire.com/et/jusso-dev/ninelives', ariaLabel: 'Source code' }],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/jusso-dev/ninelives', ariaLabel: 'GitHub releases and source' }],
 
     search: {
       provider: 'local',

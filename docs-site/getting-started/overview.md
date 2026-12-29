@@ -18,15 +18,25 @@ Everything that somebody does is in the [audit ledger](/actions/audit-and-compli
 - **It does not replace Sentinel or Defender.** It takes work from them and gives results back.
 - **It runs once.** There is one server with one database, and no cluster. See [operations](/getting-started/operations).
 
+## Known limits
+
+- **Static file analysis only:** NineLives reads emails, documents, archives, scripts and QR codes in memory and never executes files. Unknown file types, unreadable or password-protected content without a known password, and binaries without matching rules are marked **Unknown** rather than Benign.
+- **Single-node deployment:** One API process owns the SQLite database, session revocation cache and webhook replay cache. Running multiple API replicas against a shared database or network filesystem (NFS/SMB/Azure Files) is unsupported.
+- **Kasm egress isolation:** NineLives validates URLs before launching a chamber, but once a browser is running in Kasm, egress isolation depends on your firewall rules around the Kasm host.
+- **External threat intelligence:** Cyberbro has no built-in authentication and must remain on the internal Docker network. Free API keys for upstream providers (such as VirusTotal) are generally limited to non-commercial use.
+- **Commercial Kasm licensing:** Kasm Workspaces Community Edition is free for evaluation and non-commercial use; commercial SOC operations require a paid Kasm licence (everything except browser chambers works without Kasm).
+
 ## How good are the verdicts?
 
-Nobody can tell for your mail before you have used it. This was measured on 27 December 2026:
+Nobody can tell for your mail before you have used it. Measured against automated test corpora:
 
 | Checked | Result |
 | :--- | :--- |
-| 45 ordinary emails that were written like real ones: newsletters, orders, invitations, sign-in alerts and scans. Their links counted as harmless. | None was called Suspicious or Malicious. 40 were Benign and 5 Unknown, for example a scan without readable text. |
-| 1,343 PDF files and web pages that come with ordinary software | 1 was called Suspicious. 1,315 were Benign and 27 Unknown. |
-| Real phishing | **Not measured.** The rules were tested with samples made for them, so it is not known how much is missed. |
+| 191 ordinary business texts (plain-text emails, HTML emails and Word documents) covering newsletters, invoices, IT notices, Adobe Sign, bank details and security tips | No false Malicious or Suspicious verdicts; 2 emails remain Unknown because they instruct the reader to run a terminal command. |
+| 1,343 PDF files and web pages that come with ordinary software | 1 was called Suspicious, 1,315 Benign and 27 Unknown. |
+| Real phishing | **Not measured.** The rules were tested with synthetic samples made for them, so real-world miss rates are unknown. |
+
+See [Verification evidence](/getting-started/evidence) for the full list of what was tested end-to-end and what remains untested.
 
 **Benign means that everything was read and nothing was found.** It is not a promise. **Unknown** is no failure either: the case says what could not be read or opened, so that somebody can look at just that.
 
