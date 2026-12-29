@@ -208,14 +208,6 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("Unauthorized", SayWhoIsMissing(http)));
             }
 
-            string? nekoFirewallWarning = null;
-            if (principal.HasPermission(NineLivesPermissions.ChambersLaunch) &&
-                firewallChecker.IsApplicable &&
-                !nekoOptions.Value.AllowUnverifiedFirewall)
-            {
-                nekoFirewallWarning = warnings.GetCheckState(StartupWarnings.NekoFirewallKey).Warning;
-            }
-
             var response = new RbacMeResponse(
                 Subject: principal.Subject,
                 Email: principal.Email,
@@ -223,7 +215,7 @@ public static partial class NineLivesEndpoints
                 AuthMethod: principal.AuthMethod,
                 Roles: principal.Roles,
                 Permissions: principal.Permissions,
-                NekoFirewallWarning: nekoFirewallWarning);
+                NekoFirewallWarning: NekoFirewallWarningFor(principal, warnings, firewallChecker, nekoOptions));
 
             return Results.Ok(response);
         });
@@ -454,6 +446,17 @@ public static partial class NineLivesEndpoints
         var store = http.RequestServices.GetRequiredService<IAuditAndCaseStore>();
         http.Response.OnCompleted(() => AuditOpenEndpointAsync(http, store, action, authMethod, "Permission", permission, reason));
     }
+
+    private static string? NekoFirewallWarningFor(
+        AuthenticatedPrincipal principal,
+        StartupWarnings warnings,
+        NekoFirewallChecker firewallChecker,
+        IOptions<NekoOptions> nekoOptions) =>
+        principal.HasPermission(NineLivesPermissions.ChambersLaunch) &&
+        firewallChecker.IsApplicable &&
+        !nekoOptions.Value.AllowUnverifiedFirewall
+            ? warnings.GetCheckState(StartupWarnings.NekoFirewallKey).Warning
+            : null;
 
     /// <summary>Reasons are stored in the ledger forever, so they are limited to a readable length.</summary>
     private static string NormalizeReason(string? reason, string fallback)

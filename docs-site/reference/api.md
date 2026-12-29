@@ -29,7 +29,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `CaseInUse` | `409` | Undo what the message names, then delete the case. |
 | `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
 | `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |
-| `SandboxNotIsolated` | `503` | Legacy Neko host firewall rules (`INPUT` / `DOCKER-USER`) are missing or unverifiable. Apply the rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user) and retry; NineLives re-probes automatically. |
+| `SandboxNotIsolated` | `503` | Legacy Neko host firewall rules (`INPUT` / `DOCKER-USER`) are missing or could not be verified (including when the Docker API proxy is unreachable). Check Docker proxy connectivity and apply the rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user), then retry; NineLives re-probes automatically. |
 | `DefenderNotConfigured`, `EmailRemovalNotConfigured`, `SamlNotConfigured` | `503` | Ask the operator. The function is switched off or not set up. Without `Retry-After`, do not repeat a `503`. |
 | `UpstreamUnavailable`, `ThreatIntelUnavailable` | `502` | Repeat it later. |
 | `StorageUnavailable` | `503` | Nothing was saved. Tell the operator that the [disk is full](/getting-started/operations#the-disk-is-full) or broken. |
@@ -52,7 +52,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `GET /saml/login` *(alias `/api/auth/saml/login`)* | Public | `302 Found`, `503` | Generates SP-initiated `AuthnRequest` (optional safe relative `?relayState=/`), logs `saml.authn_request.issued`, and redirects to `Saml2:IdpSsoUrl`. |
 | `POST /saml/acs` *(alias `/api/auth/saml/acs`)* | SAML Assertion (`application/x-www-form-urlencoded`) | `302 Found`, `400`, `401` | Verifies XMLDSig against pinned IdP certs, prevents XXE/XSW/replay, enforces `RequireMappedRole`, issues AES-256-GCM `__Host-ninelives_session` cookie, and redirects. |
 | `GET`/`POST /saml/slo` *(alias `/api/auth/saml/slo`)* | Any | `302 Found` | Ends the session of the browser, and with a `SAMLRequest` of the identity provider also the sessions that it names by their `SessionIndex`. Logs `saml.slo.completed` for each, and redirects to `/`, or to `Saml2:IdpSloUrl` with a `SAMLResponse`. |
-| `GET /api/v1/auth/status` | Public / Session | `200 OK` | Returns SAML SP config, `authenticated` state, active `principal`, `devBootstrapEnabled`, and resolved `permissions`. |
+| `GET /api/v1/auth/status` | Public / Session | `200 OK` | Returns SAML SP config, `authenticated` state, active `principal`, `devBootstrapEnabled`, resolved `permissions`, and (when authenticated with `chambers:launch` and legacy Neko firewall rules are missing/unverifiable) `nekoFirewallWarning`. |
 | `POST /api/v1/auth/dev-login` | Dev Only (`EnableDevBootstrapAuth=true`) | `200 OK`, `400`, `403` | Local dev session bootstrap accepting `{ email, displayName?, roles? }`. Strictly `403 Forbidden` in production. |
 | `POST /api/v1/auth/logout` | Any | `200 OK`, `503` | Ends the session and appends an `auth.logout` audit entry. Returns `{ status, identityProviderLogoutUrl? }`. Open that address in the browser to sign out at the identity provider, too. Returns `503 StorageUnavailable` if the database cannot record the revocation (the session cookie is still cleared). |
 
@@ -60,7 +60,7 @@ Every endpoint is documented below along with its exact required permission, all
 
 | Method & Path | Required Permission | Allowed Roles | Responses | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET /api/v1/rbac/me` | Authenticated | All 5 roles | `200 OK`, `401` | Returns caller's `subject`, `email`, `displayName`, `authMethod`, `roles`, sorted `permissions`, and (when the caller has `chambers:launch` and legacy Neko firewall rules are missing/unverifiable) `nekoFirewallWarning`. |
+| `GET /api/v1/rbac/me` | Authenticated | All 5 roles | `200 OK`, `401` | Returns caller's `subject`, `email`, `displayName`, `authMethod`, `roles`, sorted `permissions`, and (when the caller has `chambers:launch` and legacy Neko firewall rules are missing/unverifiable) `nekoFirewallWarning` (also returned on `GET /api/v1/auth/status`). |
 | `GET /api/v1/rbac/matrix` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Returns `requireMappedRole`, `defaultRole`, `appRolePrefix`, all 5 `RbacRoleDefinition` objects, and active `groupToRoleMap`. |
 | `GET /api/v1/rbac/keys` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | The API keys, tokens and the signed webhook that can get in, as `[{ name, roles, limitedTo, lastUsedUtc }]`. `lastUsedUtc` is since the last start. No secrets. |
 | `GET /api/v1/sessions` | `admin:rbac_read` | `PlatformAdmin` | `200 OK`, `401`, `403` | Everybody whose session can still be used, as a list of `{ sessionId, person, displayName, roles, authMethod, sourceIp, signedInAtUtc, expiresAtUtc }`, newest first. |

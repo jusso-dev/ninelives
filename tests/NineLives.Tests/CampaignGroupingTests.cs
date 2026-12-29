@@ -591,13 +591,16 @@ public sealed class CampaignGroupingTests
         var evilIdn = await UploadReportAsync(analyst, MakeMail("Kim", "kim@contoso.example", "https://partner-site.example/go?to=evil.рф"));
         var evilTabScheme = await UploadReportAsync(analyst, MakeMail("Leo", "leo@contoso.example", "https://partner-site.example/go?to=java%09script%3Aalert(1)"));
         var evilTriple = await UploadReportAsync(analyst, MakeMail("Mia", "mia@contoso.example", "https://partner-site.example/go?next=%25252Fsteal"));
+        var evilTelScheme = await UploadReportAsync(analyst, MakeMail("Ned", "ned@contoso.example", "https://partner-site.example/go?to=tel%3A%2B12025550123"));
+        var evilSpacedScheme = await UploadReportAsync(analyst, MakeMail("Ora", "ora@contoso.example", "https://partner-site.example/go?to=%20javascript%3Aalert(1)"));
+        var evilPlusScheme = await UploadReportAsync(analyst, MakeMail("Pia", "pia@contoso.example", "https://partner-site.example/go?to=+tel%3A%2B12025550123"));
         var devTld = await UploadReportAsync(analyst, MakeMail("Dev Patel", "dev.patel@contoso.example", "https://partner-site.example/go?to=evil.dev"));
 
         Assert.NotNull(harmless1.CampaignKey);
         // Ordinary per-recipient tracking params still collapse into one campaign group
         Assert.Equal(harmless1.CampaignKey, harmless2.CampaignKey);
-        // Every open-redirect / fragment / path / padded / IP / IDN / control-char / triple-encoded / TLD-name variant MUST stay outside the harmless group
-        foreach (var smuggled in new[] { evilQuery, evilEncoded, evilDomain, evilFragment, evilRelPath, evilPadded, evilIpv4, evilIpv6, evilIdn, evilTabScheme, evilTriple, devTld })
+        // Every open-redirect / fragment / path / padded / IP / IDN / control-char / triple-encoded / unlisted-scheme / TLD-name variant MUST stay outside the harmless group
+        foreach (var smuggled in new[] { evilQuery, evilEncoded, evilDomain, evilFragment, evilRelPath, evilPadded, evilIpv4, evilIpv6, evilIdn, evilTabScheme, evilTriple, evilTelScheme, evilSpacedScheme, evilPlusScheme, devTld })
         {
             Assert.NotEqual(harmless1.CampaignKey, smuggled.CampaignKey);
         }
@@ -684,6 +687,21 @@ public sealed class CampaignGroupingTests
         Assert.Equal(itDesk.CampaignKey, sarah.CampaignKey);
         Assert.Equal(payrollMail.CampaignKey, sarahPayrollMail.CampaignKey);
         Assert.NotEqual(jane.CampaignKey, externalCase.CampaignKey);
+
+        // Display-name tokens MUST NEVER mutate URL destination hosts (Jane vs Bhanu linking to different domains stay distinct)
+        var janeHost = await UploadReportAsync(analyst, MakeGreetingReport("Jane Smith", "jsmith@contoso.example", "Hello,", " See https://jane-review.invalid/plan"));
+        var bhanuHost = await UploadReportAsync(analyst, MakeGreetingReport("Bhanu Patel", "bpatel@contoso.example", "Hello,", " See https://bhanu-review.invalid/plan"));
+        Assert.NotEqual(janeHost.CampaignKey, bhanuHost.CampaignKey);
+
+        // Common English word/name homonyms ("Will", "May") stay intact in body prose while still collapsing in greetings;
+        // generic role nouns ("Team") are not stripped even in greetings.
+        var willHomonym = await UploadReportAsync(analyst, MakeGreetingReport("Will Smith", "wsmith@contoso.example", "Hello Will,", " We will send an update tomorrow."));
+        var janeHomonym = await UploadReportAsync(analyst, MakeGreetingReport("Jane Doe", "jdoe@contoso.example", "Hello Jane,", " We will send an update tomorrow."));
+        Assert.Equal(willHomonym.CampaignKey, janeHomonym.CampaignKey);
+
+        var teamGreeting = await UploadReportAsync(analyst, MakeGreetingReport("IT Team", "itteam@contoso.example", "Hello Team,", string.Empty));
+        var sarahTeamGreeting = await UploadReportAsync(analyst, MakeGreetingReport("Sarah Lee", "sarah.lee@contoso.example", "Hello Team,", string.Empty));
+        Assert.Equal(teamGreeting.CampaignKey, sarahTeamGreeting.CampaignKey);
     }
 
     private static SqliteAuditAndCaseStore CreateFileStore(string connectionString) =>

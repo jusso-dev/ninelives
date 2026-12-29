@@ -347,7 +347,18 @@ public sealed class SandboxIsolationTests
         using var op = await SignInAsync(factory, "op@corp.local", NineLivesRoles.DetonationOperator);
         using var analyst = await SignInAsync(factory, "ana@corp.local", NineLivesRoles.SocAnalyst);
 
-        // DetonationOperator sees the firewall warning in /api/v1/rbac/me before clicking Launch; SocAnalyst does not.
+        // DetonationOperator sees the firewall warning in both /api/v1/auth/status and /api/v1/rbac/me before clicking Launch; SocAnalyst and anonymous callers do not.
+        using var anon = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var anonStatus = (await anon.GetFromJsonAsync("/api/v1/auth/status", NineLivesJsonContext.Default.SamlStatusResponse))!;
+        Assert.Null(anonStatus.NekoFirewallWarning);
+
+        var opStatus = (await op.GetFromJsonAsync("/api/v1/auth/status", NineLivesJsonContext.Default.SamlStatusResponse))!;
+        Assert.NotNull(opStatus.NekoFirewallWarning);
+        Assert.Contains("INPUT and DOCKER-USER", opStatus.NekoFirewallWarning, StringComparison.Ordinal);
+
+        var anaStatus = (await analyst.GetFromJsonAsync("/api/v1/auth/status", NineLivesJsonContext.Default.SamlStatusResponse))!;
+        Assert.Null(anaStatus.NekoFirewallWarning);
+
         var opMe = (await op.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse))!;
         Assert.NotNull(opMe.NekoFirewallWarning);
         Assert.Contains("INPUT and DOCKER-USER", opMe.NekoFirewallWarning, StringComparison.Ordinal);
@@ -381,6 +392,8 @@ public sealed class SandboxIsolationTests
 
         var opMeAfter = (await op.GetFromJsonAsync("/api/v1/rbac/me", NineLivesJsonContext.Default.RbacMeResponse))!;
         Assert.Null(opMeAfter.NekoFirewallWarning);
+        var opStatusAfter = (await op.GetFromJsonAsync("/api/v1/auth/status", NineLivesJsonContext.Default.SamlStatusResponse))!;
+        Assert.Null(opStatusAfter.NekoFirewallWarning);
     }
 
     [Fact]

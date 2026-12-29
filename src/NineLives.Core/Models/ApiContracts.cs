@@ -223,7 +223,8 @@ public sealed record SamlStatusResponse(
     bool Authenticated,
     AuthenticatedPrincipal? Principal,
     bool DevBootstrapEnabled = false,
-    IReadOnlyList<string>? Permissions = null);
+    IReadOnlyList<string>? Permissions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NekoFirewallWarning = null);
 
 public sealed record RbacRoleDefinition(
     string Role,

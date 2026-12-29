@@ -7,6 +7,7 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Orchestrator.Neko;
 using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 
@@ -32,7 +33,10 @@ public static partial class NineLivesEndpoints
         app.MapGet("/api/v1/auth/status", (
             HttpContext http,
             IOptions<Saml2Options> samlOptions,
-            IOptions<NineLivesSecurityOptions> securityOptions) =>
+            IOptions<NineLivesSecurityOptions> securityOptions,
+            StartupWarnings warnings,
+            NekoFirewallChecker firewallChecker,
+            IOptions<NekoOptions> nekoOptions) =>
         {
             var opts = samlOptions.Value;
             var secOpts = securityOptions.Value;
@@ -61,7 +65,8 @@ public static partial class NineLivesEndpoints
                 Authenticated: true,
                 Principal: principal with { IdpSessionIndex = null, NameIdFormat = null },
                 DevBootstrapEnabled: secOpts.EnableDevBootstrapAuth,
-                Permissions: principal.Permissions));
+                Permissions: principal.Permissions,
+                NekoFirewallWarning: NekoFirewallWarningFor(principal, warnings, firewallChecker, nekoOptions)));
         });
 
         app.MapPost("/api/v1/auth/dev-login", async (

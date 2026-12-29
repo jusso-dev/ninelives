@@ -23,6 +23,17 @@ internal static partial class EmailFingerprint
         "my", "no", "of", "ok", "or", "so", "up", "us", "we", "am", "be", "hr", "id", "pr", "qa"
     };
 
+    // Common English word/name homonyms: skipped in general prose so body text stays intact,
+    // but still normalized when immediately following a greeting (e.g. "Hello Will,").
+    private static readonly HashSet<string> HomonymNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "will", "may", "mark", "bill", "grant", "grace", "rose", "march", "april", "june", "august",
+        "hope", "rich", "chase", "cash", "frank", "long", "page", "park", "pat", "art", "rob",
+        "don", "sue", "ray", "green", "white", "black", "brown", "gray", "grey", "king", "young",
+        "short", "small", "hall", "hill", "wood", "stone", "cook", "price", "bell", "field", "love",
+        "west", "east", "north", "south", "sharp", "smart", "strong", "sweet", "wall", "wise"
+    };
+
     /// <param name="reporter">The address of the person who has reported the email. Its sender does not choose who does.</param>
     /// <param name="reporterName">Optional display name of the reporter from the outer report wrapper, never from attacker-controlled headers.</param>
     /// <returns>Null for an email that cannot be compared, because something of it was not read or it is very long.</returns>
@@ -35,31 +46,91 @@ internal static partial class EmailFingerprint
         }
 
         var names = NamesOf(reporter, reporterName);
+        var greetingNames = GreetingNamesOf(reporter, reporterName);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(ReadOnlySpan<byte> bytes) => hash.AppendData(SHA256.HashData(bytes));
-        void AddText(string text) => Add(Encoding.UTF8.GetBytes(Blanks().Replace(names?.Replace(text, "\u00A4") ?? text, " ")));
+        string ScrubProse(string prose)
+        {
+            if (greetingNames is not null)
+            {
+                prose = greetingNames.Replace(prose, "\u00A4");
+            }
+
+            return names is not null ? names.Replace(prose, "\u00A4") : prose;
+        }
+
+        // Apply name scrubbing ONLY to non-URL prose so display-name tokens never alter URL destination hosts.
+        void AddTextWithLinks(string text)
+        {
+            var sb = new StringBuilder(text.Length);
+            var pos = 0;
+            foreach (Match m in Address().Matches(text))
+            {
+                if (m.Index > pos)
+                {
+                    sb.Append(ScrubProse(text[pos..m.Index]));
+                }
+
+                sb.Append(NormalizeLink(m.Value, reporter));
+                pos = m.Index + m.Length;
+            }
+
+            if (pos < text.Length)
+            {
+                sb.Append(ScrubProse(text[pos..]));
+            }
+
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(sb.ToString(), " ")));
+        }
+
         foreach (var text in (string[])[email.Subject, shown, email.PlainText])
         {
-            AddText(Address().Replace(text, m => PlaceOf(m.Value, reporter)));
+            AddTextWithLinks(text);
         }
 
         foreach (var link in links)
         {
-            AddText($"{PlaceOf(link.Target, reporter)} {Address().Replace(link.FullText ?? link.Text, m => PlaceOf(m.Value, reporter))}");
+            var normalizedTarget = NormalizeLink(link.Target, reporter);
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(normalizedTarget, " ")));
+            AddTextWithLinks(link.FullText ?? link.Text);
         }
 
         foreach (Match picture in Picture().Matches(email.Html))
         {
-            AddText(PlaceOf(picture.Groups[1].Value, reporter));
+            var normalizedPic = NormalizeLink(picture.Groups[1].Value, reporter);
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(normalizedPic, " ")));
         }
 
         foreach (var attachment in email.Attachments)
         {
-            AddText(attachment.Name);
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(ScrubProse(attachment.Name), " ")));
             Add(attachment.Content);
         }
 
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    /// <summary>
+    /// Normalizes a link without ever mutating its destination host with display-name tokens: strips harmless tracking
+    /// queries/fragments on ordinary sites via <see cref="PlaceOf"/>, and if the tail is retained only scrubs the exact
+    /// reporter email address outside the host/authority.
+    /// </summary>
+    private static string NormalizeLink(string address, string? reporterAddress)
+    {
+        var placed = PlaceOf(address, reporterAddress);
+        if (reporterAddress is not { Length: > 0 } || !Uri.TryCreate(placed, UriKind.Absolute, out var uri))
+        {
+            return placed;
+        }
+
+        var authorityEnd = uri.GetLeftPart(UriPartial.Authority).Length;
+        if (authorityEnd >= placed.Length)
+        {
+            return placed;
+        }
+
+        var rest = placed[authorityEnd..].Replace(reporterAddress, "\u00A4", StringComparison.OrdinalIgnoreCase);
+        return string.Concat(placed.AsSpan(0, authorityEnd), rest);
     }
 
     /// <summary>
@@ -206,7 +277,7 @@ internal static partial class EmailFingerprint
             var localPart = address[..Math.Max(0, address.LastIndexOf('@'))];
             foreach (Match m in NameWord().Matches(localPart))
             {
-                if (!CommonWords.Contains(m.Value))
+                if (!CommonWords.Contains(m.Value) && !HomonymNames.Contains(m.Value))
                 {
                     tokens.Add(m.Value);
                 }
@@ -217,7 +288,7 @@ internal static partial class EmailFingerprint
         {
             foreach (Match m in NameWord().Matches(displayName))
             {
-                if (!CommonWords.Contains(m.Value))
+                if (!CommonWords.Contains(m.Value) && !HomonymNames.Contains(m.Value))
                 {
                     tokens.Add(m.Value);
                 }
@@ -234,13 +305,50 @@ internal static partial class EmailFingerprint
             : new Regex($@"(?<![\p{{L}}\p{{N}}])(?:{string.Join('|', parts.Select(Regex.Escape))})(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
+    /// <summary>Normalizes personal/family name homonyms (e.g. "Will", "May") only in greeting positions, never generic role/department nouns like "Team".</summary>
+    private static Regex? GreetingNamesOf(string? address, string? displayName)
+    {
+        var candidates = new List<string>();
+        if (address is { Length: > 0 })
+        {
+            var localPart = address[..Math.Max(0, address.LastIndexOf('@'))];
+            foreach (Match m in NameWord().Matches(localPart))
+            {
+                if (HomonymNames.Contains(m.Value))
+                {
+                    candidates.Add(m.Value);
+                }
+            }
+        }
+
+        if (displayName is { Length: > 0 })
+        {
+            foreach (Match m in NameWord().Matches(displayName))
+            {
+                if (HomonymNames.Contains(m.Value))
+                {
+                    candidates.Add(m.Value);
+                }
+            }
+        }
+
+        var homonyms = candidates
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(p => p.Length)
+            .Take(8)
+            .ToList();
+        return homonyms.Count == 0
+            ? null
+            : new Regex($@"(?<=\b(?:hi|hello|dear|hey|attn|attention|welcome|greetings)[\s,:-]{{1,4}})(?:{string.Join('|', homonyms.Select(Regex.Escape))})(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
     [GeneratedRegex(@"\p{L}[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex NameWord();
 
     [GeneratedRegex(@"[\t\r\n]+", RegexOptions.CultureInvariant)]
     private static partial Regex ControlSpace();
 
-    [GeneratedRegex(@"(?:://|(?<![A-Za-z0-9])//|[/\\]|\b(?:https?|javascript|data|vbscript|file|ftp|mailto)\s*:|\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:]{2,}\]|(?<![\p{L}\p{N}])[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.[\p{L}]{2,}(?![\p{L}\p{N}]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:://|(?<![A-Za-z0-9])//|[/\\]|(?:^|[?&#=])[\s+]*[A-Za-z][A-Za-z0-9+.-]{1,31}\s*:|\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:]{2,}\]|(?<![\p{L}\p{N}])[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.[\p{L}]{2,}(?![\p{L}\p{N}]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmbeddedTarget();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]

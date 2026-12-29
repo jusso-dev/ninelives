@@ -3782,7 +3782,7 @@
     try {
       const status = await apiFetch("/api/v1/auth/status");
       if (status && status.authenticated && status.principal) {
-        currentPrincipal = status.principal;
+        currentPrincipal = { ...status.principal, nekoFirewallWarning: status.nekoFirewallWarning || null };
         currentPermissions = new Set(status.permissions || []);
         showToast(window.sessionStorage.getItem("ninelives:notice"), "warn");
         window.sessionStorage.removeItem("ninelives:notice");
@@ -4310,6 +4310,7 @@
     if (c.groupedCases?.length) {
       return c.groupedCases.map((m) => ({
         caseId: m.caseId,
+        campaignGroupRep: c.caseId,
         title: c.title,
         source: c.source,
         verdict: c.verdict,
@@ -4376,13 +4377,19 @@
 
   const asSelected = (chosen, now) => ({ ...chosen, assignedTo: now.assignedTo, activityCount: now.activityCount ?? (now.activity || []).length, reporterAnsweredAtUtc: now.reporterAnsweredAtUtc ?? now.reporterAnswer?.atUtc });
 
-  /** Reports in large (>200) grouped rows that exceed the 200-case per-group selection cap and remain in the queue for a second pass. */
+  /** Reports in large (>200) grouped rows that exceed the currently selected membership and remain in the queue for a second pass. */
   function unselectedInLargeGroups(excludeColleagues = false) {
     return cachedCases
       .filter((c) => c.status !== "Closed" && c.groupedCases?.length > 0 && c.campaignCount > c.groupedCases.length)
       .filter((c) => !excludeColleagues || !isColleagues(c))
       .filter((c) => c.groupedCases.every((m) => selectedCases.has(m.caseId)))
-      .reduce((sum, c) => sum + (c.campaignCount - c.groupedCases.length), 0);
+      .reduce((sum, c) => {
+        const selectedForGroup = new Set(c.groupedCases.map((m) => m.caseId));
+        for (const item of selectedCases.values()) {
+          if (item.campaignGroupRep && selectedForGroup.has(item.campaignGroupRep)) selectedForGroup.add(item.caseId);
+        }
+        return sum + Math.max(0, c.campaignCount - selectedForGroup.size);
+      }, 0);
   }
 
   /** New reports can push a selected case off the page. It stays selected, because nobody else decides what somebody has chosen. */
