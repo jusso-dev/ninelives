@@ -192,7 +192,7 @@ public sealed class SandboxIsolationTests
         Assert.Contains("no-new-privileges:true", spec.HostConfig.SecurityOpt);
         Assert.True(spec.HostConfig.ReadonlyRootfs);
         Assert.Equal(64L * 1024 * 1024, spec.HostConfig.Memory);
-        Assert.Equal(32, spec.HostConfig.PidsLimit);
+        Assert.Equal(64, spec.HostConfig.PidsLimit);
         Assert.Equal("ninelives_detonation_net", spec.HostConfig.NetworkMode);
         Assert.Equal(["127.0.0.1"], spec.HostConfig.Dns);
         Assert.Contains("NL_CHECK_EGRESS=1", spec.Env);
@@ -298,7 +298,10 @@ public sealed class SandboxIsolationTests
                 FirefoxImage = "ghcr.io/m1k1o/neko/firefox:latest",
                 ChromiumImage = "ghcr.io/m1k1o/neko/chromium:latest"
             }),
-            NullLogger<NekoFirewallChecker>.Instance);
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (_, _, _) => Task.FromResult(true)
+        };
 
         var warning = await checker.CheckAsync();
 
@@ -307,6 +310,134 @@ public sealed class SandboxIsolationTests
         Assert.Contains("br-1234567890ab", warning, StringComparison.Ordinal);
         Assert.Equal("ghcr.io/m1k1o/neko/chromium:latest", docker.LastCreatedImage);
         Assert.Contains("probe-1", docker.RemovedContainers);
+    }
+
+    [Fact]
+    public async Task NekoFirewallChecker_UsesCustomBridgeName_ProbesOtherHostGatewaysAndUdp_AndFailsClosedOnAirGap()
+    {
+        // 1. Custom bridge name (com.docker.network.bridge.name=nl-det0) + other host bridge gateways + UDP egress targets
+        var docker = new FakeDockerFirewallHost
+        {
+            CustomBridgeName = "nl-det0",
+            ExtraNetworksJson = """[{"Id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Name":"bridge","Internal":false,"IPAM":{"Config":[{"Subnet":"172.17.0.0/16","Gateway":"172.17.0.1"}]}},{"Id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","Name":"ninelives_frontend_net","Internal":false,"IPAM":{"Config":[{"Subnet":"10.219.1.0/28","Gateway":"10.219.1.1"}]}}]""",
+            ProbeExitCode = NekoFirewallChecker.ExitCodeMissingHostRule
+        };
+        var checker = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions { DryRunMode = false, DockerApiBaseUrl = "http://docker-proxy:2375", NetworkName = "ninelives_detonation_net" }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "1.1.1.1" && port == 443),
+            GetEnvironmentVariable = _ => null
+        };
+
+        var hostWarning = await checker.CheckAsync();
+        Assert.NotNull(hostWarning);
+        Assert.Contains("nl-det0", hostWarning, StringComparison.Ordinal);
+        Assert.DoesNotContain("br-1234567890ab", hostWarning, StringComparison.Ordinal);
+        Assert.Contains("NL_HOST_TARGETS=10.219.3.1,172.17.0.1,10.219.1.1", docker.LastCreatedEnv);
+        Assert.Contains("NL_EGRESS_TARGETS=1.1.1.1:443,169.254.169.254:80", docker.LastCreatedEnv);
+        Assert.Contains("NL_UDP_TARGETS=1.1.1.1:53,8.8.8.8:53", docker.LastCreatedEnv);
+
+        // 2. Air-gapped host where host itself cannot reach 1.1.1.1/8.8.8.8 (and no proxy/FirewallProbeTarget) MUST fail closed
+        docker.ProbeExitCode = NekoFirewallChecker.ExitCodeOk;
+        var airGapChecker = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions { DryRunMode = false, DockerApiBaseUrl = "http://docker-proxy:2375", NetworkName = "ninelives_detonation_net" }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (_, _, _) => Task.FromResult(false),
+            GetEnvironmentVariable = _ => null
+        };
+
+        var airGapWarning = await airGapChecker.CheckAsync();
+        Assert.NotNull(airGapWarning);
+        Assert.Contains("Neko:FirewallProbeTarget", airGapWarning, StringComparison.Ordinal);
+        Assert.Contains("nl-det0", airGapWarning, StringComparison.Ordinal);
+
+        // 3. Air-gapped host WITH Neko:FirewallProbeTarget pointing to an internal reachable host passes when probe exits 0
+        var withTarget = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions
+            {
+                DryRunMode = false,
+                DockerApiBaseUrl = "http://docker-proxy:2375",
+                NetworkName = "ninelives_detonation_net",
+                FirewallProbeTarget = "192.168.5.2:53"
+            }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "192.168.5.2" && port == 53),
+            GetEnvironmentVariable = _ => null
+        };
+
+        Assert.Null(await withTarget.CheckAsync());
+        Assert.Contains("NL_EGRESS_TARGETS=192.168.5.2:53,169.254.169.254:80", docker.LastCreatedEnv);
+
+        // 4. Unreachable or malformed Neko:FirewallProbeTarget fails closed clearly
+        var unreachableTarget = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions
+            {
+                DryRunMode = false,
+                DockerApiBaseUrl = "http://docker-proxy:2375",
+                NetworkName = "ninelives_detonation_net",
+                FirewallProbeTarget = "192.168.5.99:3128"
+            }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (_, _, _) => Task.FromResult(false),
+            GetEnvironmentVariable = _ => null
+        };
+        var unreachableWarning = await unreachableTarget.CheckAsync();
+        Assert.NotNull(unreachableWarning);
+        Assert.Contains("192.168.5.99:3128", unreachableWarning, StringComparison.Ordinal);
+
+        // 5. Corporate host with empty HTTPS_PROXY="" falls through to HTTP_PROXY and uses proxy automatically
+        var proxyChecker = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions { DryRunMode = false, DockerApiBaseUrl = "http://docker-proxy:2375", NetworkName = "ninelives_detonation_net" }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "10.0.0.5" && port == 3128),
+            GetEnvironmentVariable = name => name switch { "HTTPS_PROXY" => "", "HTTP_PROXY" => "http://10.0.0.5:3128", _ => null }
+        };
+        Assert.Null(await proxyChecker.CheckAsync());
+        Assert.Contains("NL_EGRESS_TARGETS=10.0.0.5:3128,169.254.169.254:80", docker.LastCreatedEnv);
+
+        // 6. Loopback, unspecified (0.0.0.0), link-local, and local Docker bridge subnet targets MUST be rejected as FirewallProbeTarget
+        foreach (var badTarget in new[] { "127.0.0.1:8080", "0.0.0.0:8080", "169.254.169.254:80", "172.17.0.2:3128", "10.219.1.5:5000", "10.219.3.2:3128" })
+        {
+            var badTargetChecker = new NekoFirewallChecker(
+                new SingleClientFactory(docker.Handle),
+                Options.Create(new KasmOptions { Enabled = false }),
+                Options.Create(new NekoOptions
+                {
+                    DryRunMode = false,
+                    DockerApiBaseUrl = "http://docker-proxy:2375",
+                    NetworkName = "ninelives_detonation_net",
+                    FirewallProbeTarget = badTarget
+                }),
+                NullLogger<NekoFirewallChecker>.Instance)
+            {
+                HostReachabilityProbe = (_, _, _) => Task.FromResult(true),
+                GetEnvironmentVariable = _ => null
+            };
+            var badWarning = await badTargetChecker.CheckAsync();
+            Assert.NotNull(badWarning);
+            Assert.Contains("off-host IPv4", badWarning, StringComparison.Ordinal);
+        }
+
+        // 7. Dual-stack IPv6-first IPAM config still selects the IPv4 gateway
+        docker.DualStackIpv6First = true;
+        Assert.Null(await withTarget.CheckAsync());
+        Assert.Contains("NL_GATEWAY=10.219.3.1", docker.LastCreatedEnv);
+        docker.DualStackIpv6First = false;
     }
 
     [Fact]
@@ -587,6 +718,15 @@ public sealed class SandboxIsolationTests
             builder.ConfigureServices(services =>
             {
                 services.AddHttpClient("docker").ConfigurePrimaryHttpMessageHandler(() => new DelegateHandler(docker.Handle));
+                services.AddSingleton(sp => new NekoFirewallChecker(
+                    sp.GetRequiredService<IHttpClientFactory>(),
+                    sp.GetRequiredService<IOptions<KasmOptions>>(),
+                    sp.GetRequiredService<IOptions<NekoOptions>>(),
+                    sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NekoFirewallChecker>>())
+                {
+                    HostReachabilityProbe = (_, _, _) => Task.FromResult(true),
+                    GetEnvironmentVariable = _ => null
+                });
             });
         }
     }
@@ -596,8 +736,12 @@ public sealed class SandboxIsolationTests
         public int ProbeExitCode { get; set; }
         public bool FailDestroy { get; set; }
         public bool OmitGateway { get; set; }
+        public bool DualStackIpv6First { get; set; }
+        public string? CustomBridgeName { get; set; }
+        public string ExtraNetworksJson { get; set; } = "[]";
         public HashSet<string> MissingImages { get; } = new(StringComparer.Ordinal);
         public string? LastCreatedImage { get; private set; }
+        public List<string> LastCreatedEnv { get; private set; } = [];
         public List<string> RemovedContainers { get; } = [];
         public int ChamberContainersCreated => _nextId;
         private int _nextId;
@@ -605,11 +749,21 @@ public sealed class SandboxIsolationTests
         public HttpResponseMessage Handle(HttpRequestMessage request)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (request.Method == HttpMethod.Get && path == "/v1.47/networks")
+            {
+                return Json(HttpStatusCode.OK, ExtraNetworksJson);
+            }
+
             if (request.Method == HttpMethod.Get && path.StartsWith("/v1.47/networks/", StringComparison.Ordinal))
             {
+                var optionsJson = CustomBridgeName is { Length: > 0 }
+                    ? $$"""{"com.docker.network.bridge.name":"{{CustomBridgeName}}"}"""
+                    : "{}";
                 return Json(HttpStatusCode.OK, OmitGateway
-                    ? """{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"IPAM":{"Config":[{"Subnet":"10.219.3.0/26"}]}}"""
-                    : """{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"IPAM":{"Config":[{"Subnet":"10.219.3.0/26","Gateway":"10.219.3.1"}]}}""");
+                    ? $$$"""{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"Options":{{{optionsJson}}},"IPAM":{"Config":[{"Subnet":"10.219.3.0/26"}]}}"""
+                    : DualStackIpv6First
+                        ? $$$"""{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"Options":{{{optionsJson}}},"IPAM":{"Config":[{"Subnet":"fd00:219:3::/64","Gateway":"fd00:219:3::1"},{"Subnet":"10.219.3.0/26","Gateway":"10.219.3.1"}]}}"""
+                        : $$$"""{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"Options":{{{optionsJson}}},"IPAM":{"Config":[{"Subnet":"10.219.3.0/26","Gateway":"10.219.3.1"}]}}""");
             }
 
             if (request.Method == HttpMethod.Get && path == "/v1.47/containers/json")
@@ -628,6 +782,9 @@ public sealed class SandboxIsolationTests
                 }
 
                 LastCreatedImage = image;
+                LastCreatedEnv = doc.RootElement.TryGetProperty("Env", out var envEl) && envEl.ValueKind == JsonValueKind.Array
+                    ? [.. envEl.EnumerateArray().Select(e => e.GetString() ?? string.Empty)]
+                    : [];
                 var id = request.RequestUri?.Query.Contains("fwprobe", StringComparison.Ordinal) == true ? "probe-1" : $"ctr-{++_nextId}";
                 return Json(HttpStatusCode.Created, $$"""{"Id":"{{id}}"}""");
             }

@@ -20,19 +20,36 @@ internal static class TnefFile
 
     public static IEnumerable<(string Name, Func<Stream>? Open)> Read(byte[] file)
     {
+        if (file.Length < HeaderLength + AttributeHeaderLength + ChecksumLength)
+        {
+            throw new InvalidDataException("The TNEF container is truncated.");
+        }
+
         var name = string.Empty;
         ArraySegment<byte>? data = null;
         var hasBegun = false;
-        for (long at = HeaderLength; at + AttributeHeaderLength <= file.Length;)
+        var attributesRead = 0;
+        long at = HeaderLength;
+        string? corruption = null;
+        for (; at + AttributeHeaderLength <= file.Length;)
         {
+            var level = file[at];
+            if (level is not (1 or 2))
+            {
+                corruption = "The TNEF container has an invalid attribute level.";
+                break;
+            }
+
             var id = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan((int)at + 1));
             var length = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan((int)at + 5));
             var start = at + AttributeHeaderLength;
-            if (start + length > file.Length)
+            if (start + length + ChecksumLength > file.Length)
             {
-                throw new InvalidDataException("The file ends in the middle of an attribute.");
+                corruption = "The file ends in the middle of an attribute.";
+                break;
             }
 
+            attributesRead++;
             var value = new ArraySegment<byte>(file, (int)start, (int)length);
             switch (id)
             {
@@ -55,9 +72,20 @@ internal static class TnefFile
             at = start + length + ChecksumLength;
         }
 
+        // Flush any buffered complete attachment BEFORE reporting tail corruption so a trailing byte cannot hide a malicious payload.
         if (hasBegun || data is not null)
         {
             yield return Attachment(name, data);
+        }
+
+        if (corruption is not null)
+        {
+            throw new InvalidDataException(corruption);
+        }
+
+        if (attributesRead == 0 || at != file.Length)
+        {
+            throw new InvalidDataException("The TNEF container has trailing truncated bytes.");
         }
     }
 

@@ -166,6 +166,9 @@ public sealed class DockerInspectNetworkResponse
     [JsonPropertyName("Internal")]
     public bool Internal { get; set; }
 
+    [JsonPropertyName("Options")]
+    public Dictionary<string, string>? Options { get; set; }
+
     [JsonPropertyName("IPAM")]
     public DockerNetworkIpam? Ipam { get; set; }
 }
@@ -643,6 +646,7 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(DockerEndpointSettings))]
 [JsonSerializable(typeof(DockerWaitContainerResponse))]
 [JsonSerializable(typeof(DockerInspectNetworkResponse))]
+[JsonSerializable(typeof(List<DockerInspectNetworkResponse>))]
 [JsonSerializable(typeof(DockerNetworkIpam))]
 [JsonSerializable(typeof(DockerNetworkIpamConfig))]
 [JsonSerializable(typeof(KasmAuthRequest))]

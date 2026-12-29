@@ -2,6 +2,25 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.2 (2026-12-30)
+
+Patch release from Test Round 4 (legacy Neko firewall compatibility across `nftables`/`ufw`/`firewalld`/air-gapped hosts, day-1 analyst reopen & shift-lead monthly reporting walkthroughs, and adversarial malformed-email/TNEF/audit testing against published `v1.2.1`).
+
+### Before you upgrade
+
+- **Legacy Neko users on air-gapped or perimeter-firewalled hosts (`KASM_ENABLED=false`, `NEKO_DRY_RUN_MODE=false`):** NineLives now verifies that the host itself can reach at least one egress reference target before treating a chamber timeout as proof that `DOCKER-USER` (or equivalent forward filtering) is active. If your host has no direct internet access to `1.1.1.1:443` / `8.8.8.8:443` and no `OUTBOUND_PROXY_URL`, set `NEKO_FIREWALL_PROBE_TARGET` (`Neko:FirewallProbeTarget`, default empty) to an internal `ip:port` or `host:port` reachable from the host (such as your corporate DNS server, router, or proxy) so NineLives can confirm chambers cannot reach your internal network.
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Security & Sandbox Hardening
+
+- **Eliminated three Neko firewall probe bypasses (air-gapped LAN exposure, partial `INPUT` rules, and TCP-only `DOCKER-USER`).** `NekoFirewallChecker` now: (1) confirms at least one reference target (`Neko:FirewallProbeTarget`, `OUTBOUND_PROXY_URL`, or `1.1.1.1:443`/`8.8.8.8:443`) is reachable from the host itself and fails closed if none is reachable so an air-gapped host without `DOCKER-USER` never silently passes; (2) probes up to 4 additional Docker bridge gateway IPs on the host (e.g. `docker0`, `frontend_net`) plus port `22` so partial `INPUT -d <detonation-gateway>` rules leaving other host IPs exposed are caught; and (3) probes raw UDP DNS (`1.1.1.1:53`, `8.8.8.8:53`) so TCP-only `DOCKER-USER` rules leaving raw UDP egress open are caught.
+- **Unreadable `winmail.dat` (TNEF) containers and unrecognized email encodings can no longer look `Benign`.** `TnefFile.Read` now rejects truncated containers, trailing unread bytes, and invalid TNEF attribute levels with an `AnalysisGap` (`Unknown` verdict instead of `Benign`). `EmailParser` now flags unrecognized `Content-Transfer-Encoding` values and unrecognized character sets with an `AnalysisGap` (keeping verdict `Unknown` instead of `Benign` and excluding them from `EmailFingerprint` campaign grouping).
+
+### Fixed
+
+- **Alternative Linux firewalls (`iptables -j REJECT`, `ufw reject`, `firewalld`, `nftables`) and custom Docker bridge names work cleanly with the Neko firewall guard.** The probe now inspects Linux `IP_RECVERR` (`MSG_ERRQUEUE`) to distinguish firewall ICMP `DEST_UNREACH` rejections from unprotected host TCP RST replies, stopping false lockouts on properly protected `REJECT` hosts, and reads `com.docker.network.bridge.name` so warnings report the real kernel interface name instead of a nonexistent `br-<id>`.
+- **Duplicate `Content-Transfer-Encoding` headers on `multipart/*` emails no longer hide attachments.** When a `multipart/*` part carries both `7bit` and `base64` (or `quoted-printable`), `EmailParser` now decodes with the actual transfer encoding instead of only the first header, unpacking hidden attachments cleanly; `DecodeBase64` also splits chunked padding followed by digit-only Base64 runs.
+
 ## 1.2.1 (2026-12-30)
 
 Patch release from Test Round 3 (real-user campaign wave, fresh Linux Neko install, outage/full-disk stress, and adversarial testing against published `v1.2.0`).

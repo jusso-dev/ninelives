@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -16,6 +17,7 @@ internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail?
 /// <param name="RichText">What the formatted text of an Outlook message does, when it was not made from HTML.</param>
 /// <param name="ReminderSound">The file that Outlook plays when the message arrives.</param>
 /// <param name="IsContradictory">A part is described in two ways, of which every mail program picks another one.</param>
+/// <param name="HasUnrecognizedEncoding">A part or header named a transfer encoding or character set that is not recognised here.</param>
 internal sealed record ParsedEmail(
     IReadOnlyList<(string Name, string Value)> Headers,
     string PlainText,
@@ -25,7 +27,8 @@ internal sealed record ParsedEmail(
     IReadOnlyList<string>? Unread = null,
     OfficeContents? RichText = null,
     string? ReminderSound = null,
-    bool IsContradictory = false)
+    bool IsContradictory = false,
+    bool HasUnrecognizedEncoding = false)
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
@@ -94,8 +97,8 @@ internal static partial class EmailParser
         var parts = new Parts(maxParts, raw.Length);
         var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
         return new ParsedEmail(
-            headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value)))).ToList(),
-            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory);
+            headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value, parts)))).ToList(),
+            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory, HasUnrecognizedEncoding: parts.HasUnrecognizedEncoding);
     }
 
     /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
@@ -140,6 +143,7 @@ internal static partial class EmailParser
         public int Count { get; set; }
         public bool IsTooDeep { get; set; }
         public bool IsContradictory { get; set; }
+        public bool HasUnrecognizedEncoding { get; set; }
         public List<string> Unread { get; } = [];
     }
 
@@ -159,6 +163,7 @@ internal static partial class EmailParser
 
         parts.IsTooDeep |= depth >= MaxDepth || headers.Count >= MaxHeaders || contentType.Length >= MaxHeaderLength;
         parts.IsContradictory |= contentTypes.Count > 1 || encodings.Count > 1 || Values("Content-Disposition").Count > 1;
+        parts.HasUnrecognizedEncoding |= encodings.Any(e => !IsKnownTransferEncoding(e));
         var body = raw.AsSpan(bodyStart, end - bodyStart);
         // The empty line in front of the email is missing now and then. Then its headers look like those of the part.
         var isEmailItself = Values("From").Count > 0;
@@ -179,10 +184,13 @@ internal static partial class EmailParser
                 return headers;
             }
 
-            // Not allowed, but some programs decode the parts as a whole
-            if (encodings.Any(e => e is "base64" or "quoted-printable"))
+            // Not allowed, but some programs decode the parts as a whole; try actual encoded forms even when another header (e.g. 7bit) comes first.
+            var looksBase64 = IsBase64(body);
+            var candidates = encodings.Where(e => e is "base64" or "quoted-printable")
+                .OrderByDescending(e => e == "base64" && looksBase64);
+            foreach (var candidate in candidates)
             {
-                var decoded = Encoding.Latin1.GetString(Decode(body, encodings[0]));
+                var decoded = Encoding.Latin1.GetString(Decode(body, candidate));
                 if (ReadMultipart(decoded, 0, decoded.Length, contentType, depth, parts))
                 {
                     return headers;
@@ -198,7 +206,7 @@ internal static partial class EmailParser
         // The content shows which of two descriptions was meant for it
         var encoding = encodings.Count > 1 ? (encodings.Contains("base64", StringComparer.Ordinal) && IsBase64(body) ? "base64" : encodings[0]) : encodings.FirstOrDefault() ?? string.Empty;
         var content = Decode(body, encoding);
-        var name = DecodeWords(Parameter(disposition, "filename") ?? Parameter(contentType, "name") ?? string.Empty);
+        var name = DecodeWords(Parameter(disposition, "filename") ?? Parameter(contentType, "name") ?? string.Empty, parts);
         var isAttachment = disposition.TrimStart().StartsWith("attachment", StringComparison.OrdinalIgnoreCase) || name.Length > 0;
 
         // The parts of a web archive have an address instead of a name
@@ -242,7 +250,17 @@ internal static partial class EmailParser
     private static void AddText(string contentType, string mediaType, byte[] content, Parts parts)
     {
         var charset = Parameter(contentType, "charset");
-        var text = charset?.Trim().ToLowerInvariant() is "utf-7" or "unicode-1-1-utf-7" ? DecodeUtf7(Encoding.Latin1.GetString(content)) : EncodingOf(charset).GetString(content);
+        string text;
+        if (charset?.Trim().ToLowerInvariant() is "utf-7" or "unicode-1-1-utf-7")
+        {
+            text = DecodeUtf7(Encoding.Latin1.GetString(content));
+        }
+        else
+        {
+            var resolved = EncodingOf(charset, out var recognized);
+            parts.HasUnrecognizedEncoding |= !recognized;
+            text = resolved.GetString(content);
+        }
 
         // Its name can be one that is not known here, or a wrong one, and mail programs look at the text as well
         text = StaticArtifactAnalyzer.ReadUtf16(content) ?? text;
@@ -502,11 +520,16 @@ internal static partial class EmailParser
         };
     }
 
+    private static readonly SearchValues<char> Base64Chars = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+
+    private static bool IsKnownTransferEncoding(string encoding) =>
+        encoding is "" or "7bit" or "8bit" or "binary" or "base64" or "quoted-printable" or "x-uuencode" or "uuencode" or "x-uue" or "uue";
+
     /// <summary>Ignores everything that is not Base64, as mail clients do. A strict decoder would miss what they show.</summary>
     private static byte[] DecodeBase64(ReadOnlySpan<char> body)
     {
         // Padding in the middle ends one piece, and the next one begins anew
-        if (body.IndexOf('=') is var padding and >= 0 && body[padding..].ContainsAnyInRange('A', 'z'))
+        if (body.IndexOf('=') is var padding and >= 0 && body[padding..].ContainsAny(Base64Chars))
         {
             var rest = body[padding..].TrimStart("=\r\n\t ");
             var bytes = new List<byte>(DecodeBase64(body[..padding]));
@@ -568,7 +591,9 @@ internal static partial class EmailParser
     }
 
     /// <summary>Decodes words such as <c>=?utf-8?B?...?=</c> in a header (RFC 2047).</summary>
-    internal static string DecodeWords(string header)
+    internal static string DecodeWords(string header) => DecodeWords(header, null);
+
+    private static string DecodeWords(string header, Parts? parts)
     {
         if (!header.Contains("=?", StringComparison.Ordinal))
         {
@@ -580,24 +605,54 @@ internal static partial class EmailParser
         {
             var text = match.Groups["text"].ValueSpan;
             var bytes = match.Groups["kind"].Value is "B" or "b" ? DecodeBase64(text) : DecodeQuotedPrintable(text, underscoreIsSpace: true);
-            return EncodingOf(match.Groups["charset"].Value.Split('*')[0]).GetString(bytes);
+            var resolved = EncodingOf(match.Groups["charset"].Value.Split('*')[0], out var recognized);
+            if (parts is not null)
+            {
+                parts.HasUnrecognizedEncoding |= !recognized;
+            }
+
+            return resolved.GetString(bytes);
         });
     }
 
-    internal static Encoding EncodingOf(string? charset)
+    internal static Encoding EncodingOf(string? charset) => EncodingOf(charset, out _);
+
+    private static Encoding EncodingOf(string? charset, out bool recognized)
     {
         var name = charset?.Trim() ?? string.Empty;
-        if (name.Length == 0 || name.Equals("us-ascii", StringComparison.OrdinalIgnoreCase))
+        if (name.Length == 0 || name.Equals("us-ascii", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("ascii", StringComparison.OrdinalIgnoreCase) || name.Equals("utf8", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("utf_8", StringComparison.OrdinalIgnoreCase) || name.Equals("default", StringComparison.OrdinalIgnoreCase))
         {
+            recognized = true;
             return Encoding.UTF8;
         }
 
+        if (name.Equals("latin1", StringComparison.OrdinalIgnoreCase) || name.Equals("latin-1", StringComparison.OrdinalIgnoreCase))
+        {
+            recognized = true;
+            return Encoding.Latin1;
+        }
+
+        // Normalize common real-world mail client charset aliases not built into .NET's GetEncoding table
+        var normalized = name.ToLowerInvariant() switch
+        {
+            "x-mac-roman" => "macintosh",
+            "x-windows-949" => "ks_c_5601-1987",
+            var n when n.StartsWith("cp125", StringComparison.Ordinal) && n.Length == 6 && n[5] is >= '0' and <= '8' => $"windows-125{n[5]}",
+            var n when n.StartsWith("win-125", StringComparison.Ordinal) && n.Length == 8 && n[7] is >= '0' and <= '8' => $"windows-125{n[7]}",
+            _ => name
+        };
+
         try
         {
-            return CodePagesEncodingProvider.Instance.GetEncoding(name) ?? Encoding.GetEncoding(name);
+            var encoding = CodePagesEncodingProvider.Instance.GetEncoding(normalized) ?? Encoding.GetEncoding(normalized);
+            recognized = true;
+            return encoding;
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
+            recognized = false;
             return Encoding.Latin1;
         }
     }

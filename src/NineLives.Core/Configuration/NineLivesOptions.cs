@@ -177,6 +177,14 @@ public sealed class NekoOptions
     /// links in an unfirewalled chamber.
     /// </summary>
     public bool AllowUnverifiedFirewall { get; set; } = false;
+
+    /// <summary>
+    /// Optional <c>ip:port</c> or <c>host:port</c> reachable from the NineLives host itself (for air-gapped or
+    /// perimeter-firewalled environments where <c>1.1.1.1:443</c> and <c>8.8.8.8:443</c> are blocked upstream), such as
+    /// a corporate DNS server, router, or outbound proxy. NineLives verifies the host can reach it and that Neko chambers
+    /// on <see cref="NetworkName"/> cannot, proving host egress filtering is active.
+    /// </summary>
+    public string FirewallProbeTarget { get; set; } = string.Empty;
 }
 
 public sealed class KasmOptions

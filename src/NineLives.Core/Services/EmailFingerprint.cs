@@ -40,7 +40,7 @@ internal static partial class EmailFingerprint
     public static string? Of(ParsedEmail email, string shown, IReadOnlyList<HtmlLink> links, string? reporter, string? reporterName = null)
     {
         const int maxText = 4_000_000;
-        if (email.Html.Length + email.PlainText.Length > maxText || email.IsIncomplete || email.IsContradictory || email.RichText is not null || email.Unread is { Count: > 0 } || email.Attachments.Any(a => a.Message is not null || a.Object is not null))
+        if (email.Html.Length + email.PlainText.Length > maxText || email.IsIncomplete || email.IsContradictory || email.HasUnrecognizedEncoding || email.RichText is not null || email.Unread is { Count: > 0 } || email.Attachments.Any(a => a.Message is not null || a.Object is not null))
         {
             return null;
         }

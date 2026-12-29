@@ -72,14 +72,14 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 1. **Download the release.** No Entire account is required; releases and container images are published on GitHub:
 
    ```bash
-   git clone --branch v1.2.1 --depth 1 https://github.com/jusso-dev/ninelives.git
+   git clone --branch v1.2.2 --depth 1 https://github.com/jusso-dev/ninelives.git
    cd ninelives
    ```
 
    Optionally verify the published container image before pulling it:
 
    ```bash
-   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.1 --repo jusso-dev/ninelives
+   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.2 --repo jusso-dev/ninelives
    ```
 
 2. **Settings.** Copy the template, and keep it readable for you alone:
@@ -92,7 +92,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    These are enough for the first start. Everything else in the template can wait:
 
    ```dotenv
-   NINELIVES_VERSION=1.2.1
+   NINELIVES_VERSION=1.2.2
    SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<the output of the command above>
    # The name of the server. The addresses for the sign-in follow from it.
    NINELIVES_DOMAIN=soar.example.com
@@ -258,6 +258,7 @@ If you need to revert to the legacy Docker/`m1k1o/neko` WebRTC chamber orchestra
 
 - Pull the images of the browsers first, because NineLives must not do it: `docker pull ghcr.io/m1k1o/neko/firefox:latest`, and the same for `chromium` and `tor-browser`. They have about 2 GB each.
 - Set `NEKO_PUBLIC_BASE_URL` to `https://<your domain>/chambers`, and `NEKO_WEBRTC_NAT1TO1` to the IP address at which your analysts reach this host.
+- Apply the host firewall rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user) (`iptables`, `ufw`, `firewalld`, or `nftables` using `DROP` or ICMP `REJECT`, blocking both TCP and UDP). On air-gapped or perimeter-firewalled hosts without direct access to `1.1.1.1:443`/`8.8.8.8:443` or an `OUTBOUND_PROXY_URL`, also set `NEKO_FIREWALL_PROBE_TARGET` (e.g. `10.0.0.53:53` or your corporate proxy `ip:port`) so the firewall probe can positively verify that chambers cannot reach your internal network.
 - The picture comes over UDP. Let the ports 52000 to 52199 through, or the page of a chamber keeps waiting for it.
 - Chambers have the same address as the console here. The Caddy file of this repository [keeps them apart](/actions/detonation-chambers#chambers-of-the-neko-backend). Any other proxy has to do the same.
 :::

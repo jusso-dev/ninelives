@@ -250,6 +250,11 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email describes one of its parts in two ways, and every mail program picks another one, so what its recipient sees {AnalysisGap.Marker}.");
         }
 
+        if (email.HasUnrecognizedEncoding)
+        {
+            findings.Add($"The email uses a transfer encoding or character set that is not recognised here, so its content {AnalysisGap.Marker}.");
+        }
+
         if (rich.Gap is { } richGap)
         {
             findings.Add(richGap);

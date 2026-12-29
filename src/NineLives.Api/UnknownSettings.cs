@@ -25,7 +25,7 @@ public static class UnknownSettings
         [NekoOptions.SectionName] =
         [
             "DockerApiBaseUrl", "NetworkName", "EgressProxyUrl", "FirefoxImage", "ChromiumImage", "TorImage", "PublicBaseUrl", "WebRtcNat1To1", "UdpPortPoolStart", "UdpPortPoolEnd",
-            "UdpPortsPerChamber", "DefaultTtlMinutes", "MaxTtlMinutes", "QuarantineHoldHours", "MaxConcurrentChambers", "ContainerMemoryLimitBytes", "ContainerNanoCpus", "ContainerPidsLimit", "ShmSizeBytes", "DryRunMode", "AllowUnverifiedFirewall"
+            "UdpPortsPerChamber", "DefaultTtlMinutes", "MaxTtlMinutes", "QuarantineHoldHours", "MaxConcurrentChambers", "ContainerMemoryLimitBytes", "ContainerNanoCpus", "ContainerPidsLimit", "ShmSizeBytes", "DryRunMode", "AllowUnverifiedFirewall", "FirewallProbeTarget"
         ],
         [KasmOptions.SectionName] =
         [
