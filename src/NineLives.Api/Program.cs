@@ -288,14 +288,26 @@ return 0;
 static async Task CheckNekoFirewallAtStartupAsync(WebApplication app)
 {
     var checker = app.Services.GetRequiredService<NekoFirewallChecker>();
+    var warnings = app.Services.GetRequiredService<StartupWarnings>();
+    // Publish every completed probe directly so client disconnects or out-of-order HTTP responses cannot lose or overwrite newer results.
+    checker.ProbeCompleted += (sequence, warning) => warnings.SetCheckWarning(StartupWarnings.NekoFirewallKey, warning, sequence);
     if (!checker.IsApplicable)
     {
         return;
     }
 
+    string? warning;
     using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-    var warning = await checker.CheckAsync(limit.Token);
-    app.Services.GetRequiredService<StartupWarnings>().SetCheckWarning(StartupWarnings.NekoFirewallKey, warning);
+    try
+    {
+        warning = await checker.CheckAsync(limit.Token);
+    }
+    catch (OperationCanceledException)
+    {
+        warning = $"NineLives could not check the host firewall rules for Neko chambers before start-up finished. Confirm the INPUT and DOCKER-USER iptables rules in {NekoFirewallChecker.DocsAnchor}, then run Check Connections.";
+        warnings.SetCheckWarning(StartupWarnings.NekoFirewallKey, warning);
+    }
+
     if (warning is not null)
     {
         SecurityLogMessages.ConfigurationWarning(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("NineLives.Startup"), warning);

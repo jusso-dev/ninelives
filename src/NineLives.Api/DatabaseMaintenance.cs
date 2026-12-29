@@ -312,10 +312,11 @@ internal static class DatabaseMaintenance
                 if (table == "ended_people")
                 {
                     // Older backups predate ended_people; ensure the table exists and never roll ended_at_utc backward.
+                    // WHERE true disambiguates ON CONFLICT from a JOIN/SELECT clause in SQLite's parser.
                     command.CommandText = """
                         CREATE TABLE IF NOT EXISTS main.ended_people (person TEXT PRIMARY KEY COLLATE NOCASE, ended_at_utc TEXT NOT NULL);
                         INSERT INTO main.ended_people (person, ended_at_utc)
-                        SELECT person, ended_at_utc FROM previous.ended_people
+                        SELECT person, ended_at_utc FROM previous.ended_people WHERE true
                         ON CONFLICT(person) DO UPDATE SET ended_at_utc = CASE WHEN excluded.ended_at_utc > main.ended_people.ended_at_utc THEN excluded.ended_at_utc ELSE main.ended_people.ended_at_utc END;
                         """;
                     await command.ExecuteNonQueryAsync();

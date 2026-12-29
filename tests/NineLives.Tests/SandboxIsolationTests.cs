@@ -5,15 +5,19 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NineLives.Api;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Neko;
+using NineLives.Orchestrator.Persistence;
 using Xunit;
 
 namespace NineLives.Tests;
@@ -334,6 +338,112 @@ public sealed class SandboxIsolationTests
         Assert.Null(afterState.Problem);
         Assert.NotNull(afterState.LastSuccessUtc);
     }
+
+    [Fact]
+    public async Task EndSessions_InterruptedProvisioningChamberWithoutUpstreamId_ReportedAsManualCleanupAndDegraded()
+    {
+        var docker = new FakeDockerFirewallHost();
+        await using var factory = new NekoFirewallApiFactory(docker);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var orphaned = new DetonationChamber(
+            ChamberId: "chm-orphaned01",
+            CaseId: "CASE-ADHOC",
+            ContainerId: string.Empty,
+            ContainerName: "ninelives-chm-orphaned01",
+            BrowserProfile: NekoBrowserProfile.Chromium,
+            TargetUrl: null,
+            SampleSha256: null,
+            AllocatedUdpStart: 0,
+            AllocatedUdpEnd: 0,
+            InternalEndpoint: string.Empty,
+            AccessUrl: string.Empty,
+            RoomPasswordHash: string.Empty,
+            Status: ChamberStatus.Provisioning,
+            CreatedBy: "lee@corp.local",
+            CreatedAtUtc: DateTimeOffset.UtcNow.AddMinutes(-2),
+            ExpiresAtUtc: DateTimeOffset.UtcNow.AddMinutes(13));
+        await store.SaveChamberAsync(orphaned);
+
+        using var end = await admin.PostAsJsonAsync(
+            "/api/v1/sessions/end",
+            new EndSessionsRequest("lee@corp.local"),
+            NineLivesJsonContext.Default.EndSessionsRequest);
+        end.EnsureSuccessStatusCode();
+        var result = await end.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult);
+
+        Assert.NotNull(result);
+        Assert.Equal(0, result.ChambersEnded);
+        Assert.Equal(0, result.ChambersFailed);
+        Assert.Equal(1, result.ChambersNeedingManualCleanup);
+        Assert.NotNull(result.ManualCleanupInstructions);
+        Assert.Contains(result.ManualCleanupInstructions, line => line.Contains("chm-orphaned01", StringComparison.Ordinal));
+
+        var entries = await store.GetAuditEntriesAsync(limit: 10);
+        var endEntry = Assert.Single(entries, e => e.Action == "session.end" && e.ResourceId == "lee@corp.local");
+        Assert.Equal("Degraded", endEntry.Outcome);
+    }
+
+    [Fact]
+    public async Task StartupLoad_KeepsLatestCutoff_AcrossNonAsciiCaseVariants()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("ninelives-ended-case-");
+        try
+        {
+            var dbPath = Path.Combine(tempDir.FullName, "case.db");
+            var connStr = $"Data Source={dbPath}";
+            var tEarlier = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
+            var tLater = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+
+            using (var store = CreateFileStore(connStr))
+            {
+                await store.InitializeAsync();
+            }
+
+            // SQLite NOCASE treats non-ASCII case variants as distinct keys; insert T3 before T2 so naive assignment would overwrite with T2.
+            await using (var conn = new SqliteConnection(connStr))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    INSERT INTO ended_people (person, ended_at_utc) VALUES ('JÖRG@corp.local', $later);
+                    INSERT INTO ended_people (person, ended_at_utc) VALUES ('jörg@corp.local', $earlier);
+                    """;
+                cmd.Parameters.AddWithValue("$later", tLater.ToString("O"));
+                cmd.Parameters.AddWithValue("$earlier", tEarlier.ToString("O"));
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            using var reloaded = CreateFileStore(connStr);
+            await reloaded.InitializeAsync();
+            Assert.Equal(tLater, reloaded.GetSessionsEndedBefore("JÖRG@corp.local"));
+            Assert.Equal(tLater, reloaded.GetSessionsEndedBefore("jörg@corp.local"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void StartupWarnings_IgnoresOlderFirewallSequenceNumber()
+    {
+        var warnings = new StartupWarnings();
+        warnings.SetCheckWarning(StartupWarnings.NekoFirewallKey, null, sequence: 2);
+        warnings.SetCheckWarning(StartupWarnings.NekoFirewallKey, "stale warning from probe 1", sequence: 1);
+
+        var (checkedFlag, warning, _) = warnings.GetCheckState(StartupWarnings.NekoFirewallKey);
+        Assert.True(checkedFlag);
+        Assert.Null(warning);
+        Assert.Empty(warnings.All);
+    }
+
+    private static SqliteAuditAndCaseStore CreateFileStore(string connectionString) =>
+        new(
+            Options.Create(new StorageOptions { SqliteConnectionString = connectionString }),
+            new AuditHashChain(),
+            NullLogger<SqliteAuditAndCaseStore>.Instance);
 
     private static async Task<HttpClient> SignInAsync(WebApplicationFactory<Program> factory, string email, string role)
     {

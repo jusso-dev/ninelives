@@ -34,7 +34,7 @@ What you have typed stays in the tab until the case is there, also after a reloa
 
 Links, domains, IP addresses, email addresses, hashes (MD5, SHA-1, SHA-256) and CVE numbers.
 
-- Links that Microsoft Safe Links, Proofpoint, Barracuda, Cisco, Sophos, Trend Micro or Trellix have rewritten are turned back into the original. For Mimecast (`mimecastprotect.com` / `mimecast.com`), NineLives extracts the target domain (`?domain=`) rather than the full original URL. The address inside another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own, and so is the one behind a link of Google, Bing, Facebook, LinkedIn or YouTube.
+- Links that Microsoft Safe Links, Proofpoint, Barracuda, Cisco, Sophos, Trend Micro or Trellix have rewritten are turned back into the original. For Mimecast (`mimecastprotect.com` / `mimecast.com`), NineLives records the Mimecast link itself as an indicator and inspects its `?domain=` parameter during email link mismatch checks (`NL-MAIL-003`) rather than extracting a separate target-domain indicator. The address inside another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own, and so is the one behind a link of Google, Bing, Facebook, LinkedIn or YouTube.
 - Mail and chat programs also make a link out of `www.example.com` and `example.com/page`. In an email and in the text of a case, NineLives reads both as `https://…`.
 - `invoice.zip` could be a file or a site. It only counts as a domain in an address, or when its dot is in brackets.
 - Addresses that every computer has, such as `127.0.0.1`, are left out.

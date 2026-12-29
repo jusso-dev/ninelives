@@ -90,7 +90,7 @@ Anybody can copy a link, a file, a sender or a subject from a harmless email int
 
 1. **Take Case** makes it yours and starts it. If a colleague has it, the button names them.
 2. **Assignee** and **Severity** are changed together with **Save**. A name that nobody has signed in with is asked about first.
-3. **Activity** has the whole history, newest first. Add a note for whoever comes after you. Text that you have not saved stays in the tab when your session ends, is removed when you sign out, and triggers a browser leave-page warning (`beforeunload`) if you try to close or navigate away from the tab with unsaved notes or closing findings. **Show in Audit Ledger** leads to the entries about this case.
+3. **Activity** has the whole history, newest first. Add a note for whoever comes after you. Text that you have not saved stays in the tab when your session expires (so you can sign in again and continue) and is removed when you sign out. While your session is active, trying to close or navigate away from the tab with unsaved notes or closing findings triggers a browser leave-page warning (`beforeunload`); once a session has expired, that warning no longer fires until you sign in again. **Show in Audit Ledger** leads to the entries about this case.
 4. **Close Case** asks for a classification, the same four that Sentinel has, and for what you have found:
    - The form says how others with the same content were closed.
    - When several people have reported the same email, it offers to close those reports as well. It lists only those with exactly the same email and verdict on which nobody has worked, and says how many more have the same subject. Look at these yourself.

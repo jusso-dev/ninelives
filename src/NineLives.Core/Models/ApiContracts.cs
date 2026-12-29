@@ -288,9 +288,17 @@ public sealed record SamlAuthnRequestResult(
 public sealed record EndSessionsRequest(string Person);
 
 /// <param name="Ended">How many sessions the person had. None is no error: somebody else can have been faster.</param>
-/// <param name="ChambersEnded">How many running or starting chambers of the person were destroyed to cut off open browser tabs.</param>
+/// <param name="ChambersEnded">How many running or starting chambers of the person were confirmed destroyed to cut off open browser tabs.</param>
 /// <param name="ChambersFailed">How many chambers could not be confirmed destroyed upstream yet; access is blocked and the reaper retries.</param>
-public sealed record EndSessionsResult(string Person, int Ended, int ChambersEnded = 0, int ChambersFailed = 0);
+/// <param name="ChambersNeedingManualCleanup">How many interrupted provisioning chambers had no upstream ID to destroy automatically and need a manual check in Kasm or Docker.</param>
+/// <param name="ManualCleanupInstructions">Per-chamber manual cleanup hints when <see cref="ChambersNeedingManualCleanup"/> is non-zero.</param>
+public sealed record EndSessionsResult(
+    string Person,
+    int Ended,
+    int ChambersEnded = 0,
+    int ChambersFailed = 0,
+    int ChambersNeedingManualCleanup = 0,
+    IReadOnlyList<string>? ManualCleanupInstructions = null);
 
 /// <summary>What an administrator wants to know about the service itself.</summary>
 /// <param name="Warnings">What NineLives said about its settings when it started.</param>

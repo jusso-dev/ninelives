@@ -5512,12 +5512,13 @@
     });
     actions.append(createButton(count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger-solid", async () => {
       try {
-        const { ended, chambersEnded = 0, chambersFailed = 0 } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
+        const { ended, chambersEnded = 0, chambersFailed = 0, chambersNeedingManualCleanup = 0, manualCleanupInstructions = [] } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
         tr.remove();
         const parts = [ended ? `${person} is signed out.` : `${person} was not signed in any more.`];
         if (chambersEnded) parts.push(`${pluralise(chambersEnded, "active chamber")} destroyed.`);
         if (chambersFailed) parts.push(`${pluralise(chambersFailed, "chamber")} could not be confirmed destroyed upstream yet; access is blocked and NineLives will keep retrying.`);
-        showToast(parts.join(" "), chambersFailed ? "warn" : "ok");
+        if (chambersNeedingManualCleanup) parts.push(`${pluralise(chambersNeedingManualCleanup, "interrupted chamber")} had no upstream ID to destroy automatically; check Kasm/Docker manually${manualCleanupInstructions?.length ? ` (${manualCleanupInstructions.join("; ")})` : ""}.`);
+        showToast(parts.join(" "), chambersFailed || chambersNeedingManualCleanup ? "warn" : "ok");
         await Promise.all([loadSessions(), loadChambers(), loadAudit()]);
         el("sessionsHeading").focus({ preventScroll: true });
       } catch (err) {

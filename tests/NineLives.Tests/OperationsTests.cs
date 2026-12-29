@@ -415,6 +415,35 @@ public sealed class OperationsTests : IDisposable
         Assert.Equal("{\"sequenceId\":52}", Assert.Single(await File.ReadAllLinesAsync(Assert.Single(_directory.GetFiles("live.db.jsonl.before-restore-*")).FullName)));
     }
 
+    [Fact]
+    public async Task Restore_PreservesNewerEndedPeopleCutoff_AcrossBackupRestore()
+    {
+        var live = Database("ended-live");
+        var backup = Database("ended-backup");
+        var t1 = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
+        var t2 = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+
+        using (UseLiveDatabase(live))
+        using (var store = OpenStore(live))
+        {
+            await store.RecordSessionsEndedAsync("lee@corp.local", t1);
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            await store.RecordSessionsEndedAsync("lee@corp.local", t2);
+            await store.RecordSessionsEndedAsync("new-leaver@corp.local", t2);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using (UseLiveDatabase(live))
+        {
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+
+        using var restored = OpenStore(live);
+        await restored.InitializeAsync();
+        Assert.Equal(t2, restored.GetSessionsEndedBefore("lee@corp.local"));
+        Assert.Equal(t2, restored.GetSessionsEndedBefore("new-leaver@corp.local"));
+    }
+
     /// <summary>On a new host there is no container to copy a file into, and a copy in the volume would stay there with every case.</summary>
     [Fact]
     public async Task Restore_FromTheStandardInputWorksOnAnEmptyHostAndLeavesNothingBehind()

@@ -254,7 +254,7 @@ Pulling a new NineLives image updates the server only. Whenever a release change
     --parameters NineLivesBaseUrl=https://soar.example.com KeyVaultName=kv-sentinel-soc ReportingMailbox=phishing-reports@example.com
   ```
 - **Upgrading from before `v1.1.0`:** also redeploy `NineLives-AutoTriage-Phishing.json`, `NineLives-Malware-Detonation.json`, and Query 3 from `deploy/sentinel/kql/ninelives-hunting.kql`.
-- **Docker requirement:** `docker-compose.yml` uses `gw_priority` on Caddy's networks so published host traffic always enters via `frontend_net` while `detonation_net` is refused. This requires **Docker Engine 28.0+** and **Docker Compose 2.33+**.
+- **Docker requirement:** `docker-compose.yml` uses `gw_priority` on Caddy's networks so published host traffic always enters via `frontend_net` while `detonation_net` is refused. This requires **Docker Engine 28.0+** and **Docker Compose 2.33.1+**.
 :::
 
 These steps upgrade from one published release to another, for example to `1.1.2`.

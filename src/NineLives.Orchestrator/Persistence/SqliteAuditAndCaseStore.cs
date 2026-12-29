@@ -1132,7 +1132,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             if (DateTimeOffset.TryParse(endedReader.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at))
             {
-                _endedPeople[endedReader.GetString(0)] = at;
+                _endedPeople.AddOrUpdate(endedReader.GetString(0), at, (_, existing) => at > existing ? at : existing);
             }
         }
     }

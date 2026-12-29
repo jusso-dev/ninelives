@@ -294,42 +294,62 @@ public static partial class NineLivesEndpoints
 
             await sessions.RecordSessionsEndedAsync(person, endedAt, CancellationToken.None);
 
-            // Destroy running or starting chambers launched or opened by this person so any already-open streaming tab is cut off immediately.
+            // Destroy running or starting chambers launched or opened by this person concurrently so a slow upstream deletion cannot delay other chambers.
             var actor = AuditActor.From(principal!, http.GetClientIp());
-            var chambersEnded = new List<string>();
-            var chambersFailed = new List<string>();
+            var chambersEnded = new System.Collections.Concurrent.ConcurrentBag<string>();
+            var chambersFailed = new System.Collections.Concurrent.ConcurrentBag<string>();
+            var chambersManual = new System.Collections.Concurrent.ConcurrentBag<(string ChamberId, string Instruction)>();
             var activeChambers = await store.ListChambersAsync(activeOnly: true, CancellationToken.None);
-            foreach (var chamber in activeChambers.Where(c =>
+            var targets = activeChambers.Where(c =>
                 c.Status is ChamberStatus.Running or ChamberStatus.Provisioning &&
                 (c.CreatedBy.Equals(person, StringComparison.OrdinalIgnoreCase) ||
-                 (c.OpenedBy ?? []).Any(o => o.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))))
-            {
-                try
+                 (c.OpenedBy ?? []).Any(o => o.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))).ToList();
+
+            await Parallel.ForEachAsync(
+                targets,
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = CancellationToken.None },
+                async (chamber, _) =>
                 {
-                    var result = await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None);
-                    if (result is { Status: ChamberStatus.Burned or ChamberStatus.Failed })
+                    try
                     {
-                        chambersEnded.Add(chamber.ChamberId);
+                        var result = await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None);
+                        if (result is { Status: ChamberStatus.Burned })
+                        {
+                            chambersEnded.Add(chamber.ChamberId);
+                        }
+                        else if (result is { Status: ChamberStatus.Failed })
+                        {
+                            var instruction = string.IsNullOrWhiteSpace(result.BurnReason)
+                                ? $"Check Kasm/Docker manually for chamber {chamber.ChamberId} and remove any running session."
+                                : result.BurnReason;
+                            chambersManual.Add((chamber.ChamberId, instruction));
+                        }
                     }
-                }
-                catch (UpstreamServiceException)
-                {
-                    // BurnActiveChamberAsync already moved the chamber to Terminating (blocking access) and queued reaper retries.
-                    chambersFailed.Add(chamber.ChamberId);
-                }
-            }
+                    catch (UpstreamServiceException)
+                    {
+                        // BurnActiveChamberAsync already moved the chamber to Terminating (blocking access) and queued reaper retries.
+                        chambersFailed.Add(chamber.ChamberId);
+                    }
+                });
+
+            var endedChambers = chambersEnded.Order(StringComparer.Ordinal).ToList();
+            var failedChambers = chambersFailed.Order(StringComparer.Ordinal).ToList();
+            var manualChambers = chambersManual.OrderBy(x => x.ChamberId, StringComparer.Ordinal).ToList();
+            var manualInstructions = manualChambers.Count > 0 ? manualChambers.Select(x => $"{x.ChamberId}: {x.Instruction}").ToList() : null;
+            var outcome = failedChambers.Count == 0 && manualChambers.Count == 0 ? "Success" : "Degraded";
 
             await store.AppendAuditAsync(new LedgerEntry(
-                actor, "session.end", "Person", person, chambersFailed.Count == 0 ? "Success" : "Degraded",
+                actor, "session.end", "Person", person, outcome,
                 new()
                 {
                     ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture),
                     ["sessions"] = string.Join(", ", ended),
-                    ["chambersEnded"] = chambersEnded.Count.ToString(CultureInfo.InvariantCulture),
-                    ["chambersFailed"] = chambersFailed.Count.ToString(CultureInfo.InvariantCulture),
-                    ["chambers"] = string.Join(", ", chambersEnded.Concat(chambersFailed))
+                    ["chambersEnded"] = endedChambers.Count.ToString(CultureInfo.InvariantCulture),
+                    ["chambersFailed"] = failedChambers.Count.ToString(CultureInfo.InvariantCulture),
+                    ["chambersNeedingManualCleanup"] = manualChambers.Count.ToString(CultureInfo.InvariantCulture),
+                    ["chambers"] = string.Join(", ", endedChambers.Concat(failedChambers).Concat(manualChambers.Select(x => x.ChamberId)))
                 }));
-            return Results.Ok(new EndSessionsResult(person, ended.Count, chambersEnded.Count, chambersFailed.Count));
+            return Results.Ok(new EndSessionsResult(person, ended.Count, endedChambers.Count, failedChambers.Count, manualChambers.Count, manualInstructions));
         }).RequirePermission(NineLivesPermissions.AdminSessions);
     }
 

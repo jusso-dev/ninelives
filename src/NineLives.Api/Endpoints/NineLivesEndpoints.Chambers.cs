@@ -384,7 +384,7 @@ public static partial class NineLivesEndpoints
             return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Your sessions were ended by an administrator. Sign in again."));
         }
 
-        async Task<IResult> AuthorizeAsync(string subject, AuditActor actor, string? setCookieToken)
+        async Task<IResult> AuthorizeAsync(string subject, DateTimeOffset? issuedAtUtc, bool enforceSessionCutoff, AuditActor actor, string? setCookieToken)
         {
             // Track who opened the chamber even when they entered via forward_auth directly without /token
             if (!(chamber.OpenedBy ?? []).Any(o => o.Person.Equals(subject, StringComparison.OrdinalIgnoreCase)))
@@ -394,6 +394,21 @@ public static partial class NineLivesEndpoints
                 {
                     return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("ChamberUnavailable", "Chamber is not running or has expired."));
                 }
+            }
+
+            // Re-check the cutoff after saving OpenedBy so a concurrent End Sessions that snapshotted chambers earlier cannot miss this opening.
+            if (enforceSessionCutoff && IsEnded(subject, issuedAtUtc))
+            {
+                try
+                {
+                    await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {subject}", actor, CancellationToken.None);
+                }
+                catch (UpstreamServiceException)
+                {
+                    // Chamber is moved to Terminating (blocking access) and queued for reaper retry.
+                }
+
+                return await RejectEndedAsync();
             }
 
             if (setCookieToken is not null)
@@ -419,7 +434,7 @@ public static partial class NineLivesEndpoints
             }
 
             var subject = querySubject ?? "chamber-token";
-            return await AuthorizeAsync(subject, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), queryToken.Trim());
+            return await AuthorizeAsync(subject, queryIat, enforceSessionCutoff: true, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), queryToken.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(headerToken) &&
@@ -431,7 +446,7 @@ public static partial class NineLivesEndpoints
             }
 
             var subject = headerSubject ?? "chamber-token";
-            return await AuthorizeAsync(subject, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), headerToken.Trim());
+            return await AuthorizeAsync(subject, headerIat, enforceSessionCutoff: true, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), headerToken.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(cookieToken) &&
@@ -462,7 +477,7 @@ public static partial class NineLivesEndpoints
             else
             {
                 var subject = cookieSubject ?? "chamber-token";
-                return await AuthorizeAsync(subject, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), setCookieToken: null);
+                return await AuthorizeAsync(subject, cookieIat, enforceSessionCutoff: true, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), setCookieToken: null);
             }
         }
 
@@ -472,7 +487,13 @@ public static partial class NineLivesEndpoints
         {
             if (principal.HasPermission(NineLivesPermissions.ChambersAccess))
             {
-                return await AuthorizeAsync(principal.Email, AuditActor.From(principal, http.GetClientIp()), setCookieToken: null);
+                var isPersonSession = !principal.AuthMethod.Equals("ApiKey", StringComparison.OrdinalIgnoreCase);
+                if (isPersonSession && IsEnded(principal.Email, principal.IssuedAtUtc))
+                {
+                    return await RejectEndedAsync();
+                }
+
+                return await AuthorizeAsync(principal.Email, principal.IssuedAtUtc, enforceSessionCutoff: isPersonSession, AuditActor.From(principal, http.GetClientIp()), setCookieToken: null);
             }
 
             await AuditOpenEndpointAsync(

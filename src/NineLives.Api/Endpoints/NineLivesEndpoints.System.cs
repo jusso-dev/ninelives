@@ -26,7 +26,7 @@ public static partial class NineLivesEndpoints
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)
-        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, NekoFirewallChecker firewallChecker, StartupWarnings warnings, CancellationToken ct) =>
+        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, NekoFirewallChecker firewallChecker, CancellationToken ct) =>
         {
             if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem))
             {
@@ -37,7 +37,7 @@ public static partial class NineLivesEndpoints
             Task<string?>? firewallTask = null;
             if (firewallChecker.IsApplicable)
             {
-                // Run with its own bounded timeout (not linked to client disconnect) so a closing tab cannot poison cached firewall state
+                // Run with its own bounded timeout; ProbeCompleted publishes the result into StartupWarnings even if this HTTP request disconnects.
                 firewallTask = firewallChecker.CheckAsync(CancellationToken.None);
             }
 
@@ -45,7 +45,6 @@ public static partial class NineLivesEndpoints
             if (firewallTask is not null)
             {
                 var problem = await firewallTask.WaitAsync(ct);
-                warnings.SetCheckWarning(StartupWarnings.NekoFirewallKey, problem);
                 results.Add(new ConnectionCheck("Neko chamber firewall", problem));
             }
 

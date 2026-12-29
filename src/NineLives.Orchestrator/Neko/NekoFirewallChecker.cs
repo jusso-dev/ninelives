@@ -25,7 +25,7 @@ public sealed class NekoFirewallChecker(
     private const string DockerApiVersionPrefix = "/v1.47";
     private const string ProbeLabel = "ninelives.firewall_probe";
     private const string ExpiryLabel = "ninelives.expires_at";
-    private const string DocsAnchor = "Architecture -> Neko chambers";
+    public const string DocsAnchor = "Architecture -> Neko chambers";
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(12);
 
     internal const int ExitCodeOk = 0;
@@ -35,6 +35,10 @@ public sealed class NekoFirewallChecker(
 
     private readonly Lock _flightLock = new();
     private Task<string?>? _inFlight;
+    private long _sequence;
+
+    /// <summary>Raised whenever a probe finishes, with its monotonic sequence number and warning (or null if rules held).</summary>
+    public event Action<long, string?>? ProbeCompleted;
 
     /// <summary>
     /// Probe script run inside a hardened container on <c>detonation_net</c> with no proxy configured.
@@ -118,7 +122,8 @@ public sealed class NekoFirewallChecker(
             }
             else
             {
-                shared = RunSingleFlightAsync();
+                var sequence = ++_sequence;
+                shared = RunSingleFlightAsync(sequence);
                 if (!shared.IsCompleted)
                 {
                     _inFlight = shared;
@@ -129,10 +134,12 @@ public sealed class NekoFirewallChecker(
         return ct.CanBeCanceled ? shared.WaitAsync(ct) : shared;
     }
 
-    private async Task<string?> RunSingleFlightAsync()
+    private async Task<string?> RunSingleFlightAsync(long sequence)
     {
         using var limit = new CancellationTokenSource(ProbeTimeout);
-        return await RunProbeAsync(limit.Token).ConfigureAwait(false);
+        var warning = await RunProbeAsync(limit.Token).ConfigureAwait(false);
+        ProbeCompleted?.Invoke(sequence, warning);
+        return warning;
     }
 
     private async Task<string?> RunProbeAsync(CancellationToken ct)
@@ -283,6 +290,11 @@ public sealed class NekoFirewallChecker(
             var now = DateTimeOffset.UtcNow;
             foreach (var container in containers)
             {
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 if (container.Id is not { Length: > 0 } id)
                 {
                     continue;
@@ -295,7 +307,7 @@ public sealed class NekoFirewallChecker(
                     continue;
                 }
 
-                await TryRemoveContainerAsync(options, id).ConfigureAwait(false);
+                await TryRemoveContainerAsync(options, id, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException)
@@ -370,11 +382,14 @@ public sealed class NekoFirewallChecker(
         return (null, lastError ?? "no Neko browser image could be started");
     }
 
-    private async Task TryRemoveContainerAsync(NekoOptions options, string containerId)
+    private async Task TryRemoveContainerAsync(NekoOptions options, string containerId, CancellationToken parentCt = default)
     {
         try
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var limit = parentCt.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(parentCt)
+                : new CancellationTokenSource();
+            limit.CancelAfter(TimeSpan.FromSeconds(5));
             using var _ = await CreateDockerClient(options).DeleteAsync(
                 $"{DockerApiVersionPrefix}/containers/{Uri.EscapeDataString(containerId)}?force=true&v=true", limit.Token).ConfigureAwait(false);
         }
