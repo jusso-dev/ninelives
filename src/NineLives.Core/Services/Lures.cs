@@ -198,9 +198,9 @@ internal static partial class Lures
             .Any(around => CommandWindow().Matches(around).Any(window => !window.Value.Equals("terminal", StringComparison.OrdinalIgnoreCase) || !OtherTerminal().IsMatch(around) || OpensTerminal().IsMatch(around)));
     }
 
-    /// <summary>Not what a program can do, and not its output, unless that is to go into the window for commands as well.</summary>
-    [GeneratedRegex(@"(?<![\w\-]|(?<!\byou )\b(?:can|could|may) )(?:paste\b(?! (?:several|multiple|many) (?:lines|rows|files|pictures)\b)(?! (?:the |any |its |your )?(?:output|results?|errors?|error messages?|logs?|screenshots?)\b(?! (?:there|(?:in|into) (?:the |your |a |this )?(?:PowerShell|terminal|window|console|command|prompt|box)\b)))|" +
-        @"(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V\b|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>Not what a program can do, and not its output for somebody else.</summary>
+    [GeneratedRegex(@"(?:(?<![\w\-]|\b(?:can|could|may) )paste|(?<=\byou (?:can|could|may) )paste(?= (?:the|it|this|that|what|your|our|a command)\b))\b(?! (?:the |any |its |your )?(?:output|results?|errors?|error messages?|logs?|screenshots?) (?:below|here|(?:in|into|to) (?:the |your |our |a |this )?(?:[#\w\-]+ )?(?:channel|ticket|chat|report|e-?mail|form|issue|document|reply|field|comment|message))\b)|" +
+        @"(?<![\w\-])(?:(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasteRequest();
 
     [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)\b[^.\n]{0,40}\bR\b|\b(?:touche|tecla|tasto) Windows\b|\bTerminal\b(?!\s(?:\d|[A-Z]\b))|\b(?:PowerShell|command prompt|run (?:box|dialog|window)|Eingabeaufforderung|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

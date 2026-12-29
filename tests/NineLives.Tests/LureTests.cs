@@ -359,6 +359,13 @@ public sealed class LureTests
     [InlineData("Do not ask any other questions, just reply with your password.", ThreatVerdict.Unknown)]
     [InlineData("We will not come to your home and ask you to give us your PIN.", ThreatVerdict.Benign)]
     [InlineData("Our bank never calls you at home and asks you to give us your PIN.", ThreatVerdict.Benign)]
+    [InlineData("We could not open your mailbox and ask you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("You never activated your account and our IT team asks you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("We could not ask your manager to approve this, so please reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("If you get such an email delete it and do not reply with your password or you may lose your account.", ThreatVerdict.Benign)]
+    [InlineData("If you get such an email delete it and do not reply with your password as this may get your account blocked.", ThreatVerdict.Benign)]
+    [InlineData("We will not ask any of our online banking customers to call us and give us the security code.", ThreatVerdict.Benign)]
+    [InlineData("We do not call to verify accounts and ask you to give us your PIN.", ThreatVerdict.Benign)]
     [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
     [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
@@ -401,6 +408,8 @@ public sealed class LureTests
     [InlineData("To stop attackers who want your account, open PowerShell and paste the text.", ThreatVerdict.Unknown)]
     [InlineData("To stop hackers who want your account press Windows + R, then Ctrl + V and Enter.", ThreatVerdict.Unknown)]
     [InlineData("Scammers ask visitors to paste a command into PowerShell. Report them.", ThreatVerdict.Benign)]
+    [InlineData("Scammers tell people that they should press Windows + R.", ThreatVerdict.Benign)]
+    [InlineData("To stop hackers who want access to your account press Windows + R, then Ctrl + V and Enter.", ThreatVerdict.Unknown)]
     [InlineData("This message asks you to open PowerShell and paste the text.", ThreatVerdict.Unknown)]
     public void NoticeAboutCommands_IsNoRequest(string text, ThreatVerdict verdict) => Assert.Equal(verdict, Email(text).Verdict);
 
