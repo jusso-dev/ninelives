@@ -133,8 +133,9 @@ internal static partial class RtfDocument
     {
         var text = new StringBuilder();
         var aside = new StringBuilder();
-        var seen = new StringBuilder();
-        var hidesText = false;
+
+        // The text without what is hidden, from the first word on that is. Most documents hide nothing.
+        StringBuilder? seen = null;
         var listing = new StringBuilder();
 
         // What the document does, apart from what it shows
@@ -168,7 +169,7 @@ internal static partial class RtfDocument
                     text.Append(value);
                     if (!group.IsUnseen)
                     {
-                        seen.Append(value);
+                        seen?.Append(value);
                     }
 
                     break;
@@ -239,7 +240,7 @@ internal static partial class RtfDocument
                     // An empty one changes nothing, so it does not split an address either
                     text.Length -= text.Length == ended.ApartStart ? 1 : 0;
                     text.Append(text.Length >= ended.ApartStart ? "\n" : string.Empty);
-                    seen.Append('\n');
+                    seen?.Append('\n');
                 }
 
                 if (ended is { IsStart: true, Target: Target.Field })
@@ -390,7 +391,7 @@ internal static partial class RtfDocument
                         break;
                     case "v" or "deleted":
                         group.IsUnseen = number != 0 || numberStart >= content.Length || !char.IsAsciiDigit((char)content[numberStart]);
-                        hidesText |= group.IsUnseen;
+                        seen ??= group.IsUnseen ? new StringBuilder(text.ToString()) : null;
                         break;
                     case "plain":
                         group.IsUnseen = false;
@@ -407,7 +408,7 @@ internal static partial class RtfDocument
                         else if (group is { Target: Target.Text, IsAside: false, ApartStart: 0 } && Apart.Contains(word))
                         {
                             text.Append('\n');
-                            seen.Append('\n');
+                            seen?.Append('\n');
                             group.ApartStart = text.Length;
                         }
 
@@ -454,7 +455,7 @@ internal static partial class RtfDocument
         return OfficeContents.None with
         {
             Text = text.Append('\n').Append(aside).Append('\n').Append(commands).ToString(),
-            Shown = hidesText ? seen.ToString() : null,
+            Shown = seen?.ToString(),
             Listing = listing.ToString(),
             Files = files,
             Links = links,
