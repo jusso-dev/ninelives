@@ -4385,15 +4385,19 @@
     setText("assignSelectedBtn", "Assign");
   }
 
-  function selectCases(cases) {
-    if (!cases.length) selectedCases.clear();
-    for (const c of cases.flatMap(casesForRow)) if (c.status !== "Closed") selectedCases.set(c.caseId, c);
+  function syncSelectionCheckboxes() {
     for (const box of document.querySelectorAll("#casesBody [data-selects]")) {
       const row = cachedCases.find((c) => c.caseId === box.dataset.selects);
       const members = row ? casesForRow(row) : [];
       box.checked = members.length > 0 && members.every((m) => selectedCases.has(m.caseId));
       box.indeterminate = !box.checked && members.some((m) => selectedCases.has(m.caseId));
     }
+  }
+
+  function selectCases(cases) {
+    if (!cases.length) selectedCases.clear();
+    for (const c of cases.flatMap(casesForRow)) if (c.status !== "Closed") selectedCases.set(c.caseId, c);
+    syncSelectionCheckboxes();
     refreshSelection();
   }
 
@@ -4403,6 +4407,8 @@
     const comment = el("selectionNote")?.value.trim() || "";
     if (!assignedTo || button.disabled) return;
     button.disabled = true;
+    const assigned = [];
+    const left = [];
     try {
       if (el("selectionUnknown").classList.contains("hidden") && !(await isKnownPerson(assignedTo))) {
         setText("selectionUnknown", unknownPersonText(assignedTo));
@@ -4411,15 +4417,16 @@
         return;
       }
       const allCases = [...selectedCases.values()].map((c) => ({ caseId: c.caseId, assignedTo: c.assignedTo || "" }));
-      const assigned = [];
-      const left = [];
       const batchSize = 200;
       for (let i = 0; i < allCases.length; i += batchSize) {
         if (!currentPrincipal) return;
         const body = { assignedTo, cases: allCases.slice(i, i + batchSize), ...(comment ? { comment } : {}) };
         const res = await apiFetch("/api/v1/cases/assign", { method: "POST", body: JSON.stringify(body) });
-        assigned.push(...(res.assigned || []));
-        left.push(...(res.left || []));
+        const batchAssigned = res.assigned || [];
+        const batchLeft = res.left || [];
+        assigned.push(...batchAssigned);
+        left.push(...batchLeft);
+        for (const caseId of [...batchAssigned, ...batchLeft]) selectedCases.delete(caseId);
       }
       showToast(
         `${pluralise(assigned.length, "case")} assigned to ${assignedTo}${comment ? " with handover note" : ""}.${left.length ? ` ${left.length} stayed as ${left.length === 1 ? "it was" : "they were"}, because a colleague was faster.` : ""}`,
@@ -4431,7 +4438,32 @@
       el("workspaceTitle").focus({ preventScroll: true });
       await loadCases();
     } catch (err) {
-      if (currentPrincipal) showToast(`The cases were not assigned: ${err.message}`, "danger");
+      if (currentPrincipal) {
+        if (assigned.length || left.length) {
+          const reloaded = await loadCases();
+          if (!currentPrincipal) return;
+          if (reloaded) {
+            const refreshedCases = cachedCases.flatMap(casesForRow);
+            for (const caseId of [...selectedCases.keys()]) {
+              const now = refreshedCases.find((c) => c.caseId === caseId);
+              if (!now) continue;
+              // Drop cases already closed or already assigned to the target (avoiding duplicate handover notes),
+              // while keeping original assignedTo on unattempted cases so server concurrency still protects colleagues.
+              if (now.status === "Closed" || (now.assignedTo || "").toLowerCase() === assignedTo.toLowerCase()) {
+                selectedCases.delete(caseId);
+              }
+            }
+          }
+          syncSelectionCheckboxes();
+          refreshSelection();
+          showToast(
+            `${pluralise(assigned.length, "case")} assigned to ${assignedTo} before a later batch failed: ${err.message}.${left.length ? ` ${left.length} stayed as ${left.length === 1 ? "it was" : "they were"}, because a colleague was faster.` : ""} ${pluralise(selectedCases.size, "case")} remain selected to retry.`,
+            "danger"
+          );
+        } else {
+          showToast(`The cases were not assigned: ${err.message}`, "danger");
+        }
+      }
     } finally {
       button.disabled = false;
     }
@@ -4522,15 +4554,45 @@
     };
   }
 
+  function showCampaignReplyPrompt(closedReported) {
+    const prompt = el("campaignReplyPrompt");
+    if (!prompt) return;
+    if (closedReported.length) {
+      const firstClosedId = closedReported[0].caseId;
+      const text = document.createElement("span");
+      text.textContent = `Closed ${pluralise(closedReported.length, "reported email")}. Each reporter still needs an answer.`;
+      const actions = document.createElement("div");
+      actions.className = "btn-group";
+      actions.append(
+        createButton("Reply to Reporters", "btn-secondary", async () => {
+          prompt.classList.add("hidden");
+          await openCaseDrawer(firstClosedId);
+          el("caseReplyHeading")?.scrollIntoView({ block: "start" });
+        }, "reply-closed-reporters-btn"),
+        createButton("Dismiss", "btn-ghost", () => {
+          prompt.classList.add("hidden");
+          el("workspaceTitle")?.focus({ preventScroll: true });
+        })
+      );
+      prompt.replaceChildren(text, actions);
+      prompt.classList.remove("hidden");
+    } else {
+      prompt.replaceChildren();
+      prompt.classList.add("hidden");
+    }
+  }
+
   async function closeSelected() {
     const button = el("closeSelectionConfirmBtn");
     const chosen = [...selectedCases.values()].filter((c) => !isColleagues(c));
     if (!chosen.length || button.disabled) return;
     button.disabled = true;
+    const classification = el("closeSelectionOutcome").value;
+    const finding = el("closeSelectionFinding").value.trim();
     // How many are closed in the end is not known yet, and this stays in the ledger
     const ending = chosen.length > 1 ? "\n\nThis finding was written for several cases of the queue at once." : "";
+    const result = { closed: [], left: [], alreadyClosed: [] };
     try {
-      const result = { closed: [], left: [], alreadyClosed: [] };
       const batchSize = 200;
       for (let i = 0; i < chosen.length; i += batchSize) {
         if (!currentPrincipal) return;
@@ -4538,45 +4600,22 @@
         const res = await apiFetch("/api/v1/cases/close", {
           method: "POST",
           body: JSON.stringify({
-            classification: el("closeSelectionOutcome").value,
-            comment: el("closeSelectionFinding").value.trim() + ending,
+            classification,
+            comment: finding + ending,
             cases: batch.map(({ caseId, activityCount }) => ({ caseId, activityCount }))
           })
         });
-        result.closed.push(...(res.closed || []));
-        result.left.push(...(res.left || []));
-        result.alreadyClosed.push(...(res.alreadyClosed || []));
+        const batchClosed = res.closed || [];
+        const batchLeft = res.left || [];
+        const batchAlreadyClosed = res.alreadyClosed || [];
+        result.closed.push(...batchClosed);
+        result.left.push(...batchLeft);
+        result.alreadyClosed.push(...batchAlreadyClosed);
+        for (const caseId of [...batchClosed, ...batchAlreadyClosed]) selectedCases.delete(caseId);
       }
       const { message, tone } = describeClosed(result, chosen);
       showToast(message, tone);
-      const closedReported = chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy && !c.reporterAnsweredAtUtc);
-      const prompt = el("campaignReplyPrompt");
-      if (prompt) {
-        if (closedReported.length) {
-          const firstClosedId = closedReported[0].caseId;
-          const text = document.createElement("span");
-          text.textContent = `Closed ${pluralise(closedReported.length, "reported email")}. Each reporter still needs an answer.`;
-          const actions = document.createElement("div");
-          actions.className = "btn-group";
-          actions.append(
-            createButton("Reply to Reporters", "btn-secondary", async () => {
-              prompt.classList.add("hidden");
-              await openCaseDrawer(firstClosedId);
-              el("caseReplyHeading")?.scrollIntoView({ block: "start" });
-            }, "reply-closed-reporters-btn"),
-            createButton("Dismiss", "btn-ghost", () => {
-              prompt.classList.add("hidden");
-              el("workspaceTitle")?.focus({ preventScroll: true });
-            })
-          );
-          prompt.replaceChildren(text, actions);
-          prompt.classList.remove("hidden");
-        } else {
-          prompt.replaceChildren();
-          prompt.classList.add("hidden");
-        }
-      }
-      for (const caseId of [...result.closed, ...result.alreadyClosed]) selectedCases.delete(caseId);
+      showCampaignReplyPrompt(chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy && !c.reporterAnsweredAtUtc));
       await loadCases();
       const refreshedCases = cachedCases.flatMap(casesForRow);
       // What is still open keeps its finding. Whoever closes it now has read that somebody has changed it.
@@ -4591,10 +4630,35 @@
     } catch (err) {
       // Without an answer of NineLives itself, nobody knows how far it has come
       const isUnclear = !err.status || err.status >= 500;
-      if (currentPrincipal) showToast(isUnclear ? "The answer got lost, so some of the cases can be closed already. Try again for the rest." : `The cases were not closed: ${err.message}`, "danger");
-      if (isUnclear) loadCases();
+      const hasEarlierBatch = result.closed.length > 0 || result.alreadyClosed.length > 0 || result.left.length > 0;
+      if (currentPrincipal) {
+        if (hasEarlierBatch) {
+          // Drop cases already refused as modified in earlier batches so retry never bypasses colleague changes.
+          for (const caseId of result.left) selectedCases.delete(caseId);
+          showCampaignReplyPrompt(chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy && !c.reporterAnsweredAtUtc));
+          const reloaded = await loadCases();
+          if (!currentPrincipal) return;
+          if (reloaded) {
+            const refreshedCases = cachedCases.flatMap(casesForRow);
+            for (const caseId of [...selectedCases.keys()]) {
+              const now = refreshedCases.find((c) => c.caseId === caseId);
+              if (now && now.status === "Closed") selectedCases.delete(caseId);
+            }
+          }
+          syncSelectionCheckboxes();
+          refreshSelection();
+          const unresolved = [...selectedCases.values()].filter((c) => !isColleagues(c)).length;
+          showToast(
+            `${pluralise(result.closed.length, "case")} closed${result.alreadyClosed.length ? ` (${result.alreadyClosed.length} already closed)` : ""}${result.left.length ? `, ${result.left.length} stayed open because somebody changed ${result.left.length === 1 ? "it" : "them"}` : ""} before a later batch failed: ${isUnclear ? "the answer got lost for the rest" : err.message}. ${pluralise(unresolved, "case")} remain selected to retry.`,
+            "danger"
+          );
+        } else {
+          showToast(isUnclear ? "The answer got lost, so some of the cases can be closed already. Try again for the rest." : `The cases were not closed: ${err.message}`, "danger");
+          if (isUnclear) loadCases();
+        }
+      }
     } finally {
-      button.disabled = false;
+      button.disabled = !currentPrincipal || ![...selectedCases.values()].some((c) => !isColleagues(c));
     }
   }
 

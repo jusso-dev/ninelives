@@ -726,7 +726,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 }).WithActivity(actor, summary, comment);
             }
 
-            return comment is null ? next : next.WithActivity(actor, "Added a note", comment);
+            return comment is null ? next : next.WithActivity(actor, listed is not null ? CaseActivity.HandoverNoteSummary : "Added a note", comment);
         }
     }
 

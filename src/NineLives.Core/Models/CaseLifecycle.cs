@@ -68,6 +68,9 @@ public sealed record CaseActivity(
     public bool IsAboutChamber => Summary == ChamberNotStarted || (Summary.Contains(" an isolated ", StringComparison.Ordinal) && Array.Exists(ChamberVerbs, verb => Summary.StartsWith(verb, StringComparison.Ordinal)));
 
     public const string ChamberNotStarted = "The isolated browser was not started";
+
+    /// <summary>Shared shift-handover note attached via bulk queue assignment; distinct from an individual investigation note.</summary>
+    public const string HandoverNoteSummary = "Added a handover note";
 }
 
 /// <summary>

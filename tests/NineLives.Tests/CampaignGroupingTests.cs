@@ -372,6 +372,86 @@ public sealed class CampaignGroupingTests
             $"/api/v1/cases/{f.CaseId}/same-email",
             NineLivesJsonContext.Default.SameEmailCases))!;
         Assert.Single(sameCleared.Cases, x => x.CaseId == g.CaseId);
+
+        // 4. Individual note added without FirstLookUtc (e.g. API-key PATCH) must NOT be hidden by a later shared handover,
+        //    and a shared handover note must NOT cause FindEarlierLook() to backdate FirstLookUtc on a later individual update.
+        var h = await UploadReportAsync(analyst, ReportedEmail("Hal", subject: "Handover provenance test"));
+        var i = await UploadReportAsync(analyst, ReportedEmail("Ida", subject: "Handover provenance test"));
+        var j = await UploadReportAsync(analyst, ReportedEmail("Jon", subject: "Handover provenance test"));
+
+        // Simulate an API-key PATCH that adds an individual "Added a note" without setting FirstLookUtc
+        await store.UpdateCaseAsync(
+            h.CaseId,
+            x => x.WithActivity("playbook@api.ninelives.local", "Added a note", "Automated enrichment note"),
+            CancellationToken.None);
+
+        // Now bulk-hand over all three with a shared handover note
+        var handoverTimeBefore = DateTimeOffset.UtcNow.AddSeconds(-1);
+        using (var hoResp = await analyst.PostAsJsonAsync(
+            "/api/v1/cases/assign",
+            new AssignCasesRequest(
+                "night2@contoso.example",
+                [new CaseOwner(h.CaseId, string.Empty), new CaseOwner(i.CaseId, string.Empty), new CaseOwner(j.CaseId, string.Empty)],
+                "Shared shift note"),
+            NineLivesJsonContext.Default.AssignCasesRequest))
+        {
+            hoResp.EnsureSuccessStatusCode();
+        }
+
+        // `i` and `j` stay grouped together; `h` MUST stand alone because it has an individual "Added a note"
+        var qProv = (await analyst.GetFromJsonAsync(
+            "/api/v1/cases/queue?status=active&assignedTo=night2@contoso.example&groupCampaigns=true&limit=50",
+            NineLivesJsonContext.Default.CaseQueueResponse))!;
+        Assert.Equal(2, qProv.GroupedTotal);
+        var provGroup = Assert.Single(qProv.Cases, row => row.CampaignCount == 2);
+        Assert.Equivalent(new[] { i.CaseId, j.CaseId }, provGroup.GroupedCases!.Select(m => m.CaseId).ToArray());
+        Assert.Contains(qProv.Cases, row => row.CaseId == h.CaseId && row.CampaignCount is null);
+
+        var sameProv = (await analyst.GetFromJsonAsync(
+            $"/api/v1/cases/{i.CaseId}/same-email",
+            NineLivesJsonContext.Default.SameEmailCases))!;
+        Assert.Single(sameProv.Cases, x => x.CaseId == j.CaseId);
+
+        // Backdate the shared handover activity on `i` by 1 hour, then make an individual update as a human analyst:
+        // FirstLookUtc must be ~now, NOT backdated to the shared handover note timestamp!
+        var oneHourAgo = DateTimeOffset.UtcNow.AddHours(-1);
+        await store.UpdateCaseAsync(
+            i.CaseId,
+            x => x with
+            {
+                Activity = [.. (x.Activity ?? []).Select(act => act.Summary == CaseActivity.HandoverNoteSummary ? act with { AtUtc = oneHourAgo } : act)]
+            },
+            CancellationToken.None);
+
+        using (var humanPatch = await analyst.PatchAsJsonAsync(
+            $"/api/v1/cases/{i.CaseId}",
+            new UpdateCaseRequest(Comment: "Human analyst first look"),
+            NineLivesJsonContext.Default.UpdateCaseRequest))
+        {
+            humanPatch.EnsureSuccessStatusCode();
+        }
+
+        var looked = (await store.GetCaseAsync(i.CaseId))!;
+        Assert.NotNull(looked.FirstLookUtc);
+        Assert.True(looked.FirstLookUtc > handoverTimeBefore, $"Expected FirstLookUtc ({looked.FirstLookUtc:O}) to ignore shared handover note at {oneHourAgo:O}");
+
+        // 5. Store mutations return the normalized CampaignKey immediately (both UpdateCaseAsync overloads & CreateCaseAsync)
+        var beforeKey = looked.CampaignKey;
+        Assert.NotNull(beforeKey);
+        var updatedDirect = (await store.UpdateCaseAsync(
+            i.CaseId,
+            x => x with { Verdict = ThreatVerdict.Malicious },
+            CancellationToken.None))!;
+        Assert.NotEqual(beforeKey, updatedDirect.CampaignKey);
+        Assert.Equal((await store.GetCaseAsync(i.CaseId))!.CampaignKey, updatedDirect.CampaignKey);
+
+        var updatedAudited = (await store.UpdateCaseAsync(
+            i.CaseId,
+            x => x with { Verdict = ThreatVerdict.Benign },
+            x => new LedgerEntry(AuditActor.System("test"), "case.update", "InvestigationCase", x.CaseId, "Success", new Dictionary<string, string>()),
+            CancellationToken.None))!;
+        Assert.NotEqual(updatedDirect.CampaignKey, updatedAudited.CampaignKey);
+        Assert.Equal((await store.GetCaseAsync(i.CaseId))!.CampaignKey, updatedAudited.CampaignKey);
     }
 
     [Fact]
@@ -422,6 +502,7 @@ public sealed class CampaignGroupingTests
             {
                 await store.SaveCaseAsync(MakeEmailCase("CASE-OLD-1", "Ana"));
                 await store.SaveCaseAsync(MakeEmailCase("CASE-OLD-2", "Bo"));
+                await store.SaveCaseAsync(MakeEmailCase("CASE-OLD-CUSTOM-TITLE", "Di") with { Title = "Finance escalation ticket #42" });
                 await store.SaveCaseAsync(MakeEmailCase("CASE-OLD-CLOSED", "Cy") with
                 {
                     Status = CaseStatus.Closed,
@@ -440,17 +521,24 @@ public sealed class CampaignGroupingTests
 
             using var upgraded = CreateFileStore(connStr);
             var queue = await upgraded.QueryCasesAsync(new CaseQuery([CaseStatus.Open], MostUrgentFirst: true) { GroupCampaigns = true });
-            Assert.Equal(2, queue.Total);
+            Assert.Equal(3, queue.Total);
             Assert.Equal(1, queue.GroupedTotal);
             var row = Assert.Single(queue.Cases);
-            Assert.Equal(2, row.CampaignCount);
+            Assert.Equal(3, row.CampaignCount);
 
-            // Closed pre-upgrade report was also backfilled so campaign replies include it
+            // Closed and manually-titled pre-upgrade reports were also backfilled so campaign replies include them
             var primary = (await upgraded.GetCaseAsync("CASE-OLD-1"))!;
             Assert.NotNull(primary.CampaignKey);
             var (allInCampaign, totalInCampaign) = await upgraded.FindCasesByCampaignKeyAsync(primary.CampaignKey!);
-            Assert.Equal(3, totalInCampaign);
+            Assert.Equal(4, totalInCampaign);
             Assert.Contains(allInCampaign, x => x.CaseId == "CASE-OLD-CLOSED");
+            Assert.Contains(allInCampaign, x => x.CaseId == "CASE-OLD-CUSTOM-TITLE");
+
+            // CreateCaseAsync also returns the normalized CampaignKey immediately
+            var created = await upgraded.CreateCaseAsync(
+                MakeEmailCase("CASE-NEW-1", "Eve"),
+                new LedgerEntry(AuditActor.System("test"), "case.create", "InvestigationCase", "CASE-NEW-1", "Success", new Dictionary<string, string>()));
+            Assert.Equal(primary.CampaignKey, created.CampaignKey);
         }
         finally
         {

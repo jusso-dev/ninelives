@@ -1446,7 +1446,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             var updated = change(current) with { UpdatedAtUtc = NextTime() };
-            await WriteCaseAsync(connection, transaction, updated, ct).ConfigureAwait(false);
+            updated = await WriteCaseAsync(connection, transaction, updated, ct).ConfigureAwait(false);
             await transaction.CommitAsync(ct).ConfigureAwait(false);
             return updated;
         }
@@ -1483,8 +1483,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     return null;
                 }
 
-                await WriteCaseAsync(connection, transaction, updated, CancellationToken.None).ConfigureAwait(false);
-                result = updated;
+                result = await WriteCaseAsync(connection, transaction, updated, CancellationToken.None).ConfigureAwait(false);
                 return EntryText.From(entry);
             }).ConfigureAwait(false);
             return result;
@@ -1516,7 +1515,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 UpdatedAtUtc = now,
                 TriagedAtUtc = investigationCase.TriagedAtUtc is null ? null : now
             };
-            await WriteCaseAsync(connection, transaction, investigationCase, CancellationToken.None).ConfigureAwait(false);
+            investigationCase = await WriteCaseAsync(connection, transaction, investigationCase, CancellationToken.None).ConfigureAwait(false);
             return EntryText.From(entry);
         }).ConfigureAwait(false);
         return investigationCase;
@@ -1585,7 +1584,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             : null;
     }
 
-    private static async Task WriteCaseAsync(
+    private static async Task<InvestigationCase> WriteCaseAsync(
         SqliteConnection connection,
         SqliteTransaction? transaction,
         InvestigationCase investigationCase,
@@ -1636,6 +1635,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         cmd.Parameters.AddWithValue("$payload_json", payloadJson);
 
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        return investigationCase;
     }
 
     public async Task<InvestigationCase?> GetCaseAsync(string caseId, CancellationToken ct = default)
@@ -1735,7 +1735,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     WHERE case_id > $after_case_id
                       AND CASE WHEN json_valid(payload_json)
                                THEN json_extract(payload_json, '$.campaignKey') IS NULL
-                                    AND json_extract(payload_json, '$.title') LIKE $prefix
                                     AND EXISTS (
                                         SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a
                                         WHERE json_extract(a.value, '$.email.fingerprint') IS NOT NULL
@@ -1745,7 +1744,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     LIMIT $limit;
                     """;
                 select.Parameters.AddWithValue("$after_case_id", afterCaseId);
-                select.Parameters.AddWithValue("$prefix", $"{Workflow.SameEmail.Title}%");
                 select.Parameters.AddWithValue("$limit", batchSize);
                 await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -2013,7 +2011,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                                   AND json_extract(value, '$.summary') GLOB 'Reported by *'
                                   AND json_extract(value, '$.comment') IS NULL)
                              OR json_extract(value, '$.summary') GLOB 'Assigned to *'
-                             OR json_extract(value, '$.summary') IN ('Cleared the assignee', 'Added a note')
+                             OR json_extract(value, '$.summary') IN ('Cleared the assignee', '{CaseActivity.HandoverNoteSummary}')
                          )
                      )
                     THEN json_array(
@@ -2021,7 +2019,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         coalesce(json_extract(payload_json, '$.severity'), ''),
                         lower(coalesce(json_extract(payload_json, '$.assignedTo'), '')),
                         coalesce((SELECT json_extract(value, '$.comment') FROM json_each(payload_json, '$.activity')
-                                  WHERE json_extract(value, '$.comment') IS NOT NULL AND {IsNotAboutChamber("value")} ORDER BY key DESC LIMIT 1), '')
+                                  WHERE json_extract(value, '$.comment') IS NOT NULL
+                                    AND json_extract(value, '$.summary') = '{CaseActivity.HandoverNoteSummary}'
+                                  ORDER BY key DESC LIMIT 1), '')
                     )
                     ELSE 'c:' || case_id
                 END

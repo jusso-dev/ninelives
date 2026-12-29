@@ -112,7 +112,7 @@ public static class SameEmail
             var summary = entries[i].Summary;
             var isHandover = summary.StartsWith("Assigned to ", StringComparison.Ordinal) ||
                              summary == "Cleared the assignee" ||
-                             summary == "Added a note";
+                             summary == CaseActivity.HandoverNoteSummary;
             if (!isHandover)
             {
                 return false;
@@ -122,12 +122,11 @@ public static class SameEmail
         return string.Equals(LatestHandoverNoteOf(one), LatestHandoverNoteOf(other), StringComparison.Ordinal);
     }
 
-    /// <summary>Excludes closing findings so <c>POST /same-email/close</c> still matches right after the primary case was closed.</summary>
+    /// <summary>Returns the latest shared shift-handover note so individual analyst notes or closing findings on the primary case never mask it.</summary>
     private static string? LatestHandoverNoteOf(InvestigationCase c) =>
         (c.Activity ?? []).LastOrDefault(a =>
             a.Comment is not null &&
-            !a.IsAboutChamber &&
-            !a.Summary.StartsWith("Closed as ", StringComparison.Ordinal))?.Comment;
+            a.Summary == CaseActivity.HandoverNoteSummary)?.Comment;
 
     /// <summary>
     /// True when everything that this case is about is in the other one as well, so that a decision about the other one says
