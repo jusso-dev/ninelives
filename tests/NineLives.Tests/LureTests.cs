@@ -249,6 +249,12 @@ public sealed class LureTests
     [InlineData("Si vous n'avez pas autoris\u00E9 ce paiement, \u0430ppelez le +33 1 55 50 12 34.")]
     [InlineData("<style>.a{color:red} @media (max-width:600px){.y{display:none}} p span.x, .z {display:none}</style>If you did not author<span class='b x'>xq</span>ize <b class=y>this</b>, call +1 (808) 555-0142.")]
     [InlineData("<style>.x{font-size:0} #y{display:none}</style>If you did not author<span class=x>xq</span>ize this, <i id=y>on Monday, </i>call +1 (808) 555-0142.")]
+    [InlineData("<style>.x{display:none} span{font-size:14px}</style>If you did not author<span class=x>xq</span>ize this, call +1 (808) 555-0142.")]
+    [InlineData("<style>@media (min-width:5000px){.r{display:none}} .never .r{display:none}</style><b class=r>If you did not authorize this, <a href='tel:+18085550142'>call us</a>.</b>")]
+    [InlineData("<style>.x{font-size:0} .y{font-size:16px}</style><span class=x><b class=y>If you did not authorize this, <a href='tel:+18085550142'>call us</a>.</b></span>")]
+    [InlineData("<STYLE type='text/css'><!-- .x{display:none!important} .x{display:inline} --></STYLE>If you did not author<span class=x style='display:block'>xq</span>ize this, call +1 (808) 555-0142.")]
+    [InlineData("If you did not auth\u043Er\u0131ze this, call +1 (808) 555-0142.")]
+    [InlineData("If you did not authorize this, <a href='tel:+61255501234'>call us</a>.")]
     [InlineData("If you did not authorize this, <a href='tel:%2B%31%38%30%38%35%35%35%30%31%34%32'>call us")]
     [InlineData("<pre>If you did not\r\nauthorize this, call\r\n+1 (808) 555-0142.</pre>")]
     public void CallAboutAPaymentInOtherSpellings_IsNotCleared(string call)
@@ -259,6 +265,45 @@ public sealed class LureTests
 
         Assert.Equal(ThreatVerdict.Unknown, result.Verdict);
         Assert.Contains(result.Findings, f => f.Contains("announces a payment (399,99 $)", StringComparison.Ordinal));
+    }
+
+    /// <summary>An account can be stolen without a link. People also write about passwords of files, and banks warn.</summary>
+    [Theory]
+    [InlineData("Please reply with your password to keep your mailbox.", ThreatVerdict.Unknown)]
+    [InlineData("Send me the six-digit code when it arrives.", ThreatVerdict.Unknown)]
+    [InlineData("Tell us the code that you receive by text message.", ThreatVerdict.Unknown)]
+    [InlineData("Bitte antworten Sie mit Ihrem Benutzernamen und Ihrem Passwort.", ThreatVerdict.Unknown)]
+    [InlineData("Merci de nous envoyer votre mot de passe.", ThreatVerdict.Unknown)]
+    [InlineData("Can you send me the password for the file?", ThreatVerdict.Benign)]
+    [InlineData("We will never ask you to send us your password.", ThreatVerdict.Benign)]
+    [InlineData("Don't reply with your password.", ThreatVerdict.Benign)]
+    [InlineData("Your verification code is 482913. Do not give it to anyone.", ThreatVerdict.Benign)]
+    [InlineData("Send me your postcode, and tell us the discount code.", ThreatVerdict.Benign)]
+    [InlineData("Choose a new password in your account. Reply to this email if you have questions.", ThreatVerdict.Benign)]
+    public void RequestForAPassword_IsNotCleared(string text, ThreatVerdict verdict) => Assert.Equal(verdict, Email(text).Verdict);
+
+    [Fact]
+    public void GiftCardsOnTwoLines_AreNoticed()
+    {
+        const string text = "I need you to buy\r\nfive gift cards for a client.\r\nSend me photos of the codes.";
+
+        var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.ASCII.GetBytes($"From: dana.ceo@gmail.com\r\nTo: bo@contoso.com\r\nSubject: Client\r\n\r\n{text}\r\n"));
+
+        Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-MAIL-014");
+    }
+
+    /// <summary>Many elements, many rules, and names that are all different.</summary>
+    [Theory]
+    [InlineData("b,", "b{opacity:1}", "<b>")]
+    [InlineData(".x.b{opacity:0}", "", "<b class='x N b'>")]
+    public void StylesThatAreALotOfWork_HaveAnEnd(string rule, string last, string element)
+    {
+        var elapsed = TimeLimit.Start();
+        var page = $"<style>{string.Concat(Enumerable.Repeat(rule, 3_000))}{last}</style>{string.Concat(Enumerable.Range(0, 150_000).Select(i => element.Replace("N", $"n{i}", StringComparison.Ordinal)))}Hello";
+
+        new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.html", Encoding.ASCII.GetBytes(page));
+
+        TimeLimit.Check(elapsed, seconds: 15);
     }
 
     /// <summary>What stands on lines of its own in a list is no request.</summary>

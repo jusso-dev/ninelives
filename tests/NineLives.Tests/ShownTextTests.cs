@@ -77,6 +77,12 @@ public sealed class ShownTextTests
     [InlineData("The plan is ready.", $"Agree here: {Access}", "gives an application access")]
     [InlineData("Our bank details have not changed.", "BSB 062-000, account number 1234 5678", null)]
     [InlineData("Invoice 4711 is due on 15 January.", "BSB 062-000, account number 1234 5678", null)]
+    [InlineData("To see the document, press Windows + R,", "then Ctrl + V and Enter.", "into the window for commands")]
+    [InlineData("Open PowerShell as administrator.", "Paste the line that was copied.", "into the window for commands")]
+    [InlineData("To keep your mailbox, reply to this message", "with your user name and password.", "to send a password or a code")]
+    [InlineData("To install the tool, open a terminal", "and run: brew install garden", null)]
+    [InlineData("Paste the form into your report,", "and press Enter in the field.", null)]
+    [InlineData("We will never send you new bank details by email.", "BSB 062-000, account number 1234 5678", null)]
     [InlineData("The new bank details are in the annex.", "Please ask us.", null)]
     public void RequestInAnAttachedLetter_IsNoAllClear(string first, string second, string? reason)
     {
@@ -135,13 +141,16 @@ public sealed class ShownTextTests
     }
 
     /// <summary>A document can say "call us", and have the number only in the link.</summary>
-    [Fact]
-    public void NumberInALinkOfADocument_IsFound()
+    [Theory]
+    [InlineData("tel:+18085550142")]
+    [InlineData("tel:%2B18085550142")]
+    [InlineData("tel:+61255501234")]
+    public void NumberInALinkOfADocument_IsFound(string target)
     {
         const string call = "If you did not authorize this, call us to cancel the payment.";
-        var pdf = Pdf($"BT /F1 12 Tf 50 700 Td ({Charge}) Tj 0 -14 Td ({call}) Tj ET", "8 0 obj << /Type /Annot /A << /S /URI /URI (tel:+18085550142) >> >> endobj");
+        var pdf = Pdf($"BT /F1 12 Tf 50 700 Td ({Charge}) Tj 0 -14 Td ({call}) Tj ET", $"8 0 obj << /Type /Annot /A << /S /URI /URI ({target}) >> >> endobj");
         var word = Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", $"<w:document xmlns:w='w'><w:p><w:r><w:t>{Charge}</w:t></w:r></w:p><w:p><w:r><w:t>{call}</w:t></w:r></w:p></w:document>"),
-            ("word/_rels/document.xml.rels", "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='a' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='tel:+18085550142' TargetMode='External'/></Relationships>"));
+            ("word/_rels/document.xml.rels", $"<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='a' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='{target}' TargetMode='External'/></Relationships>"));
 
         Assert.True(NamesCall(Analyze("a.pdf", pdf)));
         Assert.True(NamesCall(Analyze("a.docx", word)));

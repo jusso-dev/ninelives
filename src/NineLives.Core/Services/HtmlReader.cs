@@ -337,12 +337,25 @@ internal static partial class HtmlReader
     private static string FrameStylesOf(string html)
     {
         const int maxLength = 100_000;
-        var styles = string.Concat(StyleElement().Matches(html).Select(m => m.Groups[1].Value));
-        return styles.Length > maxLength ? styles[..maxLength] : styles;
-    }
+        const string name = "<style";
+        var styles = new StringBuilder();
+        for (var at = html.IndexOf(name, StringComparison.OrdinalIgnoreCase); at >= 0 && styles.Length < maxLength; at = html.IndexOf(name, at, StringComparison.OrdinalIgnoreCase))
+        {
+            at += name.Length;
+            if (at >= html.Length || (html[at] is not ('>' or '/') && !char.IsWhiteSpace(html[at])))
+            {
+                continue;
+            }
 
-    [GeneratedRegex(@"<style\b[^>]{0,500}>([^<]{0,100000})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex StyleElement();
+            var start = html.IndexOf('>', at) is var end and >= 0 ? end + 1 : html.Length;
+            at = html.IndexOf("</style", start, StringComparison.OrdinalIgnoreCase) is var close and >= 0 ? close : html.Length;
+
+            // Old templates put the rules into a comment, for browsers without styles
+            styles.Append(html.AsSpan(start, Math.Min(at - start, maxLength - styles.Length)).ToString().Replace("<!--", " ", StringComparison.Ordinal).Replace("-->", " ", StringComparison.Ordinal)).Append('\n');
+        }
+
+        return styles.ToString();
+    }
 
     /// <summary>Returns null for one that nobody sees, such as those that count visitors.</summary>
     /// <param name="styles">What the styles of the page say about its frames.</param>

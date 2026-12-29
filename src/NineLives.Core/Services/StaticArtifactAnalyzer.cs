@@ -356,7 +356,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc)))
             .ToList();
         var addresses = carvedIocs.Where(ioc => ioc.Type == IocType.Url).Select(ioc => ioc.Value).ToList();
-        var number = isPage ? null : new[] { archive.ExternalTargets, pdf.Text, rawText, office.Listing }.Select(text => NumberInLink().Match(text)).FirstOrDefault(m => m.Success)?.Groups["number"].Value is { } dialled ? Uri.UnescapeDataString(dialled) : null;
+        var number = isPage ? null : new[] { archive.ExternalTargets, pdf.Text, rawText, office.Listing }.SelectMany(text => NumberInLink().Matches(text).Take(20))
+            .Select(m => Uri.UnescapeDataString(m.Groups["number"].Value)).FirstOrDefault(dialled => dialled.Count(char.IsAsciiDigit) > 6);
         var requests = steps.Run(() => FindRequests(shownText, isPage ? pageText : string.Empty, addresses, number), []);
 
         // For a page, a rule of its own looks at these
@@ -665,7 +666,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     }
 
     /// <summary>A link that dials.</summary>
-    [GeneratedRegex(@"\btel:(?<number>[+\d(][\d\-. ()%]{6,60})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\btel:(?<number>[^\s""'<>]{7,90})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NumberInLink();
 
     /// <summary>In a file, there can be a lot of text in front of a request.</summary>
@@ -675,8 +676,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         const int most = 20;
         const int overlap = 5_000;
         const int step = Lures.MaxText - overlap;
-        var shown = page.Length > 0 ? HtmlReader.ReadShown(page, MaxBytesToCarve, forRules: true) : string.Empty;
-        return new[] { text, shown }.SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
+        string[] shown = page.Length > 0 ? [.. new[] { false, true }.Select(withStyles => HtmlReader.ReadShown(page, MaxBytesToCarve, withNumbers: true, withStyles)).Distinct(StringComparer.Ordinal)] : [];
+        return shown.Prepend(text).SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
             .SelectMany(part => Lures.InFile(part, links, number)).DistinctBy(request => request.Kind).Select(request => request.Description).ToList();
     }
 
