@@ -23,7 +23,7 @@ For everybody who works through cases: reported emails, alerts from Microsoft Se
 3. **Read why it has its verdict.** The case says what speaks against it, in plain words, and what nobody has checked. **Seen before** shows what became of other cases with the same file, link or email.
 4. **Check more, if you need to.** **Inspect** follows a link from the server, **Enrich** asks [threat intelligence](/actions/live-threat-intel), and [Defender](/integrations/defender) tells who else had contact with it.
 5. **Close it** with a classification and what you have found. The form offers to close other reports of the same email along with it.
-6. **Answer the person who reported it.** Every reported email keeps its own draft (and in a campaign, **Other reporters of this campaign** lists individual drafts for every other reporter). For an alert from Sentinel, **Write Back to Sentinel** adds a summary to the incident.
+6. **Answer the person who reported it.** Every reported email keeps its own draft (and in a campaign, **Other reporters of this campaign** lists up to 200 individual drafts for other reporters; if a campaign has more than 200 other reports, open the remaining cases individually from the queue). For an alert from Sentinel, **Write Back to Sentinel** adds a summary to the incident.
 
 New evidence comes in through [Triage](/actions/phishing-triage): **Check Email or File**, or **Check Link or Text**. Each becomes a case. Files are read in memory and not kept.
 
