@@ -275,9 +275,10 @@ class Mailbox:
             week = "receivedDateTime ge 2026-12-19T10:00:00Z"
             is_unread = request["queries"]["$filter"] == f"{week} and isRead eq false"
             assert is_unread or request["queries"]["$filter"] == f"{week} and isRead eq true"
-            assert request["queries"]["$orderby"] == "receivedDateTime" + ("" if is_unread else " desc") and request["queries"]["$select"] == "id,categories,internetMessageId" and request["queries"]["$top"] == "1000"
+            is_newest_first = request["queries"]["$orderby"] == "receivedDateTime desc"
+            assert request["queries"]["$orderby"] in ("receivedDateTime", "receivedDateTime desc") and (is_unread or is_newest_first) and request["queries"]["$select"] == "id,categories,internetMessageId" and request["queries"]["$top"] == ("50" if is_unread and is_newest_first else "1000")
             found = [{"id": f"{name}/k=", "internetMessageId": f"<{name}@mail.example.com>", "categories": list(report["categories"])} for name, report in self.reports.items() if is_unread != bool(report.get("isRead"))]
-            return 200, {"value": (found if is_unread else found[::-1])[:1000]}
+            return 200, {"value": (found[::-1] if is_newest_first else found)[:int(request["queries"]["$top"])]}
         name = urllib.parse.unquote(address.path.removeprefix(f"{user}/messages/").removesuffix("/$value")).removesuffix("/k=")
         if request["method"] == "GET":
             assert "in progress" in self.reports[name]["categories"][-1], "a report has to be marked before it is analysed, or a slow answer analyses it for ever"
@@ -328,9 +329,10 @@ def reported_emails():
     box.run()
     yield check("the oldest report is found among thousands", box.received[0], "source of first")
 
-    box = Mailbox({**{f"junk{i}": NEW for i in range(500)}, "real": NEW})
+    # A campaign that everybody reports, some of which an analyst has opened already, and one other report behind it
+    box = Mailbox({**{f"junk{i}": NEW for i in range(1200)}, **{f"seen{i}": {"categories": [], "isRead": True} for i in range(40)}, "real": NEW})
     box.run()
-    yield check("the newest report does not wait behind hundreds of others", ("source of real" in box.received, "source of junk0" in box.received), (True, True))
+    yield check("the newest report does not wait behind a thousand others", ("source of real" in box.received, "source of junk0" in box.received), (True, True))
 
     for status in (400, 413, 415):
         box = Mailbox({"a": NEW}, {"source of a": (status, {})})

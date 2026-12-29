@@ -12,8 +12,8 @@ Patch release from Test Round 2, again real-user and adversarial testing, agains
 
 ### Fixed
 
-- **An email that somebody else has removed is not removed a second time.** A tab or a list from before could ask Defender again, and the case then named the second person, not the first. NineLives now refuses, says who was faster and when, and the console shows the current list.
-- **A new report no longer waits behind a campaign.** The playbook took the oldest reports first, 10 in five minutes, so after 500 copies a different email waited more than four hours. Half of each run is now for the newest.
+- **In a case, an email that somebody has removed is not removed a second time.** A tab or a list from before could ask Defender again, and the case then named the second person, not the first. NineLives now refuses, says who was faster and when, and the console shows the current list. Two cases about the same campaign keep lists of their own.
+- **A new report no longer waits behind a campaign.** The playbook took the oldest reports first, 10 in five minutes, so after 500 copies a different email waited more than four hours. Each run now takes some of the newest unread reports, too. While more reports arrive than a run takes, some of them still wait.
 - **Chambers never load a persistent profile.** With `KASM_DEFAULT_USER_ID` set and a workspace that keeps profiles, cookies and downloads of one investigation were there in the next.
 - **Removing an email that NineLives found nothing harmful in says so** before you confirm. Somebody can report a real email of a colleague to have it deleted.
 - **The guide for moving to another server** named too little to copy: your own certificate, the certificate of Kasm and your override file were missing.

@@ -2445,7 +2445,7 @@
       const current = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}`).catch(() => null);
       if (current) showUpdatedCase(current, "emailCopiesSummary");
       const message = err.status >= 400 && err.status < 500 ? `${back ? "Nothing was put back." : "Nothing was removed."} ${err.message}` : "The result could not be confirmed. Look at the list before you try again.";
-      return { updated: current, message, tone: "danger", status: err.status };
+      return { updated: current, message, tone: "danger", status: err.status, failed: true };
     }
   }
 
@@ -2559,7 +2559,8 @@
       confirm.textContent = "Removing…";
       const result = await moveEmails(caseData.caseId, chosen, reason, false);
       if (result.updated) {
-        clearDrafts(caseData.caseId, "removalReason");
+        // After a refusal, the reason is still wanted for the next try
+        if (!result.failed) clearDrafts(caseData.caseId, "removalReason");
         showToast(result.message, result.tone || "ok");
         await loadAudit();
       } else {
