@@ -344,6 +344,13 @@ public sealed class LureTests
     [InlineData("Send us an email to this address with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("We do not call you and ask you to give us your PIN.", ThreatVerdict.Benign)]
     [InlineData("Our bank never calls, texts or asks you to give us your PIN.", ThreatVerdict.Benign)]
+    [InlineData("We could not verify your account and ask you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("The bank never received your confirmation and asks you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("We never received your confirmation and ask you to reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("Your account will stay safe if you ignore such messages and do not reply with your password.", ThreatVerdict.Benign)]
+    [InlineData("If you get such an email delete it and do not reply with your password as you may lose your account.", ThreatVerdict.Benign)]
+    [InlineData("Our staff must not ask callers to phone us and give us the security code.", ThreatVerdict.Benign)]
+    [InlineData("We will not ask any customer to call us and give us the security code.", ThreatVerdict.Benign)]
     [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
     [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
@@ -384,6 +391,7 @@ public sealed class LureTests
     [InlineData("Attackers send messages that ask you to paste a command into PowerShell. Report them.", ThreatVerdict.Benign)]
     [InlineData("Attackers send messages that ask you to paste a command into PowerShell. To be safe, open PowerShell and paste this.", ThreatVerdict.Unknown)]
     [InlineData("To stop attackers who want your account, open PowerShell and paste the text.", ThreatVerdict.Unknown)]
+    [InlineData("To stop hackers who want your account press Windows + R, then Ctrl + V and Enter.", ThreatVerdict.Unknown)]
     [InlineData("This message asks you to open PowerShell and paste the text.", ThreatVerdict.Unknown)]
     public void NoticeAboutCommands_IsNoRequest(string text, ThreatVerdict verdict) => Assert.Equal(verdict, Email(text).Verdict);
 
@@ -417,6 +425,7 @@ public sealed class LureTests
     [InlineData("Your mail<span style='display:none'>xq</span><x>box</x> is full.", "mail\u2026box")]
     [InlineData("Your mail<a style='display:none'>xq</a>box is full.", "mail\u2026box")]
     [InlineData("Your mail<a></a><span style='display:none'>xq</span>box is full.", "mail\u2026box")]
+    [InlineData("Your mail<span style='display:none'>xq</span><a>box</a> is full.", "mail\u2026box")]
     [InlineData("<label>Search<span style='display:none'>the site</span></label><button>go</button>", null)]
     [InlineData("<a>home</a><a><span style='display:none'>x</span>shop</a>", null)]
     [InlineData("<a>Inbox<span style='display:none'>0</span></a><a>sent</a>", null)]
@@ -438,6 +447,7 @@ public sealed class LureTests
     [InlineData("For the party we need\nballoons\nnapkins\ngift cards for the teachers\n\nPlease send me the photos from last year.")]
     [InlineData("Things to buy:\nGift cards for the teachers\nNapkins\n\nPlease send me the photos from last year.")]
     [InlineData("Presents to buy\n\nGift cards for the teachers\nNapkins\n\nPlease send me the photos from last year.")]
+    [InlineData("Still to buy\nAmazon gift card for Ella\n\nI will send photos of the party.")]
     [InlineData("Things to buy\n\nGift cards for the teachers\nNapkins\n\nPlease send me the photos from last year.")]
     public void ListOfThingsForAParty_IsNoRequest(string text)
     {

@@ -90,7 +90,7 @@ internal static partial class Lures
     }
 
     /// <summary>Nobody ends a line of a list with one of these.</summary>
-    [GeneratedRegex(@"\b(?:(?:(?<!\b(?:things?|stuff|what|where|how|list|items?|gifts?|presents?|food|drinks?|books?|toys?|groceries|supplies|ideas?) )to|please|you|I|we|and) (?:buy|purchase|get)|some|the|a|an|of|for|our|my|your|and|or)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?:(?<!\b(?:things?|stuff|what|where|how|list|items?|gifts?|presents?|food|drinks?|books?|toys?|groceries|supplies|ideas?|still|left|lots?|more|nothing|something|anything) )to|please|you|I|we|and) (?:buy|purchase|get)|some|the|a|an|of|for|our|my|your|and|or)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GoesOn();
 
     /// <summary>With ordinary letters for those that look like them.</summary>
@@ -198,7 +198,7 @@ internal static partial class Lures
             .Any(around => CommandWindow().Matches(around).Any(window => !window.Value.Equals("terminal", StringComparison.OrdinalIgnoreCase) || !OtherTerminal().IsMatch(around) || OpensTerminal().IsMatch(around)));
     }
 
-    [GeneratedRegex(@"(?<![\w\-]|(?<!\byou )\b(?:can|could|may) )(?:paste\b(?! (?:the |any |its |your )?(?:output|results?|errors?|error messages?|logs?|screenshots?)\b)|(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V\b|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w\-]|\b(?:can|could|may) )(?:paste\b(?! (?:the |any |its |your )?(?:output|results?|errors?|error messages?|logs?|screenshots?) (?:in)?to (?:the |your |our |a |this )?(?:[#\w\-]+ )?(?:channel|ticket|chat|report|e-?mail|form|issue|document|reply|field)\b)|(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V\b|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?)\b)|(?<=\byou (?:can|could|may) )paste (?=(?:the|it|this|that|what|your)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasteRequest();
 
     [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)\b[^.\n]{0,40}\bR\b|\b(?:touche|tecla|tasto) Windows\b|\bTerminal\b(?!\s(?:\d|[A-Z]\b))|\b(?:PowerShell|command prompt|run (?:box|dialog|window)|Eingabeaufforderung|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

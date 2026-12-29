@@ -595,9 +595,9 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"^https?://(?:[\w-]{1,20}\.)?(?:linkedin\.com/(?:slink|redir)\b|google\.com/(?:url|amp)\b|youtube\.com/redirect\b|facebook\.com/(?:l\.php|flx/)|bing\.com/ck/)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RedirectOfKnownSite();
 
-    /// <summary>"Press Win+R", "open the terminal and paste", "paste this into PowerShell", whatever comes then.</summary>
     private const int MaxWindows = 1_000;
 
+    /// <summary>"Press Win+R", "open the terminal and paste", "paste this into PowerShell", whatever comes then.</summary>
     [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\b(?:Win(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)|(?:touche|tecla|tasto) Windows)\s(?:and|und|en|et|y|e)\s(?:press |the )?R\b|\bWin(?:dows)?[- ](?:logo[- ]?)?key\b[^.\n]{0,40}\bpress R\b|" +
         @"\b(?:open|start|launch)\b[^.\n]{0,40}\b(?:terminal|powershell|command prompt|cmd)\b[^.\n]{0,80}\b(?:paste|commands?|copy|run)\b|\bpaste\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:terminal|powershell|command prompt|cmd|console|run (?:box|dialog|window))\b|\b(?:insert|enter|type)\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:powershell|command prompt|cmd|run (?:box|dialog|window))\b|" +
         @"\b(?:Terminal|Eingabeaufforderung|PowerShell|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b[^.\n]{0,60}\b(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla|incollare|plak|plakken)\b|" +
