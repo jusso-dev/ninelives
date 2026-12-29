@@ -968,6 +968,34 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             throw new ArgumentException($"Name the emails to {(back ? "put back" : "remove")}.");
         }
 
+        if (!back)
+        {
+            // Two cases of one campaign can list the same mailbox copy; refuse a second confirmed removal just as within one case,
+            // unless a fresh, successful search in this case still found the email in the mailbox long after the other case's removal.
+            var otherRemovals = await _store.FindRemovedEmailsInOtherCasesAsync(
+                caseId,
+                [.. targets.Select(t => new EmailCopyReference(t.NetworkMessageId, t.Recipient))],
+                ct).ConfigureAwait(false);
+            var searchedAt = investigationCase.EmailCopies is { ErrorMessage: null } emailCopies
+                ? emailCopies.SearchedAtUtc
+                : (DateTimeOffset?)null;
+            foreach (var copy in targets)
+            {
+                var latestOther = otherRemovals
+                    .Where(r => copy.Is(r.NetworkMessageId, r.Recipient))
+                    .OrderByDescending(r => r.RemovedAtUtc)
+                    .FirstOrDefault();
+                if (latestOther is not null &&
+                    !(searchedAt is { } at && copy.IsInMailboxNow && at - latestOther.RemovedAtUtc > EmailCopies.TimeToRemove))
+                {
+                    var who = string.IsNullOrWhiteSpace(latestOther.RemovedBy) ? "Another administrator" : latestOther.RemovedBy;
+                    throw new ArgumentException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{who} has removed the email to '{copy.Recipient}' already in case {latestOther.CaseId}, on {latestOther.RemovedAtUtc.ToUniversalTime():yyyy-MM-dd HH:mm} UTC."));
+                }
+            }
+        }
+
         var (actor, reason, now) = (ResolveActor(principal), request.Reason.Trim(), DateTimeOffset.UtcNow);
         EmailCopy Removed(EmailCopy copy) => copy with { RemovedAtUtc = now, RemovedBy = actor, IsRemovalUnconfirmed = true, StillThereAtUtc = null, ReturnedAtUtc = null, ReturnedBy = null, Error = "Defender has not confirmed the removal." };
         if (!back)

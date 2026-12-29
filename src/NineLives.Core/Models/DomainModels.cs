@@ -877,7 +877,7 @@ public sealed record EmailCopies(
     }
 
     /// <summary>Defender needs some minutes, and its tables some more.</summary>
-    private static readonly TimeSpan TimeToRemove = TimeSpan.FromHours(1);
+    public static readonly TimeSpan TimeToRemove = TimeSpan.FromHours(1);
 
     /// <summary>
     /// The result of a new search with what is known about earlier removals. An email that was removed stays in the list even
@@ -913,6 +913,14 @@ public sealed record EmailCopies(
         };
     }
 }
+
+/// <summary>Confirmed removal of one email copy in another case, used to refuse duplicate removals across cases of a campaign.</summary>
+public sealed record RemovedEmailRecord(
+    string CaseId,
+    string NetworkMessageId,
+    string Recipient,
+    string RemovedBy,
+    DateTimeOffset RemovedAtUtc);
 
 /// <param name="TrackingUrl">Where the Defender portal shows the progress, if it said so.</param>
 /// <param name="Error">Null when Defender accepted the request.</param>

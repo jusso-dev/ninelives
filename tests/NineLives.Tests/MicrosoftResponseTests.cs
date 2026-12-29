@@ -702,11 +702,11 @@ public sealed partial class MicrosoftResponseTests
         "CASE-1", "Phish", "Manual", null, null, null, null, null, "High", CaseStatus.Open, "a",
         DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 90, ThreatVerdict.Malicious, "raw", iocs, [], [], null, []);
 
-    private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role)
+    private static async Task<HttpClient> SignInAsync(ApiFactory factory, string role, string? email = null)
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         using var resp = await client.PostAsJsonAsync(
-            "/api/v1/auth/dev-login", new DevLoginRequest($"{role}@corp.local", null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
+            "/api/v1/auth/dev-login", new DevLoginRequest(email ?? $"{role}@corp.local", null, [role]), NineLivesJsonContext.Default.DevLoginRequest);
         var body = await resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!["token"]);
         return client;

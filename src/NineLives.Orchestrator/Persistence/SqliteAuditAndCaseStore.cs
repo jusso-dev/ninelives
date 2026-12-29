@@ -253,6 +253,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
+            await CaseIndex.EnsureRemovedEmailsIndexCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
             await LoadNewestTimeAsync(connection, ct).ConfigureAwait(false);
             await CleanFreeSpaceAsync(connection, ct).ConfigureAwait(false);
@@ -1164,6 +1165,83 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return cases;
+    }
+
+    public async Task<IReadOnlyList<RemovedEmailRecord>> FindRemovedEmailsInOtherCasesAsync(
+        string excludeCaseId,
+        IReadOnlyList<EmailCopyReference> copies,
+        CancellationToken ct = default)
+    {
+        var validCopies = copies
+            .Where(c => c is not null && !string.IsNullOrWhiteSpace(c.NetworkMessageId) && !string.IsNullOrWhiteSpace(c.Recipient))
+            .ToList();
+        if (validCopies.Count == 0)
+        {
+            return [];
+        }
+
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        // Exact PK point lookup when recipient is ASCII (SQLite lower() matches OrdinalIgnoreCase); for non-ASCII recipients,
+        // scan by leading PK column network_message_id and match recipient with full Unicode OrdinalIgnoreCase in C#.
+        command.CommandText = """
+            SELECT DISTINCT r.case_id, r.network_message_id, r.recipient, r.removed_by, r.removed_at_utc
+            FROM json_each($pairs) p
+            JOIN case_removed_emails r
+              ON r.network_message_id = lower(json_extract(p.value, '$.n'))
+             AND (json_extract(p.value, '$.a') = 0 OR r.recipient = lower(json_extract(p.value, '$.r')))
+            WHERE r.case_id <> $exclude_case_id;
+            """;
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var copy in validCopies)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("n", copy.NetworkMessageId);
+                writer.WriteString("r", copy.Recipient);
+                writer.WriteNumber("a", copy.Recipient.All(char.IsAscii) ? 1 : 0);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        command.Parameters.AddWithValue("$pairs", Encoding.UTF8.GetString(buffer.ToArray()));
+        command.Parameters.AddWithValue("$exclude_case_id", excludeCaseId);
+
+        var matches = new List<RemovedEmailRecord>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var networkMessageId = reader.GetString(1);
+            var recipient = reader.GetString(2);
+            if (!validCopies.Any(c =>
+                    string.Equals(c.NetworkMessageId, networkMessageId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(c.Recipient, recipient, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (DateTimeOffset.TryParse(
+                    reader.GetString(4),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var removedAtUtc))
+            {
+                matches.Add(new RemovedEmailRecord(
+                    CaseId: reader.GetString(0),
+                    NetworkMessageId: networkMessageId,
+                    Recipient: recipient,
+                    RemovedBy: reader.GetString(3),
+                    RemovedAtUtc: removedAtUtc));
+            }
+        }
+
+        return matches;
     }
 
     /// <summary>The blocks of a case that still have an effect in Defender, called "b".</summary>

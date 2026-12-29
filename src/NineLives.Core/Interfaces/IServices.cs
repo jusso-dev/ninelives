@@ -153,6 +153,9 @@ public interface IAuditAndCaseStore
     /// <summary>All cases that can have an active block of the indicator in Defender. Their blocks have to be looked at, because the case of letters is ignored here. Two links that differ only behind a "#" are one block.</summary>
     Task<IReadOnlyList<string>> FindCasesWithBlockAsync(string indicator, DateTimeOffset now, CancellationToken ct = default);
 
+    /// <summary>Confirmed, still-removed email copies matching any of <paramref name="copies"/> in cases other than <paramref name="excludeCaseId"/>.</summary>
+    Task<IReadOnlyList<RemovedEmailRecord>> FindRemovedEmailsInOtherCasesAsync(string excludeCaseId, IReadOnlyList<EmailCopyReference> copies, CancellationToken ct = default);
+
     /// <summary>Deletes closed cases that nobody has changed since then, with their chambers, and records which ones. Returns how many it was.</summary>
     Task<int> DeleteClosedCasesAsync(DateTimeOffset unchangedSince, int limit, CancellationToken ct = default);
 

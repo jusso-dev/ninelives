@@ -439,6 +439,267 @@ public sealed partial class MicrosoftResponseTests
         Assert.Equal((removed.Copies[0].RemovedBy, removed.Copies[0].RemovedAtUtc), (copy.RemovedBy, copy.RemovedAtUtc));
     }
 
+    /// <summary>Two cases from the same campaign both list the same mailbox copy; once one removes it, the other must refuse too.</summary>
+    [Fact]
+    public async Task RemovalMadeInAnotherCase_IsRefusedAcrossCampaignCases()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message"), Row("message", recipient: "bo@contoso.com")),
+            RemediationResponse = () => (HttpStatusCode.Accepted, Center)
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var first = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "first.admin@contoso.com");
+        using var second = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "second.admin@contoso.com");
+        var caseA = await CreateSearchedCaseAsync(first);
+        var caseB = await CreateSearchedCaseAsync(second);
+        var ana = new DefenderEmailRequest([new("n-1", "ana@contoso.com")], "phishing");
+
+        await CopiesOfAsync(await MoveAsync(first, caseA, "remove", ana));
+
+        // Refused whether asked alone or mixed with another unremoved copy (no partial removals)
+        using var again = await MoveAsync(second, caseB, "remove", ana);
+        using var mixed = await MoveAsync(second, caseB, "remove", ana with { Copies = [.. ana.Copies, new("n-1", "bo@contoso.com")] });
+
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (again.StatusCode, mixed.StatusCode));
+        var refusal = await again.Content.ReadAsStringAsync();
+        Assert.Contains("first.admin@contoso.com", refusal, StringComparison.Ordinal);
+        Assert.Contains(caseA, refusal, StringComparison.Ordinal);
+        Assert.Contains("ana@contoso.com", refusal, StringComparison.Ordinal);
+        Assert.Single(microsoft.Remediations);
+
+        // Closing case A keeps the cross-case refusal active while the email stays removed
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await store.UpdateCaseAsync(caseA, c => c with { Status = CaseStatus.Closed }, CancellationToken.None);
+        using var afterClose = await MoveAsync(second, caseB, "remove", ana);
+        Assert.Equal(HttpStatusCode.BadRequest, afterClose.StatusCode);
+        Assert.Single(microsoft.Remediations);
+
+        // A different recipient from the same campaign in case B is still allowed
+        var bo = new DefenderEmailRequest([new("n-1", "bo@contoso.com")], "phishing");
+        var boResult = await CopiesOfAsync(await MoveAsync(second, caseB, "remove", bo));
+        Assert.True(boResult.Copies.Single(c => c.Recipient == "bo@contoso.com").IsRemoved);
+        Assert.Equal(2, microsoft.Remediations.Count);
+    }
+
+    /// <summary>When the first case's removal is undone, unconfirmed, or contradicted by a later search >1h after removal, another case can remove it.</summary>
+    [Fact]
+    public async Task RemovalInAnotherCase_IsAllowedAfterPutBack_OrWhenUnconfirmed_OrWhenStillInMailboxLater()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message")),
+            RemediationResponse = () => (HttpStatusCode.Accepted, Center)
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var first = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "first.admin@contoso.com");
+        using var second = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "second.admin@contoso.com");
+        var caseA = await CreateSearchedCaseAsync(first);
+        var caseB = await CreateSearchedCaseAsync(second);
+        var ana = new DefenderEmailRequest([new("n-1", "ana@contoso.com")], "phishing");
+
+        // 1. Put back in case A -> allowed in case B
+        await CopiesOfAsync(await MoveAsync(first, caseA, "remove", ana));
+        await CopiesOfAsync(await MoveAsync(first, caseA, "return", ana));
+        Assert.Equal(HttpStatusCode.OK, (await MoveAsync(second, caseB, "remove", ana)).StatusCode);
+
+        // 2. Unconfirmed removal in case B does NOT block case A from retrying
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        await store.UpdateCaseAsync(caseB, c => c with
+        {
+            EmailCopies = c.EmailCopies! with
+            {
+                Copies = [.. c.EmailCopies.Copies.Select(e => e with { IsRemovalUnconfirmed = true })]
+            }
+        }, CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, (await MoveAsync(first, caseA, "remove", ana)).StatusCode);
+
+        // 3. Confirmed removal in case A >1 hour before case B's fresh search -> allowed in case B
+        await store.UpdateCaseAsync(caseA, c => c with
+        {
+            EmailCopies = c.EmailCopies! with
+            {
+                Copies = [.. c.EmailCopies.Copies.Select(e => e with { RemovedAtUtc = DateTimeOffset.UtcNow.AddHours(-2), IsRemovalUnconfirmed = null, ReturnedAtUtc = null })]
+            }
+        }, CancellationToken.None);
+        await store.UpdateCaseAsync(caseB, c => c with
+        {
+            EmailCopies = c.EmailCopies! with
+            {
+                SearchedAtUtc = DateTimeOffset.UtcNow,
+                Copies = [.. c.EmailCopies.Copies.Select(e => e with { RemovedAtUtc = null, RemovedBy = null, ReturnedAtUtc = null, IsRemovalUnconfirmed = null, StillThereAtUtc = null, IsInMailbox = true })]
+            }
+        }, CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, (await MoveAsync(second, caseB, "remove", ana)).StatusCode);
+    }
+
+    /// <summary>Failed searches, carried-over unconfirmed copies after empty searches, and searches within 1 hour must not bypass the cross-case guard.</summary>
+    [Fact]
+    public async Task RemovalInAnotherCase_IsStillRefusedAfterFailedSearch_OrCarriedOverUnconfirmedCopy_OrSearchWithinAnHour()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message")),
+            RemediationResponse = () => (HttpStatusCode.Accepted, Center)
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var first = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "first.admin@contoso.com");
+        using var second = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "second.admin@contoso.com");
+        var caseA = await CreateSearchedCaseAsync(first);
+        var caseB = await CreateSearchedCaseAsync(second);
+        var ana = new DefenderEmailRequest([new("n-1", "ana@contoso.com")], "phishing");
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+
+        await CopiesOfAsync(await MoveAsync(first, caseA, "remove", ana));
+
+        // 1. Fresh search in case B < 1 hour after case A's removal -> still refused
+        await store.UpdateCaseAsync(caseA, c => c with
+        {
+            EmailCopies = c.EmailCopies! with
+            {
+                Copies = [.. c.EmailCopies.Copies.Select(e => e with { RemovedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-30) })]
+            }
+        }, CancellationToken.None);
+        (await second.PostAsync($"/api/v1/cases/{caseB}/defender/emails", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await MoveAsync(second, caseB, "remove", ana)).StatusCode);
+
+        // 2. Failed search in case B > 1 hour after case A's removal -> still refused (stale copy list cannot bypass guard)
+        await store.UpdateCaseAsync(caseA, c => c with
+        {
+            EmailCopies = c.EmailCopies! with
+            {
+                Copies = [.. c.EmailCopies.Copies.Select(e => e with { RemovedAtUtc = DateTimeOffset.UtcNow.AddHours(-2) })]
+            }
+        }, CancellationToken.None);
+        microsoft.HuntingStatus = HttpStatusCode.TooManyRequests;
+        microsoft.HuntingResponse = "{}";
+        (await second.PostAsync($"/api/v1/cases/{caseB}/defender/emails", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await MoveAsync(second, caseB, "remove", ana)).StatusCode);
+
+        // 3. Carried-over unconfirmed copy in case B after an empty fresh search > 1 hour later -> still refused
+        await store.UpdateCaseAsync(caseB, c => c with
+        {
+            EmailCopies = c.EmailCopies! with
+            {
+                ErrorMessage = null,
+                Copies = [.. c.EmailCopies.Copies.Select(e => e with { RemovedAtUtc = DateTimeOffset.UtcNow.AddHours(-3), RemovedBy = "second.admin@contoso.com", IsRemovalUnconfirmed = true, StillThereAtUtc = null, IsInMailbox = true })]
+            }
+        }, CancellationToken.None);
+        microsoft.HuntingStatus = HttpStatusCode.OK;
+        microsoft.HuntingResponse = """{"results":[]}""";
+        (await second.PostAsync($"/api/v1/cases/{caseB}/defender/emails", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await MoveAsync(second, caseB, "remove", ana)).StatusCode);
+
+        // 4. Case A itself searches > 1 hour later and Defender still shows it in Inbox (StillThereAtUtc set) -> index row cleared, case B allowed
+        microsoft.HuntingResponse = Rows(Row("message"));
+        (await first.PostAsync($"/api/v1/cases/{caseA}/defender/emails", null)).EnsureSuccessStatusCode();
+        (await second.PostAsync($"/api/v1/cases/{caseB}/defender/emails", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.OK, (await MoveAsync(second, caseB, "remove", ana)).StatusCode);
+    }
+
+    /// <summary>Concurrent cross-case removals and differing ASCII/non-ASCII recipient casing are serialized and matched cleanly.</summary>
+    [Fact]
+    public async Task RemovalAcrossCases_HandlesConcurrencyAndCaseInsensitiveRecipients()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message", id: "N-1", recipient: "Jürgen@Contoso.com")),
+            RemediationResponse = () => (HttpStatusCode.Accepted, Center)
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var first = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "first.admin@contoso.com");
+        using var second = await SignInAsync(factory, NineLivesRoles.PlatformAdmin, "second.admin@contoso.com");
+        var caseA = await CreateSearchedCaseAsync(first);
+        microsoft.HuntingResponse = Rows(Row("message", id: "n-1", recipient: "JÜRGEN@contoso.com"));
+        var caseB = await CreateSearchedCaseAsync(second);
+
+        var tasks = new[]
+        {
+            MoveAsync(first, caseA, "remove", new DefenderEmailRequest([new("N-1", "Jürgen@Contoso.com")], "phishing")),
+            MoveAsync(second, caseB, "remove", new DefenderEmailRequest([new("n-1", "JÜRGEN@contoso.com")], "phishing"))
+        };
+        var responses = await Task.WhenAll(tasks);
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.BadRequest], responses.Select(r => r.StatusCode).Order().ToArray());
+        Assert.Single(microsoft.Remediations);
+    }
+
+    /// <summary>Upgrading an existing database without case_removed_emails backfills confirmed removals and isolates damaged rows.</summary>
+    [Fact]
+    public async Task RemovedEmailIndex_BackfillsExistingDatabaseAndSkipsUnconfirmedReturnedAndStillThere()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("ninelives-removed-idx-");
+        try
+        {
+            var dbPath = Path.Combine(tempDir.FullName, "legacy.db");
+            var connStr = $"Data Source={dbPath};Pooling=False";
+            var now = DateTimeOffset.UtcNow;
+
+            using (var store = new NineLives.Orchestrator.Persistence.SqliteAuditAndCaseStore(
+                Microsoft.Extensions.Options.Options.Create(new NineLives.Core.Configuration.StorageOptions { SqliteConnectionString = connStr }),
+                new AuditHashChain(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<NineLives.Orchestrator.Persistence.SqliteAuditAndCaseStore>.Instance))
+            {
+                await store.SaveCaseAsync(NewCase() with { CaseId = "CASE-DAMAGED", Title = "Damaged case payload" });
+                await store.SaveCaseAsync(NewCase() with
+                {
+                    CaseId = "CASE-CONFIRMED",
+                    EmailCopies = new EmailCopies(now, "a", 30, false,
+                    [
+                        One("ana@contoso.com") with { NetworkMessageId = "msg-1", RemovedAtUtc = now, RemovedBy = "admin@contoso.com" },
+                        One("unconfirmed@contoso.com") with { NetworkMessageId = "msg-1", RemovedAtUtc = now, RemovedBy = "admin@contoso.com", IsRemovalUnconfirmed = true },
+                        One("returned@contoso.com") with { NetworkMessageId = "msg-1", RemovedAtUtc = now, RemovedBy = "admin@contoso.com", ReturnedAtUtc = now },
+                        One("still@contoso.com") with { NetworkMessageId = "msg-1", RemovedAtUtc = now.AddHours(-2), RemovedBy = "admin@contoso.com", StillThereAtUtc = now }
+                    ])
+                });
+            }
+
+            // Simulate an older database without case_removed_emails and with one on-disk damaged JSON row
+            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection(connStr))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    DROP TRIGGER case_removed_emails_added;
+                    DROP TRIGGER case_removed_emails_changed;
+                    DROP TRIGGER case_removed_emails_removed;
+                    DROP TABLE case_removed_emails;
+                    PRAGMA wal_checkpoint(TRUNCATE);
+                    """;
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            var bytes = await File.ReadAllBytesAsync(dbPath);
+            for (var at = 0; bytes.AsSpan(at).IndexOf("\"title\":\"Damaged case payload"u8) is var next and >= 0; at += next + 1)
+            {
+                bytes[at + next + 7] = (byte)';';
+            }
+
+            await File.WriteAllBytesAsync(dbPath, bytes);
+
+            using var upgraded = new NineLives.Orchestrator.Persistence.SqliteAuditAndCaseStore(
+                Microsoft.Extensions.Options.Options.Create(new NineLives.Core.Configuration.StorageOptions { SqliteConnectionString = connStr }),
+                new AuditHashChain(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<NineLives.Orchestrator.Persistence.SqliteAuditAndCaseStore>.Instance);
+
+            var matches = await upgraded.FindRemovedEmailsInOtherCasesAsync("CASE-OTHER",
+            [
+                new("MSG-1", "ANA@contoso.com"),
+                new("msg-1", "unconfirmed@contoso.com"),
+                new("msg-1", "returned@contoso.com"),
+                new("msg-1", "still@contoso.com")
+            ]);
+
+            var only = Assert.Single(matches);
+            Assert.Equal(("CASE-CONFIRMED", "admin@contoso.com"), (only.CaseId, only.RemovedBy));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            tempDir.Delete(recursive: true);
+        }
+    }
+
     /// <summary>The connection is reset after the request was sent. Defender may have it.</summary>
     [Fact]
     public async Task RemovalWithAResetConnection_CanBeUndone()

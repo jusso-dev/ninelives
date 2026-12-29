@@ -92,6 +92,24 @@ internal static class CaseIndex
     // Almost every change adds to the activity, and must not write all indicators again
     private static readonly string[] FieldsWithNotes = ["activity", "resolution", "reporter"];
 
+    // Confirmed, still-removed email copies, indexed in their own table so cross-case duplicate-removal checks stay O(log N)
+    // and never leak internal Defender IDs into full-text case searches.
+    private const string RemovedEmailRows = """
+        INSERT OR REPLACE INTO case_removed_emails (network_message_id, recipient, case_id, removed_by, removed_at_utc)
+        SELECT lower(json_extract(e.value, '$.networkMessageId')),
+               lower(json_extract(e.value, '$.recipient')),
+               new.case_id,
+               coalesce(json_extract(e.value, '$.removedBy'), ''),
+               json_extract(e.value, '$.removedAtUtc')
+        FROM {source}json_each(new.payload_json, '$.emailCopies.copies') e
+        WHERE json_extract(e.value, '$.removedAtUtc') IS NOT NULL
+          AND json_extract(e.value, '$.returnedAtUtc') IS NULL
+          AND coalesce(json_extract(e.value, '$.isRemovalUnconfirmed'), 0) = 0
+          AND json_extract(e.value, '$.stillThereAtUtc') IS NULL
+          AND json_extract(e.value, '$.networkMessageId') IS NOT NULL
+          AND json_extract(e.value, '$.recipient') IS NOT NULL;
+        """;
+
     /// <summary>Creates and fills the table when the database is from a version that did not have it.</summary>
     public static async Task EnsureCreatedAsync(SqliteConnection connection, ILogger logger, CancellationToken ct)
     {
@@ -195,6 +213,98 @@ internal static class CaseIndex
             foreach (var half in cases.Chunk((cases.Length + 1) / 2))
             {
                 await FillAsync(connection, half, logger, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Creates and fills the removed-email index used to refuse duplicate removals across cases of one campaign.</summary>
+    public static async Task EnsureRemovedEmailsIndexCreatedAsync(SqliteConnection connection, ILogger logger, CancellationToken ct)
+    {
+        var added = RemovedEmailRows.Replace("{source}", string.Empty, StringComparison.Ordinal);
+        await using (var check = connection.CreateCommand())
+        {
+            check.CommandText = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'case_removed_emails_added' AND instr(sql, $added) > 0);";
+            check.Parameters.AddWithValue("$added", added);
+            if (Convert.ToInt64(await check.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1)
+            {
+                return;
+            }
+        }
+
+        await RunAsync(connection, """
+            BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS case_removed_emails_added;
+            DROP TRIGGER IF EXISTS case_removed_emails_changed;
+            DROP TRIGGER IF EXISTS case_removed_emails_removed;
+            DROP TABLE IF EXISTS case_removed_emails;
+            CREATE TABLE case_removed_emails (
+                network_message_id TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                removed_by TEXT NOT NULL,
+                removed_at_utc TEXT NOT NULL,
+                PRIMARY KEY (network_message_id, recipient, case_id)
+            ) WITHOUT ROWID;
+            CREATE INDEX idx_case_removed_emails_case ON case_removed_emails (case_id);
+            COMMIT;
+            """, ct).ConfigureAwait(false);
+
+        var cases = new List<string>();
+        await using (var list = connection.CreateCommand())
+        {
+            list.CommandText = "SELECT case_id FROM cases ORDER BY case_id;";
+            await using var reader = await list.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                cases.Add(reader.GetString(0));
+            }
+        }
+
+        foreach (var part in cases.Chunk(CasesAtOnce))
+        {
+            await FillRemovedEmailsAsync(connection, part, logger, ct).ConfigureAwait(false);
+        }
+
+        await RunAsync(connection, $"""
+            BEGIN IMMEDIATE;
+            CREATE TRIGGER case_removed_emails_changed AFTER UPDATE ON cases
+            WHEN json_extract(old.payload_json, '$.emailCopies') IS NOT json_extract(new.payload_json, '$.emailCopies')
+            BEGIN DELETE FROM case_removed_emails WHERE case_id = old.case_id; {added} END;
+            CREATE TRIGGER case_removed_emails_removed AFTER DELETE ON cases
+            BEGIN DELETE FROM case_removed_emails WHERE case_id = old.case_id; END;
+            CREATE TRIGGER case_removed_emails_added AFTER INSERT ON cases
+            WHEN json_extract(new.payload_json, '$.emailCopies') IS NOT NULL
+            BEGIN {added} END;
+            COMMIT;
+            """, ct).ConfigureAwait(false);
+    }
+
+    private static async Task FillRemovedEmailsAsync(SqliteConnection connection, string[] cases, ILogger logger, CancellationToken ct)
+    {
+        const int damaged = 11;
+        const int error = 1;
+        try
+        {
+            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = RemovedEmailRows.Replace("{source}", "(SELECT * FROM cases WHERE case_id BETWEEN $first AND $last) AS new, ", StringComparison.Ordinal);
+            cmd.Parameters.AddWithValue("$first", cases[0]);
+            cmd.Parameters.AddWithValue("$last", cases[^1]);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is damaged or error)
+        {
+            if (cases.Length == 1)
+            {
+                logger.LogError(ex, "Case {CaseId} is damaged in the database, so its removed emails could not be indexed. Restore a backup.", cases[0]);
+                return;
+            }
+
+            foreach (var half in cases.Chunk((cases.Length + 1) / 2))
+            {
+                await FillRemovedEmailsAsync(connection, half, logger, ct).ConfigureAwait(false);
             }
         }
     }
