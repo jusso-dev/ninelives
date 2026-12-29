@@ -22,16 +22,18 @@ public static partial class NineLivesEndpoints
 
             return Results.Ok(new SystemStatusResponse(
                 BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
-        });
+        }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads
         app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, CancellationToken ct) =>
-            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult! : Results.Ok(await checker.CheckAsync(ct)));
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult! : Results.Ok(await checker.CheckAsync(ct)))
+            .RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Nothing else shows whether the messages arrive before one matters
         app.MapPost("/api/v1/system/test-message", async (HttpContext http, CaseNotificationService notifications, CancellationToken ct) =>
             RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult!
-            : Results.Ok(new ConnectionCheck(ConnectionMonitor.Teams, await notifications.SendTestAsync(AuditActor.From(principal!, http.GetClientIp()), ct))));
+            : Results.Ok(new ConnectionCheck(ConnectionMonitor.Teams, await notifications.SendTestAsync(AuditActor.From(principal!, http.GetClientIp()), ct))))
+            .RequirePermission(NineLivesPermissions.AdminSystem);
     }
 
     /// <summary>The API keys that can create cases, and the signed webhook when it is set up.</summary>

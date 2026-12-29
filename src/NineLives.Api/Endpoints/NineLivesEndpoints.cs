@@ -233,7 +233,7 @@ public static partial class NineLivesEndpoints
                 GroupToRoleMap: groupMap);
 
             return Results.Ok(response);
-        });
+        }).RequirePermission(NineLivesPermissions.AdminRbacRead);
 
         // People are not the only ones who get in, and nobody signs in or leaves with a key
         app.MapGet("/api/v1/rbac/keys", (HttpContext http, SettingsInForce settings, KeyUse use) =>
@@ -259,10 +259,11 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Ok<IReadOnlyList<AccessKey>>(keys);
-        });
+        }).RequirePermission(NineLivesPermissions.AdminRbacRead);
 
         app.MapGet("/api/v1/sessions", async (HttpContext http, ISessionRevocationStore sessions, CancellationToken ct) =>
-            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead) ? errorResult! : Results.Ok(await sessions.GetSessionsAsync(ct)));
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead) ? errorResult! : Results.Ok(await sessions.GetSessionsAsync(ct)))
+            .RequirePermission(NineLivesPermissions.AdminRbacRead);
 
         // The identity provider decides who can sign in, but a session goes on for hours after an account was disabled there
         app.MapPost("/api/v1/sessions/end", async (HttpContext http, EndSessionsRequest request, ISessionRevocationStore sessions, IAuditAndCaseStore store, CancellationToken ct) =>
@@ -291,7 +292,7 @@ public static partial class NineLivesEndpoints
                 AuditActor.From(principal!, http.GetClientIp()), "session.end", "Person", person, "Success",
                 new() { ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture), ["sessions"] = string.Join(", ", ended) }));
             return Results.Ok(new EndSessionsResult(person, ended.Count));
-        });
+        }).RequirePermission(NineLivesPermissions.AdminSessions);
     }
 
     /// <summary>
@@ -306,6 +307,43 @@ public static partial class NineLivesEndpoints
     private static string SayWhoIsMissing(HttpContext http) => http.Request.Headers.ContainsKey(NineLivesAuthKeys.ApiKeyHeaderName)
         ? "The API key is not known. It is wrong, or an operator has replaced it."
         : "Sign in, or send an API key in the header X-Api-Key. The request had neither a session nor a key.";
+
+    private sealed record RequiredPermissions(params string[] AnyOf);
+
+    private sealed record RequiresDevBootstrap;
+
+    private static RouteHandlerBuilder RequirePermission(this RouteHandlerBuilder builder, params string[] anyOf) =>
+        builder.WithMetadata(new RequiredPermissions(anyOf));
+
+    /// <summary>
+    /// Enforces authentication and RBAC before Minimal API binds or deserializes request bodies, so unauthenticated,
+    /// revoked, or low-privilege callers receive 401/403 instead of 400 schema validation errors.
+    /// </summary>
+    public static async Task EnforcePermissionsAsync(HttpContext http, RequestDelegate next)
+    {
+        if (http.GetEndpoint() is { } endpoint)
+        {
+            if (endpoint.Metadata.GetMetadata<RequiresDevBootstrap>() is not null &&
+                !http.RequestServices.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.EnableDevBootstrapAuth)
+            {
+                await Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", "Developer bootstrap authentication is disabled in this environment.")).ExecuteAsync(http);
+                return;
+            }
+
+            if (endpoint.Metadata.GetMetadata<RequiredPermissions>() is { AnyOf.Length: > 0 } required)
+            {
+                var principal = http.GetPrincipal();
+                if (principal is null || !required.AnyOf.Any(principal.HasPermission))
+                {
+                    RequirePermission(http, out _, out var errorResult, required.AnyOf[0]);
+                    await errorResult!.ExecuteAsync(http);
+                    return;
+                }
+            }
+        }
+
+        await next(http);
+    }
 
     private static bool RequirePermission(
         HttpContext http,

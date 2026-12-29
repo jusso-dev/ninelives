@@ -13,17 +13,17 @@ public static partial class NineLivesEndpoints
 {
     private static void MapCyberbroLiveProxy(WebApplication app)
     {
-        app.MapGet("/cyberbro", HandleCyberbroRootProxy);
-        app.MapPost("/analyze", HandleCyberbroPassThrough);
-        app.MapGet("/results/{analysisId}", HandleCyberbroPassThrough);
-        app.MapGet("/graph/{analysisId}", HandleCyberbroPassThrough);
-        app.MapGet("/export/{analysisId}", HandleCyberbroPassThrough);
-        app.MapGet("/history", HandleCyberbroPassThrough);
-        app.MapGet("/stats", HandleCyberbroPassThrough);
-        app.MapGet("/about", HandleCyberbroPassThrough);
-        app.MapGet("/static/{**assetPath}", HandleCyberbroPassThrough);
-        app.MapGet("/api/is_analysis_complete/{analysisId}", HandleCyberbroPassThrough);
-        app.MapGet("/api/results/{analysisId}", HandleCyberbroPassThrough);
+        app.MapGet("/cyberbro", HandleCyberbroRootProxy).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapPost("/analyze", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/results/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/graph/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/export/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/history", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/stats", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/about", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/static/{**assetPath}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/api/is_analysis_complete/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/api/results/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
     }
 
     private static Task<IResult> HandleCyberbroRootProxy(

@@ -29,7 +29,7 @@ public static partial class NineLivesEndpoints
             return Results.Ok(new JudgedIndicators(
                 [.. found.ExtractedIocs.Select(i => new JudgedIndicator(i.Type, i.Value, i.DefangedValue, evidence.Contains(i.Value), published.Contains(i.Value), policy.GetRefusal(i)))],
                 IndicatorPolicy.MaxPublishedPerCase));
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet(NineLivesAuthKeys.BlockListPath, async (
             HttpContext http, IAuditAndCaseStore store, IIndicatorPolicy policy, string? type, int? days, string? format, bool? scheme, CancellationToken ct) =>

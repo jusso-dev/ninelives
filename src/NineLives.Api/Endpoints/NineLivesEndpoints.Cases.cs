@@ -109,7 +109,7 @@ public static partial class NineLivesEndpoints
 
             var newest = await store.QueryCasesAsync(new CaseQuery(Limit: limit ?? 50), ct);
             return Results.Ok(ReadCasesAsync(newest.Cases, store, ct));
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/queue", async (
             HttpContext http,
@@ -145,7 +145,7 @@ public static partial class NineLivesEndpoints
             return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true }, ct))
                 : UnknownFilter();
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         // For a report to somebody who has no access. It is a copy of case data, so the ledger has who took it.
         app.MapGet("/api/v1/cases/export.csv", async (
@@ -216,10 +216,11 @@ public static partial class NineLivesEndpoints
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/workload", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
-            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult! : Results.Ok(await store.GetWorkloadAsync(ct)));
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult! : Results.Ok(await store.GetWorkloadAsync(ct)))
+            .RequirePermission(NineLivesPermissions.CasesRead);
 
         // Otherwise somebody learns by chance that their case has a new owner or their decision was corrected
         app.MapGet("/api/v1/cases/changes", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
@@ -227,11 +228,12 @@ public static partial class NineLivesEndpoints
             const int days = 14;
             return RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
                 : Results.Ok(await store.GetChangesByOthersAsync(principal!.Email, DateTimeOffset.UtcNow.AddDays(-days), ct));
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         // Who can be given a case. A name with a typing error belongs to nobody, and the case would be in no one's list.
         app.MapGet("/api/v1/cases/people", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
-            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesUpdate) ? errorResult! : Results.Ok(await store.GetPeopleAsync(ct)));
+            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesUpdate) ? errorResult! : Results.Ok(await store.GetPeopleAsync(ct)))
+            .RequirePermission(NineLivesPermissions.CasesUpdate);
 
         app.MapGet("/api/v1/cases/{caseId}/related", async (
             HttpContext http,
@@ -273,7 +275,7 @@ public static partial class NineLivesEndpoints
 
             // On a platform, only the parameters say whose form or document it is: "forms.office.com/Pages/ResponsePage.aspx?id="
             bool IsOnePage(string page) => Uri.TryCreate(page, UriKind.Absolute, out var uri) && indicatorPolicy.GetRefusal(new ExtractedIoc(IocType.Domain, uri.SafeHost(), uri.SafeHost())) is null;
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         // For a file that should never have been uploaded, or a person who asks for it
         app.MapPost("/api/v1/cases/{caseId}/delete", async (HttpContext http, string caseId, DeleteCaseRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
@@ -297,7 +299,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseInUse", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.CasesDelete);
 
         app.MapPost("/api/v1/cases/assign", async (HttpContext http, AssignCasesRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
         {
@@ -320,17 +322,19 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.CasesUpdate);
 
         // A draft for people and for playbooks. NineLives sends nothing itself.
         app.MapGet("/api/v1/cases/{caseId}/reply", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
-            : await store.GetCaseAsync(caseId, ct) is { } reported ? Results.Ok(ReporterReply.For(reported)) : CaseNotFound(caseId));
+            : await store.GetCaseAsync(caseId, ct) is { } reported ? Results.Ok(ReporterReply.For(reported)) : CaseNotFound(caseId))
+            .RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/{caseId}/same-email", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
             : await store.GetCaseAsync(caseId, ct) is { } investigationCase ? Results.Ok(await FindSameEmailAsync(store, investigationCase, ct))
-            : CaseNotFound(caseId));
+            : CaseNotFound(caseId))
+            .RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapPost("/api/v1/cases/{caseId}/same-email/close", async (
             HttpContext http,
@@ -353,7 +357,7 @@ public static partial class NineLivesEndpoints
             // Only what the analyst has seen in the list, and only as long as it still belongs there
             var same = (await FindSameEmailAsync(store, investigationCase, ct)).Cases.Select(c => c.CaseId).ToHashSet(StringComparer.Ordinal);
             return await CloseCasesAsync(http, principal!, request, MaxSameEmail, same.Contains, workflow, store, ct);
-        });
+        }).RequirePermission(NineLivesPermissions.CasesUpdate);
 
         app.MapPost("/api/v1/cases/close", async (HttpContext http, CloseCasesRequest request, IDetonationWorkflowService workflow, IAuditAndCaseStore store, CancellationToken ct) =>
         {
@@ -361,7 +365,7 @@ public static partial class NineLivesEndpoints
             return RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesUpdate)
                 ? errorResult!
                 : await CloseCasesAsync(http, principal!, request, maxCases, _ => true, workflow, store, ct);
-        });
+        }).RequirePermission(NineLivesPermissions.CasesUpdate);
 
         app.MapPatch("/api/v1/cases/{caseId}", async (
             HttpContext http,
@@ -388,7 +392,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseChanged", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.CasesUpdate);
 
         app.MapGet("/api/v1/cases/{caseId}", async (
             HttpContext http,
@@ -405,7 +409,7 @@ public static partial class NineLivesEndpoints
             return found is null
                 ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."))
                 : Results.Ok(found.ForAnswer());
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/{caseId}/export/stix", async (
             HttpContext http,
@@ -437,7 +441,7 @@ public static partial class NineLivesEndpoints
                 ct: ct);
 
             return Results.File(StixBundleBuilder.Build(found, indicatorPolicy), "application/stix+json;version=2.1", $"{found.CaseId}.stix.json");
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/{caseId}/export/report", async (
             HttpContext http,
@@ -467,7 +471,7 @@ public static partial class NineLivesEndpoints
                 CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger), withNotes: notes is not false),
                 "text/html; charset=utf-8",
                 $"{found.CaseId}-report.html");
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapPost("/api/v1/cases", async (
             HttpContext http,
@@ -493,7 +497,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.CasesCreate, NineLivesPermissions.ChambersLaunch);
 
         app.MapPost("/api/v1/inspect/url", async (
             HttpContext http,
@@ -534,7 +538,7 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Ok(result);
-        });
+        }).RequirePermission(NineLivesPermissions.InspectUrl);
 
         app.MapPost("/api/v1/enrich/cyberbro", async (
             HttpContext http,
@@ -577,7 +581,7 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Ok(report);
-        });
+        }).RequirePermission(NineLivesPermissions.EnrichCyberbro);
 
         app.MapPost(RequestBodyLimitMiddleware.SampleUploadPath, async (
             HttpContext http,
@@ -625,7 +629,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("PolicyViolation", ex.Message));
             }
-        }).WithMetadata(new KnownParameters("fileName", "caseId", "externalId", "runCyberbroHashLookup", "runPhishingInspection"));
+        }).RequirePermission(NineLivesPermissions.ArtifactsAnalyze).WithMetadata(new KnownParameters("fileName", "caseId", "externalId", "runCyberbroHashLookup", "runPhishingInspection"));
     }
 
     private static InvestigationCase AnswerFor(InvestigationCase investigationCase, AuthenticatedPrincipal principal) =>

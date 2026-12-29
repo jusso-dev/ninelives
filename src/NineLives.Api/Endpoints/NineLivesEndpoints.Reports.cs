@@ -47,6 +47,6 @@ public static partial class NineLivesEndpoints
                 var found = await store.QueryCasesAsync(new CaseQuery { CreatedAfter = after.AddTicks(-1), CreatedBefore = until, IsExport = true }, ct);
                 return (found.Cases, found.Total);
             }
-        });
+        }).RequirePermission(NineLivesPermissions.CasesRead);
     }
 }

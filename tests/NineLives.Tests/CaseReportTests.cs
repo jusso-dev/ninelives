@@ -298,6 +298,69 @@ public sealed class CaseReportTests
         Assert.DoesNotContain("Who got the email", Write(NewCase()));
     }
 
+    [Fact]
+    public void Report_IncludesUncertainCopiesThatWereRemovedOrPutBack()
+    {
+        static EmailCopy Copy(string recipient) => new("n", recipient, "a@b.example", "Invoice update", Created, "Inbox/folder", ["sender", "subject"], IsCertain: false, IsInMailbox: true);
+        var report = Write(NewCase() with
+        {
+            EmailCopies = new EmailCopies(Created.AddHours(3), "bo@contoso.com", 30, false,
+            [
+                Copy("untouched@contoso.com"),
+                Copy("alice@contoso.com") with { RemovedAtUtc = Created.AddHours(1), RemovedBy = "root@contoso.com" },
+                Copy("cfo@contoso.com") with { RemovedAtUtc = Created.AddHours(1), RemovedBy = "root@contoso.com", ReturnedAtUtc = Created.AddHours(2), ReturnedBy = "root@contoso.com" }
+            ])
+        });
+
+        Assert.DoesNotContain("untouched@contoso.com", report);
+        Assert.Contains("alice@contoso.com", report);
+        Assert.Contains("Removed on 2026-12-01 09:00 by root@contoso.com", report);
+        Assert.Contains("cfo@contoso.com", report);
+        Assert.Contains("Put back on 2026-12-01 10:00 by root@contoso.com", report);
+        Assert.Contains("Defender was asked to put 1 email back into the mailboxes, last on 2026-12-01 10:00.", report);
+    }
+
+    [Fact]
+    public void Report_LinksNestedForwardedEmailToOuterReport()
+    {
+        static StaticArtifactAnalysisResult Email(string name, string? containedIn, string subject, bool? isReport = null) => new(
+            name, 10, "", "", "", "Email", 4, false, [], [], [], 0, ThreatVerdict.Unknown, Created, new EmailSummary($"{subject}@contoso.com", null, subject, "") { IsReport = isReport }, containedIn);
+        var investigation = NewCase() with
+        {
+            ArtifactAnalyses =
+            [
+                Email("reported.eml", null, "alice", isReport: true),
+                Email("forwarded.eml", "reported.eml", "bob"),
+                Email("original.eml", "forwarded.eml", "phisher")
+            ]
+        };
+
+        var pairs = ReportedEmails.In(investigation);
+        Assert.Equal(2, pairs.Count);
+        Assert.All(pairs, pair => Assert.Equal("reported.eml", pair.Report?.FileName));
+
+        var report = Write(investigation);
+        Assert.Contains("<dt>From</dt><dd>phisher@contoso.com</dd>", report);
+        Assert.Contains("<dt>Reported by</dt><dd>alice@contoso.com (unverified sender)</dd>", report);
+
+        // An unrelated later top-level upload with a colliding filename must not inherit the earlier report.
+        var separate = NewCase() with
+        {
+            ArtifactAnalyses =
+            [
+                Email("reported.eml", null, "alice", isReport: true),
+                Email("message.eml", "reported.eml", "phish1"),
+                Email("message.eml", null, "unrelated"),
+                Email("inner.eml", "message.eml", "phish2")
+            ]
+        };
+        var separatePairs = ReportedEmails.In(separate);
+        Assert.Equal(3, separatePairs.Count);
+        Assert.Equal("reported.eml", separatePairs[0].Report?.FileName);
+        Assert.Null(separatePairs[1].Report);
+        Assert.Null(separatePairs[2].Report);
+    }
+
     /// <summary>The one that was reported is what matters, and its reader wants to know who has reported it.</summary>
     [Fact]
     public void Report_ShowsEveryEmailAndWhoReportedIt()

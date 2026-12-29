@@ -191,7 +191,9 @@ public static class CaseReport
 
         Heading(page, "Who got the email");
         Paragraph(page, $"{copies.Summarise()} Searched on {Time(copies.SearchedAtUtc)}.");
-        var delivered = copies.Delivered().ToList();
+        var delivered = copies.Delivered()
+            .Concat(copies.Copies.Where(c => !c.IsCertain && (c.RemovedAtUtc is not null || c.ReturnedAtUtc is not null)))
+            .ToList();
         if (delivered.Count > 0)
         {
             WriteTable(page, ["Mailbox", "Subject", "Received", "Now"], delivered.Select(c => (IReadOnlyList<string?>)
@@ -215,6 +217,11 @@ public static class CaseReport
         if (c.EmailCopies?.Copies.Where(e => e.IsRemoved).ToList() is { Count: > 0 } removedEmails)
         {
             measures.Add($"Defender was asked to take {removedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(removedEmails.Count == 1 ? "email" : "emails")} out of the mailboxes, last on {Time(removedEmails.Max(e => e.RemovedAtUtc!.Value))}. {(removedEmails.Count == 1 ? "It" : "They")} can be restored.");
+        }
+
+        if (c.EmailCopies?.Copies.Where(e => e.ReturnedAtUtc is not null && !e.IsRemoved).ToList() is { Count: > 0 } returnedEmails)
+        {
+            measures.Add($"Defender was asked to put {returnedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(returnedEmails.Count == 1 ? "email" : "emails")} back into the mailboxes, last on {Time(returnedEmails.Max(e => e.ReturnedAtUtc!.Value))}.");
         }
 
         if (c.SentinelSync is { } sync)

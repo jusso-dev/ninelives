@@ -79,7 +79,7 @@ public static partial class NineLivesEndpoints
                 ? await store.VerifyAuditChainAsync(ct)
                 : await store.GetRecentAuditVerificationAsync(TimeSpan.Zero, ct);
             return Results.Ok(new AuditQueryResponse(entries, entries.Count, health, afterSequenceId is null ? matching : health.TotalEntries));
-        });
+        }).RequirePermission(NineLivesPermissions.AuditRead);
 
         app.MapGet("/api/v1/audit/verify", async (
             HttpContext http,
@@ -93,7 +93,7 @@ public static partial class NineLivesEndpoints
 
             var verification = await store.VerifyAuditChainAsync(ct);
             return Results.Ok(verification);
-        });
+        }).RequirePermission(NineLivesPermissions.AuditRead);
 
         // For an auditor or a manager: who did what in this month
         app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, IIocExtractor iocExtractor, string? q, string? actor, string? outcome, string? from, string? before, CancellationToken ct) =>
@@ -126,7 +126,7 @@ public static partial class NineLivesEndpoints
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-ledger-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}-entry-{exported.SequenceId}.csv");
-        });
+        }).RequirePermission(NineLivesPermissions.AuditExport);
 
         app.MapGet("/api/v1/audit/export/cef", async (
             HttpContext http,
@@ -183,7 +183,7 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Text(sb.ToString(), "text/plain; charset=utf-8");
-        });
+        }).RequirePermission(NineLivesPermissions.AuditExport);
 
         app.MapPost("/api/v1/audit/ship-sentinel", async (
             HttpContext http,
@@ -201,7 +201,7 @@ public static partial class NineLivesEndpoints
                 ["shipped"] = result.Succeeded ? "true" : "false",
                 ["entryCount"] = result.Shipped.ToString(CultureInfo.InvariantCulture)
             });
-        });
+        }).RequirePermission(NineLivesPermissions.AdminAuditShip);
     }
 
     private static IResult UnknownTime() =>

@@ -571,11 +571,11 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"^\s*[123]\s?\|", RegexOptions.CultureInvariant)]
     private static partial Regex NumbersOfReport();
 
-    [GeneratedRegex(@"^(?:\s*(?:FW|FWD|WG|TR|RV|(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?|Reported?)\s?:)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:\s*(?:FW|FWD|WG|TR|RV|(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?|Reported?(?:\s+(?:Junk|Phish(?:ing)?|Spam))?)\s?:)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PrefixOfReport();
 
     /// <summary>What Outlook and other tools write in front: 1 for junk, 2 for something harmless and 3 for phishing, with numbers behind it.</summary>
-    [GeneratedRegex(@"^\s*(?:[123]\s?\||(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?\s?:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?:[123]\s?\||(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?\s?:|Reported(?:\s+(?:Junk|Phish(?:ing)?|Spam))?\s?:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SubjectOfReport();
 
     /// <summary>True for the message with which Outlook and other tools send an email to the security team, apart from the email itself.</summary>

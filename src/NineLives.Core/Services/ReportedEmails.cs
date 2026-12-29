@@ -12,16 +12,30 @@ public static class ReportedEmails
     {
         var emails = new List<(StaticArtifactAnalysisResult, StaticArtifactAnalysisResult?)>();
         StaticArtifactAnalysisResult? report = null;
+        var insideReport = new HashSet<string>(StringComparer.Ordinal);
         foreach (var artifact in investigationCase.ArtifactAnalyses.Where(a => a.Email is not null))
         {
-            // What a file contains always follows it
+            // What a file contains always follows it, including forwarded emails nested inside a report
             if (artifact.Email!.IsReport is true)
             {
                 report = artifact;
+                insideReport.Clear();
+                insideReport.Add(artifact.FileName);
+            }
+            else if (report is not null && artifact.ContainedIn is { } parent && insideReport.Contains(parent))
+            {
+                insideReport.Add(artifact.FileName);
+                emails.Add((artifact, report));
             }
             else
             {
-                emails.Add((artifact, report is not null && artifact.ContainedIn == report.FileName ? report : null));
+                if (artifact.ContainedIn is null)
+                {
+                    report = null;
+                    insideReport.Clear();
+                }
+
+                emails.Add((artifact, null));
             }
         }
 

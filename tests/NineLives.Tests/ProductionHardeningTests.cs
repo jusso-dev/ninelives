@@ -1119,6 +1119,27 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Contains(findings.Errors, e => e.Contains("published development test IdP certificate", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task UnauthenticatedAndLowRoleInvalidJson_Returns401And403BeforeBodyBinding()
+    {
+        using var anonymous = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var viewer = await SignedInClientAsync([NineLivesRoles.SocViewer]);
+        using var analyst = await SignedInClientAsync([NineLivesRoles.SocAnalyst]);
+
+        static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/v1/cases", Json("""{"unknownField":1}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/v1/cases", Json("{ not json"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/v1/chambers/launch", Json("""{"unknownField":1}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/v1/sessions/end", Json("""{"unknownField":1}"""))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync("/api/v1/cases", Json("""{"unknownField":1}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PatchAsync("/api/v1/cases/CASE-1", Json("""{"unknownField":1}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync("/api/v1/chambers/launch", Json("""{"unknownField":1}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await analyst.PostAsync("/api/v1/sessions/end", Json("""{"unknownField":1}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await analyst.PostAsync("/api/v1/cases/CASE-1/defender/emails/remove", Json("""{"unknownField":1}"""))).StatusCode);
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================

@@ -1,35 +1,32 @@
 # Verification evidence
 
-What was tested for **v1.1.0** (built on commit `0741c56` plus the v1.1.0 hardening and release documentation changes on 29 December 2026), the observed results, and what remains untested.
+What was tested for **v1.1.1** (building on published `v1.1.0` commit `bac9d0b` plus Test Round 1 real-user and adversarial hardening fixes on 29 December 2026), the observed results, and what remains untested.
 
 ## Automated checks
 
 | Check | Scope | Result |
 | :--- | :--- | :--- |
-| **.NET Release build & unit/security suite** | `dotnet build` + `dotnet test NineLives.slnx -c Release` (static analysis, SAML XMLDSig, RBAC, SSRF, chamber lifecycle, startup hardening, 191 ordinary business texts, audit hash chain) | Pass (0 warnings, 0 failures) |
+| **.NET Release build & unit/security suite** | `dotnet build` + `dotnet test NineLives.slnx -c Release` (static analysis, SAML XMLDSig, RBAC, pre-binding auth enforcement, SSRF, chamber lifecycle, startup hardening, 191 ordinary business texts, nested reports, HTML report completeness, audit hash chain) | Pass (0 warnings, 0 failures) |
 | **C# formatting** | `dotnet format NineLives.slnx --verify-no-changes` | Pass |
-| **Native AOT publish & Playwright E2E** | Compiled single-file Native AOT binary tested with the 18 Playwright browser journeys (Chromium; Firefox & WebKit last verified on `599ec67`) | Pass |
+| **Native AOT publish & Playwright E2E** | Compiled single-file Native AOT binary tested with all 18 Playwright browser journeys (Chromium; Firefox & WebKit last verified on `599ec67`) | Pass |
 | **Sentinel ARM templates & playbooks** | `scripts/check-sentinel-templates.py` & `scripts/test-sentinel-playbooks.py` | Pass |
 | **Container hardening smoke suite** | `scripts/smoke-container.sh` (non-root chiseled image, read-only rootfs, `cap_drop: [ALL]`, template-secret refusal, Caddy security headers & token redaction, hostile chamber isolation, Squid SSRF egress blocks, Kasm TLS pinning, Docker socket proxy, live backup/restore) | Pass |
 | **Dependency & secret audits** | `dotnet list package --vulnerable --include-transitive`, `npm audit` (`docs-site`, `tests/e2e`), tracked-file secret scan, Compose security invariants, Caddyfile validation, `shellcheck scripts/*.sh` | Pass (0 vulnerabilities, 0 leaked secrets) |
 | **Documentation site build** | `npm --prefix docs-site run docs:build` | Pass |
 
-## Production end-to-end walkthrough
+## Production end-to-end walkthrough & Test Round 1
 
-Run against a fresh installation following [Install it](/getting-started/quickstart) and [Operate it](/getting-started/operations), using stand-ins for Microsoft (Entra ID, Graph, Defender), Kasm Workspaces (stateful TLS stand-in), and a custom-certificate SAML 2.0 IdP:
+Run against fresh published-release installations following [Install it](/getting-started/quickstart) and [Operate it](/getting-started/operations), using stand-ins for Microsoft (Entra ID, Graph, Defender), Kasm Workspaces (stateful TLS stand-in), and a custom-certificate SAML 2.0 IdP:
 
 | Scenario | Result |
 | :--- | :--- |
-| **Refusal of unsafe production config** | NineLives exited with code `1` and refused to start when given `REPLACE_WITH_*` secrets or the published development `test-saml-idp` certificate. |
-| **Fresh production install** | Came up healthy in ~6 seconds (`isNativeAot: true`), `/readyz` returned `200`, `/metrics` returned `401` anonymously and `200` with `SECURITY_METRICS_TOKEN`. |
-| **SAML 2.0 sign-in & 4-role RBAC** | `SocViewer`, `SocAnalyst`, `DetonationOperator`, and `PlatformAdmin` signed in via XMLDSig assertions from a freshly generated IdP certificate; unauthorised endpoints returned `403`. |
-| **Outlook report → verdict → removal** | `NineLives-Reported-Email.json` playbook analysed a reported credential-phishing email (`Malicious`, risk 95) and marked it in the mailbox; `SocAnalyst` found 3 certain copies and was refused `403` on removal; `PlatformAdmin` soft-deleted all 3 in one Graph call; case closed and HTML report & standalone `scripts/verify-ledger.py` verified on CEF and `audit.jsonl`. |
-| **Disposable browser open, burn & crash recovery** | `DetonationOperator` launched and opened a Firefox chamber in the Kasm stand-in (holding simulated cookies/downloads), then burned it: Kasm returned `404 Gone` with 0 live sessions and NineLives refused further tokens. Across two `SIGKILL` crashes of `ninelives-api` (one with a `Terminating` chamber after a Kasm destroy outage, one with a 1-minute TTL chamber expiring while crashed), the immediate startup reaper destroyed both sessions in `<1s` on restart. Direct SQLite inspection confirmed all 3 burned chambers had an empty `accessUrl`. |
-| **Service outage & recovery** | Stopping `cyberbro` and failing Microsoft caused **Check Connections** and `ninelives_connection_failing` to report the failure while triage and Defender degraded safely without 5xx errors; both recovered cleanly when restarted. |
-| **Live backup & restore** | `--backup -` succeeded while running; `--restore -` rolled back a post-backup case, preserved pre-backup cases and chambers, recorded `platform.restore`, and kept the SHA-256 hash chain valid. |
-| **Upgrade with existing data** | Upgrading the running container from a local pre-release `1.0.9` image to `1.1.0` preserved all cases, burned chambers, and a valid 61-entry audit hash chain. |
+| **Refusal of unsafe production config** | NineLives exited with code `1` and refused to start when given `REPLACE_WITH_*` secrets or the published development `test-saml-idp` certificate (raw, PEM, or PEM with comments). |
+| **Published `v1.1.0` image verification** | Verified SLSA provenance (`gh attestation verify`), unauthenticated GHCR pull (`ghcr.io/jusso-dev/ninelives:1.1.0`), fresh install from GitHub tag `v1.1.0`, `/healthz` (`isNativeAot: true`), `/readyz` (`200`), `/metrics` (`401`/`200`), `/saml/metadata`, Caddy CSP/HSTS headers, and live `--backup -`. |
+| **Real-user SOC shift** | Exercised live in Chromium: multi-email shift (nested forwarded `.eml`, attachment-less email, false-positive correction), case takeover & "Changes by others" notification, Kasm chamber launch/open/burn, Defender 3-mailbox soft-delete and single-mailbox `Put Back` (`moveToInbox`), HTML report export, Admin SAML misconfiguration error page, role demotion while signed in + immediate session revocation under **Access control**, and **Audit ledger** date/outcome filtering. Found and fixed 3 user issues in `v1.1.1`: HTML reports now include removed/restored uncertain copies, `"Reported Phishing:"` and multi-level nested forwarded emails keep reporter linkage, and closing a tab with unsaved notes warns via `beforeunload`. |
+| **Adversarial & security checks** | Tested live against `v1.1.0`: browser UI & HTML report XSS/Bidi encoding (held), CSV formula neutralization (held), 17 SSRF edge cases including decimal/hex/octal/IPv6-mapped/NAT64/6to4/WireServer/single-label/userinfo (all 17 blocked), chamber network isolation and 7 Squid SSRF blocks (held), 10 SAML attacks including XSW, replay, cross-browser login CSRF, XXE, expiry, wrong audience, and open-redirect `RelayState` (all held), cross-origin CSRF `Origin` check (blocked `403`), RBAC across all 4 roles and scoped API keys (held), 15-level nested `.eml` and 30 MiB zip bomb (bounded, never `Benign`), email HTML comment / zero-width / SVG / `data:` URI / padding checks (none called `Benign`), and modified/deleted-row SQLite backup restore refusal (refused exit `1`). Found and fixed 1 security issue in `v1.1.1`: authentication and RBAC now run before Minimal API JSON body binding so unauthenticated, revoked, or low-role callers receive `401`/`403` instead of `400` schema errors. |
+| **Crash recovery, outages, backup/restore & upgrade** | Across two `SIGKILL` crashes of `ninelives-api` (a `Terminating` chamber during a Kasm destroy outage and a 1-minute TTL chamber expiring while crashed), the startup reaper destroyed both sessions in `<1s` and wiped `accessUrl` in SQLite. Cyberbro/Microsoft outages degraded safely and recovered cleanly. Live `--backup -` and `--restore -` preserved data and the audit hash chain. Upgrading from a local pre-release `1.0.9` build to `1.1.0` preserved all cases, chambers, and the 61-entry hash chain. |
 
-After tagging `v1.1.0`, `.github/workflows/release.yml` runs `scripts/smoke-container.sh` on the published `linux/amd64` container image, attests its build provenance, and publishes `ghcr.io/jusso-dev/ninelives:1.1.0`.
+After tagging `v1.1.1`, `.github/workflows/release.yml` runs `scripts/smoke-container.sh` on the published `linux/amd64` container image, attests its build provenance, and publishes `ghcr.io/jusso-dev/ninelives:1.1.1`.
 
 ## What is untested
 

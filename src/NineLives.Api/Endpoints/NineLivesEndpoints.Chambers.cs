@@ -26,7 +26,7 @@ public static partial class NineLivesEndpoints
 
             var chambers = await store.ListChambersAsync(activeOnly ?? false, ct, limit);
             return Results.Ok(chambers.Select(c => c.WithoutAccessUrl()).ToList());
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersRead);
 
         app.MapGet("/api/v1/chambers/{chamberId}", async (
             HttpContext http,
@@ -43,7 +43,7 @@ public static partial class NineLivesEndpoints
             return chamber is null
                 ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."))
                 : Results.Ok(chamber.WithoutAccessUrl());
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersRead);
 
         // The reverse proxy passes on what the page of the chamber has in its address
         app.MapGet("/api/v1/chambers/{chamberId}/authorize", HandleChamberAuthorize).WithMetadata(new KnownParameters());
@@ -105,7 +105,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ChamberLaunchRejected", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersLaunch);
 
         app.MapPost("/api/v1/chambers/{chamberId}/token", async (
             HttpContext http,
@@ -190,7 +190,7 @@ public static partial class NineLivesEndpoints
                 ExpiresAtUtc: tokenExpiry,
                 CleanAccessUrl: cleanAccessUrl,
                 RoomPassword: roomPassword));
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersAccess);
 
         app.MapPost("/api/v1/chambers/{chamberId}/extend", async (HttpContext http, string chamberId, ExtendChamberRequest? request, INekoChamberOrchestrator orchestrator, CancellationToken ct) =>
         {
@@ -215,7 +215,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("InvalidChamberState", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersLaunch);
 
         app.MapPost("/api/v1/chambers/{chamberId}/burn", async (
             HttpContext http,
@@ -235,7 +235,7 @@ public static partial class NineLivesEndpoints
             return burned is null
                 ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Chamber '{chamberId}' not found."))
                 : Results.Ok(burned.WithoutAccessUrl());
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersBurn);
 
         app.MapPost("/api/v1/chambers/{chamberId}/quarantine", async (
             HttpContext http,
@@ -268,7 +268,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("InvalidChamberState", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersQuarantine);
 
         app.MapPost("/api/v1/chambers/{chamberId}/release", async (
             HttpContext http,
@@ -300,7 +300,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("InvalidChamberState", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.ChambersQuarantine);
     }
 
     private static void AppendChamberCookie(

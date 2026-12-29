@@ -31,7 +31,7 @@ public static partial class NineLivesEndpoints
 
             var updated = await workflow.HuntCaseAsync(caseId, principal!, http.GetClientIp(), ct);
             return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
-        });
+        }).RequirePermission(NineLivesPermissions.DefenderHunt);
 
         app.MapPost("/api/v1/cases/{caseId}/defender/emails", async (
             HttpContext http,
@@ -52,7 +52,7 @@ public static partial class NineLivesEndpoints
 
             var updated = await workflow.FindEmailCopiesAsync(caseId, principal!, http.GetClientIp(), ct);
             return updated is null ? CaseNotFound(caseId) : Results.Ok(updated.ForAnswer());
-        });
+        }).RequirePermission(NineLivesPermissions.DefenderHunt);
 
         app.MapGet("/api/v1/cases/{caseId}/defender/block-options", async (
             HttpContext http,
@@ -69,7 +69,7 @@ public static partial class NineLivesEndpoints
             return await store.GetCaseAsync(caseId, ct) is { } found
                 ? Results.Ok(defender.GetBlockOptions(found))
                 : CaseNotFound(caseId);
-        });
+        }).RequirePermission(NineLivesPermissions.DefenderBlock);
 
         app.MapPost("/api/v1/cases/{caseId}/defender/block", async (
             HttpContext http,
@@ -98,7 +98,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.DefenderBlock);
 
         MapDefenderUnblock(app);
         MapEmailMove(app, "/api/v1/cases/{caseId}/defender/emails/remove", back: false);
@@ -138,7 +138,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.DefenderBlock);
 
     private static void MapDefenderUnblock(WebApplication app) =>
         app.MapPost("/api/v1/cases/{caseId}/defender/unblock", async (
@@ -168,7 +168,7 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
-        });
+        }).RequirePermission(NineLivesPermissions.DefenderBlock);
 
     private static IResult DefenderDisabled() => Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("DefenderNotConfigured", "Microsoft Defender integration is disabled. Set Defender:Enabled and grant the application permissions."));
 
@@ -266,7 +266,7 @@ public static partial class NineLivesEndpoints
             return await workflow.WriteBackCaseAsync(caseId, principal!, http.GetClientIp(), ct) is { } writeBack
                 ? Results.Ok(writeBack)
                 : CaseNotFound(caseId);
-        });
+        }).RequirePermission(NineLivesPermissions.SentinelWriteback);
     }
 
     private static async Task<byte[]> ReadBodyAsync(HttpContext http, CancellationToken ct)

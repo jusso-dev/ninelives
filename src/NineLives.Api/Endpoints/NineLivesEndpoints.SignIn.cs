@@ -128,7 +128,7 @@ public static partial class NineLivesEndpoints
                 ["subject"] = principal.Subject,
                 ["role"] = principal.RoleNames
             });
-        });
+        }).WithMetadata(new RequiresDevBootstrap());
 
         app.MapPost("/api/v1/auth/logout", async (
             HttpContext http,

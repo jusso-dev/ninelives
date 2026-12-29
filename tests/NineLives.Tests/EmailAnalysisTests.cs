@@ -392,6 +392,57 @@ public sealed class EmailAnalysisTests
     }
 
     [Fact]
+    public void ReportedPhishingPrefix_WithNestedForwardedEmail_MarksOuterAsReport()
+    {
+        const string nestedReport = """
+            From: Alice Employee <alice@contoso.com>
+            To: phish-reports@contoso.com
+            Subject: Reported Phishing: Fwd: Urgent invoice update
+            MIME-Version: 1.0
+            Content-Type: multipart/mixed; boundary="OUT"
+
+            --OUT
+            Content-Type: text/plain
+
+            I think this is a scam!
+            --OUT
+            Content-Type: message/rfc822; name="forwarded.eml"
+
+            From: Bob Coworker <bob@contoso.com>
+            To: alice@contoso.com
+            Subject: Fwd: Urgent invoice update
+            MIME-Version: 1.0
+            Content-Type: multipart/mixed; boundary="IN"
+
+            --IN
+            Content-Type: text/plain
+
+            Forwarding this invoice.
+            --IN
+            Content-Type: message/rfc822; name="original.eml"
+
+            From: Billing <billing@evil.example>
+            To: bob@contoso.com
+            Subject: Urgent invoice update
+
+            Our bank details have changed. BSB 062-000 Account 987654321.
+            --IN--
+            --OUT--
+            """;
+
+        var result = Analyze("reported.eml", nestedReport);
+
+        Assert.True(result.Email?.IsReport);
+        var forwarded = Assert.Single(result.Attachments!);
+        Assert.Equal("forwarded.eml", forwarded.FileName);
+        var original = Assert.Single(forwarded.Attachments!);
+        Assert.Equal("original.eml", original.FileName);
+        Assert.Null(StaticArtifactAnalyzer.WordsOfReporter(
+            new EmailSummary("alice@contoso.com", null, "Reported Phishing: Fwd: Urgent invoice update", ""),
+            forwarded.Email!));
+    }
+
+    [Fact]
     public async Task PastedEmailSource_IsReadLikeAnUploadedEmail()
     {
         await using var factory = new ApiFactory();

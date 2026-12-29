@@ -348,6 +348,7 @@
     if (json?.error === "SessionChanged") {
       // Somebody has signed in with another account in another tab, and this page still shows the old name
       try { window.sessionStorage.setItem("ninelives:notice", json.message); } catch { /* The page shows the other name anyway */ }
+      currentPrincipal = null;
       window.location.reload();
       // Whoever has asked must not go on with a page that ends now
       return new Promise(() => {});
@@ -403,6 +404,19 @@
   function clearDrafts(caseId, ...names) {
     for (const name of names) window.sessionStorage.removeItem(`${draftPrefix()}${caseId}:${name}`);
   }
+
+  function hasUnsavedDrafts() {
+    if (!currentPrincipal) return false;
+    const prefix = draftPrefix();
+    return Object.keys(window.sessionStorage).some((key) => key.startsWith(prefix) && window.sessionStorage.getItem(key)?.trim());
+  }
+
+  // Warn before closing the tab or navigating away with unsaved notes/findings, since sessionStorage does not survive tab close.
+  window.addEventListener("beforeunload", (event) => {
+    if (!hasUnsavedDrafts()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
 
   // A report that somebody is still typing is kept like a note. It has no case yet.
   const NEW_CASE_FIELDS = ["caseTitle", "targetUrl", "rawInput"];

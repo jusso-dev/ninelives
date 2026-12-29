@@ -2,6 +2,15 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.1.1 (2026-12-29)
+
+Patch release from Test Round 1 (live real-user and adversarial verification against published `v1.1.0`):
+
+- **Enforce authentication and RBAC before JSON body binding.** Unauthenticated, revoked, or low-privilege requests to protected endpoints now return `401 Unauthorized` or `403 Forbidden` before ASP.NET Core parses or validates JSON request bodies (preventing `400` schema errors before authorization).
+- **Include acted-on uncertain email copies in HTML investigation reports.** When an administrator removes or puts back mailbox copies that were matched heuristically (`Not certain`), those mailboxes and their removal/restoration actions now appear in both **Who got the email** and **What was done** in the exported HTML report.
+- **Preserve reporter linkage on `"Reported Phishing:"` and nested forwarded emails.** Reporting wrappers with `"Reported Phishing:"` / `"Reported Junk:"` / `"Reported Spam:"` / `"Reported:"` subjects are now recognised as reports, and nested forwarded `.eml` messages inside a report stay linked to the reporting employee.
+- **Warn before closing a tab with unsaved notes or closing findings.** The SOC console now triggers a browser `beforeunload` prompt when the signed-in analyst has unsaved draft text, preventing accidental loss on tab or window close while keeping drafts out of persistent disk storage.
+
 ## 1.1.0 (2026-12-29)
 
 First published release, with attested `linux/amd64` container images on GitHub Container Registry (`ghcr.io/jusso-dev/ninelives:1.1.0`) and source releases on GitHub so teams can install NineLives without an Entire account.
