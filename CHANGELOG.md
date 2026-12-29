@@ -2,6 +2,22 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.1.2 (2026-12-29)
+
+Patch release from Test Round 2, again real-user and adversarial testing, against published `v1.1.1`.
+
+### Before you upgrade
+
+- **Deploy the playbook for reported emails again,** `deploy/sentinel/NineLives-Reported-Email.json`, to get the change below.
+
+### Fixed
+
+- **An email that somebody else has removed is not removed a second time.** A tab or a list from before could ask Defender again, and the case then named the second person, not the first. NineLives now refuses, says who was faster and when, and the console shows the current list.
+- **A new report no longer waits behind a campaign.** The playbook took the oldest reports first, 10 in five minutes, so after 500 copies a different email waited more than four hours. Half of each run is now for the newest.
+- **Chambers never load a persistent profile.** With `KASM_DEFAULT_USER_ID` set and a workspace that keeps profiles, cookies and downloads of one investigation were there in the next.
+- **Removing an email that NineLives found nothing harmful in says so** before you confirm. Somebody can report a real email of a colleague to have it deleted.
+- **The guide for moving to another server** named too little to copy: your own certificate, the certificate of Kasm and your override file were missing.
+
 ## 1.1.1 (2026-12-29)
 
 Patch release from Test Round 1 (live real-user and adversarial verification against published `v1.1.0`):

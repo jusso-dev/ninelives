@@ -202,6 +202,13 @@ public sealed class KasmRequestSessionPayload
     [JsonPropertyName("enable_sharing")]
     public bool EnableSharing { get; set; }
 
+    /// <summary>
+    /// A workspace can keep the profile of a user from one session to the next, and all chambers can run as the same user.
+    /// What a hostile page leaves in a browser must not be there for the next investigation.
+    /// </summary>
+    [JsonPropertyName("persistent_profile_mode")]
+    public string PersistentProfileMode { get; } = "Disabled";
+
     [JsonPropertyName("kasm_url")]
     public string? KasmUrl { get; set; }
 

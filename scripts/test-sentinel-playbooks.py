@@ -116,6 +116,7 @@ class Flow:
             "union": typed(list, lambda *lists: list({json.dumps(item, sort_keys=True): item for item in sum(lists, [])}.values())),
             "max": typed(int, max),
             "sub": typed(int, lambda left, right: left - right),
+            "div": typed(int, lambda left, right: left // right),
             "startsWith": typed(str, lambda text, start: text.lower().startswith(start.lower())),
             "take": lambda values, count: typed((str, list), lambda v: v)(values)[:count],
             "contains": lambda where, what: what in typed((str, list, dict), lambda v: v)(where),
@@ -326,6 +327,10 @@ def reported_emails():
     box = Mailbox({"first": NEW, **{f"r{i}": {"categories": ["NineLives: Benign"], "isRead": True} for i in range(500)}, **{f"n{i}": NEW for i in range(1200)}})
     box.run()
     yield check("the oldest report is found among thousands", box.received[0], "source of first")
+
+    box = Mailbox({**{f"junk{i}": NEW for i in range(500)}, "real": NEW})
+    box.run()
+    yield check("the newest report does not wait behind hundreds of others", ("source of real" in box.received, "source of junk0" in box.received), (True, True))
 
     for status in (400, 413, 415):
         box = Mailbox({"a": NEW}, {"source of a": (status, {})})

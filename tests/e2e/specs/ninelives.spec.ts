@@ -1218,6 +1218,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(removal.locator('h4')).toHaveText('Remove 11 emails from 11 mailboxes?');
     await expect(removal.locator('h4')).toBeFocused();
     await expect(removal).not.toContainText('only look');
+    await expect(removal).not.toContainText('found nothing harmful');
     await removal.getByRole('button', { name: 'Go Back' }).click();
     await copies.getByRole('button', { name: 'Select All' }).click();
     await copies.getByTestId('email-review-btn').click();
@@ -1234,6 +1235,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await copies.getByTestId('email-return-btn').click();
     await expect(copies.getByTestId('email-removal-form')).toContainText('0 of 12 emails selected');
     expect(moves[1].copies).toHaveLength(12);
+
+    // Somebody can report a real email of a colleague to have it deleted, so this is said before it is removed
+    await page.route('**/defender/emails', (route) => respondWith(route, { exposure, emailCopies, verdict: 'Benign' }));
+    await copies.getByTestId('email-copies-btn').click();
+    await copies.getByRole('button', { name: 'Select All' }).click();
+    await copies.getByLabel(/^Reason for the removal/).fill('Reported as fake');
+    await copies.getByTestId('email-review-btn').click();
+    await expect(removal).toContainText('NineLives found nothing harmful in this email.');
+    await removal.getByRole('button', { name: 'Go Back' }).click();
     await page.unroute('**/healthz');
 
     const form = drawer.getByTestId('defender-block-form');

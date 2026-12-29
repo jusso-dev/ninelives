@@ -328,6 +328,9 @@ public sealed class OrchestratorTests
                 Assert.Equal("kasm-test-key", doc.RootElement.GetProperty("api_key").GetString());
                 Assert.Equal("kasm-test-secret", doc.RootElement.GetProperty("api_key_secret").GetString());
 
+                // Nothing that a page leaves behind may be there in the next chamber
+                Assert.Equal("Disabled", doc.RootElement.GetProperty("persistent_profile_mode").GetString());
+
                 return JsonResponse("""
                 {
                   "kasm_id": "kasm-sess-998877",

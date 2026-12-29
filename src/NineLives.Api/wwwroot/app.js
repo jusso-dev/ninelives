@@ -2440,12 +2440,12 @@
         ? { updated, message: refused.error, tone: "danger" }
         : { updated, message: back ? `Defender puts ${what} back. This takes some minutes.` : `Defender removes ${what}. This takes some minutes.` };
     } catch (err) {
-      if (err.status >= 400 && err.status < 500) return { message: `${back ? "Nothing was put back." : "Nothing was removed."} ${err.message}`, tone: "danger", status: err.status };
-
-      // The server finishes what it has started even when the connection drops, so ask it what happened
+      // A refusal means that the list on screen is old. And the server finishes what it has started even when the
+      // connection drops, so ask it what happened.
       const current = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}`).catch(() => null);
       if (current) showUpdatedCase(current, "emailCopiesSummary");
-      return { updated: current, message: "The result could not be confirmed. Look at the list before you try again.", tone: "danger" };
+      const message = err.status >= 400 && err.status < 500 ? `${back ? "Nothing was put back." : "Nothing was removed."} ${err.message}` : "The result could not be confirmed. Look at the list before you try again.";
+      return { updated: current, message, tone: "danger", status: err.status };
     }
   }
 
@@ -2538,6 +2538,10 @@
     }
     panel.append(heading, list);
     if (subjects.size > MAX_NAMED) panel.appendChild(createParagraph(`And ${subjects.size - MAX_NAMED} other subjects.`, "block-confirm-text"));
+    // Somebody can report a real email of a colleague to have it deleted
+    if (caseData.verdict === "Benign" && caseData.resolution?.classification !== "TruePositive") {
+      panel.appendChild(createParagraph("NineLives found nothing harmful in this email. Whoever reported it can be wrong, or want it gone. Make sure before you remove it.", "response-notice response-notice-warn"));
+    }
     const unsure = chosen.filter((copy) => !copy.isCertain).length;
     if (unsure > 0) {
       panel.appendChild(createParagraph(`${unsure === 1 ? "One of them only looks" : `${unsure} of them only look`} similar. Make sure that nobody needs ${unsure === 1 ? "it" : "them"}.`, "response-notice response-notice-warn"));

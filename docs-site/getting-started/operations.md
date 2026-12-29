@@ -198,7 +198,12 @@ Entries written after the backup are gone from the ledger but remain in Sentinel
 
 ### On another host
 
-Copy the folder with `docker-compose.yml`, `deploy/` and `.env` to it, and give `.env` a **new** `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`. Otherwise whoever was signed out since the backup is signed in again, because this host does not know about it. Then use the commands above. Send the name in DNS to the new host only when the old one is off: two of them would write two different ledgers.
+Copy these to it, and give `.env` a **new** `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`:
+
+- `docker-compose.yml`, `deploy/` and `.env`
+- what you have added: `docker-compose.override.yml`, `tls/` (your own certificate), `certs/` (the certificate of Kasm)
+
+With `CADDY_TLS_DIRECTIVE=tls internal`, the new host makes a certificate authority of its own, which your browsers and Sentinel do not know yet. Otherwise whoever was signed out since the backup is signed in again, because this host does not know about it. Then use the commands above. Send the name in DNS to the new host only when the old one is off: two of them would write two different ledgers.
 
 ### Files that stay in the volume
 

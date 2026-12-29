@@ -956,6 +956,11 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             null => throw new ArgumentException($"The email '{r?.NetworkMessageId}' to '{r?.Recipient}' is not one that the search for case {caseId} has found."),
             { IsRemoved: false } copy when back => throw new ArgumentException($"The email to '{copy.Recipient}' was not removed."),
             { IsInMailbox: false } copy when !back => throw new ArgumentException($"The email to '{copy.Recipient}' is not in the mailbox ({copy.Location})."),
+
+            // Somebody else was faster. Asking Defender again would write their name out of the case. Without an answer, or
+            // when a later search still finds it, it can be asked for again.
+            { IsRemoved: true, IsRemovalUnconfirmed: not true, StillThereAtUtc: null } copy when !back => throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"{copy.RemovedBy} has removed the email to '{copy.Recipient}' already, on {copy.RemovedAtUtc:yyyy-MM-dd HH:mm} UTC.")),
             var copy => copy
         }).Distinct().ToList();
         if (targets.Count == 0)

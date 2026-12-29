@@ -397,13 +397,46 @@ public sealed partial class MicrosoftResponseTests
 
             var copy = Assert.Single((await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", request))).Copies);
             Assert.Equal((true, null, null), (copy.IsRemoved, copy.IsRemovalUnconfirmed, copy.Error));
+
+            // For the second round, it has to be in the mailbox again
+            (microsoft.HuntingStatus, microsoft.HuntingResponse) = (HttpStatusCode.OK, Rows(Row("message")));
+            microsoft.RemediationResponse = () => (HttpStatusCode.Accepted, Center);
+            await CopiesOfAsync(await MoveAsync(admin, caseId, "return", request));
         }
 
+        microsoft.RemediationResponse = () => (HttpStatusCode.Accepted, Center);
+        await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", request));
         microsoft.RemediationResponse = () => (HttpStatusCode.TooManyRequests, null);
         var refused = await CopiesOfAsync(await MoveAsync(admin, caseId, "return", request));
         Assert.Equal((true, null), (refused.Copies[0].IsRemoved, refused.Copies[0].IsRemovalUnconfirmed));
         Assert.StartsWith("Could not be put back.", refused.Copies[0].Error);
         Assert.Null(refused.TrackingUrl);
+    }
+
+    /// <summary>Two administrators see the same list, or one presses the button in a tab from before.</summary>
+    [Fact]
+    public async Task RemovalThatSomebodyElseHasMade_IsNotAskedForAgain()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = Rows(Row("message"), Row("message", recipient: "bo@contoso.com")),
+            RemediationResponse = () => (HttpStatusCode.Accepted, Center)
+        };
+        await using var factory = new ApiFactory(microsoft, emailRemoval: true);
+        using var first = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        using var second = await SignInAsync(factory, NineLivesRoles.PlatformAdmin);
+        var caseId = await CreateSearchedCaseAsync(first);
+        var one = new DefenderEmailRequest([new("n-1", "ana@contoso.com")], "phishing");
+        var removed = await CopiesOfAsync(await MoveAsync(first, caseId, "remove", one));
+
+        using var again = await MoveAsync(second, caseId, "remove", one);
+        using var withAnother = await MoveAsync(second, caseId, "remove", one with { Copies = [.. one.Copies, new("n-1", "bo@contoso.com")] });
+
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (again.StatusCode, withAnother.StatusCode));
+        Assert.Contains("has removed the email to", await again.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Single(microsoft.Remediations);
+        var copy = (await first.GetFromJsonAsync($"/api/v1/cases/{caseId}", NineLivesJsonContext.Default.InvestigationCase))!.EmailCopies!.Copies[0];
+        Assert.Equal((removed.Copies[0].RemovedBy, removed.Copies[0].RemovedAtUtc), (copy.RemovedBy, copy.RemovedAtUtc));
     }
 
     /// <summary>The connection is reset after the request was sent. Defender may have it.</summary>
@@ -430,6 +463,9 @@ public sealed partial class MicrosoftResponseTests
         var copy = Assert.Single((await CopiesOfAsync(await MoveAsync(admin, caseId, "remove", request))).Copies);
 
         Assert.Equal((true, true), (copy.IsRemoved, copy.IsRemovalUnconfirmed));
+
+        // Nobody knows whether it is gone, so it can be asked for again
+        Assert.Equal(HttpStatusCode.OK, (await MoveAsync(admin, caseId, "remove", request)).StatusCode);
         microsoft.RemediationResponse = () => (HttpStatusCode.Accepted, null);
         Assert.False((await CopiesOfAsync(await MoveAsync(admin, caseId, "return", request))).Copies[0].IsRemoved);
 

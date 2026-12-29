@@ -69,7 +69,7 @@
       "minValue": 3,
       "maxValue": 50,
       "metadata": {
-        "description": "How many reports one run analyses. The oldest come first, and two places are kept for those that failed before."
+        "description": "How many reports one run analyses. Half of the places are for the oldest and half for the newest, so that a new report does not wait behind a campaign that everybody reports, and two are kept for those that failed before."
       }
     },
     "VisitLinks": {
@@ -361,7 +361,7 @@
                 ]
               },
               "type": "Foreach",
-              "foreach": "@take(union(take(body('New_Reports'), max(1, sub(parameters('MaxReportsPerRun'), 2))), body('Unfinished_Reports'), body('New_Reports')), parameters('MaxReportsPerRun'))",
+              "foreach": "@take(union(take(body('New_Reports'), max(1, sub(div(parameters('MaxReportsPerRun'), 2), 1))), take(reverse(body('New_Reports')), max(1, sub(div(parameters('MaxReportsPerRun'), 2), 1))), body('Unfinished_Reports'), body('New_Reports')), parameters('MaxReportsPerRun'))",
               "runtimeConfiguration": {
                 "concurrency": {
                   "repetitions": 1
