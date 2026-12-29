@@ -14,14 +14,12 @@ internal static partial class Lures
     public const int MaxText = 500_000;
 
     /// <param name="text">What the reader sees, with the texts of links.</param>
-    /// <param name="seen">The same in the order and without the hidden parts of the page, once for each way to find those, or null.</param>
     /// <param name="links">Where the links lead.</param>
     /// <param name="isFromUs">The sender belongs to the organisation, as the receiving server has found out.</param>
-    public static IEnumerable<YaraRuleMatch> InEmail(string text, IEnumerable<string> links, string senderDomain, bool isFromUs, IReadOnlyCollection<string>? seen = null)
+    public static IEnumerable<YaraRuleMatch> InEmail(Readings email, IEnumerable<string> links, string senderDomain, bool isFromUs)
     {
-        var email = text;
-        var readings = ReadingsOf(text, seen);
-        text = readings[0];
+        var readings = email.Joined;
+        var text = readings[0];
         var targets = links.Concat(AddressInText().Matches(text).Select(m => m.Value)).Where(IsOfInterest).Distinct(StringComparer.Ordinal).ToList();
         if (readings.Select(reading => FindDeviceCode($"{reading}\n{string.Join('\n', targets)}", reading)).FirstOrDefault(found => found is not null) is { } code)
         {
@@ -48,12 +46,25 @@ internal static partial class Lures
         Match? FindMoney(string reading) => WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(reading) is { Success: true } cards && CodesOfCards().IsMatch(reading) ? cards
             : NamesBankAccount(reading) && NewBankDetails().Match(reading) is { Success: true } details ? details
             : NewPayroll().Match(reading) is { Success: true } payroll ? payroll : null;
-        if (!isFromUs && ReadingsOf(email, seen, joinsLines: false).Select(FindMoney).FirstOrDefault(found => found is not null) is { } money)
+        if (!isFromUs && email.InPairs.Select(FindMoney).FirstOrDefault(found => found is not null) is { } money)
         {
             yield return new YaraRuleMatch(
                 "NL-MAIL-014", "Email_Asks_For_Money", "High",
                 "The email asks for gift cards or names another bank account, as fraudsters do in the name of a manager or a supplier. Call them under a number that you already have.", [money.Value.Trim()]);
         }
+    }
+
+    /// <summary>The ways to read a text, for all rules that go by its words. A long email has several megabytes of them.</summary>
+    /// <param name="seen">The same in the order and without the hidden parts of the page, once for each way to find those, or null.</param>
+    public sealed class Readings(string text, IReadOnlyCollection<string>? seen)
+    {
+        private List<string>? _joined;
+        private List<string>? _inPairs;
+
+        public List<string> Joined => _joined ??= ReadingsOf(text, seen);
+
+        /// <summary>For rules about things that can also be in a list: each line only together with the next one.</summary>
+        public List<string> InPairs => _inPairs ??= ReadingsOf(text, seen, joinsLines: false);
     }
 
     /// <summary>
@@ -141,7 +152,7 @@ internal static partial class Lures
     /// Why an email that announces a payment and wants a call says nothing about itself, or null. Its sender can be genuine:
     /// services for invoices, contracts and appointments send whatever their customers write into a note.
     /// </summary>
-    public static string? DescribeCall(string text, string senderDomain, IReadOnlyCollection<string>? seen = null) => DescribeCall(ReadingsOf(text, seen), senderDomain);
+    public static string? DescribeCall(Readings email, string senderDomain) => DescribeCall(email.Joined, senderDomain);
 
     private static string? DescribeCall(List<string> readings, string senderDomain)
     {
@@ -187,7 +198,7 @@ internal static partial class Lures
     }
 
     /// <summary>Whether the text wants to have the reader's own password, or a code that only they get.</summary>
-    public static bool AsksForSecret(string text, IReadOnlyCollection<string>? seen) => ReadingsOf(text, seen).Exists(SecretRequest.IsIn);
+    public static bool AsksForSecret(Readings email) => email.Joined.Exists(SecretRequest.IsIn);
 
     /// <summary>Attackers have their command on the clipboard already, or next to these words. Manuals say what to type.</summary>
     private static bool AsksToPasteACommand(string text)
@@ -344,7 +355,7 @@ internal static partial class Lures
     private static partial Regex NewPayroll();
 
     /// <summary>In other words than those of the rule, also in other languages. Banks write about the new account of the reader.</summary>
-    public static bool NamesNewBankAccount(string text, IReadOnlyCollection<string>? seen) => ReadingsOf(text, seen).Exists(reading => NamesBankAccount(reading) && OtherBankAccount().IsMatch(reading));
+    public static bool NamesNewBankAccount(Readings email) => email.Joined.Exists(reading => NamesBankAccount(reading) && OtherBankAccount().IsMatch(reading));
 
     [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call|write|announce|share)(?: (?:you|any(?:one|body)?|customers|clients|suppliers|to|of|about|with|in|over|on|an?|our|the|such|these|via|by|phone|e-?mails?|text|messages?|letters?|containing|saying|that)){0,9} )(?:(?<!\byour )\b(?:new|changed|updated) bank(?:ing)? (?:details|account number)\b|\bbank(?:ing)? details have changed\b|\bchange (?:to|of|in) our bank\b|\bfuture payments? to this account\b|\b(?:our|my) (?:new|changed|updated|different) (?:account (?:number|details)|iban)\b|\b(?:our|my) (?:bank(?:ing)? (?:accounts?|details?|data|information)|account (?:number|details)|iban)\b[^.!?\n]{0,20}\b(?:has|have|is|are)\s{1,3}(?:now |been |recently ){0,2}(?:changed|new|updated|different|no longer)\b|\bbank with (?:another|a new|a different)\b)|" +
         @"\b(?:pay|transfer|remit)\b[^.!?\n]{0,80}\b(?:from now on|in future|going forward|with immediate effect|effective immediately)\b|\b(?:from now on|effective immediately|with immediate effect)\b[^.!?\n]{0,40}\b(?:pay|transfer|remit)\b|" +

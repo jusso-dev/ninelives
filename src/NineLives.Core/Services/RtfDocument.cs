@@ -166,7 +166,11 @@ internal static partial class RtfDocument
                     break;
                 case Target.Text when text.Length < MaxText:
                     text.Append(value);
-                    seen.Append(group.IsUnseen ? string.Empty : value.ToString());
+                    if (!group.IsUnseen)
+                    {
+                        seen.Append(value);
+                    }
+
                     break;
                 case Target.Field when fieldLength < MaxText:
                     fieldLength++;

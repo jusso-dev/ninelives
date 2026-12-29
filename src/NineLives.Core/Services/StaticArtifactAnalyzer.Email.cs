@@ -131,8 +131,12 @@ public sealed partial class StaticArtifactAnalyzer
         // The texts of the links are behind the others there, and here, they are where they stand
         var (readings, cutWord) = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadInOrder(email.Html, Lures.MaxText), ([], null)) : ([], null);
         string[] inOrder = [.. readings.Select(reading => $"{email.Subject}\n{reading}")];
-        matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs, inOrder).ToList(), []));
-        if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address), inOrder), null) is { } call)
+        var letter = new Lures.Readings($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", inOrder);
+
+        // An email can say something else as plain text
+        var both = new Lures.Readings(words, null);
+        matches.AddRange(steps.Run(() => Lures.InEmail(letter, links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs).ToList(), []));
+        if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall(letter, DomainOf(sender.Address)), null) is { } call)
         {
             unclear.Add(call);
         }
@@ -156,7 +160,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email asks its reader to open the window for commands or to paste something into it, as attackers do. What is to be run was not recognised, so something {AnalysisGap.Marker}.");
         }
 
-        if (!isFromUs && matches.TrueForAll(m => m.RuleId != "NL-MAIL-014") && steps.Run(() => Lures.NamesNewBankAccount(words, inOrder), true))
+        if (!isFromUs && matches.TrueForAll(m => m.RuleId != "NL-MAIL-014") && steps.Run(() => Lures.NamesNewBankAccount(letter) || Lures.NamesNewBankAccount(both), true))
         {
             findings.Add($"The email has a bank account in it and says that one is new or has changed, so a fraud {AnalysisGap.Marker}. Call the sender under a number that you already have.");
         }
@@ -166,7 +170,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The email hides something inside of its words ('{ArchiveInspector.Printable(cutWord)}'), which a filter reads and a person does not, so what it wants {AnalysisGap.Marker}.");
         }
 
-        if (!isFromUs && steps.Run(() => Lures.AsksForSecret(words, inOrder), true))
+        if (!isFromUs && steps.Run(() => Lures.AsksForSecret(letter) || Lures.AsksForSecret(both), true))
         {
             findings.Add($"The email asks its reader to send a password or a code, which nobody else needs, so the theft of an account {AnalysisGap.Marker}.");
         }
@@ -312,7 +316,7 @@ public sealed partial class StaticArtifactAnalyzer
         var allCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? [])).ToList();
         matches.AddRange(AddRules([.. allCodes.Select(Lures.FindDeviceLink).OfType<string>().Take(1).Select(device => new YaraRuleMatch(
                 "NL-MAIL-011", "Email_Asks_For_A_Device_Code", "High", "A QR code in the email adds another device to an account. Whoever sent it can read and write there, without a password.", [device])),
-            .. Lures.InEmail(string.Empty, linksInCodes, DomainOf(sender.Address), isFromUs)]));
+            .. Lures.InEmail(new Lures.Readings(string.Empty, null), linksInCodes, DomainOf(sender.Address), isFromUs)]));
         var hasCode = codesInPage.Count > 0 || attachments.Exists(a => a.Email is null && a.WithAttachments().Any(b => b.QrCodes is not null));
         var redirects = linksInCodes.Where(link => RedirectOfKnownSite().IsMatch(link) && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.SafeHost() == HostOfLink(link)).Select(HostOfLink).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var foreignHosts = linksInCodes.Select(HostOfLink).Where(host => host.Length > 0 && (redirects.Contains(host) || !WellKnownDomains.IsKnownService(host)) && !WellKnownDomains.HaveSameOwner(host, DomainOf(sender.Address)) && !WellKnownDomains.IsOfOrganisation(host, certainlyOurs)).ToList();
