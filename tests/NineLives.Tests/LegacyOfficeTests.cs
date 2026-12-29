@@ -347,6 +347,22 @@ public sealed class LegacyOfficeTests
         Assert.Contains(many.Findings, f => f.Contains("more parts than are read"));
     }
 
+    /// <summary>Exactly what was in it comes out, also behind the first piece, or nothing when there is more than may be read.</summary>
+    [Fact]
+    public void WrappedFile_IsUnpackedWholeOrNotAtAll()
+    {
+        var content = Enumerable.Range(0, 200_000).Select(i => (byte)(i * 7 / 3)).ToArray();
+        var budget = new AnalysisBudget();
+        var left = budget.BytesLeft;
+
+        Assert.Equal(content, OfficeXml.Unwrap(Wrap(content), budget));
+        Assert.Equal(left - content.Length, budget.BytesLeft);
+
+        budget.Take(budget.BytesLeft - 100_000);
+        Assert.Null(OfficeXml.Unwrap(Wrap(content), budget));
+        Assert.Null(OfficeXml.Unwrap([.. "ActiveMime"u8, .. new byte[600]], new AnalysisBudget()));
+    }
+
     /// <summary>A few kilobytes can hold hundreds of these, each of which expands to megabytes.</summary>
     [Fact]
     public void ManyWrappedFiles_AreUnpackedWithinTheLimits()

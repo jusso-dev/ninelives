@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
@@ -153,6 +154,8 @@ internal static class OfficeXml
     /// <summary>True for the wrapper that Office puts around a macro project outside its binary formats.</summary>
     public static bool IsWrapped(ReadOnlySpan<byte> file) => file.StartsWith("ActiveMime"u8);
 
+    private const int PieceLength = 64 * 1024;
+
     /// <summary>
     /// Takes the macro project out of its wrapper. The header says where the compressed data begins, so other data in
     /// front of it is a decoy.
@@ -169,26 +172,54 @@ internal static class OfficeXml
         int[] places = file.Length > pointer + 2 ? [BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(pointer)) + pointerBase, early, late] : [];
         foreach (var start in places.Where(p => p < file.Length).Distinct())
         {
-            using var output = new MemoryStream();
+            // In pieces that are used again, because a buffer that grows takes three times as much memory as what is in it
+            var pieces = new List<(byte[] Buffer, int Length)>();
+            var length = 0;
+            var isCutOff = false;
             try
             {
                 using var data = new LimitedStream(new ZLibStream(new MemoryStream(file, start, file.Length - start, writable: false), CompressionMode.Decompress), Math.Max(0, budget.BytesLeft));
-                data.CopyTo(output);
-                budget.Take(output.Length);
-                if (data.IsCutOff)
+                int read;
+                do
                 {
-                    return null;
+                    var buffer = ArrayPool<byte>.Shared.Rent(PieceLength);
+                    pieces.Add((buffer, 0));
+                    while (pieces[^1].Length < PieceLength && (read = data.Read(buffer, pieces[^1].Length, PieceLength - pieces[^1].Length)) > 0)
+                    {
+                        pieces[^1] = (buffer, pieces[^1].Length + read);
+                        length += read;
+                    }
                 }
+                while (pieces[^1].Length == PieceLength);
+                isCutOff = data.IsCutOff;
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
             {
                 // A damaged end does not matter, a damaged beginning means that it begins somewhere else
-                budget.Take(output.Length);
             }
 
-            if (output.Length > 0)
+            budget.Take(length);
+            var output = GC.AllocateUninitializedArray<byte>(isCutOff ? 0 : length);
+            var at = 0;
+            foreach (var (buffer, used) in pieces)
             {
-                return output.ToArray();
+                if (!isCutOff)
+                {
+                    buffer.AsSpan(0, used).CopyTo(output.AsSpan(at));
+                    at += used;
+                }
+
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            if (isCutOff)
+            {
+                return null;
+            }
+
+            if (length > 0)
+            {
+                return output;
             }
         }
 
