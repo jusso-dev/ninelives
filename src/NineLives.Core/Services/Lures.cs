@@ -13,7 +13,7 @@ internal static partial class Lures
     /// <summary>So much of a message is read.</summary>
     public const int MaxText = 500_000;
 
-    /// <param name="text">What the reader sees, with the texts of links.</param>
+    /// <param name="email">Its subject and text, in all ways to read them.</param>
     /// <param name="links">Where the links lead.</param>
     /// <param name="isFromUs">The sender belongs to the organisation, as the receiving server has found out.</param>
     public static IEnumerable<YaraRuleMatch> InEmail(Readings email, IEnumerable<string> links, string senderDomain, bool isFromUs)

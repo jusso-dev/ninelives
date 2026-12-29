@@ -99,13 +99,14 @@ internal static partial class OfficeText
     /// <param name="text">Receives everything that contains an address, one field or paragraph per line.</param>
     /// <param name="script">Receives the source code of macros of LibreOffice, which is a text in the file.</param>
     /// <param name="shown">Receives what somebody reads who opens it, one paragraph per line.</param>
+    /// <param name="clean">Receives the same without what Word hides or has deleted, and with blanks where the page has some.</param>
     /// <returns>Whether the part could be read to its end, and nothing else has to read it.</returns>
-    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder? shown = null)
+    public static bool Read(Stream part, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder? shown = null, StringBuilder? clean = null)
     {
         try
         {
             using var reader = XmlReader.Create(part, Settings);
-            return Read(reader, listing, targets, text, script, budget, shown);
+            return Read(reader, listing, targets, text, script, budget, shown, clean);
         }
         catch (Exception ex) when (ex is XmlException or InvalidDataException or IOException or NotSupportedException)
         {
@@ -114,15 +115,13 @@ internal static partial class OfficeText
         }
     }
 
-    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder? shown = null)
+    public static bool Read(XmlReader reader, StringBuilder listing, StringBuilder targets, StringBuilder text, StringBuilder script, AnalysisBudget budget, StringBuilder? shown = null, StringBuilder? clean = null)
     {
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
 
-        // The same without what Word hides, and with blanks where the page has some. It is searched as well when it is another one.
-        var seen = new StringBuilder();
+        var seen = clean is null ? null : new StringBuilder();
         var isHidden = false;
-        var isOther = false;
         var isDrawing = false;
         var element = string.Empty;
         var isComplete = true;
@@ -178,8 +177,7 @@ internal static partial class OfficeText
                                 break;
                             case "br" or "cr" or "tab" or "line-break" or "s":
                                 paragraph.Append('\n');
-                                seen.Append(element is "tab" or "s" ? ' ' : '\n');
-                                isOther |= element is "tab" or "s";
+                                seen?.Append(element is "tab" or "s" ? ' ' : '\n');
                                 break;
                             case "r":
                                 isHidden = false;
@@ -230,8 +228,7 @@ internal static partial class OfficeText
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
                         (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
 
-                        isOther |= isHidden || element == "delText";
-                        seen.Append(isHidden || element is "delText" or "instrText" or "delInstrText" ? string.Empty : reader.Value).Append(IsInWord(element) || element is "Text" or "cp" or "pp" or "tp" or "fld" or "s" or "tab" or "line-break" ? string.Empty : "\n");
+                        seen?.Append(isHidden || element is "delText" or "instrText" or "delInstrText" ? string.Empty : reader.Value).Append(IsInWord(element) || element is "Text" or "cp" or "pp" or "tp" or "fld" or "s" or "tab" or "line-break" ? string.Empty : "\n");
 
                         // A word can be in several pieces with different formats. The values of other elements are separate.
                         paragraph.Append(IsInWord(element) ? string.Empty : "\n");
@@ -248,13 +245,13 @@ internal static partial class OfficeText
                         {
                             ReadFormula(paragraph.ToString(), listing, text);
                             paragraph.Clear();
-                            seen.Clear();
+                            seen?.Clear();
                         }
 
                         if (reader.LocalName == "Text")
                         {
                             // Visio
-                            seen.Append('\n');
+                            seen?.Append('\n');
                             isDrawing = true;
                         }
 
@@ -289,11 +286,15 @@ internal static partial class OfficeText
         {
             if (shown?.Length < MaxShown)
             {
-                shown.Append(paragraph).Append('\n').Append(isOther || isDrawing ? seen.Append('\n') : seen.Clear());
+                shown.Append(paragraph).Append('\n');
             }
 
-            seen.Clear();
-            isOther = false;
+            if (clean?.Length < MaxShown)
+            {
+                clean.Append(seen).Append('\n');
+            }
+
+            seen?.Clear();
         }
     }
 

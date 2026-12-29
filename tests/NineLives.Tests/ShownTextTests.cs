@@ -127,6 +127,17 @@ public sealed class ShownTextTests
         Assert.All([Analyze("a.docx", Word(sentence)), Analyze("a.doc", old)], result => Assert.Contains(result.Findings, f => f.Contains("says that one is new", StringComparison.Ordinal)));
     }
 
+    /// <summary>The first half of the sentence is in another paragraph, and the text is long and has tabs.</summary>
+    [Fact]
+    public void LongDocumentWithHiddenWords_IsReadToItsEnd()
+    {
+        const string sentence = "<w:p><w:r><w:t>Our bank details</w:t></w:r></w:p><w:p><w:r><w:t>have cha</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>xq</w:t></w:r><w:r><w:t>nged.</w:t></w:r></w:p>";
+        var lines = string.Concat(Enumerable.Repeat($"<w:p><w:r><w:t>{new string('a', 50_000)}</w:t><w:tab/><w:t>b</w:t></w:r></w:p>", 50));
+
+        Assert.Contains(Analyze("a.docx", Word(sentence)).Findings, f => f.Contains("says that one is new", StringComparison.Ordinal));
+        Assert.Equal(ThreatVerdict.Benign, Analyze("a.docx", Word(lines)).Verdict);
+    }
+
     /// <summary>Nobody reads the properties of a file or its formulas, and a text that is there twice is not next to itself.</summary>
     [Fact]
     public void WordsThatNobodyReads_AreNoRequest()

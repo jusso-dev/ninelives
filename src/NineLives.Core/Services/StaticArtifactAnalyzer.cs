@@ -276,7 +276,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var pdf = types.Contains(PdfType) ? steps.Run(() => PdfText.Read(content, budget), PdfContents.None) : PdfContents.None;
 
         // The body of an email is searched for this as well. In a file, no sender and no filter for emails gets in the way.
-        var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
+        var shownText = detectedType == PdfType ? pdf.Shown : detectedType == ArchiveFiles.OfficeDocument ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
             : detectedType is OfficeXmlType or RtfType ? office.Text ?? carvedText : isInstaller ? string.Empty : detectedType is "Plain Text" or WindowsFile.Table ? DecodeText(content)
             : detectedType == OleType ? steps.Run(() => $"{ShownIn(content)}\n{string.Join('\n', office.Texts.Select(t => ShownIn(t)))}\n{office.CellText}", carvedText) : string.Empty;
 
@@ -358,7 +358,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var addresses = carvedIocs.Where(ioc => ioc.Type == IocType.Url).Select(ioc => ioc.Value).ToList();
         var number = isPage ? null : new[] { archive.ExternalTargets, pdf.Text, rawText, office.Listing }.SelectMany(text => NumberInLink().Matches(text).Take(20))
             .Select(m => Uri.UnescapeDataString(m.Groups["number"].Value)).FirstOrDefault(dialled => dialled.Count(char.IsAsciiDigit) > 6);
-        var requests = steps.Run(() => FindRequests([shownText, office.Shown ?? string.Empty], isPage ? pageText : string.Empty, addresses, number), []);
+        var requests = steps.Run(() => FindRequests([.. new[] { shownText, archive.Shown, archive.Clean, office.Shown ?? string.Empty }.Distinct(StringComparer.Ordinal)], isPage ? pageText : string.Empty, addresses, number), []);
 
         // For a page, a rule of its own looks at these
         if (!isPage && addresses.Select(Lures.FindAccessRequest).FirstOrDefault(found => found is not null) is { } access)
