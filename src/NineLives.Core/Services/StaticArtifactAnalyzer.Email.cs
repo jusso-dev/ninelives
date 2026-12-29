@@ -129,15 +129,8 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         // The texts of the links are behind the others there, and here, they are where they stand
-        string? cutWord = null;
-        string ReadInOrder(bool withStyles)
-        {
-            var text = HtmlReader.ReadShown(email.Html, Lures.MaxText, withNumbers: true, withStyles, out var cut);
-            cutWord ??= cut;
-            return $"{email.Subject}\n{text}";
-        }
-
-        string[]? inOrder = email.Html.Length > 0 ? [.. new[] { false, true }.Select(withStyles => steps.Run(() => ReadInOrder(withStyles), string.Empty)).Distinct(StringComparer.Ordinal)] : null;
+        var (readings, cutWord) = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadInOrder(email.Html, Lures.MaxText), ([], null)) : ([], null);
+        string[] inOrder = [.. readings.Select(reading => $"{email.Subject}\n{reading}")];
         matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs, inOrder).ToList(), []));
         if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address), inOrder), null) is { } call)
         {

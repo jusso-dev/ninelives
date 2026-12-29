@@ -13,12 +13,28 @@ internal static partial class HtmlReader
     /// The beginning of a page as its reader sees it: in its order, with the texts of links, and without what a style hides.
     /// The analysis reads everything, but this is for people.
     /// </summary>
+    public static string ReadShown(string html, int maxLength) => ReadShown(html, maxLength, withNumbers: false, withStyles: false, out _);
+
+    /// <summary>
+    /// The text of a page for a search, in its order and with the numbers that links dial: with everything that its styles hide,
+    /// and without that. Also a word with something in it that only a program sees, or null.
+    /// </summary>
+    public static (IReadOnlyList<string> Readings, string? CutWord) ReadInOrder(string html, int maxLength)
+    {
+        var all = ReadShown(html, maxLength, withNumbers: true, withStyles: false, out var cutWord);
+        if (!html.Contains("<style", StringComparison.OrdinalIgnoreCase))
+        {
+            return ([all], cutWord);
+        }
+
+        var seen = ReadShown(html, maxLength, withNumbers: true, withStyles: true, out var otherWord);
+        return (seen == all ? [all] : [all, seen], cutWord ?? otherWord);
+    }
+
     /// <param name="withNumbers">Whether to put the telephone number that a link dials behind its text, which need not name it.</param>
     /// <param name="withStyles">Whether to leave out what the styles of the page hide, too. Some of it can be there on another screen.</param>
-    public static string ReadShown(string html, int maxLength, bool withNumbers = false, bool withStyles = false) => ReadShown(html, maxLength, withNumbers, withStyles, out _);
-
     /// <param name="cutWord">A word with something in it that only a program sees, or null.</param>
-    public static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
+    private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
     {
         const int nearby = 20;
         var (cutAt, hidesLetters) = (-1, false);

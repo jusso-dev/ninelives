@@ -676,15 +676,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         const int most = 20;
         const int overlap = 5_000;
         const int step = Lures.MaxText - overlap;
-        string? cutWord = null;
-        string ReadInOrder(bool withStyles)
-        {
-            var read = HtmlReader.ReadShown(page, MaxBytesToCarve, withNumbers: true, withStyles, out var cut);
-            cutWord ??= cut;
-            return read;
-        }
-
-        string[] shown = page.Length > 0 ? [.. new[] { false, true }.Select(ReadInOrder).Distinct(StringComparer.Ordinal)] : [];
+        var (shown, cutWord) = page.Length > 0 ? HtmlReader.ReadInOrder(page, MaxBytesToCarve) : ([], null);
         return shown.Prepend(text).SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
             .SelectMany(part => Lures.InFile(part, links, number)).DistinctBy(request => request.Kind).Select(request => request.Description)
             .Concat(cutWord is null ? [] : [$"The page hides something inside of its words ('{ArchiveInspector.Printable(cutWord)}'), which a filter reads and a person does not, so what it wants {AnalysisGap.Marker}."]).ToList();
