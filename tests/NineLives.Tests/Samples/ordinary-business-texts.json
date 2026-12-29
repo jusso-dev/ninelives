@@ -1,0 +1,1133 @@
+{
+ "invoice1": [
+  "Invoice 4711",
+  "Thank you for your order. The amount of $399.99 is due within 30 days.",
+  "Please pay to: BSB 062-000, account number 1234 5678",
+  "Questions about this invoice? Call +1 (808) 555-0142."
+ ],
+ "invoice2": [
+  "Tax invoice",
+  "Total: $1,240.00 including GST",
+  "Payment by bank transfer. BSB 062-000, account number 1234 5678",
+  "Please use the invoice number as the reference.",
+  "Late payments may be charged interest."
+ ],
+ "invoice3": [
+  "Rechnung 2026-118",
+  "Bitte überweisen Sie den Betrag von 399,99 € bis zum 15. Januar auf das folgende Konto.",
+  "IBAN: DE89 3704 0044 0532 0130 00",
+  "Bei Fragen rufen Sie uns an: +49 30 5550 1234."
+ ],
+ "invoice4": [
+  "Facture 118",
+  "Merci de régler le montant de 399,99 € avant le 15 janvier.",
+  "IBAN: DE89 3704 0044 0532 0130 00",
+  "Pour toute question, appelez le +33 1 55 50 12 34."
+ ],
+ "reminder": [
+  "Payment reminder",
+  "Our records show that invoice 4711 has not been paid. If you have already paid, please ignore this message.",
+  "BSB 062-000, account number 1234 5678",
+  "If you have questions, contact our accounts team on +1 (808) 555-0142."
+ ],
+ "remit": [
+  "Remittance advice",
+  "We have paid $4,120.00 to your bank account ending in 5678 today.",
+  "If the details are not correct, please let us know."
+ ],
+ "newcust": [
+  "Welcome as a new supplier",
+  "Please complete the attached form with your company name, address and bank details, and return it by Friday.",
+  "Our purchasing team will call you to confirm them."
+ ],
+ "samebank": [
+  "Season's greetings from our accounts team",
+  "Our bank details have not changed. If you receive a message that says otherwise, call us before you pay.",
+  "BSB 062-000, account number 1234 5678"
+ ],
+ "fraudwarn": [
+  "Protect yourself against invoice fraud",
+  "Criminals send emails that say bank details have changed. Always call us on a number that you already have.",
+  "We will never change our bank details by email.",
+  "BSB 062-000, account number 1234 5678"
+ ],
+ "subsc1": [
+  "Your subscription has been renewed",
+  "You paid $49.00 for another year of Garden Monthly. You can cancel at any time in your account.",
+  "Garden Monthly, 1 Example Street, phone +1 (808) 555-0142"
+ ],
+ "subsc2": [
+  "Your membership renews soon",
+  "On 15 January, $120.00 will be charged to your card. To cancel, open Settings, then Membership."
+ ],
+ "subsc3": [
+  "Ihr Abonnement verlängert sich",
+  "Am 15. Januar werden 49,00 € abgebucht. Sie können jederzeit in Ihrem Konto kündigen.",
+  "Kundendienst: +49 30 5550 1234"
+ ],
+ "receipt": [
+  "Your receipt",
+  "You paid $24.50 at Garden Cafe on 12 December.",
+  "Refunds are possible within 30 days with this receipt. Phone +1 (808) 555-0142."
+ ],
+ "refund": [
+  "Your refund is on its way",
+  "We have refunded $85.00 to your card. It can take five working days. Call us on +1 (808) 555-0142 if it has not arrived by then."
+ ],
+ "hotel": [
+  "Your booking is confirmed",
+  "Two nights, $240.00, charged to your card on arrival. Free cancellation until Friday.",
+  "Reception: +1 (808) 555-0142",
+  "Please show your confirmation code 4F7K2 when you check in."
+ ],
+ "flight": [
+  "Your flight to Brisbane",
+  "Departure from Terminal 2, gate 14. Copy and paste this link into your browser to check in: https://travel.example/checkin",
+  "Your booking code is F7QKX2."
+ ],
+ "parcel": [
+  "Your parcel arrives today",
+  "Give the driver the four-digit code 4821 to receive your parcel.",
+  "You can change the delivery in the app."
+ ],
+ "reset1": [
+  "Reset your password",
+  "You asked for a new password. Choose one here: https://shop.example/reset",
+  "If you did not ask for this, ignore this email. Your password stays the same."
+ ],
+ "reset2": [
+  "Your password was changed",
+  "The password of your account was changed on 12 December. If this was not you, contact the help desk."
+ ],
+ "reset3": [
+  "Ihr Passwort läuft bald ab",
+  "Bitte ändern Sie Ihr Passwort in den nächsten 14 Tagen unter Einstellungen. Wir fragen Sie nie nach Ihrem Passwort."
+ ],
+ "reset4": [
+  "Votre mot de passe",
+  "Vous avez demandé un nouveau mot de passe. Nous ne vous demanderons jamais de nous l'envoyer."
+ ],
+ "code1": [
+  "Your verification code",
+  "482913 is your verification code. It is valid for ten minutes. Do not share this code with anyone."
+ ],
+ "code2": [
+  "Sign-in code",
+  "Enter this code to sign in: 482913. We will never call you to ask for it."
+ ],
+ "code3": [
+  "Ihr Bestätigungscode",
+  "Ihr Sicherheitscode lautet 482913. Geben Sie ihn niemals weiter."
+ ],
+ "policy": [
+  "Reminder from the IT team",
+  "Never send your password by email. The help desk will not ask you for it.",
+  "Use the password manager, and lock your screen when you leave."
+ ],
+ "policy2": [
+  "Security awareness week",
+  "Attackers send messages that ask you to reply with your password or to paste a command into PowerShell. Report them with the button in Outlook."
+ ],
+ "helpdesk": [
+  "Your ticket 118 was closed",
+  "We have reset the printer. If you still have the problem, reply to this email or call us.",
+  "Please do not include passwords in your reply."
+ ],
+ "zip": [
+  "The files for the audit",
+  "I have sent them in a protected archive. I will send you the password for the archive by text message."
+ ],
+ "zip2": [
+  "Password for the archive",
+  "Can you send me the password for the zip file, please? I cannot open it."
+ ],
+ "wifi": [
+  "Your visit on Monday",
+  "The guest network is called Garden. The password for visitors is at the reception.",
+  "Please bring a photo ID."
+ ],
+ "payslip": [
+  "Your payslip is ready",
+  "Open it in the staff portal. If you want to change your bank details, do it there under My Profile."
+ ],
+ "payroll": [
+  "New payroll system from January",
+  "Please check in the portal that your bank details are correct. Nobody will ask you for them by email."
+ ],
+ "meeting": [
+  "Meeting on Tuesday at 10",
+  "Join by phone: +1 (808) 555-0142, then enter the meeting code 123 456 789.",
+  "Agenda: budget, garden party, new carpets."
+ ],
+ "webinar": [
+  "You are registered for the webinar",
+  "To join, open the link and enter the passcode 482913.",
+  "If you cannot come, cancel your place so that somebody else can have it."
+ ],
+ "party": [
+  "Christmas party",
+  "We need a few things: plates, candles, and gift cards for the winners of the quiz.",
+  "Send me your photos of last year, please!"
+ ],
+ "giftprog": [
+  "Our gift cards are back",
+  "Buy a gift card for your friends in our shop. The code is sent by email within an hour."
+ ],
+ "thanks": [
+  "Thank you for the gift card",
+  "What a nice surprise! I bought two roses with it."
+ ],
+ "install": [
+  "How to install the tool",
+  "Open a terminal and run the installer that you find in the software centre. You do not need a password."
+ ],
+ "devnews": [
+  "Developer news",
+  "PowerShell 8 can paste several lines at once. The new terminal has tabs and themes."
+ ],
+ "cli": [
+  "Signing in on a server without a browser",
+  "The tool shows a code and an address. Open the address on your own computer, and enter the code there."
+ ],
+ "contract": [
+  "Service agreement",
+  "The customer pays $120.00 each month to the account that is named on the invoice. Either side can cancel with a notice of 30 days.",
+  "The provider informs the customer in writing when its bank details change."
+ ],
+ "survey": [
+  "How did we do?",
+  "Answer five questions about your visit, and tell us your postcode. It takes two minutes."
+ ],
+ "medical": [
+  "Your appointment on 15 January",
+  "Please bring your card. If you cannot come, call +1 (808) 555-0142 and give us your patient number."
+ ],
+ "bankstat": [
+  "Your statement is ready",
+  "Sign in to online banking to see it. We never ask for your password or PIN by phone, text or email."
+ ],
+ "banknew": [
+  "Your new card",
+  "Your new card arrives within five days. Your PIN stays the same. Tell us at once if you lose your card."
+ ],
+ "bankpin": [
+  "Your PIN",
+  "We will send your PIN in a separate letter. Do not write it down, and do not tell it to anybody."
+ ],
+ "newsletter": [
+  "Garden news in January",
+  "Roses need a break now. Do not water them too often.",
+  "You get this email because you subscribed. To cancel, reply with the word stop."
+ ],
+ "donation": [
+  "Thank you for your donation",
+  "We received $50.00. Donations go to BSB 062-000, account number 1234 5678. The new greenhouse opens in March."
+ ],
+ "moved": [
+  "We have moved",
+  "Our new address is 1 Example Street. Our phone number and our bank account stay the same.",
+  "BSB 062-000, account number 1234 5678"
+ ],
+ "charge": [
+  "Your energy bill",
+  "$189.40 will be debited from your account on 15 January. To dispute a charge, write to us or call +1 (808) 555-0142."
+ ],
+ "dispute": [
+  "About your complaint",
+  "We have looked at the charge of $89.00 that you did not recognise. It is from a hotel booking in October. Call us on +1 (808) 555-0142 if you have more questions."
+ ],
+ "es": [
+  "Su factura",
+  "El importe de 120,00 € vence el 15 de enero. Puede cambiar su contraseña en su cuenta.",
+  "IBAN: DE89 3704 0044 0532 0130 00"
+ ],
+ "it": [
+  "La sua fattura",
+  "L'importo di 120,00 € scade il 15 gennaio. Non le chiederemo mai la sua password.",
+  "IBAN: DE89 3704 0044 0532 0130 00"
+ ],
+ "nl": [
+  "Uw factuur",
+  "Het bedrag van 120,00 € vervalt op 15 januari.",
+  "IBAN: DE89 3704 0044 0532 0130 00",
+  "Vragen? Bel +31 20 555 0123."
+ ],
+ "hrnew": [
+  "Welcome to the team",
+  "On your first day, you get a laptop and choose a password. Your manager gives you the code for the door."
+ ],
+ "photo": [
+  "Photos for the website",
+  "Please send me a photo of yourself and your job title by Friday."
+ ],
+ "supplier": [
+  "Change of address",
+  "From 1 January, please send all invoices to accounts@garden.example. Everything else stays the same."
+ ],
+ "rent": [
+  "Rent from January",
+  "The rent will be $1,850.00 each month from January. Please pay to the same account as before. BSB 062-000, account number 1234 5678"
+ ],
+ "loan": [
+  "Your loan application",
+  "Please send us your last two payslips and a copy of your bank statement. Do not send passwords."
+ ],
+ "inv_stationery": [
+  "Invoice INV-20418 from Example Office Supplies",
+  "Hi Dana,",
+  "Please find attached invoice INV-20418 for the paper and toner delivered on 3 December. The total is $412.50 including GST, due 2 January.",
+  "Payment by bank transfer: Example Office Supplies Pty Ltd, BSB 062-000, account number 1234 5678. Please use the invoice number as the reference.",
+  "Any questions, call accounts on +1 (808) 555-0142 or reply to this email.",
+  "Kind regards,\nPriya\nAccounts Receivable\nExample Office Supplies | www.office-supplies.example"
+ ],
+ "inv_plumber": [
+  "Invoice for Tuesday",
+  "Hi mate, invoice attached for the leaking tap and the new cistern in the upstairs loo. $285 all up. Bank details are on the bottom of the invoice, same as last time. No rush, end of the month is fine.",
+  "Cheers, Gav\nExample Plumbing 0101 555 0113"
+ ],
+ "inv_reminder_first": [
+  "Friendly reminder: invoice 7731 is now overdue",
+  "Dear Accounts Payable team,",
+  "Our records show that invoice 7731 for $1,960.00, dated 14 November, was due on 14 December and has not yet been paid. If you have already sent the payment, please ignore this reminder and accept our thanks.",
+  "If not, we would appreciate payment within the next 7 days. Our bank details are unchanged and are printed on the invoice, a copy of which is attached.",
+  "If there is a problem with the invoice or you would like to arrange payment in instalments, please call Helen on +1 (808) 555-0117 between 9 am and 4 pm.",
+  "Yours sincerely,\nHelen\nCredit Control, Example Timber Merchants"
+ ],
+ "inv_final_reminder": [
+  "Final reminder - account C-3390",
+  "Despite our letters of 1 and 15 November, the balance of $3,204.80 on your account remains unpaid. Copies of the three open invoices are attached.",
+  "Please pay the full amount by 9 January. After that date we will put new orders on hold and may charge interest under clause 8 of our terms of trade.",
+  "Payment to: Example Fasteners Ltd, BSB 062-000, account number 1234 5678, reference C-3390.",
+  "If you dispute any part of this balance, write to credit@example-fasteners.example or telephone 0101 555 0126 so that we can look into it."
+ ],
+ "statement_monthly": [
+  "Your November statement - Example Catering Wholesale",
+  "Attached is your statement of account for the period 1 to 30 November.",
+  "Opening balance: $842.10\nInvoices this month: $1,377.45\nPayments received: $842.10\nClosing balance: $1,377.45",
+  "This is a statement, not a request for immediate payment. Each invoice is payable within 30 days of its own date.",
+  "Example Catering Wholesale, Unit 4, Example Estate. Accounts: +1 (808) 555-0109. This mailbox is monitored on weekdays."
+ ],
+ "inv_query_internal": [
+  "Which cost centre for the Example invoice?",
+  "Morning Tom, I've got an invoice from Example for $640 with no PO number on it. Is this the brackets for the warehouse racking? If so I'll code it to 4410 and send it to Ruth for approval.",
+  "Need to know by Thursday if you want it in this month's payment run.",
+  "Thanks, Bea"
+ ],
+ "inv_electricity": [
+  "Your electricity bill is ready",
+  "Hello, your new bill for 18 Example Lane is ready to view.",
+  "Amount due: $318.77\nDue date: 11 January\nAccount number: 5500 1829",
+  "You pay by direct debit, so you don't need to do anything. We will collect the amount on the due date.",
+  "You can see your usage and past bills at any time in My Account at www.energy.example, or call us on 0101 555 0150 (8 am to 6 pm, Monday to Friday).",
+  "Lost power? Call our faults line on 0101 555 0151, day or night.\nExample Energy Retail Ltd. Please do not reply to this automated email."
+ ],
+ "inv_freelancer": [
+  "Invoice #24 - website copy, round two",
+  "Hi Lena, it was lovely working on this one! Invoice #24 is attached: 11 hours at $85, so $935.",
+  "I've opened a new business account since the last job, so the bank details on this invoice differ from the ones on #23. Happy to confirm them over the phone, you have my number: +1 (808) 555-0133.",
+  "Payment terms are 14 days as always. Have a good break!",
+  "Oskar"
+ ],
+ "credit_note": [
+  "Credit note CN-0092 for damaged goods",
+  "Dear customer, following your call on Monday we have raised credit note CN-0092 for $74.20 for the two broken glass panels.",
+  "The credit has been applied to your account and will be deducted from your next invoice. There is nothing further for you to do. You may dispose of the damaged panels.",
+  "We apologise for the inconvenience.\nCustomer Service, Example Glass, 0101 555 0138"
+ ],
+ "remittance": [
+  "Remittance advice - payment run 19 December",
+  "To: Example Timber Merchants",
+  "We have today paid the following invoices by electronic transfer to your nominated account ending 678:\n7731  $1,960.00\n7764  $415.30\nTotal  $2,375.30",
+  "Funds should reach you within two business days. Queries to payables@builders.example, quoting vendor number 10093."
+ ],
+ "supplier_overpaid": [
+  "You paid invoice 5512 twice",
+  "Hello Martin, just letting you know that we received $220 for invoice 5512 on the 4th and again on the 11th.",
+  "Would you like us to send the second payment back, or leave it on your account against next month's order? Either is easy for us.",
+  "Regards, Joyce, Accounts, Example & Rye Bakery Supplies"
+ ],
+ "po_standard": [
+  "Purchase Order PO-88213",
+  "Please supply the following goods in accordance with our standard terms of purchase:",
+  "10 x Safety helmet, white, size adjustable @ $24.00\n40 x Nitrile gloves, box of 100, L @ $11.50\n6 x First aid kit, wall mounted @ $68.00",
+  "Total excluding tax: $1,108.00. Deliver to: Example Builders, Gate 2, 77 Example Road, weekdays 7 am to 2 pm.",
+  "Please confirm receipt of this order and the expected delivery date by return email. Invoices must quote the PO number and be sent as PDF to payables@builders.example."
+ ],
+ "po_change": [
+  "Change to PO 4471 - please confirm",
+  "Hi Sandra, can we change line 3 on PO 4471 from 200 to 350 units? Everything else stays as it is. Revised PO attached.",
+  "If the extra 150 can't ship with the rest, send what you have and back-order the balance.",
+  "Thanks\nWill, Purchasing\n+1 (808) 555-0171"
+ ],
+ "quote_request": [
+  "Request for quotation: repainting of meeting rooms",
+  "Dear Sir or Madam,",
+  "We are planning to repaint four meeting rooms (about 310 square metres of wall) in February and invite you to quote. A floor plan and photographs are attached.",
+  "Please give a fixed price including materials, the number of working days, and proof of your public liability insurance. Quotations should reach us by 16 January.",
+  "To arrange a site visit, please contact our facilities desk on 0101 555 0144.",
+  "Yours faithfully,\nI. Castellan\nFacilities, Example & Partners Surveyors"
+ ],
+ "quote_reply": [
+  "Quote Q-1182 for your forklift service",
+  "Thanks for your enquiry. Our price for the annual service of two forklifts is $790 plus tax, parts extra if needed. We'd be on site for around half a day.",
+  "The quote is valid for 30 days. To accept, just sign page 2 and send it back, or reply 'go ahead' with a PO number.",
+  "Ridgeback Lift Services\nOffice: +1 (808) 555-0162"
+ ],
+ "order_ack": [
+  "Order confirmation 300-55912",
+  "Thank you for your order. We have received it and are preparing it for dispatch.",
+  "1 x Standing desk frame, black\n1 x Desk top, oak, 160 x 80 cm\nOrder total: $689.00, paid by card ending 4021",
+  "Estimated dispatch: 5 January. We'll send the tracking number once the parcel leaves our warehouse.",
+  "Changed your mind? You can cancel free of charge until the order is dispatched. See www.desk.example/help for returns and warranty."
+ ],
+ "bank_statement_ready": [
+  "Your statement is available in online banking",
+  "Dear Ms Doe, your December statement for the account ending 5678 is now available.",
+  "To read it, sign in to online banking the way you normally do and choose Documents. For your security we do not include links to the sign-in page in our emails.",
+  "Example Bank. We will never ask you for your password or PIN by email, text message or telephone."
+ ],
+ "bank_branch_hours": [
+  "Changes to opening hours over the holidays",
+  "Our branches close at 1 pm on 31 December and stay closed on 1 January. Cash machines, the app and online banking work as usual.",
+  "Transfers made after 4 pm on 31 December will be processed on 2 January.",
+  "To report a lost or stolen card at any time, call the number on the back of your card or 0101 555 0199.",
+  "Example Bank"
+ ],
+ "bank_new_card": [
+  "Your new debit card is on its way",
+  "Hello Pieter,",
+  "Your current card expires at the end of January. We have posted a new one to the address we have for you, and it should arrive within 10 working days. Your PIN stays the same.",
+  "Activate the new card by using it with your PIN at any cash machine. Then cut the old card through the chip and throw it away. Remember to update the card number with any companies that charge it regularly.",
+  "If it hasn't arrived by 15 January, please call us or drop into a branch.",
+  "Example Bank, Card Services"
+ ],
+ "bank_terms_change": [
+  "Important information about your business account terms",
+  "We are updating the terms and conditions of the Business Everyday account from 1 March.",
+  "What is changing: the monthly fee rises from $10 to $12; the first 50 electronic transactions each month remain free; the fee for paper statements is removed.",
+  "You do not need to take any action if you are happy with the changes. If you are not, you can close your account without charge before 1 March.",
+  "A summary and the full terms are attached. If you would like to talk it through, your relationship manager Colin is on +1 (808) 555-0120.",
+  "Example Mutual Bank Ltd is authorised and regulated. Registered office: 1 Exchange Place."
+ ],
+ "insurer_renewal": [
+  "Your home insurance renews on 20 January",
+  "Policy number HM-771-20456",
+  "Dear Mr Doe, thank you for insuring your home with us for another year. Your cover renews automatically on 20 January. The new annual premium is $1,146.20; last year you paid $1,088.00.",
+  "Please check that the details in the attached schedule are still correct, especially the rebuilding cost and any single items worth more than $2,000. If anything has changed, tell us, as this may affect a claim.",
+  "If you don't wish to renew, call us on 0101 555 0135 before the renewal date. You also have 14 days after renewal to cancel with a full refund.",
+  "Example Home & Contents Insurance"
+ ],
+ "insurer_claim": [
+  "Claim 2026-40917: we need two more documents",
+  "Dear Mrs Doe,",
+  "Thank you for reporting the water damage in your kitchen. I am handling your claim. To move forward I need the plumber's report and photographs of the damaged units. You can reply to this email with them attached or post copies to us.",
+  "An assessor, Mr Doe, will ring you this week to arrange a visit. He'll carry photo identification.",
+  "Please keep the damaged items until he has seen them.",
+  "Kind regards,\nFrances, Claims Handler\nExample Home & Contents Insurance, +1 (808) 555-0136"
+ ],
+ "insurer_certificate": [
+  "Certificate of currency attached",
+  "Hi Jo, as requested here is the certificate of currency for your public liability policy, valid to 30 June. You can forward it to the landlord as is.",
+  "If they want to be named as an interested party let me know and I'll have it reissued, no charge.",
+  "Regards\nStu | Example Insurance Brokers | 0101 555 0147"
+ ],
+ "broker_health_cover": [
+  "Annual review of your group health plan",
+  "Dear HR team, it is time for the yearly review of your group plan (62 members). Premiums across the market have risen by about 6% this year; your insurer has offered 4.2%.",
+  "I have attached a comparison with two alternatives. My recommendation is to stay, but to raise the excess to $300, which would cancel out most of the increase.",
+  "Could we take 30 minutes in the second week of January to go through it?",
+  "Best wishes,\nAmina, Example Insurance Brokers"
+ ],
+ "pw_reset_requested": [
+  "Reset your Example Projects password",
+  "Hi Rosa,",
+  "We received a request to reset the password for your Example Projects account. Use the button below to choose a new one. The link works for 60 minutes.",
+  "Reset password: https://app.projects.example/reset/7f3a19c2",
+  "If you didn't ask for this, you can safely ignore this email. Your password will stay the same.",
+  "The Example Projects team"
+ ],
+ "pw_changed": [
+  "Your password was changed",
+  "The password for your Example account (r.doe@builders.example) was changed on 21 December at 10:42.",
+  "If this was you, there's nothing more to do. If it wasn't, contact our support team at support@cloud.example or on +1 (808) 555-0188.",
+  "Example Time Tracking"
+ ],
+ "signin_code": [
+  "482913 is your sign-in code",
+  "Enter this code to finish signing in to Example: 482913",
+  "It expires in 10 minutes. Never share it with anyone; Example staff will not ask for it.",
+  "Didn't try to sign in? You can ignore this message."
+ ],
+ "verify_email": [
+  "Please confirm your email address",
+  "Welcome to Example! You're one step away from your free knitting pattern library.",
+  "Click to confirm your address: https://www.shop.example/confirm?id=52081",
+  "If you did not sign up, simply delete this message and we won't write again.",
+  "Example, 12 Weaver's Yard. Unsubscribe | Privacy"
+ ],
+ "new_device": [
+  "New sign-in to your Example account",
+  "Your account was just used to sign in from a new device.",
+  "Device: laptop, Firefox\nPlace: Wellington (approximate)\nTime: 22 December, 08:14",
+  "Was this you? Then no action is needed. If you don't recognise it, open Example, go to Settings > Security and sign out of all devices, then change your password."
+ ],
+ "account_inactive": [
+  "We're closing accounts that haven't been used for two years",
+  "Hello, you last signed in to the Example Library Network website in October 2024. To keep as little personal data as possible, we delete online accounts after 24 months without use.",
+  "If you want to keep yours, sign in once before 31 January. If you don't need it any more, do nothing and it will be removed, together with your reading lists.",
+  "Your library card isn't affected and stays valid at every branch.",
+  "Questions? Ask at the desk or ring 0101 555 0122."
+ ],
+ "welcome_saas": [
+  "Welcome to Example - getting started",
+  "Hi Kwame, your company has set up a Example account for you so you can record your working hours.",
+  "Your user name is your work email address. Choose a password the first time you sign in at https://builders.cloud.example. The invitation is valid for 7 days.",
+  "Three things to try first: 1. Start the timer. 2. Add yesterday's hours by hand. 3. Submit your week for approval on Friday.",
+  "Stuck? The help centre has short videos, or ask your administrator, Bea."
+ ],
+ "it_maintenance": [
+  "Planned maintenance: file server, Saturday 10 January",
+  "Hello everyone, the file server will be unavailable on Saturday 10 January from 07:00 to about 12:00 while we replace the disks.",
+  "Email, telephones and the internet are not affected. Please save and close all documents on the S: drive before you leave on Friday.",
+  "If anything looks odd on Monday, let the service desk know on extension 200.",
+  "IT Services"
+ ],
+ "it_vpn_howto": [
+  "How to connect to the VPN from home",
+  "You need the VPN to reach the intranet and shared drives when you aren't in the office. Here is how it works on a company laptop.",
+  "1. Connect to your home Wi-Fi.\n2. Click the shield icon next to the clock and choose 'Head office'.\n3. Enter your normal Windows user name and password.\n4. Approve the notification on your phone.\n5. The shield turns green. You are connected.",
+  "If you see error 809, your router is blocking the connection. Restart it, and if that doesn't help try the 'Head office (alternative)' profile.",
+  "Please disconnect when you're finished, as we've a limited number of licences.\nService desk: 0101 555 0100"
+ ],
+ "it_printer": [
+  "New printer on the 2nd floor",
+  "The old copier by the kitchen has finally gone. The replacement is called PRN-2F-COLOUR.",
+  "To add it: Start > Settings > Bluetooth & devices > Printers & scanners > Add device, then pick it from the list. No administrator rights needed. Hold your staff badge to the reader to release your print jobs.",
+  "Jobs you don't collect are deleted after 24 hours. Toner and paper jams: tell reception, please don't open the back panel yourself."
+ ],
+ "it_software_install": [
+  "Installing the new PDF editor",
+  "Hi all, the licences for the new PDF editor have arrived. You can install it yourself from the Software Centre on your PC:",
+  "Open Software Centre, search for 'PDF', select Install and wait about five minutes. Close your browser first or the installer will stop and ask you to. A restart is needed at the end.",
+  "The old editor will be removed automatically on 30 January. Your existing files open in the new program without conversion.",
+  "Problems? Log a ticket under Software > Installation.\nMarek, IT"
+ ],
+ "it_dev_cli": [
+  "Setting up the command line tools on your new laptop",
+  "Welcome to the platform team! Before your first day of coding, please set up your terminal. On macOS open Terminal and run:",
+  "brew install git node jq\ngit config --global user.name \"Your Name\"\nnpm config set registry https://npm.internal.builders.example",
+  "On Windows, open PowerShell and use winget instead:\nwinget install --id Git.Git\nwinget install --id OpenJS.NodeJS.LTS",
+  "Then clone the starter project and run npm ci followed by npm test. All 212 tests should pass. If they don't, paste the output into the #dev-help channel and someone will have a look.",
+  "Ingrid"
+ ],
+ "it_dev_ssh": [
+  "Git server: please switch to SSH keys by 1 February",
+  "Hi developers, from 1 February the Git server accepts only SSH keys, no more passwords over HTTPS.",
+  "Create a key with: ssh-keygen -t ed25519 -C \"your work address\"\nThen show the public half with: cat ~/.ssh/id_ed25519.pub\nand add it to your profile under Settings > SSH keys. Only ever upload the .pub file; the private key stays on your machine.",
+  "Update existing clones with: git remote set-url origin git@git.builders.example:team/project.git",
+  "Office hours for questions: Wednesday 14:00, room Birch."
+ ],
+ "it_dev_docker": [
+  "Local database for testing - short guide",
+  "A few of you asked how to run the test database locally. Start it with:",
+  "docker compose up -d db\n./scripts/migrate.sh\n./scripts/seed.sh --small",
+  "It listens on port 5433 so that it doesn't clash with a Postgres you may already have. To throw everything away and start again: docker compose down -v",
+  "The seed data is invented, please don't load customer data on your laptop."
+ ],
+ "it_password_expiry_policy": [
+  "Passwords no longer expire",
+  "Good news: from January you won't be asked to change your Windows password every 90 days. In return the minimum length goes up to 14 characters.",
+  "You don't have to do anything now. The new rule applies the next time you change your password yourself (Ctrl+Alt+Del > Change a password).",
+  "Tip: four random words are easier to remember than a short jumble of symbols.",
+  "Regards, IT Services"
+ ],
+ "it_mfa_rollout": [
+  "Two-step sign-in starts for Finance on 12 January",
+  "Dear colleagues, from Monday 12 January you'll need a second step when you sign in from outside the office. We're starting with Finance; other departments follow in February.",
+  "Marek and Sunita will be in meeting room Oak on 8 and 9 January to help you set up the app. It takes five minutes. Bring your phone and your laptop.",
+  "No smartphone, or you don't want to use your own? We've got small hardware keys, just ask.",
+  "The guide is on the intranet under IT > Signing in."
+ ],
+ "it_laptop_swap": [
+  "Your new laptop is ready to collect",
+  "Hi Femi, your replacement laptop is ready. Please come to the IT room any day this week between 10 and 12 and bring the old one with its charger.",
+  "Everything in OneDrive moves across by itself. Anything saved only on the C: drive doesn't, so copy it over beforehand.",
+  "Allow 20 minutes. Sunita"
+ ],
+ "it_mailbox_size": [
+  "Your mailbox is 90% full",
+  "Your mailbox is using 45 GB of 50 GB. When it's full you will still receive mail for a few days, but you won't be able to send.",
+  "The quickest way to free up space: in Outlook, sort Sent Items by size and delete old mails with big attachments, then empty Deleted Items.",
+  "If you need more space for your work, ask your manager to request an archive mailbox from the service desk (ext. 200)."
+ ],
+ "sec_phishing_tips": [
+  "Security tip of the month: think before you click",
+  "In December we see more fake delivery notices and gift card requests than at any other time of year. Three quick checks help with most of them:",
+  "Does the sender's address match the company? Were you expecting the message? Is somebody rushing you?",
+  "Not sure? Use the Report button in Outlook. You won't get into trouble for reporting a genuine mail, and we would rather see ten too many than one too few.",
+  "Last month 41 of you reported something. Thank you!\nThe Information Security team"
+ ],
+ "sec_payment_changes": [
+  "Reminder for Finance: changes to supplier bank details",
+  "Hi team, a quick reminder of our rule. When a supplier writes that their bank details have changed, call them back on the number in our supplier file, never on the number in the message, before you update anything.",
+  "A second person has to approve the change in the system. This applies even if the request looks urgent or comes from someone senior.",
+  "Thanks to Bea, who did exactly this last week.",
+  "Ruth\nFinancial Controller"
+ ],
+ "sec_training_due": [
+  "Your annual security training is due by 31 January",
+  "Hello Omar, you've been assigned the course 'Information Security Basics 2027'. It takes around 25 minutes and ends with ten questions.",
+  "You'll find it on the learning portal under My Courses. You can stop and carry on later; your progress is saved.",
+  "You will get a reminder two weeks before the deadline. Contact learning@surveyors.example with any questions."
+ ],
+ "sec_lost_badge": [
+  "Lost your badge? Tell us the same day",
+  "Four staff badges went missing in November and two of them were reported more than a week later. A missing badge opens our doors to whoever finds it.",
+  "If you can't find yours, ring security on 0101 555 0177, also at night. We will block it straight away and print a new one. There's no charge and nobody will be cross.",
+  "And please don't hold the door for people you don't know. Send them to reception with a smile."
+ ],
+ "sub_renewal_annual": [
+  "Your Example Projects plan renews on 15 January",
+  "Hi Rosa, this is a heads-up that your Team plan (12 seats) renews on 15 January for another year. We'll charge $1,152.00 to the Visa card ending 4021.",
+  "Want to change the number of seats, switch to monthly payment or cancel? You can do that under Settings > Billing until 14 January.",
+  "Your receipt will arrive by email after the payment. Thanks for being with us!"
+ ],
+ "sub_receipt": [
+  "Receipt from Example Music, $11.99",
+  "Thanks for your payment.",
+  "Example Premium, monthly\nPeriod: 20 Dec - 20 Jan\nAmount: $11.99\nCard: ending 7730\nReceipt no. 2201-8841",
+  "Manage or cancel your subscription in the app under Account. Prices include tax where applicable."
+ ],
+ "sub_card_expiring": [
+  "The card on your account expires this month",
+  "Hello from The Example Ledger. The card we have for your subscription (ending 1188) expires on 31 December. So that your paper keeps coming, please add the new expiry date the next time you visit your account page, or give us a ring on +1 (808) 555-0155.",
+  "If your bank has already sent us the new details automatically, you'll see them there and needn't do anything.",
+  "Subscriber Services, The Example Ledger"
+ ],
+ "sub_cancelled": [
+  "We've cancelled your subscription",
+  "As you asked, we have cancelled your Example & Vine wine club membership. You won't be charged again. Your last box, already paid for, ships on 4 January.",
+  "We'd be glad to have you back one day. Your account and taste profile stay in place for 12 months unless you ask us to delete them.",
+  "Cheers,\nThe Example & Vine team"
+ ],
+ "sub_domain_renewal": [
+  "Domain renewal notice: builders.example",
+  "The following domain is set to renew automatically on 28 January: builders.example (1 year, $18.00).",
+  "Your account balance is enough to cover the renewal. No action is required.",
+  "You are receiving this notice because registrars must inform holders before a domain expires. To turn off automatic renewal, sign in to your control panel and open Domains.",
+  "Copperline Hosting | Customer no. 60413 | 0101 555 0181"
+ ],
+ "receipt_restaurant": [
+  "Your receipt from Example Table",
+  "Thank you for dining with us on 18 December.",
+  "Table 12, 6 guests\nFood $214.00\nDrinks $96.50\nGratuity $40.00\nTotal $350.50 - paid by card",
+  "Need a tax invoice made out to your company? Reply with the company name and address and we'll send one within a day."
+ ],
+ "hotel_booking": [
+  "Booking confirmed: The Example Hotel, 14-16 January",
+  "Dear Mr Doe, we look forward to welcoming you.",
+  "Confirmation number: GH55120\nRoom: Standard double, breakfast included\nRate: $148 per night, payable at the hotel\nCheck-in from 3 pm, check-out by 11 am",
+  "Free cancellation until 6 pm on 13 January. After that we charge the first night.",
+  "Arriving after 10 pm? Please ring reception on +1 (808) 555-0128 so that we can leave a key for you."
+ ],
+ "flight_change": [
+  "Schedule change to your flight on 9 February",
+  "Your flight SK 0000 to Porto now leaves at 11:25 instead of 10:50. The arrival time is 13:10. Your seats and baggage allowance are unchanged.",
+  "If the new time suits you, you don't need to do anything. If it doesn't, you can move to another flight on the same day free of charge or ask for a refund. Use Manage Booking on our website or call 0101 555 0160.",
+  "We're sorry for any inconvenience.\nExample Air"
+ ],
+ "travel_agent_itinerary": [
+  "Itinerary: Oslo trip, 3 travellers",
+  "Hi Bea, here's the final itinerary for Tom, Will and Ingrid. Tickets are attached as PDFs, one per person.",
+  "Out: Mon 2 Feb 07:40. Back: Wed 4 Feb 19:15. Hotel is five minutes from the conference centre, and I've asked for quiet rooms.",
+  "Names must match the passports exactly, so could you check them today? Changes are free until tomorrow at noon and cost $60 each after that.",
+  "Thanks!\nLucia, Example Business Travel"
+ ],
+ "car_hire": [
+  "Your car hire booking 7K-20931",
+  "Pick-up: Friday 16 January, 09:00, Station Road branch\nReturn: Sunday 18 January, 18:00, same branch\nCar: compact, manual, or similar",
+  "Please bring your driving licence and a credit card in the main driver's name. We'll hold a deposit of $250 on the card and release it when the car comes back undamaged and with a full tank.",
+  "Example Car Hire, open daily 7 am to 9 pm"
+ ],
+ "expense_reminder": [
+  "Expense claims for December",
+  "Hi all, if you want your December travel costs back with the January salary, your claim needs to be in the system by the 7th with photos of the receipts.",
+  "Mileage is still 45 cents per kilometre. Taxi receipts without a date will be sent back, sorry.",
+  "Ruth"
+ ],
+ "parcel_today": [
+  "Your parcel arrives today between 13:10 and 14:10",
+  "Good morning! Your driver Milan has your parcel from Exampledesk on board.",
+  "Not at home? You can have it left with a neighbour or in a safe place, or choose another day in the Example app. Tracking number: SW 0099 1204 88.",
+  "Example Parcels"
+ ],
+ "parcel_missed": [
+  "Sorry we missed you",
+  "We tried to deliver a parcel at 11:32 today, but nobody was in. It's now at our pick-up point: Example Newsagent, 40 Example Street, open until 8 pm.",
+  "Please collect it within 7 days and bring photo ID and the card our driver left. After that it goes back to the sender.",
+  "There is nothing to pay.\nExample Parcels, customer line 0101 555 0190"
+ ],
+ "freight_notice": [
+  "Delivery advice: 3 pallets, Thursday a.m.",
+  "Consignment 118204, 3 pallets, 1,420 kg, from Example Fasteners. ETA Thursday 8 January, 08:00-11:00, Gate 2.",
+  "Tail-lift vehicle booked. Please make sure somebody can sign and that the bay is clear. Waiting time over 30 minutes is charged at $45 per half hour.",
+  "Dispatch, Example Freight, +1 (808) 555-0165"
+ ],
+ "parcel_customs": [
+  "Your shipment has cleared customs",
+  "Good news, shipment 77-410-226 cleared customs this morning and will be handed to the local carrier tonight.",
+  "Duty and tax of $38.15 were charged to your company's deferment account as agreed. The customs document is attached for your records.",
+  "Kind regards, Import Desk, Example Freight"
+ ],
+ "meeting_dialin": [
+  "Invitation: Q1 planning, Wed 7 January, 10:00-11:30",
+  "Hi everyone, let's agree on the priorities for the first quarter. Agenda: 1. Review of Q4 (Ingrid). 2. Budget (Ruth). 3. Hiring (Omar). 4. Anything else.",
+  "Room Oak, or join online: https://meet.surveyors.example/q1-planning\nBy phone: +1 (808) 555-0191, conference ID 338 204 11#, PIN 4471",
+  "Please add your numbers to the shared sheet by Tuesday lunchtime so that we don't spend the meeting typing."
+ ],
+ "meeting_moved": [
+  "Moved: supplier review now Thursday 2 pm",
+  "Sorry folks, Colin is stuck in court on Wednesday so I've pushed this to Thursday, same room, same dial-in. If Thursday doesn't work shout today.",
+  "T."
+ ],
+ "webinar_invite": [
+  "You're registered: Payroll changes for 2027",
+  "Thank you for registering. The webinar takes place on Tuesday 13 January from 11:00 to 11:45.",
+  "Your personal link: https://events.example-payroll.example/join/90117\nDial in without video: 0101 555 0184, access code 556 102",
+  "You can join 10 minutes early to test your sound. We'll send all registrants the slides and a recording the next day.",
+  "Can't make it? No need to cancel, you will still get the recording."
+ ],
+ "meeting_minutes": [
+  "Minutes and actions from Monday",
+  "Hi all, minutes attached. Short version of the actions:",
+  "Will: get two more quotes for the racking by Friday.\nIngrid: write to the landlord about the lift.\nBea: check whether the training budget rolls over.",
+  "Shout if I've got anything wrong. Next meeting is on the 19th.",
+  "Thanks, Omar"
+ ],
+ "board_agenda": [
+  "Papers for the board meeting on 22 January",
+  "Dear directors, please find attached the agenda, the minutes of the last meeting and the management accounts to 30 November.",
+  "Item 6 (lease of the Example Road site) is confidential. Please do not forward the paper.",
+  "Lunch will be served at 12:30. Kindly let me know about dietary requirements, and whether you'll attend in person or by video.",
+  "Yours sincerely,\nMargot, Company Secretary"
+ ],
+ "news_garden": [
+  "What to do in the garden in January",
+  "It's cold, it's wet, and the slugs are asleep. Enjoy it while it lasts! This month: pruning apple trees, cleaning pots, and why you should leave the ivy alone until spring.",
+  "Reader question: 'My hellebores have black spots, what now?' Remove the affected leaves and bin them, don't compost them.",
+  "In the shop: 20% off all seed potatoes until 18 January.",
+  "You're getting this because you signed up at Example Nursery. Unsubscribe any time with one click."
+ ],
+ "news_industry": [
+  "The Example Weekly - issue 51",
+  "In this issue: new guidance on roof inspections by drone | What the timber price is doing | Five minutes with... a bridge inspector",
+  "Roof inspections by drone: the trade body has published a 14-page note on permits, weather limits and privacy. We've picked out what matters for small firms. Read more on our website.",
+  "Jobs: Senior building surveyor, full time. Trainee, two days a week from home.",
+  "Advertise with us: ads@weekly.example. You can change how often you hear from us or unsubscribe in your preferences."
+ ],
+ "news_internal": [
+  "The Friday round-up",
+  "Happy Friday! Welcome to Femi in Purchasing and Noor in Design. Congratulations to Tom, who has been here for 20 years and still can't work the coffee machine.",
+  "The car park will be resurfaced from 12 to 14 January. Please use the overflow field.",
+  "Lost and found: one grey scarf, one child's glove, one very nice umbrella. All at reception.",
+  "Have a great weekend."
+ ],
+ "news_shop_sale": [
+  "The winter sale starts now: up to 50% off",
+  "Coats, boots and blankets, all reduced until 11 January, online and in our shops. Members get free delivery with the code WINTER27.",
+  "Not the right size? Returns are free for 30 days.",
+  "Offer valid while stocks last and not in combination with other discounts. Example & Fold Clothing, 9 Market Row. Unsubscribe."
+ ],
+ "hr_payslip": [
+  "Your December payslip is available",
+  "Hello, your payslip for December is now in the staff portal under Pay > Payslips. Salaries will be in your account on Tuesday 23 December, earlier than usual because of the holidays.",
+  "The overtime from the stocktake is included. If something looks wrong, speak to payroll by 5 January on extension 231.",
+  "Payroll"
+ ],
+ "hr_bank_details_form": [
+  "New starters: what we need from you before 5 January",
+  "Hi Noor, we're looking forward to having you with us! For your first salary we need a few details: your tax number, your bank account and an emergency contact.",
+  "Please fill in the form in the staff portal (you got your invitation on Monday) or bring the paper version with you on your first day. Please don't send bank details by email.",
+  "On the first day, come to reception at 9:30 and ask for me. Dress is casual.",
+  "Best,\nOmar, People Team, +1 (808) 555-0173"
+ ],
+ "hr_leave": [
+  "Leave request approved",
+  "Your request for annual leave from 16 to 20 February (5 days) has been approved by Ruth. Remaining balance for 2027: 20 days.",
+  "Don't forget to set your out-of-office reply. This message was created automatically by the HR system."
+ ],
+ "hr_policy_wfh": [
+  "Updated policy on working from home",
+  "Dear colleagues, after the survey in autumn we've revised the policy on working from home. The main points: up to three days a week, agreed with your manager; core hours 10:00 to 15:00; a one-off allowance of $200 for a chair or screen.",
+  "The new version applies from 1 January and is on the intranet. Please read it and confirm in the HR system that you have done so by 16 January.",
+  "There's a question and answer session on 9 January at 13:00 in the canteen.",
+  "Omar"
+ ],
+ "hr_interview": [
+  "Your interview on 12 January",
+  "Dear Ms Doe, thank you for applying for the position of Site Coordinator. We'd like to invite you to an interview on Monday 12 January at 14:00 at our office, 77 Example Road.",
+  "You'll meet Will and me. It'll take about an hour, including a short tour. Please bring proof of your right to work.",
+  "We refund public transport costs. If the time doesn't suit you, call me on 0101 555 0174.",
+  "Kind regards, Omar"
+ ],
+ "hr_rejection": [
+  "Your application as Junior Designer",
+  "Dear Callum, thank you for your application and for coming to see us. It was a close decision, and in the end we've chosen somebody with more experience in packaging.",
+  "We liked your portfolio, particularly the seed packets, and would like to keep your details for six months in case another post opens up. Tell us if you'd rather we didn't.",
+  "All the best with your search,\nNoor and the design team"
+ ],
+ "hr_tax_forms": [
+  "Annual tax summaries out by 31 January",
+  "We will publish the annual tax summaries for 2026 in the staff portal by 31 January. You need them for your tax return.",
+  "People who left during the year will get theirs by post, so if you know a former colleague who has moved, ask them to send us their new address.",
+  "Payroll, ext. 231"
+ ],
+ "gift_collection": [
+  "Collection for Margot's leaving present",
+  "Hi all, Margot retires on 30 January after 31 years. I'm collecting for a present, we thought of a garden centre voucher and a good pair of secateurs.",
+  "There's an envelope in my top drawer, or transfer to me directly if you don't carry cash. Whatever you like, no pressure. The card is going round in the blue folder, please keep it away from her!",
+  "Bea"
+ ],
+ "gift_vouchers_staff": [
+  "Your holiday gift from the company",
+  "Dear team, as a thank-you for a demanding year everybody gets a $50 voucher for the Example Table restaurant.",
+  "You can collect it from Omar in HR until 23 December. Colleagues on site at Example Road will get theirs from Will.",
+  "Thank you for everything, and enjoy the break.\nEdwin, Managing Director"
+ ],
+ "xmas_party": [
+  "Party on the 18th - who's coming?",
+  "It's that time again. Thursday 18 December from 6 pm, Example Table, food and the first two drinks on the company.",
+  "Please tell me by Friday whether you're coming, if you're bringing someone, and whether you're vegetarian, vegan or allergic to anything.",
+  "Secret Santa: draw a name from the tin at reception, limit $15. No more singing fish, please, Tom."
+ ],
+ "fun_run": [
+  "Anyone for the charity run in March?",
+  "The Example 10K is on 15 March and I'd like to enter a company team again. The company pays the entry fee, you do the running. Walking's fine too!",
+  "We are raising money for the children's hospice this year. Sign-up sheet is on the kitchen fridge until the end of January.",
+  "Sunita x"
+ ],
+ "contract_sign": [
+  "Service agreement for signature",
+  "Dear Mr Doe, following our conversation last week I attach the service agreement in its final form. The changes your solicitor asked for in clauses 4.2 and 11 are included and marked in the margin.",
+  "If you agree, please sign both copies, keep one and return the other to the address below. The agreement starts on 1 February and runs for 24 months.",
+  "Yours sincerely,\nThea\nRidgeback Lift Services"
+ ],
+ "nda": [
+  "NDA before we share the drawings",
+  "Hi Thea, our legal people would like a mutual NDA in place before I send over the drawings. It's our two-page standard one, attached as a Word file so you can mark up changes.",
+  "Once it's back I can send the lot the same day.",
+  "Thanks, Will"
+ ],
+ "terms_update": [
+  "We're updating our Terms of Service and Privacy Policy",
+  "Hello, from 1 February new versions of our Terms of Service and Privacy Policy apply. We've tried to make them shorter and clearer.",
+  "What's new: how long we keep deleted projects (30 days instead of 90), the names of two new subcontractors who host our data, and how to raise a complaint.",
+  "By continuing to use Example Projects after that date you accept the new terms. If you don't agree, you can export your data and close your account at any time.",
+  "You're receiving this service announcement because you've got an account with us, regardless of your marketing settings."
+ ],
+ "lease_renewal": [
+  "Lease of Unit 6, Example Estate",
+  "Dear Tenant,",
+  "Your lease expires on 30 June. The landlord is prepared to grant a new term of five years at an annual rent of $28,400, with a review after the third year. All other conditions would remain as in the current lease.",
+  "We'd be grateful for your answer by 28 February. If you intend to leave, please note the notice period and the obligation to return the premises in the condition described in schedule 2.",
+  "Example & Partners, Managing Agents, 0101 555 0159",
+  "This letter is sent subject to contract and does not constitute an offer capable of acceptance."
+ ],
+ "ticket_opened": [
+  "[#40218] We've received your request",
+  "Hi Bea, thanks for getting in touch. Your request 'Export to Excel shows wrong dates' has been logged as ticket #40218.",
+  "We answer most requests within one working day. To add information, reply to this email and leave the number in the subject line.",
+  "Example Support"
+ ],
+ "ticket_answer": [
+  "Re: [#40218] Export to Excel shows wrong dates",
+  "Hi Bea, I could reproduce this. The export uses the American date format when your browser is set to English (US).",
+  "Until we've fixed it, there are two ways round it: change the language under Profile > Region to English (UK), or export as CSV and choose the date format when you open it.",
+  "The fix is planned for the release on 20 January. I'll leave the ticket open until then.",
+  "Regards,\nJonas, Example Support"
+ ],
+ "ticket_closed": [
+  "[SD-9917] Resolved: no sound in Teams calls",
+  "Your ticket has been set to Resolved. Solution: headset driver updated, default device changed.",
+  "If the problem comes back within 5 days, simply reply and the ticket will reopen. Otherwise it closes by itself.",
+  "How did we do? Good / Okay / Bad"
+ ],
+ "incident_update": [
+  "Resolved: slow loading times this morning",
+  "Between 08:50 and 10:15 today many customers saw slow pages and some got an error message when saving. The cause was a faulty network switch in one of our data centres. It has been replaced.",
+  "No data was lost. Time entries made on the phone during that time have since been synchronised.",
+  "We're sorry for the disruption. A full report will be on status.cloud.example by Friday."
+ ],
+ "complaint_sofa": [
+  "Third time I'm writing about my sofa",
+  "Order 88104. The sofa came on 2 December with a tear in the left arm, I sent photos the same day and again on the 9th. All I have had is two automatic replies.",
+  "I don't want a discount. I want the arm replaced or the sofa collected and my money back. Please have a real person ring me on +1 (808) 555-0148, afternoons are best.",
+  "Not impressed.\nG. Doe"
+ ],
+ "complaint_reply": [
+  "Your sofa, order 88104: our apology and a solution",
+  "Dear Mrs Doe, you're right to be annoyed, and I'm sorry. Your photos landed in a mailbox that nobody was looking after while a colleague was ill.",
+  "I've ordered a new arm. Our fitter can come on 6 or 8 January and will need about 40 minutes. If you'd rather return the sofa, we'll collect it free of charge and refund the full price.",
+  "I'll call you this afternoon to see which you prefer. My direct line is 0101 555 0149.",
+  "Kind regards,\nTobias, Customer Care Manager, Example & Hollow Furniture"
+ ],
+ "complaint_noise": [
+  "Noise from your site before 7 am",
+  "Hello, I live opposite the Example Road site. On Monday and again today a lorry was unloading at 5:50 with the reversing beeper going. I understand work has to be done but could this please wait until 7?",
+  "I haven't gone to the council and would rather sort it out between us.",
+  "Thank you, Agnes, number 80"
+ ],
+ "school_trip": [
+  "Year 5 trip to the science museum",
+  "Dear parents and carers, on Thursday 22 January Year 5 is going to the science museum. We leave at 8:45 and will be back by 15:30.",
+  "Your child needs a packed lunch (no nuts, please), a drink and a waterproof coat. The cost is $14; you can pay through the school app or in cash in a named envelope.",
+  "Please return the consent form by 14 January. If the cost is difficult for you, have a quiet word with the office. No child will miss out.",
+  "Mrs Doe, Example Primary School, 0101 555 0166"
+ ],
+ "school_closure": [
+  "School closed tomorrow because of the heating",
+  "Dear families, the boiler has broken down and the classrooms are at 11 degrees. School will therefore be closed tomorrow, Friday. The engineer is coming at 7 am and we expect to open as normal on Monday.",
+  "Emergency care for children of parents who can't stay at home is available in the sports hall. Please ring the office before 8 am.",
+  "We'll text everybody on Sunday evening."
+ ],
+ "club_fees": [
+  "Membership fees for 2027",
+  "Hello rowers! The annual fees are due by 31 January: adults $180, students $90, families $320. The committee has kept them the same for the third year running.",
+  "Please pay by transfer to Example Rowing Club, BSB 062-000, account number 1234 5678, with your name as the reference.",
+  "If you're giving up your membership, please let me know so we can offer the place to someone on the waiting list.",
+  "Dirk, Treasurer"
+ ],
+ "club_training": [
+  "No training on Thursday, pitch is frozen",
+  "Hi all, just been down to look and it's rock hard. Thursday's off. Saturday's match should be ok, meet at the clubhouse at 9:15, bring both shirts.",
+  "Still need one more driver. Coach Benny"
+ ],
+ "survey_customer": [
+  "How was your visit to our showroom?",
+  "Thank you for visiting us on 17 December. We'd love to know what you thought. Four questions, two minutes, no sign-in.",
+  "Start the survey: https://survey.furniture.example/showroom",
+  "Your answers are anonymous unless you choose to leave your contact details. We'll only ask once."
+ ],
+ "survey_staff": [
+  "Staff survey: 64% so far, open until Friday",
+  "Hi everyone, thanks to all who've already taken part. If you haven't, there's still time until Friday evening. The link is in the mail from 8 December.",
+  "The answers go straight to the outside institute. We only ever see results for groups of ten people or more.",
+  "We'll present the results on 28 January, including the uncomfortable ones.",
+  "Omar"
+ ],
+ "med_reminder": [
+  "Reminder: dental appointment, Wed 14 January at 8:20",
+  "Dear Mr Doe, this is a reminder of your check-up with Dr Doe on Wednesday 14 January at 8:20.",
+  "If you can't come, please let us know at least 24 hours in advance on +1 (808) 555-0111. Missed appointments may be charged at $40.",
+  "Please arrive five minutes early if your address or insurance has changed.",
+  "Example Dental Practice"
+ ],
+ "med_results": [
+  "Your test results are in",
+  "Your recent blood test results have been reviewed by the doctor. No further action is needed.",
+  "You can read them in the patient portal or ask for a printout at reception. We don't send medical details by email.",
+  "Example Surgery. For urgent medical advice outside opening hours call 0101 555 0112. In an emergency call the ambulance service."
+ ],
+ "med_flu": [
+  "Flu jabs at work on 15 January",
+  "The occupational health nurse is back on 15 January from 9 to 12, first aid room, ground floor. The jab is free and takes five minutes, wear short sleeves.",
+  "Put your name on the list at reception. Participation is voluntary and we don't record who does or doesn't come."
+ ],
+ "supplier_moved": [
+  "We're moving! New address from 12 January",
+  "Dear customers and friends, after 17 years in Example Street we have run out of room. From 12 January you'll find us at Unit 9, Example Estate.",
+  "Our phone number (+1 (808) 555-0109), email addresses and bank details stay the same. Only the address on your orders needs to change.",
+  "We're closed for the move on 8 and 9 January. Please place urgent orders by the 6th.",
+  "Come and see us, the coffee's on.\nEveryone at Example Catering Wholesale"
+ ],
+ "supplier_renamed": [
+  "Example Fasteners becomes Example Bolt & Bracket",
+  "Dear business partner, on 1 February Example Fasteners Ltd will change its name to Example Bolt & Bracket Ltd. The new name reflects what we've been selling for years.",
+  "It's a change of name only. The company number, tax number, bank account, contact persons and all current contracts remain valid. Please update the name in your supplier records and issue purchase orders to the new name from that date.",
+  "Emails to the old addresses will be forwarded until the end of 2028. The certificate from the companies register is attached.",
+  "If you have any questions, call your usual contact or our switchboard on 0101 555 0126.",
+  "Yours faithfully,\nThe Management"
+ ],
+ "supplier_new_bank": [
+  "New bank account from 1 February",
+  "Dear customers, we're changing banks. From 1 February please pay our invoices to the account shown on the attached letter, which is signed by both directors. The old account stays open until 30 April, so nothing will go missing.",
+  "We know that you should be careful with messages like this one. Please check the change with your usual contact here, using the phone number you already have for us.",
+  "Many thanks for your help.\nExample Glass, Accounts"
+ ],
+ "supplier_new_contact": [
+  "Your new contact at Example Timber",
+  "Hello Will, I'm taking over from Pat, who has moved to our northern branch. I've been in the yard for six years, so I know my larch from my spruce.",
+  "I'll be round your way in the week of 19 January and could drop in to say hello. Would Tuesday morning work?",
+  "Ewan\nAccount Manager, Example Timber Merchants\n+1 (808) 555-0118"
+ ],
+ "refund_processed": [
+  "Your refund of $59.90 is on its way",
+  "We've received your return (order 300-54120) and refunded $59.90 to the card you paid with.",
+  "Depending on your bank it can take 3 to 5 working days before you see the money. You needn't do anything.",
+  "Thanks for shopping with Example & Fold."
+ ],
+ "refund_course": [
+  "Course cancelled - your fee",
+  "Dear participants, I'm sorry to say that the pottery course starting on 13 January can't go ahead because our teacher has broken her wrist.",
+  "Everybody will get the full fee of $120 back by the same route they paid. That'll happen this week. If you'd rather keep your place for the April course, send me a line by Wednesday.",
+  "Best wishes, Hanne\nMillbrook Community Arts Centre"
+ ],
+ "de_rechnung": [
+  "Rechnung Nr. 2026-1187",
+  "Sehr geehrte Frau Beispiel,",
+  "anbei erhalten Sie unsere Rechnung Nr. 2026-1187 über 1.249,50 EUR für die Wartung der Heizungsanlage am 9. Dezember.",
+  "Bitte überweisen Sie den Betrag innerhalb von 14 Tagen ohne Abzug auf unser Konto: IBAN: DE89 3704 0044 0532 0130 00, Verwendungszweck 2026-1187.",
+  "Für Rückfragen erreichen Sie uns unter 0101 555 0101.",
+  "Mit freundlichen Grüßen\nWärmetechnik Beispiel GmbH\nGeschäftsführer: Anton, www.waerme.example"
+ ],
+ "de_mahnung": [
+  "Zahlungserinnerung zu Rechnung 40912",
+  "Guten Tag, sicher ist es Ihrer Aufmerksamkeit entgangen: Unsere Rechnung 40912 vom 10. November über 318,00 EUR ist noch offen.",
+  "Bitte begleichen Sie den Betrag bis zum 9. Januar. Sollte sich Ihre Zahlung mit diesem Schreiben überschnitten haben, betrachten Sie es bitte als gegenstandslos.",
+  "Ihre Buchhaltung der Druckerei Beispiel, Telefon 0101 555 0104"
+ ],
+ "de_it_wartung": [
+  "Wartungsarbeiten am Samstag, Laufwerke nicht erreichbar",
+  "Liebe Kolleginnen und Kollegen, am Samstag, dem 10. Januar, tauschen wir zwischen 8 und 13 Uhr die Speicher im Serverraum. Die Netzlaufwerke G: und H: sind in dieser Zeit nicht erreichbar. E-Mail und Telefon laufen weiter.",
+  "Bitte speichert am Freitag eure Dateien und meldet euch vom Rechner ab, den PC könnt ihr eingeschaltet lassen.",
+  "Danke und schönes Wochenende\nEure IT, Durchwahl 300"
+ ],
+ "de_termin": [
+  "Einladung: Jour fixe Projekt Speicherstraße, 13.01., 9:30 Uhr",
+  "Hallo zusammen, hier die Einladung zum nächsten Jour fixe. Themen: Stand Rohbau, Nachträge, Terminplan Februar.",
+  "Vor Ort im Baucontainer oder per Telefon: 0101 555 0107, Konferenznummer 448 120, PIN 9034.",
+  "Wer nicht kann, schickt bitte eine Vertretung.\nViele Grüße, Jasper"
+ ],
+ "de_paket": [
+  "Ihr Paket liegt in der Filiale bereit",
+  "Guten Tag Herr Beispiel, wir haben Sie heute leider nicht angetroffen. Ihre Sendung 0099 7712 liegt ab morgen, 10 Uhr, im Kiosk Am Anger 5 für Sie bereit.",
+  "Bitte bringen Sie Ihren Ausweis und die Benachrichtigungskarte mit. Wir bewahren das Paket sieben Werktage auf, danach geht es kostenlos an den Absender zurück.",
+  "Zustellservice Beispiel"
+ ],
+ "de_passwort": [
+  "Passwort zurücksetzen",
+  "Hallo Miriam, du hast angefordert, dein Passwort für das Vereinsportal zurückzusetzen. Über diesen Link kannst du ein neues festlegen: https://portal.sportverein.example/neu/41c8",
+  "Der Link ist 24 Stunden gültig. Wenn du das nicht warst, lösche diese Nachricht einfach, dein altes Passwort gilt dann weiter.",
+  "Sportverein Beispiel, Mitgliederverwaltung"
+ ],
+ "de_kita": [
+  "Schließtage und Winterfest",
+  "Liebe Eltern, unsere Kita bleibt vom 24. Dezember bis zum 2. Januar geschlossen. Ab Montag, dem 5. Januar, sind wir wieder für euch da.",
+  "Am 16. Januar feiern wir ab 15 Uhr unser Winterfest im Garten. Für das Buffet hängt eine Liste an der Tür. Bitte gebt euren Kindern warme Sachen und eine Taschenlampe mit.",
+  "Herzliche Grüße vom Team der Kita Beispiel"
+ ],
+ "fr_facture": [
+  "Votre facture n° F-3308",
+  "Bonjour Madame Exemple,",
+  "Veuillez trouver ci-joint la facture n° F-3308 d'un montant de 486,00 € TTC, correspondant à l'entretien des espaces verts du mois de novembre.",
+  "Le règlement est attendu au plus tard le 15 janvier, par virement ou par chèque. Nos coordonnées bancaires figurent au bas de la facture et n'ont pas changé.",
+  "Nous restons à votre disposition au 0101 555 0115.\nCordialement,\nLes Jardins de l'Exemple, service comptabilité"
+ ],
+ "fr_reunion": [
+  "Réunion d'équipe déplacée à jeudi 14 h",
+  "Bonjour à tous, la salle Garonne étant en travaux, la réunion de mercredi est reportée à jeudi 14 h, salle Loire, 3e étage.",
+  "Pour ceux qui sont en télétravail : 0101 555 0116, code 7720 41#.",
+  "Merci de m'envoyer vos points avant demain soir. Bonne journée, Solène"
+ ],
+ "fr_assurance": [
+  "Votre avis d'échéance - contrat auto 55-20871",
+  "Cher Monsieur, votre contrat d'assurance automobile sera reconduit le 1er février. La cotisation annuelle s'élève à 612,40 € et sera prélevée en deux fois, comme l'an dernier.",
+  "Vous trouverez en pièce jointe votre avis d'échéance et votre nouvelle carte d'assurance. Pensez à la conserver dans votre véhicule.",
+  "Vous pouvez résilier votre contrat dans les 20 jours suivant l'envoi de cet avis. Votre conseillère, Mme Exemple, répond à vos questions au 0101 555 0119.",
+  "Mutuelle Exemple"
+ ],
+ "fr_reclamation": [
+  "Suite à votre réclamation du 12 décembre",
+  "Madame, nous avons bien reçu votre courrier concernant la livraison incomplète de votre commande 7714 et nous vous prions de nous en excuser.",
+  "Les deux étagères manquantes partiront demain de notre entrepôt. Les frais de port, soit 19 €, vous seront remboursés sur la carte utilisée lors de l'achat, sans démarche de votre part.",
+  "Bien à vous,\nBastien, service clients, Maison Exemple"
+ ],
+ "fr_mutuelle_rh": [
+  "Paie de décembre et congés",
+  "Bonjour, les bulletins de paie de décembre sont disponibles dans votre espace salarié. Le virement est prévu le 23.",
+  "Rappel : les jours de RTT 2026 non pris avant le 31 décembre sont perdus, sauf accord écrit de votre responsable. Vous pouvez aussi en verser cinq sur votre compte épargne temps.",
+  "Bonnes fêtes à toutes et à tous !\nLe service RH"
+ ],
+ "es_factura": [
+  "Factura 2026/0451 - Imprenta Ejemplo",
+  "Estimado cliente:",
+  "Le adjuntamos la factura 2026/0451 por importe de 274,30 € correspondiente a 2.000 folletos entregados el 11 de diciembre. El vencimiento es a 30 días.",
+  "Puede pagar por transferencia a la cuenta que aparece en la factura. Si necesita un duplicado o hay algún error en los datos fiscales, llámenos al 0101 555 0121.",
+  "Un saludo,\nNieves, Administración"
+ ],
+ "es_reserva": [
+  "Reserva confirmada: Hostal El Ejemplo, del 6 al 8 de febrero",
+  "Hola, Tomás: ¡gracias por elegirnos! Tu reserva 8812 está confirmada: una habitación doble con desayuno, 72 € por noche. El pago se hace a la llegada.",
+  "La entrada es a partir de las 14:00. Si llegas más tarde de las 22:00, avísanos en el 0101 555 0123 y te esperamos.",
+  "Puedes cancelar gratis hasta 48 horas antes. ¡Buen viaje!"
+ ],
+ "es_informatica": [
+  "Cambio de impresoras en la planta baja",
+  "Buenos días: mañana entre las 9:00 y las 11:00 sustituiremos las dos impresoras de la planta baja. Durante ese tiempo podéis usar la de la primera planta.",
+  "Las nuevas aparecerán solas en vuestro equipo después de reiniciarlo. Si el miércoles no las veis, abrid una incidencia o pasad por nuestro despacho.",
+  "Gracias por la paciencia.\nDepartamento de Informática"
+ ],
+ "es_cita_medica": [
+  "Recordatorio de cita: 19 de enero, 10:45",
+  "Le recordamos su cita con la Dra. Iborra (oftalmología) el lunes 19 de enero a las 10:45, consulta 4.",
+  "Traiga sus gafas actuales y su tarjeta del seguro. Es posible que le dilatemos la pupila, así que le aconsejamos no conducir después.",
+  "Para cambiar o anular la cita: 0101 555 0124, de lunes a viernes de 8:00 a 15:00.\nClínica Ejemplo"
+ ],
+ "es_boletin": [
+  "Novedades de enero en la librería",
+  "Empezamos el año con cuentos de invierno, una novela negra ambientada en un faro y el taller de encuadernación que tanto nos habéis pedido (sábado 24, 20 €, plazas limitadas).",
+  "El club de lectura se reúne el jueves 15 a las 19:00. Este mes hay galletas.",
+  "Recibes este correo porque te apuntaste en la tienda. Si ya no quieres recibirlo, date de baja aquí.\nLibrería El Ejemplo"
+ ],
+ "it_lang_fattura": [
+  "Fattura n. 212 del 15 dicembre",
+  "Gentile cliente,",
+  "in allegato trova la fattura n. 212 di 530,00 euro per la fornitura di caffè e la manutenzione della macchina. Il pagamento è previsto a 30 giorni tramite bonifico sul conto indicato in fattura.",
+  "La ringraziamo per la fiducia e Le auguriamo buone feste. Per qualsiasi chiarimento: 0101 555 0129.",
+  "Torrefazione Esempio, ufficio amministrativo"
+ ],
+ "it_lang_ordine": [
+  "Conferma ordine 6620",
+  "Buongiorno Ilaria, confermo il vostro ordine 6620: 80 sedie pieghevoli e 10 tavoli, consegna mercoledì 14 gennaio in mattinata.",
+  "Il camion è lungo 9 metri, mi confermi che riesce a entrare nel cortile? Altrimenti mandiamo il furgone piccolo in due viaggi, senza costi in più.",
+  "Grazie e a presto,\nRenzo\nArredi Esempio"
+ ],
+ "it_lang_scuola": [
+  "Colloqui con gli insegnanti, 20 gennaio",
+  "Care famiglie, i colloqui individuali si terranno martedì 20 gennaio dalle 16:30 alle 19:00. Potete prenotare un orario sul registro elettronico fino a venerdì 16.",
+  "Ogni colloquio dura dieci minuti. Chi non può venire di persona può chiedere una telefonata alla segreteria, 0101 555 0130.",
+  "Cordiali saluti,\nLa dirigente scolastica, Istituto Esempio"
+ ],
+ "it_lang_abbonamento": [
+  "Il tuo abbonamento in palestra scade il 31 gennaio",
+  "Ciao Fabio, il tuo abbonamento annuale scade il 31 gennaio. Se rinnovi alla reception entro quella data il prezzo resta quello dell'anno scorso: 390 euro.",
+  "Non c'è rinnovo automatico, quindi se vuoi smettere non devi fare nulla. Ricordati solo di svuotare l'armadietto!",
+  "Lo staff di Palestra Esempio"
+ ],
+ "nl_factuur": [
+  "Factuur 26-0733 van Schildersbedrijf Voorbeeld",
+  "Beste mevrouw Voorbeeld,",
+  "Hierbij stuur ik u de factuur voor het schilderwerk aan de voorgevel. Het totaalbedrag is € 1.875,00 inclusief btw. Wilt u dit binnen 14 dagen overmaken onder vermelding van het factuurnummer?",
+  "De garantie op het schilderwerk is drie jaar. Bewaar de factuur dus goed. Vragen? Bel gerust: 0101 555 0131.",
+  "Met vriendelijke groet,\nKoen"
+ ],
+ "nl_storing": [
+  "Opgelost: storing telefooncentrale",
+  "Beste collega's, de telefooncentrale werkt weer. Tussen 9.10 en 10.40 uur waren we van buitenaf niet bereikbaar. De oorzaak lag bij de provider.",
+  "Heb je klanten die vanochtend zouden bellen? Neem dan even zelf contact met ze op.",
+  "Werkt je toestel nog niet, haal dan de stekker er tien seconden uit. Lukt het daarna nog niet, bel de servicedesk op toestel 150.",
+  "Groet, Joost (ICT)"
+ ],
+ "nl_borrel": [
+  "Nieuwjaarsborrel op 9 januari",
+  "Hoi allemaal, we trappen het jaar af met een borrel op vrijdag 9 januari vanaf 16.30 uur in de kantine. Er zijn oliebollen, ook glutenvrije.",
+  "Laat je voor woensdag even weten of je komt? Dan weet ik hoeveel ik moet bestellen. Partners en kinderen zijn welkom.",
+  "Groetjes, Marloes"
+ ],
+ "nl_retour": [
+  "Je retour is verwerkt",
+  "Hoi Sanne, we hebben je retourpakket ontvangen. Het bedrag van € 44,95 staat binnen vijf werkdagen op de rekening waarmee je hebt betaald.",
+  "Je hoeft verder niets te doen. Was er iets mis met de schoenen? We horen het graag, dan kunnen we het doorgeven aan de maker.",
+  "Team Voorbeeld\nklantenservice@winkel.example | 0101 555 0132 (ma-vr 9.00-17.00 uur)"
+ ]
+}

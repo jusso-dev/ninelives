@@ -36,6 +36,7 @@ internal static partial class HtmlReader
     private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
     {
         var (cutAt, wordStart, wordEnd, hidesLetters) = (-1, 0, -1, false);
+        var isInOwnWord = false;
         cutWord = null;
         var text = new StringBuilder();
         string? hidden = null;
@@ -58,7 +59,7 @@ internal static partial class HtmlReader
                 if (hidden is null && run.Length > 0)
                 {
                     // "HomeShop" are two words, between which a template has something
-                    if (hidesLetters && cutAt > 0 && cutAt == text.Length && char.IsLetter(text[^1]) && char.IsLetter(run[0]) && (char.IsLower(run[0]) || char.IsUpper(text[^1])))
+                    if (hidesLetters && cutAt > 0 && cutAt == text.Length && !(isInOwnWord && wordStart == cutAt) && char.IsLetter(text[^1]) && char.IsLetter(run[0]) && (char.IsLower(run[0]) || char.IsUpper(text[^1])))
                     {
                         cutWord ??= $"{WordAtEnd(text)}\u2026{WordAtStart(run)}";
                     }
@@ -90,7 +91,7 @@ internal static partial class HtmlReader
             {
                 // An empty one separates nothing
                 (cutAt, wordEnd) = tag.Name.StartsWith('/') && text.Length > wordStart ? (-1, text.Length) : (cutAt, wordEnd);
-                wordStart = text.Length;
+                (wordStart, isInOwnWord) = (text.Length, !tag.Name.StartsWith('/'));
             }
 
             if (hidden is not null)
@@ -131,6 +132,9 @@ internal static partial class HtmlReader
             {
                 isTooSmall = !isUnseen;
                 (hidden, depth) = (tag.Name, 1);
+
+                // One that is hidden itself separates nothing
+                isInOwnWord &= !EndsWord(tag.Name);
                 cutAt = wordEnd == text.Length ? -1 : cutAt < 0 ? text.Length : cutAt;
             }
 

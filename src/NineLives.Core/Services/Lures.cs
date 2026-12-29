@@ -90,7 +90,7 @@ internal static partial class Lures
     }
 
     /// <summary>Nobody ends a line of a list with one of these.</summary>
-    [GeneratedRegex(@"\b(?:(?:(?:you|need|want|have|like|able|going|trying|hoping|planning|forgot|asked) to|please|you|I|we|and) (?:buy|purchase|get)|some|the|a|an|of|for|our|my|your|and|or)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?:(?<!\b(?:things?|stuff|what|where|how|list|items?|gifts?|presents?|food|drinks?|books?|toys?|groceries|supplies|ideas?) )to|please|you|I|we|and) (?:buy|purchase|get)|some|the|a|an|of|for|our|my|your|and|or)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GoesOn();
 
     /// <summary>With ordinary letters for those that look like them.</summary>
@@ -198,7 +198,7 @@ internal static partial class Lures
             .Any(around => CommandWindow().Matches(around).Any(window => !window.Value.Equals("terminal", StringComparison.OrdinalIgnoreCase) || !OtherTerminal().IsMatch(around) || OpensTerminal().IsMatch(around)));
     }
 
-    [GeneratedRegex(@"(?<![\w\-]|\b(?:can|could|may) )(?:paste|(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V\b|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w\-]|(?<!\byou )\b(?:can|could|may) )(?:paste\b(?! (?:the |any |its |your )?(?:output|results?|errors?|error messages?|logs?|screenshots?)\b)|(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V\b|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasteRequest();
 
     [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)\b[^.\n]{0,40}\bR\b|\b(?:touche|tecla|tasto) Windows\b|\bTerminal\b(?!\s(?:\d|[A-Z]\b))|\b(?:PowerShell|command prompt|run (?:box|dialog|window)|Eingabeaufforderung|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -207,7 +207,7 @@ internal static partial class Lures
     [GeneratedRegex(@"\b(?:flight|airport|gate|boarding|departures?|arrivals?|ferry|bus|train|cruise|parking|payment|card|checkout|Flug\w{0,10}|Abflug|Gep\u00E4ck)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherTerminal();
 
-    [GeneratedRegex(@"\b(?:open|start|type|launch|search for|\u00F6ffnen Sie)\s(?:the\s|your\s|a\s|das\s|ein\s)?(?:new\s)?Terminal\b(?!\s(?:\d|[A-Z]\b)|[^.\n]{0,40}\b(?:insert|card|receipt)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:open|start|type|launch|search for|\u00F6ffnen Sie)\s(?:the\s|your\s|a\s|das\s|ein\s)?(?:new\s)?Terminal\b(?!\s(?:\d|[A-Z]\b)|[^.\n]{0,40}\binsert (?:\w+ ){0,2}(?:card|receipt)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OpensTerminal();
 
     /// <summary>A contract has both on some of its pages, so in a long text, they have to be near each other.</summary>

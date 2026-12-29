@@ -151,7 +151,7 @@ public sealed partial class StaticArtifactAnalyzer
             findings.Add($"The text names commands that attackers use ('{string.Join("', '", mentioned.Select(i => ArchiveInspector.Printable(i.Trim())))}'). Nothing in the text of an email runs by itself, and no request to run them was recognised{(canBeRun ? $", so one {AnalysisGap.Marker}" : string.Empty)}.");
         }
 
-        else if (!isFromUs && !matches.Exists(m => IsAboutCommands(m.RuleId)) && steps.Run(() => CommandWindow().IsMatch(words), true))
+        else if (!isFromUs && !matches.Exists(m => IsAboutCommands(m.RuleId)) && steps.Run(() => CommandWindow().Matches(words).Take(MaxWindows).Any(m => !SecretRequest.IsAboutAttackersAt(words, m.Index)), true))
         {
             findings.Add($"The email asks its reader to open the window for commands or to paste something into it, as attackers do. What is to be run was not recognised, so something {AnalysisGap.Marker}.");
         }
@@ -596,6 +596,8 @@ public sealed partial class StaticArtifactAnalyzer
     private static partial Regex RedirectOfKnownSite();
 
     /// <summary>"Press Win+R", "open the terminal and paste", "paste this into PowerShell", whatever comes then.</summary>
+    private const int MaxWindows = 1_000;
+
     [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\b(?:Win(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)|(?:touche|tecla|tasto) Windows)\s(?:and|und|en|et|y|e)\s(?:press |the )?R\b|\bWin(?:dows)?[- ](?:logo[- ]?)?key\b[^.\n]{0,40}\bpress R\b|" +
         @"\b(?:open|start|launch)\b[^.\n]{0,40}\b(?:terminal|powershell|command prompt|cmd)\b[^.\n]{0,80}\b(?:paste|commands?|copy|run)\b|\bpaste\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:terminal|powershell|command prompt|cmd|console|run (?:box|dialog|window))\b|\b(?:insert|enter|type)\b[^.\n]{0,60}\b(?:into|in|to)\b[^.\n]{0,30}\b(?:powershell|command prompt|cmd|run (?:box|dialog|window))\b|" +
         @"\b(?:Terminal|Eingabeaufforderung|PowerShell|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b[^.\n]{0,60}\b(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla|incollare|plak|plakken)\b|" +
