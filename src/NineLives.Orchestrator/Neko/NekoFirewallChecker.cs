@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -45,6 +46,16 @@ public sealed class NekoFirewallChecker(
     /// NineLives host before treating a chamber timeout as proof of egress filtering. Overridable in tests.
     /// </summary>
     internal Func<string, int, CancellationToken, Task<bool>> HostReachabilityProbe { get; set; } = DefaultHostReachabilityProbeAsync;
+
+    /// <summary>
+    /// Container-side <c>TTL=1</c> TCP reachability check used to detect Docker-host-owned LAN IPs (which accept
+    /// <c>TTL=1</c> from a bridged container because the host delivers locally to <c>INPUT</c> without forwarding).
+    /// Overridable in tests.
+    /// </summary>
+    internal Func<string, int, CancellationToken, Task<bool>> HostTtl1ReachabilityProbe { get; set; } = DefaultHostTtl1ReachabilityProbeAsync;
+
+    /// <summary>True when running inside a container (1 hop behind the Docker host). Overridable in tests.</summary>
+    internal Func<bool> IsRunningInContainer { get; set; } = static () => File.Exists("/.dockerenv");
 
     /// <summary>Optional override for reading outbound proxy environment variables in tests.</summary>
     internal Func<string, string?> GetEnvironmentVariable { get; set; } = Environment.GetEnvironmentVariable;
@@ -472,7 +483,7 @@ public sealed class NekoFirewallChecker(
         return (targets, subnets);
     }
 
-    internal static bool IsDisallowedEgressReferenceIp(string ipText, IReadOnlyList<string> localSubnets, IReadOnlyList<string> hostGateways)
+    internal static bool IsDisallowedEgressReferenceIp(string ipText, IReadOnlyList<string> localSubnets, IReadOnlyList<string> hostGateways, string? webRtcNat1To1 = null)
     {
         if (!IPAddress.TryParse(ipText, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
         {
@@ -482,6 +493,13 @@ public sealed class NekoFirewallChecker(
         var bytes = ip.GetAddressBytes();
         // Reject 0.0.0.0/8 (unspecified/this-net), 127.0.0.0/8 (loopback), 169.254.0.0/16 (link-local/IMDS), and 224.0.0.0/4+ (multicast/reserved/broadcast)
         if (bytes[0] is 0 or 127 || (bytes[0] == 169 && bytes[1] == 254) || bytes[0] >= 224)
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(webRtcNat1To1) &&
+            IPAddress.TryParse(webRtcNat1To1.Trim(), out var natIp) &&
+            natIp.Equals(ip))
         {
             return true;
         }
@@ -497,6 +515,29 @@ public sealed class NekoFirewallChecker(
             {
                 return true;
             }
+        }
+
+        return IsLocalInterfaceAddress(ip);
+    }
+
+    private static bool IsLocalInterfaceAddress(IPAddress ip)
+    {
+        try
+        {
+            foreach (var iface in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                foreach (var unicast in iface.GetIPProperties().UnicastAddresses)
+                {
+                    if (unicast.Address.AddressFamily == AddressFamily.InterNetwork && unicast.Address.Equals(ip))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch (NetworkInformationException)
+        {
+            // Best-effort local interface check
         }
 
         return false;
@@ -546,9 +587,9 @@ public sealed class NekoFirewallChecker(
                 return ([], [], $"NineLives could not resolve Neko:FirewallProbeTarget '{configured}' to an IPv4 address from this host, so it cannot verify whether host egress rules on {bridgeName} block chambers. Use an off-host IPv4 ip:port reachable from this host. See {DocsAnchor}.");
             }
 
-            if (IsDisallowedEgressReferenceIp(ip, localSubnets, hostGateways))
+            if (IsDisallowedEgressReferenceIp(ip, localSubnets, hostGateways, options.WebRtcNat1To1))
             {
-                return ([], [], $"Neko:FirewallProbeTarget '{configured}' resolved to {ip}, which is loopback, link-local, or inside a local Docker bridge network and cannot prove that DOCKER-USER blocks external or corporate LAN egress on {bridgeName}. Use an off-host IPv4 ip:port reachable from this host. See {DocsAnchor}.");
+                return ([], [], $"Neko:FirewallProbeTarget '{configured}' resolved to {ip}, which is loopback, link-local, host-owned, or inside a local Docker bridge network and cannot prove that DOCKER-USER blocks external or corporate LAN egress on {bridgeName}. Use an off-host IPv4 ip:port reachable from this host. See {DocsAnchor}.");
             }
 
             if (!await ProbeHostReachableAsync(ip, port, ct).ConfigureAwait(false))
@@ -556,9 +597,26 @@ public sealed class NekoFirewallChecker(
                 return ([], [], $"NineLives could not reach Neko:FirewallProbeTarget '{configured}' ({ip}:{port}) from the host itself, so it cannot verify whether host egress rules on {bridgeName} block chambers from reaching internal networks. Check the address and port, or confirm your firewall rules in {DocsAnchor}.");
             }
 
+            // Inside a bridged container, a TCP connect with TTL=1 only succeeds for addresses owned by the Docker host itself
+            // (which enter host INPUT rather than FORWARD/DOCKER-USER); off-host servers require forwarding (TTL > 1).
+            if (IsRunningInContainer() && await ProbeHostTtl1ReachableAsync(ip, port, ct).ConfigureAwait(false))
+            {
+                return ([], [], $"Neko:FirewallProbeTarget '{configured}' ({ip}:{port}) answered within 1 hop (TTL=1), which means it belongs to the Docker host itself (filtered by INPUT rather than DOCKER-USER). Use an off-host IPv4 ip:port (such as your corporate router, DNS server, or outbound proxy) so NineLives can confirm off-host forwarding is blocked on {bridgeName}. See {DocsAnchor}.");
+            }
+
+            // Keep public TCP targets, IMDS, and raw UDP DNS probes alongside the configured target so adding a private
+            // reference target can never weaken public TCP or UDP egress verification.
             var egress = new List<string> { $"{ip}:{port}", "169.254.169.254:80" };
-            var udp = ip is "1.1.1.1" or "8.8.8.8" ? DefaultUdpEgressTargets : Array.Empty<string>();
-            return (egress, udp, null);
+            foreach (var (pubIp, pubPort) in DefaultPublicReferenceTargets)
+            {
+                var entry = $"{pubIp}:{pubPort}";
+                if (!egress.Contains(entry, StringComparer.Ordinal))
+                {
+                    egress.Add(entry);
+                }
+            }
+
+            return (egress, DefaultUdpEgressTargets, null);
         }
 
         var candidates = new List<(string Ip, int Port, bool IsPublic)>();
@@ -571,7 +629,7 @@ public sealed class NekoFirewallChecker(
             parsedProxy.Port is > 0 and <= 65535)
         {
             var proxyIp = await ResolveIPv4Async(parsedProxy.Host, ct).ConfigureAwait(false);
-            if (proxyIp is not null && !IsDisallowedEgressReferenceIp(proxyIp, localSubnets, hostGateways))
+            if (proxyIp is not null && !IsDisallowedEgressReferenceIp(proxyIp, localSubnets, hostGateways, options.WebRtcNat1To1))
             {
                 candidates.Add((proxyIp, parsedProxy.Port, false));
             }
@@ -582,16 +640,29 @@ public sealed class NekoFirewallChecker(
             candidates.Add((pubIp, pubPort, true));
         }
 
-        var checks = await Task.WhenAll(candidates.Select(async c => (Candidate: c, Reachable: await ProbeHostReachableAsync(c.Ip, c.Port, ct).ConfigureAwait(false)))).ConfigureAwait(false);
+        var checks = await Task.WhenAll(candidates.Select(async c =>
+        {
+            var reachable = await ProbeHostReachableAsync(c.Ip, c.Port, ct).ConfigureAwait(false);
+            if (reachable && !c.IsPublic && IsRunningInContainer() && await ProbeHostTtl1ReachableAsync(c.Ip, c.Port, ct).ConfigureAwait(false))
+            {
+                reachable = false;
+            }
+
+            return (Candidate: c, Reachable: reachable);
+        })).ConfigureAwait(false);
         var reachable = checks.Where(x => x.Reachable).Select(x => x.Candidate).ToList();
         if (reachable.Count == 0)
         {
-            return ([], [], $"NineLives could not verify host egress firewall rules (DOCKER-USER / nftables forward) on {bridgeName} because this host cannot reach any reference target (1.1.1.1:443, 8.8.8.8:443, or an outbound proxy) directly. On an air-gapped or perimeter-firewalled network, set Neko:FirewallProbeTarget (NEKO_FIREWALL_PROBE_TARGET) to an internal ip:port reachable from this host (such as your corporate proxy, DNS server, or gateway) so NineLives can confirm chambers cannot reach it. See {DocsAnchor}.");
+            return ([], [], $"NineLives could not verify host egress firewall rules (DOCKER-USER / nftables forward) on {bridgeName} because this host cannot reach any off-host reference target (1.1.1.1:443, 8.8.8.8:443, or an off-host outbound proxy) directly. On an air-gapped or perimeter-firewalled network, set Neko:FirewallProbeTarget (NEKO_FIREWALL_PROBE_TARGET) to an off-host internal ip:port reachable from this host (such as your corporate proxy, DNS server, or gateway) so NineLives can confirm chambers cannot reach it. See {DocsAnchor}.");
         }
 
-        var egressList = reachable.Select(c => $"{c.Ip}:{c.Port}").Append("169.254.169.254:80").Distinct(StringComparer.Ordinal).ToList();
-        var udpList = reachable.Any(c => c.IsPublic) ? DefaultUdpEgressTargets : Array.Empty<string>();
-        return (egressList, udpList, null);
+        // Always keep public TCP targets, IMDS, and raw UDP DNS probes regardless of which reference target answered.
+        var egressList = reachable.Select(c => $"{c.Ip}:{c.Port}")
+            .Concat(DefaultPublicReferenceTargets.Select(p => $"{p.Host}:{p.Port}"))
+            .Append("169.254.169.254:80")
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return (egressList, DefaultUdpEgressTargets, null);
     }
 
     internal static bool TryParseHostPort(string value, out string host, out int port)
@@ -662,6 +733,28 @@ public sealed class NekoFirewallChecker(
     private static async Task<bool> DefaultHostReachabilityProbeAsync(string ip, int port, CancellationToken ct)
     {
         using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync(IPAddress.Parse(ip), port, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task<bool> ProbeHostTtl1ReachableAsync(string ip, int port, CancellationToken ct)
+    {
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(ReferenceProbeTimeout);
+            return await HostTtl1ReachabilityProbe(ip, port, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> DefaultHostTtl1ReachabilityProbeAsync(string ip, int port, CancellationToken ct)
+    {
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        client.Client.Ttl = 1;
         await client.ConnectAsync(IPAddress.Parse(ip), port, ct).ConfigureAwait(false);
         return true;
     }

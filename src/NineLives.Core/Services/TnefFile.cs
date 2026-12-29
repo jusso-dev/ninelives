@@ -43,7 +43,7 @@ internal static class TnefFile
             var id = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan((int)at + 1));
             var length = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan((int)at + 5));
             var start = at + AttributeHeaderLength;
-            if (start + length + ChecksumLength > file.Length)
+            if (start + length > file.Length)
             {
                 corruption = "The file ends in the middle of an attribute.";
                 break;
@@ -67,6 +67,13 @@ internal static class TnefFile
                 case AttachmentData:
                     data = value;
                     break;
+            }
+
+            if (start + length + ChecksumLength > file.Length)
+            {
+                corruption = "The TNEF attribute checksum is truncated.";
+                at = file.Length;
+                break;
             }
 
             at = start + length + ChecksumLength;

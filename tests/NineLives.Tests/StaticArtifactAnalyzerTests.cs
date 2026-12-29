@@ -522,6 +522,13 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(ThreatVerdict.Malicious, maliciousTailResult.Verdict);
         Assert.Contains(maliciousTailResult.Attachments!, a => a.FileName == "run.ps1");
         Assert.Contains(maliciousTailResult.Findings, AnalysisGap.IsIn);
+
+        // Truncating ONLY the final 2 checksum bytes after a complete malicious payload MUST STILL scan run.ps1 AND record AnalysisGap
+        byte[] maliciousMissingChecksum = [0x78, 0x9F, 0x3E, 0x22, 1, 0, .. Attribute(0x00069002, new byte[14]), .. Attribute(0x00018010, "run.ps1\0"u8.ToArray()), .. Attribute(0x0006800F, script)[..^2]];
+        var missingChecksumResult = Analyze("winmail.dat", maliciousMissingChecksum);
+        Assert.Equal(ThreatVerdict.Malicious, missingChecksumResult.Verdict);
+        Assert.Contains(missingChecksumResult.Attachments!, a => a.FileName == "run.ps1");
+        Assert.Contains(missingChecksumResult.Findings, AnalysisGap.IsIn);
     }
 
     [Fact]
@@ -550,6 +557,19 @@ public sealed class StaticArtifactAnalyzerTests
         Assert.Equal(ThreatVerdict.Unknown, unkCharsetResult.Verdict);
         Assert.Contains(unkCharsetResult.Findings, AnalysisGap.IsIn);
         Assert.Null(unkCharsetResult.Email?.Fingerprint);
+
+        // 3b. Unrecognized charset on a text/plain ATTACHMENT (skipping AddText) MUST STILL fail closed (never Benign)
+        var unkCharsetAtt = "From: Sender <s@outside.invalid>\r\nTo: victim@contoso.example\r\nSubject: Notice\r\nMIME-Version: 1.0\r\n" +
+                            "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n" +
+                            "--b\r\nContent-Type: text/plain; charset=\"x-totally-bogus-999\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\n\r\nOrdinary text.\r\n--b--\r\n";
+        var unkCharsetAttResult = Analyze("unk-charset-att.eml", Encoding.ASCII.GetBytes(unkCharsetAtt));
+        Assert.Equal(ThreatVerdict.Unknown, unkCharsetAttResult.Verdict);
+        Assert.Contains(unkCharsetAttResult.Findings, AnalysisGap.IsIn);
+        Assert.Null(unkCharsetAttResult.Email?.Fingerprint);
+
+        // 3c. Unrecognized charset in Outlook transport headers propagates through ReadHeaderText
+        _ = EmailParser.ReadHeaderText("Subject: =?x-totally-bogus-999?Q?Notice?=\r\n", out var outlookUnrecognized);
+        Assert.True(outlookUnrecognized);
 
         // 4. Legitimate international email charset aliases (utf_8, cp1251, win-1252, x-mac-roman, x-windows-949) stay recognized (no false Unknown)
         foreach (var charset in new[] { "utf_8", "cp1251", "win-1252", "x-mac-roman", "x-windows-949" })

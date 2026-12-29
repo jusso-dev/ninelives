@@ -102,10 +102,17 @@ internal static partial class EmailParser
     }
 
     /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
-    internal static List<(string Name, string Value)> ReadHeaderText(string text) =>
-        ReadHeaders(text, 0, text.Length, out _)
-            .Select(h => (h.Name, OnOneLine(h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value) : h.Value)))
+    internal static List<(string Name, string Value)> ReadHeaderText(string text) => ReadHeaderText(text, out _);
+
+    internal static List<(string Name, string Value)> ReadHeaderText(string text, out bool hasUnrecognizedEncoding)
+    {
+        var unrecognized = false;
+        var result = ReadHeaders(text, 0, text.Length, out _)
+            .Select(h => (h.Name, OnOneLine(h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value, ref unrecognized) : h.Value)))
             .ToList();
+        hasUnrecognizedEncoding = unrecognized;
+        return result;
+    }
 
     /// <summary>
     /// Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name. This is what the
@@ -164,6 +171,12 @@ internal static partial class EmailParser
         parts.IsTooDeep |= depth >= MaxDepth || headers.Count >= MaxHeaders || contentType.Length >= MaxHeaderLength;
         parts.IsContradictory |= contentTypes.Count > 1 || encodings.Count > 1 || Values("Content-Disposition").Count > 1;
         parts.HasUnrecognizedEncoding |= encodings.Any(e => !IsKnownTransferEncoding(e));
+        var partCharset = Parameter(contentType, "charset");
+        if (!string.IsNullOrWhiteSpace(partCharset) && partCharset.Trim().ToLowerInvariant() is not ("utf-7" or "unicode-1-1-utf-7"))
+        {
+            _ = EncodingOf(partCharset, out var charsetRecognized);
+            parts.HasUnrecognizedEncoding |= !charsetRecognized;
+        }
         var body = raw.AsSpan(bodyStart, end - bodyStart);
         // The empty line in front of the email is missing now and then. Then its headers look like those of the part.
         var isEmailItself = Values("From").Count > 0;
@@ -591,9 +604,21 @@ internal static partial class EmailParser
     }
 
     /// <summary>Decodes words such as <c>=?utf-8?B?...?=</c> in a header (RFC 2047).</summary>
-    internal static string DecodeWords(string header) => DecodeWords(header, null);
+    internal static string DecodeWords(string header)
+    {
+        var ignored = false;
+        return DecodeWords(header, ref ignored);
+    }
 
-    private static string DecodeWords(string header, Parts? parts)
+    private static string DecodeWords(string header, Parts parts)
+    {
+        var unrecognized = parts.HasUnrecognizedEncoding;
+        var decoded = DecodeWords(header, ref unrecognized);
+        parts.HasUnrecognizedEncoding = unrecognized;
+        return decoded;
+    }
+
+    private static string DecodeWords(string header, ref bool hasUnrecognizedEncoding)
     {
         if (!header.Contains("=?", StringComparison.Ordinal))
         {
@@ -601,18 +626,17 @@ internal static partial class EmailParser
             return header.Any(ch => ch > 0x7F) ? Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(header)) : header;
         }
 
-        return EncodedWord().Replace(BetweenEncodedWords().Replace(header, "$1"), match =>
+        var unrecognized = hasUnrecognizedEncoding;
+        var decoded = EncodedWord().Replace(BetweenEncodedWords().Replace(header, "$1"), match =>
         {
             var text = match.Groups["text"].ValueSpan;
             var bytes = match.Groups["kind"].Value is "B" or "b" ? DecodeBase64(text) : DecodeQuotedPrintable(text, underscoreIsSpace: true);
             var resolved = EncodingOf(match.Groups["charset"].Value.Split('*')[0], out var recognized);
-            if (parts is not null)
-            {
-                parts.HasUnrecognizedEncoding |= !recognized;
-            }
-
+            unrecognized |= !recognized;
             return resolved.GetString(bytes);
         });
+        hasUnrecognizedEncoding = unrecognized;
+        return decoded;
     }
 
     internal static Encoding EncodingOf(string? charset) => EncodingOf(charset, out _);

@@ -48,7 +48,7 @@ internal static class OutlookMessage
             return new ParsedEmail([], string.Empty, string.Empty, [], IsIncomplete: true);
         }
 
-        var headers = EmailParser.ReadHeaderText(Text(message, TransportHeaders));
+        var headers = EmailParser.ReadHeaderText(Text(message, TransportHeaders), out var hasUnrecognizedEncoding);
         void AddMissing(string name, string value)
         {
             if (value.Length > 0 && !headers.Any(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
@@ -137,7 +137,7 @@ internal static class OutlookMessage
             }
         }
 
-        return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound));
+        return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound), HasUnrecognizedEncoding: hasUnrecognizedEncoding);
     }
 
     /// <summary>True when the attachment says that its content is in the message, and not where its path leads.</summary>

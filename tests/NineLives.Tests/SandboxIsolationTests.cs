@@ -337,7 +337,7 @@ public sealed class SandboxIsolationTests
         Assert.Contains("nl-det0", hostWarning, StringComparison.Ordinal);
         Assert.DoesNotContain("br-1234567890ab", hostWarning, StringComparison.Ordinal);
         Assert.Contains("NL_HOST_TARGETS=10.219.3.1,172.17.0.1,10.219.1.1", docker.LastCreatedEnv);
-        Assert.Contains("NL_EGRESS_TARGETS=1.1.1.1:443,169.254.169.254:80", docker.LastCreatedEnv);
+        Assert.Contains("NL_EGRESS_TARGETS=1.1.1.1:443,8.8.8.8:443,169.254.169.254:80", docker.LastCreatedEnv);
         Assert.Contains("NL_UDP_TARGETS=1.1.1.1:53,8.8.8.8:53", docker.LastCreatedEnv);
 
         // 2. Air-gapped host where host itself cannot reach 1.1.1.1/8.8.8.8 (and no proxy/FirewallProbeTarget) MUST fail closed
@@ -357,7 +357,8 @@ public sealed class SandboxIsolationTests
         Assert.Contains("Neko:FirewallProbeTarget", airGapWarning, StringComparison.Ordinal);
         Assert.Contains("nl-det0", airGapWarning, StringComparison.Ordinal);
 
-        // 3. Air-gapped host WITH Neko:FirewallProbeTarget pointing to an internal reachable host passes when probe exits 0
+        // 3. Air-gapped host WITH Neko:FirewallProbeTarget pointing to an internal reachable host passes when probe exits 0,
+        //    and STILL retains public TCP probes (1.1.1.1:443, 8.8.8.8:443) and raw UDP DNS probes (1.1.1.1:53, 8.8.8.8:53)
         var withTarget = new NekoFirewallChecker(
             new SingleClientFactory(docker.Handle),
             Options.Create(new KasmOptions { Enabled = false }),
@@ -371,11 +372,36 @@ public sealed class SandboxIsolationTests
             NullLogger<NekoFirewallChecker>.Instance)
         {
             HostReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "192.168.5.2" && port == 53),
+            HostTtl1ReachabilityProbe = (_, _, _) => Task.FromResult(false),
+            IsRunningInContainer = () => true,
             GetEnvironmentVariable = _ => null
         };
 
         Assert.Null(await withTarget.CheckAsync());
-        Assert.Contains("NL_EGRESS_TARGETS=192.168.5.2:53,169.254.169.254:80", docker.LastCreatedEnv);
+        Assert.Contains("NL_EGRESS_TARGETS=192.168.5.2:53,169.254.169.254:80,1.1.1.1:443,8.8.8.8:443", docker.LastCreatedEnv);
+        Assert.Contains("NL_UDP_TARGETS=1.1.1.1:53,8.8.8.8:53", docker.LastCreatedEnv);
+
+        // 3b. Docker-host-owned LAN IP (answers TTL=1 from inside a container) MUST be rejected as FirewallProbeTarget
+        var hostOwnedTarget = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions
+            {
+                DryRunMode = false,
+                DockerApiBaseUrl = "http://docker-proxy:2375",
+                NetworkName = "ninelives_detonation_net",
+                FirewallProbeTarget = "192.168.5.20:22"
+            }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "192.168.5.20" && port == 22),
+            HostTtl1ReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "192.168.5.20" && port == 22),
+            IsRunningInContainer = () => true,
+            GetEnvironmentVariable = _ => null
+        };
+        var hostOwnedWarning = await hostOwnedTarget.CheckAsync();
+        Assert.NotNull(hostOwnedWarning);
+        Assert.Contains("TTL=1", hostOwnedWarning, StringComparison.Ordinal);
 
         // 4. Unreachable or malformed Neko:FirewallProbeTarget fails closed clearly
         var unreachableTarget = new NekoFirewallChecker(
@@ -397,7 +423,7 @@ public sealed class SandboxIsolationTests
         Assert.NotNull(unreachableWarning);
         Assert.Contains("192.168.5.99:3128", unreachableWarning, StringComparison.Ordinal);
 
-        // 5. Corporate host with empty HTTPS_PROXY="" falls through to HTTP_PROXY and uses proxy automatically
+        // 5. Corporate host with empty HTTPS_PROXY="" falls through to HTTP_PROXY, uses proxy automatically, AND keeps public TCP + UDP probes
         var proxyChecker = new NekoFirewallChecker(
             new SingleClientFactory(docker.Handle),
             Options.Create(new KasmOptions { Enabled = false }),
@@ -405,10 +431,13 @@ public sealed class SandboxIsolationTests
             NullLogger<NekoFirewallChecker>.Instance)
         {
             HostReachabilityProbe = (ip, port, _) => Task.FromResult(ip == "10.0.0.5" && port == 3128),
+            HostTtl1ReachabilityProbe = (_, _, _) => Task.FromResult(false),
+            IsRunningInContainer = () => true,
             GetEnvironmentVariable = name => name switch { "HTTPS_PROXY" => "", "HTTP_PROXY" => "http://10.0.0.5:3128", _ => null }
         };
         Assert.Null(await proxyChecker.CheckAsync());
-        Assert.Contains("NL_EGRESS_TARGETS=10.0.0.5:3128,169.254.169.254:80", docker.LastCreatedEnv);
+        Assert.Contains("NL_EGRESS_TARGETS=10.0.0.5:3128,1.1.1.1:443,8.8.8.8:443,169.254.169.254:80", docker.LastCreatedEnv);
+        Assert.Contains("NL_UDP_TARGETS=1.1.1.1:53,8.8.8.8:53", docker.LastCreatedEnv);
 
         // 6. Loopback, unspecified (0.0.0.0), link-local, and local Docker bridge subnet targets MUST be rejected as FirewallProbeTarget
         foreach (var badTarget in new[] { "127.0.0.1:8080", "0.0.0.0:8080", "169.254.169.254:80", "172.17.0.2:3128", "10.219.1.5:5000", "10.219.3.2:3128" })
@@ -725,6 +754,8 @@ public sealed class SandboxIsolationTests
                     sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NekoFirewallChecker>>())
                 {
                     HostReachabilityProbe = (_, _, _) => Task.FromResult(true),
+                    HostTtl1ReachabilityProbe = (_, _, _) => Task.FromResult(false),
+                    IsRunningInContainer = () => false,
                     GetEnvironmentVariable = _ => null
                 });
             });
