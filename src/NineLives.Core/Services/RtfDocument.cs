@@ -56,6 +56,9 @@ internal static partial class RtfDocument
         /// <summary>Also for the groups in it.</summary>
         public bool IsAside;
 
+        /// <summary>Written in the document, but not on the page.</summary>
+        public bool IsUnseen;
+
         /// <summary>Where the text begins that is in another place, or 0.</summary>
         public int ApartStart;
         public int FallbackLength;
@@ -130,6 +133,8 @@ internal static partial class RtfDocument
     {
         var text = new StringBuilder();
         var aside = new StringBuilder();
+        var seen = new StringBuilder();
+        var hidesText = false;
         var listing = new StringBuilder();
 
         // What the document does, apart from what it shows
@@ -161,6 +166,7 @@ internal static partial class RtfDocument
                     break;
                 case Target.Text when text.Length < MaxText:
                     text.Append(value);
+                    seen.Append(group.IsUnseen ? string.Empty : value.ToString());
                     break;
                 case Target.Field when fieldLength < MaxText:
                     fieldLength++;
@@ -377,6 +383,13 @@ internal static partial class RtfDocument
                         // What readers show that do not know the character
                         toSkip = group.FallbackLength;
                         break;
+                    case "v" or "deleted":
+                        group.IsUnseen = number != 0 || numberStart >= content.Length || !char.IsAsciiDigit((char)content[numberStart]);
+                        hidesText |= group.IsUnseen;
+                        break;
+                    case "plain":
+                        group.IsUnseen = false;
+                        break;
                     case "par" or "line" or "tab" or "cell" or "row" or "sect" or "page":
                         Show('\n');
                         break;
@@ -435,6 +448,7 @@ internal static partial class RtfDocument
         return OfficeContents.None with
         {
             Text = text.Append('\n').Append(aside).Append('\n').Append(commands).ToString(),
+            Shown = hidesText ? seen.ToString() : null,
             Listing = listing.ToString(),
             Files = files,
             Links = links,

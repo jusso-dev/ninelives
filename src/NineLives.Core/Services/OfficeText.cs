@@ -118,6 +118,10 @@ internal static partial class OfficeText
     {
         var field = new StringBuilder();
         var paragraph = new StringBuilder();
+
+        // The same without what Word hides, and with blanks where the page has some
+        var seen = new StringBuilder();
+        var isHidden = false;
         var element = string.Empty;
         var isComplete = true;
         var scripts = -1;
@@ -172,6 +176,13 @@ internal static partial class OfficeText
                                 break;
                             case "br" or "cr" or "tab" or "line-break" or "s":
                                 paragraph.Append('\n');
+                                seen.Append(element is "tab" or "s" ? ' ' : '\n');
+                                break;
+                            case "r":
+                                isHidden = false;
+                                break;
+                            case "vanish" when reader.GetAttribute("val", reader.NamespaceURI) is not ("0" or "false" or "off"):
+                                isHidden = true;
                                 break;
                             case "ocx":
                                 listing.Append(Control).Append(ArchiveInspector.Printable(reader.GetAttribute("classid", reader.NamespaceURI) ?? string.Empty)).Append('\n');
@@ -216,8 +227,10 @@ internal static partial class OfficeText
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace:
                         (element is "instrText" or "delInstrText" ? field : paragraph).Append(reader.Value);
 
+                        seen.Append(isHidden || element == "delText" ? string.Empty : reader.Value).Append(IsInWord(element) || element is "Text" or "cp" or "pp" or "tp" or "fld" or "s" or "tab" or "line-break" ? string.Empty : "\n");
+
                         // A word can be in several pieces with different formats. The values of other elements are separate.
-                        paragraph.Append(element is "" or "t" or "delText" or "instrText" or "delInstrText" or "p" or "h" or "r" or "span" or "a" ? string.Empty : "\n");
+                        paragraph.Append(IsInWord(element) ? string.Empty : "\n");
                         break;
 
                     case XmlNodeType.EndElement:
@@ -233,14 +246,16 @@ internal static partial class OfficeText
                             paragraph.Clear();
                         }
 
+                        if (reader.LocalName == "Text")
+                        {
+                            // Visio
+                            seen.Append('\n');
+                        }
+
                         if (reader.LocalName is "p" or "si" or "c" or "tr" or "f")
                         {
                             AddField(field, listing, text);
-                            if (shown?.Length < MaxShown)
-                            {
-                                shown.Append(paragraph).Append('\n');
-                            }
-
+                            AddShown();
                             AddText(paragraph, text);
                         }
 
@@ -257,8 +272,21 @@ internal static partial class OfficeText
         AddMacro();
         AddField(field, listing, text);
         AddText(paragraph, text);
+        AddShown();
         return isComplete;
+
+        void AddShown()
+        {
+            if (shown?.Length < MaxShown)
+            {
+                shown.Append(seen).Append('\n');
+            }
+
+            seen.Clear();
+        }
     }
+
+    private static bool IsInWord(string element) => element is "" or "t" or "delText" or "instrText" or "delInstrText" or "p" or "h" or "r" or "span" or "a";
 
     /// <summary>
     /// Lists what a document loads. Word also notes where a template on this computer is, and organisations keep theirs on

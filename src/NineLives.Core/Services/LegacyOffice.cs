@@ -24,6 +24,9 @@ internal sealed record OfficeContents(
     /// <summary>The texts of an old workbook, which cannot be told from what is behind them in <see cref="Texts"/>.</summary>
     public string CellText { get; init; } = string.Empty;
 
+    /// <summary>The text without what the document hides, or null when it hides nothing.</summary>
+    public string? Shown { get; init; }
+
     /// <summary>All parts of the file are in <see cref="Texts"/> and <see cref="CellText"/>, and searching the file itself would only find wrong ones.</summary>
     public bool ReplacesFile { get; init; }
 

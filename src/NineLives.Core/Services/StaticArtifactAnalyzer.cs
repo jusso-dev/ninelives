@@ -277,7 +277,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         // The body of an email is searched for this as well. In a file, no sender and no filter for emails gets in the way.
         var shownText = detectedType == PdfType ? pdf.Shown : archive.Shown.Length > 0 ? archive.Shown : isPage ? pageContents?.Text ?? string.Empty
-            : detectedType is OfficeXmlType or RtfType ? office.Text ?? carvedText : isInstaller ? string.Empty : detectedType == "Plain Text" ? DecodeText(content)
+            : detectedType is OfficeXmlType or RtfType ? $"{office.Text ?? carvedText}\n{office.Shown}" : isInstaller ? string.Empty : detectedType is "Plain Text" or WindowsFile.Table ? DecodeText(content)
             : detectedType == OleType ? steps.Run(() => $"{ShownIn(content)}\n{string.Join('\n', office.Texts.Select(t => ShownIn(t)))}\n{office.CellText}", carvedText) : string.Empty;
 
         var codes = detectedType == ImageType ? steps.Run(() => ReadCodes(file, budget), []) : isPage ? steps.Run(() => ReadCodesInPage(pageText, budget), [])

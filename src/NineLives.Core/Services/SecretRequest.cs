@@ -139,7 +139,7 @@ internal static partial class SecretRequest
     [GeneratedRegex(@"\b(?:never|nobody|no one)\b(?:[ ,]+(?!(?:so|but|and|received|verified|confirmed|completed|updated|answered|replied)\b)[\w'\u2019]+){0,12}[ ,]+(?:and )?asks\b|" +
         @"\b(?:never|nobody|no one|nie|niemals|jamais|nunca|mai)\b(?:(?!\b(?:so|but|therefore|because|received|verified|confirmed|completed|updated|answered|replied|got|paid|signed)\b).){0,150}(?<!\b(?:we|I)(?: (?:kindly|now|must))? )\b(?:ask|request you|require you|tell you|want you|bitten|fragen|auffordern)\b|" +
         Promise + @" ask(?: [\w'\u2019]+){1,10} to\b|" +
-        Promise + @"(?: (?!(?:so|but|we|I)\b)[\w'\u2019]+){1,12} and (?:ask|tell|request|require) (?:you|anyone|customers)\b|" +
+        Promise + @"(?: (?!(?:so|but|we|I|able|want|wish)\b)[\w'\u2019]+){1,12} and (?:ask|tell|request|require) (?:you|anyone|customers)\b|" +
         @"(?:\bnot|\bnicht|n['\u2019]t)(?:,[^,]{1,80},)?(?: (?!(?:and|so|but|we|I)\b)[\w'\u2019]+){0,6}? (?:ask|request|require|tell|want|bitten|fragen|auffordern) (?:you|anyone|customers|Sie)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NeverAsks();
 

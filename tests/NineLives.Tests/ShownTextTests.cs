@@ -116,6 +116,46 @@ public sealed class ShownTextTests
         Assert.Equal(reason is not null, letter.Findings.Any(f => f.Contains(reason ?? "may have been missed", StringComparison.Ordinal)));
     }
 
+    private const string Account = "BSB 062-000, account number 1234 5678";
+
+    private static byte[] Word(string body) => Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", $"<w:document xmlns:w='w'>{body}<w:p><w:r><w:t>{Account}</w:t></w:r></w:p></w:document>"));
+
+    /// <summary>The same letter in other formats, some of them with something in the middle of a word that nobody sees.</summary>
+    [Theory]
+    [InlineData("vanish.docx")]
+    [InlineData("deleted.docx")]
+    [InlineData("hidden.rtf")]
+    [InlineData("deleted.rtf")]
+    [InlineData("blanks.odt")]
+    [InlineData("a.csv")]
+    [InlineData("a.vsdx")]
+    [InlineData("field.pdf")]
+    [InlineData("form.pdf")]
+    public void ChangedBankDetailsInOtherFiles_AreNoAllClear(string kind)
+    {
+        byte[] Letter(string words)
+        {
+            var (start, end) = (words[..12], words[12..]);
+            return kind switch
+            {
+                "vanish.docx" => Word($"<w:p><w:r><w:t>{start}</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>xq</w:t></w:r><w:r><w:rPr><w:vanish w:val='0'/></w:rPr><w:t>{end}</w:t></w:r></w:p>"),
+                "deleted.docx" => Word($"<w:p><w:r><w:t>{start}</w:t></w:r><w:del><w:r><w:delText>xq</w:delText></w:r></w:del><w:r><w:t>{end}</w:t></w:r></w:p>"),
+                "hidden.rtf" => Encoding.ASCII.GetBytes($@"{{\rtf1\ansi {start}{{\v xq}}{end}\par \v no \v0 {Account}}}"),
+                "deleted.rtf" => Encoding.ASCII.GetBytes($@"{{\rtf1\ansi {start}\deleted xq\plain {end}\par {Account}}}"),
+                "blanks.odt" => Zip(("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", $"<o:document-content xmlns:o='urn:oasis:names:tc:opendocument:xmlns:office:1.0' xmlns:t='t'><t:p>{words.Replace(" ", "<t:s/>", StringComparison.Ordinal)}</t:p><t:p>{Account}</t:p></o:document-content>")),
+                "a.csv" => Encoding.ASCII.GetBytes($"Info,{words}\r\nPay to,\"{Account}\"\r\n"),
+                "a.vsdx" => Zip(("[Content_Types].xml", "<Types/>"), ("visio/document.xml", "<VisioDocument/>"), ("visio/pages/page1.xml", $"<PageContents><Shape><Text>{start}<cp IX='0'/>{end}</Text></Shape><Shape><Text>{Account}</Text></Shape></PageContents>")),
+                "field.pdf" => Pdf("q Q", $"8 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /V ({words} {Account}) >> endobj"),
+                _ => Pdf("q Q", $"8 0 obj << /XFA 9 0 R >> endobj 9 0 obj << /Length 9 >>\nstream\n<template><draw><text>{words}</text></draw><draw><text>{Account}</text></draw></template>\nendstream endobj")
+            };
+        }
+
+        var (changed, same) = (Analyze(kind, Letter("Our bank details have changed.")), Analyze(kind, Letter("Our bank details have not changed.")));
+
+        Assert.Equal((ThreatVerdict.Unknown, true), (changed.Verdict, changed.Findings.Any(f => f.Contains("says that one is new", StringComparison.Ordinal))));
+        Assert.Equal(ThreatVerdict.Benign, same.Verdict);
+    }
+
     /// <summary>A long contract has a bank account on one page, and says on another that something can change.</summary>
     [Fact]
     public void BankAccountFarFromTheWords_IsNoRequest()

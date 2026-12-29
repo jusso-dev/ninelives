@@ -29,6 +29,8 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
 
     private readonly List<(int? Number, string Dictionary, byte[] Content)> _streams = [];
     private readonly Dictionary<int, Queue<string>> _packs = [];
+    private readonly StringBuilder _forms = new();
+    private int _formsLeft = MaxText;
     private readonly Dictionary<int, string> _objects = [];
     private readonly Dictionary<int, Font> _fonts = [];
     private readonly Dictionary<int, (int Width, Dictionary<int, string> Letters)> _tables = [];
@@ -72,6 +74,13 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
         if (stream.Length == 0)
         {
             return;
+        }
+
+        if (stream.AsSpan().IndexOf("<template"u8) >= 0 && stream.Length <= _formsLeft)
+        {
+            // A form in XML, which Adobe's reader shows instead of the pages
+            _formsLeft -= stream.Length;
+            _forms.Append(System.Net.WebUtility.HtmlDecode(Markup().Replace(Encoding.UTF8.GetString(stream), "\n"))).Append('\n');
         }
 
         if (!(ShowsText(stream) || stream.AsSpan().IndexOf("begincmap"u8) >= 0))
@@ -185,11 +194,6 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     /// <param name="notes">All objects, also those from streams.</param>
     public string Read(string objects, string notes)
     {
-        if (_streams.Count == 0)
-        {
-            return string.Empty;
-        }
-
         ReadObjects(objects);
         foreach (var pack in _packs.Values.SelectMany(packs => packs))
         {
@@ -226,6 +230,7 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
             ReadPage(content, FontsOf(dictionary), result);
         }
 
+        Append(result, _forms.ToString());
         foreach (Match note in Note().Matches(notes).Take(MaxStreams))
         {
             Append(result, $"{note.Groups["text"].Value}\n");
@@ -1104,6 +1109,9 @@ internal sealed partial class PdfShownText(Func<bool>? isOutOfTime = null)
     /// <summary>The text of a note or a field, which a reader shows on the page or when somebody points at it.</summary>
     [GeneratedRegex(@"/(?:Contents|V)\s{0,20}\(\n(?<text>[^\n]+)\n\)", RegexOptions.CultureInvariant)]
     private static partial Regex Note();
+
+    [GeneratedRegex(@"<[^<>]{0,2000}>", RegexOptions.CultureInvariant)]
+    private static partial Regex Markup();
 
     [GeneratedRegex(@"/First\s{0,10}(?<value>\d{1,9})", RegexOptions.CultureInvariant)]
     private static partial Regex FirstObject();
