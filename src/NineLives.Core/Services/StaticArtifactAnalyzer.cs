@@ -666,7 +666,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
     }
 
     /// <summary>A link that dials.</summary>
-    [GeneratedRegex(@"\btel:(?<number>[^\s""'<>]{7,90})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\btel:(?<number>(?:[^\s""'<>]|(?<=[\d)]) (?=[\d(])){7,90})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NumberInLink();
 
     /// <summary>In a file, there can be a lot of text in front of a request.</summary>

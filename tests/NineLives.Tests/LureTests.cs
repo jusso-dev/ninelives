@@ -59,6 +59,7 @@ public sealed class LureTests
     [InlineData("Our bank is closed on New Year's Day. We have updated our bank holiday opening hours. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We have moved to the building next to the bank. Our bank details are on the new website. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("If somebody tells you that our bank details have changed, call us. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("Do not send payments to the old account as our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
     [InlineData("New bank details: BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
     [InlineData("Bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
     [InlineData("There has been a change to our bank account. BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
@@ -274,6 +275,19 @@ public sealed class LureTests
     [InlineData("Tell us the code that you receive by text message.", ThreatVerdict.Unknown)]
     [InlineData("Bitte antworten Sie mit Ihrem Benutzernamen und Ihrem Passwort.", ThreatVerdict.Unknown)]
     [InlineData("Merci de nous envoyer votre mot de passe.", ThreatVerdict.Unknown)]
+    [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
+    [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
+    [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("Send your user name and password to helpdesk@mail-garden.example.", ThreatVerdict.Unknown)]
+    [InlineData("Responda con su nombre y su contrase\u00F1a.", ThreatVerdict.Unknown)]
+    [InlineData("Send us a message if you forgot your password. Give us a call if you have lost your PIN.", ThreatVerdict.Benign)]
+    [InlineData("We will send your password reset link to this address.", ThreatVerdict.Benign)]
+    [InlineData("We send your new password to this address.", ThreatVerdict.Benign)]
+    [InlineData("If anyone asks you to reply with your password, call us.", ThreatVerdict.Benign)]
+    [InlineData("Wir senden Ihnen Ihren Rabattcode per E-Mail. Schreiben Sie uns, wenn Sie Ihr Passwort vergessen haben.", ThreatVerdict.Benign)]
+    [InlineData("Nous vous envoyons votre mot de passe.", ThreatVerdict.Benign)]
+    [InlineData("Le enviamos su contrase\u00F1a.", ThreatVerdict.Benign)]
+    [InlineData("Le inviamo la sua password.", ThreatVerdict.Benign)]
     [InlineData("Can you send me the password for the file?", ThreatVerdict.Benign)]
     [InlineData("We will never ask you to send us your password.", ThreatVerdict.Benign)]
     [InlineData("Don't reply with your password.", ThreatVerdict.Benign)]
@@ -282,10 +296,12 @@ public sealed class LureTests
     [InlineData("Choose a new password in your account. Reply to this email if you have questions.", ThreatVerdict.Benign)]
     public void RequestForAPassword_IsNotCleared(string text, ThreatVerdict verdict) => Assert.Equal(verdict, Email(text).Verdict);
 
-    [Fact]
-    public void GiftCardsOnTwoLines_AreNoticed()
+    [Theory]
+    [InlineData("five")]
+    [InlineData("Steam")]
+    public void GiftCardsOnTwoLines_AreNoticed(string first)
     {
-        const string text = "I need you to buy\r\nfive gift cards for a client.\r\nSend me photos of the codes.";
+        var text = $"I need you to buy\r\n{first} gift cards for a client.\r\nSend me photos of the codes.";
 
         var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.ASCII.GetBytes($"From: dana.ceo@gmail.com\r\nTo: bo@contoso.com\r\nSubject: Client\r\n\r\n{text}\r\n"));
 

@@ -81,6 +81,7 @@ public sealed class ShownTextTests
     [InlineData("Open PowerShell as administrator.", "Paste the line that was copied.", "into the window for commands")]
     [InlineData("To keep your mailbox, reply to this message", "with your user name and password.", "to send a password or a code")]
     [InlineData("To install the tool, open a terminal", "and run: brew install garden", null)]
+    [InlineData("Copy and paste this link into your browser.", "Your flight leaves from Terminal 2.", null)]
     [InlineData("Paste the form into your report,", "and press Enter in the field.", null)]
     [InlineData("We will never send you new bank details by email.", "BSB 062-000, account number 1234 5678", null)]
     [InlineData("The new bank details are in the annex.", "Please ask us.", null)]
@@ -144,6 +145,7 @@ public sealed class ShownTextTests
     [Theory]
     [InlineData("tel:+18085550142")]
     [InlineData("tel:%2B18085550142")]
+    [InlineData("tel:+1 808 555 0142")]
     [InlineData("tel:+61255501234")]
     public void NumberInALinkOfADocument_IsFound(string target)
     {

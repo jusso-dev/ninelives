@@ -26,7 +26,7 @@ internal static partial class HtmlReader
         public PageStyles(string html)
         {
             var order = 0;
-            foreach (var (selector, declarations) in RulesOf(FrameStylesOf(html), withPhones: false))
+            foreach (var (selector, declarations) in RulesOf(FrameStylesOf(html), withOtherScreens: false))
             {
                 if (Shortened(declarations) is not { Length: > 0 } shortened)
                 {
