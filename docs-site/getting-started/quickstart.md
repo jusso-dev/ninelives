@@ -36,7 +36,7 @@ Once running:
 
 | | |
 | :--- | :--- |
-| **Server** | Linux with Docker and Compose, 4 CPU cores and 8 GB of memory. The containers may use up to 5 GB together, and building the image needs some, too. A small reported email takes about 15 KB with its entries in the ledger, so the database stays small. Plan 20 GB of disk for images, logs and the database, plus your backups. |
+| **Server** | Linux with **Docker Engine 28.0+** and **Docker Compose 2.33.1+** (required for network `gw_priority` isolation), 4 CPU cores and 8 GB of memory. The containers may use up to 5 GB together, and building the image needs some, too. A small reported email takes about 15 KB with its entries in the ledger, so the database stays small. Plan 20 GB of disk for images, logs and the database, plus your backups. |
 | **Processor** | x86-64, or Arm. Cyberbro, which asks the threat intelligence services, only exists for x86-64. On Arm, Docker Desktop emulates it. On a server, `docker run --privileged --rm tonistiigi/binfmt --install amd64` adds that. Without it, everything but the lookups works, and the log of `cyberbro` says `exec format error`. |
 | **Browsers for detonation** | A Kasm server on a host of its own, with *Firefox*, *Chromium* (or *Chrome*) and *Tor Browser* installed under **Workspaces**. For a trial, it can also run [on the same host](#kasm-on-the-same-host). Everything else works without it. A company needs a [paid licence](#what-it-costs). |
 | **Name** | A DNS name such as `soar.example.com` for the server, and a certificate for it. |
@@ -72,14 +72,14 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 1. **Download the release.** No Entire account is required; releases and container images are published on GitHub:
 
    ```bash
-   git clone --branch v1.1.2 --depth 1 https://github.com/jusso-dev/ninelives.git
+   git clone --branch v1.2.0 --depth 1 https://github.com/jusso-dev/ninelives.git
    cd ninelives
    ```
 
    Optionally verify the published container image before pulling it:
 
    ```bash
-   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.2 --repo jusso-dev/ninelives
+   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.0 --repo jusso-dev/ninelives
    ```
 
 2. **Settings.** Copy the template, and keep it readable for you alone:
@@ -92,7 +92,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    These are enough for the first start. Everything else in the template can wait:
 
    ```dotenv
-   NINELIVES_VERSION=1.1.2
+   NINELIVES_VERSION=1.2.0
    SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<the output of the command above>
    # The name of the server. The addresses for the sign-in follow from it.
    NINELIVES_DOMAIN=soar.example.com

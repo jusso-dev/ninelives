@@ -2,11 +2,19 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
-## Unreleased
+## 1.2.0 (2026-12-30)
+
+Minor release adding campaign queue grouping with shared handover notes and per-reporter replies, cross-case duplicate email removal protection, immediate chamber cutoff on **End Sessions**, Caddy `detonation_net` isolation, and automatic start-up Neko firewall verification.
+
+### Before you upgrade
+
+- **Docker Engine 28.0+ and Docker Compose 2.33.1+ are required.** `docker-compose.yml` uses `gw_priority` on Caddy's networks so published host traffic always enters via `frontend_net` while `detonation_net` is refused with `403`.
+- **Automatic start-up backfills:** On first start after upgrading from `v1.1.2` or earlier, NineLives automatically populates `campaignKey` (for open and closed reported-email cases, including manually-titled cases) and `case_removed_emails` (for cross-case duplicate removal protection) in bounded batches. No manual database migration is needed; [take a backup first](docs-site/getting-started/operations.md#backup).
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You **must** also redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure to receive the newest-unread report scheduling fix from `v1.1.2` (container upgrades do not update Logic App playbooks).
 
 ### Features
 
-- **Identical campaign reports grouped into a single queue row.** Active cases reported from the same email campaign (matching whole-email fingerprint, sender, `Reply-To`, authentication, matched rules, static verdict, and case-level verdict) now collapse into one queue row (`groupCampaigns=true`, on by default in the console with a **Group identical reports** toggle) showing **`N identical reports`** and an inline **Show N reports** expand view. Any report that differs in content, sender, rules, or verdict, any report where a user wrote a message, or any case opened/worked on individually stands out as its own row. Selecting a grouped row lets analysts hand over all identical reports together with one shared **Handover note** (`POST /api/v1/cases/assign` now accepts optional `comment`) — keeping them grouped for the next shift — or close them together while every reporter retains an individual reply draft and answer status (`GET /api/v1/cases/{caseId}/same-email/replies`). Existing open and closed reported-email cases are automatically backfilled with `campaignKey` in bounded batches at start-up.
+- **Identical campaign reports grouped into a single queue row.** Active cases reported from the same email campaign (matching whole-email fingerprint, sender, `Reply-To`, authentication, matched rules, static verdict, and case-level verdict) now collapse into one queue row (`groupCampaigns=true`, on by default in the console with a **Group identical reports** toggle) showing **`N identical reports`** and an inline **Show N reports** expand view. Any report that differs in content, sender, rules, or verdict, any report where a user wrote a message, or any case opened/worked on individually stands out as its own row. Selecting a grouped row lets analysts hand over all identical reports together with one shared **Handover note** (`POST /api/v1/cases/assign` now accepts optional `comment`, recorded as `Added a handover note` without backdating `FirstLookUtc`) — keeping them grouped for the next shift — or close them together (automatically chunked into 200-case batches with partial-failure reconciliation) while every reporter retains an individual reply draft and answer status (`GET /api/v1/cases/{caseId}/same-email/replies`). Existing open and closed reported-email cases are automatically backfilled with `campaignKey` in bounded batches at start-up.
 
 ### Security & Sandbox Hardening
 

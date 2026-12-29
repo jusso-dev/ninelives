@@ -3,7 +3,7 @@
 NineLives reads emails that attackers have written, opens their links, and may act in your tenant. So it treats everything that comes in as hostile, and expects that a chamber can be taken over by the page in it. This page says what can go wrong, what stops it, and what remains. [THREAT_MODEL.md](https://github.com/jusso-dev/ninelives/blob/main/docs/THREAT_MODEL.md) has every detail.
 
 ::: warning Nobody outside the project has reviewed this
-The project's own reviews have found 38 problems so far, listed as `TM-01` to `TM-38` with what was done and what remains. There was no review or penetration test by an outside party. Have one done before you rely on it for more than reported emails.
+The project's own reviews have found 41 problems so far, listed as `TM-01` to `TM-41` with what was done and what remains. There was no review or penetration test by an outside party. Have one done before you rely on it for more than reported emails.
 :::
 
 ## What is worth attacking
@@ -31,7 +31,7 @@ The project's own reviews have found 38 problems so far, listed as `TM-01` to `T
 | **replay a request of a playbook** | A signature counts once and for five minutes. API keys are compared without leaking them. | After a restart, a signed request can be repeated until its five minutes are over. An API key that got out works until you change it. |
 | **choose the address that the ledger names** | Only Caddy, and the proxy in `TRUSTED_PROXY`, are believed. | |
 | **change the ledger** | Each entry has the hash of the one before. NineLives checks new entries every five minutes, and all of them every 15. | Whoever can write to the database can compute a new chain. NineLives notices that at the next start, unless they have changed `audit.jsonl` in the same volume as well. Then only the [copy in Sentinel](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) shows that, and you have to make the alert. |
-| **bury a warning under thousands of reports** | Reports of the same email count as one in messages and on the overview. Colleagues who wrote something come first. | A queue that is too long for your team |
+| **bury a warning under thousands of reports** | Reports of the same email collapse into one row in the queue (**Group identical reports**), in Teams messages, and on the overview, while the reported-email playbook pulls both the oldest waiting and newest unread reports on each run. Colleagues who wrote something or received a differing email stand out as their own rows. | A queue that is too long for your team |
 | **get a harmless sender blocked, or real emails removed** | A person decides, with a reason. Your own domains and shared platforms are refused. The [block list for a firewall](/integrations/own-tools#a-list-for-the-firewall) takes no decision of a script. | A wrong decision, which can be taken back. Everybody with `cases:update` can put a site on the block list, so their accounts need a second factor. |
 
 ## Before you go live

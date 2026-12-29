@@ -23,7 +23,7 @@ const rows: PermissionRow[] = [
     permission: 'cases:read',
     category: 'Cases',
     description: 'Search and filter the case queue, open the Case Inspector, export reports/CSV/STIX, and view monthly Reports.',
-    endpoints: 'GET /api/v1/cases, /queue, /export.csv, /workload, /changes, /{id}, /{id}/related, /{id}/reply, /{id}/same-email, /{id}/indicators, /{id}/export/report, /{id}/export/stix, GET /api/v1/reports/period, GET /api/v1/block-list',
+    endpoints: 'GET /api/v1/cases, /queue, /export.csv, /workload, /changes, /{id}, /{id}/related, /{id}/reply, /{id}/same-email, /{id}/same-email/replies, /{id}/indicators, /{id}/export/report, /{id}/export/stix, GET /api/v1/reports/period, GET /api/v1/block-list',
     roles: ['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {

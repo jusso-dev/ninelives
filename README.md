@@ -54,7 +54,7 @@ One program with a SQLite database, Caddy in front, Cyberbro for threat intellig
 | **Links** | Opened from the server, with every redirect, the certificate and the page. Private addresses are refused. |
 | **Threat intelligence** | [Cyberbro](https://github.com/stanfrbd/cyberbro) asks VirusTotal, AbuseIPDB, ThreatFox, Google Safe Browsing and others, with your keys |
 | **Disposable browsers** | Firefox, Chromium or Tor Browser in Kasm, with a time limit, a quarantine, and a record of who has opened what |
-| **Teamwork** | A queue with owners, notes, conflicts that nobody overlooks, reports of the same email closed together, a drafted answer to whoever reported it, and figures for a month |
+| **Teamwork** | A queue with owners, grouped identical campaign reports, shared handover notes, conflicts that nobody overlooks, reports of the same email closed together with individual drafted answers per reporter, and figures for a month |
 | **Microsoft Sentinel** | Three playbooks for incidents, alerts and [emails that people report in Outlook](./docs-site/integrations/sentinel-soar.md). Comments, indicators and a copy of the ledger go back. |
 | **Microsoft Defender** | Who has met an indicator or got the same email, blocks on devices that Defender for Endpoint manages, and removing emails. [Each needs a permission of its own.](./docs-site/integrations/defender.md) |
 | **Microsoft Teams** | [A message](./docs-site/integrations/teams.md) about a dangerous case that nobody has yet |
@@ -111,7 +111,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 ```bash
 cp .env.example .env
-# 1. Pin NINELIVES_VERSION=1.1.2 and set SECURITY_SESSION_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
+# 1. Pin NINELIVES_VERSION=1.2.0 and set SECURITY_SESSION_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 # 2. Configure NINELIVES_DOMAIN, SAML2_* (Entra ID), SENTINEL_*, and the API of Kasm:
 #    KASM_ENABLED=true
 #    KASM_BASE_URL=https://kasm.example.com

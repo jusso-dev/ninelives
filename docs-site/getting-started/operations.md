@@ -257,14 +257,14 @@ Pulling a new NineLives image updates the server only. Whenever a release change
 - **Docker requirement:** `docker-compose.yml` uses `gw_priority` on Caddy's networks so published host traffic always enters via `frontend_net` while `detonation_net` is refused. This requires **Docker Engine 28.0+** and **Docker Compose 2.33.1+**.
 :::
 
-These steps upgrade from one published release to another, for example to `1.1.2`.
+These steps upgrade from one published release to another, for example to `1.2.0`.
 
 1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
-2. Check out the files of the release, `git fetch --tags && git checkout v1.1.2`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.1.2`. Avoid `latest` in production.
+2. Check out the files of the release, `git fetch --tags && git checkout v1.2.0`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.0`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
 ```bash
-gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.1.2 --repo jusso-dev/ninelives
+gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.0 --repo jusso-dev/ninelives
 docker compose pull ninelives-api
 docker compose up -d --no-build
 curl -fsS https://soar.example.com/healthz

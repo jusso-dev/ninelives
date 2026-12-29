@@ -70,9 +70,9 @@ All pictures show the console with made-up cases. Click one to enlarge it.
   />
   <ScreenshotFigure
     src="/screenshots/17-investigation-cases-queue.png"
-    alt="The queue of cases"
+    alt="Queue of open cases with grouped identical campaign reports, standout badges, and bulk handover controls"
     title="Cases"
-    caption="Unassigned cases first, those that are urgent on top."
+    caption="Unassigned cases with the highest risk first. Identical campaign reports collapse into one expandable row while differing emails and reporter messages stand out."
     :roles="['All Authenticated']"
   />
   <ScreenshotFigure

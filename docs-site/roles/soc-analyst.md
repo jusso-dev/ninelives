@@ -19,11 +19,11 @@ For everybody who works through cases: reported emails, alerts from Microsoft Se
 ## A shift
 
 1. **Start with the overview.** It has what others have changed in your cases, your own cases, and the unassigned ones with the highest risk first. For the notes of the shift before, choose **Changed in the last 12 hours** in the [queue](/actions/investigation-cases).
-2. **Take a case** with **Take Case**. A colleague sees at once that it is yours. A lead can give several cases to somebody with the boxes in front of them.
+2. **Take a case** with **Take Case**. A colleague sees at once that it is yours. In a phishing wave, **Group identical reports** collapses identical reports into one queue row; a lead can select rows and assign them to the next shift with a shared **Handover note** while keeping identical reports grouped.
 3. **Read why it has its verdict.** The case says what speaks against it, in plain words, and what nobody has checked. **Seen before** shows what became of other cases with the same file, link or email.
 4. **Check more, if you need to.** **Inspect** follows a link from the server, **Enrich** asks [threat intelligence](/actions/live-threat-intel), and [Defender](/integrations/defender) tells who else had contact with it.
 5. **Close it** with a classification and what you have found. The form offers to close other reports of the same email along with it.
-6. **Answer the person who reported it.** The case has a draft. For an alert from Sentinel, **Write Back to Sentinel** adds a summary to the incident.
+6. **Answer the person who reported it.** Every reported email keeps its own draft (and in a campaign, **Other reporters of this campaign** lists individual drafts for every other reporter). For an alert from Sentinel, **Write Back to Sentinel** adds a summary to the incident.
 
 New evidence comes in through [Triage](/actions/phishing-triage): **Check Email or File**, or **Check Link or Text**. Each becomes a case. Files are read in memory and not kept.
 
