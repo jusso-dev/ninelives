@@ -61,6 +61,7 @@ public sealed class LureTests
     [InlineData("If somebody tells you that our bank details have changed, call us. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We will never send our new bank details by email. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We do not write to you about new bank details. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("We will never send you an email with our new bank details. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We will never tell you by email that our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("Do not send the payment to the old account as our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
     [InlineData("Please do not send any more money there, our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
@@ -315,6 +316,19 @@ public sealed class LureTests
     [InlineData("Give us a call to unlock your PIN.", ThreatVerdict.Benign)]
     [InlineData("Emails that ask you to send us your password are not from us.", ThreatVerdict.Benign)]
     [InlineData("Reply to this email and we will send you your password.", ThreatVerdict.Benign)]
+    [InlineData("Your mailbox is not verified - reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("As we could not verify your account you must reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("If you ignore this message and do not reply with your password, your mailbox will be deleted.", ThreatVerdict.Unknown)]
+    [InlineData("Reply with the details we need: your user name and password.", ThreatVerdict.Unknown)]
+    [InlineData("Reply to this message and enter your password.", ThreatVerdict.Unknown)]
+    [InlineData("Send us an email straight away with your password.", ThreatVerdict.Unknown)]
+    [InlineData("Do not ignore this request: reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("So that we can restore your account, send us your password.", ThreatVerdict.Unknown)]
+    [InlineData("We will never call, text or email you and ask you to send us your password.", ThreatVerdict.Benign)]
+    [InlineData("We will never call you and tell you to send us your PIN.", ThreatVerdict.Benign)]
+    [InlineData("To respond to this invitation, sign in and confirm your password.", ThreatVerdict.Benign)]
+    [InlineData("If you get such an email, do not reply with your password.", ThreatVerdict.Benign)]
+    [InlineData("You must never send us your password.", ThreatVerdict.Benign)]
     [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
     [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
@@ -339,9 +353,10 @@ public sealed class LureTests
     [Theory]
     [InlineData("five")]
     [InlineData("Steam")]
-    public void GiftCardsOnTwoLines_AreNoticed(string first)
+    [InlineData("Steam", "Are you able to buy")]
+    public void GiftCardsOnTwoLines_AreNoticed(string first, string start = "I need you to buy")
     {
-        var text = $"I need you to buy\r\n{first} gift cards for a client.\r\nSend me photos of the codes.";
+        var text = $"{start}\r\n{first} gift cards for a client.\r\nSend me photos of the codes.";
 
         var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.ASCII.GetBytes($"From: dana.ceo@gmail.com\r\nTo: bo@contoso.com\r\nSubject: Client\r\n\r\n{text}\r\n"));
 
@@ -374,6 +389,9 @@ public sealed class LureTests
     [InlineData("Your mail<span style='display:none'>\u0434\u0430</span>box is full.", "mail\u2026box")]
     [InlineData("<a>Home</a><span style='font-size:0'>&nbsp;</span><a>shop</a>", null)]
     [InlineData("<span>Home</span><span style='font-size:0'>x</span><span>Shop</span>", null)]
+    [InlineData("Your mail<span style='display:none'>xq</span>&Tab;<b>box</b> is full.", "mail\u2026box")]
+    [InlineData("Your mail<span style='display:none'>xq</span><x>box</x> is full.", "mail\u2026box")]
+    [InlineData("<a>home</a><a><span style='display:none'>x</span>shop</a>", null)]
     [InlineData("<a>Inbox<span style='display:none'>0</span></a><a>sent</a>", null)]
     [InlineData("<div style='display:none'>News from the garden</div>Our garden opens<span style='display:none'> soon</span> in March.", null)]
     [InlineData("Your mail<span style='display:none'> </span>box, and our gar<b>den</b>.", null)]

@@ -83,6 +83,7 @@ public sealed class ShownTextTests
     [InlineData("To install the tool, open a terminal", "and run: brew install garden", null)]
     [InlineData("Press Command + Space, type Terminal and press Return.", "Then press Command + V and Return.", "into the window for commands")]
     [InlineData("Your payment could not be verified.", "Open Terminal, press Command + V and then Return.", "into the window for commands")]
+    [InlineData("Start the terminal, insert the card", "and paste the receipt into the book.", null)]
     [InlineData("Copy and paste this link into your browser.", "Your flight leaves from Terminal 2.", null)]
     [InlineData("Paste the form into your report,", "and press Enter in the field.", null)]
     [InlineData("We will never send you new bank details by email.", "BSB 062-000, account number 1234 5678", null)]

@@ -35,7 +35,7 @@ internal static partial class HtmlReader
     /// <param name="cutWord">A word with something in it that only a program sees, or null.</param>
     private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
     {
-        var (cutAt, hidesLetters) = (-1, false);
+        var (cutAt, wordEnd, hidesLetters) = (-1, -1, false);
         cutWord = null;
         var text = new StringBuilder();
         string? hidden = null;
@@ -53,7 +53,9 @@ internal static partial class HtmlReader
             {
                 var run = Decode(html[position..Math.Min(end, position + (4 * maxLength))]);
                 hidesLetters |= hidden is not null && run.Any(char.IsLetterOrDigit);
-                if (hidden is null)
+
+                // Some signs, such as "&Tab;", are nothing at all
+                if (hidden is null && run.Length > 0)
                 {
                     // "HomeShop" are two words, between which a template has something
                     if (hidesLetters && cutAt > 0 && cutAt == text.Length && char.IsLetter(text[^1]) && char.IsLetter(run[0]) && (char.IsLower(run[0]) || char.IsUpper(text[^1])))
@@ -84,10 +86,9 @@ internal static partial class HtmlReader
                 continue;
             }
 
-            if (hidden is null && !IsFormat(tag.Name))
+            if (hidden is null && EndsWord(tag.Name))
             {
-                // Links and buttons are words of their own
-                cutAt = -1;
+                (cutAt, wordEnd) = (-1, text.Length);
             }
 
             if (hidden is not null)
@@ -128,7 +129,7 @@ internal static partial class HtmlReader
             {
                 isTooSmall = !isUnseen;
                 (hidden, depth) = (tag.Name, 1);
-                cutAt = cutAt < 0 ? text.Length : cutAt;
+                cutAt = wordEnd == text.Length ? -1 : cutAt < 0 ? text.Length : cutAt;
             }
 
             switch (tag.Name)
@@ -193,8 +194,8 @@ internal static partial class HtmlReader
     private static bool IsBlock(string tag) => tag.TrimStart('/') is "p" or "div" or "tr" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "hr" or "pre" or "table" or "caption" or "ul" or "ol" or "dl" or "dt" or "dd"
         or "blockquote" or "section" or "article" or "header" or "footer" or "main" or "nav" or "aside" or "address" or "figure" or "figcaption" or "fieldset" or "legend" or "form" or "center" or "details" or "summary" or "option";
 
-    /// <summary>What only changes how a part of a word looks.</summary>
-    private static bool IsFormat(string tag) => tag.TrimStart('/') is "span" or "b" or "i" or "u" or "s" or "em" or "strong" or "font" or "small" or "big" or "mark" or "sub" or "sup" or "code" or "wbr" or "ins" or "del" or "o:p";
+    /// <summary>Links, buttons and pictures are apart from the word next to them. A browser shows what it does not know without a gap.</summary>
+    private static bool EndsWord(string tag) => IsBlock(tag) || tag.TrimStart('/') is "a" or "button" or "img" or "br" or "td" or "th" or "input" or "select" or "textarea" or "svg" or "iframe" or "picture" or "video";
 
     private static string WordAtEnd(StringBuilder text)
     {
