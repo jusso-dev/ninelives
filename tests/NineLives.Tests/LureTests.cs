@@ -59,6 +59,8 @@ public sealed class LureTests
     [InlineData("Our bank is closed on New Year's Day. We have updated our bank holiday opening hours. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("We have moved to the building next to the bank. Our bank details are on the new website. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("If somebody tells you that our bank details have changed, call us. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("We will never send our new bank details by email. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
+    [InlineData("We do not write to you about new bank details. BSB 062-000, account number 1234 5678", ThreatVerdict.Benign)]
     [InlineData("Do not send payments to the old account as our bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Suspicious)]
     [InlineData("New bank details: BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
     [InlineData("Bank details have changed. BSB 062-000, account number 1234 5678", ThreatVerdict.Unknown)]
@@ -254,6 +256,7 @@ public sealed class LureTests
     [InlineData("<style>@media (min-width:5000px){.r{display:none}} .never .r{display:none}</style><b class=r>If you did not authorize this, <a href='tel:+18085550142'>call us</a>.</b>")]
     [InlineData("<style>.x{font-size:0} .y{font-size:16px}</style><span class=x><b class=y>If you did not authorize this, <a href='tel:+18085550142'>call us</a>.</b></span>")]
     [InlineData("<STYLE type='text/css'><!-- .x{display:none!important} .x{display:inline} --></STYLE>If you did not author<span class=x style='display:block'>xq</span>ize this, call +1 (808) 555-0142.")]
+    [InlineData("<style>@media not all and (min-width:5000px){.x{display:none}}</style>If you did not author<span class=x>xq</span>ize this, call +1 (808) 555-0142.")]
     [InlineData("If you did not auth\u043Er\u0131ze this, call +1 (808) 555-0142.")]
     [InlineData("If you did not authorize this, <a href='tel:+61255501234'>call us</a>.")]
     [InlineData("If you did not authorize this, <a href='tel:%2B%31%38%30%38%35%35%35%30%31%34%32'>call us")]
@@ -275,6 +278,26 @@ public sealed class LureTests
     [InlineData("Tell us the code that you receive by text message.", ThreatVerdict.Unknown)]
     [InlineData("Bitte antworten Sie mit Ihrem Benutzernamen und Ihrem Passwort.", ThreatVerdict.Unknown)]
     [InlineData("Merci de nous envoyer votre mot de passe.", ThreatVerdict.Unknown)]
+    [InlineData("Send us the 6-digit verification code.", ThreatVerdict.Unknown)]
+    [InlineData("Reply with your full name, email address and password.", ThreatVerdict.Unknown)]
+    [InlineData("Reply to this email with the following information: your user name and password.", ThreatVerdict.Unknown)]
+    [InlineData("We could not verify your account details so please reply with your password.", ThreatVerdict.Unknown)]
+    [InlineData("We need you to send your password to this address.", ThreatVerdict.Unknown)]
+    [InlineData("I need you to send your password to me.", ThreatVerdict.Unknown)]
+    [InlineData("Veuillez envoyer votre mot de passe.", ThreatVerdict.Unknown)]
+    [InlineData("Veuillez r\u00E9pondre \u00E0 ce message avec votre mot de passe.", ThreatVerdict.Unknown)]
+    [InlineData("Debe enviar su contrase\u00F1a.", ThreatVerdict.Unknown)]
+    [InlineData("Responde con tu contrase\u00F1a.", ThreatVerdict.Unknown)]
+    [InlineData("Deve inviare la sua password.", ThreatVerdict.Unknown)]
+    [InlineData("Give me your PIN.", ThreatVerdict.Unknown)]
+    [InlineData("We will never, under any circumstances, ask you to send us your password.", ThreatVerdict.Benign)]
+    [InlineData("Please provide your confirmation code to help us find your booking.", ThreatVerdict.Benign)]
+    [InlineData("Please provide your confirmation code to the service desk on arrival.", ThreatVerdict.Benign)]
+    [InlineData("Please reply with your order number. Your password stays the same.", ThreatVerdict.Benign)]
+    [InlineData("You can change your password at any time. Send us your feedback.", ThreatVerdict.Benign)]
+    [InlineData("Antworten Sie nicht mit Ihrem Passwort.", ThreatVerdict.Benign)]
+    [InlineData("Nobody from our team will ask you to give them your PIN.", ThreatVerdict.Benign)]
+    [InlineData("Tell me how you reset your password.", ThreatVerdict.Benign)]
     [InlineData("We kindly ask you to reply with your user name and password.", ThreatVerdict.Unknown)]
     [InlineData("If you do not reply with your password within 24 hours, your mailbox will be closed.", ThreatVerdict.Unknown)]
     [InlineData("Do not lose your mailbox: reply with your password.", ThreatVerdict.Unknown)]
@@ -322,12 +345,30 @@ public sealed class LureTests
         TimeLimit.Check(elapsed, seconds: 15);
     }
 
-    /// <summary>What stands on lines of its own in a list is no request.</summary>
-    [Fact]
-    public void ListOfThingsForAParty_IsNoRequest()
+    /// <summary>Nobody writes like that for people, whatever it is for. Templates hide lines of their own, and whole cells.</summary>
+    [Theory]
+    [InlineData("Your mail<span style='display:none'>xq</span>box is full.", "mail\u2026box")]
+    [InlineData("Your mail<span style='font-size:0'>7<b>q</b></span>box is full.", "mail\u2026box")]
+    [InlineData("<div style='display:none'>News from the garden</div>Our garden opens<span style='display:none'> soon</span> in March.", null)]
+    [InlineData("Your mail<span style='display:none'> </span>box, and our gar<b>den</b>.", null)]
+    [InlineData("<table style='font-size:0'><tr><td style='font-size:14px'>One</td><td style='font-size:14px'>Two</td></tr></table>", null)]
+    [InlineData("<style>.long{display:none}</style>Open from Jan<span class=long>uary</span> to Dec<span class=long>ember</span>.", null)]
+    public void WordWithSomethingHiddenInIt_IsNotCleared(string text, string? word)
     {
-        const string text = "For the party we need\nballoons\nnapkins\ngift cards for the teachers\n\nPlease send me the photos from last year.";
+        var email = Email(text);
+        var page = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.html", Encoding.UTF8.GetBytes($"<html><body>{text}</body></html>"));
 
+        Assert.Equal(word is null ? (ThreatVerdict.Benign, ThreatVerdict.Benign) : (ThreatVerdict.Unknown, ThreatVerdict.Unknown), (email.Verdict, page.Verdict));
+        Assert.Equal(word is not null, email.Findings.Any(f => f.Contains($"inside of its words ('{word}')", StringComparison.Ordinal)));
+    }
+
+    /// <summary>What stands on lines of its own in a list is no request.</summary>
+    [Theory]
+    [InlineData("For the party we need\nballoons\nnapkins\ngift cards for the teachers\n\nPlease send me the photos from last year.")]
+    [InlineData("Things to buy:\nGift cards for the teachers\nNapkins\n\nPlease send me the photos from last year.")]
+    [InlineData("Things to buy\n\nGift cards for the teachers\nNapkins\n\nPlease send me the photos from last year.")]
+    public void ListOfThingsForAParty_IsNoRequest(string text)
+    {
         var result = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("a.eml", Encoding.ASCII.GetBytes($"From: tom@gmail.com\r\nTo: bo@contoso.com\r\nSubject: Party\r\n\r\n{text}\r\n"));
 
         Assert.Equal(ThreatVerdict.Benign, result.Verdict);

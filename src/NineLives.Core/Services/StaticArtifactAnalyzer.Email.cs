@@ -129,7 +129,15 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         // The texts of the links are behind the others there, and here, they are where they stand
-        string[]? inOrder = email.Html.Length > 0 ? [.. new[] { false, true }.Select(withStyles => $"{email.Subject}\n{steps.Run(() => HtmlReader.ReadShown(email.Html, Lures.MaxText, withNumbers: true, withStyles), string.Empty)}").Distinct(StringComparer.Ordinal)] : null;
+        string? cutWord = null;
+        string ReadInOrder(bool withStyles)
+        {
+            var text = HtmlReader.ReadShown(email.Html, Lures.MaxText, withNumbers: true, withStyles, out var cut);
+            cutWord ??= cut;
+            return $"{email.Subject}\n{text}";
+        }
+
+        string[]? inOrder = email.Html.Length > 0 ? [.. new[] { false, true }.Select(withStyles => steps.Run(() => ReadInOrder(withStyles), string.Empty)).Distinct(StringComparer.Ordinal)] : null;
         matches.AddRange(steps.Run(() => Lures.InEmail($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", links.Select(l => l.Target), DomainOf(sender.Address), isFromUs || saysItIsFromUs, inOrder).ToList(), []));
         if (!isFromUs && !saysItIsFromUs && steps.Run(() => Lures.DescribeCall($"{email.Subject}\n{shown.AsSpan(0, Math.Min(shown.Length, Lures.MaxText))}", DomainOf(sender.Address), inOrder), null) is { } call)
         {
@@ -158,6 +166,11 @@ public sealed partial class StaticArtifactAnalyzer
         if (!isFromUs && matches.TrueForAll(m => m.RuleId != "NL-MAIL-014") && steps.Run(() => Lures.NamesNewBankAccount(words, inOrder), true))
         {
             findings.Add($"The email has a bank account in it and says that one is new or has changed, so a fraud {AnalysisGap.Marker}. Call the sender under a number that you already have.");
+        }
+
+        if (!isFromUs && cutWord is not null)
+        {
+            findings.Add($"The email hides something inside of its words ('{ArchiveInspector.Printable(cutWord)}'), which a filter reads and a person does not, so what it wants {AnalysisGap.Marker}.");
         }
 
         if (!isFromUs && steps.Run(() => Lures.AsksForSecret(words, inOrder), true))

@@ -80,12 +80,12 @@ internal static partial class Lures
     /// <summary>Each line together with the next one, when a sentence can go on there.</summary>
     private static string InPairs(string text)
     {
-        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var lines = text.Split('\n', StringSplitOptions.TrimEntries);
         return string.Join('\n', lines.Select((line, i) => i + 1 < lines.Length && lines[i + 1].Length > 0 && (char.IsLower(lines[i + 1][0]) || char.IsDigit(lines[i + 1][0]) || GoesOn().IsMatch(line)) ? $"{line} {lines[i + 1]}" : line));
     }
 
     /// <summary>Nobody ends a line of a list with one of these.</summary>
-    [GeneratedRegex(@"\b(?:buy|purchase|some|the|a|an|of|for|our|my|your|new|and|or)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?:to|please|you|I|we|and) (?:buy|purchase|get)|some|the|a|an|of|for|our|my|your|and|or)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GoesOn();
 
     /// <summary>With ordinary letters for those that look like them.</summary>
@@ -169,7 +169,7 @@ internal static partial class Lures
             yield return ("command", $"The file asks its reader to paste something into the window for commands, as attackers do, so something harmful {AnalysisGap.Marker}. Nobody should do that before it is clear what it is.");
         }
 
-        if (readings.Exists(AsksForSecret))
+        if (readings.Exists(SecretRequest.IsIn))
         {
             yield return ("secret", $"The file asks its reader to send a password or a code, which nobody else needs, so the theft of an account {AnalysisGap.Marker}.");
         }
@@ -182,63 +182,25 @@ internal static partial class Lures
     }
 
     /// <summary>Whether the text wants to have the reader's own password, or a code that only they get.</summary>
-    public static bool AsksForSecret(string text, IReadOnlyCollection<string>? seen) => ReadingsOf(text, seen).Exists(AsksForSecret);
-
-    private static bool AsksForSecret(string text)
-    {
-        const int most = 200;
-        return SecretRequest().Matches(text).Take(most).Any(request => !IsWarning(text, request.Index));
-    }
-
-    /// <summary>
-    /// Whether what stands in front of a request in the same part of the sentence turns it around: "we will never ask you to", or
-    /// "whoever asks you to". In "if you do not reply with", the request stays one.
-    /// </summary>
-    private static bool IsWarning(string text, int at)
-    {
-        const int near = 100;
-        var start = Math.Max(0, at - near);
-        var before = text[start..at];
-        before = before[(before.AsSpan().LastIndexOfAny(".!?,;:\n") + 1)..];
-        return OthersAsk().IsMatch(before) || (Negation().Match(before) is { Success: true } negation && !Condition().IsMatch(before[..negation.Index]));
-    }
-
-    [GeneratedRegex(@"\b(?:never|not|nobody|no one|cannot|nor|nie|niemals|nicht|jamais|nunca|mai)\b|n['\u2019]t\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Negation();
-
-    [GeneratedRegex(@"\b(?:if|unless|when|in case|wenn|falls|si|se)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Condition();
-
-    [GeneratedRegex(@"\b(?:any(?:one|body)|some(?:one|body)|people|callers?|e?-?mails?|messages?|who|whoever|that|which|scammers?|fraudsters?|criminals?)\b.{0,30}\b(?:asks?|asking|wants?|tells?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex OthersAsk();
-
-    private const string Secret = @"(?:your (?:[\w\-]+ ){0,3}?(?:password|passcode|passphrase|pin(?: code)?)\b(?! (?:reset|link|manager|policy|hint|change|expir))|(?:user ?name|login|e-?mail(?: address)?)(?: and|,| &| /) (?:the |your )?password\b|" +
-        @"(?:the |your |that |this )?(?:(?:verification|security|confirmation|one[- ]time|login|sign-in|authentication|(?:six|6|four|4|eight|8)[- ]digit) (?:pass)?|pass)code\b|the code (?:that |which )?(?:you (?:will |have |just )?(?:get|got|receive|received)|(?:is|was|will be) (?:being )?(?:sent|texted) to you)\b)";
-
-    /// <summary>These can stand between a verb and what is to be sent. Others can turn it into "send us a message if you forgot".</summary>
-    private const string Between = @"(?:,? (?:please|the|your|a|an|both|all|back|over|also|now|with|by|via|in|to|this|reply|e-?mail|message|photo|picture|screenshot|copy|of|account|current|full|user ?name|login|name|and|details|number|date|birth|phone|address)){0,8}? ";
-
-    [GeneratedRegex(@"\b(?:(?:reply|respond|answer|write back)\b[^.!?,;\n]{0,40}? (?:with|including|stating|and (?:confirm|provide|send|give))" + Between + Secret + "|" +
-        @"(?:send|give|tell|text|forward|e-?mail) (?:us|me|back)" + Between + Secret + "|" +
-        @"(?=send|forward|e-?mail|submit|provide)(?<!\b(?:we|I)\b[^.!?,;\n]{0,20})(?:send|forward|e-?mail|submit|provide)" + Between + Secret + @"[^.!?\n]{0,30} to (?:us|me|this (?:address|number|e-?mail)|(?:the |our )?(?:IT|help|support|service|admin|security)\b|[\w.+\-]{1,60}@)|" +
-        @"(?:antworten|schicken|senden|teilen|mailen|nennen|geben) Sie\b[^.!?,;\n]{0,60}\bIhr\w{0,2} [^.!?,;\n]{0,40}?(?:Passwort|Kennwort|PIN|TAN|(?:Sicherheits|Best\u00E4tigungs|Anmelde|Zugangs|SMS-?)code)\b|" +
-        @"(?:(?:r\u00E9pondez|envoyez|communiquez)\b|nous (?:envoyer|communiquer|transmettre)\b)[^.!?,;\n]{0,40}\bvo(?:tre|s)\b[^.!?,;\n]{0,30}\bmots? de passe\b|" +
-        @"(?:responda|env[i\u00ED]e(?:nos|me)?|ind[i\u00ED]que(?:nos|me)?)\b[^.!?,;\n]{0,40}\b(?:su|tu)\b[^.!?,;\n]{0,20}\bcontrase\u00F1a\b|(?:risponda|rispondi|invii|inviaci|comunichi)\b[^.!?,;\n]{0,40}\b(?:sua|tua)\b[^.!?,;\n]{0,15}\bpassword\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex SecretRequest();
+    public static bool AsksForSecret(string text, IReadOnlyCollection<string>? seen) => ReadingsOf(text, seen).Exists(SecretRequest.IsIn);
 
     /// <summary>Attackers have their command on the clipboard already, or next to these words. Manuals say what to type.</summary>
     private static bool AsksToPasteACommand(string text)
     {
         const int near = 250;
         const int most = 200;
-        return PasteRequest().Matches(text).Take(most).Any(paste => CommandWindow().IsMatch(text[Math.Max(0, paste.Index - near)..Math.Min(text.Length, paste.Index + near)]));
+        return PasteRequest().Matches(text).Take(most).Select(paste => text[Math.Max(0, paste.Index - near)..Math.Min(text.Length, paste.Index + near)])
+            .Any(around => CommandWindow().Match(around) is { Success: true } window && !(window.Value.Equals("terminal", StringComparison.OrdinalIgnoreCase) && OtherTerminal().IsMatch(around)));
     }
 
     [GeneratedRegex(@"(?<![\w\-])(?:paste|(?:Ctrl|Strg|Cmd|Command|\u2318)(?: key)?\s?(?:\+|and|und)?\s?V\b|(?:f\u00FCgen|einf\u00FCgen|collez|coller|pegue|pegar|incolla(?:re)?|plak(?:ken)?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasteRequest();
 
-    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)\b[^.\n]{0,40}\bR\b|\b(?:touche|tecla|tasto) Windows\b|\b(?:open|start|launch|into|in|to|run)\s(?:the\s|your\s|a\s)?(?:new\s|macOS\s)?Terminal\b(?!\s(?:\d|[A-Z]\b))|\bTerminal\s(?:app|window|\u00F6ffnen)\b|\b(?:PowerShell|command prompt|run (?:box|dialog|window)|Eingabeaufforderung|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bWin(?:dows)?(?:[- ](?:logo[- ]?)?(?:key|taste|toets))?\s?\+\s?[RX]\b(?!&)|\bWin(?:dows)?[- ](?:logo[- ]?)?(?:key|taste|toets)\b[^.\n]{0,40}\bR\b|\b(?:touche|tecla|tasto) Windows\b|\bTerminal\b(?!\s(?:\d|[A-Z]\b))|\b(?:PowerShell|command prompt|run (?:box|dialog|window)|Eingabeaufforderung|invite de commandes|s\u00EDmbolo del sistema|prompt dei comandi|opdrachtprompt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CommandWindow();
+
+    [GeneratedRegex(@"\b(?:flight|airport|gate|boarding|departures?|arrivals?|ferry|bus|train|cruise|parking|payment|card|checkout|Flug\w{0,10}|Abflug|Gep\u00E4ck)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OtherTerminal();
 
     /// <summary>A contract has both on some of its pages, so in a long text, they have to be near each other.</summary>
     private static bool HasNewBankAccount(string text)
@@ -362,7 +324,7 @@ internal static partial class Lures
     private static partial Regex CodesOfCards();
 
     /// <summary>The sender's own account. Banks and shops write about the one of the reader.</summary>
-    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call) (?:you|any(?:one|body)|customers|clients|suppliers)\b[^.!?,;\n]{0,40})(?:\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance) (?:accounts?|details?|information|instructions?)\b|\b(?:note|use|find) the (?:new|changed|updated|revised) bank(?:ing)? (?:accounts?|details?)\b|" +
+    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call|write|announce|share)\b(?! (?:any )?(?:more |further |future )?(?:payments?|money|funds|transfers?)\b)[^.!?,;\n]{0,40})(?:\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance) (?:accounts?|details?|information|instructions?)\b|\b(?:note|use|find) the (?:new|changed|updated|revised) bank(?:ing)? (?:accounts?|details?)\b|" +
         @"\b(?:(?:our|my) (?:bank(?:ing)?|payment|wire|remittance) (?:accounts?|details?|information|instructions?)|the bank(?:ing)? (?:accounts?|details?))\b[^.!?\n]{0,20}\b(?:(?:is|are) (?:not the same|no longer (?:valid|active|correct|in use))|(?:has|have|is|are)\b(?!\s{1,3}(?:not|never|(?:always |still )?(?:the same|unchanged)|on|in|at|below|above|attached|available)\b)[^.!?\n]{0,20}\b(?:changed|updated|new|different))\b|\bwe have a new bank(?:ing)? account\b|" +
         @"\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:(?:changed|updated|switched) (?:our |my |the |to (?:a (?:new|different)|another) )?bank(?:s|ing)?\b(?! holiday| opening)|moved (?:our (?:bank )?account|to (?:a (?:new|different)|another) bank)\b)|\b(?:use|pay (?:in)?to|transfer to) (?:the|our|this|my) (?:new|updated|following new) (?:bank )?(?:account|details)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewBankDetails();
@@ -374,7 +336,7 @@ internal static partial class Lures
     /// <summary>In other words than those of the rule, also in other languages. Banks write about the new account of the reader.</summary>
     public static bool NamesNewBankAccount(string text, IReadOnlyCollection<string>? seen) => ReadingsOf(text, seen).Exists(reading => NamesBankAccount(reading) && OtherBankAccount().IsMatch(reading));
 
-    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call) (?:you|any(?:one|body)|customers|clients|suppliers)\b[^.!?,;\n]{0,40})(?:(?<!\byour )\b(?:new|changed|updated) bank(?:ing)? (?:details|account number)\b|\bbank(?:ing)? details have changed\b|\bchange (?:to|of|in) our bank\b|\bfuture payments? to this account\b|\b(?:our|my) (?:new|changed|updated|different) (?:account (?:number|details)|iban)\b|\b(?:our|my) (?:bank(?:ing)? (?:accounts?|details?|data|information)|account (?:number|details)|iban)\b[^.!?\n]{0,20}\b(?:has|have|is|are)\s{1,3}(?:now |been |recently ){0,2}(?:changed|new|updated|different|no longer)\b|\bbank with (?:another|a new|a different)\b)|" +
+    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call|write|announce|share)\b(?! (?:any )?(?:more |further |future )?(?:payments?|money|funds|transfers?)\b)[^.!?,;\n]{0,40})(?:(?<!\byour )\b(?:new|changed|updated) bank(?:ing)? (?:details|account number)\b|\bbank(?:ing)? details have changed\b|\bchange (?:to|of|in) our bank\b|\bfuture payments? to this account\b|\b(?:our|my) (?:new|changed|updated|different) (?:account (?:number|details)|iban)\b|\b(?:our|my) (?:bank(?:ing)? (?:accounts?|details?|data|information)|account (?:number|details)|iban)\b[^.!?\n]{0,20}\b(?:has|have|is|are)\s{1,3}(?:now |been |recently ){0,2}(?:changed|new|updated|different|no longer)\b|\bbank with (?:another|a new|a different)\b)|" +
         @"\b(?:pay|transfer|remit)\b[^.!?\n]{0,80}\b(?:from now on|in future|going forward|with immediate effect|effective immediately)\b|\b(?:from now on|effective immediately|with immediate effect)\b[^.!?\n]{0,40}\b(?:pay|transfer|remit)\b|" +
         @"\b(?:neue|ge\u00E4nderte)n? (?:Bankverbindung|Kontoverbindung|Kontonummer|Bankdaten|Kontodaten|IBAN)\b|\bwir haben ein neues Konto\b|\b(?:\u00FCberweisen|zahlen)\b[^.!?\n]{0,30}\b(?:ab sofort|k\u00FCnftig)\b|\b(?:die|unser(?:e|er|es)?) (?:neues Konto|(?:Bankverbindung|Kontoverbindung|Kontonummer|Bankdaten|Kontodaten|IBAN|Konto)\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:ge\u00E4ndert|neu|anders)\b)|" +
         @"\bnouve(?:lles|au|l) (?:coordonn\u00E9es bancaires|RIB|IBAN|compte bancaire)\b|\bnos coordonn\u00E9es bancaires\b(?![^.!?\n]{0,25}\b(?:not|never|nicht|pas|no(?! longer)|non|niet|the same|unchanged|unver\u00E4ndert)\b)[^.!?\n]{0,40}\b(?:chang|modifi)|" +

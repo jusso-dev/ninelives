@@ -1,0 +1,105 @@
+using System.Text.RegularExpressions;
+
+namespace NineLives.Core.Services;
+
+/// <summary>
+/// Finds a sentence that wants to have the reader's own password, or a code that only they get. Help texts, warnings and emails
+/// that bring a password have the same words, so it goes by what is sent, who sends it and to whom.
+/// </summary>
+internal static partial class SecretRequest
+{
+    private const int MaxSecrets = 300;
+
+    /// <param name="text">As a person reads it, with whole sentences on one line.</param>
+    public static bool IsIn(string text)
+    {
+        var left = MaxSecrets;
+        foreach (var secret in Secret().EnumerateMatches(text))
+        {
+            const int most = 300;
+            if (--left < 0)
+            {
+                break;
+            }
+
+            var start = Math.Max(0, secret.Index - most);
+            start += text.AsSpan(start, secret.Index - start).LastIndexOfAny(".!?\n") + 1;
+            var end = Math.Min(text.Length, secret.Index + secret.Length + 60);
+            if (IsWanted(text[start..secret.Index], text.Substring(secret.Index, secret.Length), text[(secret.Index + secret.Length)..end]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsWanted(string before, string secret, string behind)
+    {
+        // The verb next to it is the one that counts
+        if (Verb().Matches(before).LastOrDefault() is not { } verb || (IsOwnCode().IsMatch(secret) ? behind.Length > 0 && Booking().IsMatch(behind) : !IsOfReader().IsMatch(before[verb.Index..])))
+        {
+            return false;
+        }
+
+        var (subject, between) = (before[..verb.Index], before[(verb.Index + verb.Length)..]);
+        if (AboutSomethingElse().IsMatch(between) || SenderDoesIt().IsMatch(subject) || IsWarning(subject))
+        {
+            return false;
+        }
+
+        return verb.Groups["answer"].Success ? With().IsMatch(between)
+            : verb.Groups["other"].Success || ToSender().IsMatch(between) || (!IsOwnCode().IsMatch(secret) && Recipient().IsMatch(behind));
+    }
+
+    /// <summary>
+    /// "We will never ask you to", "do not", "whoever asks you to". In "if you do not reply with", the request stays one, and what
+    /// else was not done does not matter.
+    /// </summary>
+    private static bool IsWarning(string subject) =>
+        NeverAsks().IsMatch(subject) || OthersAsk().IsMatch(subject) || (DirectlyNot().Match(subject) is { Success: true } not && !Condition().IsMatch(subject[..not.Index]));
+
+    [GeneratedRegex(@"\b(?:passwords?|passcode|passphrase|pin(?: code)?|(?:(?:verification|security|confirmation|one[- ]time|login|sign-in|authentication|(?:six|6|four|4|eight|8)[- ]digit) (?:pass)?)code|code (?:that |which )?(?:you (?:will |have |just )?(?:get|got|receive|received)|(?:is|was|will be) (?:being )?(?:sent|texted) to you)|Passwort|Kennwort|TAN|(?:Sicherheits|Best\u00E4tigungs|Anmelde|Zugangs|SMS-?)code|mots? de passe|contrase\u00F1a)\b(?! (?:reset|link|manager|policy|hint|change|expir))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Secret();
+
+    [GeneratedRegex("code", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IsOwnCode();
+
+    [GeneratedRegex(@"\b(?:your|you|user ?name|login|e-?mail address|Ihr\w{0,2}|dein\w{0,2}|vo(?:tre|s)|ton|tes|sus?|tus?|sua|tua)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IsOfReader();
+
+    /// <summary>Those that end up as "answer" need a "with", and "send" somebody who gets it.</summary>
+    [GeneratedRegex(@"\b(?:(?<answer>reply|respond|answer|write back|antworten Sie|antworte|r\u00E9pond(?:re|ez|s)|respond(?:a|e|er)|rispond(?:a|i|ere))|(?<other>(?:schicken|senden|teilen|mailen|nennen|geben) Sie|(?:schick|sende|nenn|gib) (?:mir|uns)|envoyer|envoyez|envoie|communique[rz]|transmett(?:re|ez)|env[i\u00ED](?:ar|e|a)(?:nos|me)?|invi(?:are|i|aci|ami|ateci))|(?<send>send|give|tell|forward|submit|provide|confirm|(?<!\b(?:this|the|an?|by|via|your|our|my) )(?:text(?! message)|e-?mail(?! address))))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Verb();
+
+    [GeneratedRegex(@"\b(?:if|when|whenever|whether|about|because|so that|how|where|forgot\w{0,3}|lost|reset\w{0,4}|chang\w{1,3}|never|not|wenn|falls|weil|nicht|nie|si vous|quand|jamais|cuando|nunca|quando|mai)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AboutSomethingElse();
+
+    [GeneratedRegex(@"\b(?:with|including|stating|following|and|mit|avec|con)\b|:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex With();
+
+    [GeneratedRegex(@"^ (?:it |them )?(?:back )?(?:to )?(?:us|me|back)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ToSender();
+
+    [GeneratedRegex(@"^[^.!?\n]{0,30}? (?:to|at) (?:us\b|me\b|this (?:address|number|e-?mail)\b|(?:the |our )?(?:IT|help ?desk|help team|support team|service desk|admin\w{0,10}|security team|webmaster)\b|[\w.+\-]{1,60}@)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Recipient();
+
+    /// <summary>A code can also be the one of a room, a ticket or a discount.</summary>
+    [GeneratedRegex(@"^[^.!?\n]{0,30}\b(?:booking|reservation|order|ticket|check[- ]in|arrival|delivery)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Booking();
+
+    [GeneratedRegex(@"\b(?:we|I)(?:['\u2019]ll| (?:will|can|could|would|shall|may|have|also|then|now|just|never|not|do)){0,3} $", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SenderDoesIt();
+
+    [GeneratedRegex(@"(?:\b(?:never|not|nobody|no one|nie|niemals|nicht|jamais|nunca|mai)\b|n['\u2019]t\b).*\b(?:ask|asks|request|require|want|tell|bitten|fragen|auffordern|demand\w{0,5}|ped\w{1,4}|chied\w{1,4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NeverAsks();
+
+    [GeneratedRegex(@"\b(?:any(?:one|body)|some(?:one|body)|people|callers?|e?-?mails?|messages?|who|whoever|that|which|scammers?|fraudsters?|criminals?)\b.{0,30}\b(?:asks?|asking|wants?|tells?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OthersAsk();
+
+    [GeneratedRegex(@"(?:\b(?:never|not|cannot|nie|niemals|jamais|nunca|non|no|ne)|n['\u2019]t) (?:\w{1,10} )?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DirectlyNot();
+
+    [GeneratedRegex(@"\b(?:if|unless|when|in case|wenn|falls|si|se)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Condition();
+}

@@ -81,6 +81,7 @@ public sealed class ShownTextTests
     [InlineData("Open PowerShell as administrator.", "Paste the line that was copied.", "into the window for commands")]
     [InlineData("To keep your mailbox, reply to this message", "with your user name and password.", "to send a password or a code")]
     [InlineData("To install the tool, open a terminal", "and run: brew install garden", null)]
+    [InlineData("Press Command + Space, type Terminal and press Return.", "Then press Command + V and Return.", "into the window for commands")]
     [InlineData("Copy and paste this link into your browser.", "Your flight leaves from Terminal 2.", null)]
     [InlineData("Paste the form into your report,", "and press Enter in the field.", null)]
     [InlineData("We will never send you new bank details by email.", "BSB 062-000, account number 1234 5678", null)]

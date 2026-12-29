@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -14,8 +15,14 @@ internal static partial class HtmlReader
     /// </summary>
     /// <param name="withNumbers">Whether to put the telephone number that a link dials behind its text, which need not name it.</param>
     /// <param name="withStyles">Whether to leave out what the styles of the page hide, too. Some of it can be there on another screen.</param>
-    public static string ReadShown(string html, int maxLength, bool withNumbers = false, bool withStyles = false)
+    public static string ReadShown(string html, int maxLength, bool withNumbers = false, bool withStyles = false) => ReadShown(html, maxLength, withNumbers, withStyles, out _);
+
+    /// <param name="cutWord">A word with something in it that only a program sees, or null.</param>
+    public static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
     {
+        const int nearby = 20;
+        var (cutAt, hidesLetters) = (-1, false);
+        cutWord = null;
         var text = new StringBuilder();
         string? hidden = null;
         string? number = null;
@@ -28,8 +35,16 @@ internal static partial class HtmlReader
         {
             var start = html.IndexOf('<', position);
             var end = start < 0 ? html.Length : start;
+            hidesLetters |= hidden is not null && html.AsSpan(position, end - position).ContainsAnyInRange('0', 'z');
             if (end > position && hidden is null)
             {
+                if (hidesLetters && cutAt > 0 && cutAt == text.Length && char.IsLetter(text[^1]) && char.IsLetter(html[position]))
+                {
+                    var rest = html.AsSpan(position, Math.Min(nearby, end - position));
+                    cutWord ??= $"{WordAtEnd(text)}\u2026{(rest.IndexOfAnyExcept(Letters) is var stop and >= 0 ? rest[..stop] : rest)}";
+                }
+
+                (cutAt, hidesLetters) = (-1, false);
                 AddRun(Decode(html[position..Math.Min(end, position + (4 * maxLength))]));
             }
 
@@ -89,6 +104,7 @@ internal static partial class HtmlReader
             {
                 isTooSmall = !isUnseen;
                 (hidden, depth) = (tag.Name, 1);
+                cutAt = cutAt < 0 ? text.Length : cutAt;
             }
 
             switch (tag.Name)
@@ -152,6 +168,15 @@ internal static partial class HtmlReader
     /// <summary>What begins and ends on a line of its own, whether it begins or ends here.</summary>
     private static bool IsBlock(string tag) => tag.TrimStart('/') is "p" or "div" or "tr" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "hr" or "pre" or "table" or "caption" or "ul" or "ol" or "dl" or "dt" or "dd"
         or "blockquote" or "section" or "article" or "header" or "footer" or "main" or "nav" or "aside" or "address" or "figure" or "figcaption" or "fieldset" or "legend" or "form" or "center" or "details" or "summary" or "option";
+
+    private static readonly SearchValues<char> Letters = SearchValues.Create([.. Enumerable.Range(0, 0x250).Select(value => (char)value).Where(char.IsLetter)]);
+
+    private static string WordAtEnd(StringBuilder text)
+    {
+        const int most = 20;
+        var end = text.ToString(Math.Max(0, text.Length - most), Math.Min(most, text.Length));
+        return end[(end.AsSpan().LastIndexOfAnyExcept(Letters) + 1)..];
+    }
 
     private static double? FontSize(string style) => NumberOf(LastValueOf(style, "font-size"));
 

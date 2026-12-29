@@ -408,7 +408,7 @@ internal static partial class HtmlReader
                     continue;
                 }
 
-                open.Push((piece, new StringBuilder(), (open.Count == 0 || open.Peek().IsSeen) && !ForPrinters().IsMatch(piece) && (withOtherScreens || !ForOtherScreens().IsMatch(piece))));
+                open.Push((piece, new StringBuilder(), (open.Count == 0 || open.Peek().IsSeen) && !ForPrinters().IsMatch(piece) && (withOtherScreens || !IsForOtherScreen(piece))));
             }
             else if (tooDeep > 0)
             {
@@ -434,6 +434,9 @@ internal static partial class HtmlReader
 
         return rules;
     }
+
+    /// <summary>With "not" or for one of several screens, a rule can count on this one as well.</summary>
+    private static bool IsForOtherScreen(string selector) => ForOtherScreens().IsMatch(selector) && !selector.Contains(',') && !selector.Contains("not ", StringComparison.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"\bmax-(?:device-)?width\s{0,5}:\s{0,5}\d{1,3}(?!\d)|\bmin-(?:device-)?width\s{0,5}:\s{0,5}(?:[2-9]\d{3}|\d{5})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ForOtherScreens();
