@@ -224,6 +224,12 @@ public interface ISessionRevocationStore
 
     /// <summary>The sessions that came from a sign-in at the identity provider and can still be used.</summary>
     Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default);
+
+    /// <summary>Records when an administrator ended all sessions of a person, so chamber access tokens issued before then are rejected too.</summary>
+    Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default);
+
+    /// <summary>When an administrator last ended all sessions of this person, or null if never.</summary>
+    DateTimeOffset? GetSessionsEndedBefore(string person);
 }
 
 public interface INekoChamberOrchestrator
@@ -245,6 +251,13 @@ public interface INekoChamberOrchestrator
     Task<DetonationChamber?> ExtendChamberAsync(string chamberId, int minutes, AuditActor actor, CancellationToken ct = default);
 
     Task<DetonationChamber?> BurnChamberAsync(
+        string chamberId,
+        string reason,
+        AuditActor actor,
+        CancellationToken ct = default);
+
+    /// <summary>Burns the chamber only if it is still <see cref="ChamberStatus.Running"/> or <see cref="ChamberStatus.Provisioning"/> under lock, leaving quarantined chambers untouched.</summary>
+    Task<DetonationChamber?> BurnActiveChamberAsync(
         string chamberId,
         string reason,
         AuditActor actor,
@@ -470,6 +483,7 @@ public interface ISessionTokenService
     AuthenticatedPrincipal? ValidateSessionToken(string token);
     string IssueChamberAccessToken(string chamberId, string subject, DateTimeOffset expiresAtUtc);
     bool ValidateChamberAccessToken(string token, string expectedChamberId, out string? subject);
+    bool ValidateChamberAccessToken(string token, string expectedChamberId, out string? subject, out DateTimeOffset? issuedAtUtc);
 }
 
 public interface ISentinelHmacValidator

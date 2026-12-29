@@ -1684,7 +1684,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(card.getByTestId('seen-before')).toHaveText('The same file is in another case: Suspicious file: invoice.html');
   });
 
-  test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }) => {
+  test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }, testInfo) => {
     // It checks every workspace twice, and waits for a warning. A busy machine needs more than a minute for that.
     test.slow();
     await loginViaSamlPost(page, E2E_BASE_URL, {
@@ -1719,7 +1719,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       });
       expect(faint, `too little contrast in the dark in ${view}`).toEqual([]);
     };
-    const title = 'Case for the keyboard';
+    const suffix = testInfo.retry ? ` ${testInfo.retry}` : '';
+    const title = `Case for the keyboard${suffix}`;
     await audit('the overview');
     await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', title);
@@ -1878,7 +1879,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.selectOption('#caseStatusFilter', 'Closed');
     await expect(inspect).toHaveCount(0);
     await page.keyboard.press('ControlOrMeta+k');
-    await input.fill('for the keyboard');
+    await input.fill(`for the keyboard${suffix}`);
     await page.keyboard.press('Enter');
     await expect(inspect).toBeVisible();
     await expect(page.locator('#caseFilter')).toBeFocused();
@@ -1897,6 +1898,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await inspect.click();
     await expect(drawer).toBeVisible();
     await expect(announcer).toContainText(`${launched.chamberId} ends at`, { timeout: 45_000 });
+    // Remove the route before burning so teardown cannot race an in-flight route.fetch().
+    await page.unroute('**/api/v1/chambers?limit=*');
     await page.keyboard.press('Escape');
 
     // The name of each button is the same in every row

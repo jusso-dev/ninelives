@@ -34,7 +34,7 @@ What you have typed stays in the tab until the case is there, also after a reloa
 
 Links, domains, IP addresses, email addresses, hashes (MD5, SHA-1, SHA-256) and CVE numbers.
 
-- Links that Microsoft Safe Links, Proofpoint, Barracuda, Cisco, Sophos, Trend Micro or Trellix have rewritten are turned back into the original. The address inside another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own, and so is the one behind a link of Google, Bing, Facebook, LinkedIn or YouTube.
+- Links that Microsoft Safe Links, Proofpoint, Barracuda, Cisco, Sophos, Trend Micro or Trellix have rewritten are turned back into the original. For Mimecast (`mimecastprotect.com` / `mimecast.com`), NineLives extracts the target domain (`?domain=`) rather than the full original URL. The address inside another one, such as `?url=https%3A%2F%2F…`, is an indicator of its own, and so is the one behind a link of Google, Bing, Facebook, LinkedIn or YouTube.
 - Mail and chat programs also make a link out of `www.example.com` and `example.com/page`. In an email and in the text of a case, NineLives reads both as `https://…`.
 - `invoice.zip` could be a file or a site. It only counts as a domain in an address, or when its dot is in brackets.
 - Addresses that every computer has, such as `127.0.0.1`, are left out.
@@ -58,7 +58,7 @@ NineLives judges the address, the certificate and the page itself. It opens the 
 A link can also lead to a **file**. NineLives downloads up to 10 MB of it into memory, analyses it like an [uploaded file](/actions/artifact-analysis), and keeps it with the case as evidence with its own verdict and hashes.
 
 ::: info When a link is Unknown
-NineLives goes where a visitor would end up: it follows redirects, also those in a page or a simple script, and opens another site in a frame that fills the page or has next to nothing around it. A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, when the redirects lead nowhere or are too many, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked** and stays Unknown itself unless something else in it is suspicious. Open such a link in a detonation chamber: **Open Isolated** next to the link in the case fills in the form.
+NineLives goes where a visitor would end up: it follows redirects, also those in a page or a simple script, and opens another site in a frame that fills the page or has next to nothing around it. A phishing site decides what it sends to whom, so an answer without the page is no all-clear. A link that looks harmless is **Unknown** instead of Benign when the site answered with an error, sent an empty page, broke off, took too long or sent more than is read, when the redirects lead nowhere or are too many, and when the page shows next to nothing without its scripts. The case lists the reason under **Not Checked** and stays Unknown itself unless something else in it is suspicious. Open such a link in a detonation chamber: **Open in Chamber** next to the link in the case fills in the form.
 :::
 
 | Signal | Points |

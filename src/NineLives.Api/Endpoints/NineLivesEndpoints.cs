@@ -99,6 +99,7 @@ public static partial class NineLivesEndpoints
             IOptions<Saml2Options> samlOptions,
             ISentinelSoarClient sentinelClient,
             ConnectionMonitor monitor,
+            StartupWarnings warnings,
             SettingsInForce settings,
             CancellationToken ct) =>
         {
@@ -160,7 +161,7 @@ public static partial class NineLivesEndpoints
 
             sb.AppendLine("# HELP ninelives_connection_failing 1 if the last request to a service outside failed, 0 if it was answered or none was made.");
             sb.AppendLine("# TYPE ninelives_connection_failing gauge");
-            foreach (var connection in ConnectionsOf(settings, monitor).Where(c => c.IsEnabled))
+            foreach (var connection in ConnectionsOf(settings, monitor, warnings).Where(c => c.IsEnabled))
             {
                 sb.Append("ninelives_connection_failing{connection=\"").Append(connection.Name).Append("\"} ").AppendLine(connection.Problem is null ? "0" : "1");
             }
@@ -265,8 +266,9 @@ public static partial class NineLivesEndpoints
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminRbacRead) ? errorResult! : Results.Ok(await sessions.GetSessionsAsync(ct)))
             .RequirePermission(NineLivesPermissions.AdminRbacRead);
 
-        // The identity provider decides who can sign in, but a session goes on for hours after an account was disabled there
-        app.MapPost("/api/v1/sessions/end", async (HttpContext http, EndSessionsRequest request, ISessionRevocationStore sessions, IAuditAndCaseStore store, CancellationToken ct) =>
+        // The identity provider decides who can sign in, but a session goes on for hours after an account was disabled there,
+        // and a browser tab streaming a chamber would keep streaming until the chamber itself is destroyed.
+        app.MapPost("/api/v1/sessions/end", async (HttpContext http, EndSessionsRequest request, ISessionRevocationStore sessions, IAuditAndCaseStore store, INekoChamberOrchestrator orchestrator, TimeProvider clock, CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AdminSessions))
             {
@@ -279,19 +281,55 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Name the person whose sessions are to end, as the list of sessions shows them."));
             }
 
+            // Once validated, finish revoking sessions, destroying active chambers, and writing the audit entry even if the caller disconnects.
+            var endedAt = clock.GetUtcNow();
             var ended = new List<string>();
-            foreach (var session in (await sessions.GetSessionsAsync(ct)).Where(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))
+            foreach (var session in (await sessions.GetSessionsAsync(CancellationToken.None)).Where(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))
             {
-                if (await sessions.RevokeSessionAsync(session.SessionId, session.ExpiresAtUtc, ct))
+                if (await sessions.RevokeSessionAsync(session.SessionId, session.ExpiresAtUtc, CancellationToken.None))
                 {
                     ended.Add(session.SessionId);
                 }
             }
 
+            await sessions.RecordSessionsEndedAsync(person, endedAt, CancellationToken.None);
+
+            // Destroy running or starting chambers launched or opened by this person so any already-open streaming tab is cut off immediately.
+            var actor = AuditActor.From(principal!, http.GetClientIp());
+            var chambersEnded = new List<string>();
+            var chambersFailed = new List<string>();
+            var activeChambers = await store.ListChambersAsync(activeOnly: true, CancellationToken.None);
+            foreach (var chamber in activeChambers.Where(c =>
+                c.Status is ChamberStatus.Running or ChamberStatus.Provisioning &&
+                (c.CreatedBy.Equals(person, StringComparison.OrdinalIgnoreCase) ||
+                 (c.OpenedBy ?? []).Any(o => o.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))))
+            {
+                try
+                {
+                    var result = await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None);
+                    if (result is { Status: ChamberStatus.Burned or ChamberStatus.Failed })
+                    {
+                        chambersEnded.Add(chamber.ChamberId);
+                    }
+                }
+                catch (UpstreamServiceException)
+                {
+                    // BurnActiveChamberAsync already moved the chamber to Terminating (blocking access) and queued reaper retries.
+                    chambersFailed.Add(chamber.ChamberId);
+                }
+            }
+
             await store.AppendAuditAsync(new LedgerEntry(
-                AuditActor.From(principal!, http.GetClientIp()), "session.end", "Person", person, "Success",
-                new() { ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture), ["sessions"] = string.Join(", ", ended) }));
-            return Results.Ok(new EndSessionsResult(person, ended.Count));
+                actor, "session.end", "Person", person, chambersFailed.Count == 0 ? "Success" : "Degraded",
+                new()
+                {
+                    ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture),
+                    ["sessions"] = string.Join(", ", ended),
+                    ["chambersEnded"] = chambersEnded.Count.ToString(CultureInfo.InvariantCulture),
+                    ["chambersFailed"] = chambersFailed.Count.ToString(CultureInfo.InvariantCulture),
+                    ["chambers"] = string.Join(", ", chambersEnded.Concat(chambersFailed))
+                }));
+            return Results.Ok(new EndSessionsResult(person, ended.Count, chambersEnded.Count, chambersFailed.Count));
         }).RequirePermission(NineLivesPermissions.AdminSessions);
     }
 

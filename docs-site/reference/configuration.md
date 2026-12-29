@@ -65,7 +65,7 @@ services:
 | `BaseUrl` | `https://kasm:443` | Internal HTTPS base URL for Kasm Developer API (`get_images`, `request_kasm`, `get_kasm_status`, `get_kasms`, `destroy_kasm`). |
 | `PublicBaseUrl` | `https://kasm.ninelives.local` | Browser-reachable Kasm URL prefixed to relative `kasm_url` paths returned by `request_kasm`. |
 | `ApiKey` / `ApiKeySecret` | `""` | Kasm Developer API credentials created under **Settings → Developers → Add API Key**. A new key [needs four permissions](/getting-started/quickstart#an-api-key-for-kasm). |
-| `DefaultUserId` | `""` | Optional Kasm User UUID; when empty, Kasm CE provisions an isolated anonymous session user. |
+| `DefaultUserId` | `""` | Optional Kasm User UUID; when empty, Kasm CE provisions an isolated anonymous session user. NineLives always sends `persistent_profile_mode: "Disabled"` so cookies and downloads never carry over between investigations even when all sessions share one user ID. |
 | `FirefoxImageId`, `ChromiumImageId`, `TorImageId` | `""` | Optional explicit Kasm Workspace image UUIDs; when empty, auto-discovered via `get_images`. |
 | `EnableSharing` | `false` | Controls Kasm session sharing flag on `request_kasm`. |
 | `PollReadyTimeoutSeconds` / `PollIntervalMs` | `60` / `1000` | How long a session may take until Kasm reports it as running, up to 180 seconds. One that takes longer is ended, and the launch fails. |
@@ -77,7 +77,7 @@ services:
 ## `Neko` (`NekoOptions` — Optional Legacy Fallback)
 
 New chambers use it only when `Kasm__Enabled=false`. Chambers that are already running stay with the product that started them, so leave the settings of both in place until they are gone:
-- `DockerApiBaseUrl` (`http://docker-proxy:2375`), `NetworkName` (`ninelives_detonation_net`), `EgressProxyUrl` (`http://egress-proxy:3128`)
+- `DockerApiBaseUrl` (`http://docker-proxy:2375`), `NetworkName` (`ninelives_detonation_net`), `EgressProxyUrl` (`http://egress-proxy:3128`), and `DETONATION_NET_CIDR` (`10.219.3.0/26` on Caddy, refusing every request from the chamber subnet with `403`)
 - `FirefoxImage`, `ChromiumImage`, `TorImage` (`ghcr.io/m1k1o/neko/*`)
 - `PublicBaseUrl` (`https://ninelives.local/chambers`), `WebRtcNat1To1` (`127.0.0.1`, the address that browsers use for the video), `DefaultTtlMinutes` (`15`), `MaxTtlMinutes` (`60`), `QuarantineHoldHours` (`24`)
 - `UdpPortPoolStart` (`52000`), `UdpPortPoolEnd` (`52199`), `UdpPortsPerChamber` (`10`)
@@ -112,6 +112,7 @@ All engines except `mde` ask a service outside your organisation, which then kno
 | `Sentinel__WebhookHmacSecret` | `""` | Shared secret for HMAC-SHA256 inbound webhook verification (`TM-05`). |
 | `Sentinel__RequireWebhookTimestamp` | `true` | Rejects signed webhooks without `X-NineLives-Timestamp`, which could otherwise be replayed indefinitely. |
 | `Sentinel__TriageTimeoutSeconds` | `75` | Time limit for the automated checks of one incident, and for opening the links of an upload or a new case (clamped `1–600`). Checks still running are reported as unfinished. Logic Apps stops waiting after two minutes. |
+| `Sentinel__TenantId`, `Sentinel__ClientId`, `Sentinel__ClientSecret` | `""` | Microsoft Entra ID app registration credentials for Sentinel and Defender (used when `Sentinel__UseManagedIdentity=false`). |
 | `Sentinel__UseManagedIdentity` | `false` | Uses the managed identity of the machine instead of `TenantId` and `ClientSecret`. Leave `ClientId` empty for the system-assigned one, or set it to that of a user-assigned identity. |
 | `Sentinel__SubscriptionId`, `ResourceGroupName`, `WorkspaceName` | `""` | Target Microsoft Sentinel workspace coordinates. |
 | `Sentinel__DcrImmutableId`, `DceEndpoint`, `AuditStreamName` | `Custom-NineLivesAudit_CL` | Azure Monitor Logs Ingestion API target. When set, every audit entry is shipped continuously. |

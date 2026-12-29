@@ -4,6 +4,12 @@
 }
 
 :4445 {
+    # Neko chambers share detonation_net with Caddy so Caddy can proxy to them, never the reverse.
+    @from_detonation_net remote_ip {$DETONATION_NET_CIDR:10.219.3.0/26}
+    handle @from_detonation_net {
+        respond 403
+    }
+
     # Security headers (TLS is terminated by Tailscale Serve on :8490)
     header {
         -Server

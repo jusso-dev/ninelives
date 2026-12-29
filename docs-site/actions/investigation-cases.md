@@ -90,7 +90,7 @@ Anybody can copy a link, a file, a sender or a subject from a harmless email int
 
 1. **Take Case** makes it yours and starts it. If a colleague has it, the button names them.
 2. **Assignee** and **Severity** are changed together with **Save**. A name that nobody has signed in with is asked about first.
-3. **Activity** has the whole history, newest first. Add a note for whoever comes after you. Text that you have not saved stays in the tab when your session ends, and is removed when you sign out. **Show in Audit Ledger** leads to the entries about this case.
+3. **Activity** has the whole history, newest first. Add a note for whoever comes after you. Text that you have not saved stays in the tab when your session ends, is removed when you sign out, and triggers a browser leave-page warning (`beforeunload`) if you try to close or navigate away from the tab with unsaved notes or closing findings. **Show in Audit Ledger** leads to the entries about this case.
 4. **Close Case** asks for a classification, the same four that Sentinel has, and for what you have found:
    - The form says how others with the same content were closed.
    - When several people have reported the same email, it offers to close those reports as well. It lists only those with exactly the same email and verdict on which nobody has worked, and says how many more have the same subject. Look at these yourself.
@@ -106,6 +106,10 @@ What others do in your cases is on the overview, under **Changed by others**, un
 
 - **Reply to the reporter** drafts a short answer to whoever reported the email. It says what was found and what to do now, and nothing internal. If they wrote something, it quotes that and tells them to change a password they have entered. Change it as you like, then copy it or open it in your email app. NineLives does not send it. **Mark as Answered** writes into the case who has answered and when, so that nobody does it twice. When a colleague has answered while you had the case open, the draft says so. The address is left out when the sender of the report is unverified, because an attacker would like to know what you have found.
 - **Write Back to Sentinel** adds a summary to the incident, and publishes the [indicators that have evidence of their own](/integrations/sentinel-soar#which-indicators-are-published). It needs `sentinel:writeback`.
-- **Export Report** saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons, what nobody has checked, who had contact, what was done, the evidence, the history with all notes, and the entries that the audit ledger has about the case. Read it before you pass it on, because it names people.
+- **Export Report** saves the case as a document for people without access, such as managers, lawyers or a customer. Open it in a browser and print it to get a PDF. It has the conclusion, the email, the reasons, what nobody has checked, who had contact, what was done (including any acted-on uncertain email copies), the evidence, the history with all notes, and the entries that the audit ledger has about the case. Read it before you pass it on, because it names people.
 - **Export Without Notes** is the same without the history and without anything that analysts have written, for readers outside the team.
 - **Export STIX 2.1** saves the indicators and ATT&CK techniques for another tool. **Copy Case JSON** and the tab **Raw JSON** have everything that the API returns.
+
+## Delete a case for good
+
+A `PlatformAdmin` (`cases:delete`) can permanently delete a single case — for example a confidential file uploaded by mistake or an erasure request — from **Delete Case** below **Details** on the **Overview** tab of the case. A reason is required and is written to the audit ledger as `case.delete`. Deletion is refused with `409 CaseInUse` while a detonation chamber is still running, a Defender block is active, or removed mailbox copies can still be put back. See [Deleting old cases](/getting-started/operations#a-single-case) for what stays in the ledger and backups.

@@ -22,8 +22,8 @@ const rows: PermissionRow[] = [
   {
     permission: 'cases:read',
     category: 'Cases',
-    description: 'Search and filter the case queue, and open the Case Inspector.',
-    endpoints: 'GET /api/v1/cases, GET /api/v1/cases/queue, GET /api/v1/cases/{id}',
+    description: 'Search and filter the case queue, open the Case Inspector, export reports/CSV/STIX, and view monthly Reports.',
+    endpoints: 'GET /api/v1/cases, /queue, /export.csv, /workload, /changes, /{id}, /{id}/related, /{id}/reply, /{id}/same-email, /{id}/indicators, /{id}/export/report, /{id}/export/stix, GET /api/v1/reports/period, GET /api/v1/block-list',
     roles: ['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {
@@ -36,8 +36,8 @@ const rows: PermissionRow[] = [
   {
     permission: 'cases:update',
     category: 'Cases',
-    description: 'Take, assign, annotate, close and reopen cases, and change their severity.',
-    endpoints: 'PATCH /api/v1/cases/{id}',
+    description: 'Take, assign, annotate, close and reopen cases (individually or in bulk), and change their severity.',
+    endpoints: 'PATCH /api/v1/cases/{id}, POST /api/v1/cases/assign, POST /api/v1/cases/close, POST /api/v1/cases/{id}/same-email/close, GET /api/v1/cases/people',
     roles: ['SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {
@@ -78,8 +78,8 @@ const rows: PermissionRow[] = [
   {
     permission: 'chambers:launch',
     category: 'Chambers',
-    description: 'Provision isolated Kasm Workspaces CE (or Neko) Firefox, Chromium, or Tor Browser sessions.',
-    endpoints: 'POST /api/v1/chambers/launch, POST /api/v1/cases (with chamber)',
+    description: 'Provision isolated Kasm Workspaces CE (or Neko) Firefox, Chromium, or Tor Browser sessions and extend running chambers.',
+    endpoints: 'POST /api/v1/chambers/launch, POST /api/v1/chambers/{id}/extend, POST /api/v1/cases (with chamber)',
     roles: ['DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
   {
@@ -106,7 +106,7 @@ const rows: PermissionRow[] = [
   {
     permission: 'audit:read',
     category: 'Audit',
-    description: 'Read expandable SHA-256 hash-chained audit ledger, run Verify Chain, and scrape /metrics (when auth-gated).',
+    description: 'Read expandable SHA-256 hash-chained audit ledger, run Verify Ledger, and scrape /metrics (when auth-gated).',
     endpoints: 'GET /api/v1/audit, /verify, GET /metrics',
     roles: ['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']
   },
@@ -155,22 +155,22 @@ const rows: PermissionRow[] = [
   {
     permission: 'admin:rbac_read',
     category: 'Governance',
-    description: 'View the Enterprise RBAC & Entra ID Mapping Matrix, fail-closed policy state, and mapped group GUIDs.',
-    endpoints: 'GET /api/v1/rbac/matrix, GET /api/v1/sessions',
+    description: 'View the Enterprise RBAC & Entra ID Mapping Matrix, active sessions, configured keys/tokens, and mapped group GUIDs.',
+    endpoints: 'GET /api/v1/rbac/matrix, GET /api/v1/rbac/keys, GET /api/v1/sessions',
     roles: ['PlatformAdmin']
   },
   {
     permission: 'admin:sessions',
     category: 'Governance',
-    description: 'End all sessions of a person at once, for example of somebody who has left.',
+    description: 'End all sessions of a person at once, invalidate their chamber tokens, and destroy their active chambers.',
     endpoints: 'POST /api/v1/sessions/end',
     roles: ['PlatformAdmin']
   },
   {
     permission: 'admin:system',
     category: 'Governance',
-    description: 'See whether the connections work and which settings are in force, and test the connections.',
-    endpoints: 'GET /api/v1/system, POST /api/v1/system/check',
+    description: 'See whether connections and Neko firewall rules work, inspect settings and case sources, and send a Teams test message.',
+    endpoints: 'GET /api/v1/system, POST /api/v1/system/check, POST /api/v1/system/test-message',
     roles: ['PlatformAdmin']
   }
 ];

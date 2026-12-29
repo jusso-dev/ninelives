@@ -5512,16 +5512,19 @@
     });
     actions.append(createButton(count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger-solid", async () => {
       try {
-        const { ended } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
+        const { ended, chambersEnded = 0, chambersFailed = 0 } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
         tr.remove();
-        showToast(ended ? `${person} is signed out.` : `${person} was not signed in any more.`, "ok");
-        await Promise.all([loadSessions(), loadAudit()]);
+        const parts = [ended ? `${person} is signed out.` : `${person} was not signed in any more.`];
+        if (chambersEnded) parts.push(`${pluralise(chambersEnded, "active chamber")} destroyed.`);
+        if (chambersFailed) parts.push(`${pluralise(chambersFailed, "chamber")} could not be confirmed destroyed upstream yet; access is blocked and NineLives will keep retrying.`);
+        showToast(parts.join(" "), chambersFailed ? "warn" : "ok");
+        await Promise.all([loadSessions(), loadChambers(), loadAudit()]);
         el("sessionsHeading").focus({ preventScroll: true });
       } catch (err) {
         showToast(`The sessions were not ended: ${err.message}`, "danger");
       }
     }), cancel);
-    td.append(createParagraph(`${isMe ? "You are" : `${person} is`} signed out everywhere at once, and can sign in again as long as Entra ID allows it. For somebody who has left, disable the account there first.`, ""), actions);
+    td.append(createParagraph(`${isMe ? "You are" : `${person} is`} signed out everywhere at once, and any running chambers they launched or opened are destroyed immediately so open browser tabs stop streaming. They can sign in again as long as Entra ID allows it — for somebody who has left, disable the account there first.`, ""), actions);
     row.after(tr);
     cancel.focus();
   }

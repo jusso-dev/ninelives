@@ -335,6 +335,8 @@ public static partial class NineLivesEndpoints
         string chamberId,
         IAuditAndCaseStore store,
         ISessionTokenService sessionService,
+        ISessionRevocationStore sessions,
+        INekoChamberOrchestrator orchestrator,
         IOptions<NineLivesSecurityOptions> securityOptions,
         CancellationToken ct)
     {
@@ -369,11 +371,36 @@ public static partial class NineLivesEndpoints
             http.Request.Cookies.TryGetValue(secOpts.ChamberCookieName, out cookieToken);
         }
 
-        if (!string.IsNullOrWhiteSpace(queryToken) &&
-            sessionService.ValidateChamberAccessToken(queryToken, chamber.ChamberId, out var querySubject))
+        bool IsEnded(string? subject, DateTimeOffset? issuedAtUtc) =>
+            subject is not null &&
+            sessions.GetSessionsEndedBefore(subject) is { } endedAt &&
+            (issuedAtUtc is null || issuedAtUtc <= endedAt);
+
+        async Task<IResult> RejectEndedAsync()
         {
-            AppendChamberCookie(http, secOpts, chamber.ChamberId, queryToken.Trim(), chamber.ExpiresAtUtc);
-            var subject = querySubject ?? "chamber-token";
+            await AuditOpenEndpointAsync(
+                http, store, "chamber.authorize.denied", "ChamberToken", "DetonationChamber", chamber.ChamberId,
+                "Sessions were ended for this user by an administrator.");
+            return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Your sessions were ended by an administrator. Sign in again."));
+        }
+
+        async Task<IResult> AuthorizeAsync(string subject, AuditActor actor, string? setCookieToken)
+        {
+            // Track who opened the chamber even when they entered via forward_auth directly without /token
+            if (!(chamber.OpenedBy ?? []).Any(o => o.Person.Equals(subject, StringComparison.OrdinalIgnoreCase)))
+            {
+                var updated = await orchestrator.RecordOpeningAsync(chamber.ChamberId, actor, ct);
+                if (updated is null || updated.Status != ChamberStatus.Running)
+                {
+                    return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("ChamberUnavailable", "Chamber is not running or has expired."));
+                }
+            }
+
+            if (setCookieToken is not null)
+            {
+                AppendChamberCookie(http, secOpts, chamber.ChamberId, setCookieToken, chamber.ExpiresAtUtc);
+            }
+
             http.Response.Headers["X-NineLives-Subject"] = subject;
             return Results.Ok(new Dictionary<string, string>
             {
@@ -381,33 +408,62 @@ public static partial class NineLivesEndpoints
                 ["chamberId"] = chamber.ChamberId,
                 ["subject"] = subject
             });
+        }
+
+        if (!string.IsNullOrWhiteSpace(queryToken) &&
+            sessionService.ValidateChamberAccessToken(queryToken, chamber.ChamberId, out var querySubject, out var queryIat))
+        {
+            if (IsEnded(querySubject, queryIat))
+            {
+                return await RejectEndedAsync();
+            }
+
+            var subject = querySubject ?? "chamber-token";
+            return await AuthorizeAsync(subject, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), queryToken.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(headerToken) &&
-            sessionService.ValidateChamberAccessToken(headerToken, chamber.ChamberId, out var headerSubject))
+            sessionService.ValidateChamberAccessToken(headerToken, chamber.ChamberId, out var headerSubject, out var headerIat))
         {
-            AppendChamberCookie(http, secOpts, chamber.ChamberId, headerToken.Trim(), chamber.ExpiresAtUtc);
-            var subject = headerSubject ?? "chamber-token";
-            http.Response.Headers["X-NineLives-Subject"] = subject;
-            return Results.Ok(new Dictionary<string, string>
+            if (IsEnded(headerSubject, headerIat))
             {
-                ["status"] = "authorized",
-                ["chamberId"] = chamber.ChamberId,
-                ["subject"] = subject
-            });
+                return await RejectEndedAsync();
+            }
+
+            var subject = headerSubject ?? "chamber-token";
+            return await AuthorizeAsync(subject, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), headerToken.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(cookieToken) &&
-            sessionService.ValidateChamberAccessToken(cookieToken, chamber.ChamberId, out var cookieSubject))
+            sessionService.ValidateChamberAccessToken(cookieToken, chamber.ChamberId, out var cookieSubject, out var cookieIat))
         {
-            var subject = cookieSubject ?? "chamber-token";
-            http.Response.Headers["X-NineLives-Subject"] = subject;
-            return Results.Ok(new Dictionary<string, string>
+            if (IsEnded(cookieSubject, cookieIat))
             {
-                ["status"] = "authorized",
-                ["chamberId"] = chamber.ChamberId,
-                ["subject"] = subject
-            });
+                // Clear the stale chamber cookie; if the user has legitimately signed in again since End Sessions, let their fresh session authorize below.
+                if (!string.IsNullOrWhiteSpace(secOpts.ChamberCookieName))
+                {
+                    var cookiePath = secOpts.ChamberCookieName.StartsWith("__Host-", StringComparison.Ordinal)
+                        ? "/"
+                        : $"/chambers/{chamber.ChamberId}";
+                    http.Response.Cookies.Delete(secOpts.ChamberCookieName, new CookieOptions
+                    {
+                        HttpOnly = true,
+                        Secure = secOpts.RequireHttpsCookies,
+                        SameSite = SameSiteMode.Lax,
+                        Path = cookiePath
+                    });
+                }
+
+                if (http.GetPrincipal() is not { } freshPrincipal || !freshPrincipal.HasPermission(NineLivesPermissions.ChambersAccess))
+                {
+                    return await RejectEndedAsync();
+                }
+            }
+            else
+            {
+                var subject = cookieSubject ?? "chamber-token";
+                return await AuthorizeAsync(subject, new AuditActor(subject, "ChamberToken", "ChamberToken", http.GetClientIp()), setCookieToken: null);
+            }
         }
 
         // (b) Authenticated NineLives session principal with chambers:access permission (DetonationOperator / PlatformAdmin)
@@ -416,13 +472,7 @@ public static partial class NineLivesEndpoints
         {
             if (principal.HasPermission(NineLivesPermissions.ChambersAccess))
             {
-                http.Response.Headers["X-NineLives-Subject"] = principal.Email;
-                return Results.Ok(new Dictionary<string, string>
-                {
-                    ["status"] = "authorized",
-                    ["chamberId"] = chamber.ChamberId,
-                    ["subject"] = principal.Email
-                });
+                return await AuthorizeAsync(principal.Email, AuditActor.From(principal, http.GetClientIp()), setCookieToken: null);
             }
 
             await AuditOpenEndpointAsync(

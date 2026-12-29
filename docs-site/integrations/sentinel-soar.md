@@ -129,6 +129,11 @@ done
 The first line works when the vault has the permission model *Azure role-based access control*. For one with access policies, use `az keyvault set-policy --name kv-sentinel-soc --object-id "$id" --secret-permissions get`.
 
 ### Playbook C: Emails That Users Report (`NineLives-Reported-Email.json`)
+
+::: warning Upgrading from v1.1.0 or v1.1.1
+Redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure after upgrading the container image. Without redeploying this Logic App template, a large campaign of identical reports can delay newer, unrelated reports by several hours.
+:::
+
 When somebody chooses **Report** in Outlook, Exchange Online can send the untouched message to a **reporting mailbox** of yours. This playbook checks that mailbox every five minutes, sends each report to NineLives for a full analysis (sender checks, attachments, QR codes and links), and marks it with a category such as **NineLives: Malicious**. The case is named after the reported email, and its history names who reported it.
 
 An incident only names links and addresses of an email. This way, NineLives gets the email itself. It works without Defender for Office 365 Plan 2 and without Sentinel incidents, and the only mail that it can read is that of the reporting mailbox.
@@ -195,7 +200,7 @@ One run analyses 10 reports, which is 120 an hour. Some are the oldest that wait
 
 **In a campaign, everybody reports the same email.** Each report is a case with a verdict of its own, because the sender decides how much two emails look alike, and a page behind a link can change between two reports. The queue says how many open reports have the same subject. When you close one, the console offers to close the others with it that have the same email and the same verdict. Everything in the two emails has to be the same, also pictures and attachments, apart from the name of the person who has reported it and the end of links to ordinary sites. A case that a colleague has taken, noted something in or launched a chamber for is not offered, and neither is one with which the reporter has written something, also in the subject.
 
-What somebody writes with a report, such as "I have entered my password", is under **Activity**.
+What somebody writes with a report, such as "I have entered my password", is shown directly in the queue and at the top of the case (as well as under **Activity**).
 
 A case is named after the reported email when the report itself says nothing, as those of Outlook do. **Reported by** in its history comes from the sender of the report. *(unverified sender)* means that neither DMARC nor your Exchange vouches for it, or that your domains are not in `Defender__ProtectedDomains`.
 

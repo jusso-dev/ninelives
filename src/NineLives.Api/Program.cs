@@ -212,6 +212,7 @@ builder.Services.AddSingleton<IAuditAndCaseStore>(sp => sp.GetRequiredService<Sq
 builder.Services.AddSingleton<ISessionRevocationStore>(sp => sp.GetRequiredService<SqliteAuditAndCaseStore>());
 builder.Services.AddSingleton<KasmChamberOrchestrator>();
 builder.Services.AddSingleton<NekoChamberOrchestrator>();
+builder.Services.AddSingleton<NekoFirewallChecker>();
 builder.Services.AddSingleton<INekoChamberOrchestrator>(sp =>
 {
     ChamberOrchestrator kasm = sp.GetRequiredService<KasmChamberOrchestrator>();
@@ -279,8 +280,27 @@ app.UseStaticFiles();
 // Map all NineLives API, SAML 2.0, Sentinel SOAR, Detonation, and Audit endpoints
 app.MapNineLivesEndpoints();
 
+await CheckNekoFirewallAtStartupAsync(app);
+
 await app.RunAsync();
 return 0;
+
+static async Task CheckNekoFirewallAtStartupAsync(WebApplication app)
+{
+    var checker = app.Services.GetRequiredService<NekoFirewallChecker>();
+    if (!checker.IsApplicable)
+    {
+        return;
+    }
+
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+    var warning = await checker.CheckAsync(limit.Token);
+    app.Services.GetRequiredService<StartupWarnings>().SetCheckWarning(StartupWarnings.NekoFirewallKey, warning);
+    if (warning is not null)
+    {
+        SecurityLogMessages.ConfigurationWarning(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("NineLives.Startup"), warning);
+    }
+}
 
 static bool ConfigurationIsSafe(WebApplication app)
 {

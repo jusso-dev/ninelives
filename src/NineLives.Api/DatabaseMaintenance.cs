@@ -297,7 +297,7 @@ internal static class DatabaseMaintenance
             command.CommandText = "ATTACH DATABASE $previous AS previous;";
             command.Parameters.AddWithValue("$previous", previous);
             await command.ExecuteNonQueryAsync();
-            command.CommandText = "SELECT name FROM previous.sqlite_master WHERE type = 'table' AND name IN ('revoked_sessions', 'idp_sessions', 'sessions');";
+            command.CommandText = "SELECT name FROM previous.sqlite_master WHERE type = 'table' AND name IN ('revoked_sessions', 'idp_sessions', 'sessions', 'ended_people');";
             var tables = new List<string>();
             await using (var reader = await command.ExecuteReaderAsync())
             {
@@ -309,6 +309,19 @@ internal static class DatabaseMaintenance
 
             foreach (var table in tables)
             {
+                if (table == "ended_people")
+                {
+                    // Older backups predate ended_people; ensure the table exists and never roll ended_at_utc backward.
+                    command.CommandText = """
+                        CREATE TABLE IF NOT EXISTS main.ended_people (person TEXT PRIMARY KEY COLLATE NOCASE, ended_at_utc TEXT NOT NULL);
+                        INSERT INTO main.ended_people (person, ended_at_utc)
+                        SELECT person, ended_at_utc FROM previous.ended_people
+                        ON CONFLICT(person) DO UPDATE SET ended_at_utc = CASE WHEN excluded.ended_at_utc > main.ended_people.ended_at_utc THEN excluded.ended_at_utc ELSE main.ended_people.ended_at_utc END;
+                        """;
+                    await command.ExecuteNonQueryAsync();
+                    continue;
+                }
+
                 command.CommandText = $"INSERT OR REPLACE INTO main.{table} SELECT * FROM previous.{table};";
                 await command.ExecuteNonQueryAsync();
             }

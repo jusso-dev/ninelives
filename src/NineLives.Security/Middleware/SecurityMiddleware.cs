@@ -443,9 +443,22 @@ public sealed class NineLivesAuthMiddleware
     private AuthenticatedPrincipal? ValidateActiveSession(string token)
     {
         var principal = _sessionTokenService.ValidateSessionToken(token);
-        return principal is not null && _revocations?.IsSessionRevoked(principal.SessionId) == true
-            ? null
-            : principal;
+        if (principal is null)
+        {
+            return null;
+        }
+
+        if (_revocations?.IsSessionRevoked(principal.SessionId) == true)
+        {
+            return null;
+        }
+
+        if (_revocations?.GetSessionsEndedBefore(principal.Email) is { } endedAt && principal.IssuedAtUtc <= endedAt)
+        {
+            return null;
+        }
+
+        return principal;
     }
 
     private static ScopedApiKeyConfig? MatchApiKeyConstantTime(

@@ -133,10 +133,11 @@ public sealed class SessionTokenService : ISessionTokenService, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(chamberId);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
 
-        var claims = new Dictionary<string, string>(3, StringComparer.Ordinal)
+        var claims = new Dictionary<string, string>(4, StringComparer.Ordinal)
         {
             ["cid"] = chamberId,
             ["sub"] = subject,
+            ["iat"] = _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
             ["exp"] = expiresAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
         };
 
@@ -154,10 +155,14 @@ public sealed class SessionTokenService : ISessionTokenService, IDisposable
         }
     }
 
-    public bool ValidateChamberAccessToken(string token, string expectedChamberId, out string? subject)
+    public bool ValidateChamberAccessToken(string token, string expectedChamberId, out string? subject) =>
+        ValidateChamberAccessToken(token, expectedChamberId, out subject, out _);
+
+    public bool ValidateChamberAccessToken(string token, string expectedChamberId, out string? subject, out DateTimeOffset? issuedAtUtc)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         subject = null;
+        issuedAtUtc = null;
 
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(expectedChamberId))
         {
@@ -201,6 +206,12 @@ public sealed class SessionTokenService : ISessionTokenService, IDisposable
             {
                 SecurityLogMessages.ChamberTokenValidationFailed(_logger, Redactor.Sanitize(expectedChamberId), "Token expired.");
                 return false;
+            }
+
+            if (claims.TryGetValue("iat", out var iatText) &&
+                DateTimeOffset.TryParse(iatText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedIat))
+            {
+                issuedAtUtc = parsedIat;
             }
 
             subject = tokenSubject;

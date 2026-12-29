@@ -449,6 +449,9 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
     public Task<DetonationChamber?> BurnChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) => BurnAsync(chamberId, _ => reason, actor, ct);
 
+    public Task<DetonationChamber?> BurnActiveChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) =>
+        BurnAsync(chamberId, c => c.Status is ChamberStatus.Running or ChamberStatus.Provisioning ? reason : null, actor, ct);
+
     /// <param name="reasonOf">Null when the chamber, as it is now, should not be ended after all.</param>
     private async Task<DetonationChamber?> BurnAsync(string chamberId, Func<DetonationChamber, string?> reasonOf, AuditActor actor, CancellationToken ct)
     {
@@ -869,6 +872,9 @@ public sealed class ChamberOrchestrators(ChamberOrchestrator current, ChamberOrc
 
     public async Task<DetonationChamber?> BurnChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) =>
         await (await FindAsync(chamberId, ct).ConfigureAwait(false)).BurnChamberAsync(chamberId, reason, actor, ct).ConfigureAwait(false);
+
+    public async Task<DetonationChamber?> BurnActiveChamberAsync(string chamberId, string reason, AuditActor actor, CancellationToken ct = default) =>
+        await (await FindAsync(chamberId, ct).ConfigureAwait(false)).BurnActiveChamberAsync(chamberId, reason, actor, ct).ConfigureAwait(false);
 
     public async Task<DetonationChamber?> QuarantineChamberAsync(string chamberId, string reason, AuditActor actor, bool terminateUpstreamSession = false, CancellationToken ct = default) =>
         await (await FindAsync(chamberId, ct).ConfigureAwait(false)).QuarantineChamberAsync(chamberId, reason, actor, terminateUpstreamSession, ct).ConfigureAwait(false);

@@ -1,0 +1,492 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NineLives.Core.Configuration;
+using NineLives.Core.Interfaces;
+using NineLives.Core.Models;
+using NineLives.Core.Serialization;
+using NineLives.Orchestrator.Neko;
+using Xunit;
+
+namespace NineLives.Tests;
+
+/// <summary>
+/// Verifies sandbox containment controls: End Sessions cutting off open chamber tabs &amp; tokens,
+/// and start-up / on-demand verification of Neko chamber host firewall rules.
+/// </summary>
+public sealed class SandboxIsolationTests
+{
+    [Fact]
+    public async Task EndSessions_BurnsActiveChambersLaunchedOrOpenedByPerson_AndRevokesChamberTokens()
+    {
+        await using var factory = new SandboxApiFactory();
+        using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        using var ana = await SignInAsync(factory, "ana@corp.local", NineLivesRoles.DetonationOperator);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+
+        // Chamber 1: launched by lee
+        var ch1 = await LaunchChamberAsync(lee);
+        // Chamber 2: launched by ana, opened by lee via /token
+        var ch2 = await LaunchChamberAsync(ana);
+        var ch2Token = await IssueChamberTokenAsync(lee, ch2.ChamberId);
+        // Chamber 3: launched by ana, NOT opened by lee
+        var ch3 = await LaunchChamberAsync(ana);
+        // Chamber 4: launched by lee, already quarantined by admin (forensic hold must not be destroyed)
+        var ch4 = await LaunchChamberAsync(lee);
+        (await admin.PostAsJsonAsync(
+            $"/api/v1/chambers/{ch4.ChamberId}/quarantine",
+            new QuarantineChamberRequest("Hold for forensic review"),
+            NineLivesJsonContext.Default.QuarantineChamberRequest)).EnsureSuccessStatusCode();
+
+        var ch1Token = await IssueChamberTokenAsync(lee, ch1.ChamberId);
+
+        // Also forge a valid chamber token for lee against ch3 (simulating a previously issued token)
+        var tokenService = factory.Services.GetRequiredService<ISessionTokenService>();
+        var leeCh3Token = tokenService.IssueChamberAccessToken(ch3.ChamberId, "lee@corp.local", DateTimeOffset.UtcNow.AddMinutes(5));
+
+        using var anon = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync($"/api/v1/chambers/{ch1.ChamberId}/authorize?token={Uri.EscapeDataString(ch1Token)}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync($"/api/v1/chambers/{ch2.ChamberId}/authorize?token={Uri.EscapeDataString(ch2Token)}")).StatusCode);
+
+        // Admin ends lee's sessions
+        using var endResponse = await admin.PostAsJsonAsync(
+            "/api/v1/sessions/end",
+            new EndSessionsRequest("LEE@corp.local"),
+            NineLivesJsonContext.Default.EndSessionsRequest);
+        Assert.Equal(HttpStatusCode.OK, endResponse.StatusCode);
+        var endResult = (await endResponse.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
+        Assert.Equal(1, endResult.Ended);
+        Assert.Equal(2, endResult.ChambersEnded);
+        Assert.Equal(0, endResult.ChambersFailed);
+
+        // Chambers 1 and 2 are burned; chamber 3 stays running; chamber 4 stays quarantined
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(ch1.ChamberId))!.Status);
+        Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(ch2.ChamberId))!.Status);
+        Assert.Equal(ChamberStatus.Running, (await store.GetChamberAsync(ch3.ChamberId))!.Status);
+        Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(ch4.ChamberId))!.Status);
+
+        // Chamber authorize now rejects lee's old tokens for burned chambers AND even for still-running ch3
+        Assert.Equal(HttpStatusCode.Forbidden, (await anon.GetAsync($"/api/v1/chambers/{ch1.ChamberId}/authorize?token={Uri.EscapeDataString(ch1Token)}")).StatusCode);
+        using var ch3Auth = await anon.GetAsync($"/api/v1/chambers/{ch3.ChamberId}/authorize?token={Uri.EscapeDataString(leeCh3Token)}");
+        Assert.Equal(HttpStatusCode.Unauthorized, ch3Auth.StatusCode);
+        Assert.Contains("SessionEnded", await ch3Auth.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Ana's session and chamber 3 are completely unaffected
+        var anaToken = await IssueChamberTokenAsync(ana, ch3.ChamberId);
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync($"/api/v1/chambers/{ch3.ChamberId}/authorize?token={Uri.EscapeDataString(anaToken)}")).StatusCode);
+
+        // Audit entry records both sessions and chambers ended
+        var audit = await store.GetAuditEntriesAsync(10);
+        var sessionEnd = Assert.Single(audit, e => e.Action == "session.end");
+        Assert.Contains("\"chambersEnded\":\"2\"", sessionEnd.DetailsJson, StringComparison.Ordinal);
+        Assert.Contains(ch1.ChamberId, sessionEnd.DetailsJson, StringComparison.Ordinal);
+        Assert.Contains(ch2.ChamberId, sessionEnd.DetailsJson, StringComparison.Ordinal);
+
+        // If lee signs in again afterwards, a freshly issued chamber token works cleanly
+        using var leeAgain = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        var ch5 = await LaunchChamberAsync(leeAgain);
+        var ch5Token = await IssueChamberTokenAsync(leeAgain, ch5.ChamberId);
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync($"/api/v1/chambers/{ch5.ChamberId}/authorize?token={Uri.EscapeDataString(ch5Token)}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task EndSessions_CutsOffChamberOpenedDirectlyViaAuthorizeWithoutTokenEndpoint()
+    {
+        await using var factory = new SandboxApiFactory();
+        using var ana = await SignInAsync(factory, "ana@corp.local", NineLivesRoles.DetonationOperator);
+        using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+
+        var chamber = await LaunchChamberAsync(ana);
+
+        // Lee enters the chamber directly via forward_auth using their session bearer token (without calling /token)
+        Assert.Equal(HttpStatusCode.OK, (await lee.GetAsync($"/api/v1/chambers/{chamber.ChamberId}/authorize")).StatusCode);
+
+        // Ending lee's sessions discovers lee in OpenedBy and destroys the chamber
+        using var endResponse = await admin.PostAsJsonAsync(
+            "/api/v1/sessions/end",
+            new EndSessionsRequest("lee@corp.local"),
+            NineLivesJsonContext.Default.EndSessionsRequest);
+        Assert.Equal(HttpStatusCode.OK, endResponse.StatusCode);
+        var result = (await endResponse.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
+        Assert.Equal(1, result.ChambersEnded);
+
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        Assert.Equal(ChamberStatus.Burned, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
+    }
+
+    [Fact]
+    public async Task EndSessions_WhenUpstreamDestroyFails_StillRevokesSessionsAndReportsChambersFailed()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk, FailDestroy = true };
+        await using var factory = new NekoFirewallApiFactory(docker);
+        using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+
+        var chamber = await LaunchChamberAsync(lee);
+
+        using var endResponse = await admin.PostAsJsonAsync(
+            "/api/v1/sessions/end",
+            new EndSessionsRequest("lee@corp.local"),
+            NineLivesJsonContext.Default.EndSessionsRequest);
+        Assert.Equal(HttpStatusCode.OK, endResponse.StatusCode);
+        var result = (await endResponse.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
+        Assert.Equal((1, 0, 1), (result.Ended, result.ChambersEnded, result.ChambersFailed));
+
+        // Lee's session is still revoked and the chamber is locked as Terminating while the reaper retries
+        Assert.Equal(HttpStatusCode.Unauthorized, (await lee.GetAsync("/api/v1/cases/queue")).StatusCode);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        Assert.Equal(ChamberStatus.Terminating, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
+        var sessionEnd = Assert.Single(await store.GetAuditEntriesAsync(10), e => e.Action == "session.end");
+        Assert.Equal("Degraded", sessionEnd.Outcome);
+        Assert.Contains("\"chambersFailed\":\"1\"", sessionEnd.DetailsJson, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(NekoFirewallChecker.ExitCodeOk, null)]
+    [InlineData(NekoFirewallChecker.ExitCodeMissingEgressRule, "DOCKER-USER")]
+    [InlineData(NekoFirewallChecker.ExitCodeMissingHostRule, "INPUT")]
+    [InlineData(NekoFirewallChecker.ExitCodeMissingBothRules, "INPUT and DOCKER-USER")]
+    [InlineData(2, "probe exited with code 2")]
+    public void NekoFirewallChecker_DescribesEachExitCodeClearly(int exitCode, string? expectedFragment)
+    {
+        var warning = NekoFirewallChecker.DescribeExitCode(exitCode, "br-abcdef123456");
+
+        if (expectedFragment is null)
+        {
+            Assert.Null(warning);
+        }
+        else
+        {
+            Assert.NotNull(warning);
+            Assert.Contains("br-abcdef123456", warning, StringComparison.Ordinal);
+            Assert.Contains(expectedFragment, warning, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void NekoFirewallChecker_BuildProbeSpec_IsHardenedAndHasNoProxy()
+    {
+        var spec = NekoFirewallChecker.BuildProbeSpec(
+            "ghcr.io/m1k1o/neko/firefox:latest",
+            "ninelives_detonation_net",
+            "10.219.3.1",
+            checkEgress: true,
+            DateTimeOffset.UtcNow.AddMinutes(2));
+
+        Assert.Equal("ghcr.io/m1k1o/neko/firefox:latest", spec.Image);
+        Assert.Equal(["ALL"], spec.HostConfig.CapDrop);
+        Assert.Contains("no-new-privileges:true", spec.HostConfig.SecurityOpt);
+        Assert.True(spec.HostConfig.ReadonlyRootfs);
+        Assert.Equal(64L * 1024 * 1024, spec.HostConfig.Memory);
+        Assert.Equal(32, spec.HostConfig.PidsLimit);
+        Assert.Equal("ninelives_detonation_net", spec.HostConfig.NetworkMode);
+        Assert.Equal(["127.0.0.1"], spec.HostConfig.Dns);
+        Assert.Contains("NL_CHECK_EGRESS=1", spec.Env);
+        Assert.Contains("NL_GATEWAY=10.219.3.1", spec.Env);
+        Assert.DoesNotContain(spec.Env, e => e.Contains("PROXY", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("true", spec.Labels["ninelives.firewall_probe"]);
+        Assert.DoesNotContain("ninelives.chamber_id", spec.Labels.Keys);
+    }
+
+    [Fact]
+    public async Task NekoFirewallChecker_WarnsWhenDockerReportsNoGateway()
+    {
+        var docker = new FakeDockerFirewallHost { OmitGateway = true };
+        var checker = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions { DryRunMode = false, DockerApiBaseUrl = "http://docker-proxy:2375", NetworkName = "ninelives_detonation_net" }),
+            NullLogger<NekoFirewallChecker>.Instance);
+
+        var warning = await checker.CheckAsync();
+
+        Assert.NotNull(warning);
+        Assert.Contains("gateway", warning, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StaleChamberCookie_AfterEndSessionsAndReSignIn_ClearsCookieAndAuthorizesFreshSession()
+    {
+        await using var factory = new SandboxApiFactory();
+        using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+
+        var chamber = await LaunchChamberAsync(lee);
+        var staleToken = await IssueChamberTokenAsync(lee, chamber.ChamberId);
+
+        // Admin quarantines chamber (so End Sessions preserves it), ends lee's sessions, then releases it
+        (await admin.PostAsJsonAsync(
+            $"/api/v1/chambers/{chamber.ChamberId}/quarantine",
+            new QuarantineChamberRequest("Hold"),
+            NineLivesJsonContext.Default.QuarantineChamberRequest)).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync(
+            "/api/v1/sessions/end",
+            new EndSessionsRequest("lee@corp.local"),
+            NineLivesJsonContext.Default.EndSessionsRequest)).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync(
+            $"/api/v1/chambers/{chamber.ChamberId}/release",
+            new ReleaseChamberRequest("Cleared"),
+            NineLivesJsonContext.Default.ReleaseChamberRequest)).EnsureSuccessStatusCode();
+
+        // Lee signs in again cleanly, but the browser still sends the old chamber cookie
+        using var leeFresh = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/chambers/{chamber.ChamberId}/authorize");
+        request.Headers.Add("Cookie", $"__Host-ninelives_chamber={staleToken}");
+        using var response = await leeFresh.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task NekoFirewallChecker_SkipsWhenKasmEnabledOrNekoDryRun()
+    {
+        var calls = 0;
+        var factory = new SingleClientFactory(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        });
+
+        var kasmEnabled = new NekoFirewallChecker(
+            factory,
+            Options.Create(new KasmOptions { Enabled = true }),
+            Options.Create(new NekoOptions { DryRunMode = false }),
+            NullLogger<NekoFirewallChecker>.Instance);
+        var nekoDryRun = new NekoFirewallChecker(
+            factory,
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions { DryRunMode = true }),
+            NullLogger<NekoFirewallChecker>.Instance);
+
+        Assert.False(kasmEnabled.IsApplicable);
+        Assert.False(nekoDryRun.IsApplicable);
+        Assert.Null(await kasmEnabled.CheckAsync());
+        Assert.Null(await nekoDryRun.CheckAsync());
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task NekoFirewallChecker_FallsBackToSecondImageAndAlwaysRemovesProbeContainer()
+    {
+        var docker = new FakeDockerFirewallHost
+        {
+            MissingImages = { "ghcr.io/m1k1o/neko/firefox:latest" },
+            ProbeExitCode = NekoFirewallChecker.ExitCodeMissingEgressRule
+        };
+        var checker = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions
+            {
+                DryRunMode = false,
+                DockerApiBaseUrl = "http://docker-proxy:2375",
+                NetworkName = "ninelives_detonation_net",
+                FirefoxImage = "ghcr.io/m1k1o/neko/firefox:latest",
+                ChromiumImage = "ghcr.io/m1k1o/neko/chromium:latest"
+            }),
+            NullLogger<NekoFirewallChecker>.Instance);
+
+        var warning = await checker.CheckAsync();
+
+        Assert.NotNull(warning);
+        Assert.Contains("DOCKER-USER", warning, StringComparison.Ordinal);
+        Assert.Contains("br-1234567890ab", warning, StringComparison.Ordinal);
+        Assert.Equal("ghcr.io/m1k1o/neko/chromium:latest", docker.LastCreatedImage);
+        Assert.Contains("probe-1", docker.RemovedContainers);
+    }
+
+    [Fact]
+    public async Task StartupNekoFirewallCheck_WarnsAdminInSystemEndpoint_AndClearsAfterRulesApplied()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeMissingBothRules };
+        await using var factory = new NekoFirewallApiFactory(docker);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+
+        // Immediately after startup, /api/v1/system warns about the missing firewall rules
+        var before = (await admin.GetFromJsonAsync("/api/v1/system", NineLivesJsonContext.Default.SystemStatusResponse))!;
+        Assert.Contains(before.Warnings, w => w.Contains("INPUT and DOCKER-USER", StringComparison.Ordinal));
+        var firewallState = Assert.Single(before.Connections, c => c.Name == "Neko chamber firewall");
+        Assert.True(firewallState.IsEnabled);
+        Assert.Contains("INPUT and DOCKER-USER", firewallState.Problem, StringComparison.Ordinal);
+
+        // Admin applies iptables rules on the host and re-runs Check Connections
+        docker.ProbeExitCode = NekoFirewallChecker.ExitCodeOk;
+        using var checkResponse = await admin.PostAsync("/api/v1/system/check", content: null);
+        Assert.Equal(HttpStatusCode.OK, checkResponse.StatusCode);
+        var checks = (await checkResponse.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.IReadOnlyListConnectionCheck))!;
+        var firewallCheck = Assert.Single(checks, c => c.Name == "Neko chamber firewall");
+        Assert.Null(firewallCheck.Problem);
+
+        // The warning and failing connection state are now cleared
+        var after = (await admin.GetFromJsonAsync("/api/v1/system", NineLivesJsonContext.Default.SystemStatusResponse))!;
+        Assert.DoesNotContain(after.Warnings, w => w.Contains("DOCKER-USER", StringComparison.Ordinal));
+        var afterState = Assert.Single(after.Connections, c => c.Name == "Neko chamber firewall");
+        Assert.Null(afterState.Problem);
+        Assert.NotNull(afterState.LastSuccessUtc);
+    }
+
+    private static async Task<HttpClient> SignInAsync(WebApplicationFactory<Program> factory, string email, string role)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/auth/dev-login",
+            new DevLoginRequest(email, null, [role]),
+            NineLivesJsonContext.Default.DevLoginRequest);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DictionaryStringString);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!["token"]);
+        return client;
+    }
+
+    private static async Task<DetonationChamber> LaunchChamberAsync(HttpClient client)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/v1/chambers/launch",
+            new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null),
+            NineLivesJsonContext.Default.LaunchChamberRequest);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!;
+    }
+
+    private static async Task<string> IssueChamberTokenAsync(HttpClient client, string chamberId)
+    {
+        using var response = await client.PostAsync($"/api/v1/chambers/{chamberId}/token", content: null);
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ChamberAccessTokenResponse))!;
+        return body.EphemeralToken;
+    }
+
+    private sealed class SandboxApiFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:DryRunMode"] = "true",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:EnableDevBootstrapAuth"] = "true"
+            }));
+        }
+    }
+
+    private sealed class NekoFirewallApiFactory(FakeDockerFirewallHost docker) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:SqliteConnectionString"] = "Data Source=:memory:",
+                ["Storage:AuditLogExportPath"] = string.Empty,
+                ["Kasm:Enabled"] = "false",
+                ["Neko:DryRunMode"] = "false",
+                ["Neko:DockerApiBaseUrl"] = "http://docker-proxy:2375",
+                ["Neko:NetworkName"] = "ninelives_detonation_net",
+                ["Cyberbro:Enabled"] = "false",
+                ["Security:EnableDevBootstrapAuth"] = "true"
+            }));
+            builder.ConfigureServices(services =>
+            {
+                services.AddHttpClient("docker").ConfigurePrimaryHttpMessageHandler(() => new DelegateHandler(docker.Handle));
+            });
+        }
+    }
+
+    private sealed class FakeDockerFirewallHost
+    {
+        public int ProbeExitCode { get; set; }
+        public bool FailDestroy { get; set; }
+        public bool OmitGateway { get; set; }
+        public HashSet<string> MissingImages { get; } = new(StringComparer.Ordinal);
+        public string? LastCreatedImage { get; private set; }
+        public List<string> RemovedContainers { get; } = [];
+        private int _nextId;
+
+        public HttpResponseMessage Handle(HttpRequestMessage request)
+        {
+            var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (request.Method == HttpMethod.Get && path.StartsWith("/v1.47/networks/", StringComparison.Ordinal))
+            {
+                return Json(HttpStatusCode.OK, OmitGateway
+                    ? """{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"IPAM":{"Config":[{"Subnet":"10.219.3.0/26"}]}}"""
+                    : """{"Id":"1234567890abcdef1234567890abcdef","Name":"ninelives_detonation_net","Internal":false,"IPAM":{"Config":[{"Subnet":"10.219.3.0/26","Gateway":"10.219.3.1"}]}}""");
+            }
+
+            if (request.Method == HttpMethod.Get && path == "/v1.47/containers/json")
+            {
+                return Json(HttpStatusCode.OK, "[]");
+            }
+
+            if (request.Method == HttpMethod.Post && path == "/v1.47/containers/create")
+            {
+                var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "{}";
+                using var doc = JsonDocument.Parse(body);
+                var image = doc.RootElement.GetProperty("Image").GetString() ?? string.Empty;
+                if (MissingImages.Contains(image))
+                {
+                    return Json(HttpStatusCode.NotFound, """{"message":"No such image"}""");
+                }
+
+                LastCreatedImage = image;
+                var id = request.RequestUri?.Query.Contains("fwprobe", StringComparison.Ordinal) == true ? "probe-1" : $"ctr-{++_nextId}";
+                return Json(HttpStatusCode.Created, $$"""{"Id":"{{id}}"}""");
+            }
+
+            if (request.Method == HttpMethod.Post && path.EndsWith("/start", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            if (request.Method == HttpMethod.Post && path.EndsWith("/wait", StringComparison.Ordinal))
+            {
+                return Json(HttpStatusCode.OK, $$"""{"StatusCode":{{ProbeExitCode}}}""");
+            }
+
+            if (request.Method == HttpMethod.Get && path.EndsWith("/json", StringComparison.Ordinal))
+            {
+                return Json(HttpStatusCode.OK, """{"Id":"ctr-1","NetworkSettings":{"IPAddress":"10.219.3.10"},"Config":{"Env":[]}}""");
+            }
+
+            if (request.Method == HttpMethod.Delete && path.Contains("/containers/", StringComparison.Ordinal))
+            {
+                var id = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty;
+                if (FailDestroy && !id.StartsWith("probe-", StringComparison.Ordinal))
+                {
+                    return Json(HttpStatusCode.InternalServerError, """{"message":"daemon busy"}""");
+                }
+
+                RemovedContainers.Add(id);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        private static HttpResponseMessage Json(HttpStatusCode status, string json) =>
+            new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class SingleClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handle) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new DelegateHandler(handle)) { BaseAddress = new Uri("http://docker-proxy:2375/") };
+    }
+
+    private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> handle) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(handle(request));
+    }
+}

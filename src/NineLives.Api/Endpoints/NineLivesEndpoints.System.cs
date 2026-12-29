@@ -2,6 +2,7 @@ using System.Globalization;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Orchestrator.Connections;
+using NineLives.Orchestrator.Neko;
 using NineLives.Orchestrator.Notifications;
 using NineLives.Security.Middleware;
 using NineLives.Security.Saml;
@@ -21,13 +22,35 @@ public static partial class NineLivesEndpoints
             }
 
             return Results.Ok(new SystemStatusResponse(
-                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
+                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
-        // Asks each service once, and only reads
-        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, CancellationToken ct) =>
-            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem) ? errorResult! : Results.Ok(await checker.CheckAsync(ct)))
-            .RequirePermission(NineLivesPermissions.AdminSystem);
+        // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)
+        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, NekoFirewallChecker firewallChecker, StartupWarnings warnings, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem))
+            {
+                return errorResult!;
+            }
+
+            var serviceCheckTask = checker.CheckAsync(ct);
+            Task<string?>? firewallTask = null;
+            if (firewallChecker.IsApplicable)
+            {
+                // Run with its own bounded timeout (not linked to client disconnect) so a closing tab cannot poison cached firewall state
+                firewallTask = firewallChecker.CheckAsync(CancellationToken.None);
+            }
+
+            var results = new List<ConnectionCheck>(await serviceCheckTask);
+            if (firewallTask is not null)
+            {
+                var problem = await firewallTask.WaitAsync(ct);
+                warnings.SetCheckWarning(StartupWarnings.NekoFirewallKey, problem);
+                results.Add(new ConnectionCheck("Neko chamber firewall", problem));
+            }
+
+            return Results.Ok<IReadOnlyList<ConnectionCheck>>(results);
+        }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Nothing else shows whether the messages arrive before one matters
         app.MapPost("/api/v1/system/test-message", async (HttpContext http, CaseNotificationService notifications, CancellationToken ct) =>
@@ -54,18 +77,31 @@ public static partial class NineLivesEndpoints
     }
 
     /// <summary>Those that the settings switch on, and the others as switched off.</summary>
-    private static IReadOnlyList<ConnectionState> ConnectionsOf(SettingsInForce settings, ConnectionMonitor monitor)
+    private static IReadOnlyList<ConnectionState> ConnectionsOf(SettingsInForce settings, ConnectionMonitor monitor, StartupWarnings warnings)
     {
         var (sentinel, defender, kasm) = (settings.Sentinel.Enabled, settings.Defender.Enabled, settings.Kasm);
-        return
-        [
+        var list = new List<ConnectionState>
+        {
             monitor.Get(ConnectionMonitor.Entra) with { IsEnabled = sentinel || defender },
             monitor.Get(ConnectionMonitor.Sentinel) with { IsEnabled = sentinel },
             monitor.Get(ConnectionMonitor.Defender) with { IsEnabled = defender },
             monitor.Get(kasm.Enabled ? ConnectionMonitor.Kasm : ConnectionMonitor.Docker) with { IsEnabled = kasm.Enabled ? !kasm.DryRunMode : !settings.Neko.DryRunMode },
             monitor.Get(ConnectionMonitor.Cyberbro) with { IsEnabled = settings.Cyberbro.Enabled },
             monitor.Get(ConnectionMonitor.Teams) with { IsEnabled = settings.Notifications.Address is not null }
-        ];
+        };
+
+        if (!kasm.Enabled && !settings.Neko.DryRunMode && warnings is not null)
+        {
+            var (isChecked, warning, checkedAt) = warnings.GetCheckState(StartupWarnings.NekoFirewallKey);
+            list.Add(new ConnectionState(
+                Name: "Neko chamber firewall",
+                LastSuccessUtc: isChecked && warning is null ? checkedAt : null,
+                LastFailureUtc: warning is not null ? checkedAt : null,
+                Problem: warning)
+            { IsEnabled = true });
+        }
+
+        return list;
     }
 
     private static async Task<IReadOnlyList<SystemSetting>> DescribeSettingsAsync(SettingsInForce settings, ISentinelSoarClient shipper, IAuditAndCaseStore store, CancellationToken ct)

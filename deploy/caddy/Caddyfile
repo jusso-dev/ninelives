@@ -20,6 +20,14 @@
 	# automatic Let's Encrypt / ZeroSSL certificates.
 	{$CADDY_TLS_DIRECTIVE:tls internal}
 
+	# Neko chambers share detonation_net with Caddy so Caddy can proxy to them, never the reverse.
+	# Refuse every request arriving from detonation_net so a compromised chamber cannot reach the
+	# console, its static assets, SAML endpoints, health probes, or other chambers through Caddy.
+	@from_detonation_net remote_ip {$DETONATION_NET_CIDR:10.219.3.0/26}
+	handle @from_detonation_net {
+		respond 403
+	}
+
 	# Structured JSON access logs to stdout for SIEM collection
 	log {
 		output stdout

@@ -18,6 +18,8 @@ services:
     logging: *default-logging
     ports:
       - "4445:4445"
+    environment:
+      DETONATION_NET_CIDR: ${DETONATION_NET_CIDR:-10.219.3.0/26}
     volumes:
       - ./deploy/caddy/Caddyfile.homelab:/etc/caddy/Caddyfile:ro
     cap_drop:
@@ -34,8 +36,10 @@ services:
     depends_on:
       - ninelives-api
     networks:
-      - frontend_net
-      - detonation_net
+      frontend_net:
+        gw_priority: 100
+      detonation_net:
+        gw_priority: 0
 
   ninelives-api:
     build:
@@ -262,7 +266,7 @@ networks:
     driver: bridge
     ipam:
       config:
-        - subnet: 10.219.3.0/26
+        - subnet: ${DETONATION_NET_CIDR:-10.219.3.0/26}
   cti_egress_net:
     name: ninelives_cti_egress_net
     driver: bridge

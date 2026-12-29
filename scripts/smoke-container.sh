@@ -23,10 +23,10 @@ cleanup() {
     docker logs --tail 20 "$ID-caddy" 2>&1 || true
     docker logs --tail 20 "$ID-squid" 2>&1 || true
   fi
-  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" "$ID-chamber" "$ID-docker" "$ID-kasm" "$ID-with-kasm" >/dev/null 2>&1 || true
+  docker rm -f "$ID-api" "$ID-caddy" "$ID-squid" "$ID-bad" "$ID-restored" "$ID-chamber" "$ID-det-probe" "$ID-docker" "$ID-kasm" "$ID-with-kasm" >/dev/null 2>&1 || true
   SECURITY_SESSION_ENCRYPTION_KEY_BASE64=x "${COMPOSE[@]}" down >/dev/null 2>&1 || true
   docker volume rm "$ID-data" "$ID-restored" "$ID-certs" >/dev/null 2>&1 || true
-  docker network rm "$ID-net" >/dev/null 2>&1 || true
+  docker network rm "$ID-net" "$ID-det-net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -277,6 +277,31 @@ expect_status "a chamber cannot redirect to the API" 502 "${VISIT[@]}" "$BASE/aw
 expect_status "a page of a chamber can be loaded again" 304 "${VISIT[@]}" "$BASE/unchanged"
 expect_status "cookies that a chamber has planted are removed" 431 -H "Host: localhost" -H "Cookie: planted=$(head -c 13000 /dev/zero | tr '\0' x)" "http://localhost:$PORT/"
 pass "a hostile chamber stays away from the console"
+
+# --- A compromised chamber on detonation_net cannot reach the console through Caddy -----------------------------
+docker network create "$ID-det-net" >/dev/null
+DET_SUBNET="$(docker network inspect "$ID-det-net" --format '{{(index .IPAM.Config 0).Subnet}}')"
+docker rm -f "$ID-caddy" >/dev/null 2>&1 || true
+docker create --name "$ID-caddy" --network "$ID-net" -p 127.0.0.1::80 \
+  -e NINELIVES_DOMAIN=http://localhost -e CADDY_TLS_DIRECTIVE= -e DETONATION_NET_CIDR="$DET_SUBNET" "$CADDY_IMAGE" >/dev/null
+# Mirror docker-compose.yml: attach detonation_net before start with lower gateway priority so host return traffic stays on frontend_net.
+docker network connect --gw-priority -1 "$ID-det-net" "$ID-caddy"
+docker cp -q "$ROOT/deploy/caddy/Caddyfile" "$ID-caddy:/etc/caddy/Caddyfile"
+docker start "$ID-caddy" >/dev/null
+PORT="$(docker port "$ID-caddy" 80/tcp | head -1 | sed 's/.*://')"
+for _ in $(seq 1 20); do curl -s -o /dev/null "http://localhost:$PORT/healthz" -H "Host: localhost" && break; sleep 0.5; done
+# Host/frontend traffic still works
+expect_status "frontend client still reaches console" 200 -H "Host: localhost" "http://localhost:$PORT/"
+expect_status "frontend client still reaches healthz" 200 -H "Host: localhost" "http://localhost:$PORT/healthz"
+# A container on detonation_net must get 403 for every console/API/SAML/health endpoint
+CADDY_DET_IP="$(docker inspect "$ID-caddy" --format "{{(index .NetworkSettings.Networks \"$ID-det-net\").IPAddress}}")"
+docker run --rm --name "$ID-det-probe" --network "$ID-det-net" "$CADDY_IMAGE" sh -ec '
+  for path in / /app.js /healthz /saml/metadata /api/v1/cases; do
+    code="$(wget -q -S -O - --header="Host: localhost" "http://'"$CADDY_DET_IP"'$path" 2>&1 | awk "/^  HTTP\// { print \$2; exit }")"
+    [ "$code" = "403" ] || { echo "detonation_net got HTTP $code for $path" >&2; exit 1; }
+  done
+' || fail "a container on detonation_net reached Caddy console pages"
+pass "a chamber on detonation_net cannot reach the console through Caddy"
 
 # --- Production egress proxy ----------------------------------------------------------------------------------
 docker create --name "$ID-squid" --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \

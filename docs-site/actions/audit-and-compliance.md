@@ -3,7 +3,7 @@
 <RoleBadges
   :roles="['SocViewer', 'SocAnalyst', 'DetonationOperator', 'SoarAutomation', 'PlatformAdmin']"
   :permissions="['audit:read', 'audit:export', 'admin:audit_ship']"
-  label="Read and verify (everybody) · Export (analysts):"
+  label="Read and verify (everybody) · Export (all human roles):"
 />
 
 The ledger says who did what, when and from where: every sign-in, every change of a case, every chamber, block and export. Entries are only added. Each one is tied to the one before it, so that a later change can be found.
@@ -92,7 +92,7 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Auth / SAML** | `saml.slo.completed` | `Success` | SAML Single Logout ended a session. |
 | **Auth / Session** | `auth.dev_login` | `Success` | Somebody signed in without a password, which only works in development. |
 | **Auth / Session** | `auth.logout` | `Success` | User signed out via `POST /api/v1/auth/logout`. |
-| **Auth / Session** | `session.end` | `Success` | An administrator ended all sessions of a person, with their IDs. |
+| **Auth / Session** | `session.end` | `Success` / `Degraded` | An administrator ended all sessions of a person (with their session IDs), invalidated their chamber tokens, and destroyed their active chambers (`chambersEnded`, `chambersFailed`, `chambers`). `Degraded` when an upstream chamber destroy has not been confirmed yet. |
 | **Auth / Session** | `auth.permission.denied` | `Denied` | A signed-in user or API key asked for something that the role does not allow. |
 | **Auth / Session** | `auth.api_key.rejected` | `Denied` | A request came with an API key that is not known. |
 | **Cases & Triage** | `case.create` | `Success` | A case was created by hand or from an incident of Sentinel, with the address that was entered. |
@@ -115,7 +115,7 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
 | **Chambers** | `chamber.extend` | `Success` | Somebody gave a chamber more time, with the time before and after. |
 | **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it, and `requestedBy` who asked for the end, also when the reaper had to finish it. When it was quarantined, `quarantinedBy` and `quarantineReason` say who wanted to keep it and why. |
-| **Audit** | `audit.export` | `Success` | The ledger was exported as CEF. |
+| **Audit** | `audit.export` | `Success` | The ledger was exported as CEF or CSV. |
 | **Audit** | `audit.chain.broken` | `Failed` | NineLives noticed that the ledger was changed by something else, with the reason. Recorded once for each reason until the next start. |
 | **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |
 | **Defender** | `defender.email.search` | `Success` / `Failed` | The mailboxes of the organisation were searched for the emails of a case, with the number of copies and mailboxes. |

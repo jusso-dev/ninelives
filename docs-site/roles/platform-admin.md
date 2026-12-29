@@ -12,7 +12,7 @@ For whoever runs NineLives, and for whoever has to stop something for the whole 
 | :--- | :--- |
 | Lock a browser and keep it as evidence | [Detonation chambers](#lock-a-chamber-or-all-of-them) |
 | Block an indicator on every device, remove an email from all mailboxes, and undo both | **Response** in a case, see [Defender](/integrations/defender) |
-| Delete a case for good | **Response** in a case, see [Cases](/actions/investigation-cases) |
+| Delete a case for good | **Overview** (below **Details**) in a case, see [Cases](/actions/investigation-cases) |
 | See whether every connection works | [System](#does-everything-work) |
 | See who is signed in and who gets which role | [Access control](#who-has-access) |
 | Sign somebody out everywhere | [Access control](#when-somebody-leaves-or-loses-a-role) |
@@ -44,18 +44,21 @@ When something is wrong with a running browser, or it has to be kept as evidence
   :roles="['PlatformAdmin']"
 />
 
-**Access control** has three parts:
+**Access control** has four parts:
 
 - **Signed in** lists everybody whose session can still be used, with their role.
+- **Keys and tokens** lists every configured API key, token and signed webhook, with its roles, permission limits, and when it was last used since startup (never showing secrets).
 - **Who gets a role** says what happens to somebody without a role, and lists the groups that you have mapped. In production, it has to say that people without a role cannot sign in.
 - **What a role may do** is a table of all permissions, with a search. Who has a role is decided in Entra ID.
 
 ## Does everything work?
 **System** answers this without a look at the log:
 
-- **Connections** shows what Entra ID, Sentinel, Defender, Kasm and Cyberbro answered last. A red number in the menu counts those that fail, for example because a client secret has expired.
-- **Check Connections** tries each of them once. It only reads, so nothing is searched, blocked or launched. It names what is missing: a role on the Sentinel workspace, a permission without consent, or a browser that Kasm does not have.
-- **Settings to correct** repeats the warnings from the start, for example about a setting with a typing error.
+- **Connections** shows what Entra ID, Sentinel, Defender, Kasm (or Docker + **Neko chamber firewall** when using the legacy Neko backend), Cyberbro and Microsoft Teams answered last. A red number in the menu counts those that fail, for example because a client secret has expired or Neko host firewall rules are missing.
+- **Check Connections** tries each enabled service once. It only reads (except when legacy Neko is live, where it runs a 2-second self-cleaning firewall probe container on `ninelives_detonation_net`), and names what is missing: a role on the Sentinel workspace, a permission without consent, a browser that Kasm does not have, or missing `INPUT`/`DOCKER-USER` firewall rules.
+- **Send Test Message** (visible when `Notifications__WebhookUrl` is configured) sends a test card to Microsoft Teams and reports whether the workflow accepted it.
+- **Where cases come from** shows each API key or signed webhook that can create cases, how many cases it brought in over the last 7 days, and warns when a previously active playbook has been quiet for 3 days.
+- **Settings to correct** repeats the warnings from the start, for example about a setting with a typing error or missing Neko chamber firewall rules.
 - **Settings in force** says how long cases and sessions are kept, which domains are yours, and when the certificate for the sign-in ends.
 
 For an alert when nobody is looking, use [the metrics](/getting-started/operations#monitoring).
@@ -64,8 +67,11 @@ For an alert when nobody is looking, use [the metrics](/getting-started/operatio
 NineLives asks Entra ID at sign-in only. A session keeps its roles until it ends, 8 hours after the sign-in unless you change `SECURITY_SESSION_TTL_MINUTES`, also when the account was disabled in the meantime.
 
 1. Disable the account in Entra ID, or take the group or app role away.
-2. In **Access control**, choose **End Sessions** next to the person. All of their browsers are signed out at once. The ledger records it as `session.end`.
-3. Give their open cases to somebody else, and [burn their chambers](/actions/detonation-chambers). A chamber that is open in a browser goes on until its time is over.
+2. In **Access control**, choose **End Sessions** next to the person and confirm. NineLives immediately:
+   - revokes all of their browser sessions across every tab and device;
+   - invalidates any chamber access tokens and cookies issued to them before that moment (persisted across restarts and backups);
+   - destroys every `Running` or `Provisioning` detonation chamber they launched or opened (`destroy_kasm` in Kasm or forced container removal in Neko), cutting off any browser tab that is still streaming immediately. Chambers already `Quarantined` for forensic review are left quarantined (still locked from access). If Kasm or Docker does not confirm a destruction, the chamber moves to `Terminating` (access blocked) and the reaper retries every 30 seconds, while the toast and `session.end` audit entry (`outcome: Degraded`) report how many chambers still need confirmation.
+3. Give their open cases to somebody else.
 
 An API key belongs to nobody. If the person knew one, [replace it](/getting-started/operations#rotating-secrets). **Keys and tokens** in **Access control** lists them all, with their roles, their limits, and when each was used last.
 

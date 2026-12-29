@@ -2,6 +2,19 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## Unreleased
+
+### Security & Sandbox Hardening
+
+- **"End Sessions" now cuts off open chamber tabs immediately.** Ending a person's sessions (`POST /api/v1/sessions/end` or **Access control → End Sessions**) now also invalidates all chamber access tokens and cookies issued to them before that moment (persisted across restarts and restores), tracks direct `forward_auth` chamber openings, and destroys every `Running` or `Provisioning` chamber they launched or opened so already-streaming Kasm or Neko browser tabs stop immediately. Already-quarantined chambers stay locked under quarantine. `EndSessionsResult` now includes `chambersEnded` and `chambersFailed`.
+- **Neko chambers can no longer reach the console through Caddy.** `deploy/caddy/Caddyfile` and `deploy/caddy/Caddyfile.homelab` now refuse every request originating from `detonation_net` (`{$DETONATION_NET_CIDR:10.219.3.0/26}`) with `403`, and Compose assigns `frontend_net` higher gateway priority (`gw_priority: 100` vs `0`, requiring Docker Engine 28.0+ / Docker Compose 2.33+) so published host traffic never enters via `detonation_net`.
+- **Start-up and on-demand Neko host firewall verification.** When running the legacy Neko backend (`KASM_ENABLED=false` and `NEKO_DRY_RUN_MODE=false`), NineLives now runs a short-lived hardened probe container on `ninelives_detonation_net` at start-up (and on **System → Check Connections**) to verify that both the host `INPUT` and `DOCKER-USER` iptables rules are in place, surfacing clear warnings in startup logs, **System → Settings to correct**, **System → Connections**, and `/metrics` (`ninelives_connection_failing`) whenever rules are missing or unverifiable.
+
+### Documentation
+
+- Added prominent upgrade instructions in `docs-site/getting-started/operations.md`, `docs-site/integrations/sentinel-soar.md`, and `README.md` calling out the mandatory `v1.1.1 -> v1.1.2` redeployment of `deploy/sentinel/NineLives-Reported-Email.json`.
+- Caught up documentation across `docs-site/` and `docs/THREAT_MODEL.md` for all changes since 25 December (pre-binding auth enforcement, Defender duplicate-removal refusal and benign-email warning, acted-on uncertain copies in HTML reports, Delete Case location, `beforeunload` draft guard, Mimecast links, `.xlsb`/LibreOffice/PDF/PGP decoders, `PlatformAdmin` Access control & System panels, `RolePermissionMatrix`, and `scripts/verify-ci.sh`).
+
 ## 1.1.2 (2026-12-29)
 
 Patch release from Test Round 2, again real-user and adversarial testing, against published `v1.1.1`.

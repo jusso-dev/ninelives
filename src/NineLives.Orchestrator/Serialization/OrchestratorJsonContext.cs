@@ -48,6 +48,10 @@ public sealed class DockerHostConfig
     [JsonPropertyName("AutoRemove")]
     public bool AutoRemove { get; set; }
 
+    [JsonPropertyName("ReadonlyRootfs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReadonlyRootfs { get; set; }
+
     [JsonPropertyName("NetworkMode")]
     public string NetworkMode { get; set; } = string.Empty;
 
@@ -143,6 +147,42 @@ public sealed class DockerEndpointSettings
 {
     [JsonPropertyName("IPAddress")]
     public string? IPAddress { get; set; }
+}
+
+public sealed class DockerWaitContainerResponse
+{
+    [JsonPropertyName("StatusCode")]
+    public int StatusCode { get; set; }
+}
+
+public sealed class DockerInspectNetworkResponse
+{
+    [JsonPropertyName("Id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("Name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("Internal")]
+    public bool Internal { get; set; }
+
+    [JsonPropertyName("IPAM")]
+    public DockerNetworkIpam? Ipam { get; set; }
+}
+
+public sealed class DockerNetworkIpam
+{
+    [JsonPropertyName("Config")]
+    public List<DockerNetworkIpamConfig>? Config { get; set; }
+}
+
+public sealed class DockerNetworkIpamConfig
+{
+    [JsonPropertyName("Subnet")]
+    public string? Subnet { get; set; }
+
+    [JsonPropertyName("Gateway")]
+    public string? Gateway { get; set; }
 }
 
 // ============================================================================
@@ -601,6 +641,10 @@ public sealed class SentinelDcrAuditRecord
 [JsonSerializable(typeof(DockerContainerState))]
 [JsonSerializable(typeof(DockerNetworkSettings))]
 [JsonSerializable(typeof(DockerEndpointSettings))]
+[JsonSerializable(typeof(DockerWaitContainerResponse))]
+[JsonSerializable(typeof(DockerInspectNetworkResponse))]
+[JsonSerializable(typeof(DockerNetworkIpam))]
+[JsonSerializable(typeof(DockerNetworkIpamConfig))]
 [JsonSerializable(typeof(KasmAuthRequest))]
 [JsonSerializable(typeof(KasmGetImagesResponse))]
 [JsonSerializable(typeof(KasmImageDto))]

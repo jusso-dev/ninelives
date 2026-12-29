@@ -116,6 +116,7 @@ jobs:
             and .services.cyberbro.environment.PROXY_URL == "http://egress-proxy:3128"
             and .networks.internal_net.internal
             and .networks.frontend_net.ipam.config[0].subnet == "10.219.1.0/28"
+            and .services.caddy.networks.frontend_net.gw_priority > .services.caddy.networks.detonation_net.gw_priority
           ' /tmp/compose.json
 
           # NineLives believes a peer in frontend_net about the address of a client, and Kasm runs hostile pages

@@ -57,6 +57,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     // Read on every authenticated request, so revocations are served from memory and written through to SQLite.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _endedPeople = new(StringComparer.OrdinalIgnoreCase);
     private volatile AuditVerificationResult? _lastVerification;
     private volatile StorageHealth? _lastStorageHealth;
     private volatile VerifiedChain? _verifiedChain;
@@ -242,6 +243,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     session_id TEXT PRIMARY KEY,
                     session_json TEXT NOT NULL,
                     expires_at_unix INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ended_people (
+                    person TEXT PRIMARY KEY COLLATE NOCASE,
+                    ended_at_utc TEXT NOT NULL
                 );
                 """;
 
@@ -1081,16 +1087,53 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     public bool IsSessionRevoked(string sessionId) => _revokedSessions.ContainsKey(sessionId);
 
+    public async Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(person);
+        ct = CancellationToken.None;
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        var normalized = person.Trim();
+        var utc = endedAtUtc.ToUniversalTime();
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO ended_people (person, ended_at_utc) VALUES ($person, $ended_at_utc)
+            ON CONFLICT(person) DO UPDATE SET ended_at_utc = CASE WHEN excluded.ended_at_utc > ended_people.ended_at_utc THEN excluded.ended_at_utc ELSE ended_people.ended_at_utc END;
+            """;
+        cmd.Parameters.AddWithValue("$person", normalized);
+        cmd.Parameters.AddWithValue("$ended_at_utc", utc.ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        _endedPeople.AddOrUpdate(normalized, utc, (_, existing) => utc > existing ? utc : existing);
+    }
+
+    public DateTimeOffset? GetSessionsEndedBefore(string person) =>
+        !string.IsNullOrWhiteSpace(person) && _endedPeople.TryGetValue(person.Trim(), out var endedAt) ? endedAt : null;
+
     private async Task LoadRevokedSessionsAsync(SqliteConnection connection, CancellationToken ct)
     {
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT session_id, expires_at_unix FROM revoked_sessions WHERE expires_at_unix > $now_unix;";
         cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            _revokedSessions[reader.GetString(0)] = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(1));
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                _revokedSessions[reader.GetString(0)] = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(1));
+            }
+        }
+
+        await using var ended = connection.CreateCommand();
+        ended.CommandText = "SELECT person, ended_at_utc FROM ended_people;";
+        await using var endedReader = await ended.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await endedReader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (DateTimeOffset.TryParse(endedReader.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at))
+            {
+                _endedPeople[endedReader.GetString(0)] = at;
+            }
         }
     }
 

@@ -61,8 +61,8 @@ NineLives does not keep the files that it analyses, so it cannot put one into a 
 
 <ScreenshotFigure
   src="/screenshots/08-live-kasm-brave-threat-intel.png"
-  alt="A Chromium browser in a chamber"
-  title="Chromium in a chamber"
+  alt="A Chromium-based browser (Brave) in a Kasm Workspaces chamber"
+  title="Chromium-based browser in a chamber"
   caption="The page runs in Kasm. Your browser only gets its picture."
   :roles="['DetonationOperator', 'PlatformAdmin']"
 />
@@ -84,6 +84,8 @@ Each row names the link and the case, who has started the chamber and who has op
 
 **Burn Life** destroys the browser with its memory, cookies and downloads, and wipes the stored session access URL from NineLives' database. For the chamber of a colleague, or one that is quarantined, it asks first, because nothing can be brought back.
 
+When a `PlatformAdmin` uses **End Sessions** for a person in **Access control**, NineLives also destroys every `Running` or `Provisioning` chamber that person launched or opened and invalidates all of their previously issued chamber access tokens, cutting off any browser tab that is still streaming immediately. Chambers already `Quarantined` stay locked under quarantine.
+
 A chamber also ends by itself when its time is over. After a crash or restart, NineLives sweeps immediately on startup (and every 30 seconds afterwards) to finish destroying any `Terminating`, expired, or interrupted chambers. When somebody has deleted its session in Kasm, NineLives notices within a minute or so and gives the place to the next one. This needs the permission `Sessions View` for the API key of Kasm.
 
 ## What stays
@@ -102,4 +104,6 @@ Containers of the Neko backend have a name that NineLives knows beforehand, so i
 
 Neko opens in the same way, with a link that is valid for five minutes. The link signs you in to the page of the chamber, and the browser in it has already opened the target. Its traffic goes through the egress proxy, and it cannot resolve names by itself. The ad blocker of the Neko image is left out, because it would hide what a hostile page does.
 
-These chambers have the address of the console, so NineLives treats them as hostile. Caddy passes them no cookies, and of their answers only the headers that a page needs. It lets their page talk only to its own path, and refuses redirects. A hostile page can still sign you out of the console, but not act as you. If you use another proxy, it has to do the same for `/chambers/*`; the rules are in `deploy/caddy/Caddyfile`.
+These chambers have the address of the console, so NineLives treats them as hostile. Caddy passes them no cookies, refuses every request arriving from `detonation_net` (`{$DETONATION_NET_CIDR:10.219.3.0/26}`) with `403` so a compromised chamber container cannot reach the console's pages or `/api/*`, and forwards only the response headers that a page needs. It lets their page talk only to its own path, and refuses redirects. A hostile page can still sign you out of the console, but not act as you. If you use another proxy, it has to do the same for `/chambers/*` and block requests from the chamber subnet; the rules are in `deploy/caddy/Caddyfile`.
+
+At start-up (and when an administrator runs **Check Connections** in **System**), NineLives runs a short-lived hardened probe container on `ninelives_detonation_net` to verify that both the host `INPUT` and `DOCKER-USER` firewall rules from [Architecture → Neko chambers](/architecture/overview#neko-chambers) are in place, warning clearly if either is missing or could not be checked.

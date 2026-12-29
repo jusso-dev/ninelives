@@ -243,6 +243,20 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 
 ## Upgrade
 
+::: warning Container upgrades do not update Azure playbooks
+Pulling a new NineLives image updates the server only. Whenever a release changes a Sentinel playbook or KQL rule, redeploy that template in Azure too.
+
+- **Upgrading from `v1.1.1` (or `v1.1.0`):** you **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` to get the newest-unread report scheduling fix (otherwise a campaign flood still delays new reports behind older ones):
+  ```bash
+  az deployment group create \
+    --resource-group rg-sentinel-soc \
+    --template-file deploy/sentinel/NineLives-Reported-Email.json \
+    --parameters NineLivesBaseUrl=https://soar.example.com KeyVaultName=kv-sentinel-soc ReportingMailbox=phishing-reports@example.com
+  ```
+- **Upgrading from before `v1.1.0`:** also redeploy `NineLives-AutoTriage-Phishing.json`, `NineLives-Malware-Detonation.json`, and Query 3 from `deploy/sentinel/kql/ninelives-hunting.kql`.
+- **Docker requirement:** `docker-compose.yml` uses `gw_priority` on Caddy's networks so published host traffic always enters via `frontend_net` while `detonation_net` is refused. This requires **Docker Engine 28.0+** and **Docker Compose 2.33+**.
+:::
+
 These steps upgrade from one published release to another, for example to `1.1.2`.
 
 1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
@@ -256,6 +270,8 @@ docker compose up -d --no-build
 curl -fsS https://soar.example.com/healthz
 curl -fsS https://soar.example.com/readyz
 ```
+
+4. If the changelog's **Before you upgrade** section lists any Sentinel playbook or KQL updates (such as `deploy/sentinel/NineLives-Reported-Email.json` for `v1.1.2`), redeploy them in Azure now.
 
 The database is updated automatically when the new version starts. Published images are `linux/amd64`; on Arm or other platforms, build with `docker compose up -d --build`.
 

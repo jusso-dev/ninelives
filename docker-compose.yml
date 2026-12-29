@@ -53,13 +53,17 @@ services:
       # "-" rather than ":-", so an explicitly empty value selects Let's Encrypt instead of a self-signed cert
       CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE-tls internal}
       CADDY_TRUSTED_PROXIES_OPTION: ${TRUSTED_PROXY:+trusted_proxies static ${TRUSTED_PROXY}}
+      # Subnet of detonation_net so Caddy refuses every request originating from a Neko chamber container
+      DETONATION_NET_CIDR: ${DETONATION_NET_CIDR:-10.219.3.0/26}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:
-      - frontend_net
-      - detonation_net
+      frontend_net:
+        gw_priority: 100
+      detonation_net:
+        gw_priority: 0
     depends_on:
       ninelives-api:
         condition: service_healthy
@@ -429,7 +433,7 @@ networks:
     driver: bridge
     ipam:
       config:
-        - subnet: 10.219.3.0/26
+        - subnet: ${DETONATION_NET_CIDR:-10.219.3.0/26}
 
   # Dedicated CTI enrichment egress network (isolates Cyberbro from untrusted detonation_net)
   cti_egress_net:

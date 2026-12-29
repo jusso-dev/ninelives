@@ -126,6 +126,8 @@ docker compose pull && docker compose up -d --no-build
 
 The [quickstart](./docs-site/getting-started/quickstart.md) has the settings for the first start, the permissions of the API key, and how to [run Kasm on the same host](./docs-site/getting-started/quickstart.md#kasm-on-the-same-host) for a trial.
 
+> **Upgrading from v1.1.1 (or v1.1.0)?** Follow the [upgrade steps](./docs-site/getting-started/operations.md#upgrade) and **redeploy `deploy/sentinel/NineLives-Reported-Email.json`** in Azure — container upgrades do not update Logic App playbooks.
+
 ### Option 3: Build & Test Locally with .NET 11 SDK & Playwright E2E
 
 ```bash
@@ -145,6 +147,9 @@ cd ../..
 
 # Test the production container image (Native AOT, read-only, no capabilities, behind Caddy)
 docker build -t ninelives:ci-test . && scripts/smoke-container.sh ninelives:ci-test
+
+# Run every CI workflow step and security audit on a clean checkout of HEAD
+scripts/verify-ci.sh
 
 # Compile Native AOT binary locally
 dotnet publish src/NineLives.Api/NineLives.Api.csproj \

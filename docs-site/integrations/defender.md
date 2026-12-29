@@ -79,7 +79,7 @@ NineLives looks for the message ID of the email, for its sender together with it
 - An email with a forged address of your own organisation is not searched for by sender and subject, because that would find the real emails, too.
 - Emails that were never delivered to a mailbox, for example because they are in quarantine, are in the list and marked.
 - The list ends at 500 copies. Those that can be certain come first, and those that you have removed come last. After removing the first 500, search again for the rest.
-- The [report](/actions/investigation-cases) and the comment in Sentinel say how many certain copies there were and how many were removed.
+- The [report](/actions/investigation-cases) and the comment in Sentinel say how many certain copies there were and how many were removed. Any uncertain (`Not certain`) copies that an administrator removed or put back are also listed in **Who got the email** and **What was done** in the exported HTML report.
 
 ## 5. Remove the copies
 
@@ -92,6 +92,8 @@ DEFENDER_EMAIL_REMOVAL=true
 A `PlatformAdmin` (`defender:block`) then selects copies in the list, gives a reason, reviews and confirms. NineLives selects only the certain ones beforehand. It asks Defender for a **soft delete**: the email disappears from the mailbox, and its recipient and an administrator can still restore it. NineLives never deletes an email for good.
 
 - **Put Back** next to a removed email has Defender move it to the inbox again. When you close a case as a false positive, NineLives offers this for all emails that it had removed.
+- **No duplicate removals within a case:** If another administrator has already removed a copy (and Defender confirmed it, and a later search did not find it still in the mailbox), NineLives refuses a second request with `400`, naming who removed it and when, refreshes the list in the console, and keeps your typed reason in place.
+- **Warning before removing a benign email:** If NineLives judged the email `Benign` (and the case is not closed as a `TruePositive`), the confirmation step warns explicitly before proceeding, guarding against a user reporting a colleague's legitimate email to have it removed.
 - Only emails that the last search of the case has found can be removed, never one by its name. Emails in quarantine or outside of Microsoft 365 cannot be removed.
 - Defender works on a request for some minutes and does not report back. Follow the link to its action center, or search the mailboxes again after an hour. An email that is still there by then is marked and can be selected again.
 - When the answer of Defender is missing, the email counts as removed but not confirmed, so that you can put it back.

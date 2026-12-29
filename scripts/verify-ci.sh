@@ -115,6 +115,7 @@ jq -e '
   and .services.cyberbro.environment.PROXY_URL == "http://egress-proxy:3128"
   and .networks.internal_net.internal
   and .networks.frontend_net.ipam.config[0].subnet == "10.219.1.0/28"
+  and .services.caddy.networks.frontend_net.gw_priority > .services.caddy.networks.detonation_net.gw_priority
 ' "$WORK/compose.json" >/dev/null
 
 SECURITY_SESSION_ENCRYPTION_KEY_BASE64=ci-validation-only \

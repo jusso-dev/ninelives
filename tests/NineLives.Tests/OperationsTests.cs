@@ -1347,6 +1347,8 @@ public sealed class OperationsTests : IDisposable
         public Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw Full();
         public Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>>([]);
+        public Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default) => throw Full();
+        public DateTimeOffset? GetSessionsEndedBefore(string person) => null;
     }
 
     private sealed class ApiFactory(FakeAzure azure, string? database = null) : WebApplicationFactory<Program>
