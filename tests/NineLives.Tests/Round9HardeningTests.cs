@@ -130,6 +130,85 @@ public sealed class Round9HardeningTests
                     Assert.DoesNotContain(marker, text, StringComparison.OrdinalIgnoreCase);
                 }
             }
+
+            // Re-redacting a reported email keeps its neutral title idempotent (does not drift to "Case (personal details removed)")
+            var secondRedact = await admin.PostAsync($"/api/v1/cases/{emlId}/redact-personal-data", JsonContent(
+                new RedactPersonalDataRequest("Repeat privacy audit R9"), NineLivesJsonContext.Default.RedactPersonalDataRequest));
+            Assert.Equal(HttpStatusCode.OK, secondRedact.StatusCode);
+            var redEmlAgain = JsonSerializer.Deserialize(await (await admin.GetAsync($"/api/v1/cases/{emlId}")).Content.ReadAsStringAsync(), NineLivesJsonContext.Default.InvestigationCase)!;
+            Assert.Equal("Reported email (personal details removed)", redEmlAgain.Title);
+        }
+        finally
+        {
+            CleanupDb(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Redaction_ScrubsMasqueradingReasonsMatchedIndicatorsFollowUpActivityDottedNames_AndKeepsUrlContainerAndAttackMapping()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"nl-r9-redact-edges-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var factory = CreateFactory(dbPath);
+            using var admin = CreateClient(factory, AdminKey);
+
+            // Create a manual case and upload a masquerading PDF (MZ header), a dotted surname file, and a short stopword name ("file")
+            var created = JsonSerializer.Deserialize(await (await admin.PostAsync("/api/v1/cases", JsonContent(
+                new CreateCaseRequest("Follow-up for Elena Vance", "https://evil-download-r9.example/drop", null, "Medium", false, false, false),
+                NineLivesJsonContext.Default.CreateCaseRequest))).Content.ReadAsStringAsync(), NineLivesJsonContext.Default.InvestigationCase)!;
+
+            var mzBytes = Encoding.ASCII.GetBytes("MZ" + new string('\0', 64));
+            var upload1 = await admin.PostAsync("/api/v1/artifacts/analyze", JsonContent(
+                new AnalyzeSampleRequest("elena-vance-report.pdf", mzBytes, CaseId: created.CaseId, RunCyberbroHashLookup: false, RunPhishingInspection: false),
+                NineLivesJsonContext.Default.AnalyzeSampleRequest));
+            Assert.Equal(HttpStatusCode.OK, upload1.StatusCode);
+
+            var upload2 = await admin.PostAsync("/api/v1/artifacts/analyze", JsonContent(
+                new AnalyzeSampleRequest("elena.vance", Encoding.UTF8.GetBytes("plain note"), CaseId: created.CaseId, RunCyberbroHashLookup: false, RunPhishingInspection: false),
+                NineLivesJsonContext.Default.AnalyzeSampleRequest));
+            Assert.Equal(HttpStatusCode.OK, upload2.StatusCode);
+
+            // Seed a downloaded-file artifact whose ContainedIn is an HTTP URL and a matched rule indicator naming the uploaded file
+            var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+            var existing = (await store.GetCaseAsync(created.CaseId))!;
+            var extraArtifact = new StaticArtifactAnalysisResult(
+                FileName: "file",
+                SizeBytes: 64,
+                Sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                Sha1: "sha1",
+                Md5: "md5",
+                DetectedFileType: "PE Executable",
+                ShannonEntropy: 2.0,
+                IsHighEntropy: false,
+                MatchedRules: [new YaraRuleMatch("NL-TEST-1", "Test", "High", "Test rule", ["archive entry: elena-vance-report.pdf"])],
+                CarvedIocs: [],
+                Findings: ["File extension masquerading detected: 'file' has magic bytes matching 'PE Executable'."],
+                RiskScore: 25,
+                Verdict: ThreatVerdict.Suspicious,
+                AnalyzedAtUtc: DateTimeOffset.UtcNow,
+                ContainedIn: "https://evil-download-r9.example/drop",
+                Reasons: [new RiskReason(25, "File extension masquerading detected: 'elena-vance-report.pdf' has magic bytes matching 'PE Executable'.")]);
+            await store.SaveCaseAsync(existing with { ArtifactAnalyses = [.. existing.ArtifactAnalyses, extraArtifact] });
+
+            var redactResp = await admin.PostAsync($"/api/v1/cases/{created.CaseId}/redact-personal-data", JsonContent(
+                new RedactPersonalDataRequest("Edge-case redaction check"), NineLivesJsonContext.Default.RedactPersonalDataRequest));
+            Assert.Equal(HttpStatusCode.OK, redactResp.StatusCode);
+
+            var redacted = JsonSerializer.Deserialize(await (await admin.GetAsync($"/api/v1/cases/{created.CaseId}")).Content.ReadAsStringAsync(), NineLivesJsonContext.Default.InvestigationCase)!;
+            var json = await (await admin.GetAsync($"/api/v1/cases/{created.CaseId}")).Content.ReadAsStringAsync();
+
+            // Dotted surname extension is NOT kept, masquerading reasons & matched indicators & Analysed activity are scrubbed
+            Assert.DoesNotContain("elena", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(".vance", json, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(redacted.ArtifactAnalyses, a => a.FileName == "redacted-2"); // "elena.vance" -> "redacted-2"
+
+            // URL ContainedIn and AttackTechniqueMapper "File extension masquerading" prefix stay intact
+            var urlArtifact = redacted.ArtifactAnalyses.Last();
+            Assert.Equal("https://evil-download-r9.example/drop", urlArtifact.ContainedIn);
+            Assert.Contains(urlArtifact.Findings, f => f.StartsWith("File extension masquerading detected: 'redacted-3'", StringComparison.Ordinal));
+            Assert.Contains(urlArtifact.MatchedRules[0].MatchedIndicators, i => i == "archive entry: redacted-1.pdf");
+            Assert.Contains(redacted.Activity!, e => e.Summary.StartsWith("Analysed redacted-1.pdf:", StringComparison.Ordinal));
         }
         finally
         {

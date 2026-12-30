@@ -28,6 +28,30 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
     // Longer than a Logic Apps HTTP action keeps retrying, short enough that a deliberate re-run is a new case.
     private static readonly TimeSpan DuplicateIncidentWindow = TimeSpan.FromMinutes(10);
 
+    // Extensions kept on redacted artifact filenames so analysts retain file type without preserving dotted surnames or IDs.
+    private static readonly HashSet<string> SafeRedactedFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".eml", ".msg", ".ics", ".mbox", ".uue", ".vcf",
+        ".pdf", ".doc", ".docx", ".docm", ".dot", ".dotx", ".dotm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".xlt", ".xltx", ".xltm", ".xll", ".ppt", ".pptx", ".pptm", ".rtf", ".odt", ".ods", ".odp", ".one", ".onepkg",
+        ".txt", ".csv", ".tsv", ".log", ".md", ".xml", ".json", ".yaml", ".yml", ".ini", ".cfg", ".html", ".htm", ".mht", ".mhtml", ".svg", ".hta",
+        ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab", ".iso", ".img", ".vhd", ".vhdx", ".dmg", ".pkg",
+        ".js", ".jse", ".mjs", ".cjs", ".ts", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".ws", ".wsf", ".wsh", ".bat", ".cmd", ".sh", ".py", ".pyw", ".pl", ".rb", ".php", ".jar", ".class",
+        ".exe", ".dll", ".ocx", ".msi", ".msp", ".msix", ".com", ".scr", ".pif", ".cpl", ".sys", ".drv", ".lnk", ".url", ".rdp", ".reg", ".inf", ".chm", ".apk", ".ipa", ".deb", ".rpm",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".avif", ".heic",
+        ".dat", ".bin", ".p7m", ".p7s"
+    };
+
+    // Short prose words that appear in analyzer findings; unquoted filenames matching these are replaced only in explicit filename contexts.
+    private static readonly HashSet<string> CommonFindingWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "file", "mail", "email", "text", "link", "from", "with", "that", "this", "into", "more", "less",
+        "have", "been", "were", "also", "only", "when", "then", "than", "some", "each", "both", "such",
+        "many", "most", "very", "just", "over", "does", "said", "sent", "open", "read", "size", "type",
+        "name", "data", "code", "page", "body", "part", "time", "line", "word", "rule", "note", "case",
+        "form", "list", "copy", "user", "host", "port", "path", "html", "http", "urls", "none", "true",
+        "null", "auto", "safe", "risk", "high", "info", "archive", "entry", "magic", "bytes"
+    };
+
     private readonly KeyedLocks _incidentLocks = new();
     private readonly KeyedLocks _writeBackLocks = new();
 
@@ -1272,14 +1296,14 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     static string RedactedFileName(string? original, int index)
                     {
                         var ext = Path.GetExtension(original ?? string.Empty);
-                        var safeExt = ext.Length is >= 2 and <= 11 && ext.Skip(1).All(char.IsAsciiLetterOrDigit)
+                        var safeExt = SafeRedactedFileExtensions.Contains(ext)
                             ? ext.ToLowerInvariant()
                             : string.Empty;
                         return string.Create(CultureInfo.InvariantCulture, $"redacted-{index}{safeExt}");
                     }
 
-                    // Map every artifact filename to a neutral placeholder (preserving extension only) so uploaded names
-                    // such as "elena-vance-referral.eml" cannot linger in the case, search index, reports, or SOAR replays.
+                    // Map every artifact filename to a neutral placeholder (preserving recognized extensions only) so uploaded names
+                    // such as "elena-vance-referral.eml" or "elena.vance" cannot linger in the case, search index, reports, or SOAR replays.
                     var fileNameMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     var redactedNames = new string[c.ArtifactAnalyses.Count];
                     for (var i = 0; i < c.ArtifactAnalyses.Count; i++)
@@ -1292,35 +1316,82 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         }
                     }
 
+                    var orderedFileNames = fileNameMap
+                        .OrderByDescending(kv => kv.Key.Length)
+                        .ToList();
+
+                    string ReplaceFileNames(string text)
+                    {
+                        var updated = text;
+                        foreach (var (orig, replacement) in orderedFileNames)
+                        {
+                            updated = updated.Replace($"'{orig}'", $"'{replacement}'", StringComparison.OrdinalIgnoreCase);
+                            updated = updated.Replace($"\"{orig}\"", $"\"{replacement}\"", StringComparison.OrdinalIgnoreCase);
+                            updated = updated.Replace($"archive entry: {orig}", $"archive entry: {replacement}", StringComparison.OrdinalIgnoreCase);
+                            updated = updated.Replace($"The analysis of {orig} ", $"The analysis of {replacement} ", StringComparison.OrdinalIgnoreCase);
+                            if (orig.Length >= 4 && !CommonFindingWords.Contains(orig))
+                            {
+                                updated = Regex.Replace(
+                                    updated,
+                                    $@"(?<!\w){Regex.Escape(orig)}(?!\w)",
+                                    replacement,
+                                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                            }
+                        }
+
+                        return updated;
+                    }
+
+                    string? ResolveSafeContainer(string? container, int artifactIndex)
+                    {
+                        if (container is null)
+                        {
+                            return null;
+                        }
+
+                        // Keep downloaded-file URLs intact so MITRE ATT&CK mapping and evidence deduplication keep working.
+                        if (container.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                            || container.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return container;
+                        }
+
+                        // Associate children of duplicate parent filenames with their nearest preceding parent artifact.
+                        for (var j = artifactIndex - 1; j >= 0; j--)
+                        {
+                            if (string.Equals(c.ArtifactAnalyses[j].FileName, container, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return redactedNames[j];
+                            }
+                        }
+
+                        return fileNameMap.TryGetValue(container, out var mapped)
+                            ? mapped
+                            : "redacted";
+                    }
+
                     var redactedArtifacts = c.ArtifactAnalyses
                         .Select((a, idx) =>
                         {
                             var safeName = redactedNames[idx];
-                            var safeContainer = a.ContainedIn is null
+                            var safeContainer = ResolveSafeContainer(a.ContainedIn, idx);
+                            var scrubbedFindings = a.Findings.Select(f => ReplaceFileNames(ScrubEmailText(f))).ToList();
+                            var scrubbedReasons = a.Reasons is null
                                 ? null
-                                : fileNameMap.TryGetValue(a.ContainedIn, out var mapped)
-                                    ? mapped
-                                    : "redacted";
-                            string ReplaceFileNames(string text)
+                                : a.Reasons.Select(r => r with { Text = ReplaceFileNames(ScrubEmailText(r.Text)) }).ToList();
+                            var scrubbedRules = a.MatchedRules.Select(rule => rule with
                             {
-                                var updated = text;
-                                foreach (var (orig, replacement) in fileNameMap)
-                                {
-                                    if (orig.Length >= 4)
-                                    {
-                                        updated = updated.Replace(orig, replacement, StringComparison.OrdinalIgnoreCase);
-                                    }
-                                }
-
-                                return updated;
-                            }
+                                MatchedIndicators = [.. rule.MatchedIndicators.Select(m => ReplaceFileNames(ScrubEmailText(m)))]
+                            }).ToList();
 
                             return a.Email is null
                                 ? a with
                                 {
                                     FileName = safeName,
                                     ContainedIn = safeContainer,
-                                    Findings = [.. a.Findings.Select(ReplaceFileNames)],
+                                    Findings = scrubbedFindings,
+                                    Reasons = scrubbedReasons,
+                                    MatchedRules = scrubbedRules,
                                     CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
                                     QrCodes = null
                                 }
@@ -1329,12 +1400,9 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                                     FileName = safeName,
                                     ContainedIn = safeContainer,
                                     CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
-                                    Findings = [.. a.Findings.Select(f => ReplaceFileNames(ScrubEmailText(f)))],
-                                    Reasons = a.Reasons is null ? null : [.. a.Reasons.Select(r => r with { Text = ReplaceFileNames(ScrubEmailText(r.Text)) })],
-                                    MatchedRules = [.. a.MatchedRules.Select(rule => rule with
-                                    {
-                                        MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubEmailText)]
-                                    })],
+                                    Findings = scrubbedFindings,
+                                    Reasons = scrubbedReasons,
+                                    MatchedRules = scrubbedRules,
                                     QrCodes = null,
                                     Email = a.Email with
                                     {
@@ -1352,16 +1420,49 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         })
                         .ToList();
 
+                    string ScrubAnalysedActivity(string summary)
+                    {
+                        var colon = summary.IndexOf(": ", "Analysed ".Length, StringComparison.Ordinal);
+                        if (colon < 0)
+                        {
+                            return ReplaceFileNames(summary);
+                        }
+
+                        var originalName = summary["Analysed ".Length..colon];
+                        var rest = summary[(colon + 2)..];
+                        var mappedName = fileNameMap.TryGetValue(originalName, out var mapped) ? mapped : "redacted";
+                        var reportedIndex = rest.IndexOf(". Reported by ", StringComparison.Ordinal);
+                        if (reportedIndex >= 0)
+                        {
+                            rest = $"{rest[..reportedIndex]}. Reported by [Redacted]";
+                        }
+                        else if (rest.Contains("Reported by ", StringComparison.Ordinal))
+                        {
+                            rest = "Reported by [Redacted]";
+                        }
+
+                        return $"Analysed {mappedName}: {ReplaceFileNames(rest)}";
+                    }
+
                     var redactedActivity = (c.Activity ?? [])
-                        .Select(entry => entry.Summary.Contains("Reported by ", StringComparison.Ordinal)
-                            ? entry with { Summary = "Reported by [Redacted]", Comment = null }
-                            : entry)
+                        .Select(entry => entry.Summary.StartsWith("Analysed ", StringComparison.Ordinal)
+                            ? entry with
+                            {
+                                Summary = ScrubAnalysedActivity(entry.Summary),
+                                Comment = entry.Summary.Contains("Reported by ", StringComparison.Ordinal) ? null : entry.Comment
+                            }
+                            : entry.Summary.Contains("Reported by ", StringComparison.Ordinal)
+                                ? entry with { Summary = "Reported by [Redacted]", Comment = null }
+                                : entry)
                         .ToList();
 
+                    var isSentinelCase = string.Equals(c.Source, "MicrosoftSentinel", StringComparison.Ordinal);
                     var redactedTitle = c.Title.StartsWith(SameEmail.Title, StringComparison.OrdinalIgnoreCase)
                         || c.Title.StartsWith("Email: ", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(c.Title, "Reported email (personal details removed)", StringComparison.Ordinal)
+                        || (!isSentinelCase && c.ArtifactAnalyses.Any(a => a.Email is not null))
                         ? "Reported email (personal details removed)"
-                        : string.Equals(c.Source, "MicrosoftSentinel", StringComparison.Ordinal)
+                        : isSentinelCase
                             ? c.SentinelIncidentNumber is { } incidentNumber
                                 ? string.Create(CultureInfo.InvariantCulture, $"Sentinel incident #{incidentNumber} (personal details removed)")
                                 : "Sentinel incident (personal details removed)"
