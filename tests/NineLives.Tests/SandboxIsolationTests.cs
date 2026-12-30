@@ -674,6 +674,76 @@ public sealed class SandboxIsolationTests
         Assert.Empty(warnings.All);
     }
 
+    [Fact]
+    public async Task AirGappedNekoFirewallCheck_IncludesConcreteProbeTargetExample()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = 0 };
+        var checker = new NekoFirewallChecker(
+            new SingleClientFactory(docker.Handle),
+            Options.Create(new KasmOptions { Enabled = false }),
+            Options.Create(new NekoOptions { DryRunMode = false, NetworkName = "ninelives_detonation_net" }),
+            NullLogger<NekoFirewallChecker>.Instance)
+        {
+            HostReachabilityProbe = (_, _, _) => Task.FromResult(false),
+            HostTtl1ReachabilityProbe = (_, _, _) => Task.FromResult(false),
+            IsRunningInContainer = () => true,
+            GetEnvironmentVariable = _ => null
+        };
+
+        var warning = await checker.CheckAsync();
+        Assert.NotNull(warning);
+        Assert.Contains("NEKO_FIREWALL_PROBE_TARGET", warning, StringComparison.Ordinal);
+        Assert.Contains("10.0.0.5:3128", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ChamberCaddyfileAndBrowserPolicies_BlockHostClipboardDownloadsAndPopups()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "deploy", "caddy", "Caddyfile")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var caddyfile = File.ReadAllText(Path.Combine(dir!.FullName, "deploy", "caddy", "Caddyfile"));
+        var chamberIdx = caddyfile.IndexOf("handle @chamber", StringComparison.Ordinal);
+        Assert.True(chamberIdx > 0, "Caddyfile must define handle @chamber");
+        var chamberBlock = caddyfile[chamberIdx..];
+
+        Assert.DoesNotContain("allow-downloads", chamberBlock, StringComparison.Ordinal);
+        Assert.Contains("clipboard-read=()", chamberBlock, StringComparison.Ordinal);
+        Assert.Contains("clipboard-write=()", chamberBlock, StringComparison.Ordinal);
+        Assert.Contains("display-capture=()", chamberBlock, StringComparison.Ordinal);
+
+        using var store = CreateFileStore("Data Source=:memory:");
+        var orchestrator = new NekoChamberOrchestrator(
+            new SingleClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            Options.Create(new NekoOptions { DryRunMode = false }),
+            store,
+            new SsrfGuard(),
+            NullLogger<NekoChamberOrchestrator>.Instance);
+        var spec = orchestrator.BuildHardenedContainerSpec(
+            "chm-test01",
+            "CASE-TEST",
+            NekoBrowserProfile.Firefox,
+            "https://example.com/",
+            52000,
+            52009,
+            "admin-pass",
+            "user-pass",
+            "ana@contoso.example",
+            DateTimeOffset.UtcNow.AddMinutes(30));
+
+        var startScript = Assert.Single(spec.Cmd!, arg => arg.Contains("policies.json", StringComparison.Ordinal));
+        Assert.Contains("PopupBlocking", startScript, StringComparison.Ordinal);
+        Assert.Contains("BlockNewRequests", startScript, StringComparison.Ordinal);
+        Assert.Contains("DownloadRestrictions", startScript, StringComparison.Ordinal);
+        Assert.Contains("DefaultPopupsSetting", startScript, StringComparison.Ordinal);
+        Assert.Contains("DefaultNotificationsSetting", startScript, StringComparison.Ordinal);
+        Assert.Contains("PasswordManagerEnabled", startScript, StringComparison.Ordinal);
+    }
+
     private static SqliteAuditAndCaseStore CreateFileStore(string connectionString) =>
         new(
             Options.Create(new StorageOptions { SqliteConnectionString = connectionString }),

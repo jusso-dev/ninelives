@@ -708,7 +708,7 @@ public sealed class PhishingInspector : IPhishingInspector
         }
     }
 
-    internal static string GetRegistrableDomain(string host)
+    public static string GetRegistrableDomain(string host)
     {
         if (string.IsNullOrWhiteSpace(host) || IPAddress.TryParse(host, out _))
         {

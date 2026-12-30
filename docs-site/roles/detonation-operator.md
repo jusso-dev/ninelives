@@ -19,7 +19,7 @@ For analysts who also look at suspicious pages as their visitors do, in a dispos
 ## Look at a page
 
 1. **Start from the case.** Next to each link, **Open in Chamber** fills in the case and the link. Below the link you see whether a colleague has opened it already. You can also choose **Open Link in Chamber**, or launch a blank browser.
-2. **Open Chamber** shows the browser in a new tab. Never enter a real password there. The page can see everything that you type.
+2. **Open Chamber** shows the browser in a new tab. Never enter a real password there — even if a page inside the chamber claims your NineLives or Microsoft Entra session expired. The page can see everything you type, and NineLives isolates the chamber tab from your workstation clipboard, downloads, and pop-ups.
 3. **Write down what you saw** as a note in the case, because the browser and everything in it will be gone. Click on the number of the case in the list to get back to it.
 4. **Burn Life** ends the chamber. Otherwise it ends by itself when its time is over. The page and the title of its tab warn you two minutes before, and **+15 Minutes** gives it more time.
 

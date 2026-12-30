@@ -1906,7 +1906,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             var found = await FindAsync($"""
                 SELECT DISTINCT case_id FROM case_values
-                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}, {CaseIndex.Sender}, {CaseIndex.Subject}, {CaseIndex.Recipients}) AND {Has("value")})
+                WHERE (kind IN ({CaseIndex.Indicator}, {CaseIndex.Text}, {CaseIndex.Sender}, {CaseIndex.Subject}, {CaseIndex.Recipients}, {CaseIndex.Person}) AND {Has("value")})
                    OR (kind = {CaseIndex.Note} AND {Has("shown")})
                    OR (kind = {CaseIndex.File} AND {Has("lower(shown)")})
                    OR (kind = {CaseIndex.IncidentNumber} AND value = $typed);

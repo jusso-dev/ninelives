@@ -1290,8 +1290,28 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     private static string PlaceOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? WellKnownDomains.PlaceOf(uri) : string.Empty;
 
-    private static PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later) =>
-        later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown) ? earlier : later;
+    private static PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later)
+    {
+        var kept = later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown)
+            ? earlier
+            : later;
+        var other = ReferenceEquals(kept, earlier) ? later : earlier;
+        if (HostOf(kept.FinalUrl) is { } keptHost &&
+            HostOf(other.FinalUrl) is { } otherHost &&
+            !string.Equals(PhishingInspector.GetRegistrableDomain(keptHost), PhishingInspector.GetRegistrableDomain(otherHost), StringComparison.OrdinalIgnoreCase))
+        {
+            var note = $"A repeat check led to a different host ('{otherHost}'), which can indicate cloaking or a changing redirect.";
+            var findings = kept.Findings.Contains(note, StringComparer.Ordinal) ? kept.Findings : [.. kept.Findings, note];
+            var riskScore = Math.Max(kept.RiskScore, kept.Verdict == ThreatVerdict.Benign ? 25 : kept.RiskScore);
+            var verdict = kept.Verdict == ThreatVerdict.Benign ? ThreatVerdict.Suspicious : kept.Verdict;
+            return kept with { Findings = findings, RiskScore = riskScore, Verdict = verdict };
+        }
+
+        return kept;
+
+        static string? HostOf(string? url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.DnsSafeHost.TrimEnd('.') is { Length: > 0 } host ? host : null;
+    }
 
     public Task<InvestigationCase?> AddCheckToCaseAsync(
         string caseId,

@@ -273,6 +273,8 @@ if grep -qiE "^(set-cookie|clear-site-data|refresh|report-to|nel|x-something-new
 CSP="$(grep -i "^content-security-policy:" <<<"$ANSWER")"
 [ "$(wc -l <<<"$CSP")" -eq 1 ] || fail "a chamber has a policy of its own: $CSP"
 grep -q "default-src 'none'.*connect-src localhost/chambers/$CHAMBER/ " <<<"$CSP" || fail "the page of a chamber can call the API: $CSP"
+if grep -q "allow-downloads" <<<"$CSP"; then fail "a chamber is allowed to push downloads to the analyst: $CSP"; fi
+grep -qi "^permissions-policy:.*clipboard-read=().*clipboard-write=()" <<<"$ANSWER" || fail "a chamber is not blocked from host clipboard sync: $ANSWER"
 expect_status "a chamber cannot redirect to the API" 502 "${VISIT[@]}" "$BASE/away"
 expect_status "a page of a chamber can be loaded again" 304 "${VISIT[@]}" "$BASE/unchanged"
 expect_status "cookies that a chamber has planted are removed" 431 -H "Host: localhost" -H "Cookie: planted=$(head -c 13000 /dev/zero | tr '\0' x)" "http://localhost:$PORT/"

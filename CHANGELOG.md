@@ -2,6 +2,28 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.3 (2026-12-30)
+
+Patch release from Test Round 5 (upgrading `v1.2.1 -> v1.2.2` on air-gapped networks, real-world international email charset sweep, concurrent multi-analyst & stale-tab testing, stand-in Microsoft integrations & outage burst recovery, Privacy Officer SAR/erasure workflow, and adversarial chamber, cloaking, scoped API key, and export testing against published `v1.2.2`).
+
+### Before you upgrade
+
+- **Automatic start-up search-index rebuild:** On first start after upgrading to `v1.2.3`, NineLives automatically rebuilds the `case_values` search index to add Microsoft Defender sighting users/devices, Defender email-copy recipients, and reporter names so privacy / Subject Access Request searches find every case holding data about an employee. No manual migration is needed; [take a backup first](docs-site/getting-started/operations.md#backup).
+- **Updated `deploy/caddy/Caddyfile`:** Check out the `v1.2.3` tag (`git fetch --tags && git checkout v1.2.3`) before restarting Docker Compose so the stricter chamber `Content-Security-Policy` (removing `allow-downloads`) and `Permissions-Policy` (blocking host clipboard sync and screen capture) take effect.
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Security & Sandbox Hardening
+
+- **Scoped Defender and Sentinel API keys without `cases:read` no longer receive confidential case payloads.** `POST /api/v1/cases/{caseId}/defender/hunt`, `/defender/emails`, `/defender/block`, `/defender/unblock`, `/defender/emails/remove`, `/defender/emails/return`, and `POST /api/v1/sentinel/incidents/ingest` now apply `AnswerFor` (matching `PATCH /api/v1/cases/{caseId}`), returning only the outcome summary (`OnlyOutcome`) when the caller lacks `cases:read` instead of leaking raw inputs, indicators, email text, evidence, or analyst notes. Full roles (`SocAnalyst`+, `SoarAutomation`, and HMAC webhooks) are unaffected.
+- **Hardened Neko chambers against chamber-to-analyst host clipboard, download, pop-up, and notification attacks.** `deploy/caddy/Caddyfile` removes `allow-downloads` from the `/chambers/*` CSP `sandbox` directive and adds `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=(), display-capture=()` so a compromised chamber cannot push files into the analyst's host Downloads folder or read/overwrite the analyst's workstation clipboard on tab focus. `NekoChamberOrchestrator` also hardens Firefox and Chromium `policies.json` inside each chamber container to block pop-ups, browser notifications, password saving, and (in Chromium) file downloads.
+- **Repeat link checks that switch destination domains now flag potential cloaking.** When a link is re-inspected on a case and resolves to a different registrable domain than an earlier inspection, `DetonationWorkflowService` records a finding noting the destination-host change and raises a `Benign` result to `Suspicious` (while keeping the stronger verdict/score if a malicious site was later taken down, and ignoring same-registrable-domain CDN host shifts).
+
+### Fixed
+
+- **Real-world international email charsets and identity `Content-Transfer-Encoding` variants no longer produce false `Unknown` verdicts.** `EmailParser` now recognizes standard mailer aliases (`cp932`, `ms932`, `cp936`, `cp949`, `cp950`, `big-5`, `euc_jp`, `euc_kr`, `macroman`, `windows1250`–`windows1258`, `win1250`–`win1258`, `iso8859-*`, `iso_8859-*`, `latin2`–`latin9`) and identity transfer-encoding variants (`7-bit`, `8-bit`, `none`, and parameter-suffixed headers such as `7bit; charset=utf-8`), while genuinely unknown charsets and encodings still fail closed as `Unknown`.
+- **Privacy / Subject Access Request searches now find employees in Defender sightings, email copies, and reporter records.** `CaseIndex` now indexes `exposure.sightings[].user`, `exposure.sightings[].device`, `emailCopies.copies[].recipient`, and `reporter.name`, so searching an employee's address, name, or device in the queue finds cases where they appear only in Defender telemetry or mailbox copies.
+- **Air-gapped Neko firewall warning includes concrete `NEKO_FIREWALL_PROBE_TARGET` examples.** The refusal message when no off-host reference target is reachable now includes concrete `ip:port` examples (`10.0.0.5:3128` or `192.168.1.1:53`) in logs, `/api/v1/system`, and the console banner.
+
 ## 1.2.2 (2026-12-30)
 
 Patch release from Test Round 4 (legacy Neko firewall compatibility across `nftables`/`ufw`/`firewalld`/air-gapped hosts, day-1 analyst reopen & shift-lead monthly reporting walkthroughs, and adversarial malformed-email/TNEF/audit testing against published `v1.2.1`).

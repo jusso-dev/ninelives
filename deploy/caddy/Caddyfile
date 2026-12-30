@@ -155,7 +155,8 @@
 			flush_interval -1
 			@page status 2xx 304 4xx 5xx
 			handle_response @page {
-				header Content-Security-Policy "sandbox allow-scripts allow-same-origin allow-forms allow-pointer-lock allow-downloads; default-src 'none'; script-src {hostport}/chambers/{re.chamber.1}/; style-src {hostport}/chambers/{re.chamber.1}/ 'unsafe-inline'; img-src {hostport}/chambers/{re.chamber.1}/ data: blob:; font-src {hostport}/chambers/{re.chamber.1}/ data:; media-src {hostport}/chambers/{re.chamber.1}/ blob:; connect-src {hostport}/chambers/{re.chamber.1}/ wss://{hostport}/chambers/{re.chamber.1}/ ws://{hostport}/chambers/{re.chamber.1}/; form-action {hostport}/chambers/{re.chamber.1}/; manifest-src {hostport}/chambers/{re.chamber.1}/; base-uri 'none'; frame-ancestors 'none'"
+				header Content-Security-Policy "sandbox allow-scripts allow-same-origin allow-forms allow-pointer-lock; default-src 'none'; script-src {hostport}/chambers/{re.chamber.1}/; style-src {hostport}/chambers/{re.chamber.1}/ 'unsafe-inline'; img-src {hostport}/chambers/{re.chamber.1}/ data: blob:; font-src {hostport}/chambers/{re.chamber.1}/ data:; media-src {hostport}/chambers/{re.chamber.1}/ blob:; connect-src {hostport}/chambers/{re.chamber.1}/ wss://{hostport}/chambers/{re.chamber.1}/ ws://{hostport}/chambers/{re.chamber.1}/; form-action {hostport}/chambers/{re.chamber.1}/; manifest-src {hostport}/chambers/{re.chamber.1}/; base-uri 'none'; frame-ancestors 'none'"
+				header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=(), display-capture=()"
 				copy_response_headers {
 					include Content-Type Content-Length Content-Encoding Content-Range Accept-Ranges Cache-Control Etag Last-Modified
 				}

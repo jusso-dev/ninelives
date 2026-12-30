@@ -339,7 +339,7 @@ internal static partial class EmailParser
 
     private static bool IsMultipart(string contentType) => Comment().Replace(contentType, string.Empty).TrimStart(' ', '\t', '"').StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
 
-    private static string EncodingName(string value) => Comment().Replace(value, string.Empty).Trim(' ', '\t', '"', '\'', ';').ToLowerInvariant();
+    private static string EncodingName(string value) => Comment().Replace(value, string.Empty).Split(';')[0].Trim(' ', '\t', '"', '\'').ToLowerInvariant();
 
     private static bool IsBase64(ReadOnlySpan<char> body)
     {
@@ -536,7 +536,7 @@ internal static partial class EmailParser
     private static readonly SearchValues<char> Base64Chars = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
 
     private static bool IsKnownTransferEncoding(string encoding) =>
-        encoding is "" or "7bit" or "8bit" or "binary" or "base64" or "quoted-printable" or "x-uuencode" or "uuencode" or "x-uue" or "uue";
+        encoding is "" or "7bit" or "7-bit" or "8bit" or "8-bit" or "binary" or "none" or "base64" or "quoted-printable" or "x-uuencode" or "uuencode" or "x-uue" or "uue";
 
     /// <summary>Ignores everything that is not Base64, as mail clients do. A strict decoder would miss what they show.</summary>
     private static byte[] DecodeBase64(ReadOnlySpan<char> body)
@@ -659,14 +659,7 @@ internal static partial class EmailParser
         }
 
         // Normalize common real-world mail client charset aliases not built into .NET's GetEncoding table
-        var normalized = name.ToLowerInvariant() switch
-        {
-            "x-mac-roman" => "macintosh",
-            "x-windows-949" => "ks_c_5601-1987",
-            var n when n.StartsWith("cp125", StringComparison.Ordinal) && n.Length == 6 && n[5] is >= '0' and <= '8' => $"windows-125{n[5]}",
-            var n when n.StartsWith("win-125", StringComparison.Ordinal) && n.Length == 8 && n[7] is >= '0' and <= '8' => $"windows-125{n[7]}",
-            _ => name
-        };
+        var normalized = NormalizeCharsetAlias(name.ToLowerInvariant());
 
         try
         {
@@ -680,6 +673,31 @@ internal static partial class EmailParser
             return Encoding.Latin1;
         }
     }
+
+    private static string NormalizeCharsetAlias(string lower) => lower switch
+    {
+        "x-mac-roman" or "macroman" => "macintosh",
+        "x-windows-949" or "cp949" => "ks_c_5601-1987",
+        "cp932" or "ms932" => "shift_jis",
+        "cp936" => "gb2312",
+        "cp950" or "big-5" => "big5",
+        "euc_jp" => "euc-jp",
+        "euc_kr" => "euc-kr",
+        "latin2" or "latin-2" => "iso-8859-2",
+        "latin3" or "latin-3" => "iso-8859-3",
+        "latin4" or "latin-4" => "iso-8859-4",
+        "latin5" or "latin-5" => "iso-8859-9",
+        "latin6" or "latin-6" => "iso-8859-10",
+        "latin9" or "latin-9" => "iso-8859-15",
+        var n when n.StartsWith("cp125", StringComparison.Ordinal) && n.Length == 6 && n[5] is >= '0' and <= '8' => $"windows-125{n[5]}",
+        var n when n.StartsWith("win-125", StringComparison.Ordinal) && n.Length == 8 && n[7] is >= '0' and <= '8' => $"windows-125{n[7]}",
+        var n when n.StartsWith("win125", StringComparison.Ordinal) && n.Length == 7 && n[6] is >= '0' and <= '8' => $"windows-125{n[6]}",
+        var n when n.StartsWith("windows125", StringComparison.Ordinal) && n.Length == 11 && n[10] is >= '0' and <= '8' => $"windows-125{n[10]}",
+        var n when n.StartsWith("iso8859-", StringComparison.Ordinal) && n.Length is >= 9 and <= 10 => $"iso-8859-{n[8..]}",
+        var n when n.StartsWith("iso_8859-", StringComparison.Ordinal) && n.Length is >= 10 and <= 11 => $"iso-8859-{n[9..]}",
+        var n when n.StartsWith("iso_8859_", StringComparison.Ordinal) && n.Length is >= 10 and <= 11 => $"iso-8859-{n[9..]}",
+        _ => lower
+    };
 
     [GeneratedRegex(@"(?:^|;)\s*(?<name>[A-Za-z][A-Za-z0-9*\-]*)\s*=\s*(?:""(?<quoted>(?:[^""\\]|\\.)*)""?|(?<bare>[^;""\s]*))", RegexOptions.CultureInvariant)]
     private static partial Regex HeaderParameter();

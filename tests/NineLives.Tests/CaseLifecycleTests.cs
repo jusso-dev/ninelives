@@ -1181,6 +1181,102 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal((CaseStatus.Open, null, null), (loaded.Status, loaded.AssignedTo, loaded.Resolution));
     }
 
+    [Fact]
+    public async Task PrivacySearch_FindsEmployeeInDefenderSightingsEmailCopiesAndReporter()
+    {
+        var folder = Directory.CreateTempSubdirectory("ninelives-sar-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "ninelives.db");
+            SqliteAuditAndCaseStore Open() => new(
+                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={path};Pooling=False", AuditLogExportPath = string.Empty }),
+                new AuditHashChain(),
+                NullLogger<SqliteAuditAndCaseStore>.Instance);
+
+            var now = DateTimeOffset.UtcNow;
+            var huntedId = "CASE-20261230-SAR001";
+            var reporterOnlyId = "CASE-20261230-SAR002";
+
+            using (var store = Open())
+            {
+                await store.SaveCaseAsync(NewCase(huntedId, "All-staff phishing campaign", ThreatVerdict.Malicious, "evil.example", null));
+                await store.UpdateCaseAsync(huntedId, c => c with
+                {
+                    Exposure = new DefenderExposure(now, "ana@contoso.example", 30, 1, 1, false,
+                        [new DefenderSighting("Email", "LAPTOP-JANE-01", "jane.doe@contoso.example", "evil.example", 2, now, now)]),
+                    EmailCopies = new EmailCopies(now, "ana@contoso.example", 30, false,
+                        [new EmailCopy("netmsg-1", "marcus.lee@contoso.example", "phish@evil.example", "All-staff notice", now, "Inbox", ["subject"], true, true)])
+                });
+                await store.SaveCaseAsync(NewCase(reporterOnlyId, "Reported mail", ThreatVerdict.Benign, "vendor.example", null) with
+                {
+                    Reporter = new CaseReporter("Priya Patel", true, null)
+                });
+
+                var bySightingUser = await store.QueryCasesAsync(new CaseQuery { Search = "jane.doe@contoso.example" });
+                Assert.Contains(bySightingUser.Cases, c => c.CaseId == huntedId);
+
+                var byDevice = await store.QueryCasesAsync(new CaseQuery { Search = "LAPTOP-JANE-01" });
+                Assert.Contains(byDevice.Cases, c => c.CaseId == huntedId);
+
+                var byEmailCopyRecipient = await store.QueryCasesAsync(new CaseQuery { Search = "marcus.lee@contoso.example" });
+                Assert.Contains(byEmailCopyRecipient.Cases, c => c.CaseId == huntedId);
+
+                var byReporterName = await store.QueryCasesAsync(new CaseQuery { Search = "Priya Patel" });
+                Assert.Contains(byReporterName.Cases, c => c.CaseId == reporterOnlyId);
+            }
+
+            // Re-opening preserves indexed search after restart
+            using (var reopened = Open())
+            {
+                var found = await reopened.QueryCasesAsync(new CaseQuery { Search = "jane.doe@contoso.example" });
+                Assert.Contains(found.Cases, c => c.CaseId == huntedId);
+            }
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RepeatLinkInspection_ChangingDestinationHost_FlagsCloakingAndRaisesBenignVerdict()
+    {
+        var workflow = _factory.Services.GetRequiredService<IDetonationWorkflowService>();
+        var caseId = await SeedAsync("Cloaked redirect test", ThreatVerdict.Benign, "https://tracker.example/go", risk: 0);
+        var principal = new AuthenticatedPrincipal("ana@contoso.example", "Ana", "ana@contoso.example", [NineLivesRoles.SocAnalyst], "SAML2", "sid-1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1));
+
+        var firstCheck = new PhishingInspectionResult(
+            "https://tracker.example/go",
+            "https://cdn1.safe-decoy.example/promo",
+            ["https://tracker.example/go", "https://cdn1.safe-decoy.example/promo"],
+            [], null, null, null, null, false, 200, [], 0, ThreatVerdict.Benign, DateTimeOffset.UtcNow);
+        await workflow.AddCheckToCaseAsync(caseId, principal, inspection: firstCheck);
+
+        // Same registrable domain CDN switch must stay Benign
+        var sameDomainCheck = firstCheck with
+        {
+            FinalUrl = "https://cdn2.safe-decoy.example/promo",
+            RedirectChain = ["https://tracker.example/go", "https://cdn2.safe-decoy.example/promo"],
+            InspectedAtUtc = DateTimeOffset.UtcNow.AddSeconds(5)
+        };
+        var afterSameDomain = await workflow.AddCheckToCaseAsync(caseId, principal, inspection: sameDomainCheck);
+        Assert.NotNull(afterSameDomain);
+        Assert.Equal(ThreatVerdict.Benign, afterSameDomain!.Verdict);
+
+        // Different registrable domain on repeat check must raise Benign -> Suspicious and note cloaking
+        var switchedDomainCheck = firstCheck with
+        {
+            FinalUrl = "https://different-landing.net/login",
+            RedirectChain = ["https://tracker.example/go", "https://different-landing.net/login"],
+            InspectedAtUtc = DateTimeOffset.UtcNow.AddSeconds(10)
+        };
+        var afterSwitch = await workflow.AddCheckToCaseAsync(caseId, principal, inspection: switchedDomainCheck);
+        Assert.NotNull(afterSwitch);
+        Assert.Equal(ThreatVerdict.Suspicious, afterSwitch!.Verdict);
+        Assert.True(afterSwitch.RiskScore >= 25);
+        Assert.Contains(afterSwitch.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
+    }
+
     public void Dispose() => _factory.Dispose();
 
     private IAuditAndCaseStore Store => _factory.Services.GetRequiredService<IAuditAndCaseStore>();

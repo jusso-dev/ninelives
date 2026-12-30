@@ -653,7 +653,7 @@ public sealed class NekoFirewallChecker(
         var reachable = checks.Where(x => x.Reachable).Select(x => x.Candidate).ToList();
         if (reachable.Count == 0)
         {
-            return ([], [], $"NineLives could not verify host egress firewall rules (DOCKER-USER / nftables forward) on {bridgeName} because this host cannot reach any off-host reference target (1.1.1.1:443, 8.8.8.8:443, or an off-host outbound proxy) directly. On an air-gapped or perimeter-firewalled network, set Neko:FirewallProbeTarget (NEKO_FIREWALL_PROBE_TARGET) to an off-host internal ip:port reachable from this host (such as your corporate proxy, DNS server, or gateway) so NineLives can confirm chambers cannot reach it. See {DocsAnchor}.");
+            return ([], [], $"NineLives could not verify host egress firewall rules (DOCKER-USER / nftables forward) on {bridgeName} because this host cannot reach any off-host reference target (1.1.1.1:443, 8.8.8.8:443, or an off-host outbound proxy) directly. On an air-gapped or perimeter-firewalled network, set Neko:FirewallProbeTarget (NEKO_FIREWALL_PROBE_TARGET) to an off-host internal ip:port reachable from this host (such as your corporate proxy, DNS server, or gateway — for example 10.0.0.5:3128 or 192.168.1.1:53) so NineLives can confirm chambers cannot reach it. See {DocsAnchor}.");
         }
 
         // Always keep public TCP targets, IMDS, and raw UDP DNS probes regardless of which reference target answered.

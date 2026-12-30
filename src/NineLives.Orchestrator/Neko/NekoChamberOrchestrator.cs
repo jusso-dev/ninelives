@@ -40,10 +40,22 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
                 open(path, 'w').write(''.join(programs))
             for path in glob.glob('/usr/lib/firefox*/distribution/policies.json') + glob.glob('/etc/chromium/policies/managed/*.json'):
                 content = json.load(open(path))
+                is_firefox = 'policies' in content
                 policies = content.get('policies', content)
                 policies.pop('ExtensionInstallForcelist', None)
                 if 'ExtensionSettings' in policies:
                     policies['ExtensionSettings'] = {'*': {'installation_mode': 'blocked'}}
+                if is_firefox:
+                    policies['PopupBlocking'] = {'Default': True, 'Locked': True}
+                    policies.setdefault('Permissions', {})['Notifications'] = {'BlockNewRequests': True, 'Locked': True}
+                    policies['OfferToSaveLogins'] = False
+                    policies['PasswordManagerEnabled'] = False
+                else:
+                    policies['DownloadRestrictions'] = 3
+                    policies['DefaultPopupsSetting'] = 2
+                    policies['DefaultNotificationsSetting'] = 2
+                    policies['PasswordManagerEnabled'] = False
+                    policies['BrowserAddPersonEnabled'] = False
                 json.dump(content, open(path, 'w'))
         except Exception as error:
             print('NineLives could not prepare the browser:', error, flush=True)

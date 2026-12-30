@@ -724,6 +724,115 @@ public sealed partial class MicrosoftResponseTests
     private static Task<HttpResponseMessage> PostBlockAsync(HttpClient client, string caseId, DefenderBlockRequest request) =>
         client.PostAsJsonAsync($"/api/v1/cases/{caseId}/defender/block", request, NineLivesJsonContext.Default.DefenderBlockRequest);
 
+    [Fact]
+    public async Task ScopedDefenderAndSentinelKeys_WithoutCasesRead_OnlyReceiveOutcome()
+    {
+        var microsoft = new FakeMicrosoft
+        {
+            HuntingResponse = """{"results":[]}"""
+        };
+        using var factory = new ApiFactory(microsoft, defenderEnabled: true, emailRemoval: true)
+        {
+            OpensLinks = false,
+            ExtraConfig = new Dictionary<string, string?>
+            {
+                ["Security:ApiKeys:0:Name"] = "scoped-defender-hunt",
+                ["Security:ApiKeys:0:Secret"] = "secret-scoped-hunt-0123456789abcdef",
+                ["Security:ApiKeys:0:Roles:0"] = NineLivesRoles.PlatformAdmin,
+                ["Security:ApiKeys:0:Permissions:0"] = NineLivesPermissions.DefenderHunt,
+                ["Security:ApiKeys:1:Name"] = "scoped-defender-block",
+                ["Security:ApiKeys:1:Secret"] = "secret-scoped-block-0123456789abcde",
+                ["Security:ApiKeys:1:Roles:0"] = NineLivesRoles.PlatformAdmin,
+                ["Security:ApiKeys:1:Permissions:0"] = NineLivesPermissions.DefenderBlock,
+                ["Security:ApiKeys:2:Name"] = "scoped-sentinel-ingest",
+                ["Security:ApiKeys:2:Secret"] = "secret-scoped-ingest-0123456789abcd",
+                ["Security:ApiKeys:2:Roles:0"] = NineLivesRoles.SoarAutomation,
+                ["Security:ApiKeys:2:Permissions:0"] = NineLivesPermissions.SentinelIngest,
+                ["Sentinel:Enabled"] = "true"
+            }
+        };
+
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        const string confidentialTitle = "CONFIDENTIAL Executive Wire Fraud";
+        const string confidentialRaw = "SECRET-RAW-PAYLOAD-999111 https://phish-r5-test.net/login";
+        const string privateNote = "PRIVATE-ANALYST-NOTE-888222";
+        var now = DateTimeOffset.UtcNow;
+        var victim = new InvestigationCase(
+            CaseId: "CASE-20261230-SCOPE001",
+            Title: confidentialTitle,
+            Source: "MicrosoftSentinel",
+            SentinelIncidentId: "inc-scope-001",
+            SentinelIncidentNumber: 99,
+            SentinelSubscriptionId: null,
+            SentinelResourceGroup: null,
+            SentinelWorkspaceName: null,
+            Severity: "High",
+            Status: CaseStatus.Open,
+            CreatedBy: "ana@contoso.example",
+            CreatedAtUtc: now,
+            UpdatedAtUtc: now,
+            RiskScore: 80,
+            Verdict: ThreatVerdict.Malicious,
+            RawInput: confidentialRaw,
+            ExtractedIocs: [new ExtractedIoc(IocType.Domain, "phish-r5-test.net", "phish-r5-test[.]net")],
+            PhishingInspections: [],
+            ArtifactAnalyses: [],
+            CyberbroReport: null,
+            Chambers: [],
+            Activity: [new CaseActivity(now, "ana@contoso.example", "Note", privateNote)],
+            TriagedAtUtc: now);
+        await store.SaveCaseAsync(victim);
+
+        static void AssertNoCaseLeak(string json)
+        {
+            Assert.DoesNotContain(confidentialRaw, json, StringComparison.Ordinal);
+            Assert.DoesNotContain(privateNote, json, StringComparison.Ordinal);
+            Assert.DoesNotContain("phish-r5-test.net", json, StringComparison.Ordinal);
+        }
+
+        // 1. defender:hunt-only API key must not receive confidential case fields
+        using var huntClient = factory.CreateClient();
+        huntClient.DefaultRequestHeaders.Add("X-Api-Key", "secret-scoped-hunt-0123456789abcdef");
+        using var huntResp = await huntClient.PostAsync($"/api/v1/cases/{victim.CaseId}/defender/hunt", null);
+        Assert.Equal(HttpStatusCode.OK, huntResp.StatusCode);
+        AssertNoCaseLeak(await huntResp.Content.ReadAsStringAsync());
+
+        using var emailsResp = await huntClient.PostAsync($"/api/v1/cases/{victim.CaseId}/defender/emails", null);
+        Assert.Equal(HttpStatusCode.OK, emailsResp.StatusCode);
+        AssertNoCaseLeak(await emailsResp.Content.ReadAsStringAsync());
+
+        // 2. defender:block-only API key must not receive confidential case fields
+        using var blockClient = factory.CreateClient();
+        blockClient.DefaultRequestHeaders.Add("X-Api-Key", "secret-scoped-block-0123456789abcde");
+        using var blockResp = await blockClient.PostAsJsonAsync(
+            $"/api/v1/cases/{victim.CaseId}/defender/block",
+            new DefenderBlockRequest(["phish-r5-test.net"], "Test"),
+            NineLivesJsonContext.Default.DefenderBlockRequest);
+        Assert.Equal(HttpStatusCode.OK, blockResp.StatusCode);
+        AssertNoCaseLeak(await blockResp.Content.ReadAsStringAsync());
+
+        // 3. sentinel:ingest-only API key replaying an existing incident must not receive confidential case fields
+        using var ingestClient = factory.CreateClient();
+        ingestClient.DefaultRequestHeaders.Add("X-Api-Key", "secret-scoped-ingest-0123456789abcd");
+        using var ingestResp = await ingestClient.PostAsJsonAsync(
+            "/api/v1/sentinel/incidents/ingest",
+            new SentinelIncidentWebhookPayload(
+                IncidentId: "inc-scope-001",
+                IncidentNumber: 99,
+                Title: "Replay",
+                Description: "https://phish-r5-test.net/login",
+                Severity: "High",
+                SubscriptionId: null,
+                ResourceGroupName: null,
+                WorkspaceName: null,
+                Entities: null,
+                AutoLaunchDetonation: false,
+                WriteBackToSentinel: false),
+            NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
+        Assert.Equal(HttpStatusCode.OK, ingestResp.StatusCode);
+        AssertNoCaseLeak(await ingestResp.Content.ReadAsStringAsync());
+    }
+
     /// <summary>Entra ID, Microsoft Graph and the Defender for Endpoint API, as documented.</summary>
     private sealed class FakeMicrosoft : HttpMessageHandler, IHttpClientFactory
     {
@@ -787,22 +896,36 @@ public sealed partial class MicrosoftResponseTests
         /// <summary>False for a test with an address that exists.</summary>
         public bool OpensLinks { get; init; } = true;
 
+        public IReadOnlyDictionary<string, string?>? ExtraConfig { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            builder.ConfigureAppConfiguration((_, config) =>
             {
-                ["Storage:SqliteConnectionString"] = database,
-                ["Storage:AuditLogExportPath"] = string.Empty,
-                ["Kasm:DryRunMode"] = "true",
-                ["Cyberbro:Enabled"] = "false",
-                ["Defender:Enabled"] = defenderEnabled ? "true" : "false",
-                ["Defender:AllowEmailRemoval"] = emailRemoval ? "true" : "false",
-                ["Sentinel:TenantId"] = "tenant",
-                ["Sentinel:ClientId"] = "client",
-                ["Sentinel:ClientSecret"] = "secret",
-                ["Security:EnableDevBootstrapAuth"] = "true"
-            }));
+                var settings = new Dictionary<string, string?>
+                {
+                    ["Storage:SqliteConnectionString"] = database,
+                    ["Storage:AuditLogExportPath"] = string.Empty,
+                    ["Kasm:DryRunMode"] = "true",
+                    ["Cyberbro:Enabled"] = "false",
+                    ["Defender:Enabled"] = defenderEnabled ? "true" : "false",
+                    ["Defender:AllowEmailRemoval"] = emailRemoval ? "true" : "false",
+                    ["Sentinel:TenantId"] = "tenant",
+                    ["Sentinel:ClientId"] = "client",
+                    ["Sentinel:ClientSecret"] = "secret",
+                    ["Security:EnableDevBootstrapAuth"] = "true"
+                };
+                if (ExtraConfig is not null)
+                {
+                    foreach (var (k, v) in ExtraConfig)
+                    {
+                        settings[k] = v;
+                    }
+                }
+
+                config.AddInMemoryCollection(settings);
+            });
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<IHttpClientFactory>(microsoft);

@@ -26,7 +26,7 @@ The queue refreshes every 30 seconds while the tab is visible. A warning appears
 
 | Filter | What it does |
 | :--- | :--- |
-| **Search** | Looks for a number, title, person, indicator, sender, subject, file name or note. An indicator can be pasted as `hxxps://a[.]example`, and an exact match comes first. Several words are looked for as one phrase first, and otherwise in different places of a case, such as `hana mailbox` for a person and a word of the title. When other filters hide a match, for example because the case is closed, a button shows it. |
+| **Search** | Looks for a number, title, person (including reporters, Defender sighting users and devices, and Defender mailbox-copy recipients), indicator, sender, subject, file name or note. An indicator can be pasted as `hxxps://a[.]example`, and an exact match comes first. Several words are looked for as one phrase first, and otherwise in different places of a case, such as `hana mailbox` for a person and a word of the title. When other filters hide a match, for example because the case is closed, a button shows it. |
 | **Verdict** | The tabs above the queue, with the number of cases that match the other filters. |
 | **Status** | Active cases, one status, or all. **Closed as** finds, for example, the true positives. **Changed in the last 12 hours** is for the handover: cases with a new note come first, with the note. |
 | **Assignee** | Anyone, you, nobody, or a colleague, with the number of their active cases. |

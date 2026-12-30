@@ -18,6 +18,7 @@ internal static class CaseIndex
     public const int Subject = 5;
     public const int Recipients = 6;
     public const int Note = 7;
+    public const int Person = 8;
 
     // Few enough that the changes stay small and nothing is sorted in a temporary file, for which containers have little room
     private const int CasesAtOnce = 200;
@@ -46,6 +47,18 @@ internal static class CaseIndex
         SELECT DISTINCT new.case_id, 4 + e.key, lower(iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value)),
             iif(lower(e.value) = e.value AND length(e.value) <= 700, '', iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value))
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 8, lower(p.value), iif(lower(p.value) = p.value, '', p.value)
+        FROM {source}json_each(new.payload_json, '$.exposure.sightings') s, json_each(json_array(json_extract(s.value, '$.user'), json_extract(s.value, '$.device'))) p WHERE p.value <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 8, lower(json_extract(c.value, '$.recipient')), iif(lower(json_extract(c.value, '$.recipient')) = json_extract(c.value, '$.recipient'), '', json_extract(c.value, '$.recipient'))
+        FROM {source}json_each(new.payload_json, '$.emailCopies.copies') c WHERE json_extract(c.value, '$.recipient') <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 8, lower(r.value), iif(lower(r.value) = r.value, '', r.value)
+        FROM {source}json_each(json_array(json_extract(new.payload_json, '$.reporter.name'))) r WHERE r.value <> '';
         """;
 
     // What people have written: notes, conclusions, and messages with a report. A case that has several reports has the later
@@ -87,7 +100,7 @@ internal static class CaseIndex
         }.Distinct(StringComparer.Ordinal)];
     }
 
-    private static readonly string[] Fields = ["extractedIocs", "artifactAnalyses", "title", "source", "createdBy", "assignedTo", "sentinelIncidentNumber"];
+    private static readonly string[] Fields = ["extractedIocs", "artifactAnalyses", "title", "source", "createdBy", "assignedTo", "sentinelIncidentNumber", "exposure", "emailCopies", "reporter"];
 
     // Almost every change adds to the activity, and must not write all indicators again
     private static readonly string[] FieldsWithNotes = ["activity", "resolution", "reporter"];
