@@ -90,13 +90,17 @@ A case that a person has closed stays as they have closed it: an API key receive
 resp=$(curl -sS -w '\n%{http_code}' -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
   -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: application/json" \
   -d "$(jq -n --argjson seen "$(jq '.activity | length' <<<"$case")" --arg text "Enrichment finished." \
-        '{severity: "Low", comment: $text, expectedActivityCount: $seen}')")
+        '{severity: "Low", comment: $text, expectedActivityCount: $seen}')") || exit $?
 code=$(tail -n1 <<<"$resp"); body=$(sed '$d' <<<"$resp")
 if [ "$code" = "409" ] && [ "$(jq -r '.error // empty' <<<"$body")" = "CaseClosedByAnalyst" ]; then
   # Human analyst already closed the case — record the note only instead of retrying the field change.
   curl -fsS -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
     -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: application/json" \
     -d '{"comment":"Enrichment finished (case already closed by analyst)."}' >/dev/null
+elif [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+  # Handle other failures (such as 409 CaseChanged, 401, 429, or 503) using the table below.
+  printf 'PATCH failed with HTTP %s: %s\n' "$code" "$body" >&2
+  exit 1
 fi
 ```
 

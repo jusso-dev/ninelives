@@ -227,10 +227,10 @@ Entries written after the backup are gone from the ledger but remain in Sentinel
 
 Honest backups from `v1.1.0` and `v1.2.x` — including backups taken after closed-case retention (`STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`) has run or on hosts whose clock once stepped backwards — pass verification and restore cleanly. If `--restore` refuses a backup, nothing on disk was changed. Follow these steps in order:
 
-1. **Try an earlier verified backup** produced by `--backup` (and check the SHA-256 checksum you recorded when it was created).
-2. **Verify the ledger out of band:** Export or inspect `audit_ledger` and run `python3 scripts/verify-ledger.py` against your off-box `audit.jsonl` / CEF copy, and compare the highest `sequence_id` and `entry_hash` against `NineLivesAudit_CL` in Microsoft Sentinel.
-3. **Inspect the refused file read-only** (`sqlite3 -readonly backup.db "PRAGMA integrity_check;"`) — never run `sqlite3` write repairs on a backup whose case verdicts or ledger were contradicted without understanding why.
-4. **Escalate suspected tampering:** If `PRAGMA integrity_check` is `ok` but `--restore` reports a case/ledger contradiction (for example a case verdict or closing classification that disagrees with `audit_ledger`, or case activity newer than the ledger), treat the backup file as potentially tampered with and preserve a forensic copy before restoring from an earlier verified backup.
+1. **Inspect the refused file read-only:** Run `sqlite3 -readonly backup.db "PRAGMA integrity_check;"` and read its ledger tip with `sqlite3 -readonly backup.db "SELECT sequence_id, entry_hash FROM audit_ledger ORDER BY sequence_id DESC LIMIT 1;"` — never run `sqlite3` write repairs on a backup whose case verdicts or ledger were contradicted without understanding why.
+2. **Verify the ledger out of band:** Compare that `(sequence_id, entry_hash)` against `NineLivesAudit_CL` in Microsoft Sentinel and verify your off-box audit export file with `python3 scripts/verify-ledger.py audit.jsonl` (or your CEF export file).
+3. **Escalate suspected tampering:** If `PRAGMA integrity_check` is `ok` but `--restore` reports a case/ledger contradiction (for example a case verdict or closing classification that disagrees with `audit_ledger`, or case activity newer than the ledger), treat the backup file as potentially tampered with and preserve a forensic copy before restoring.
+4. **Restore from an earlier verified backup** produced by `--backup` (and check the SHA-256 checksum you recorded when it was created).
 
 ### On another host (new server, hostname, TLS certificate, or identity provider) {#on-another-host}
 

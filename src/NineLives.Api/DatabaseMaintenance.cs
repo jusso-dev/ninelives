@@ -160,9 +160,10 @@ internal static class DatabaseMaintenance
             {
                 return Fail(
                     $"The backup is not usable, so nothing was changed: {problem} " +
-                    "What to do: (1) try an earlier verified backup created with '--backup'; " +
-                    "(2) compare the backup's audit_ledger tip against Microsoft Sentinel or your off-box audit export with 'python3 scripts/verify-ledger.py'; " +
-                    "(3) inspect the copy read-only with 'sqlite3 -readonly' and treat an unexplained case/ledger mismatch as suspected tampering before restoring. " +
+                    "What to do: (1) inspect the copy read-only with 'sqlite3 -readonly backup.db \"PRAGMA integrity_check;\"' and read its ledger tip with 'sqlite3 -readonly backup.db \"SELECT sequence_id, entry_hash FROM audit_ledger ORDER BY sequence_id DESC LIMIT 1;\"'; " +
+                    "(2) compare that tip against Microsoft Sentinel or verify your off-box audit export file with 'python3 scripts/verify-ledger.py audit.jsonl'; " +
+                    "(3) treat an unexplained case/ledger mismatch as suspected tampering and preserve a forensic copy before restoring; " +
+                    "(4) restore from an earlier verified backup created with '--backup'. " +
                     "See docs-site/getting-started/operations.md#when-restore-refuses-a-backup.");
             }
 

@@ -302,11 +302,8 @@ internal static partial class PdfText
         {
             const int maxParts = 1024 * 1024;
             var pageText = Encoding.Latin1.GetString(page);
-            var shapes = page.AsSpan().Count(" re"u8) + page.AsSpan().Count(" l"u8);
-            var vectorOps = shapes + page.AsSpan().Count("\nre"u8) + page.AsSpan().Count("\nl"u8) +
-                page.AsSpan().Count(" c"u8) + page.AsSpan().Count("\nc"u8) +
-                page.AsSpan().Count(" v"u8) + page.AsSpan().Count(" y"u8);
-            if (vectorOps >= 10)
+            var (shapes, vectorOps) = CountDrawingOperators(page);
+            if (vectorOps > 0)
             {
                 _hasVectorDrawing = true;
             }
@@ -331,6 +328,87 @@ internal static partial class PdfText
             {
                 AddCodes(ReadInlinePictures(page));
             }
+        }
+
+        private static bool IsPdfDelimiter(byte b) =>
+            b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)'\f' or 0
+                or (byte)'(' or (byte)')' or (byte)'<' or (byte)'>' or (byte)'[' or (byte)']' or (byte)'{' or (byte)'}' or (byte)'/' or (byte)'%';
+
+        private static (int Shapes, int VectorOps) CountDrawingOperators(ReadOnlySpan<byte> page)
+        {
+            var shapes = 0;
+            var vectorOps = 0;
+            var inLiteral = 0;
+            for (var i = 0; i < page.Length; i++)
+            {
+                var b = page[i];
+                if (inLiteral > 0)
+                {
+                    if (b == (byte)'\\' && i + 1 < page.Length)
+                    {
+                        i++;
+                    }
+                    else if (b == (byte)'(')
+                    {
+                        inLiteral++;
+                    }
+                    else if (b == (byte)')')
+                    {
+                        inLiteral--;
+                    }
+
+                    continue;
+                }
+
+                if (b == (byte)'(')
+                {
+                    inLiteral = 1;
+                    continue;
+                }
+
+                if (b == (byte)'%')
+                {
+                    while (i < page.Length && page[i] is not ((byte)'\n' or (byte)'\r'))
+                    {
+                        i++;
+                    }
+
+                    continue;
+                }
+
+                if (!IsPdfDelimiter(b))
+                {
+                    var start = i;
+                    while (i < page.Length && !IsPdfDelimiter(page[i]))
+                    {
+                        i++;
+                    }
+
+                    var len = i - start;
+                    var precededByBoundary = start == 0 || IsPdfDelimiter(page[start - 1]);
+                    if (precededByBoundary)
+                    {
+                        if (len == 2 && page[start] == (byte)'r' && page[start + 1] == (byte)'e')
+                        {
+                            shapes++;
+                            vectorOps++;
+                        }
+                        else if (len == 1 && page[start] == (byte)'l')
+                        {
+                            shapes++;
+                            vectorOps++;
+                        }
+                        else if (len == 1 && page[start] is (byte)'c' or (byte)'v' or (byte)'y')
+                        {
+                            vectorOps++;
+                        }
+                    }
+
+                    i--;
+                }
+            }
+
+            return (shapes, vectorOps);
         }
 
         private void AddCodes(IEnumerable<Picture> pictures) =>

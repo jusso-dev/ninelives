@@ -298,8 +298,13 @@ public sealed partial class StaticArtifactAnalyzer
             : null;
         var inferredColleague = !isFromUs && isConfirmed && transportDomain is not null &&
             WellKnownDomains.IsWithin(DomainOf(sender.Address), [transportDomain]);
+        var isConfirmedColleague = isFromUs || inferredColleague;
+        var attachedSubject = depth == 0 && email.Attachments.Count == 1 && isConfirmedColleague &&
+            !string.IsNullOrWhiteSpace(asSeen) && ForwardPrefix().IsMatch(email.Subject)
+            ? steps.Run(() => PeekAttachedSubject(email.Attachments[0]), null)
+            : null;
         var isReport = depth == 0 && email.Attachments.Count == 1 &&
-            IsShapedLikeReport(email, sender.Address, asSeen, PeekAttachedSubject(email.Attachments[0]), isConfirmedColleague: isFromUs || inferredColleague);
+            IsShapedLikeReport(email, sender.Address, asSeen, attachedSubject, isConfirmedColleague);
 
         // Without DMARC, everybody can write the address of a colleague. What never left the organisation has no result, and a failed one was named above.
         if (isTrusted && !isConfirmed && !isReport && shownSenders.Count == 1 && isAboutSender && WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) &&
@@ -480,7 +485,7 @@ public sealed partial class StaticArtifactAnalyzer
             new EmailSummary(email.All("From"), replies.Count > 0 ? string.Join(", ", replies) : null, email.Subject, authentication)
             {
                 Text = BeginningOf(asSeen),
-                HiddenText = hiddenHtmlText is null ? null : BeginningOf(hiddenHtmlText, maxLength: 2_000),
+                HiddenText = hiddenHtmlText is null ? null : BeginningOf(hiddenHtmlText, maxLength: 2_000, includeEllipsisInLimit: true),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
                 Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter, reporterName, reporterNameGreetingOnly), null),
                 IsFromColleague = isFromUs ? true : null,
@@ -513,10 +518,21 @@ public sealed partial class StaticArtifactAnalyzer
         return text.Length > maxText ? $"{text[..maxText]}…" : text.Length > 0 ? text : null;
     }
 
-    private static string? BeginningOf(string text, int maxLength = 4000)
+    private static string? BeginningOf(string text, int maxLength = 4000, bool includeEllipsisInLimit = false)
     {
         var trimmed = EmptyLines().Replace(string.Concat(text.AsSpan(0, Math.Min(text.Length, maxLength * 2)).ToString().Where(ch => ch == '\n' || !char.IsControl(ch))), "\n\n").Trim();
-        return trimmed.Length == 0 ? null : trimmed.Length > maxLength ? $"{trimmed[..maxLength]}…" : trimmed;
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        if (trimmed.Length <= maxLength)
+        {
+            return trimmed;
+        }
+
+        var cut = includeEllipsisInLimit ? Math.Max(0, maxLength - 1) : maxLength;
+        return $"{trimmed[..cut]}…";
     }
 
     private const int MaxQuotedSubject = 1000;
@@ -706,20 +722,24 @@ public sealed partial class StaticArtifactAnalyzer
 
         var headLen = Math.Min(attachment.Content.Length, 65_536);
         var head = Encoding.Latin1.GetString(attachment.Content, 0, headLen);
-        if (!EmailParser.LooksLikeEmail(head))
+        if (EmailParser.LooksLikeEmail(head))
         {
-            return null;
+            var blank = head.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            if (blank < 0)
+            {
+                blank = head.IndexOf("\n\n", StringComparison.Ordinal);
+            }
+
+            var headerBlock = blank > 0 ? head[..blank] : head;
+            return EmailParser.Parse(Encoding.Latin1.GetBytes($"{headerBlock}\r\n\r\n"))?.Subject;
         }
 
-        var blank = head.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-        if (blank < 0)
+        if (CompoundFile.Open(attachment.Content) is { } compound)
         {
-            blank = head.IndexOf("\n\n", StringComparison.Ordinal);
+            return OutlookMessage.ReadSubject(compound);
         }
 
-        var headerBlock = blank > 0 ? head[..blank] : head;
-        var parsed = EmailParser.Parse(Encoding.Latin1.GetBytes($"{headerBlock}\r\n\r\n"));
-        return parsed?.Subject;
+        return null;
     }
 
     /// <summary>Many domains sign their emails and have no rule for those that are not signed. DMARC would accept the same.</summary>

@@ -39,6 +39,24 @@ internal static class OutlookMessage
         return file.IsIncomplete ? message with { Unread = [.. message.Unread ?? [], "a damaged part of the file"] } : message;
     }
 
+    /// <summary>Reads only the Subject of an Outlook .msg compound file without decoding its body or nested attachments.</summary>
+    public static string? ReadSubject(CompoundFile file)
+    {
+        if (file.Root[Properties] is null || Text(file.Root, "001A").Length == 0)
+        {
+            return null;
+        }
+
+        var subject = Text(file.Root, Subject);
+        if (subject.Length > 0)
+        {
+            return EmailParser.OnOneLine(subject);
+        }
+
+        var headers = EmailParser.ReadHeaderText(Text(file.Root, TransportHeaders), out _, out _);
+        return headers.FirstOrDefault(h => h.Name.Equals("Subject", StringComparison.OrdinalIgnoreCase)).Value;
+    }
+
     /// <param name="reminderSound">The property with the sound for a reminder, or null when the list of names is damaged.</param>
     private static ParsedEmail ReadMessage(CompoundFile.Storage message, string? reminderSound, int depth, AnalysisBudget budget)
     {

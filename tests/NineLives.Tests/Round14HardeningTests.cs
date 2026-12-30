@@ -193,6 +193,13 @@ public sealed class Round14HardeningTests
             var after = await admin.GetFromJsonAsync($"/api/v1/cases/{analyzed.CaseId}", NineLivesJsonContext.Default.InvestigationCase);
             Assert.Null(after!.ArtifactAnalyses[0].Email!.HiddenText);
             Assert.Null(after.ArtifactAnalyses[0].Email!.Text);
+
+            // HiddenText truncation must stay strictly within 2,000 characters including the ellipsis.
+            var longHidden = new string('H', 2_005);
+            var longEml = BuildHtmlEmail($"<div style=\"display:none\">{longHidden}</div><p>Visible</p>");
+            var local = new StaticArtifactAnalyzer(new IocExtractor()).Analyze("long-hidden.eml", Encoding.UTF8.GetBytes(longEml));
+            Assert.NotNull(local.Email?.HiddenText);
+            Assert.True(local.Email!.HiddenText!.Length <= 2_000, $"Expected HiddenText <= 2000 chars, got {local.Email.HiddenText.Length}.");
         }
         finally
         {
@@ -438,6 +445,70 @@ public sealed class Round14HardeningTests
             var externalIdx = queue.Cases.ToList().FindIndex(c => c.CaseId == externalCaseId);
             Assert.True(noisyIdx > 0 && externalIdx > noisyIdx, $"Expected Suspicious case ({noisyIdx}) above unverified external clicker ({externalIdx}).");
             Assert.Contains(queue.Cases, row => row.CampaignCount == 3 && row.ReporterMessage is null);
+
+            // 4. Per-claim negation & affirmative-interaction checks against a risk=70 case:
+            // - Curly-apostrophe negation ("I didn’t click"), "I have not opened it", and quoted "click here" must NOT beat risk=70.
+            // - "I did not click at first, but then I entered my password" MUST still receive the 75-point floor and beat risk=70.
+            var risk70Resp = await admin.PostAsJsonAsync(
+                "/api/v1/cases",
+                new CreateCaseRequest("Risk 70 Control", "https://control.invalid/a", TargetUrl: null, Severity: null, RunPhishingInspection: false, RunCyberbro: false),
+                NineLivesJsonContext.Default.CreateCaseRequest);
+            var risk70Id = (await risk70Resp.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.CaseId;
+            await using (var con = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+            {
+                await con.OpenAsync();
+                await using var cmd = con.CreateCommand();
+                cmd.CommandText = "UPDATE cases SET risk_score = 70 WHERE case_id = @id;";
+                cmd.Parameters.AddWithValue("@id", risk70Id);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            async Task<string> SubmitColleagueReportAsync(string tag, string message)
+            {
+                var eml =
+                    $"From: Colleague <colleague-{tag}@corp.example>\r\nTo: phish@corp.example\r\nSubject: FW: Suspicious email\r\n" +
+                    "Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=corp.example; dkim=pass header.d=corp.example; dmarc=pass\r\n" +
+                    "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"M\"\r\n\r\n" +
+                    $"--M\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{message}\r\n" +
+                    "--M\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"a.eml\"\r\n\r\n" +
+                    $"From: sender@outside.invalid\r\nTo: colleague-{tag}@corp.example\r\nSubject: Unique {tag}\r\n\r\nBody {tag}\r\n--M--\r\n";
+                using var c = new ByteArrayContent(Encoding.UTF8.GetBytes(eml));
+                c.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                var r = await admin.PostAsync($"/api/v1/artifacts/analyze?fileName={tag}.eml&runPhishingInspection=false&runCyberbroHashLookup=false", c);
+                Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+                return (await r.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.StaticArtifactAnalysisResult))!.CaseId!;
+            }
+
+            var curlyNegId = await SubmitColleagueReportAsync("curly", "I didn\u2019t click the link");
+            var notOpenId = await SubmitColleagueReportAsync("notopen", "I have not opened it");
+            var quotedId = await SubmitColleagueReportAsync("quoted", "The email says \"click here\". Is it safe?");
+            var mixedYesId = await SubmitColleagueReportAsync("mixed", "I did not click at first, but then I entered my password");
+
+            var queue2 = await admin.GetFromJsonAsync("/api/v1/cases/queue?status=active&sort=urgent&limit=50", NineLivesJsonContext.Default.CaseQueueResponse);
+            var ids = queue2!.Cases.Select(c => c.CaseId).ToList();
+            var r70Idx = ids.IndexOf(risk70Id);
+            Assert.True(ids.IndexOf(mixedYesId) < r70Idx, "Mixed negation + entered password must outrank risk=70.");
+            Assert.True(ids.IndexOf(curlyNegId) > r70Idx, "Curly-apostrophe negation must not outrank risk=70.");
+            Assert.True(ids.IndexOf(notOpenId) > r70Idx, "Negated open must not outrank risk=70.");
+            Assert.True(ids.IndexOf(quotedId) > r70Idx, "Quoted 'click here' must not outrank risk=70.");
+
+            // 5. Confirmed colleague forwarding a binary Outlook .msg attachment as "FW: Invoice" with a click note is recognized as a report.
+            var msgBytes = CompoundFileWriter.Write(
+            [
+                new Node("__properties_version1.0", new byte[32]),
+                new Node("__substg1.0_001A001F", Encoding.Unicode.GetBytes("IPM.Note")),
+                new Node("__substg1.0_0037001F", Encoding.Unicode.GetBytes("Invoice")),
+                new Node("__substg1.0_1000001F", Encoding.Unicode.GetBytes("Please review attached invoice.")),
+            ]);
+            var msgReport =
+                "From: Alice <alice@corp.example>\r\nTo: phish@corp.example\r\nSubject: FW: Invoice\r\n" +
+                "Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=corp.example; dkim=pass header.d=corp.example; dmarc=pass\r\n" +
+                "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"MSG\"\r\n\r\n" +
+                "--MSG\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nI clicked the link in this invoice!\r\n" +
+                "--MSG\r\nContent-Type: application/vnd.ms-outlook\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"invoice.msg\"\r\n\r\n" +
+                Convert.ToBase64String(msgBytes) + "\r\n--MSG--\r\n";
+            var msgResult = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["corp.example"]).Analyze("msg-report.eml", Encoding.UTF8.GetBytes(msgReport));
+            Assert.NotNull(StaticArtifactAnalyzer.FindReportedEmail(msgResult));
         }
         finally
         {
@@ -482,6 +553,25 @@ public sealed class Round14HardeningTests
         var analyzedSaas = analyzer.Analyze("saas.eml", Encoding.UTF8.GetBytes(saasBilling));
         Assert.Equal(ThreatVerdict.Benign, analyzedSaas.Verdict);
         Assert.DoesNotContain(analyzedSaas.MatchedRules, r => r.RuleId == "NL-MAIL-014");
+
+        // Direct request from sender ("We are asking you to use our new bank details...") must retain NL-MAIL-014.
+        var directAsk =
+            "From: Sarah <sarah@trusted-supplier.example>\r\nTo: Finance <finance@corp.example>\r\nSubject: Account update\r\n" +
+            "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
+            "We are asking you to use our new bank details. BSB 062-000, account number 1234 5678.\r\n";
+        var analyzedDirect = analyzer.Analyze("direct.eml", Encoding.UTF8.GetBytes(directAsk));
+        Assert.Equal(ThreatVerdict.Suspicious, analyzedDirect.Verdict);
+        Assert.Contains(analyzedDirect.MatchedRules, r => r.RuleId == "NL-MAIL-014");
+
+        // Plural "payments" / "invoices" and an earlier contextless mention before a later contextual bank-change match must still trigger NL-MAIL-014.
+        var padding = string.Concat(Enumerable.Repeat("Routine project update. ", 220));
+        var paddedPlural =
+            "From: Sarah <sarah@trusted-supplier.example>\r\nTo: Finance <finance@corp.example>\r\nSubject: Project sync\r\n" +
+            "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
+            $"Our new bank details are pending.\r\n{padding}\r\nWe moved to a new bank. Please hold all payments and invoices.\r\n";
+        var analyzedPadded = analyzer.Analyze("padded.eml", Encoding.UTF8.GetBytes(paddedPlural));
+        Assert.Equal(ThreatVerdict.Suspicious, analyzedPadded.Verdict);
+        Assert.Contains(analyzedPadded.MatchedRules, r => r.RuleId == "NL-MAIL-014");
     }
 
     // =========================================================================
@@ -534,6 +624,35 @@ public sealed class Round14HardeningTests
         var analyzedCurves = analyzer.Analyze("outlined_text.pdf", Encoding.ASCII.GetBytes(curvePdf));
         Assert.Equal(ThreatVerdict.Unknown, analyzedCurves.Verdict);
         Assert.Contains(analyzedCurves.Findings, f => f.Contains("vector drawings", StringComparison.OrdinalIgnoreCase) && f.Contains(AnalysisGap.Marker, StringComparison.Ordinal));
+
+        // Tab-separated curves must classify identically to space-separated curves.
+        var tabCurveStream = Encoding.ASCII.GetBytes("q 0 0 0 rg 1 1 2 2 3 3\tc 4 4 5 5 6 6\tc 7 7 8 8 9 9\tc f Q");
+        var tabCurvePdf =
+            "%PDF-1.4\n" +
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n" +
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n" +
+            $"4 0 obj\n<< /Length {tabCurveStream.Length} >>\nstream\n" +
+            Encoding.ASCII.GetString(tabCurveStream) +
+            "\nendstream\nendobj\n" +
+            "trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+        var analyzedTabCurves = analyzer.Analyze("tab_curves.pdf", Encoding.ASCII.GetBytes(tabCurvePdf));
+        Assert.Equal(ThreatVerdict.Unknown, analyzedTabCurves.Verdict);
+        Assert.Contains(analyzedTabCurves.Findings, f => f.Contains("vector drawings", StringComparison.OrdinalIgnoreCase) && f.Contains(AnalysisGap.Marker, StringComparison.Ordinal));
+
+        // Curves split across multiple content streams (5 + 5) must still report the vector gap.
+        var half = Encoding.ASCII.GetBytes("q 1 1 2 2 3 3 c 4 4 5 5 6 6 c 7 7 8 8 9 9 c 1 2 3 4 5 6 c 2 3 4 5 6 7 c f Q");
+        var splitPdf =
+            "%PDF-1.4\n" +
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n" +
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents [4 0 R 5 0 R] >>\nendobj\n" +
+            $"4 0 obj\n<< /Length {half.Length} >>\nstream\n{Encoding.ASCII.GetString(half)}\nendstream\nendobj\n" +
+            $"5 0 obj\n<< /Length {half.Length} >>\nstream\n{Encoding.ASCII.GetString(half)}\nendstream\nendobj\n" +
+            "trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+        var analyzedSplit = analyzer.Analyze("split_curves.pdf", Encoding.ASCII.GetBytes(splitPdf));
+        Assert.Equal(ThreatVerdict.Unknown, analyzedSplit.Verdict);
+        Assert.Contains(analyzedSplit.Findings, f => f.Contains("vector drawings", StringComparison.OrdinalIgnoreCase) && f.Contains(AnalysisGap.Marker, StringComparison.Ordinal));
     }
 
     // =========================================================================
