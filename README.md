@@ -26,6 +26,10 @@ Somebody reports a suspicious email. NineLives reads it, its attachments and its
 
 [Quickstart](#quickstart) · [Documentation](https://jusso-dev.github.io/ninelives/) · [Threat model](./docs/THREAT_MODEL.md) · [Changelog](./CHANGELOG.md)
 
+[![What phishing triage should have been: play the film, 51 seconds](./docs/film/cover.png)](./docs/film/ninelives.mp4)
+
+[The film](./docs/film/README.md) in 51 seconds — what is real in it, what is made up, and the music credit.
+
 ## The console
 
 | Every verdict comes with its reasons | The queue, with what is urgent first |
