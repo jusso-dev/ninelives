@@ -325,7 +325,8 @@ static bool ConfigurationIsSafe(WebApplication app)
         app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value,
         app.Services.GetRequiredService<IOptions<NotificationOptions>>().Value);
 
-    string[] warnings = [.. findings.Warnings, .. UnknownSettings.Find(app.Configuration)];
+    var (_, outboundProxyWarning) = OutboundProxy.InspectEnvironment();
+    string[] warnings = [.. findings.Warnings, .. UnknownSettings.Find(app.Configuration), .. outboundProxyWarning is null ? [] : new[] { outboundProxyWarning }];
     app.Services.GetRequiredService<StartupWarnings>().All = [.. warnings, .. app.Environment.IsProduction() ? [] : findings.Errors];
     foreach (var warning in warnings)
     {

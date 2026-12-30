@@ -70,6 +70,8 @@ never_direct allow all
 
 Then `docker compose restart egress-proxy`. Compose does not notice that a file has changed, and Squid would go on asking directly.
 
+NineLives validates `OUTBOUND_PROXY_URL` at start-up (warning in **System → Settings to correct** if it is missing `http://`/`https://` or points to container loopback), displays the sanitized proxy address under **System → Settings**, and probes TCP reachability to it when you click **System → Check Connections**.
+
 - **The proxy has to refuse addresses inside your network.** NineLives checks where a name leads before it opens a link, but the proxy looks the name up again and could get another answer.
 - **NineLives needs a DNS server that knows public names,** because it does not open a link whose address it cannot check. Such a link is Unknown.
 - **Give Caddy [a certificate of your own](/getting-started/quickstart#a-certificate-of-your-own).** It does not ask Let's Encrypt through the proxy.
@@ -357,6 +359,7 @@ services:
 | **Chambers fail to launch** | **System** → **Check Connections** and `docker logs ninelives-api` | `UntrustedRoot` means Kasm's certificate is not mounted into `SSL_CERT_DIR`; `RemoteCertificateNameMismatch` means `KASM_BASE_URL` does not match the certificate's SAN/CN. Missing `Images View` or `Sessions View` permissions on the Kasm API key are reported directly by **Check Connections**. |
 | **A chamber stays `Terminating`** | **Chambers** and `ninelives_terminating_chambers` | Kasm or Docker did not confirm destruction (for example during an outage). New access from NineLives is already blocked; NineLives retries automatically on startup and every 30 seconds until destruction is confirmed. |
 | **Cyberbro, Sentinel, Defender or Teams failing** | **System** → **Check Connections** and `ninelives_connection_failing` | Check expired Entra client secrets (`SENTINEL_CLIENT_SECRET`), firewall egress on port 443, or whether `cyberbro` is running (`docker compose ps`). NineLives continues triaging emails and links while Cyberbro is down, marking affected cases `Unknown` instead of `Benign`. |
+| **Outbound proxy unreachable or malformed** | **System → Settings to correct**, **System → Check Connections**, and `docker logs ninelives-api` | Ensure `OUTBOUND_PROXY_URL` includes `http://` or `https://` (for example `http://proxy.example.com:3128`) and is not `127.0.0.1`/`localhost` (which reaches the container itself). Run **Check Connections** to verify TCP reachability to the proxy, and restart `egress-proxy` after editing `deploy/squid/squid.conf`. |
 | **Restoring a backup fails** | stderr of `--restore` | Stop `ninelives-api` first (`docker compose stop ninelives-api`). NineLives refuses to overwrite a live database or restore a file with a broken audit chain. |
 
 ## The disk is full

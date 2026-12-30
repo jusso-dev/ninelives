@@ -1543,14 +1543,19 @@
     let cases = [];
     apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/same-email`).then((found) => {
       cases = found.cases;
+      const moreIdentical = Number(found.moreIdentical || 0);
+      const totalIdentical = cases.length + moreIdentical;
       const differ = found.others ? `${pluralise(found.others, "more open report")} ${found.others === 1 ? "has" : "have"} this subject but ${found.others === 1 ? "differs" : "differ"}, or somebody has worked on ${found.others === 1 ? "it" : "them"}. Check ${found.others === 1 ? "it" : "them"} in the queue.` : "";
       if (cases.length) {
         const label = document.createElement("label");
         label.className = "checkbox";
-        label.append(choice, ` Also close ${pluralise(cases.length, "other open report")} of this email`);
+        const closeText = moreIdentical > 0
+          ? ` Also close ${cases.length} of ${totalIdentical} other open reports of this email (${moreIdentical} more remain for the next batch)`
+          : ` Also close ${pluralise(cases.length, "other open report")} of this email`;
+        label.append(choice, closeText);
         const details = document.createElement("details");
         const summary = document.createElement("summary");
-        summary.textContent = cases.length === 1 ? "Show the report" : `Show the ${cases.length} reports`;
+        summary.textContent = cases.length === 1 ? "Show the report" : moreIdentical > 0 ? `Show the first ${cases.length} reports` : `Show the ${cases.length} reports`;
         const list = document.createElement("ul");
         list.className = "related-list";
         for (const other of cases) {
@@ -1864,7 +1869,7 @@
       section.querySelector("[data-testid=redact-personal-data-btn]")?.focus();
     }));
     form.append(
-      createParagraph("Removes the case title, uploaded file names, reporter's name and message, email headers and body preview, email-address indicators, pasted text, Defender exposure sightings, and non-removed or expired mailbox copies. Keeps threat indicators (including links, which may contain tracking parameters), file hashes, verdicts, running chambers, active Defender blocks, 30-day actively removed mailbox references, analyst notes/decisions, and the immutable audit ledger (including the reason entered below).", ""),
+      createParagraph("Removes the case title, uploaded file names, reporter's name and message, email headers and body preview, email-address indicators, pasted text, Defender exposure sightings, and non-removed or expired mailbox copies. Does not change sibling cases in the same campaign, earlier exported reports, or backups. Keeps threat indicators (including links, which may contain tracking parameters), file hashes, verdicts, running chambers, active Defender blocks, 30-day actively removed mailbox references, analyst notes/decisions, and the immutable audit ledger (including the reason entered below).", ""),
       field,
       actions
     );
@@ -1878,7 +1883,14 @@
         });
         wasCaseChanged = true;
         showUpdatedCase(updated, "caseDrawerTitle");
-        showToast(`Personal details removed from ${caseData.caseId}.`, "ok");
+        const lastNote = (updated.activity || []).at(-1)?.comment || "";
+        const siblingMatch = lastNote.match(/(\d+) other cases? in the same campaign/);
+        if (siblingMatch) {
+          const n = Number(siblingMatch[1]);
+          showToast(`Personal details removed from ${caseData.caseId}. ${pluralise(n, "other case")} in the same campaign still ${n === 1 ? "keeps its" : "keep their"} own copies — search Cases (All statuses) to review them.`, "warn");
+        } else {
+          showToast(`Personal details removed from ${caseData.caseId}.`, "ok");
+        }
         await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
       } catch (err) {
         submit.disabled = false;
@@ -1960,7 +1972,7 @@
     try {
       const found = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/same-email/replies`);
       if (!found?.reporters?.length || !container.isConnected) return;
-      renderCampaignReplies(caseId, container, found.reporters, found.total ?? found.reporters.length);
+      renderCampaignReplies(caseId, container, found.reporters, found.total ?? found.reporters.length, found.unansweredTotal);
       container.classList.remove("hidden");
       if (focusHeading) container.querySelector("h3")?.focus({ preventScroll: true });
     } catch {
@@ -1968,8 +1980,9 @@
     }
   }
 
-  function renderCampaignReplies(parentCaseId, container, reporters, totalCount = reporters.length) {
+  function renderCampaignReplies(parentCaseId, container, reporters, totalCount = reporters.length, unansweredTotal = null) {
     const waiting = reporters.filter((r) => !r.reply?.answered);
+    const totalWaiting = unansweredTotal ?? waiting.length;
     const verifiedWaiting = waiting.filter((r) => Boolean(r.reply?.to));
     const uniqueVerifiedAddresses = [...new Map(verifiedWaiting.map((r) => [r.reply.to.toLowerCase(), r.reply.to])).values()];
     const heading = document.createElement("h3");
@@ -1979,9 +1992,11 @@
       ? `Other reporters of this campaign (showing ${reporters.length} of ${totalCount})`
       : `Other reporters of this campaign (${reporters.length})`;
     const summary = createParagraph(
-      waiting.length
-        ? `${pluralise(waiting.length, "other reporter")} shown still ${waiting.length === 1 ? "needs" : "need"} an answer. Each reply keeps its own case number and leaves out unverified addresses.`
-        : "Every other reporter shown in this campaign has been marked as answered.",
+      totalWaiting > waiting.length
+        ? `${pluralise(totalWaiting, "other reporter")} still need an answer (showing the first ${waiting.length} waiting). Mark these answered to load the next batch. Each reply keeps its own case number and leaves out unverified addresses.`
+        : waiting.length
+          ? `${pluralise(waiting.length, "other reporter")} shown still ${waiting.length === 1 ? "needs" : "need"} an answer. Each reply keeps its own case number and leaves out unverified addresses.`
+          : "Every other reporter in this campaign has been marked as answered.",
       "cell-sub"
     );
 
@@ -5071,9 +5086,12 @@
 
   function caseQuery() {
     syncGroupCampaignsToggle();
-    const [status, classification] = el("caseStatusFilter").value.split("/");
+    const [status, detail] = el("caseStatusFilter").value.split("/");
+    const effectiveStatus = status === "changed" ? "all"
+      : status === "FollowUp" ? (detail === "reply" ? "Closed" : "all")
+        : status;
     const query = new URLSearchParams({
-      status: status === "changed" ? "all" : status,
+      status: effectiveStatus,
       assignedTo: el("caseAssigneeFilter").value,
       verdict: el("caseVerdictFilter").value,
       q: el("caseFilter").value.trim(),
@@ -5082,11 +5100,12 @@
     const { from, before } = daysOf("caseFrom", "caseTo");
 
     // Of closed cases, people want those that were closed in this time
-    const [fromName, beforeName] = status === "Closed" ? ["closedFrom", "closedBefore"] : ["createdFrom", "createdBefore"];
+    const [fromName, beforeName] = effectiveStatus === "Closed" ? ["closedFrom", "closedBefore"] : ["createdFrom", "createdBefore"];
     if (from) query.set(fromName, from);
     if (before) query.set(beforeName, before);
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
-    if (classification) query.set("classification", classification);
+    if (status === "FollowUp" && detail) query.set("needsFollowUp", detail);
+    else if (detail) query.set("classification", detail);
     if (status === "changed") query.set("changedWithinHours", "12");
     if (needsRecheckFilter) query.set("needsRecheck", needsRecheckFilter);
     if (el("caseGroupCampaigns")?.checked && queueCanGroup()) query.set("groupCampaigns", "true");

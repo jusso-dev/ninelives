@@ -1,6 +1,7 @@
 using System.Globalization;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Connections;
 using NineLives.Orchestrator.Neko;
 using NineLives.Orchestrator.Notifications;
@@ -31,7 +32,7 @@ public static partial class NineLivesEndpoints
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)
-        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, NekoFirewallChecker firewallChecker, CancellationToken ct) =>
+        app.MapPost("/api/v1/system/check", async (HttpContext http, ConnectionChecker checker, ConnectionMonitor monitor, NekoFirewallChecker firewallChecker, CancellationToken ct) =>
         {
             if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.AdminSystem))
             {
@@ -47,6 +48,21 @@ public static partial class NineLivesEndpoints
             }
 
             var results = new List<ConnectionCheck>(await serviceCheckTask);
+            var (proxyUri, _) = OutboundProxy.InspectEnvironment();
+            var proxyCheck = results.FirstOrDefault(r => r.Name == ConnectionMonitor.OutboundProxy);
+            if (proxyCheck is not null)
+            {
+                var proxyHost = proxyUri is not null ? OutboundProxy.DisplayUrl(proxyUri) : "env";
+                if (proxyCheck.Problem is null)
+                {
+                    monitor.Succeeded(ConnectionMonitor.OutboundProxy, proxyHost);
+                }
+                else
+                {
+                    monitor.Failed(ConnectionMonitor.OutboundProxy, proxyHost, proxyCheck.Problem, isOutage: true);
+                }
+            }
+
             if (firewallTask is not null)
             {
                 var problem = await firewallTask.WaitAsync(ct);
@@ -105,6 +121,13 @@ public static partial class NineLivesEndpoints
             { IsEnabled = true });
         }
 
+        var (proxyUri, proxyWarning) = OutboundProxy.InspectEnvironment();
+        if (proxyUri is not null || proxyWarning is not null)
+        {
+            var state = monitor.Get(ConnectionMonitor.OutboundProxy) with { IsEnabled = true };
+            list.Add(state.Problem is null && proxyWarning is not null ? state with { Problem = proxyWarning } : state);
+        }
+
         return list;
     }
 
@@ -119,9 +142,16 @@ public static partial class NineLivesEndpoints
             ? (kasm.DefaultTtlMinutes, kasm.MaxTtlMinutes, kasm.MaxConcurrentChambers, kasm.QuarantineHoldHours, kasm.DryRunMode)
             : (neko.DefaultTtlMinutes, neko.MaxTtlMinutes, neko.MaxConcurrentChambers, neko.QuarantineHoldHours, neko.DryRunMode);
         var waiting = shipper.CanShipAudit ? Math.Max(0, (await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct)).TotalEntries - await store.GetAuditShippingPositionAsync(ct)) : 0;
+        var (proxyUri, proxyWarning) = OutboundProxy.InspectEnvironment();
+        var outboundProxyValue = proxyUri is not null
+            ? OutboundProxy.DisplayUrl(proxyUri)
+            : proxyWarning is not null
+                ? "Invalid (check warnings)"
+                : "Direct (no proxy)";
         return
         [
             new("Your domains", domains.Count > 0 ? string.Join(", ", domains) : "None are set"),
+            new("Outbound proxy", outboundProxyValue),
             new("Closed cases", storage.DeleteClosedCasesAfterDays > 0 ? $"Deleted {Count(storage.DeleteClosedCasesAfterDays, "day")} after the last change" : "Kept for ever"),
             new("Copy of the ledger in Sentinel", !shipper.CanShipAudit ? "Off" : waiting == 0 ? "Up to date" : $"{Count(waiting, "entry").Replace("entrys", "entries", StringComparison.Ordinal)} waiting"),
             new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),

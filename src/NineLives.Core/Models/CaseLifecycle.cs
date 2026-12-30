@@ -177,6 +177,12 @@ public sealed record CaseQuery(
     /// </summary>
     public bool NeedsCalendarLinkRecheck { get; init; }
 
+    /// <summary>
+    /// Shift-handover follow-up filter: <c>"reply"</c> for closed reported-email cases whose reporter has not yet been
+    /// answered, or <c>"removal"</c> for cases with an incomplete or failed Defender mailbox email removal.
+    /// </summary>
+    public string? NeedsFollowUp { get; init; }
+
     /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
     public bool IsExport { get; init; }
 
@@ -419,7 +425,7 @@ public sealed record RelatedCase(
 
 /// <param name="Cases">Those with the same email on which nobody has worked yet.</param>
 /// <param name="Others">How many more open cases have the same title. Something is different, somebody works on it or has written something with the report.</param>
-public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Others);
+public sealed record SameEmailCases(IReadOnlyList<SameEmailCase> Cases, int Others, int MoreIdentical = 0);
 
 /// <param name="Reporter">What the report says about its sender, which is no proof.</param>
 /// <param name="ActivityCount">What to send as <c>expectedActivityCount</c>, so that nothing is closed that has changed.</param>
@@ -434,7 +440,7 @@ public sealed record CampaignReporterReply(
     CaseClassification? Classification,
     ReporterReply Reply);
 
-public sealed record CampaignRepliesResponse(IReadOnlyList<CampaignReporterReply> Reporters, int Total);
+public sealed record CampaignRepliesResponse(IReadOnlyList<CampaignReporterReply> Reporters, int Total, int UnansweredTotal = 0);
 
 /// <summary>Gives cases of the queue to somebody, optionally with one shared handover note. Whoever does that has not looked at them.</summary>
 /// <param name="AssignedTo">Empty for nobody.</param>

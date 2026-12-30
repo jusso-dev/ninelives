@@ -72,14 +72,14 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 1. **Download the release.** No Entire account is required; releases and container images are published on GitHub:
 
    ```bash
-   git clone --branch v1.2.4 --depth 1 https://github.com/jusso-dev/ninelives.git
+   git clone --branch v1.2.9 --depth 1 https://github.com/jusso-dev/ninelives.git
    cd ninelives
    ```
 
    Optionally verify the published container image before pulling it:
 
    ```bash
-   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.4 --repo jusso-dev/ninelives
+   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.9 --repo jusso-dev/ninelives
    ```
 
 2. **Settings.** Copy the template, and keep it readable for you alone:
@@ -92,7 +92,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    These are enough for the first start. Everything else in the template can wait:
 
    ```dotenv
-   NINELIVES_VERSION=1.2.4
+   NINELIVES_VERSION=1.2.9
    SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<the output of the command above>
    # The name of the server. The addresses for the sign-in follow from it.
    NINELIVES_DOMAIN=soar.example.com
@@ -124,7 +124,13 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    SAML2_IDP_ENTITY_ID=https://sts.windows.net/<tenant-id>/
    SAML2_IDP_SSO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
    SAML2_IDP_SLO_URL=https://login.microsoftonline.com/<tenant-id>/saml2
-   SAML2_IDP_SIGNING_CERT_PEM=<the certificate in one line>
+   SAML2_IDP_SIGNING_CERT_PEM=<base64 certificate body on one line>
+   ```
+
+   To convert a downloaded `.cer` or `.pem` file cleanly into a single-line value for `.env` (without breaking `.env` parsing on embedded newlines):
+
+   ```bash
+   grep -v "BEGIN\|END" idp-signing.cer | tr -d '\r\n'
    ```
 
    Whoever has the app role `NineLives.PlatformAdmin` is an administrator. There is no first account and no password.

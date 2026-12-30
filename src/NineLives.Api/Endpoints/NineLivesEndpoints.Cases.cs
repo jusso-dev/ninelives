@@ -24,10 +24,16 @@ public static partial class NineLivesEndpoints
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
         AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
-        string? createdFrom, string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null)
+        string? createdFrom, string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null, string? needsFollowUp = null)
     {
         var normalizedRecheck = needsRecheck?.Trim().ToLowerInvariant();
         if (normalizedRecheck is not (null or "" or "ics"))
+        {
+            return null;
+        }
+
+        var normalizedFollowUp = needsFollowUp?.Trim().ToLowerInvariant();
+        if (normalizedFollowUp is not (null or "" or "reply" or "removal"))
         {
             return null;
         }
@@ -54,11 +60,12 @@ public static partial class NineLivesEndpoints
                 ClosedFrom = firstClosed,
                 ClosedBefore = lastClosed,
                 ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-hours) : null,
-                NeedsCalendarLinkRecheck = normalizedRecheck == "ics"
+                NeedsCalendarLinkRecheck = normalizedRecheck == "ics",
+                NeedsFollowUp = string.IsNullOrEmpty(normalizedFollowUp) ? null : normalizedFollowUp
             };
     }
 
-    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict, classification, needsRecheck, sort or time. Write a time as 2026-12-31 or 2026-12-31T08:00:00Z."));
+    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict, classification, needsRecheck, needsFollowUp, sort or time. Write a time as 2026-12-31 or 2026-12-31T08:00:00Z."));
 
     /// <summary>Without a time zone, it is in UTC, like every time in an answer.</summary>
     private static bool TryParseTime(string? value, out DateTimeOffset? time)
@@ -142,6 +149,7 @@ public static partial class NineLivesEndpoints
             bool? onePerEmail,
             bool? groupCampaigns,
             string? needsRecheck,
+            string? needsFollowUp,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -154,7 +162,7 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is { } query
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck, needsFollowUp) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true, GroupCampaigns = groupCampaigns is true }, ct))
                 : UnknownFilter();
         }).RequirePermission(NineLivesPermissions.CasesRead);
@@ -164,6 +172,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             IAuditAndCaseStore store,
             IIocExtractor iocExtractor,
+            ISessionRevocationStore sessions,
             string? status,
             string? assignedTo,
             string? verdict,
@@ -178,6 +187,7 @@ public static partial class NineLivesEndpoints
             string? closedBefore,
             string? changedAfter,
             string? needsRecheck,
+            string? needsFollowUp,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -190,12 +200,17 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is not { } query)
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck, needsFollowUp) is not { } query)
             {
                 return UnknownFilter();
             }
 
             var found = await store.QueryCasesAsync(query with { IsExport = true }, ct);
+            if (IsSessionEnded(principal!, sessions))
+            {
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Your sessions were ended by an administrator. Sign in again."));
+            }
+
             if (found.Total > found.Cases.Count)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{found.Total} cases match, and a table can have {CaseQuery.MaxExport}. Narrow the filters."));
@@ -317,7 +332,7 @@ public static partial class NineLivesEndpoints
         }).RequirePermission(NineLivesPermissions.CasesDelete);
 
         // Removes personal details from an open or closed case without destroying threat evidence or active protections.
-        app.MapPost("/api/v1/cases/{caseId}/redact-personal-data", async (HttpContext http, string caseId, RedactPersonalDataRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
+        app.MapPost("/api/v1/cases/{caseId}/redact-personal-data", async (HttpContext http, string caseId, RedactPersonalDataRequest request, IDetonationWorkflowService workflow, IAuditAndCaseStore store, CancellationToken ct) =>
         {
             const int maxReason = 500;
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesDelete))
@@ -330,8 +345,29 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Give a reason with up to {maxReason} characters. It goes into the ledger."));
             }
 
+            var siblingCount = 0;
+            if (await store.GetCaseAsync(caseId, ct) is { } before)
+            {
+                var key = before.CampaignKey ?? SameEmail.CampaignKeyOf(before);
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    var (_, total) = await store.FindCasesByCampaignKeyAsync(key, 1, ct);
+                    siblingCount = Math.Max(0, total - 1);
+                }
+            }
+
             var updated = await workflow.RedactCasePersonalDataAsync(caseId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
-            return updated is null ? CaseNotFound(caseId) : Results.Ok(AnswerFor(updated, principal!));
+            if (updated is null)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            if (siblingCount > 0)
+            {
+                http.Response.Headers["X-NineLives-Other-Campaign-Cases"] = siblingCount.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return Results.Ok(AnswerFor(updated, principal!));
         }).RequirePermission(NineLivesPermissions.CasesDelete);
 
         // Re-checks unchecked (or all) HTTP/HTTPS links on an existing case while preserving its status and first decision.
@@ -421,7 +457,8 @@ public static partial class NineLivesEndpoints
                     ReporterReply.For(other)))
                 .ToList();
             var otherTotal = Math.Max(replies.Count, totalMatches - 1);
-            return Results.Ok(new CampaignRepliesResponse(replies, otherTotal));
+            var unansweredTotal = await store.CountUnansweredCampaignCasesAsync(campaignKey, caseId, ct);
+            return Results.Ok(new CampaignRepliesResponse(replies, otherTotal, unansweredTotal));
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapPost("/api/v1/cases/{caseId}/same-email/close", async (
@@ -779,17 +816,46 @@ public static partial class NineLivesEndpoints
             return new SameEmailCases([], 0);
         }
 
-        var same = new List<SameEmailCase>();
+        var selfOpen = investigationCase.Status == CaseStatus.Closed ? 0 : 1;
+        var campaignKey = investigationCase.CampaignKey ?? SameEmail.CampaignKeyOf(investigationCase);
+        if (!string.IsNullOrWhiteSpace(campaignKey))
+        {
+            var titleCountTask = store.QueryCasesAsync(new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: 1) { Title = investigationCase.Title }, ct);
+            var campaignOpenTask = store.FindOpenCampaignCasesAsync(campaignKey, investigationCase.CaseId, MaxSameEmail, ct);
+            var foundTitle = await titleCountTask;
+            var (campaignCandidates, campaignOpenTotal) = await campaignOpenTask;
+
+            var same = new List<SameEmailCase>();
+            var rejectedInBatch = 0;
+            foreach (var other in campaignCandidates)
+            {
+                if (SameEmail.CanBeClosedWith(investigationCase, other))
+                {
+                    same.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
+                }
+                else
+                {
+                    rejectedInBatch++;
+                }
+            }
+
+            var totalIdentical = Math.Max(same.Count, campaignOpenTotal - rejectedInBatch);
+            var moreIdentical = Math.Max(0, totalIdentical - same.Count);
+            var others = Math.Max(0, (int)foundTitle.Total - selfOpen - totalIdentical);
+            return new SameEmailCases(same, others, moreIdentical);
+        }
+
+        var fallbackSame = new List<SameEmailCase>();
         var found = await store.QueryCasesAsync(new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: MaxSameEmail) { Title = investigationCase.Title }, ct);
         foreach (var summary in found.Cases.Where(c => c.CaseId != investigationCase.CaseId))
         {
             if (await store.GetCaseAsync(summary.CaseId, ct) is { } other && SameEmail.CanBeClosedWith(investigationCase, other))
             {
-                same.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
+                fallbackSame.Add(new SameEmailCase(other.CaseId, SameEmail.ReporterOf(other), other.Verdict, other.Status, other.AssignedTo, other.CreatedAtUtc, other.Activity?.Count ?? 0));
             }
         }
 
-        return new SameEmailCases(same, (int)found.Total - same.Count - (investigationCase.Status == CaseStatus.Closed ? 0 : 1));
+        return new SameEmailCases(fallbackSame, Math.Max(0, (int)found.Total - fallbackSame.Count - selfOpen));
     }
 
     /// <summary>Some clients put a mark in front, such as Windows PowerShell, or send another character set.</summary>

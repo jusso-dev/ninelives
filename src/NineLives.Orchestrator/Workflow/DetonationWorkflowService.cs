@@ -1202,6 +1202,17 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         await _blockLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var otherCampaignCases = 0;
+            if (await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is { } beforeRedact)
+            {
+                var beforeKey = beforeRedact.CampaignKey ?? SameEmail.CampaignKeyOf(beforeRedact);
+                if (!string.IsNullOrWhiteSpace(beforeKey))
+                {
+                    var (_, campaignTotal) = await _store.FindCasesByCampaignKeyAsync(beforeKey, 1, ct).ConfigureAwait(false);
+                    otherCampaignCases = Math.Max(0, campaignTotal - 1);
+                }
+            }
+
             var keptRemovedEmails = 0;
             return await _store.UpdateCaseSecurelyAsync(
                 caseId,
@@ -1508,9 +1519,18 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         ? $"file:{redactedArtifacts[0].FileName} sha256:{redactedArtifacts[0].Sha256}"
                         : "[Personal details removed]";
 
-                    var note = keptRemovedEmails > 0
-                        ? $"Kept {keptRemovedEmails} removed-mailbox reference{(keptRemovedEmails == 1 ? string.Empty : "s")} so Defender can still return {(keptRemovedEmails == 1 ? "it" : "them")}."
-                        : null;
+                    var noteParts = new List<string>(2);
+                    if (keptRemovedEmails > 0)
+                    {
+                        noteParts.Add($"Kept {keptRemovedEmails} removed-mailbox reference{(keptRemovedEmails == 1 ? string.Empty : "s")} so Defender can still return {(keptRemovedEmails == 1 ? "it" : "them")}.");
+                    }
+
+                    if (otherCampaignCases > 0)
+                    {
+                        noteParts.Add($"{otherCampaignCases.ToString(CultureInfo.InvariantCulture)} other case{(otherCampaignCases == 1 ? string.Empty : "s")} in the same campaign {(otherCampaignCases == 1 ? "was" : "were")} not changed.");
+                    }
+
+                    var note = noteParts.Count > 0 ? string.Join(" ", noteParts) : null;
 
                     return (c with
                     {
@@ -1537,7 +1557,8 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         ["reason"] = cleanReason,
                         ["status"] = updated.Status.ToString(),
                         ["verdict"] = updated.Verdict.ToString(),
-                        ["keptRemovedEmailCount"] = keptRemovedEmails.ToString(CultureInfo.InvariantCulture)
+                        ["keptRemovedEmailCount"] = keptRemovedEmails.ToString(CultureInfo.InvariantCulture),
+                        ["otherCampaignCasesNotChanged"] = otherCampaignCases.ToString(CultureInfo.InvariantCulture)
                     }),
                 CancellationToken.None).ConfigureAwait(false);
         }

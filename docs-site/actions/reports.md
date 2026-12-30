@@ -6,7 +6,7 @@
 
 Choose the last 7, 30 or 90 days, this month, last month, or **Other period** with your own dates, up to a year. Days are in UTC, and the last one counts. The address keeps the period, so you can send a link: `/#reportsCard?period=last-month`.
 
-**Print** leaves out the menu and the buttons. In the print window of a browser, you can also save the page as a PDF. **Download CSV** has every case of the period with all its times.
+**Print** leaves out the menu and the buttons. In the print window of a browser, you can also save the page as a PDF. **Download CSV** has every case of the period with all its times (using inclusive `createdFrom` and exclusive `createdBefore`, matching **Reports**). If you pull monthly figures from your own script, use `createdFrom=<first-day>&createdBefore=<next-month-first-day>` rather than `createdAfter` (which is strictly exclusive for polling cursors and omits cases at exact `00:00:00Z`); see [Reading the queue with a script](/reference/api#reading-the-queue-with-a-script).
 
 ## What is counted
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 
 namespace NineLives.Core.Services;
@@ -7,6 +8,8 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
 {
     /// <summary>Tells the cloud who a machine is, to that machine only.</summary>
     private const string MetadataService = "169.254.169.254";
+
+    private static readonly string[] EnvVarNames = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"];
 
     public ICredentials? Credentials
     {
@@ -20,9 +23,59 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
     /// </summary>
     public Uri? GetProxy(Uri destination) =>
         IsBypassed(destination) || proxy.GetProxy(destination) is not { } address ? null
-        : address.UserInfo.Length == 0 ? address
-        : new UriBuilder(address) { UserName = string.Empty, Password = string.Empty }.Uri;
+        : StripCredentials(address);
 
     /// <summary>What only this computer can answer never goes through a proxy, whether somebody has thought of it or not.</summary>
     public bool IsBypassed(Uri host) => host.IsLoopback || host.Host == MetadataService || proxy.IsBypassed(host);
+
+    /// <summary>Returns the URI without any embedded username or password so it is safe for logs, settings, and errors.</summary>
+    public static Uri StripCredentials(Uri address) =>
+        address.UserInfo.Length == 0
+            ? address
+            : new UriBuilder(address) { UserName = string.Empty, Password = string.Empty }.Uri;
+
+    /// <summary>Formats a proxy URI safely without credentials.</summary>
+    public static string DisplayUrl(Uri address)
+    {
+        var clean = StripCredentials(address);
+        return clean.IsDefaultPort
+            ? $"{clean.Scheme}://{clean.IdnHost}"
+            : string.Create(CultureInfo.InvariantCulture, $"{clean.Scheme}://{clean.IdnHost}:{clean.Port}");
+    }
+
+    /// <summary>
+    /// Reads and validates the configured outbound proxy from environment variables (<c>HTTPS_PROXY</c> / <c>HTTP_PROXY</c>).
+    /// Returns the parsed sanitized URI (when valid) and any configuration warning for operators.
+    /// </summary>
+    public static (Uri? ProxyUri, string? Warning) InspectEnvironment(Func<string, string?>? getEnv = null)
+    {
+        getEnv ??= Environment.GetEnvironmentVariable;
+        var raw = EnvVarNames
+            .Select(getEnv)
+            .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))
+            ?.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var parsed)
+            || (!parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            || string.IsNullOrWhiteSpace(parsed.Host))
+        {
+            // Never echo credentials that might be present before '@' in a malformed URL.
+            var safeRaw = raw.Contains('@') ? raw[(raw.LastIndexOf('@') + 1)..] : raw;
+            return (null, $"OUTBOUND_PROXY_URL ('{safeRaw}') is not a valid http:// or https:// address. Write it as http://proxy.example.com:3128.");
+        }
+
+        var clean = StripCredentials(parsed);
+        var inContainer = string.Equals(getEnv("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
+        if (inContainer && (clean.IsLoopback || clean.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            return (clean, $"OUTBOUND_PROXY_URL points to loopback ({DisplayUrl(clean)}), which inside a container reaches NineLives itself instead of your host or network proxy.");
+        }
+
+        return (clean, null);
+    }
 }

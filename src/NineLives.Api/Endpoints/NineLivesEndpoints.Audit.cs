@@ -96,7 +96,7 @@ public static partial class NineLivesEndpoints
         }).RequirePermission(NineLivesPermissions.AuditRead);
 
         // For an auditor or a manager: who did what in this month
-        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, IIocExtractor iocExtractor, string? q, string? actor, string? outcome, string? from, string? before, CancellationToken ct) =>
+        app.MapGet("/api/v1/audit/export.csv", async (HttpContext http, IAuditAndCaseStore store, IIocExtractor iocExtractor, ISessionRevocationStore sessions, string? q, string? actor, string? outcome, string? from, string? before, CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AuditExport))
             {
@@ -109,6 +109,11 @@ public static partial class NineLivesEndpoints
             }
 
             var (entries, matching) = await store.SearchAuditAsync(new AuditQuery(q, outcome, From: first, Before: end, IsExport: true, Actor: actor) { RefangedSearch = q is null ? null : iocExtractor.Refang(q) }, ct);
+            if (IsSessionEnded(principal!, sessions))
+            {
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Your sessions were ended by an administrator. Sign in again."));
+            }
+
             if (matching > entries.Count)
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"{matching} entries match, and a table can have {AuditQuery.MaxExport}. Choose a shorter time."));
@@ -132,6 +137,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             IAuditAndCaseStore store,
             IAuditHashChain hashChain,
+            ISessionRevocationStore sessions,
             int? limit,
             long? afterSequenceId,
             bool? complete,
@@ -149,7 +155,7 @@ public static partial class NineLivesEndpoints
 
             if (complete == true)
             {
-                return await ExportWholeLedgerAsync(http, store, hashChain, principal!, ct);
+                return await ExportWholeLedgerAsync(http, store, hashChain, sessions, principal!, ct);
             }
 
             var entries = await store.GetAuditEntriesAsync(limit ?? 500, afterSequenceId, ct);
@@ -207,11 +213,17 @@ public static partial class NineLivesEndpoints
     private static IResult UnknownTime() =>
         Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Write 'from' and 'before' as 2026-12-31 or 2026-12-31T08:00:00Z."));
 
+    private static bool IsSessionEnded(AuthenticatedPrincipal principal, ISessionRevocationStore sessions) =>
+        !principal.AuthMethod.Equals("ApiKey", StringComparison.OrdinalIgnoreCase) &&
+        ((!string.IsNullOrEmpty(principal.SessionId) && sessions.IsSessionRevoked(principal.SessionId)) ||
+         (sessions.GetSessionsEndedBefore(principal.Email) is { } endedAt && principal.IssuedAtUtc <= endedAt));
+
     /// <summary>A file with every entry up to now, oldest first, which is written while it is read.</summary>
     private static async Task<IResult> ExportWholeLedgerAsync(
         HttpContext http,
         IAuditAndCaseStore store,
         IAuditHashChain hashChain,
+        ISessionRevocationStore sessions,
         AuthenticatedPrincipal principal,
         CancellationToken ct)
     {
@@ -234,6 +246,13 @@ public static partial class NineLivesEndpoints
                 await using var writer = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
                 for (long after = 0; after < end.SequenceId;)
                 {
+                    // Stop streaming immediately if an administrator ended this user's sessions mid-download.
+                    if (IsSessionEnded(principal, sessions))
+                    {
+                        http.Abort();
+                        return;
+                    }
+
                     var entries = await store.GetAuditEntriesAsync(1000, after, ct);
                     foreach (var entry in entries.Where(e => e.SequenceId <= end.SequenceId))
                     {

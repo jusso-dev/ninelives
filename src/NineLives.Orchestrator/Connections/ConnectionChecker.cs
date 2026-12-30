@@ -1,10 +1,12 @@
 using System.Buffers.Text;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Services;
 using NineLives.Orchestrator.Azure;
 using NineLives.Orchestrator.Kasm;
 
@@ -49,6 +51,12 @@ public sealed class ConnectionChecker(
         if (cyberbroOptions.Value.Enabled && IsWanted(ConnectionMonitor.Cyberbro))
         {
             checks.Add(RunAsync(ConnectionMonitor.Cyberbro, CheckCyberbroAsync, ct));
+        }
+
+        var (proxyUri, proxyWarning) = OutboundProxy.InspectEnvironment();
+        if ((proxyUri is not null || proxyWarning is not null) && IsWanted(ConnectionMonitor.OutboundProxy))
+        {
+            checks.Add(RunAsync(ConnectionMonitor.OutboundProxy, token => CheckOutboundProxyAsync(proxyUri, proxyWarning, token), ct));
         }
 
         return await Task.WhenAll(checks).ConfigureAwait(false);
@@ -119,6 +127,32 @@ public sealed class ConnectionChecker(
     {
         using var response = await clients.CreateClient("cyberbro").GetAsync("/", ct).ConfigureAwait(false);
         return response.IsSuccessStatusCode ? null : $"Cyberbro answered HTTP {(int)response.StatusCode}.";
+    }
+
+    private static async Task<string?> CheckOutboundProxyAsync(Uri? proxyUri, string? warning, CancellationToken ct)
+    {
+        if (proxyUri is null)
+        {
+            return warning;
+        }
+
+        var display = OutboundProxy.DisplayUrl(proxyUri);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var tcp = new TcpClient();
+        try
+        {
+            await tcp.ConnectAsync(proxyUri.IdnHost, proxyUri.Port, timeout.Token).ConfigureAwait(false);
+            return warning;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return $"Outbound proxy {display} did not answer within 5 seconds.";
+        }
+        catch (SocketException ex)
+        {
+            return $"No connection to outbound proxy {display}: {ex.Message}";
+        }
     }
 
     /// <summary>Null when the token is not one that can be read, because then it says nothing.</summary>

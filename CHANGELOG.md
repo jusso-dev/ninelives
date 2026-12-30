@@ -2,6 +2,27 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.9 (2026-12-31)
+
+Patch release from Test Round 10 (auditing Round 9 fallout across sibling campaign redaction, 200-case nightly re-check bursts in **Changed by others**, and `createdFrom` vs `createdAfter` script documentation; real-user first-time Linux installation with custom TLS cert/outbound proxy/stand-in SAML IdP mistakes, 400-report phishing exercise + lookalike attack, and mid-shift departed analyst handover; and adversarial SSRF odd-port/IPv6/DNS-rebinding, exercise imitation, and mid-download session-revocation probes against published `v1.2.8`).
+
+### Before you upgrade
+
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Security & Detection Hardening
+
+- **SSRF guard now restricts outbound link inspection and chamber targets to standard web ports (`80`, `443`, `8080`, `8443`).** `SsrfGuard.ValidateUrlAsync` previously permitted any TCP port `1–65535`, allowing `PhishingInspector` to open connections (and burn 10-second timeouts) against non-web ports such as `:22`, `:25`, `:2375`, `:6379`, and `:10250`. Both initial links and redirect hops are now blocked unless their port is `80`, `443`, `8080`, or `8443` (matching `deploy/squid/squid.conf`'s `Safe_ports`).
+- **Mid-download `End Sessions` revocation now aborts streaming full-ledger exports (`GET /api/v1/audit/export/cef?complete=true`) and blocks in-flight CSV exports.** `ExportWholeLedgerAsync` now re-checks `ISessionRevocationStore` before each 1,000-entry batch and aborts the HTTP response immediately if an administrator ended the user's sessions mid-download; `GET /api/v1/cases/export.csv` and `GET /api/v1/audit/export.csv` also re-check session revocation right after the query finishes before returning data.
+
+### Fixed
+
+- **Nightly `Re-check Links` bursts on hundreds of old closed cases no longer evict urgent active cases from `Changed by others`.** `GET /api/v1/cases/changes` previously let 200 closed-case re-checks fill all 50 slots and push live open-case reassignments and colleague notes completely off the feed. Bulk campaign re-checks (`Re-checked …`, `Case verdict raised to …`) now collapse into one entry per campaign (`(N identical reports)`), and active/direct colleague changes are always prioritized ahead of closed-case automated re-check alerts (with `Malicious` re-checks ranked ahead of `Suspicious`).
+- **Large phishing exercises (>200 identical reports) no longer bury a real lookalike attack inside `others` or dead-end `Reply to Reporters` at 200.** `GET /api/v1/cases/{caseId}/same-email` previously counted identical reports beyond the 200-case batch limit as `others` (`"200 more open reports differ"`), masking a single real lookalike attack. It now queries open untouched campaign matches directly, returning `moreIdentical` separately from truly differing `others`. `GET /api/v1/cases/{caseId}/same-email/replies` now orders unanswered reporters first and returns `unansweredTotal`, so marking the first 200 verified reporters answered immediately loads the remaining waiting reporters instead of stalling on already-answered rows.
+- **Shift-handover follow-up filters for unsent reporter replies and half-done email removals.** Added `needsFollowUp=reply` (closed reported-email cases whose reporter has not yet been answered) and `needsFollowUp=removal` (cases with partial, unconfirmed, or failed Defender mailbox removals while copies remain in mailboxes) to `GET /api/v1/cases/queue`, `GET /api/v1/cases/export.csv`, and the **Cases → Status → Needs follow-up** menu so a team lead covering for a departed analyst can find every pending reply and incomplete removal in two clicks.
+- **`Remove Personal Details` now warns explicitly when sibling cases in the same campaign still hold copies.** `POST /api/v1/cases/{caseId}/redact-personal-data` now records the count of untouched sibling campaign cases in the `X-NineLives-Other-Campaign-Cases` response header, the case activity note, and the `case.personal_data.redacted` ledger entry (`otherCampaignCasesNotChanged`), and the console shows a warning toast reminding the administrator to review sibling cases in **Cases (All statuses)**.
+- **Outbound proxy (`OUTBOUND_PROXY_URL`) validation, visibility, and reachability check.** Startup validation now warns in logs and **System → Settings to correct** when `OUTBOUND_PROXY_URL` (`HTTPS_PROXY`/`HTTP_PROXY`) is missing its `http://`/`https://` scheme or points to container loopback (`127.0.0.1`/`localhost`) without ever echoing embedded credentials; **System → Settings** now displays the sanitized proxy address; and **System → Check Connections** probes TCP reachability to the configured proxy.
+
 ## 1.2.8 (2026-12-30)
 
 Patch release from Test Round 9 (auditing `v1.2.7`'s personal-data redaction across every storage/export/replay surface, pre-redaction backup restore, closed-case `Re-check Links` escalation, 1,500-case upgrade backfill & `SIGKILL` recovery, night-shift 40-report Playwright handover, month-end/DST management report reconciliation, and adversarial campaign-hijack / insider / explanation-steering / stolen-SOAR-key probes against published `v1.2.7`).

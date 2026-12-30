@@ -61,6 +61,14 @@ public sealed class SsrfGuard : ISsrfGuard
             return new SsrfValidationResult(false, $"Disallowed URL scheme '{uri.Scheme}'. Only http and https are permitted.", []);
         }
 
+        if (!IsAllowedWebPort(uri.Port))
+        {
+            return new SsrfValidationResult(
+                false,
+                $"Port {uri.Port.ToString(CultureInfo.InvariantCulture)} is blocked by SSRF policy. Only web ports 80, 443, 8080, and 8443 are permitted.",
+                []);
+        }
+
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
             return new SsrfValidationResult(false, $"What stands in front of the \"@\" only misleads its reader, and links with it are not opened. Without it, the link leads to {uri.Scheme.Replace("http", "hxxp", StringComparison.Ordinal)}://{uri.SafeHost().Replace(".", "[.]", StringComparison.Ordinal)}{(uri.IsDefaultPort ? string.Empty : $":{uri.Port.ToString(CultureInfo.InvariantCulture)}")}{uri.PathAndQuery}", []);
@@ -147,6 +155,8 @@ public sealed class SsrfGuard : ISsrfGuard
 
         return new SsrfValidationResult(true, null, resolvedStrings);
     }
+
+    private static bool IsAllowedWebPort(int port) => port is 80 or 443 or 8080 or 8443;
 
     private static bool IsBlockedHostname(string normalizedHost)
     {

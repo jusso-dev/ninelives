@@ -1831,7 +1831,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         cmd.CommandText = """
             SELECT payload_json FROM cases
             WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key
-            ORDER BY created_at_utc DESC
+            ORDER BY CASE WHEN json_extract(payload_json, '$.reporterAnswer') IS NULL THEN 0 ELSE 1 END, created_at_utc DESC
             LIMIT $limit;
             """;
         cmd.Parameters.AddWithValue("$campaign_key", campaignKey);
@@ -1848,6 +1848,91 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return (results, total);
+    }
+
+    public async Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindOpenCampaignCasesAsync(string campaignKey, string excludeCaseId, int limit = 200, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(campaignKey))
+        {
+            return ([], 0);
+        }
+
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+        const string whereUntouchedOpen = """
+            case_id <> $exclude_id
+            AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key
+            AND json_extract(payload_json, '$.status') = 'Open'
+            AND json_extract(payload_json, '$.reporter.message') IS NULL
+            AND json_extract(payload_json, '$.firstLookUtc') IS NULL
+            AND json_extract(payload_json, '$.reporterAnswer') IS NULL
+            AND json_extract(payload_json, '$.exposure') IS NULL
+            AND json_extract(payload_json, '$.emailCopies') IS NULL
+            AND json_extract(payload_json, '$.defenderBlocks') IS NULL
+            AND coalesce(json_array_length(payload_json, '$.chambers'), 0) = 0
+            AND coalesce(json_extract(payload_json, '$.reopenCount'), 0) = 0
+            """;
+
+        int total;
+        await using (var countCmd = connection.CreateCommand())
+        {
+            countCmd.CommandText = $"SELECT COUNT(*) FROM cases WHERE {whereUntouchedOpen};";
+            countCmd.Parameters.AddWithValue("$campaign_key", campaignKey);
+            countCmd.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+            total = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        }
+
+        if (total == 0)
+        {
+            return ([], 0);
+        }
+
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT payload_json FROM cases
+            WHERE {whereUntouchedOpen}
+            ORDER BY created_at_utc DESC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$campaign_key", campaignKey);
+        cmd.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, CaseQuery.MaxPage + 1));
+
+        var results = new List<InvestigationCase>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (JsonSerializer.Deserialize(reader.GetString(0), NineLivesJsonContext.Default.InvestigationCase) is { } found)
+            {
+                results.Add(found);
+            }
+        }
+
+        return (results, total);
+    }
+
+    public async Task<int> CountUnansweredCampaignCasesAsync(string campaignKey, string excludeCaseId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(campaignKey))
+        {
+            return 0;
+        }
+
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT COUNT(*) FROM cases
+            WHERE case_id <> $exclude_id
+              AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key
+              AND json_extract(payload_json, '$.reporterAnswer') IS NULL
+              AND (json_extract(payload_json, '$.reporter') IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a WHERE json_extract(a.value, '$.email') IS NOT NULL));
+            """;
+        cmd.Parameters.AddWithValue("$campaign_key", campaignKey);
+        cmd.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
     private async Task BackfillCampaignKeysAsync(SqliteConnection connection, CancellationToken ct)
@@ -2014,6 +2099,40 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         if (query.NeedsCalendarLinkRecheck)
         {
             filters.Add("case_id IN (SELECT case_id FROM case_unchecked_ics)");
+        }
+
+        if (string.Equals(query.NeedsFollowUp, "reply", StringComparison.OrdinalIgnoreCase))
+        {
+            filters.Add("json_extract(payload_json, '$.status') = 'Closed' AND json_extract(payload_json, '$.reporter') IS NOT NULL AND json_extract(payload_json, '$.reporterAnswer') IS NULL");
+        }
+        else if (string.Equals(query.NeedsFollowUp, "removal", StringComparison.OrdinalIgnoreCase))
+        {
+            // Half-done, unconfirmed, or failed email removal: any copy with a removal error, unconfirmed removal,
+            // confirmed still-in-mailbox copy after removal, or some copies removed while other copies remain in mailboxes.
+            filters.Add("""
+                json_extract(payload_json, '$.emailCopies.copies') IS NOT NULL
+                AND (
+                    EXISTS (
+                        SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
+                        WHERE json_extract(c.value, '$.isRemovalUnconfirmed') = 1
+                           OR json_extract(c.value, '$.stillThereAtUtc') IS NOT NULL
+                           OR json_extract(c.value, '$.error') IS NOT NULL
+                    )
+                    OR (
+                        EXISTS (
+                            SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
+                            WHERE json_extract(c.value, '$.isInMailbox') = 1 AND json_extract(c.value, '$.removedAtUtc') IS NULL
+                        )
+                        AND (
+                            json_extract(payload_json, '$.emailCopies.errorMessage') IS NOT NULL
+                            OR EXISTS (
+                                SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
+                                WHERE json_extract(c.value, '$.removedAtUtc') IS NOT NULL AND json_extract(c.value, '$.returnedAtUtc') IS NULL
+                            )
+                        )
+                    )
+                )
+                """);
         }
 
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -2591,7 +2710,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.assignedTo'), json_extract(payload_json, '$.activity'), json_extract(payload_json, '$.campaignKey')
+            SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.assignedTo'), json_extract(payload_json, '$.activity'), json_extract(payload_json, '$.campaignKey'), json_extract(payload_json, '$.status')
             FROM cases
             WHERE updated_at_utc >= $since
               AND (json_extract(payload_json, '$.assignedTo') = $person COLLATE NOCASE
@@ -2600,38 +2719,65 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             """;
         cmd.Parameters.AddWithValue("$person", person);
         cmd.Parameters.AddWithValue("$since", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-        var rawChanges = new List<(CaseChange Change, string? CampaignKey)>();
+        var rawChanges = new List<(CaseChange Change, string? CampaignKey, bool IsClosed)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             if (!reader.IsDBNull(3) && JsonSerializer.Deserialize(reader.GetString(3), NineLivesJsonContext.Default.IReadOnlyListCaseActivity) is { } activity &&
                 CaseChange.For(person, reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), activity) is { } change && change.AtUtc >= sinceUtc)
             {
-                rawChanges.Add((change, reader.IsDBNull(4) ? null : reader.GetString(4)));
+                var isClosed = !reader.IsDBNull(5) && string.Equals(reader.GetString(5), "Closed", StringComparison.OrdinalIgnoreCase);
+                rawChanges.Add((change, reader.IsDBNull(4) ? null : reader.GetString(4), isClosed));
             }
         }
 
-        // Collapse only bulk campaign shift-handover entries (same campaignKey, actor, and handover summary) into a
-        // single feed item so a phishing wave handover never crowds out unrelated colleague changes, while individual
-        // notes ("Added a note"), closures ("Closed as ..."), and reopens ("Reopened the case") stay separate per case.
-        static bool IsBulkHandoverSummary(string summary) =>
+        // Collapse bulk campaign shift-handover updates and bulk campaign link re-checks (same campaignKey, actor,
+        // and summary) into a single feed item so a phishing wave or nightly re-check burst never crowds out
+        // unrelated colleague changes, while individual notes, closures, and reopens stay separate per case.
+        static bool IsCollapsibleCampaignSummary(string summary) =>
             summary == CaseActivity.HandoverNoteSummary ||
             summary.StartsWith("Assigned to ", StringComparison.Ordinal) ||
-            summary == "Cleared the assignee";
+            summary == "Cleared the assignee" ||
+            summary.StartsWith("Re-checked ", StringComparison.Ordinal) ||
+            summary.StartsWith("Case verdict raised to ", StringComparison.Ordinal);
 
-        var collapsed = new List<CaseChange>();
-        foreach (var group in rawChanges.GroupBy(item => item.CampaignKey is { Length: > 0 } key && IsBulkHandoverSummary(item.Change.Summary)
-            ? (Key: key, Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary)
-            : (Key: $"c:{item.Change.CaseId}", Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary)))
+        static bool IsAutomatedClosedRecheck(string summary, bool isClosed) =>
+            isClosed &&
+            (summary.StartsWith("Re-checked ", StringComparison.Ordinal) ||
+             summary.StartsWith("Inspected ", StringComparison.Ordinal) ||
+             summary.StartsWith("Looked up ", StringComparison.Ordinal) ||
+             summary.StartsWith("Case verdict raised to ", StringComparison.Ordinal));
+
+        static int RecheckSeverityRank(string summary) =>
+            summary.Contains("Malicious", StringComparison.Ordinal) ? 0
+            : summary.Contains("Suspicious", StringComparison.Ordinal) ? 1
+            : 2;
+
+        var collapsed = new List<(CaseChange Change, bool IsClosedRecheck)>();
+        foreach (var group in rawChanges.GroupBy(item => item.CampaignKey is { Length: > 0 } key && IsCollapsibleCampaignSummary(item.Change.Summary)
+            ? (Key: key, Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary, item.IsClosed)
+            : (Key: $"c:{item.Change.CaseId}", Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary, item.IsClosed)))
         {
             var ordered = group.OrderByDescending(i => i.Change.AtUtc).ThenBy(i => i.Change.CaseId, StringComparer.Ordinal).ToList();
-            var latest = ordered[0].Change;
-            collapsed.Add(ordered.Count > 1
-                ? latest with { Summary = $"{latest.Summary} ({ordered.Count} identical reports)" }
-                : latest);
+            var latest = ordered[0];
+            var change = ordered.Count > 1
+                ? latest.Change with { Summary = $"{latest.Change.Summary} ({ordered.Count} identical reports)" }
+                : latest.Change;
+            collapsed.Add((change, IsAutomatedClosedRecheck(latest.Change.Summary, latest.IsClosed)));
         }
 
-        return [.. collapsed.OrderByDescending(c => c.AtUtc).ThenBy(c => c.CaseId, StringComparer.Ordinal).Take(maxCases)];
+        // Prioritize active/direct colleague changes ahead of closed-case automated link re-check bursts so a nightly
+        // batch re-check of hundreds of old cases cannot evict live shift handovers, reassignments, or active notes.
+        return
+        [
+            .. collapsed
+                .OrderBy(item => item.IsClosedRecheck ? 1 : 0)
+                .ThenBy(item => item.IsClosedRecheck ? RecheckSeverityRank(item.Change.Summary) : 0)
+                .ThenByDescending(item => item.Change.AtUtc)
+                .ThenBy(item => item.Change.CaseId, StringComparer.Ordinal)
+                .Take(maxCases)
+                .Select(item => item.Change)
+        ];
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)
