@@ -48,7 +48,7 @@ internal static class CaseIndex
             iif(lower(e.value) = e.value AND length(e.value) <= 700, '', iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value))
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
 
-        INSERT INTO case_values (case_id, kind, value, shown)
+        INSERT OR IGNORE INTO case_values (case_id, kind, value, shown)
         SELECT DISTINCT new.case_id, 4, lower(iif(length(rt.value) > 700, substr(rt.value, 1, 350) || ' … ' || substr(rt.value, -350), rt.value)),
             iif(lower(rt.value) = rt.value AND length(rt.value) <= 700, '', iif(length(rt.value) > 700, substr(rt.value, 1, 350) || ' … ' || substr(rt.value, -350), rt.value))
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.replyTo'))) rt WHERE rt.value <> '';
