@@ -100,12 +100,10 @@ internal static partial class EmailParser
         var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
         var decodedHeaders = headers.Select(h => (h.Name, Raw: DecodeWords(h.Value, parts))).ToList();
         var rawHtml = parts.Html.ToString();
-        var visibleHtml = StripHtmlComments(rawHtml);
         var hasDirectionOverride = decodedHeaders.Any(h => CaseExplainer.HasSuspiciousDirectionControl(h.Raw, allowBalancedRtlFormatting: true))
             || parts.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name))
             || CaseExplainer.HasSuspiciousDirectionControl(parts.PlainText.ToString(), allowBalancedRtlFormatting: true)
-            || CaseExplainer.HasSuspiciousDirectionControl(visibleHtml, allowBalancedRtlFormatting: true)
-            || (visibleHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasSuspiciousDirectionControl(HtmlReader.Decode(visibleHtml), allowBalancedRtlFormatting: true));
+            || HasSuspiciousHtmlDirectionControl(rawHtml);
         return new ParsedEmail(
             decodedHeaders.Select(h => (h.Name, OnOneLine(h.Raw))).ToList(),
             parts.PlainText.ToString(), rawHtml, parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory, HasUnrecognizedEncoding: parts.HasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);
@@ -168,36 +166,27 @@ internal static partial class EmailParser
         return sb.ToString();
     }
 
-    /// <summary>Removes HTML comments in linear time so hidden RTL letters in comments cannot disguise Latin BiDi spoofing.</summary>
-    internal static string StripHtmlComments(string html)
+    /// <summary>
+    /// Checks HTML content for suspicious Unicode BiDi controls using <see cref="HtmlReader.Read"/> so hidden comments
+    /// and tag attributes cannot fake RTL eligibility while quote-aware attributes and Outlook MSO conditional content are preserved.
+    /// </summary>
+    internal static bool HasSuspiciousHtmlDirectionControl(string rawHtml)
     {
-        if (!html.Contains("<!--", StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(rawHtml))
         {
-            return html;
+            return false;
         }
 
-        var sb = new StringBuilder(html.Length);
-        var pos = 0;
-        while (pos < html.Length)
+        if (CaseExplainer.HasExplicitDirectionOverride(rawHtml)
+            || (rawHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasExplicitDirectionOverride(HtmlReader.Decode(rawHtml))))
         {
-            var start = html.IndexOf("<!--", pos, StringComparison.Ordinal);
-            if (start < 0)
-            {
-                sb.Append(html, pos, html.Length - pos);
-                break;
-            }
-
-            sb.Append(html, pos, start - pos);
-            var end = html.IndexOf("-->", start + 4, StringComparison.Ordinal);
-            if (end < 0)
-            {
-                break;
-            }
-
-            pos = end + 3;
+            return true;
         }
 
-        return sb.ToString();
+        var parsed = HtmlReader.Read(rawHtml);
+        return CaseExplainer.HasSuspiciousDirectionControl(parsed.Text, allowBalancedRtlFormatting: true)
+            || CaseExplainer.HasSuspiciousDirectionControl(parsed.Title, allowBalancedRtlFormatting: true)
+            || parsed.Links.Any(l => CaseExplainer.HasDirectionOverride(l.Target) || CaseExplainer.HasSuspiciousDirectionControl(l.FullText ?? l.Text, allowBalancedRtlFormatting: true));
     }
 
     internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;

@@ -101,17 +101,28 @@ internal static partial class EmailFingerprint
             Add(Encoding.UTF8.GetBytes(Blanks().Replace(normalizedPic, " ")));
         }
 
-        // Hash inline <svg> blocks and active HTML elements (<form>, <iframe>, <object>, <embed>, <meta>, <base>)
-        // using linear O(N) quote-aware scanners so an attacker cannot smuggle an inline SVG QR code, padded form/iframe,
-        // or redirect into a benign campaign.
-        foreach (var visual in ExtractInlineSvgs(email.Html))
+        // Hash inline <svg> blocks (nesting- and quote-aware; fails closed with null if overflowed or unclosed) and
+        // active HTML elements (<form>, <iframe>, <object>, <embed>, <meta>, <base>) with URL normalization preserved
+        // so harmless tracking params still group while SVG/form/iframe smuggling stays distinct.
+        if (!TryExtractInlineSvgs(email.Html, out var svgs))
+        {
+            return null;
+        }
+
+        foreach (var visual in svgs)
         {
             Add(Encoding.UTF8.GetBytes(Blanks().Replace(visual, " ")));
         }
 
-        foreach (var active in ExtractActiveHtmlTags(email.Html))
+        if (!TryExtractActiveHtmlTags(email.Html, out var activeTags))
         {
-            Add(Encoding.UTF8.GetBytes(Blanks().Replace(active, " ")));
+            return null;
+        }
+
+        foreach (var active in activeTags)
+        {
+            var normalizedTag = Address().Replace(active, m => NormalizeLink(m.Value, reporter));
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(normalizedTag, " ")));
         }
 
         foreach (var attachment in email.Attachments)
@@ -357,77 +368,172 @@ internal static partial class EmailFingerprint
 
     private static readonly string[] ActiveTagNames = ["form", "iframe", "object", "embed", "meta", "base"];
 
-    private static IEnumerable<string> ExtractInlineSvgs(string html)
+    /// <summary>
+    /// Extracts top-level inline <c>&lt;svg&gt;...&lt;/svg&gt;</c> blocks with nesting and quote awareness.
+    /// Returns <see langword="false"/> (fail-closed <see langword="null"/> fingerprint) if more than 64 top-level SVGs
+    /// appear or an SVG block is unclosed/malformed so differing drawings can never collapse into one campaign.
+    /// </summary>
+    private static bool TryExtractInlineSvgs(string html, out List<string> svgs)
     {
         const int maxSvgs = 64;
+        svgs = [];
         var pos = 0;
-        var count = 0;
         while (pos < html.Length)
         {
-            var start = html.IndexOf("<svg", pos, StringComparison.OrdinalIgnoreCase);
-            if (start < 0)
+            var lt = html.IndexOf('<', pos);
+            if (lt < 0 || lt + 4 > html.Length)
             {
-                yield break;
+                break;
             }
 
-            // Ensure "<svg" is a tag name boundary (HTML5 whitespace, '>', or '/')
-            if (start + 4 < html.Length && html[start + 4] is not (' ' or '\t' or '\r' or '\n' or '\f' or '>' or '/'))
+            if (!IsSvgOpenTag(html, lt))
             {
-                pos = start + 4;
+                pos = lt + 1;
                 continue;
             }
 
-            count++;
-            if (count > maxSvgs)
+            if (svgs.Count >= maxSvgs)
             {
-                // Count remaining <svg> tags so appending a 65th SVG still changes the campaign fingerprint.
-                pos = start + 4;
-                continue;
+                return false;
             }
 
-            var closeStart = html.IndexOf("</svg", start + 4, StringComparison.OrdinalIgnoreCase);
-            var closeEnd = -1;
-            while (closeStart >= 0)
+            var blockStart = lt;
+            var depth = 0;
+            var i = lt;
+            while (i < html.Length)
             {
-                var j = closeStart + 5;
-                while (j < html.Length && html[j] is ' ' or '\t' or '\r' or '\n' or '\f')
+                var nextLt = html.IndexOf('<', i);
+                if (nextLt < 0)
                 {
-                    j++;
+                    return false;
                 }
 
-                if (j < html.Length && html[j] == '>')
+                if (IsSvgOpenTag(html, nextLt))
                 {
-                    closeEnd = j + 1;
-                    break;
+                    var tagEnd = FindTagEnd(html, nextLt + 4, out var selfClosing);
+                    if (tagEnd < 0)
+                    {
+                        return false;
+                    }
+
+                    if (!selfClosing)
+                    {
+                        depth++;
+                    }
+
+                    i = tagEnd;
+                    if (depth == 0)
+                    {
+                        svgs.Add(html[blockStart..i]);
+                        pos = i;
+                        break;
+                    }
+
+                    continue;
                 }
 
-                closeStart = html.IndexOf("</svg", closeStart + 5, StringComparison.OrdinalIgnoreCase);
+                if (IsSvgCloseTag(html, nextLt, out var closeEnd))
+                {
+                    depth--;
+                    i = closeEnd;
+                    if (depth <= 0)
+                    {
+                        svgs.Add(html[blockStart..i]);
+                        pos = i;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                // Skip any other tag respecting quoted attribute values so "</svg>" inside an attribute is ignored.
+                var otherEnd = FindTagEnd(html, nextLt + 1, out _);
+                i = otherEnd > nextLt ? otherEnd : nextLt + 1;
             }
 
-            if (closeEnd < 0)
+            if (depth > 0)
             {
-                var tailLen = Math.Min(html.Length - start, 65536);
-                yield return html.Substring(start, tailLen);
-                yield break;
+                return false;
             }
-
-            yield return html[start..closeEnd];
-            pos = closeEnd;
         }
 
-        if (count > maxSvgs)
-        {
-            yield return $"svg-overflow:{count}";
-        }
+        return true;
     }
 
-    /// <summary>Quote-aware linear scan for active HTML opening tags so padded attributes or quoted '>' never evade hashing.</summary>
-    private static IEnumerable<string> ExtractActiveHtmlTags(string html)
+    private static bool IsSvgOpenTag(string html, int lt) =>
+        lt + 4 <= html.Length &&
+        html.AsSpan(lt, 4).Equals("<svg", StringComparison.OrdinalIgnoreCase) &&
+        (lt + 4 == html.Length || html[lt + 4] is ' ' or '\t' or '\r' or '\n' or '\f' or '>' or '/');
+
+    private static bool IsSvgCloseTag(string html, int lt, out int closeEnd)
+    {
+        closeEnd = -1;
+        if (lt + 5 > html.Length || !html.AsSpan(lt, 5).Equals("</svg", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var j = lt + 5;
+        while (j < html.Length && html[j] is ' ' or '\t' or '\r' or '\n' or '\f')
+        {
+            j++;
+        }
+
+        if (j < html.Length && html[j] == '>')
+        {
+            closeEnd = j + 1;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int FindTagEnd(string html, int start, out bool selfClosing)
+    {
+        selfClosing = false;
+        var quote = '\0';
+        var lastNonSpace = '\0';
+        for (var i = start; i < html.Length; i++)
+        {
+            var ch = html[i];
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                {
+                    quote = '\0';
+                }
+
+                continue;
+            }
+
+            if (ch is '"' or '\'')
+            {
+                quote = ch;
+                continue;
+            }
+
+            if (ch == '>')
+            {
+                selfClosing = lastNonSpace == '/';
+                return i + 1;
+            }
+
+            if (!char.IsWhiteSpace(ch))
+            {
+                lastNonSpace = ch;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Quote-aware linear scan for active HTML opening tags; returns <see langword="false"/> if more than 128 appear.</summary>
+    private static bool TryExtractActiveHtmlTags(string html, out List<string> tags)
     {
         const int maxTags = 128;
         const int maxTagHashLength = 8192;
+        tags = [];
         var pos = 0;
-        var count = 0;
         while (pos < html.Length)
         {
             var lt = html.IndexOf('<', pos);
@@ -443,48 +549,21 @@ internal static partial class EmailFingerprint
                 continue;
             }
 
-            // Advance past tag end respecting single/double quoted attribute values.
-            var i = lt + 1 + matchedName.Length;
-            var quote = '\0';
-            while (i < html.Length)
+            if (tags.Count >= maxTags)
             {
-                var ch = html[i];
-                if (quote != '\0')
-                {
-                    if (ch == quote)
-                    {
-                        quote = '\0';
-                    }
-                }
-                else if (ch is '"' or '\'')
-                {
-                    quote = ch;
-                }
-                else if (ch == '>')
-                {
-                    i++;
-                    break;
-                }
-
-                i++;
+                return false;
             }
 
-            count++;
-            var tagLen = i - lt;
-            if (count <= maxTags)
-            {
-                yield return tagLen <= maxTagHashLength
-                    ? html[lt..i]
-                    : $"{html.Substring(lt, maxTagHashLength)}|{tagLen}|{html.Substring(i - Math.Min(512, tagLen), Math.Min(512, tagLen))}";
-            }
-
-            pos = i;
+            var tagEnd = FindTagEnd(html, lt + 1 + matchedName.Length, out _);
+            var end = tagEnd >= 0 ? tagEnd : html.Length;
+            var tagLen = end - lt;
+            tags.Add(tagLen <= maxTagHashLength
+                ? html[lt..end]
+                : $"{html.Substring(lt, maxTagHashLength)}|{tagLen}|{html.Substring(end - Math.Min(512, tagLen), Math.Min(512, tagLen))}");
+            pos = end;
         }
 
-        if (count > maxTags)
-        {
-            yield return $"active-tag-overflow:{count}";
-        }
+        return true;
     }
 
     private static string? MatchActiveTagName(string html, int offset)

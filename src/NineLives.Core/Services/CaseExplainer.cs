@@ -215,6 +215,69 @@ public static partial class CaseExplainer
             !(char.IsControl(ch) ||
               ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200C' or '\u200D' or '\u200E' or '\u200F' or '\u061C' or '\uFEFF')));
 
+    /// <summary>Strips control and bidirectional formatting characters from a URL while preserving path/query joiners (<c>U+200C</c>, <c>U+200D</c>, <c>U+FEFF</c>) as UTF-8 percent-escapes so the inspected URL matches what browsers open.</summary>
+    public static string SanitizeUrl(string url)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            return string.Empty;
+        }
+
+        // Determine where the path/query/fragment begins (after scheme://authority) so hostnames still strip joiners
+        // while path/query/fragment percent-encode U+200C, U+200D, and U+FEFF identically to browsers.
+        var schemeEnd = url.IndexOf("://", StringComparison.Ordinal);
+        var hostStart = schemeEnd >= 0 ? schemeEnd + 3 : 0;
+        var pathStart = url.IndexOfAny(['/', '?', '#'], hostStart);
+
+        var sb = new StringBuilder(url.Length);
+        for (var i = 0; i < url.Length; i++)
+        {
+            var ch = url[i];
+            if (char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200E' or '\u200F' or '\u061C')
+            {
+                continue;
+            }
+
+            if (ch is '\u200C' or '\u200D' or '\uFEFF')
+            {
+                if (pathStart >= 0 && i >= pathStart)
+                {
+                    sb.Append(ch switch
+                    {
+                        '\u200C' => "%E2%80%8C",
+                        '\u200D' => "%E2%80%8D",
+                        _ => "%EF%BB%BF"
+                    });
+                }
+
+                continue;
+            }
+
+            sb.Append(ch);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>True when <paramref name="text"/> contains an explicit bidirectional override (<c>U+202D</c> LRO or <c>U+202E</c> RLO).</summary>
+    public static bool HasExplicitDirectionOverride(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (var ch in text)
+        {
+            if (ch is '\u202D' or '\u202E')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True when <paramref name="text"/> contains any bidirectional override, embedding, or isolate control character (strict mode for filenames and URLs).</summary>
     public static bool HasDirectionOverride(string? text) =>
         HasSuspiciousDirectionControl(text, allowBalancedRtlFormatting: false);

@@ -49,6 +49,8 @@ curl -fsS -X POST "$NINELIVES/api/v1/artifacts/analyze?externalId=$(jq -rn --arg
 
 Ask every few minutes for what has changed, and remember both the timestamp (`updatedAtUtc`) **and** the `caseId` of the last returned case. Passing `changedAfterId` together with `changedAfter` guarantees lossless pagination even if multiple cases share the exact same `updatedAtUtc` timestamp (for example during a bulk campaign update) at a 200-case page boundary:
 
+Create a writable cursor directory owned by the sync job user once before running the loop (for example `sudo install -d -m 700 -o ticket-sync /var/lib/ticket-sync`), then poll:
+
 ```bash
 cursor=/var/lib/ticket-sync/last-change
 since=$(awk 'NR==1' "$cursor" 2>/dev/null || true)
@@ -65,7 +67,7 @@ while :; do
   jq -c '.cases[] | {caseId, title, status, assignedTo, severity, classification, externalId, updatedAtUtc}' <<<"$page"
   since=$(jq -r '.cases[-1].updatedAtUtc' <<<"$page")
   after_id=$(jq -r '.cases[-1].caseId' <<<"$page")
-  printf '%s\n%s\n' "$since" "$after_id" > "${cursor}.tmp" && mv "${cursor}.tmp" "$cursor"
+  printf '%s\n%s\n' "$since" "$after_id" > "${cursor}.tmp" && mv "${cursor}.tmp" "$cursor" || exit 1
   [ "$count" -eq 200 ] || break
 done
 ```

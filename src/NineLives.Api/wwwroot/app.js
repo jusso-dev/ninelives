@@ -1040,14 +1040,34 @@
   // =========================================================================
   // CASE OWNERSHIP, CLOSING & TIMELINE
   // =========================================================================
-  /** Tracks unsaved assignee/severity edits rejected by 409 so they never vanish silently on reload. */
+  /** Tracks unsaved assignee/severity edits rejected by 409 per field so Add Note or saving one field never discards another. */
   const unsavedFieldConflicts = new Map();
 
-  function describeFieldChange(change) {
+  function describeFieldChange(fields) {
     const parts = [];
-    if ("assignedTo" in change) parts.push(`Assignee: ${change.assignedTo || "Unassigned"}`);
-    if ("severity" in change) parts.push(`Severity: ${change.severity}`);
+    if ("assignedTo" in fields) parts.push(`Assignee: ${fields.assignedTo || "Unassigned"}`);
+    if ("severity" in fields) parts.push(`Severity: ${fields.severity}`);
     return parts.join(", ");
+  }
+
+  function recordFieldConflict(caseId, change, reason) {
+    const existing = unsavedFieldConflicts.get(caseId)?.fields || {};
+    const fields = { ...existing };
+    if ("assignedTo" in change) fields.assignedTo = change.assignedTo;
+    if ("severity" in change) fields.severity = change.severity;
+    if (Object.keys(fields).length > 0) {
+      unsavedFieldConflicts.set(caseId, { fields, reason });
+    }
+  }
+
+  function clearSavedFieldConflicts(caseId, change) {
+    const existing = unsavedFieldConflicts.get(caseId);
+    if (!existing) return;
+    const fields = { ...existing.fields };
+    if ("assignedTo" in change) delete fields.assignedTo;
+    if ("severity" in change) delete fields.severity;
+    if (Object.keys(fields).length === 0) unsavedFieldConflicts.delete(caseId);
+    else unsavedFieldConflicts.set(caseId, { fields, reason: existing.reason });
   }
 
   function detectConcurrentNoteChange(seen, updated) {
@@ -1085,7 +1105,7 @@
     try {
       const updated = await apiFetch(caseUrl, { method: "PATCH", body: JSON.stringify(body) });
       related = null;
-      unsavedFieldConflicts.delete(caseData.caseId);
+      clearSavedFieldConflicts(caseData.caseId, change);
       clearDrafts(caseData.caseId, ...drafts);
       wasCaseChanged ||= activeDrawerCase?.caseId === updated.caseId;
       showUpdatedCase(updated, focusId);
@@ -1102,9 +1122,8 @@
     } catch (err) {
       if (!currentPrincipal) return;
       if (err.status === 409) {
-        const fieldSummary = describeFieldChange(change);
-        if (fieldSummary && !("status" in change)) {
-          unsavedFieldConflicts.set(caseData.caseId, { summary: fieldSummary, reason: err.message });
+        if (!("status" in change) && ("assignedTo" in change || "severity" in change)) {
+          recordFieldConflict(caseData.caseId, change, err.message);
         }
         showToast(err.message, "warn");
         const current = await apiFetch(caseUrl).catch(() => null);
@@ -1261,11 +1280,13 @@
   function buildUnsavedFieldNotice(caseData) {
     const conflict = unsavedFieldConflicts.get(caseData.caseId);
     if (!conflict) return [];
+    const summary = describeFieldChange(conflict.fields);
+    if (!summary) return [];
     const notice = document.createElement("div");
     notice.className = "response-notice response-notice-warn";
     notice.dataset.testid = "unsaved-field-conflict";
     notice.setAttribute("role", "alert");
-    const text = createParagraph(`Your edit was not saved (${conflict.summary}): ${conflict.reason}`);
+    const text = createParagraph(`Your edit was not saved (${summary}): ${conflict.reason}`);
     const dismiss = createButton("Dismiss", "btn-secondary", () => {
       unsavedFieldConflicts.delete(caseData.caseId);
       notice.remove();

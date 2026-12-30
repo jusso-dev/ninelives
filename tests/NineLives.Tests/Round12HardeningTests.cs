@@ -100,6 +100,8 @@ public sealed class Round12HardeningTests
             ("alm-plus-latin-rli.eml", MakeEml("Support", "\u061C\u2067evil.com/microsoft.com\u2069", "Check login.")),
             ("mixed-script-rli-latin-spoof.eml", MakeEml("أحمد", "أحمد \u2067evil.com/microsoft.com\u2069", "Check login.")),
             ("html-comment-rtl-plus-latin-rli.eml", MakeEml("Support", "Notice", "See HTML", bodyHtml: "<!-- أحمد --><p>\u2067evil.com/microsoft.com\u2069</p>")),
+            ("html-attr-rtl-plus-latin-rli.eml", MakeEml("Support", "Notice", "See HTML", bodyHtml: "<p>\u2067evil.com/microsoft.com<span title=\"أحمد\"></span>\u2069</p>")),
+            ("html-quoted-comment-opener-rlo.eml", MakeEml("Support", "Notice", "See HTML", bodyHtml: "<p title=\"<!--\">invoice_\u202Efdp.exe</p>")),
             ("arabic-with-rlo.eml", MakeEml("قسم المالية", "فاتورة \u202Efdp.exe", "مرحباً، مرفق الفاتورة."))
         };
 
@@ -109,6 +111,12 @@ public sealed class Round12HardeningTests
             Assert.Contains(result.MatchedRules, r => r.RuleId == "NL-MAIL-017");
             Assert.True(result.Verdict is ThreatVerdict.Suspicious or ThreatVerdict.Malicious, $"{name} ended as {result.Verdict}");
         }
+
+        // URL path/query joiners (U+200C, U+200D, U+FEFF) must be percent-encoded (not deleted) so inspected URLs match browsers.
+        var extractor = new IocExtractor();
+        Assert.Equal("https://example.org/a%E2%80%8Db?k=1%E2%80%8C2", extractor.CompleteLink("https://exa\u200Dmple.org/a\u200Db?k=1\u200C2"));
+        var extractedJoiner = extractor.Extract("Visit https://example.org/a\u200Db");
+        Assert.Contains(extractedJoiner, i => i.Type == IocType.Url && i.Value == "https://example.org/a%E2%80%8Db");
 
         // Trailing ZWSP/BOM on attachment names must not evade NL-MAIL-006/NL-MAIL-005 extension matching.
         var zwspExe = analyzer.Analyze("zwsp-exe.eml", MakeEml("Billing", "Invoice", "See attached.", attachName: "invoice.exe\u200B"));
@@ -381,6 +389,35 @@ public sealed class Round12HardeningTests
             "HR Team", "Benefits Guide 2026", "Read the 2026 benefits summary.",
             bodyHtml: $"<html><body><p>Read the 2026 benefits summary.</p><form data-pad=\"{pad}\" action=\"https://evil.invalid/steal\"></form></body></html>");
         Assert.NotEqual(fpBenign, analyzer.Analyze("padded-form.eml", paddedForm).Email?.Fingerprint);
+
+        // Nested <svg><svg></svg><rect .../></svg> must capture geometry past the inner closing tag.
+        var nestedSvgA = MakeEml(
+            "HR Team", "Benefits Guide 2026", "Read the 2026 benefits summary.",
+            bodyHtml: "<html><body><p>Read the 2026 benefits summary.</p><svg><svg></svg><rect width=\"10\"/></svg></body></html>");
+        var nestedSvgB = MakeEml(
+            "HR Team", "Benefits Guide 2026", "Read the 2026 benefits summary.",
+            bodyHtml: "<html><body><p>Read the 2026 benefits summary.</p><svg><svg></svg><rect width=\"99\"/></svg></body></html>");
+        Assert.NotEqual(
+            analyzer.Analyze("nested-a.eml", nestedSvgA).Email?.Fingerprint,
+            analyzer.Analyze("nested-b.eml", nestedSvgB).Email?.Fingerprint);
+
+        // >64 inline SVGs must fail closed (null fingerprint) so differing 65th SVGs cannot group together.
+        var sixtyFiveSvgs = string.Concat(Enumerable.Repeat("<svg><rect width=\"1\"/></svg>", 65));
+        var overflowSvg = MakeEml(
+            "HR Team", "Benefits Guide 2026", "Read the 2026 benefits summary.",
+            bodyHtml: $"<html><body><p>Read the 2026 benefits summary.</p>{sixtyFiveSvgs}</body></html>");
+        Assert.Null(analyzer.Analyze("overflow-svg.eml", overflowSvg).Email?.Fingerprint);
+
+        // Harmless per-recipient tracking query inside <form action> must keep grouping identically.
+        var formTrackA = MakeEml(
+            "HR Team", "Benefits Guide 2026", "Read the 2026 benefits summary.",
+            bodyHtml: "<html><body><p>Read the 2026 benefits summary.</p><form action=\"https://partner-site.example/submit?u=user001\"></form></body></html>");
+        var formTrackB = MakeEml(
+            "HR Team", "Benefits Guide 2026", "Read the 2026 benefits summary.",
+            bodyHtml: "<html><body><p>Read the 2026 benefits summary.</p><form action=\"https://partner-site.example/submit?u=user002\"></form></body></html>");
+        Assert.Equal(
+            analyzer.Analyze("form-a.eml", formTrackA).Email?.Fingerprint,
+            analyzer.Analyze("form-b.eml", formTrackB).Email?.Fingerprint);
     }
 
     [Fact]
@@ -407,8 +444,15 @@ public sealed class Round12HardeningTests
             "https://help.partner.invalid/docs",
             [iocHelp], [], [], null, []);
 
+        var defangedIndicatorOnlyCase = new InvestigationCase(
+            "CASE-20261230-00000004", "Same indicator defanged", "Manual", null, null, null, null, null, "Low", CaseStatus.Open,
+            "analyst@contoso.invalid", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 0, ThreatVerdict.Unknown,
+            "hxxps://help(dot)partner(dot)invalid/docs",
+            [iocHelp], [], [], null, []);
+
         Assert.False(SameEmail.HasSameEvidence(vishingLure, closedBenign));
         Assert.True(SameEmail.HasSameEvidence(indicatorOnlyCase, closedBenign));
+        Assert.True(SameEmail.HasSameEvidence(defangedIndicatorOnlyCase, closedBenign));
     }
 
     // =========================================================================

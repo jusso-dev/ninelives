@@ -158,7 +158,7 @@ To receive **every missed event exactly once** — even after the SIEM has been 
 
 - **Handle `429` and `503` with `Retry-After`** instead of aborting the catch-up loop.
 - **Write the cursor atomically** (`tmp` file + `mv`) and only after the batch is safely flushed to your collector or SIEM ingest endpoint.
-- **Deduplicate on `sequenceId` (or `entryId`)** in your SIEM ingest pipeline so a crash between flushing a batch and renaming the cursor file never creates duplicate alerts.
+- **Deduplicate on `entryId` (not `sequenceId`)** in your SIEM ingest pipeline: each appended entry gets a unique `entryId`, so `entryId` deduplication prevents duplicates if a collector crashes between flushing a batch and renaming the cursor file **without** discarding distinct post-restore events that reuse sequence numbers after a backup restore.
 - **After a backup restore or rollback:** restoring an older backup rewinds `sequenceId` to the backup's newest entry (followed by a new `platform.restore` entry with a new hash). Reset `/var/lib/collector/ninelives-last` to the leading sequence number in `restoredNewestEntry` (shown in `platform.restore` as `<sequenceId> <entryHash>`, or `0` when `none`) so the collector does not skip entries written at the rewound sequence numbers.
 
 ```bash
@@ -183,7 +183,7 @@ while :; do
   if [ "$count" -gt 0 ]; then
     jq -c '.entries[]' "$body" >> /var/log/ninelives/audit.jsonl || exit 1
     next=$(jq -r '.entries[-1].sequenceId' "$body")
-    printf '%s\n' "$next" > "${cursor}.tmp" && mv "${cursor}.tmp" "$cursor"
+    printf '%s\n' "$next" > "${cursor}.tmp" && mv "${cursor}.tmp" "$cursor" || exit 1
     last="$next"
   fi
   [ "$count" -eq 1000 ] || break

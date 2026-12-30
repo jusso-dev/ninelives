@@ -168,6 +168,8 @@ public static class SameEmail
         return string.Equals(oneNarrative, ResidualNarrative(other), StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly IocExtractor NarrativeRefanger = new();
+
     private static string ResidualNarrative(InvestigationCase investigationCase)
     {
         if (string.IsNullOrWhiteSpace(investigationCase.RawInput))
@@ -175,7 +177,9 @@ public static class SameEmail
             return string.Empty;
         }
 
-        var text = investigationCase.RawInput;
+        // Normalize supported defanged IOC spellings (e.g. partner(dot)com, hxxps://partner[.]com) before stripping indicators
+        // so equivalent indicator-only manual cases continue to match.
+        var text = NarrativeRefanger.Refang(investigationCase.RawInput);
         foreach (var indicator in investigationCase.ExtractedIocs.OrderByDescending(i => i.Value.Length))
         {
             if (indicator.Value.Length > 0)

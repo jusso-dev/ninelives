@@ -137,13 +137,11 @@ internal static class OutlookMessage
             }
         }
 
-        var visibleHtml = EmailParser.StripHtmlComments(html);
         hasDirectionOverride |=
             CaseExplainer.HasSuspiciousDirectionControl(Text(message, SenderName), allowBalancedRtlFormatting: true)
             || CaseExplainer.HasSuspiciousDirectionControl(Text(message, Subject), allowBalancedRtlFormatting: true)
             || CaseExplainer.HasSuspiciousDirectionControl(text, allowBalancedRtlFormatting: true)
-            || CaseExplainer.HasSuspiciousDirectionControl(visibleHtml, allowBalancedRtlFormatting: true)
-            || (visibleHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasSuspiciousDirectionControl(HtmlReader.Decode(visibleHtml), allowBalancedRtlFormatting: true))
+            || EmailParser.HasSuspiciousHtmlDirectionControl(html)
             || attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name));
 
         return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound), HasUnrecognizedEncoding: hasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);
